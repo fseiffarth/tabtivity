@@ -307,8 +307,8 @@ export const GLB_MAX_ATTRIBUTES = 8;
 const GLB_MAX_MORPH_BYTES = 128 * 1024 * 1024;
 export const GLB_MAX_DRAW_CALLS = 10_000;
 export const GLB_MAX_NODE_DEPTH = 256;
-/** Textures the viewer uploads (each image-and-sampler pair), per host, and
- *  the materials a file may declare. The main thread checks the same numbers
+/** Distinct images a material uses (each is one decode), per host, and the
+ *  materials a file may declare. The main thread checks the same numbers
  *  on the Worker's reply (`wire.ts`). */
 export const GLB_MAX_TEXTURES = 256;
 export const GLB_MAX_TEXTURES_PHONE = 64;
@@ -479,6 +479,7 @@ export function checkGlbBounds(parts: GlbParts, maxTriangles: number, host: Mode
   // Every (image, sampler) pair a material uses is its own GPU upload.
   const textures = asArray(json.textures).map(asRecord);
   const used = new Set<string>();
+  const usedImages = new Set<number>();
   let uploaded = 0;
   const countTexture = (index: unknown): void => {
     const t = textures[uint(index) ?? -1];
@@ -489,7 +490,10 @@ export function checkGlbBounds(parts: GlbParts, maxTriangles: number, host: Mode
     const key = `${source}:${uint(t.sampler) ?? -1}`;
     if (used.has(key)) return;
     used.add(key);
-    if (used.size > glbMaxTextures(host)) throw fail("GLB has too many textures");
+    // The cap counts images (decodes and uploads), not the texture objects a
+    // transform makes of one: those are cheap, the pixel budget below bounds them.
+    usedImages.add(source);
+    if (usedImages.size > glbMaxTextures(host)) throw fail("GLB has too many textures");
     uploaded += imagePixels[source];
     if (uploaded > budget) throw fail("GLB textures are too large together");
   };

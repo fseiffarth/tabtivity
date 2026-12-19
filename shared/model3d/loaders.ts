@@ -242,22 +242,34 @@ export function createGltfLoader(gate: BlobGate, captured: Map<number, CapturedI
   loader.register((parser) => {
     const p = parser as unknown as {
       textureLoader: unknown;
-      json: { images?: Array<{ bufferView?: number; mimeType?: string }> };
+      json: {
+        images?: Array<{ bufferView?: number; mimeType?: string }>;
+        bufferViews?: Array<{ buffer?: number; byteOffset?: number; byteLength?: number }>;
+      };
       getDependency(type: "bufferView", index: number): Promise<ArrayBuffer>;
       loadImageSource(sourceIndex: number): Promise<Texture>;
     };
     p.textureLoader = new BlobTextureLoader(gate);
+    // Several glTF images may name the same bytes (one bufferView, or two views
+    // of the same range); a sampler apiece defeats the loader's own cache. They
+    // are captured, and later decoded, once: the first image index owns the bytes.
+    const owner = new Map<string, number>();
     p.loadImageSource = async (sourceIndex: number): Promise<Texture> => {
       const def = p.json.images?.[sourceIndex];
       if (!def || typeof def.bufferView !== "number") {
         throw new ModelError("parse_failed", { detail: "the file asks for an external resource" });
       }
-      if (!captured.has(sourceIndex)) {
-        const view = await p.getDependency("bufferView", def.bufferView);
-        captured.set(sourceIndex, { mime: String(def.mimeType ?? ""), bytes: new Uint8Array(view) });
+      const view = p.json.bufferViews?.[def.bufferView];
+      const range = `${view?.buffer ?? 0}:${view?.byteOffset ?? 0}:${view?.byteLength ?? -1}`;
+      let canonical = owner.get(range);
+      if (canonical === undefined) {
+        canonical = sourceIndex;
+        owner.set(range, sourceIndex);
+        const bytes = await p.getDependency("bufferView", def.bufferView);
+        captured.set(sourceIndex, { mime: String(def.mimeType ?? ""), bytes: new Uint8Array(bytes) });
       }
       const texture = new Texture();
-      texture.userData.modelImage = sourceIndex;
+      texture.userData.modelImage = canonical;
       return texture;
     };
     return { name: "model3d_capture_images" };

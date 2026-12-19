@@ -632,8 +632,8 @@ Plan: "Step W" in `docs/model_viewer_plan.md` (W1–W10, after safety pass 1).
   queue turn and covers the Worker and the texture decode; every exit calls
   `terminate()`. A crash, a failed script load, a `messageerror`, a throwing
   constructor and a malformed reply are `parse_failed` and never a retry on the
-  main thread. At most 2 parses at once on the desktop, 1 on the phone
-  (`PARSE_SLOTS`), behind an abort-aware queue.
+  main thread. At most one parse at a time on both hosts
+  (`PARSE_SLOTS`, see safety pass 2), behind an abort-aware queue.
 - No `Worker` (jsdom, an old webview): the same pipeline runs on the calling
   thread (`parseHandler` imported lazily → handler → reply check → rebuild), so
   every existing test and the hostile corpus exercise the real wire path.
@@ -736,3 +736,28 @@ bundles: one `parseWorker-*.js` (288 kB, classic) and one `parseHandler-*.js`
 (77 kB, the no-Worker fallback) per bundle; `WebGLRenderer` and the GLTF loader
 are in no entry chunk (the former only in `ModelView-*`/`ModelViewer-*`, the
 latter only in the worker and fallback chunks).
+
+### Step W safety pass 2
+
+Fixes after the safety evaluator's re-check of `899f053bb` (each with a test
+that fails without it):
+
+1. **Image bytes multiplied through a shared bufferView (must-fix).** The worker
+   emits one wire image per distinct bufferView range (`loaders.ts`: the first
+   glTF image over a range owns the bytes; textures point at it), so 64 images
+   over one view are one decode. `readReply` sums `image.bytes.byteLength` per
+   image (not deduped by buffer) against the host's `modelByteCap("glb")` and
+   bounds each image to 4 x its sniffed pixels + 1 MiB.
+2. **Texture cap counted the wrong thing.** `checkGlbBounds` and `readReply` cap
+   distinct images (256 desktop / 64 phone); texture objects (one per transformed
+   use) are capped at 16 384 and bounded by the per-(image, sampler) pixel
+   budget as before.
+3. **Unhandled post failure.** `serve()` (the glue, in `parseHandler.ts`) answers
+   a reply that cannot be posted, or a rejecting handler, with a `parse_failed`
+   error reply instead of waiting out the 60 s timeout.
+4. **Lockdown.** `navigator.serviceWorker` is shadowed with `sendBeacon`.
+5. **Non-finite transforms.** A non-finite world matrix, node transform part or
+   instance matrix is `parse_failed` in the worker (no more `finiteOr` 0 that
+   collapsed a mesh to a point).
+6. **One parse at a time on the desktop too** (`PARSE_SLOTS` 1/1; plan W9
+   updated).

@@ -105,9 +105,9 @@ function inWorker(request: WireRequest, signal: AbortSignal, why: () => unknown,
 
 // -- At most N parses at once, behind an abort-aware queue ------------------------
 
-/** Parses running at once per host: a tab restore must not hold N times the
- *  caps. */
-export const PARSE_SLOTS: Record<ModelHost, number> = { desktop: 2, phone: 1 };
+/** Parses running at once per host: one, so a tab restore (or two big files)
+ *  never holds twice the caps. */
+export const PARSE_SLOTS: Record<ModelHost, number> = { desktop: 1, phone: 1 };
 const running: Record<ModelHost, number> = { desktop: 0, phone: 0 };
 const waiting: Record<ModelHost, Array<() => void>> = { desktop: [], phone: [] };
 

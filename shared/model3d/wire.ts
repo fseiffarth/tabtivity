@@ -138,6 +138,10 @@ export type WireReply = WireModel | WireError;
 
 export const WIRE_MAX_MESHES = 10_000;
 export const WIRE_MAX_MATERIALS = GLB_MAX_MATERIALS;
+/** Texture objects (an image with one sampler and mapping each): a transform
+ *  makes one per use, so more than there are images; the pixel budget bounds
+ *  what they cost. */
+export const WIRE_MAX_TEXTURES = 16_384;
 const MAX_ATTRIBUTES = WIRE_ATTRIBUTES.length;
 const MAX_DETAIL = 2000;
 /** Bounds for numbers a file can steer: far past any real model, still finite. */
@@ -205,7 +209,7 @@ export function readReply(raw: unknown, ctx: ReplyContext): WireModel {
   const { meshes, materials, textures, images } = raw;
   if (!Array.isArray(meshes) || meshes.length > WIRE_MAX_MESHES) throw bad("meshes");
   if (!Array.isArray(materials) || materials.length > WIRE_MAX_MATERIALS) throw bad("materials");
-  if (!Array.isArray(textures) || textures.length > maxTextures) throw bad("textures");
+  if (!Array.isArray(textures) || textures.length > WIRE_MAX_TEXTURES) throw bad("textures");
   if (!Array.isArray(images) || images.length > maxTextures) throw bad("images");
 
   // Distinct buffers, counted once each against a bound from the host's caps.
@@ -219,10 +223,14 @@ export function readReply(raw: unknown, ctx: ReplyContext): WireModel {
   const maxBytes = ctx.maxTriangles * 3 * 64 + modelByteCap("glb", ctx.host) + 16 * 1024 * 1024;
 
   // Images: each one's header and size, re-read from its own bytes, and the
-  // budget they add up to. The type comes from the magic bytes only.
+  // budget they add up to. The type comes from the magic bytes only. Their
+  // bytes are summed per image, never deduped by buffer: each one becomes its
+  // own Blob and `<img>` decode, however many share a buffer in this message.
   const budget = pixelBudget(ctx.host);
+  const imageBudget = modelByteCap("glb", ctx.host);
   const imagePixels: number[] = [];
   let imageTotal = 0;
+  let imageBytes = 0;
   for (const img of images) {
     if (!isRecord(img) || !isTight(img.bytes, T_BYTES)) throw bad("image");
     const bytes = img.bytes as Uint8Array;
@@ -231,10 +239,13 @@ export function readReply(raw: unknown, ctx: ReplyContext): WireModel {
     if (!size || size.width < 1 || size.height < 1) throw bad("image header");
     const pixels = size.width * size.height;
     if (size.width > GLB_MAX_SIDE || size.height > GLB_MAX_SIDE || pixels > GLB_MAX_IMAGE_PIXELS) throw bad("image size");
+    // An encoded image is not larger than its raw pixels plus a header's worth.
+    if (bytes.byteLength > 4 * pixels + 1024 * 1024) throw bad("image bytes");
+    imageBytes += bytes.byteLength;
+    if (imageBytes > imageBudget) throw bad("image bytes add up to more than the file may hold");
     imageTotal += pixels;
     if (imageTotal > budget) throw bad("images are too large together");
     imagePixels.push(pixels);
-    hold(bytes);
   }
 
   // Each texture is one GPU upload of its image.

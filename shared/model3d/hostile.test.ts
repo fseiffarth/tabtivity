@@ -442,17 +442,25 @@ describe("linear-time and amplification checks", () => {
     expect(await codeOf(parseModel(glbWithImage(png, "image/png", material(2)), "glb", { host: "phone" }))).toBe("parse_failed");
   });
 
-  it("caps the textures a model uploads (256 on the desktop, 64 on the phone) and its materials (10 000)", async () => {
+  it("caps the images a model decodes (256 on the desktop, 64 on the phone) and its materials (10 000)", async () => {
     const png = pngHeader(8, 8);
-    const textured = (n: number) => ({
-      samplers: Array.from({ length: n }, () => ({})),
-      textures: Array.from({ length: n }, (_, i) => ({ source: 0, sampler: i })),
+    // n images over one bufferView, one texture and material each.
+    const imaged = (n: number) => ({
+      images: Array.from({ length: n }, () => ({ bufferView: 2, mimeType: "image/png" })),
+      textures: Array.from({ length: n }, (_, i) => ({ source: i })),
       materials: Array.from({ length: n }, (_, i) => ({ pbrMetallicRoughness: { baseColorTexture: { index: i } } })),
     });
-    expect(await codeOf(parseModel(glbWithImage(png, "image/png", textured(256)), "glb"))).toBe("none");
-    expect(await codeOf(parseModel(glbWithImage(png, "image/png", textured(257)), "glb"))).toBe("parse_failed");
-    expect(await codeOf(parseModel(glbWithImage(png, "image/png", textured(64)), "glb", { host: "phone" }))).toBe("none");
-    expect(await codeOf(parseModel(glbWithImage(png, "image/png", textured(65)), "glb", { host: "phone" }))).toBe("parse_failed");
+    expect(await codeOf(parseModel(glbWithImage(png, "image/png", imaged(256)), "glb"))).toBe("none");
+    expect(await codeOf(parseModel(glbWithImage(png, "image/png", imaged(257)), "glb"))).toBe("parse_failed");
+    expect(await codeOf(parseModel(glbWithImage(png, "image/png", imaged(64)), "glb", { host: "phone" }))).toBe("none");
+    expect(await codeOf(parseModel(glbWithImage(png, "image/png", imaged(65)), "glb", { host: "phone" }))).toBe("parse_failed");
+    // Many uses of ONE image (a transform makes a texture per use) are not many images.
+    const samplers = {
+      samplers: Array.from({ length: 300 }, () => ({})),
+      textures: Array.from({ length: 300 }, (_, i) => ({ source: 0, sampler: i })),
+      materials: Array.from({ length: 300 }, (_, i) => ({ pbrMetallicRoughness: { baseColorTexture: { index: i } } })),
+    };
+    expect(await codeOf(parseModel(glbWithImage(png, "image/png", samplers), "glb"))).toBe("none");
     const many = glb({ materials: Array.from({ length: 10_001 }, () => ({})) });
     expect(await codeOf(parseModel(many, "glb"))).toBe("parse_failed");
     expect(await codeOf(parseModel(glb({ materials: Array.from({ length: 10_000 }, () => ({})) }), "glb"))).toBe("none");

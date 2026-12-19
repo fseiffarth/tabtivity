@@ -403,9 +403,10 @@ Fixed decisions:
   online open, which a save needs anyway; test that its URL is under
   `/assets/`. As for the viewer chunk today, an app update purges that cache,
   so after an update an offline reopen needs one online open first.
-- W9 **At most two parses at once on the desktop, one on the phone**, behind an
-  abort-aware queue; the queue wait does not count against the 60 s timeout.
-  (One worker per parse would otherwise let N restoring tabs hold N × the caps.)
+- W9 **At most one parse at a time, desktop and phone**, behind an abort-aware
+  queue; the queue wait does not count against the 60 s timeout. (One worker per
+  parse would otherwise let N restoring tabs hold N × the caps; two parallel
+  256 MiB parses were the largest remaining memory exposure.)
 - W10 Tests: the worker's message handler is a plain exported function, tested
   directly (every format, a textured GLB, every `ModelError` code crossing
   back, the globals of W5 gone, the deep-node-chain test inside the handler);

@@ -8,6 +8,10 @@
 // `BlobGate`. Imported first by `parseWorker.ts`; a test calls
 // `lockdownGlobals` on a stand-in scope.
 
+/** On `navigator`: a beacon is a request, and `serviceWorker` is an object in a
+ *  WebKit worker. */
+export const LOCKED_NAVIGATOR = ["sendBeacon", "serviceWorker"] as const;
+
 export const LOCKED_GLOBALS = [
   "fetch",
   "XMLHttpRequest",
@@ -39,7 +43,7 @@ function remove(target: Record<string, unknown>, name: string): void {
 /** Remove the globals from `scope` (the worker's `self`). */
 export function lockdownGlobals(scope: Scope): void {
   for (const name of LOCKED_GLOBALS) remove(scope, name);
-  if (scope.navigator) remove(scope.navigator, "sendBeacon");
+  if (scope.navigator) for (const name of LOCKED_NAVIGATOR) remove(scope.navigator, name);
 }
 
 // Only inside a dedicated worker: never on a page that happens to import this

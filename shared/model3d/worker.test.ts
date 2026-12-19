@@ -3,13 +3,14 @@
 // `Worker` that clones and transfers like the real one (`structuredClone`).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ModelError } from "./errors";
-import { handleParse } from "./parseHandler";
+import { handleParse, serve } from "./parseHandler";
 import { PARSE_SLOTS, PARSE_TIMEOUT_MS, parseModel } from "./parse";
-import { LOCKED_GLOBALS, lockdownGlobals } from "./workerLockdown";
+import { LOCKED_GLOBALS, LOCKED_NAVIGATOR, lockdownGlobals } from "./workerLockdown";
 import { rebuildModel } from "./rebuild";
 import { readReply, type WireModel, type WireRequest } from "./wire";
 import { asciiStl, binaryStl, cubeTriangles, glb, glbWithImage, objText, plyText, pngHeader, textBuffer } from "./testModels";
-import { Mesh, Texture } from "three";
+import { Mesh, Texture, InstancedMesh, BufferGeometry, Float32BufferAttribute, MeshBasicMaterial } from "three";
+import { serializeModel } from "./serialize";
 import type { ModelFormat } from "./formats";
 
 const cube = cubeTriangles(10);
@@ -192,7 +193,8 @@ describe("the reply check", () => {
     ["meshes that are not a list", (r) => { r.meshes = {}; }],
     ["more meshes than the cap", (r) => { r.meshes = Array.from({ length: 10_001 }, () => r.meshes[0]); }],
     ["more materials than the cap", (r) => { r.materials = Array.from({ length: 10_001 }, () => r.materials[0]); }],
-    ["more textures than the cap", (r) => { r.textures = Array.from({ length: 257 }, () => r.textures[0]); }],
+    ["more textures than the texture cap", (r) => { r.textures = Array.from({ length: 16_385 }, () => r.textures[0]); }],
+    ["more images than the image cap", (r) => { r.images = Array.from({ length: 257 }, () => structuredClone(r.images[0])); }],
     ["a matrix of 15", (r) => { r.meshes[0].matrix.pop(); }],
     ["a NaN in the matrix", (r) => { r.meshes[0].matrix[3] = NaN; }],
     ["a huge matrix value", (r) => { r.meshes[0].matrix[12] = 1e13; }],
@@ -264,9 +266,45 @@ describe("the reply check", () => {
     expect(code(r, { ...ctx("glb"), maxTriangles: 3 })).toBe("none");
   });
 
+  it("counts images, not texture objects: many transformed uses of one image are fine", () => {
+    const r = fresh();
+    r.textures = Array.from({ length: 1000 }, () => structuredClone(r.textures[0]));
+    r.images[0].bytes = pngHeader(2, 2);
+    expect(code(r)).toBe("none");
+  });
+
+  it("sums image bytes per image, even when the images share one buffer", () => {
+    // 64 images that are one 1 MiB buffer: 64 MiB of Blobs for the page to make.
+    const one = new Uint8Array(1024 * 1024);
+    one.set(pngHeader(100, 100));
+    const r = fresh();
+    r.images = Array.from({ length: 64 }, () => ({ bytes: one }));
+    r.textures = [];
+    r.materials[0].maps = {};
+    expect(code(r, { ...ctx("glb"), host: "phone" })).toBe("parse_failed"); // 64 MiB > the phone's 48 MiB
+    r.images = r.images.slice(0, 40);
+    expect(code(r, { ...ctx("glb"), host: "phone" })).toBe("none");
+    // A desktop reply of 270 of them is over its 256 MiB, and over its image cap.
+    const d = fresh();
+    d.images = Array.from({ length: 256 }, () => ({ bytes: one }));
+    d.textures = [];
+    d.materials[0].maps = {};
+    expect(code(d)).toBe("none"); // 256 MiB is exactly the cap
+    d.images.push({ bytes: one });
+    expect(code(d)).toBe("parse_failed");
+  });
+
+  it("bounds one image by about four bytes a pixel plus a megabyte", () => {
+    const r = fresh();
+    const big = new Uint8Array(3 * 1024 * 1024);
+    big.set(pngHeader(8, 8));
+    r.images[0].bytes = big;
+    expect(code(r)).toBe("parse_failed");
+  });
+
   it("applies the phone's smaller texture cap and budget", () => {
     const r = fresh();
-    r.textures = Array.from({ length: 65 }, () => r.textures[0]);
+    r.images = Array.from({ length: 65 }, () => structuredClone(r.images[0]));
     expect(code(r, { ...ctx("glb"), host: "phone" })).toBe("parse_failed");
     const s = fresh();
     s.images[0].bytes = pngHeader(4000, 4000);
@@ -304,11 +342,12 @@ describe("the reply check", () => {
 
 describe("the worker's lockdown", () => {
   it("removes the network and thread globals, and the beacon", () => {
-    const scope: Record<string, unknown> = { navigator: { sendBeacon: () => true, userAgent: "x" }, postMessage: () => undefined };
+    const scope: Record<string, unknown> = { navigator: { sendBeacon: () => true, serviceWorker: {}, userAgent: "x" }, postMessage: () => undefined };
     for (const name of LOCKED_GLOBALS) scope[name] = () => "live";
     lockdownGlobals(scope as never);
     for (const name of LOCKED_GLOBALS) expect(scope[name]).toBeUndefined();
-    expect((scope.navigator as Record<string, unknown>).sendBeacon).toBeUndefined();
+    for (const name of LOCKED_NAVIGATOR) expect((scope.navigator as Record<string, unknown>)[name]).toBeUndefined();
+    expect(LOCKED_NAVIGATOR).toEqual(["sendBeacon", "serviceWorker"]);
     expect(typeof scope.postMessage).toBe("function");
     expect(LOCKED_GLOBALS).toEqual(expect.arrayContaining([
       "fetch", "XMLHttpRequest", "WebSocket", "EventSource", "indexedDB", "caches", "BroadcastChannel", "Worker", "SharedWorker", "importScripts",
@@ -542,28 +581,23 @@ describe("the parse queue", () => {
     w.deliver(structuredClone(reply, { transfer }));
   };
 
-  it("runs at most two parses on the desktop and one on the phone", async () => {
-    expect(PARSE_SLOTS).toEqual({ desktop: 2, phone: 1 });
-    const runs = [1, 2, 3].map(() => parseModel(binaryStl(cube), "stl"));
-    await settle();
-    expect(posts).toHaveLength(2);
-    await answer(posts[0]);
-    await settle();
-    expect(posts).toHaveLength(3);
-    await answer(posts[1]);
-    await answer(posts[2]);
-    for (const m of await Promise.all(runs)) m.dispose();
-    expect(FakeWorker.live.size).toBe(0);
-
-    posts.length = 0;
-    const phone = [1, 2].map(() => parseModel(binaryStl(cube), "stl", { host: "phone" }));
-    await settle();
-    expect(posts).toHaveLength(1);
-    await answer(posts[0]);
-    await settle();
-    expect(posts).toHaveLength(2);
-    await answer(posts[1]);
-    for (const m of await Promise.all(phone)) m.dispose();
+  it("runs one parse at a time, on the desktop and on the phone", async () => {
+    expect(PARSE_SLOTS).toEqual({ desktop: 1, phone: 1 });
+    for (const host of ["desktop", "phone"] as const) {
+      posts.length = 0;
+      const runs = [1, 2, 3].map(() => parseModel(binaryStl(cube), "stl", { host }));
+      await settle();
+      expect(posts).toHaveLength(1);
+      await answer(posts[0]);
+      await settle();
+      expect(posts).toHaveLength(2);
+      await answer(posts[1]);
+      await settle();
+      expect(posts).toHaveLength(3);
+      await answer(posts[2]);
+      for (const m of await Promise.all(runs)) m.dispose();
+      expect(FakeWorker.live.size).toBe(0);
+    }
   });
 
   it("an aborted waiter never makes a worker and frees its turn", async () => {
@@ -620,5 +654,110 @@ describe("parseModel without a Worker", () => {
     const pending = parseModel(bytes, "stl", { signal: controller.signal });
     controller.abort();
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  });
+});
+
+describe("safety pass 2", () => {
+  /** A GLB whose n images are all one bufferView, each with a sampler of its own,
+   *  used by n primitives (the repro: a distinct sampler defeats the loader's cache). */
+  const sharedImages = (n: number): ArrayBuffer =>
+    glbWithImage(pngHeader(8, 8), "image/png", {
+      images: Array.from({ length: n }, () => ({ bufferView: 2, mimeType: "image/png" })),
+      samplers: Array.from({ length: n }, () => ({})),
+      textures: Array.from({ length: n }, (_, i) => ({ source: i, sampler: i })),
+      materials: Array.from({ length: n }, (_, i) => ({ pbrMetallicRoughness: { baseColorTexture: { index: i } } })),
+      meshes: [{ primitives: Array.from({ length: n }, (_, i) => ({ attributes: { POSITION: 0 }, indices: 1, material: i })) }],
+    });
+
+  it("one bufferView behind 64 images is one image on the wire and one decode", async () => {
+    const wire = await modelReply(sharedImages(64), "glb");
+    expect(wire.images).toHaveLength(1);
+    expect(wire.textures).toHaveLength(64);
+    expect(new Set(wire.textures.map((t) => t.image))).toEqual(new Set([0]));
+    const decode = vi.fn(() => Promise.resolve(new Texture()));
+    const model = await rebuildModel(wire, { decode });
+    expect(decode).toHaveBeenCalledTimes(1);
+    model.dispose();
+  });
+
+  it("two bufferViews over the same range are one image too", async () => {
+    const bytes = glbWithImage(pngHeader(8, 8), "image/png", {
+      bufferViews: [
+        { buffer: 0, byteOffset: 0, byteLength: 36, target: 34962 },
+        { buffer: 0, byteOffset: 36, byteLength: 6, target: 34963 },
+        { buffer: 0, byteOffset: 44, byteLength: 33 },
+      ],
+      images: [{ bufferView: 2, mimeType: "image/png" }, { bufferView: 2, mimeType: "image/png" }],
+      textures: [{ source: 0 }, { source: 1 }],
+      materials: [0, 1].map((i) => ({ pbrMetallicRoughness: { baseColorTexture: { index: i } } })),
+      meshes: [{ primitives: [0, 1].map((i) => ({ attributes: { POSITION: 0 }, indices: 1, material: i })) }],
+    });
+    expect((await modelReply(bytes, "glb")).images).toHaveLength(1);
+  });
+
+  it("through the Worker, the shared images are still one decode and parse", async () => {
+    FakeWorker.reset();
+    vi.stubGlobal("Worker", FakeWorker);
+    try {
+      const decode = vi.fn(() => Promise.resolve(new Texture()));
+      const model = await parseModel(sharedImages(64), "glb", { decodeImage: decode });
+      expect(decode).toHaveBeenCalledTimes(1);
+      model.dispose();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("more than 256 transformed uses of one image is not too many textures", async () => {
+    const n = 300;
+    const bytes = glbWithImage(pngHeader(8, 8), "image/png", {
+      samplers: [{}],
+      textures: [{ source: 0, sampler: 0 }],
+      materials: Array.from({ length: n }, () => ({
+        pbrMetallicRoughness: { baseColorTexture: { index: 0, extensions: { KHR_texture_transform: { offset: [0.1, 0.2], scale: [2, 2] } } } },
+      })),
+      meshes: [{ primitives: Array.from({ length: n }, (_, i) => ({ attributes: { POSITION: 0 }, indices: 1, material: i })) }],
+      extensionsUsed: ["KHR_texture_transform"],
+    });
+    const wire = await modelReply(bytes, "glb");
+    expect(wire.images).toHaveLength(1);
+    expect(wire.textures.length).toBeGreaterThan(1);
+  });
+
+  it("the Worker answers a reply it cannot post with a parse_failed error reply", async () => {
+    const posted: unknown[] = [];
+    let first = true;
+    const scope = {
+      onmessage: null as null | ((e: { data: unknown }) => void),
+      postMessage: (message: unknown) => {
+        if (first) { first = false; throw new DOMException("could not be cloned", "DataCloneError"); }
+        posted.push(message);
+      },
+    };
+    serve(scope, () => Promise.resolve({ reply: { kind: "model" } as never, transfer: [] }));
+    scope.onmessage!({ data: {} });
+    await settle();
+    expect(posted).toHaveLength(1);
+    expect(posted[0]).toMatchObject({ kind: "error", code: "parse_failed" });
+    // And a handler that rejects is answered the same way.
+    first = false;
+    serve(scope, () => Promise.reject(new Error("boom")));
+    scope.onmessage!({ data: {} });
+    await settle();
+    expect(posted).toHaveLength(2);
+  });
+
+  it("a node matrix of 1e300 is parse_failed, not a mesh collapsed to a point", async () => {
+    const big = [1e300, 0, 0, 0, 0, 1e300, 0, 0, 0, 0, 1e300, 0, 0, 0, 0, 1];
+    const { reply } = await handleParse(request(glb({ nodes: [{ mesh: 0, matrix: big }] }), "glb"));
+    expect(reply).toMatchObject({ kind: "error", code: "parse_failed" });
+  });
+
+  it("a non-finite instance matrix is parse_failed", () => {
+    const geometry = new BufferGeometry();
+    geometry.setAttribute("position", new Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 1, 0], 3));
+    const mesh = new InstancedMesh(geometry, new MeshBasicMaterial(), 1);
+    mesh.instanceMatrix.array[0] = Infinity;
+    expect(() => serializeModel("glb", mesh, new Map())).toThrowError(expect.objectContaining({ code: "parse_failed" }));
   });
 });

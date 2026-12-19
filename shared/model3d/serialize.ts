@@ -4,6 +4,7 @@
 // out, so what crosses is bounded by what the viewer would hold anyway.
 
 import { Matrix4, type BufferAttribute, type InterleavedBufferAttribute, type Material, type Mesh, type Object3D, type Texture } from "three";
+import { ModelError } from "./errors";
 import type { ModelFormat } from "./formats";
 import type { CapturedImage } from "./loaders";
 import {
@@ -218,6 +219,14 @@ export function serializeModel(
     const { o, parent } = stack.pop()!;
     if (o.matrixAutoUpdate) o.updateMatrix();
     const world = parent.clone().multiply(o.matrix);
+    // A node matrix of 1e300 decomposes to Infinity: that is a broken file, not
+    // a mesh to collapse to a point.
+    for (const v of world.elements) {
+      if (!Number.isFinite(v)) throw new ModelError("parse_failed", { detail: "the model has a non-finite transform" });
+    }
+    for (const v of [o.position.x, o.position.y, o.position.z, o.scale.x, o.scale.y, o.scale.z, o.quaternion.x, o.quaternion.y, o.quaternion.z, o.quaternion.w]) {
+      if (!Number.isFinite(v)) throw new ModelError("parse_failed", { detail: "the model has a non-finite transform" });
+    }
     const mesh = o as Mesh & { isInstancedMesh?: boolean; count?: number; instanceMatrix?: { array: Float32Array } };
     if (mesh.isMesh) {
       const geometry = mesh.geometry;
@@ -236,13 +245,16 @@ export function serializeModel(
           const n = Math.max(0, Math.min(mesh.count ?? 0, mesh.instanceMatrix.array.length / 16));
           // A copy of the used part: the instance buffer is the loader's own.
           instances = n > 0 ? mesh.instanceMatrix.array.slice(0, n * 16) : null;
+          if (instances && instances.some((v) => !Number.isFinite(v))) {
+            throw new ModelError("parse_failed", { detail: "the model has a non-finite transform" });
+          }
           // An instanced mesh with no instances draws nothing.
           drawn = instances !== null;
         }
         if (drawn) {
           const idx = geometry.index?.array as WireArray | undefined;
           meshes.push({
-            matrix: world.elements.map((v) => finiteOr(v, 0)),
+            matrix: [...world.elements],
             attributes,
             index: idx ? (tagOf(idx) === "Uint32Array" || tagOf(idx) === "Uint16Array" ? tight(idx as Uint16Array | Uint32Array, ctx) : Uint16Array.from(idx as ArrayLike<number>)) : null,
             material: first ? materialAt(first) : neutral(),

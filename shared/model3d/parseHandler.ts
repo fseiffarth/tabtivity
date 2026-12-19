@@ -46,3 +46,25 @@ export async function handleParse(request: WireRequest): Promise<HandlerResult> 
     return { reply: errorReply(error), transfer: [] };
   }
 }
+
+export interface WorkerScope {
+  onmessage: ((event: { data: unknown }) => void) | null;
+  postMessage(message: unknown, transfer: ArrayBuffer[]): void;
+}
+
+/** The Worker's glue: answer a request with `handleParse`. A reply that cannot
+ *  be posted (a DataCloneError) is answered with a `parse_failed` error reply
+ *  instead of leaving the page to wait out its timeout. */
+export function serve(scope: WorkerScope, handle: (request: WireRequest) => Promise<HandlerResult> = handleParse): void {
+  scope.onmessage = (event) => {
+    void handle(event.data as WireRequest)
+      .then(({ reply, transfer }) => scope.postMessage(reply, transfer))
+      .catch(() => {
+        try {
+          scope.postMessage(errorReply(new ModelError("parse_failed", { detail: "the reply could not be sent" })), []);
+        } catch {
+          /* nothing left to say: the page's timeout ends it */
+        }
+      });
+  };
+}
