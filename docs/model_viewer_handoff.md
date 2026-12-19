@@ -596,7 +596,7 @@ draw while hidden; picks only on pointer-up.
 
 ### Gates
 
-GATES_PLACEHOLDER
+`scripts/gates-job.sh start --base a0b4dd6ad` on the code tip (all code commits, before this docs line): all PASS: brand, whitespace, lint-fe, clippy x3, `npm run build`, vitest `--changed` (this includes the rebuilt chunk check: `WebGLRenderer` still only in the lazy `ModelView`/`ModelViewer` chunks), `cargo test -p tabtivity -p app-serverd`, the daemon's `test-dlib`. No load flake this time.
 
 ### Flagged for user
 
