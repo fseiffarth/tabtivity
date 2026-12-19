@@ -151,7 +151,7 @@ export function ModelView({
           onError: (e) => {
             if (cancelled) return;
             stage?.dispose();
-            stageRef.current = null;
+            if (stageRef.current === stage) stageRef.current = null;
             setLoad({ kind: "model", error: e });
           },
         });
@@ -167,7 +167,9 @@ export function ModelView({
       } catch (e) {
         model?.dispose();
         stage?.dispose();
-        stageRef.current = null;
+        // A load that was cancelled (a newer path, an unmount) may finish after
+        // its successor has put its own stage here: only clear what is ours.
+        if (stageRef.current === stage) stageRef.current = null;
         if (cancelled || gen !== genRef.current.n) return;
         if (e instanceof ModelError) setLoad({ kind: "model", error: e });
         else setLoad({ kind: "read", key: describeFileErrorKey(e) });

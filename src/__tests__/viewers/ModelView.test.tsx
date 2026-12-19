@@ -260,6 +260,28 @@ describe("ModelView lifecycle", () => {
     expect(h.parse).toHaveBeenCalledTimes(2);
   });
 
+  it("a cancelled load that fails late does not take the newer file's stage away", async () => {
+    let failA!: (e: unknown) => void;
+    h.mockInvoke.mockImplementation((cmd: string, args?: { path?: string }) => {
+      if (cmd === "read_file_bytes") {
+        if (args?.path === "/p/a.stl") return new Promise((_r, reject) => { failA = reject; });
+        return Promise.resolve([1, 2, 3]);
+      }
+      if (cmd === "file_size") return Promise.resolve(size);
+      if (cmd === "file_mtime") return Promise.resolve(mtime);
+      return Promise.resolve(null);
+    });
+    const { rerender } = render(ui("/p/a.stl"));
+    await waitFor(() => expect(failA).toBeTruthy());
+    rerender(ui("/p/b.stl"));
+    await waitFor(() => expect(screen.getByText("Fit")).toBeTruthy());
+    expect(h.stages).toHaveLength(1);
+    await act(async () => { failA(new Error("gone")); });
+    fireEvent.click(screen.getByText("Fit"));
+    expect(stage(0).fit).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Fit")).toBeTruthy(); // still b's viewer, not a's error
+  });
+
   it("frees a model parsed after the viewer was gone, and builds no stage", async () => {
     let resolve!: (m: unknown) => void;
     const late = parsedModel();
