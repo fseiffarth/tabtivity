@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CloseIcon } from "../glyphs";
 import { useT } from "../../../src/lib/i18n";
 import { useBackLayer } from "../backStack";
@@ -12,6 +12,7 @@ import type { ModelFailure } from "./modelReason";
 const COLORS = { background: "#0a0d14", model: "#b4c3de", backFace: "#46506b", measure: "#ffb347", grid: "#262c3d" };
 const MODES: RenderMode[] = ["smooth", "flat", "wireframe"];
 const AXES = ["x", "y", "z"] as const;
+let canvasCount = 0;
 
 /** A core error, or whatever else a load threw, as the card's data. Only the
  * core's plain fields cross: nothing a file wrote reaches the UI but `detail`
@@ -70,6 +71,9 @@ export default function ModelViewer({ url, format, bytes, onBytes, onReady, onFa
   // whenever its parent re-renders, and a reload on the same canvas (whose
   // WebGL context the old stage force-lost) would draw nothing.
   const source: ArrayBuffer | string = bytes ?? url;
+  // A canvas per source: a stage force-loses its WebGL context when it is
+  // disposed, so a later load must never put its renderer on the same canvas.
+  const canvasKey = useMemo(() => ++canvasCount, [source, format]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const element = canvas.current;
     if (!element) return;
@@ -167,7 +171,7 @@ export default function ModelViewer({ url, format, bytes, onBytes, onReady, onFa
           move and up listeners on the document, and the app's swipes (Back, the
           drawer, the project wheel) already stand aside for the open viewer's
           `role="dialog"` / `.outbox-viewer`. */}
-      <canvas ref={canvas} className="outbox-model-canvas" />
+      <canvas key={canvasKey} ref={canvas} className="outbox-model-canvas" />
       {!ready && <p className="outbox-viewer-status" role="status">{t("mobile.outbox.loading")}</p>}
       {ready && <p className="outbox-model-info" title={format === "stl" ? t("modelView.stlUnits") : undefined}>
         {t("modelView.size", { x: formatLength(stats.size[0]), y: formatLength(stats.size[1]), z: formatLength(stats.size[2]) })}

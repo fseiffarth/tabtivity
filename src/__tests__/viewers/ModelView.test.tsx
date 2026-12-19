@@ -374,14 +374,19 @@ describe("ModelView measure", () => {
 
     fireEvent.click(screen.getByText("Clear"));
     expect(s.clearMeasure).toHaveBeenCalledTimes(1);
+    const canvas = document.querySelector("canvas")!;
+    // An Escape meant for another pane (the focus is elsewhere) is not ours.
+    fireEvent.keyDown(document.body, { key: "Escape" });
     fireEvent.keyDown(window, { key: "Escape" });
+    expect(s.clearMeasure).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(canvas, { key: "Escape" });
     expect(s.clearMeasure).toHaveBeenCalledTimes(2);
-    fireEvent.keyDown(window, { key: "a" });
+    fireEvent.keyDown(canvas, { key: "a" });
     expect(s.clearMeasure).toHaveBeenCalledTimes(2);
 
     fireEvent.click(screen.getByText("Measure", { selector: "button" }));
     expect(s.setMeasuring).toHaveBeenLastCalledWith(false);
-    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.keyDown(canvas, { key: "Escape" });
     expect(s.clearMeasure).toHaveBeenCalledTimes(2);
   });
 
@@ -498,6 +503,48 @@ describe("ModelView reload", () => {
     expect(stats()).toBe(after);
     expect(reads()).toBe(1);
     expect(s.show).toHaveBeenCalledTimes(1);
+  });
+
+  it("a slow parse turns the next change into a Reload button, not a reload", async () => {
+    vi.useFakeTimers();
+    h.parse.mockImplementation(async () => {
+      await new Promise((r) => setTimeout(r, 1500));
+      return parsedModel();
+    });
+    render(ui());
+    await flush(1600);
+    expect(screen.getByText("Fit")).toBeTruthy();
+    const s = stage();
+    mtime = 2;
+    act(() => h.pollCb!(2));
+    await flush(20_000);
+    expect(reads()).toBe(1);
+    expect(s.show).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("The file changed on disk.")).toBeTruthy();
+    fireEvent.click(screen.getByText("Reload"));
+    await flush(4000);
+    expect(reads()).toBe(2);
+    expect(s.show).toHaveBeenCalledTimes(2);
+    expect(s.show.mock.calls[1][1]).toBe(true);
+    expect(screen.queryByText("The file changed on disk.")).toBeNull();
+  });
+
+  it("waits ten times the last read and parse before reloading on its own", async () => {
+    vi.useFakeTimers();
+    h.parse.mockImplementation(async () => {
+      await new Promise((r) => setTimeout(r, 400));
+      return parsedModel();
+    });
+    render(ui());
+    await flush(500);
+    expect(screen.getByText("Fit")).toBeTruthy();
+    const s = stage();
+    mtime = 2;
+    act(() => h.pollCb!(2));
+    await flush(3000); // the settle window alone would be over by now
+    expect(s.show).toHaveBeenCalledTimes(1);
+    await flush(3000); // 10 x 400 ms have passed since the first parse ended
+    expect(s.show).toHaveBeenCalledTimes(2);
   });
 
   it("drops a pending reload when the path changes", async () => {

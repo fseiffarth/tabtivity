@@ -14617,5 +14617,6 @@ export const dict: Dict = {
   "modelView.error.context_lost": "Se perdió el contexto gráfico (la GPU se reinició o se quedó sin memoria). Vuelve a abrir el archivo.",
   "modelView.error.too_large_bytes": "Este archivo ocupa {size}, más de lo que abre el visor ({limit})",
   "modelView.reloadFailed": "El archivo cambió pero no se pudo leer; se sigue mostrando la versión anterior.",
+  "modelView.changed": "El archivo cambió en el disco.",
   // modelView end
 };

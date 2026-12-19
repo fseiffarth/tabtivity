@@ -51,6 +51,8 @@ const AXES: Axis[] = ["x", "y", "z"];
 const DETAIL_MAX = 200;
 /** A change is re-read only once mtime and size have held still this long. */
 const SETTLE_MS = DISK_RELOAD_POLL_MS;
+/** A read + parse slower than this makes the next change a button, not a reload. */
+const SLOW_PARSE_MS = 1000;
 
 interface MeasureUi {
   points: number;
@@ -94,6 +96,10 @@ export function ModelView({
   const settlingRef = useRef(false);
   const againRef = useRef(false);
   const staleRef = useRef(false);
+  // How long the last read + parse took and when it ended: the next automatic
+  // reload waits ten times as long (a writer that saves in bursts must not keep
+  // the one window's main thread parsing), and a slow parse is asked for.
+  const costRef = useRef({ ms: 0, at: 0 });
 
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const [stats, setStats] = useState<ModelStats | null>(null);
@@ -103,6 +109,7 @@ export function ModelView({
   const [measuring, setMeasuring] = useState(false);
   const [measure, setMeasure] = useState<MeasureUi | null>(null);
   const [reloadFailed, setReloadFailed] = useState(false);
+  const [changed, setChanged] = useState(false);
 
   // One stage per opened file: parse, then draw. Everything here is freed on a
   // path change and on unmount (the browser allows only ~16 WebGL contexts).
@@ -116,7 +123,9 @@ export function ModelView({
     setMeasuring(false);
     setMeasure(null);
     setReloadFailed(false);
+    setChanged(false);
     staleRef.current = false;
+    costRef.current = { ms: 0, at: 0 };
     const canvas = canvasRef.current;
     const fmt = modelFormatOf(basename(path));
     let cancelled = false;
@@ -134,9 +143,11 @@ export function ModelView({
         const size = await fileSize(path, scope).catch(() => null);
         if (cancelled) return;
         if (size != null && size > cap) throw new ModelError("too_large", { bytes: size, byteLimit: cap });
+        const began = Date.now();
         const bytes = await readFileBytes(path, scope);
         if (cancelled) return;
         model = await parseModel(toArrayBuffer(bytes), fmt, { host: "desktop", lowPower });
+        costRef.current = { ms: Date.now() - began, at: Date.now() };
         if (cancelled) {
           model.dispose();
           return;
@@ -208,6 +219,10 @@ export function ModelView({
     if (!measuring || !visible) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
+      // Only when the key is for this viewer: another pane's Escape stays its own.
+      const host = hostRef.current;
+      const target = e.target as Node | null;
+      if (!host || !(target instanceof Node) || !host.contains(target)) return;
       stageRef.current?.clearMeasure();
     };
     window.addEventListener("keydown", onKey);
@@ -217,7 +232,9 @@ export function ModelView({
   // Re-read after a change on disk, once mtime and size have held still for
   // SETTLE_MS (a writer may still be going), never while hidden. A failed
   // re-read keeps the model that is on screen and says so quietly.
-  const settle = useCallback(async () => {
+  /** A slow parse is not repeated on every save: past this, a change is
+   *  offered with a button instead of re-read on its own. */
+  const settle = useCallback(async (manual = false) => {
     if (settlingRef.current) {
       againRef.current = true;
       return;
@@ -236,6 +253,12 @@ export function ModelView({
             return null;
           }
         };
+        // Ten times the last read + parse must have passed since it ended.
+        const rest = costRef.current.ms * 10 - (Date.now() - costRef.current.at);
+        if (!manual && costRef.current.at > 0 && rest > 0) {
+          await sleep(rest);
+          if (gen !== genRef.current.n) return;
+        }
         let prev = await sample();
         let size: number | null = null;
         for (;;) {
@@ -258,14 +281,21 @@ export function ModelView({
         }
         const stage = stageRef.current;
         if (!stage) return;
+        if (!manual && costRef.current.ms > SLOW_PARSE_MS) {
+          setChanged(true);
+          return;
+        }
+        setChanged(false);
         let model: ParsedModel | null = null;
         try {
+          const began = Date.now();
           const cap = modelByteCap(fmt, "desktop");
           if (size != null && size > cap) throw new ModelError("too_large", { bytes: size, byteLimit: cap });
           const bytes = await readFileBytes(p, s);
           if (gen !== genRef.current.n) return;
           const lowPower = document.documentElement.hasAttribute("data-software-paint");
           model = await parseModel(toArrayBuffer(bytes), fmt, { host: "desktop", lowPower });
+          costRef.current = { ms: Date.now() - began, at: Date.now() };
           if (gen !== genRef.current.n) {
             model.dispose();
             return;
@@ -439,6 +469,14 @@ export function ModelView({
           </div>
         )}
       </ViewerHeader>
+      {changed && (
+        <div className="file-viewer-status-line" role="status">
+          {t("modelView.changed")}{" "}
+          <button type="button" onClick={() => void settle(true)}>
+            {t("common.reload")}
+          </button>
+        </div>
+      )}
       {reloadFailed && (
         <div className="file-viewer-status-line" role="status">
           {t("modelView.reloadFailed")}
@@ -452,6 +490,7 @@ export function ModelView({
           key={`${scope ?? ""}\u0000${path}`}
           ref={canvasRef}
           className="model-view-canvas"
+          tabIndex={-1}
           hidden={load.kind === "model" || load.kind === "read"}
           aria-label={t("viewerLabel.model")}
         />

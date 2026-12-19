@@ -14621,5 +14621,6 @@ export const dict: Dict = {
   "modelView.error.context_lost": "Der Grafikkontext ging verloren (die GPU wurde zurückgesetzt oder hatte keinen Speicher mehr). Öffne die Datei erneut.",
   "modelView.error.too_large_bytes": "Diese Datei ist {size} groß, mehr als der Viewer öffnet ({limit})",
   "modelView.reloadFailed": "Die Datei hat sich geändert, konnte aber nicht gelesen werden; die vorherige Version bleibt sichtbar.",
+  "modelView.changed": "Die Datei hat sich auf dem Datenträger geändert.",
   // modelView end
 };

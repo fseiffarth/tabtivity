@@ -14712,5 +14712,6 @@ export const enSource = {
   "modelView.error.context_lost": "The graphics context was lost (the GPU reset or ran out of memory). Open the file again.",
   "modelView.error.too_large_bytes": "This file is {size}, more than the viewer opens ({limit})",
   "modelView.reloadFailed": "The file changed but could not be read; the previous version stays on screen.",
+  "modelView.changed": "The file changed on disk.",
   // modelView end
 } as const;

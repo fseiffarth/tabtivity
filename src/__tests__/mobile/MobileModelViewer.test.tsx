@@ -38,7 +38,9 @@ vi.mock("../../../shared/model3d", async (importOriginal) => {
     clearMeasure = vi.fn();
     setActive = vi.fn();
     dispose = vi.fn();
+    canvas: unknown;
     constructor(_canvas: unknown, opts: unknown) {
+      this.canvas = _canvas;
       if (core.stageFails) throw new original.ModelError(core.stageFails.code as never);
       this.opts = opts;
       core.stages.push(this as unknown as Record<string, unknown>);
@@ -296,6 +298,17 @@ describe("offline", () => {
     expect(parseModel).toHaveBeenCalledTimes(1);
     expect(core.stages.length).toBe(1);
     expect((core.stages[0].dispose as ReturnType<typeof vi.fn>)).not.toHaveBeenCalled();
+  });
+
+  it("a different file in the same viewer gets a fresh canvas (the old stage lost its context)", async () => {
+    const view = (b: ArrayBuffer) => <OutboxViewer scope={scope} file={file("part.stl")} offline={{ bytes: b }} onClose={() => {}} />;
+    const { rerender } = render(view(bytes()));
+    await waitFor(() => expect(core.stages.length).toBe(1));
+    rerender(view(bytes()));
+    await waitFor(() => expect(core.stages.length).toBe(2));
+    const [first, second] = core.stages.map((stage) => stage.canvas as HTMLCanvasElement);
+    expect(first).not.toBe(second);
+    expect(second.isConnected).toBe(true);
   });
 
   it("a model opened online is kept from the bytes it drew, read once", async () => {
