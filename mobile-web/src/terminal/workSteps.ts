@@ -1,4 +1,4 @@
-import type { TranscriptTurn, TurnStep } from "./transcriptTurns";
+import { stepText, type TranscriptTurn, type TurnStep } from "./transcriptTurns";
 
 /**
  * A local-model turn's work as one block (`docs/opencode_work_block_plan.md`):
@@ -223,6 +223,37 @@ function workSummary(span: readonly TranscriptTurn[]): WorkSummary {
     running: [...steps].reverse().find((step) => step.running) ?? null,
     lastShell,
   };
+}
+
+/** A file the conversation's edits changed: its finished edits counted, and
+ * the lines they added and removed. */
+export interface EditedFile {
+  path: string;
+  edits: number;
+  added: number;
+  removed: number;
+}
+
+/** The files the turns' finished edits changed, the last one edited first:
+ * what the desktop overview's Diffs lists. Failed and running edits are left
+ * out, as the work block's Diff button leaves them. */
+export function editedFiles(turns: readonly TranscriptTurn[]): EditedFile[] {
+  const files = new Map<string, EditedFile>();
+  for (const turn of turns) {
+    for (const step of turn.steps ?? []) {
+      const path = stepText(step);
+      if (!path || step.error || step.running || stepKind(step.tool) !== "edit") continue;
+      const was = files.get(path);
+      files.delete(path);
+      files.set(path, {
+        path,
+        edits: (was?.edits ?? 0) + 1,
+        added: (was?.added ?? 0) + (step.facts?.added ?? 0),
+        removed: (was?.removed ?? 0) + (step.facts?.removed ?? 0),
+      });
+    }
+  }
+  return [...files.values()].reverse();
 }
 
 /** The block each turn index starts, and the indexes a block covers past its

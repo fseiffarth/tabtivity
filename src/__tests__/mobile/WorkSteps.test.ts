@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TranscriptEntry } from "../../../mobile-web/src/api";
 import { transcriptTurns } from "../../../mobile-web/src/terminal/transcriptTurns";
-import { blockIndex, blockLive, callSubject, stepDuration, stepKind, workBlocks } from "../../../mobile-web/src/terminal/workSteps";
+import { blockIndex, blockLive, callSubject, editedFiles, stepDuration, stepKind, workBlocks } from "../../../mobile-web/src/terminal/workSteps";
 
 const at = (second: number) => `2026-12-09T10:00:${String(second).padStart(2, "0")}Z`;
 const prompt = (text: string, second: number, more: Partial<TranscriptEntry> = {}): TranscriptEntry => ({ kind: "prompt", text, at: at(second), ...more });
@@ -107,5 +107,25 @@ describe("a local-model turn's work block", () => {
     expect(callSubject(steps)).toEqual({ text: "a.ts, b.ts", more: 2 });
     expect(callSubject([{ tool: "todowrite", text: "todowrite", running: false, error: false }])).toEqual({ text: "", more: 0 });
     expect([undefined, 850, 3200, 12_400, 65_000].map(stepDuration)).toEqual(["", "850ms", "3.2s", "12s", "1m 05s"]);
+  });
+});
+
+describe("the files a chat's edits changed", () => {
+  it("lists each edited file once, the last edited first, with its lines summed; failed edits stay out", () => {
+    const files = editedFiles(transcriptTurns([
+      prompt("fix it", 0),
+      step("edit", "src/a.ts", 1, { step: { added: 3, removed: 1 } }),
+      step("read", "src/b.ts", 2),
+      step("edit", "src/b.ts", 3, { step: { added: 2 } }),
+      step("edit", "src/c.ts", 4, { error: true }),
+      answer("Done.", 5),
+      prompt("again", 6),
+      step("write", "src/a.ts", 7, { step: { added: 1, removed: 4 } }),
+      answer("Done again.", 8),
+    ]));
+    expect(files).toEqual([
+      { path: "src/a.ts", edits: 2, added: 4, removed: 5 },
+      { path: "src/b.ts", edits: 1, added: 2, removed: 0 },
+    ]);
   });
 });
