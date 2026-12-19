@@ -1,6 +1,6 @@
 # 3D model viewer (STL · OBJ · PLY · GLB) — plan
 
-Status: plan, implementation running (2026-12-19). Handoff:
+Status: steps A–C and review on develop (2026-12-19); step W (Worker) running. Handoff:
 `docs/model_viewer_handoff.md`.
 
 ## Why
@@ -291,6 +291,71 @@ strings, which step A fixes first.
 | 2 | B | `src/components/embed/ModelView.tsx`, `fileViewer/lazyViewers.ts`, `FileViewerPane.tsx`, tests, filemap row |
 | 3 | C | `mobile-web/src/components/ModelViewer.tsx`, `OutboxViewer.tsx`, phone CSS, tests, filemap row |
 | Reviewer | all | whatever a confirmed bug needs |
+
+## Step W — Parse in a Worker (follow-up, user's choice 2026-12-19)
+
+Why: `parseModel` runs on the one webview's main thread, so a legitimate file
+near the caps (a ~60 MB OBJ) stalls every tab for seconds, and a parse that
+runs away cannot be stopped. Staffing (the user's choice): **one implementer,
+then the safety evaluator re-checks.**
+
+Fixed decisions:
+
+- W1 **Same-origin module worker file**, built by Vite from
+  `new Worker(new URL("./parseWorker.ts", import.meta.url), { type: "module" })`
+  in the shared core. No blob worker, no CSP change: the desktop and the web
+  page allow `worker-src 'self'`, and the phone's `script-src 'self'` covers a
+  worker file. Every bundle that ships the viewer (desktop, web, phone) gets the
+  worker as its own chunk, never in an entry chunk; set `worker.format: "es"` in
+  each Vite config if the build needs it.
+- W2 **The API stays `parseModel` → `ParsedModel`.** It parses in the worker when
+  `Worker` exists, else on the main thread as now (tests, jsdom). It never falls
+  back to the main thread after the worker *ran*: a `ModelError` comes back as
+  that error; a worker crash, a load failure of the worker script, or a
+  malformed reply all become `parse_failed`. A hostile file gets no second go on
+  the UI thread.
+- W3 **One worker per parse**, terminated once the reply is in or the parse is
+  cancelled. Add `signal?: AbortSignal` to `ParseOptions`: abort terminates the
+  worker and rejects. Hosts pass one and abort it on cancel/unmount/a new load
+  (no leaked `WebCore: Worker` threads; see the pdf.js Worker leak). A hard
+  timeout of 60 s terminates it too (`parse_failed`, detail "took too long").
+- W4 **The caller's buffer is not detached unless it says so.**
+  `transfer?: boolean` in `ParseOptions`: true transfers the bytes into the
+  worker; false (default) posts a copy. The phone keeps its buffer (it hands it
+  to `onBytes` for offline save); the desktop's per-load buffer may transfer.
+  The byte cap is checked on the main thread before any copy or post.
+- W5 **All of the parse moves:** byte cap, preflight, the loaders, normals,
+  the GLB flattening and the triangle/bounds re-count of `finish`. The reply is
+  plain data: per mesh its name, matrix, attributes (typed array, itemSize,
+  normalized; interleaved ones de-interleaved), index, groups and material
+  index; a whitelist of material properties; textures as **encoded image bytes
+  plus their sampler and mapping** (no `ImageBitmap`, no fetch, no `<img>` in
+  the worker). All buffers go in the transfer list, deduplicated. The main
+  thread rebuilds the scene and decodes the images through the existing
+  `BlobTextureLoader`/`BlobGate` path (`<img>` under `img-src blob:`), so
+  texture decoding stays where the CSP already allows it.
+- W6 **The main thread does not trust the reply's shape.** Before building it
+  checks types and structure without walking per element: known message kind,
+  typed-array kinds, itemSize 1–4, array length a multiple of itemSize, index
+  count a multiple of 3, groups within range, mesh/material/texture counts and
+  triangle total within the caps, texture mime `image/png`/`image/jpeg`/
+  `image/webp`, total pixels (if the reply carries dimensions) within the
+  existing budget. Anything else is `parse_failed`. (WebGL bounds-checks index
+  values itself.)
+- W7 **Hosts change little:** pass `signal` (and `transfer` on the desktop).
+  The reload backoff and the "changed · Reload" notice stay as they are.
+- W8 **Phone offline:** the worker chunk is in the service worker's precache
+  list like every other asset (check `stamp-sw` lists it), so an offline
+  reopen parses in the worker too.
+- W9 Tests: the worker's message handler is a plain exported function, tested
+  directly (every format, a textured GLB, every `ModelError` code crossing back);
+  serialize → validate → rebuild round-trips; the validator refuses each
+  malformed shape in W6; abort and timeout terminate (fake `Worker`); hosts pass
+  `signal`. Build check: grep the built bundles that the worker chunk exists
+  per bundle and that `WebGLRenderer` is still in no entry chunk.
+
+Not in scope: a long-lived worker pool, `OffscreenCanvas` rendering, any CSP
+change, changing the caps.
 
 ## Verification
 
