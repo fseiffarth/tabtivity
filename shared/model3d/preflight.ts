@@ -459,7 +459,7 @@ export function checkGlbBounds(parts: GlbParts, maxTriangles: number, host: Mode
   const textures = asArray(json.textures).map(asRecord);
   const used = new Set<string>();
   let uploaded = 0;
-  const useTexture = (index: unknown): void => {
+  const countTexture = (index: unknown): void => {
     const t = textures[uint(index) ?? -1];
     if (!t) return;
     const ext = asRecord(t.extensions);
@@ -475,7 +475,7 @@ export function checkGlbBounds(parts: GlbParts, maxTriangles: number, host: Mode
   const walkMaterial = (value: unknown, depth: number): void => {
     if (depth > 6 || !isObj(value)) return;
     for (const [key, v] of Object.entries(value)) {
-      if (isObj(v) && /texture$/i.test(key) && uint(v.index) !== undefined) useTexture(v.index);
+      if (isObj(v) && /texture$/i.test(key) && uint(v.index) !== undefined) countTexture(v.index);
       else if (isObj(v)) walkMaterial(v, depth + 1);
     }
   };
