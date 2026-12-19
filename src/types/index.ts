@@ -975,6 +975,10 @@ export interface Settings {
   /** EXPERIMENTAL: Claude's trace spans as a second, separate token source in the
    *  recap (`services::claude_otel`, `docs/claude_otel_tokens_plan.md`). */
   claude_otel_tokens?: boolean;
+  /** EXPERIMENTAL: the local-model runtimes besides Ollama (llama.cpp, LM Studio,
+   *  Lemonade, oMLX, OpenAI-compatible, vLLM on a machine). Off hides every way in
+   *  (`lib/agents/otherRuntimes`); saved runtimes and tabs open on one stay. */
+  other_runtimes?: boolean;
   /** When true (the default), Claude agent tabs are spawned with `--remote-control`
    *  so the running session can be monitored/steered from the Claude app/web. Only
    *  Claude supports this flag; other agents ignore the setting. */
@@ -1184,6 +1188,9 @@ export interface Settings {
    *  (`stores/agents/readerSideChat`). Unset → off. Rides in the backend's
    *  `extra` catch-all. */
   reader_side_chat?: boolean;
+  /** The session overview beside a wide agent Chat (`ReaderOverview`). Unset →
+   *  on. Rides in the backend's `extra` catch-all. */
+  reader_overview?: boolean;
   /** @deprecated Read-only fallback for {@link Settings.side_panel_open}; nothing
    *  writes it any more (it rides in the backend's `extra` catch-all). */
   side_panel_pinned?: boolean;
@@ -1706,6 +1713,9 @@ export interface ProjectEntry {
   /** Tab messaging's idle wake (`commands::tabs_mcp`): a tab with new unread
    *  messages gets the host's fixed notice queued once it is idle. Absent = off. */
   tab_messages_wake?: boolean;
+  /** Helper subagents an agent tab asks for start without the approval card
+   *  (`commands::tabs_mcp`, `tab_helpers_auto`). Absent = off. */
+  tab_helpers_auto?: boolean;
   git_push_mcp?: GitPushMcpPolicy;
   /** The Tabtivity MCP lanes this project's agent tabs are not handed
    *  (`services::project_lanes`); absent or empty = every lane on. */
@@ -2004,6 +2014,45 @@ export interface ExportSetReport {
   path: string;
   bytes: number;
   members: ExportSetMember[];
+  /** The box section's outcome; absent when no box was asked for. */
+  box?: ExportBoxOutcome;
+}
+
+/** How the box section of a set export went. A failure here leaves the
+ * members in the set. */
+export interface ExportBoxOutcome {
+  name: string;
+  /** Files carried: folder files and conversation files. */
+  files: number;
+  skippedCount: number;
+  /** What was left out, named. */
+  skipped: SkippedEntry[];
+  /** Why the box is not in the set. */
+  error: string | null;
+}
+
+/** `preview_box_export` — what a box export would carry, with every switch on. */
+export interface BoxExportPreview {
+  boxId: string;
+  name: string;
+  /** The box's members (registered projects), in box order. */
+  memberIds: string[];
+  hasFolder: boolean;
+  folderFiles: number;
+  folderBytes: number;
+  tabs: number;
+  agentHistoryFiles: number;
+  agentHistoryBytes: number;
+}
+
+/** What a box section carries, recorded at export. */
+export interface BoxContents {
+  folder: boolean;
+  session: boolean;
+  agentHistory: boolean;
+  files: number;
+  bytes: number;
+  skipped: number;
 }
 
 /** `project-export-set` progress event payload. */
@@ -2031,6 +2080,54 @@ export interface SetInfo {
   members: SetMemberInfo[];
   suggestedParent: string;
   suggestedMirrorParent: string;
+  /** The box the set was exported from. */
+  box?: SetBoxInfo;
+}
+
+/** The box section of a set, as the import dialog shows it. */
+export interface SetBoxInfo {
+  name: string;
+  /** `#rrggbb`. */
+  color: string | null;
+  /** Member entry names (`projects/…`) in box order. */
+  members: string[];
+  contents: BoxContents;
+  /** Saved tabs in the box's session. */
+  tabs: number;
+  /** A box here with that name: the projects join it and none of the box's
+   * own state is applied. */
+  existingBoxId: string | null;
+  /** The box section could not be read; the members still import. */
+  error: string | null;
+}
+
+/** `import_box_from_set`'s request: run after the set's projects landed. */
+export interface ImportBoxRequest {
+  bundlePath: string;
+  members: ImportedBoxMember[];
+  restoreSession?: boolean;
+  restoreAgentHistory?: boolean;
+}
+
+/** A set member as it landed: its entry name and the id it landed under. */
+export interface ImportedBoxMember {
+  member: string;
+  projectId: string;
+}
+
+/** `import_box_from_set`'s answer. */
+export interface ImportBoxResult {
+  box: ProjectBox;
+  /** The projects joined a box of that name already here; none of its own
+   * state was applied. */
+  joinedExisting: boolean;
+  folder: string | null;
+  files: number;
+  tabsRestored: number;
+  tabsDowngraded: number;
+  agentFiles: number;
+  /** Machine tokens, worded as `transfer.boxNote.*`. */
+  notes: string[];
 }
 
 /** `inspect_project_bundle` — a picked file is one project or a set. */

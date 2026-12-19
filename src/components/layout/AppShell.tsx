@@ -36,6 +36,7 @@ import { useRendererWatchdog } from "../../lib/window/rendererWatchdog";
 import { livePanelToggleLabel } from "../../lib/shortcuts/shortcutHint";
 import { CenterPanel } from "./CenterPanel";
 import { HeaderBar } from "./HeaderBar";
+import { StatusBar } from "./StatusBar";
 import { LanternQuay } from "../lantern/LanternQuay";
 import { LanternThreads } from "../lantern/LanternThreads";
 import { LanternTide } from "../lantern/LanternTide";
@@ -69,6 +70,8 @@ import { AgentContinueHost } from "./AgentContinueHost";
 import { AgentCronHost } from "./AgentCronHost";
 import { AgentScheduleHost } from "./AgentScheduleHost";
 import { AgentTabStopHost } from "./AgentTabStopHost";
+import { TabHelperRequestsHost } from "./TabHelperRequests";
+import { TabHelperHost } from "./TabHelperHost";
 import { TabMessagesHost } from "./TabMessagesHost";
 import { TimerLeaseHost } from "./TimerLeaseHost";
 import { WorkspacePatchHost } from "./WorkspacePatchHost";
@@ -356,7 +359,7 @@ export function AppShell() {
   const activeId = useProjectsStore((s) => s.activeId);
   const rootDir = useProjectsStore((s) => s.rootDir);
   const scope = useTabsStore((s) => s.scope);
-  const { workspace, classic, focusing, compact } = useWorkspaceLayout(scope);
+  const { workspace, focusing, compact } = useWorkspaceLayout(scope);
   // A narrow split borrows the overlay, without enabling hover or changing
   // the user's preference for the next wide workspace.
   const overlay = autoHide || compact;
@@ -1348,7 +1351,7 @@ export function AppShell() {
         {panelTarget && !manuallyHidden && (
           <SidePanel
             open={revealPanel}
-            railViewSwitcher={classic}
+            railViewSwitcher
             overlay={overlay}
             side={panelSide}
             width={panelWidth}
@@ -1426,7 +1429,7 @@ export function AppShell() {
                     onClick={() => onRailActivate(view)}
                   >
                     <Icon />
-                    {classic && <SideViewKey n={index} />}
+                    <SideViewKey n={index} />
                   </button>
                 );
               })}
@@ -1496,6 +1499,9 @@ export function AppShell() {
         )}
       </div>
       <LanternTide />
+      {/* The window's foot: apps, menus, machine state, the clock and the
+          active project's context, under everything (the Tide included). */}
+      <StatusBar />
       <LanternThreads />
       <VpnPasswordPrompt />
       {/* Windows: the once-per-machine "agents run with your full rights"
@@ -1554,6 +1560,8 @@ export function AppShell() {
       {/* Agent print requests (`services::print_mcp`): a popup wherever the
           user is, since nothing prints until they approve it. */}
       <PrintRequestsHost />
+      <TabHelperRequestsHost />
+      <TabHelperHost />
       {/* "A new version is out" (the daily release check's stored answer). */}
       <AppUpdateCard />
       {/* The agent warm-up cron (Manage CLIs → Scheduled warm-up). Renders

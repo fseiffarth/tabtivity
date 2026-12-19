@@ -76,6 +76,12 @@ pub struct FileChange {
     /// command, so another process's edit made meanwhile can be in it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shell: bool,
+    /// A [`Self::shell`] change to a file the command does not name
+    /// ([`names_file`]): most likely another process's edit (a second agent
+    /// in the same folder, while this one waited on its tests). Diffs lists
+    /// it; a list of what the agent changed leaves it out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unnamed: bool,
 }
 
 /// What `agent_tab_changes` answers: always a value, never an error.
@@ -485,8 +491,9 @@ pub fn read_changes(path: &Path, kind: Store, version: Option<&str>, limit: usiz
         Store::Claude | Store::Copilot => 0,
     };
     let (text, cut) = crate::services::agent_session::read_conversation_tail_from(&mut file, meta.len(), TAIL_BYTES, from)?;
+    let lines: Vec<&str> = text.lines().collect();
     let mut changes = Vec::new();
-    for line in text.lines() {
+    for (at, line) in lines.iter().enumerate() {
         // Most records are no change: only parse the ones that may be.
         let candidate = match kind {
             Store::Claude => line.contains("\"toolUseResult\"") && (line.contains("\"filePath\"") || line.contains("\"bashEditDiff\"")),
@@ -500,7 +507,16 @@ pub fn read_changes(path: &Path, kind: Store, version: Option<&str>, limit: usiz
             continue;
         };
         match kind {
-            Store::Claude => claude_changes(&value, true, &mut changes),
+            Store::Claude => {
+                let from = changes.len();
+                claude_changes(&value, true, &mut changes);
+                if changes[from..].iter().any(|change| change.shell) {
+                    let command = claude_command_of(&value, &lines[..at]).unwrap_or_default();
+                    for change in changes[from..].iter_mut().filter(|change| change.shell) {
+                        change.unnamed = !names_file(&command, &change.path);
+                    }
+                }
+            }
             Store::Codex => codex_changes(&value, &mut changes),
             Store::Copilot => copilot_changes(&value, &mut changes),
         }
@@ -573,6 +589,71 @@ fn claude_changes(value: &Value, shell: bool, out: &mut Vec<FileChange>) {
         };
         out.push(FileChange { shell: true, ..change(path, kind, String::new(), at()) });
     }
+}
+
+/// The shell command whose result `value` is: the `tool_use` of its id, in the
+/// nearest record before it (`earlier`). `None` when the read starts past it.
+fn claude_command_of(value: &Value, earlier: &[&str]) -> Option<String> {
+    let id = value
+        .pointer("/message/content")?
+        .as_array()?
+        .iter()
+        .find_map(|block| block.get("tool_use_id").and_then(Value::as_str))?;
+    earlier.iter().rev().filter(|line| line.contains("\"tool_use\"") && line.contains(id)).find_map(|line| {
+        let record = serde_json::from_str::<Value>(line).ok()?;
+        let block = record
+            .pointer("/message/content")?
+            .as_array()?
+            .iter()
+            .find(|block| block.get("id").and_then(Value::as_str) == Some(id))?;
+        block.pointer("/input/command").and_then(Value::as_str).map(str::to_string)
+    })
+}
+
+/// Whether `command` names the file at `path`: its name, alone or at the end
+/// of a path that fits `path`'s own, or — for a name put together in the
+/// command (`f"i18n/{lang}.ts"` over `en`, `de`) or matched by a `*` — its
+/// folder with the name's stem as a word, or with a `*` behind it.
+fn names_file(command: &str, path: &str) -> bool {
+    let (command, path) = (command.replace('\\', "/"), path.replace('\\', "/"));
+    let (folders, leaf) = path.rsplit_once('/').unwrap_or(("", &path));
+    if leaf.is_empty() {
+        return false;
+    }
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
+    let in_path = |c: char| word(c) || matches!(c, '.' | '/' | '@' | '~');
+    let leaf_named = command.match_indices(leaf).any(|(at, _)| {
+        if command[at + leaf.len()..].starts_with(word) {
+            return false;
+        }
+        let start = command[..at].char_indices().rev().take_while(|(_, c)| in_path(*c)).last().map_or(at, |(from, _)| from);
+        let mut named = &command[start..at + leaf.len()];
+        // `$DIR/en.ts`: what the variable holds is not known, the rest counts.
+        if command[..start].ends_with('$') {
+            named = named.split_once('/').map_or(named, |(_, rest)| rest);
+        }
+        while let Some(rest) = ["../", "./", "~/", "/"].iter().find_map(|lead| named.strip_prefix(lead)) {
+            named = rest;
+        }
+        path == named || path.strip_suffix(named).is_some_and(|before| before.ends_with('/'))
+    });
+    if leaf_named {
+        return true;
+    }
+    let folder = folders.rsplit('/').next().unwrap_or_default();
+    let stem = leaf.split('.').next().unwrap_or_default();
+    if folder.is_empty() || stem.is_empty() {
+        return false;
+    }
+    let folder = format!("{folder}/");
+    command.contains(&folder)
+        && (command.contains(&format!("{folder}*"))
+            || command.match_indices(stem).any(|(at, _)| {
+                let after = &command[at + stem.len()..];
+                // `en.tsx` is another file's whole name, not the stem alone.
+                let other = after.strip_prefix('.').is_some_and(|rest| rest.starts_with(word));
+                !command[..at].ends_with(word) && !after.starts_with(word) && !other
+            }))
 }
 
 /// Claude's structured hunks (`structuredPatch`, `bashEditDiff`'s `hunks`) as
@@ -852,6 +933,7 @@ pub(crate) fn change(path: &str, kind: &str, mut diff: String, at: Option<String
         cut,
         moved_to: None,
         shell: false,
+        unnamed: false,
     }
 }
 
@@ -949,6 +1031,69 @@ mod tests {
         // The tree diff can hold another process's edits: not the chat's own paths.
         let own = scan_paths(&path, Store::Claude).unwrap();
         assert_eq!(own.iter().map(String::as_str).collect::<Vec<_>>(), ["/p/b.rs"]);
+    }
+
+    #[test]
+    fn a_shell_change_to_a_file_its_command_does_not_name_is_marked_unnamed() {
+        let call = |id: &str, command: &str| {
+            serde_json::json!({"type": "assistant", "message": {"role": "assistant", "content": [
+                {"type": "tool_use", "id": id, "name": "Bash", "input": {"command": command}}]}})
+            .to_string()
+        };
+        let result = |id: &str, files: &[&str]| {
+            serde_json::json!({"type": "user",
+                "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": ""}]},
+                "toolUseResult": {"stdout": "", "bashEditDiff": {"files": [], "changedFiles": files}}})
+            .to_string()
+        };
+        // Waiting on the gates while another agent edits, then an own edit with
+        // another's beside it; the last result's command is not in the read.
+        let (_dir, path) = write_lines(&[
+            call("t1", "scripts/gates-job.sh wait /tmp/job --timeout 570"),
+            result("t1", &["/p/src/mail.rs"]),
+            call("t2", "sed -i 's/a/b/' src/app.css"),
+            result("t2", &["/p/src/app.css", "/p/src/mail.rs"]),
+            result("t3", &["/p/src/app.css"]),
+        ]);
+        let read = read_changes(&path, Store::Claude, None, DEFAULT_LIMIT).unwrap();
+        let marked: Vec<_> = read.changes.iter().map(|c| (c.path.as_str(), c.shell, c.unnamed)).collect();
+        assert_eq!(
+            marked,
+            [
+                ("/p/src/mail.rs", true, true),
+                ("/p/src/app.css", true, false),
+                ("/p/src/mail.rs", true, true),
+                ("/p/src/app.css", true, true),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_command_names_a_file_by_its_path_its_name_or_its_folder_and_stem() {
+        let path = "/p/src/lib/i18n/en.ts";
+        for command in [
+            "sed -i s/a/b/ src/lib/i18n/en.ts",
+            "cd src/lib/i18n && sed -i s/a/b/ en.ts",
+            "cat > /p/src/lib/i18n/en.ts <<'E'",
+            "sed -i s/a/b/ ./src/lib/i18n/en.ts",
+            "cat > \"$DIR/en.ts\"",
+            "for l in en de; do sed -i s/a/b/ src/lib/i18n/$l.ts; done",
+            "sed -i s/a/b/ src/lib/i18n/*.ts",
+        ] {
+            assert!(names_file(command, path), "{command}");
+        }
+        for command in [
+            "",
+            "npm test",
+            "sed -i s/a/b/ src/lib/i18n/de.ts",
+            "sed -i s/a/b/ docs/en.ts",
+            "cat src/lib/i18n/en.tsx src/lib/i18n/open.ts",
+            "echo en",
+        ] {
+            assert!(!names_file(command, path), "{command}");
+        }
+        assert!(names_file(r"type C:\p\src\a.rs", r"C:\p\src\a.rs"));
+        assert!(names_file("touch größe.md", "/p/größe.md"));
     }
 
     #[test]

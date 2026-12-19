@@ -44,7 +44,7 @@ owes (passed, failed, pending or not run, with an optional note); the detail
 pane words it as reported by the agent at a time, and the app runs or verifies
 nothing. `tab_request_attention` is how an agent says it cannot go on without
 you: one question (up to 500 characters) that shows in **Needs you** as **Agent
-asks**, in the header badge and in the detail pane. It is only a notice, with
+asks**, in the status bar's cockpit badge and in the detail pane. It is only a notice, with
 no options or answer: clicking it opens that tab's conversation, where you
 answer as usual, and **Dismiss** hides it for good (the same question sent
 again stays hidden). A tab the app already detects as asking is counted once.
@@ -78,36 +78,112 @@ Local agent tabs of one project can leave each other short messages through
 the tab messaging MCP (`tabtivity-mcp call tabs …` for CLIs that do not list it
 as their own tool). Ask an agent to list the other tabs (`tabs_list`), send
 one of them a message (`tabs_send`) or read its inbox (`tabs_inbox`). A
-message is plain text up to 4,000 characters for one tab; it stays unread
-until the recipient acknowledges it and disappears after 24 hours or when the
-app quits.
+message is plain text up to 4,000 characters for one tab, or for all tabs of
+the same kind at once (`to: all`, a post on the project's board). It stays
+unread until the recipient acknowledges it and is kept across an app restart:
+a read message goes after 24 hours, an unread one or a board post after 7
+days. Each message says who wrote it: another agent tab, you (typed in the
+app) or the app itself (an event such as a claim overlap). A chain of agent
+tabs answering each other stops after six hops unless you speak.
+
+To keep tabs out of each other's way, an agent can say which files or
+folders it works on (`tabs_claim`, four hours, ended when its tab closes) and
+see which files each tab has changed and not yet committed (`tabs_files`).
+`tabs_list` also shows each tab's turn state and its current activity line.
+A claim is a courtesy: nothing is locked, and an overlap only tells the
+earlier tab.
 
 A message reaches the other agent as written by another agent tab, never as
-your prompt. The other agent learns of it when it reads its inbox, and a
-Claude tab sees a short hint beside your next prompt. To prompt an idle tab to
+your prompt. The other agent learns of it when it reads its inbox. A Claude,
+Codex or Copilot tab also gets one short fixed hint ("read your inbox") beside
+your next prompt, and while it is working, after its next finished tool: at
+most one a minute, and never the message text. Other agents hear of a message
+only when they read their inbox or you press Deliver. To prompt an idle tab to
 read its messages, open its row in the cockpit: **Messages** lists every
 message it sent or received, as written, and **Deliver** queues a fixed
 "read your inbox" notice that is typed once the tab is idle; the message text
-itself is never typed. **Clear** removes the project's messages. The tab's
+itself is never typed. The fold also lists the board posts that tab can read,
+your own posts to it (marked **You**) and the app's events about it, and
+**Open board** jumps to the project's Board (below). **Clear** removes the
+project's messages. The tab's
 hover card shows how many are unread.
 
+The whole project's traffic is on its **Board**: open the cockpit's **Projects**
+view and expand the project's row (the arrow before its name). The Board lists
+what each tab claims, with a warning where two tabs claim or changed the same
+path; then one timeline, oldest first, of board posts, your own posts (marked
+**You**), messages between tabs and the app's events, each with sender,
+recipient and whether it was read; then a box to write to all tabs or to one
+tab. What you post there is stored as yours: the tabs read it in their inbox
+and weigh it like a prompt from you, idle tabs are asked to read it with the
+same fixed notice as Deliver, and your text is never typed into a tab. While a
+chain of agent replies is running, or after you pressed **Stop**, the row
+shows **round n of 6** with **Stop** (no tab is woken by a message until you
+type into a tab, post, or press **Resume**; messages still arrive) and
+**Resume**.
+
+An agent tab can also ask for a **helper**: another agent CLI or model that
+works on one task in the project's folder. A card appears at the bottom of the
+window with the tab, the project and each request: the task exactly as the
+agent wrote it (it is the agent's text, not yours), the CLI and a model you may
+change, and **Approve** or **Reject** for each request or for all of that
+tab's at once; **Later** puts the card off until another request arrives.
+Nothing starts until you approve, and the asking tab finds the outcome in its
+inbox. A tab may have four requests waiting and four helpers running, a
+project six running, and a helper cannot ask for a helper. In Manage CLIs, a
+per-project switch (off by default) starts requests inside those limits
+without a card. An approved helper starts as an agent session of its own, in
+the same fence and with its CLI's own permission mode, but it is never a tab:
+it is not in the tab bar, the layout or any count. It reads its task as a
+message from the asking tab (the app types only the fixed "read your inbox"
+sentence for it), answers that tab by message, and the asking tab is told when
+the helper's turn ends and then goes on by itself, also with the wake switched
+off. Such a conversation obeys the same six-round bound and **Stop** as tab
+messages. Closing the asking tab ends its helpers; a helper does not come back
+after a restart.
+
+A running helper shows in the asking tab's Chat where that CLI's own
+subagents show: a pill in the dock under the chat and a row in the Subagents
+list, on any CLI, also after the tab's own turn ended. Open it to read its
+conversation. With it open, the message box writes into the helper's own
+session (not the asking tab's), **Stop** stops its turn, **Terminal** shows its
+own screen in a window (for a sign-in or a permission question its CLI asks),
+and **End** closes it. The phone lists and reads a helper like any subagent but
+takes no words for it.
+
+When a helper's CLI asks a question that needs you (a permission or a choice),
+its pill and its Subagents row show the same needs-you mark as a tab, and the
+asking tab does too, in the tab bar and the cockpit: answer it in the helper's
+**Terminal**. The phone marks the helper's row and takes no answer. Only CLIs
+that report their turn to the app show it (Claude, Codex once its hooks are
+trusted, Copilot, Antigravity, OpenCode); a helper on another CLI waits
+unmarked.
+
 Only tabs of the same project on this computer reach each other. Tabs of
-another project, box tabs, the Root console, Tabby, and remote, worker, VM
-and container tabs do not. In a project set to **Local models only**, its
+another project, box tabs, the Root console, Tabby, and remote, worker and VM
+tabs do not. On Linux, the agent tabs of a project that runs in a container
+join too, through a socket the app mounts read-only into that project's own
+container (only for a container created while this window is running, and
+only if `curl` is in the image): they use it with `tabtivity-mcp call tabs …`,
+nothing else of the app is reachable that way, and a container whose network
+is set to none stays out. Inside one container the tabs identify
+themselves by their token alone, so a container tab could pose as another
+tab of the same container; it cannot reach another project or the other kind
+of tab. In a project set to **Local models only**, its
 local tabs reach only each other; elsewhere local-model tabs and cloud agent
-tabs never mix. An agent is limited to 30 sends and 120 list or inbox calls an
-hour.
+tabs never mix. An agent is limited to 30 sends (10 of them board posts), 60 claims,
+30 file reads and 120 list or inbox calls an hour.
 
 Manage CLIs → Tabtivity tools → **Let agent tabs of a project message each other
 (MCP)** is on by default; off, running tabs' calls are refused. Below it, each
 project has an off-by-default switch to wake idle tabs: with it on, a tab that
 gets new unread messages is sent the fixed notice by itself once idle, at
-most six times an hour.
+most twelve times an hour.
 
 ## Install an agent CLI
 
-1. Open the **Agents** view of the Cockpit window (the header's Agents
-   button) — or hover the **Models & agents** button in the header (chip icon)
+1. Open the **Agents** view of the Cockpit window (the status bar's Agents
+   button) — or hover the **Models & agents** button in the status bar (chip icon)
    and pick **Manage CLIs…**. The same list is also in **Settings → Agents →
    Manage CLIs**.
 2. Find the agent. Installed ones are listed first; use the search box for
@@ -420,10 +496,13 @@ Chat when OpenCode or Claude Code drives it.
   phone), and a finished turn ends in a **Finished · took …** line. A
   slash command shows as a thin rule marked **Session** (it applies to the
   prompts after it) or **Once**.
-- For a local-model OpenCode tab, and a Tabby chat on OpenCode, the turn's
-  reasoning, tool calls and the words between them sit in one **work block**
-  with time, calls, files edited and failures; each call has a verb, its
-  subject and expand and **Diff** buttons.
+- For Claude, Codex, Copilot, Gemini, Antigravity, Muse, Cursor, a local-model
+  OpenCode tab and a Tabby chat on OpenCode, the turn's tool calls, the words between them and the reasoning
+  the CLI writes out sit in one **work block** with time, calls, files
+  edited and failures; each call has a verb, its subject and result. Click
+  (or tap) a row to open its detail: the reasoning that led to it, a
+  command's output, a search's hits or the error. Edits have a **Diff**
+  button.
 - A prompt still queued behind a busy turn shows **Send now** (Claude sends
   it into the turn with its own Ctrl+X Ctrl+S, so a running command moves to
   the background; Codex takes it in at its next step; OpenCode stops the turn)
@@ -457,7 +536,8 @@ search field); a pick changes this session, and the list's **Default for new
 tabs** part changes what new sessions of the CLI start on. Copilot's list
 scrolls, so the chip reads all of it first ("Reading the rest of the list…");
 a pick there applies to this session only (Copilot's `/config model` sets the
-default), and a model under **Unavailable models** cannot be picked. **Status** and
+default), and a model under **Unavailable models** cannot be picked. Models
+Antigravity greys out because your plan lacks them are greyed here too. **Status** and
 **Context** (Claude and Codex show /status, Claude /context) open the session's
 meters. A remaining-percent chip says how much context is left, and limit chips
 show the 5-hour, weekly and, for Claude, Fable weekly allowance with the time

@@ -87,6 +87,7 @@ use crate::tauri_host::Ctx;
 use crate::schema::project::RemoteSpec;
 use crate::services::ssh_exec::shell_quote;
 
+pub mod box_section;
 pub mod set;
 
 use super::projects::{
@@ -2279,7 +2280,8 @@ pub async fn export_project_set(
     req: set::ExportSetRequest,
 ) -> Result<set::ExportSetReport, String> {
     app_core::rt::try_blocking("export", move || {
-        let count = req.project_ids.len();
+        // The box, when there is one, is one step after the projects.
+        let count = req.project_ids.len() + usize::from(req.box_id.is_some());
         let emit = |index: usize, id: &str, phase: &str, done: u64, total: u64| {
             ctx.emit(
                 set::SET_PROGRESS_EVENT,
@@ -2300,6 +2302,21 @@ pub async fn export_project_set(
         result
     })
     .await
+}
+
+/// What a box export would carry, for the export dialog. Walks the box
+/// folder: on the blocking pool.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn preview_box_export(box_id: String) -> Result<box_section::BoxExportPreview, String> {
+    app_core::rt::try_blocking("export", move || box_section::preview_box_export_blocking(box_id)).await
+}
+
+/// Create (or join) the box a project set carries, after the set's projects
+/// were imported one by one. Here rather than in `box_section.rs` for the
+/// same reason as [`export_project_set`].
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn import_box_from_set(req: box_section::ImportBoxRequest) -> Result<box_section::ImportBoxResult, String> {
+    app_core::rt::try_blocking("import", move || box_section::import_box_from_set_blocking(req)).await
 }
 
 // ── Import ────────────────────────────────────────────────────────────────

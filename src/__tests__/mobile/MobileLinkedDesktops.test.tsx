@@ -1,5 +1,5 @@
 /**
- * Settings → Mobile → Linked desktops (`docs/phone_multi_desktop_plan.md`,
+ * Settings → Mobile → Advanced options → Linked desktops (`docs/phone_multi_desktop_plan.md`,
  * Phase 2): the add check mirrors the sidecar's `linked.rs`, the list is one
  * whole-block write that keeps the block's other fields, and the block's
  * other writers (host on/off, Serve detection, Lock down) carry it.
@@ -99,11 +99,16 @@ describe("Mobile settings — linked desktops", () => {
     loaded: true,
   });
   const addressInput = () => screen.findByRole("textbox", { name: /Address of another computer/ });
+  /** Linked desktops sits in the page's Advanced options fold. */
+  const renderOpen = async (user = userEvent.setup()) => {
+    render(<MobileSettings />);
+    await user.click(screen.getByRole("button", { name: "Advanced options" }));
+    return user;
+  };
 
   it("refuses another tailnet with a reason and writes nothing", async () => {
     host();
-    const user = userEvent.setup();
-    render(<MobileSettings />);
+    const user = await renderOpen();
     await user.type(await addressInput(), "https://laptop.other.ts.net");
     await user.click(screen.getByRole("button", { name: "Link" }));
     expect(await screen.findByText(/Only computers on this computer's own tailnet/)).toBeTruthy();
@@ -112,8 +117,7 @@ describe("Mobile settings — linked desktops", () => {
 
   it("adds and removes in whole-block writes that keep the other fields", async () => {
     host({ root_devices: ["phone-1"], local_models: false });
-    const user = userEvent.setup();
-    render(<MobileSettings />);
+    const user = await renderOpen();
     expect(screen.getByText(OWN, { selector: "code" })).toBeTruthy();
     await user.type(await addressInput(), "https://Laptop.example.ts.net/{Enter}");
     await waitFor(() => expect(hostWrites()).toHaveLength(1));
@@ -137,7 +141,7 @@ describe("Mobile settings — linked desktops", () => {
 
   it("asks for a ts.net Serve address before offering to link", async () => {
     host({ serve_origin: "https://desk.example.com" });
-    render(<MobileSettings />);
+    await renderOpen();
     expect(await screen.findByText(/Linking needs this computer's Tailscale Serve address/)).toBeTruthy();
     expect(screen.queryByRole("textbox", { name: /Address of another computer/ })).toBeNull();
   });

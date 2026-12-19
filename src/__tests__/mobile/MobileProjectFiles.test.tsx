@@ -554,12 +554,22 @@ describe("Mobile project — read-only file browser", () => {
     render(<Project id="p1" back={() => {}} terminal={() => {}} />);
     const sheet = await openDrawer();
     const menu = within(sheet).getByRole("menu", { name: "Project menu" });
-    expect(within(menu).getAllByRole("menuitem").map((row) => row.textContent)).toEqual([expect.stringMatching(/^Git/)]);
+    expect(within(menu).getAllByRole("menuitem").map((row) => row.textContent)).toEqual([expect.stringMatching(/^Git/), expect.stringMatching(/^Board/)]);
     expect(within(sheet).getByRole("button", { name: "Open the project's files" })).toBeTruthy();
     // A row puts the drawer away for the sheet it opens.
     fireEvent.click(within(menu).getByRole("menuitem", { name: /^Git/ }));
     expect(screen.queryByRole("dialog", { name: "Alpha" })).toBeNull();
     expect(await screen.findByRole("dialog", { name: "Git · Alpha" })).toBeTruthy();
+  });
+
+  it("opens the Board from the same menu, read-only", async () => {
+    vi.stubGlobal("fetch", hostWith(true));
+    render(<Project id="p1" back={() => {}} terminal={() => {}} />);
+    const sheet = await openDrawer();
+    const menu = within(sheet).getByRole("menu", { name: "Project menu" });
+    fireEvent.click(within(menu).getByRole("menuitem", { name: /^Board/ }));
+    expect(screen.queryByRole("dialog", { name: "Alpha" })).toBeNull();
+    expect(await screen.findByRole("dialog", { name: "Board · Alpha" })).toBeTruthy();
   });
 
   it("puts the drawer away on a left-to-right swipe over it", async () => {

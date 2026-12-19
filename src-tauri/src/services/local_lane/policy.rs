@@ -249,3 +249,23 @@ pub fn mcp_route(method: &str, target: &str) -> Result<&'static str, Refusal> {
     }
     Ok(allowed)
 }
+
+// ── The container socket ────────────────────────────────────────────────────
+
+/// The one path a project's container socket forwards (`tabs_socket`): the tab
+/// messages lane. Deliberately not part of [`MCP_ALLOWED`], which the cut-network
+/// fences share: a cut tab never reaches `/mcp/tabs`, and a container tab never
+/// reaches the cockpit, help or markup lanes through its socket.
+pub const TABS_ONLY: &str = "/mcp/tabs";
+
+/// The path a container socket request may be forwarded to, or the refusal.
+pub fn tabs_route(method: &str, target: &str) -> Result<&'static str, Refusal> {
+    let path = target_path(target).ok_or_else(|| Refusal::new(400, "This request target is not a plain path."))?;
+    if path != TABS_ONLY {
+        return Err(Refusal::new(403, format!("`{path}` is not reachable through this socket: it carries the tab messages lane only.")));
+    }
+    if method != "POST" {
+        return Err(Refusal::new(405, format!("`{path}` takes POST.")));
+    }
+    Ok(TABS_ONLY)
+}

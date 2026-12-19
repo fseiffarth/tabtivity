@@ -166,6 +166,8 @@ pub enum Refusal {
     BadModel,
     /// A tab uid that is not uuid-shaped (it becomes a path component).
     BadUid,
+    /// A device id that is not a paired-phone id's shape ([`device_ok`]).
+    BadDevice,
     /// The profile needs the web lane and none was granted (the lane is off,
     /// or this process serves none).
     NoLane,
@@ -184,6 +186,7 @@ impl Refusal {
             Self::ModelRequired => "model_required",
             Self::BadModel => "bad_model",
             Self::BadUid => "bad_uid",
+            Self::BadDevice => "bad_device",
             Self::NoLane => "no_lane",
             Self::CodexCatalog => "codex_catalog",
             Self::Config => "config",
@@ -199,6 +202,7 @@ impl std::fmt::Display for Refusal {
             Self::ModelRequired => write!(f, "Pick a local model for this {name} chat."),
             Self::BadModel => write!(f, "That model name is not valid."),
             Self::BadUid => write!(f, "That {name} chat has an invalid id."),
+            Self::BadDevice => write!(f, "That {name} chat names an invalid device."),
             Self::NoLane => write!(f, "{name}'s web tools are not available right now."),
             Self::CodexCatalog => write!(
                 f,
@@ -550,7 +554,7 @@ const CODEX_ENTRY_FIELDS: &[(&str, CodexField)] = &[
     // the JS `exec`/`wait` pair), `multi_agent_version` and
     // `multi_agent_reasoning_effort` (the `collaboration.*` sub-agent tools).
     // Left out of the entry, a model gets its tools plainly (`web_search`, the
-    // deferred help server) and none of those; verified on 0.169.0 to 0.178.0
+    // deferred help server) and none of those; verified on 0.169.0 to 0.179.0
     // (`scripts/verify-cli/codex/tools_offered.py`). The `-c` keys alone change
     // nothing on a model whose entry names them.
 ];
@@ -971,19 +975,27 @@ fn local_line(driver: &str, model: &str, cmd: &str) -> Result<crate::services::l
 /// `launch` is persisted as the record's `assistant` block. It carries no
 /// `args`, `env` or `scheduleTargetId` (the scope's layout rules drop them
 /// anyway; the spawn rebuilds `TAB_UID` from `sessionId`). `request_hash` is
-/// the phone's idempotency key (`mobileRequestHash`). Validates `launch` and
-/// `uid` and creates nothing on disk.
+/// the phone's idempotency key (`mobileRequestHash`). `device` is the paired
+/// phone the chat is made for ([`DEVICE_KEY`]); `None` is the desktop's chat.
+/// Validates `launch`, `uid` and `device` and creates nothing on disk.
 pub fn new_chat_record(
     state_dir: &Path,
     launch: &AssistantLaunch,
     uid: &str,
     request_hash: Option<&str>,
+    device: Option<&str>,
 ) -> Result<TabEntry, Refusal> {
     validate_launch(launch)?;
     let cwd = chat_dir(state_dir, uid)?;
     let mut extra: HashMap<String, serde_json::Value> = HashMap::new();
     extra.insert("kind".into(), serde_json::json!("agent"));
     extra.insert(ASSISTANT_KEY.into(), serde_json::to_value(launch).map_err(|_| Refusal::Config)?);
+    if let Some(device) = device {
+        if !device_ok(device) {
+            return Err(Refusal::BadDevice);
+        }
+        extra.insert(DEVICE_KEY.into(), serde_json::json!(device));
+    }
     extra.insert("tmuxSession".into(), serde_json::json!(tmux_session_for(uid)));
     // The window's `launchedAt` (tells this tab's own OpenCode session from a
     // folder's older ones); a headless create stamps the same.
@@ -1017,6 +1029,20 @@ pub fn tmux_session_for(uid: &str) -> String {
 
 /// The tab record's key for its [`AssistantLaunch`].
 pub const ASSISTANT_KEY: &str = "assistant";
+
+/// The tab record's key for the device a chat belongs to. Tabby is one chat
+/// per device: the desktop's chats carry no such key, a phone's carry its
+/// paired device id, and each surface shows only its own (the phone's
+/// catalog through `discovery::Catalog::for_device`, the window through
+/// `isDesktopAssistantChat`).
+pub const DEVICE_KEY: &str = "assistantDevice";
+
+/// A device id a chat record may carry: the shape `mobile_control::auth`
+/// mints. Anything else is dropped from a stored record (the chat is then the
+/// desktop's) and refused for a new one.
+pub fn device_ok(id: &str) -> bool {
+    crate::services::mobile_control::auth::valid_device_id(id)
+}
 
 /// The validated launch a persisted tab record carries, or `None` for a tab
 /// the scope must not keep: no `assistant` block, one that fails the strict
@@ -1214,7 +1240,7 @@ mod tests {
                 let grant = lane();
                 let refused = launch_line(&wanted, &ctx(home.path(), Some(&grant))).unwrap_err();
                 assert!(matches!(refused, Refusal::BadModel | Refusal::ModelRequired), "{cli:?} {bad:?} {refused:?}");
-                assert!(new_chat_record(Path::new("state"), &wanted, UID, None).is_err(), "{cli:?} {bad:?}");
+                assert!(new_chat_record(Path::new("state"), &wanted, UID, None, None).is_err(), "{cli:?} {bad:?}");
             }
         }
         // A local profile needs a model; a cloud one does not.
@@ -1584,7 +1610,7 @@ mod tests {
     /// A real entry names `tool_mode: code_mode_only` (every tool behind the
     /// JS `exec`/`wait` pair) and `multi_agent_version` (the `collaboration.*`
     /// sub-agent tools): neither reaches the catalog, since the chat is
-    /// offered the web tools and the help docs only (Codex 0.169.0 to 0.178.0:
+    /// offered the web tools and the help docs only (Codex 0.169.0 to 0.179.0:
     /// `tools_offered.py` shows no `exec`, `wait` or `collaboration.*` with
     /// them gone; `features.multi_agent=false` alone changes nothing).
     #[test]
@@ -1807,7 +1833,7 @@ mod tests {
     fn a_new_chat_record_is_an_agent_tab_with_a_validated_launch() {
         let state = Path::new("state");
         let wanted = launch(AssistantCli::OpenCodeLocal, Some("qwen3:8b"));
-        let tab = new_chat_record(state, &wanted, UID, Some("hash-1")).unwrap();
+        let tab = new_chat_record(state, &wanted, UID, Some("hash-1"), None).unwrap();
         assert_eq!(tab.cmd, "opencode");
         assert_eq!(tab.cwd, chat_dir(state, UID).unwrap().to_string_lossy());
         assert_eq!(tab.session_id.as_deref(), Some(UID));
@@ -1820,20 +1846,28 @@ mod tests {
         assert_eq!(record_launch(&tab), Some(wanted.clone()));
         assert!(tab.label.contains("OpenCode") && tab.label.contains("qwen3:8b"));
         // Cloud: the CLI's own model, the binary named after the profile.
-        assert_eq!(new_chat_record(state, &launch(AssistantCli::ClaudeLocal, Some("m")), UID, None).unwrap().cmd, "claude");
-        let cloud = new_chat_record(state, &launch(AssistantCli::Codex, None), UID, None).unwrap();
+        assert_eq!(new_chat_record(state, &launch(AssistantCli::ClaudeLocal, Some("m")), UID, None, None).unwrap().cmd, "claude");
+        let cloud = new_chat_record(state, &launch(AssistantCli::Codex, None), UID, None, None).unwrap();
         assert_eq!((cloud.cmd.as_str(), cloud.label.as_str()), ("codex", "Codex"));
         assert!(!cloud.extra.contains_key("mobileRequestHash"));
         // Refusals: a bad uid, a bad model, a missing local model. Nothing is created.
-        assert_eq!(new_chat_record(state, &wanted, "../x", None).unwrap_err(), Refusal::BadUid);
-        assert_eq!(new_chat_record(state, &launch(AssistantCli::OpenCodeLocal, None), UID, None).unwrap_err(), Refusal::ModelRequired);
+        assert_eq!(new_chat_record(state, &wanted, "../x", None, None).unwrap_err(), Refusal::BadUid);
+        assert_eq!(new_chat_record(state, &launch(AssistantCli::OpenCodeLocal, None), UID, None, None).unwrap_err(), Refusal::ModelRequired);
+        // Tabby is one chat per device: a phone's chat names it, the desktop's none.
+        assert!(!tab.extra.contains_key(DEVICE_KEY));
+        let phone = "abcdefghijklmnopqrstuvwxyz_";
+        let mine = new_chat_record(state, &wanted, UID, None, Some(phone)).unwrap();
+        assert_eq!(mine.extra[DEVICE_KEY], phone);
+        for bad in ["", "short", "abcdefghijklmnopqrstuvwxy/_", "../../../../../../../../etc"] {
+            assert_eq!(new_chat_record(state, &wanted, UID, None, Some(bad)).unwrap_err(), Refusal::BadDevice, "{bad}");
+        }
         assert!(!state.exists());
     }
 
     #[test]
     fn a_stored_record_keeps_a_launch_only_when_it_still_validates() {
         let state = Path::new("state");
-        let good = new_chat_record(state, &launch(AssistantCli::Claude, Some("claude-opus-5")), UID, None).unwrap();
+        let good = new_chat_record(state, &launch(AssistantCli::Claude, Some("claude-opus-5")), UID, None, None).unwrap();
         assert!(record_launch(&good).is_some());
         let mutate = |f: &dyn Fn(&mut TabEntry)| {
             let mut tab = good.clone();

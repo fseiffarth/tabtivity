@@ -546,6 +546,11 @@ export interface TabEntry {
   // tab says (`launch_prep::assistant_gate`), so it is the tab's whole spawn
   // recipe; persisted, and kept on a restore only in that scope.
   assistant?: AssistantLaunch;
+  // The paired phone a Tabby chat belongs to (`services::assistant::DEVICE_KEY`):
+  // Tabby is one chat per device, so the desktop's view shows only chats with
+  // none (`isDesktopAssistantChat`) and the phone's catalog lists each phone its
+  // own. Set by the backend; persisted, and kept only in the assistant scope.
+  assistantDevice?: string;
 }
 
 /** See `TabEntry.localLaunch`. */
@@ -843,6 +848,8 @@ export interface SavedTabEntry {
   localRuntime?: string;
   // Persisted Tabby chat launch (see TabEntry.assistant).
   assistant?: AssistantLaunch;
+  // Persisted Tabby chat device (see TabEntry.assistantDevice).
+  assistantDevice?: string;
   // Persisted last-use mark (see TabEntry.lastUsedAt).
   lastUsedAt?: number;
   // Launched from a custom agent (see TabEntry.customAgent).

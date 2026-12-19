@@ -110,7 +110,7 @@ describe("Mobile bridge — agents on a saved local runtime", () => {
     });
     vi.mocked(listen).mockResolvedValue(() => {});
     useProjectsStore.setState({ projects: [paper], activeId: paper.id, loaded: true, activateProject: vi.fn(() => Promise.resolve()) } as never);
-    useSettingsStore.setState({ settings: {} as Settings, loaded: true });
+    useSettingsStore.setState({ settings: { other_runtimes: true } as Settings, loaded: true });
     made.mockReset();
     useTabsStore.setState({
       tabsByScope: { [paper.id]: [] },
@@ -153,6 +153,13 @@ describe("Mobile bridge — agents on a saved local runtime", () => {
     expect(await options()).not.toHaveProperty("local_runtimes");
     runtimes = [];
     expect(await options()).not.toHaveProperty("local_runtimes");
+  });
+
+  it("offers and starts nothing while the other runtimes are switched off on the desktop", async () => {
+    useSettingsStore.setState({ settings: {} as Settings, loaded: true });
+    expect(await options()).not.toHaveProperty("local_runtimes");
+    expect(await create({ local: "agent-local:rt-abcd1234:opencode", local_runtime: "rt-abcd1234" })).toMatchObject({ code: "runtime_not_found" });
+    expect(made).not.toHaveBeenCalled();
   });
 
   it("falls back to the first listed model when none is in memory, and says it is not ready", async () => {

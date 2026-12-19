@@ -10,7 +10,7 @@ not what Tabtivity does: every control and shortcut is where it was.
 
 ## Switch it on
 
-**Settings → General → Interface**: **Lantern** (the default) or **Classic**
+**Settings → Appearance & layout → Interface**: **Lantern** (the default) or **Classic**
 (the look Tabtivity had before Lantern). It restyles the main window and every popped-out window at
 once, in a night or day palette that follows your theme; a custom accent,
 corner style or Theme Customizer colour still wins. Back to Classic restores
@@ -19,8 +19,7 @@ breathing halos and flights; reduced motion in your system settings does the
 same. On the phone it is **This device → Interface** (**Same as desktop**,
 **Classic** or **Lantern**, and full or calm motion).
 
-**Pane layout** on each tab bar (**Focus pane**, **Split with terminal**)
-works as in Classic; Focus keeps the Quay and the Tide in view (see
+**Focus pane** on each tab bar works as in Classic; Focus keeps the Quay and the Tide in view (see
 `tabs-and-panels`).
 
 ## Lamps
@@ -95,4 +94,6 @@ Tap a lamp (on Home, a Quay card or a chat's header) to bloom it: **Answer**,
 the bloom also names the tab, rings the lamp with the files the tab changed and
 the ones it sent with `tabtivity-send`, and shows the chat's latest turns (scroll
 up and earlier ones load as you go) with a field to message the tab: the words
-go in as a held prompt at the agent's next idle point. Calm motion lists the same rows in a sheet instead.
+go in as a held prompt at the agent's next idle point. While the tab is asking
+a question, **Answer in chat** takes the field's place and opens the question;
+in a chat's header, **Answer** scrolls to it. Calm motion lists the same rows in a sheet instead.

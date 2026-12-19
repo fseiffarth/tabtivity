@@ -24,7 +24,7 @@ export type ProjectHost = "local" | "remote" | "container" | "vm";
  * agents alone (a remote project's shell would run on the remote host), or
  * nothing. Absent from an older desktop is `all`. */
 export type CreateVerdict = "all" | "agents" | "none";
-export interface ProjectRow { id: string; label: string; status: string; kind?: ScopeKind; host?: ProjectHost; /** A `remote` project that keeps no copy on the desktop: its tabs run and its files live on its machines alone. Absent otherwise. */ remote_only?: boolean; /** The project is set to Local models only: the ＋ sheet offers the local model's agents and shells, no cloud rows. Absent otherwise (and from an older host). */ local_models_only?: boolean; /** With `local_models_only`: Cut network is on. Absent otherwise. */ cut_network?: boolean; live_sessions: number; /** Its listed tabs whose session is not running (open on the desktop, ended or not started); absent at zero and from an older host. */ inactive_sessions?: number; /** How many of its agent tabs are working, waiting on a decision, or done; absent when none is. */ agents?: AgentCounts; last_activity?: number; /** Root only: staged root-agent proposals awaiting a decision — which is made at the desk, never here. */ pending_reviews?: number; git?: GitDot; /** A box row only: the row ids of its member projects this phone may list, in the box's order (Home's box layout); absent from an older host. */ members?: string[]; /** A box's detail only: the members a tab can start in (`places` — the opaque id a create names back as `place`, the member's name, `copy` for a local copy of a remote project), and how many other members are no place. Absent from the list, from a box with none and from an older host. */ places?: PlaceRow[]; places_hidden?: number }
+export interface ProjectRow { id: string; label: string; status: string; kind?: ScopeKind; host?: ProjectHost; /** A `remote` project that keeps no copy on the desktop: its tabs run and its files live on its machines alone. Absent otherwise. */ remote_only?: boolean; /** The project is set to Local models only: the ＋ sheet offers the local model's agents and shells, no cloud rows. Absent otherwise (and from an older host). */ local_models_only?: boolean; /** With `local_models_only`: Cut network is on. Absent otherwise. */ cut_network?: boolean; live_sessions: number; /** Its listed tabs whose session is not running (open on the desktop, ended or not started); absent at zero and from an older host. */ inactive_sessions?: number; /** How many of its agent tabs are working, waiting on a decision, or done; absent when none is. */ agents?: AgentCounts; last_activity?: number; /** Root only: staged root-agent proposals awaiting a decision — which is made at the desk, never here. */ pending_reviews?: number; git?: GitDot; /** A box row only: the row ids of its member projects this phone may list, in the box's order (Home's box layout); absent from an older host. */ members?: string[]; /** A box's detail only: the members a tab can start in (`places` — the opaque id a create names back as `place`, the member's name, `copy` for a local copy of a remote project), and how many other members are no place. Absent from the list, from a box with none and from an older host. */ places?: PlaceRow[]; places_hidden?: number; /** A project row only: its tags, for the tag dots, the tag filter and the search. Absent when none and from an older host. */ tags?: string[] }
 /** One member of a box a tab can start in (`ProjectRow.places`). */
 export interface PlaceRow { id: string; name: string; copy?: true }
 export type AgentStatus = "working" | "question" | "interrupted" | "done";
@@ -136,6 +136,46 @@ export async function getGitOverview(projectId: string, signal?: AbortSignal): P
     throw reason;
   }
 }
+/** A project's tab messages and file claims, read-only (`protocol::MobileBoard`):
+ * tabs are this phone's public tab ids (null: a tab it does not see), texts
+ * are already masked by the host. The round counter and Stop are the
+ * desktop's. */
+export interface BoardTab { id: string; label: string }
+export interface BoardEvent { event: string; tab: string | null; paths?: string[]; status?: string }
+export interface BoardMessage {
+  id: string;
+  kind: "tab" | "user" | "host";
+  from: string | null;
+  to: string | null;
+  board: boolean;
+  atMs: number;
+  replyTo: string | null;
+  text: string;
+  event?: BoardEvent;
+  readBy: string[];
+  read: boolean;
+}
+export interface BoardClaim { tab: string; paths: string[]; note?: string; atMs: number }
+export interface MobileBoard {
+  on: boolean;
+  available: boolean;
+  tabs: BoardTab[];
+  messages: BoardMessage[];
+  claims: BoardClaim[];
+}
+
+/** The project's Board, read by the phone host from the project's mailbox file
+ * (window open or not). A host older than the route answers a bodiless 404 —
+ * `{ outdated: true }`. */
+export async function getBoard(projectId: string, signal?: AbortSignal): Promise<MobileBoard | { outdated: true }> {
+  try {
+    return await api<MobileBoard>(`/api/v1/projects/${encodeURIComponent(projectId)}/board`, { signal });
+  } catch (reason) {
+    if (reason instanceof ApiError && reason.status === 404 && reason.code === "request_failed") return { outdated: true };
+    throw reason;
+  }
+}
+
 /** One file of the Diverged list. `id` names it to the routes below; `path`
  * is display text. */
 export interface DivergedRow {
@@ -1169,11 +1209,13 @@ export interface StepFacts {
 
 export interface TranscriptEntry {
   /** `interrupted`: the user cut the turn off; `text` is the CLI's own words.
-   * `thinking`: the model's reasoning, only in the read of a local-model
-   * OpenCode tab (`agent_tab_transcript`'s `thinking`), drawn folded.
-   * `step`: one tool call of that same read — `role` the tool, `text` what it
-   * worked on (a project-relative path, a pattern, a shell call's own
-   * description, never its command), `running`/`error` its state. */
+   * `thinking`: the model's reasoning where the CLI writes it out (a
+   * local-model OpenCode tab, Claude, Codex's summaries), only in the chats'
+   * read (`agent_tab_transcript`'s `thinking`), drawn folded.
+   * `step`: one tool call of that same read — `role` the tool in OpenCode's
+   * vocabulary (`read`, `edit`, `bash`, …), `text` what it worked on (a
+   * project-relative path, a pattern, a shell call's description or first
+   * command line — masked on the phone), `running`/`error` its state. */
   kind: "prompt" | "answer" | "agent" | "interrupted" | "thinking" | "step";
   text: string;
   /** On a slash-command `prompt`: what it left set, as the CLI confirmed it
@@ -1222,6 +1264,13 @@ export interface TranscriptEntry {
   /** On an `agent`: a Claude `Workflow` run, not one subagent — its handle
    * opens the run's agents as entries, and nothing can be typed to it. */
   workflow?: boolean;
+  /** On an `agent`: a helper the tab asked for (`tabs_helper`): a session of
+   * another CLI or model that is no tab, read through its own CLI. It takes
+   * words on the desktop only. */
+  helper?: boolean;
+  /** On a `helper`: its turn waits on the user's decision (its CLI's own hook
+   * said so). Absent when it does not or its CLI reports no turn state. */
+  decision?: boolean;
   /** On an `agent`: the linked worktree it works in (Claude's
    * `isolation: "worktree"`, or the one the session was in when it spawned
    * it); absent in the project folder's own checkout. */
@@ -1453,6 +1502,9 @@ export interface ChatChange {
   /** Recorded around a shell command, not by an editing tool: another
    * process's edit made meanwhile can be in it. */
   shell?: boolean;
+  /** The shell command does not name the file: most likely another process's
+   * edit. The Files list leaves it out; Diffs lists it. */
+  unnamed?: boolean;
   /** The file as the library rows it now, to open it by; absent for one the
    * library would not list: deleted since, in a worktree, a box's. */
   file?: PhoneMarkupFile;

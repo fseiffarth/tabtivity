@@ -206,8 +206,9 @@
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--bg-main) 50%, transparent);
 }
 
-/* Category editor modal: toggle chips for known tags + an add field. */
-.category-editor .category-chip-row {
+/* Tag chips (a project's Tags dialog, the tag manager, the export dialog's
+   tick-by-tag row, New project): toggle chips for known tags + an add field. */
+.category-chip-row {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -255,6 +256,73 @@
 .category-add-row input {
   flex: 1;
   min-width: 0;
+}
+.category-editor .dialog-actions-lead {
+  margin-right: auto;
+}
+button.category-chip.has-count .tag-chip-count {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+/* The tag manager: one row per tag — chip, how many projects, actions. */
+.tag-manager-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0;
+}
+.tag-manager-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.tag-manager-row .category-chip {
+  cursor: var(--cur-default, default);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tag-manager-count {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+.tag-manager-actions {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+/* The tag filter's pill: the selected box pill's shape, a # for the swatch. */
+.tag-filter-hash {
+  color: var(--box-color);
+  font-weight: 600;
+}
+
+/* Tags in the project search: a tag row's dot and a project row's tags. */
+.project-search-tag-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 5px;
+  flex-shrink: 0;
+}
+.project-search-tags {
+  display: inline-flex;
+  gap: 6px;
+  margin-left: 6px;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: normal;
+}
+.project-search-tag {
+  display: inline-flex;
+  align-items: center;
 }
 
 .pill-main {
@@ -454,6 +522,18 @@
 .box-chip-caret-btn:hover .box-chip-caret,
 .box-chip-caret-btn[aria-expanded="true"] .box-chip-caret {
   opacity: 1;
+}
+
+/* Hide mode's eye beside the caret (BoxScopeChip): the caret's own button
+   shape, one click leaves hide mode. */
+.box-chip-unhide-btn {
+  padding-right: 2px;
+  color: var(--accent);
+}
+.box-chip-unhide-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
 }
 
 /* "+N": the boxes past the width budget (or hidden from the row), counted on

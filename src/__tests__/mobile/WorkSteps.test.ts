@@ -28,8 +28,10 @@ describe("a local-model turn's work block", () => {
     expect(turns[block.last].kind).toBe("step");
     expect(turns[block.last + 1].text).toBe("Fixed.");
     expect(block.items.map((item) => item.kind === "calls" ? `${item.stepKind}×${item.steps.length}` : item.kind)).toEqual([
-      "thinking", "read×2", "text", "edit×1", "shell×1",
+      "read×2", "text", "edit×1", "shell×1",
     ]);
+    // The reasoning rides on the row it led to.
+    expect(block.items[0]).toMatchObject({ kind: "calls", thought: { text: "Look at the parser.", cut: false } });
     expect(block.summary).toMatchObject({ calls: 4, failed: 0, files: 1, added: 6, removed: 2, running: null });
     expect(block.summary.lastShell?.facts?.exit).toBe(0);
     // From its first record to the last call's end.
@@ -40,7 +42,20 @@ describe("a local-model turn's work block", () => {
     expect([...inside]).toEqual([2, 3, 4]);
   });
 
-  it("keeps its key while calls join it and its oldest are left out", () => {
+  it("puts reasoning on the call after it and keeps a row only where no call follows", () => {
+    const [block] = workBlocks(transcriptTurns([
+      prompt("go", 0),
+      thinking("First.", 1), thinking("Second.", 2), step("shell", "Run", 3),
+      thinking("Why.", 4), answer("Words.", 5), step("read", "a", 6),
+      thinking("Last.", 7),
+    ]));
+    expect(block.items.map((item) => item.kind === "calls" ? `${item.stepKind}${item.thought ? "+thought" : ""}` : item.kind)).toEqual([
+      "shell+thought", "thinking", "text", "read", "thinking",
+    ]);
+    expect(block.items[0]).toMatchObject({ thought: { text: "First.\n\nSecond." } });
+  });
+
+    it("keeps its key while calls join it and its oldest are left out", () => {
     const early = workBlocks(transcriptTurns([prompt("go", 0), step("read", "a", 1), step("read", "b", 2)]));
     const later = workBlocks(transcriptTurns([prompt("go", 0), step("read", "b", 2, { step: { dropped: 1 } }), step("grep", "x", 3, { running: true })]));
     expect(later[0].key).toBe(early[0].key);

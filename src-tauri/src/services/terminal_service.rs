@@ -461,6 +461,13 @@ pub(crate) fn sanitize_assistant_layout(tabs: &mut Vec<TabEntry>, state_dir: &Pa
         for key in ASSISTANT_DROPPED_KEYS {
             tab.extra.remove(*key);
         }
+        // The device the chat belongs to (absent: the desktop's): kept only in
+        // the shape a paired phone's id has, so a malformed one makes the chat
+        // the desktop's rather than anyone else's.
+        let device_key = crate::services::assistant::DEVICE_KEY;
+        if tab.extra.get(device_key).is_some_and(|v| !v.as_str().is_some_and(crate::services::assistant::device_ok)) {
+            tab.extra.remove(device_key);
+        }
         tab.extra.insert("kind".to_string(), Value::String("agent".to_string()));
         // Written back through the typed launch: nothing but its two fields.
         if let Ok(block) = serde_json::to_value(&launch) {
@@ -1674,6 +1681,27 @@ mod tests {
             assert_eq!(tab.extra["tmuxSession"], crate::services::assistant::tmux_session_for(CHAT_UID).as_str());
         }
         assert_eq!(tabs[1].extra["assistant"], serde_json::json!({ "cli": "claude", "model": "claude-opus-5" }));
+    }
+
+    #[test]
+    fn a_chat_keeps_its_device_only_in_a_paired_phone_id_shape() {
+        let key = crate::services::assistant::DEVICE_KEY;
+        let phone = "abcdefghijklmnopqrstuvwxyz0";
+        let with = |device: Value| {
+            let mut tab = planted_chat(serde_json::json!({ "cli": "claude" }));
+            tab.extra.insert(key.to_string(), device);
+            tab
+        };
+        let mut tabs = vec![
+            with(Value::String(phone.to_string())),
+            with(Value::String("../../etc".to_string())),
+            with(serde_json::json!(7)),
+            planted_chat(serde_json::json!({ "cli": "claude" })),
+        ];
+        sanitize_assistant_layout(&mut tabs, Path::new("state"));
+        assert_eq!(tabs.len(), 4, "a bad device drops the key, not the chat");
+        let devices: Vec<_> = tabs.iter().map(|t| t.extra.get(key).cloned()).collect();
+        assert_eq!(devices, [Some(Value::String(phone.to_string())), None, None, None]);
     }
 
     #[test]

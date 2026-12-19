@@ -21,9 +21,6 @@ pub(crate) fn pty_id_for(ctx: &Ctx, registry: &RegistryState, id: String) -> Str
 /// What `pty_spawn` tells the tab it launched.
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct PtySpawned {
-    /// The session name rode in on the launch argv (Claude's `--name`), so the
-    /// tab must not also type its `/rename` line.
-    pub named: bool,
     /// The tab's previous process died mid-turn (`agent_turn::bind_tab`): the
     /// tab starts out marked interrupted.
     pub interrupted: bool,
@@ -58,7 +55,6 @@ pub struct PtySpawned {
 pub async fn pty_spawn(
     ctx: Ctx,
     mut opts: PtyOptions,
-    session_name: Option<String>,
 ) -> Result<PtySpawned, String> {
     let registry = ctx.get::<RegistryState>();
     // For `services::pty_log`: what the tab asked to run, and whether this run
@@ -103,7 +99,7 @@ pub async fn pty_spawn(
     // The launch assembly is shared with the Mobile sidecar's headless spawn
     // (`services::launch_prep`); this command keeps what needs the window:
     // the registry's crash-loop guard, the PTY itself and its event.
-    let prepared = match crate::services::launch_prep::prepare(opts, session_name, Some(pool)).await {
+    let prepared = match crate::services::launch_prep::prepare(opts, Some(pool)).await {
         Ok(prepared) => prepared,
         Err(e) => {
             crate::services::pty_log::record("launch_failed", &log_id, &[("cmd", log_cmd), ("err", e.clone())]);
@@ -124,7 +120,7 @@ pub async fn pty_spawn(
     }
 
     let mcp_token_handed_out = prepared.mcp_token_handed_out();
-    let (named, interrupted, resting) = (prepared.named, prepared.interrupted, prepared.resting);
+    let (interrupted, resting) = (prepared.interrupted, prepared.resting);
     let mcp_stale = prepared.mcp_stale;
     let turn = prepared.live_turn.map(crate::services::agent_turn::TurnState::as_str);
     let checkpoint_key = prepared.checkpoint_key.clone();
@@ -197,7 +193,7 @@ pub async fn pty_spawn(
             });
         }
     }
-    result.map(|()| PtySpawned { named, interrupted, attached: false, resting, turn, checkpoint_key, mcp_stale })
+    result.map(|()| PtySpawned { interrupted, attached: false, resting, turn, checkpoint_key, mcp_stale })
 }
 
 /// Whether a server client's spawn of `id` would join the tab another client

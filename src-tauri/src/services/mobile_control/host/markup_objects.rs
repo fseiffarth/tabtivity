@@ -48,6 +48,12 @@ impl Scope {
         self.tab_record(target?).map(|tab| tab.public.id.clone())
     }
 
+    /// The project's tabs this phone sees (the Board maps saved tab ids to
+    /// their public ids through them).
+    pub(super) fn tabs(&self) -> &[ResolvedTab] {
+        &self.tabs
+    }
+
     pub(super) fn tab_record(&self, target: &str) -> Option<&ResolvedTab> {
         if target.is_empty() {
             return None;

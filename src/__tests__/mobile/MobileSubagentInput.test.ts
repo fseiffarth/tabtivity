@@ -247,6 +247,29 @@ describe("readTasksDialog", () => {
     ])).toEqual([{ cursor: true, task: "probe" }]);
   });
 
+  it("reads the finished row of 2.1.351 and nothing of a running task's details (captured on 2.1.348 and 2.1.351)", () => {
+    // A single running task: `/tasks` opens its details at once, with no list to read.
+    expect(readTasksDialog([
+      "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔",
+      "  probe",
+      "  general-purpose · 14s · 110 tokens · 1 tool · Sonnet 5.5",
+      "  Progress",
+      "  › Bash(python3 -c 'import time; time.sleep(30)')",
+      "  Prompt",
+      "  STUB:CALL Bash {\"command\": \"python3 -c 'import time; time.sleep(30)'\", \"description\": \"probe\"}",
+      "  ← to go back · x to stop · f to foreground · enter/space to close · esc to close",
+    ])).toBeNull();
+    // The same task once it finished: the list, its `Earlier in this session` line not a row.
+    expect(readTasksDialog([
+      "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔",
+      "  Background",
+      "    Completed",
+      "  ❯ ✔ probe   done · Sonnet 5.5",
+      "      Earlier in this session (0)",
+      "  ↑/↓ to navigate · enter to view · esc to close",
+    ])).toEqual([{ cursor: true, task: "probe" }]);
+  });
+
   it("is null when the bottom of the screen is anything else", () => {
     expect(readTasksDialog(CAPTURED)).toBeNull();
   });

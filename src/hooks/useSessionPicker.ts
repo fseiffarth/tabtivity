@@ -199,6 +199,7 @@ export function useSessionPicker({ tab, ptyId, agentLabel, typeKeys }: {
         && previous.current === next.current
         && previous.options[previous.current]?.description === next.options[next.current]?.description
         && previous.options.length === next.options.length
+        && previous.options.every((option, at) => option.unavailable === next?.options[at].unavailable)
         && previous.hidden === next.hidden ? previous : next));
     };
     read();
@@ -373,7 +374,7 @@ export function useSessionPicker({ tab, ptyId, agentLabel, typeKeys }: {
   const answerLive = (index: number) => {
     if (!step) return;
     const option = step.options.find((entry) => entry.index === index);
-    if (!option) return;
+    if (!option || option.unavailable) return;
     answeredOnce.current = true;
     if (copilot && picker) {
       // Mid-walk the list is not all known: held, by its label, until it is
@@ -420,7 +421,7 @@ export function useSessionPicker({ tab, ptyId, agentLabel, typeKeys }: {
     }
     // A remembered row: held until the live picker draws it.
     const row = preview.options.find((entry) => entry.index === index);
-    if (row) setHeldPick({ label: row.label, ...(row.description ? { description: row.description } : {}) });
+    if (row && !row.unavailable) setHeldPick({ label: row.label, ...(row.description ? { description: row.description } : {}) });
   };
   const close = () => {
     walk.current?.hold();

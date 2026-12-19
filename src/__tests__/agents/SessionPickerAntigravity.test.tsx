@@ -11,6 +11,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   submit: vi.fn(async () => {}),
   rows: [] as string[],
+  /** Labels the screen draws dim, as the dialog greys a model outside the plan. */
+  dim: [] as string[],
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
 vi.mock("../../lib/agents/scheduledAgentInput", () => ({ submitScheduledAgentCommand: mocks.submit, holdSessionPicker: () => () => {} }));
@@ -20,11 +22,25 @@ vi.mock("../../lib/terminal/terminalRegistry", () => ({
     buffer: {
       active: {
         get length() { return mocks.rows.length; },
-        getLine: (row: number) => (mocks.rows[row] == null ? undefined : { isWrapped: false, translateToString: () => mocks.rows[row] }),
+        getLine: (row: number) => (mocks.rows[row] == null ? undefined : {
+          isWrapped: false,
+          translateToString: () => mocks.rows[row],
+          ...(mocks.dim.length > 0 ? { length: mocks.rows[row].length, getCell: (x: number) => cell(mocks.rows[row], x) } : {}),
+        }),
       },
     },
   }),
 }));
+
+function cell(text: string, x: number) {
+  const dim = x >= 2 && mocks.dim.some((label) => text.slice(2).startsWith(label));
+  return {
+    getChars: () => text[x], getWidth: () => 1, isDim: () => (dim ? 1 : 0),
+    isBold: () => 0, isItalic: () => 0, isUnderline: () => 0, isStrikethrough: () => 0, isInverse: () => 0, isInvisible: () => 0,
+    isFgDefault: () => true, isBgDefault: () => true, isFgPalette: () => false, isBgPalette: () => false,
+    isFgRGB: () => false, isBgRGB: () => false, getFgColor: () => 0, getBgColor: () => 0,
+  };
+}
 
 import { useSessionPicker } from "../../hooks/useSessionPicker";
 import type { TabEntry } from "../../stores/tabs";
@@ -71,6 +87,19 @@ describe("the Chat view's model list on Antigravity's dialog", () => {
   beforeEach(() => {
     mocks.submit.mockClear();
     mocks.rows = dialog(0);
+    mocks.dim = [];
+  });
+
+  it("lists models greyed for the plan as unavailable and sends no key for them", async () => {
+    mocks.dim = [MODELS[1]];
+    const { result, typeKeys } = mount();
+    act(() => result.current.open());
+    await waitFor(() => expect(result.current.shownStep?.options.map((option) => !!option.unavailable)).toEqual([false, true, false]));
+    act(() => result.current.choose(1));
+    expect(typeKeys).not.toHaveBeenCalled();
+    expect(result.current.busy).toBe(false);
+    act(() => result.current.choose(2));
+    expect(typeKeys).toHaveBeenCalledWith([DOWN, DOWN]);
   });
 
   it("lists the dialog's rows, which carry no numbers", async () => {

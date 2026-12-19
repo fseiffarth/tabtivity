@@ -1,5 +1,7 @@
 import { ADVANCED_TOUR_STEPS, TOUR_STEPS, type TourStep } from "./tour";
 import type { TranslationKey } from "./i18n";
+import type { Settings } from "../types";
+import { experimentalEnabled, type ExperimentalFlag } from "./experimental";
 import { chordLabel, modifierLabel, projectCycleLabels, resolveChord, type ShortcutAction } from "./shortcuts/shortcuts";
 
 /** A shortcut's default chord as prose names it ("Ctrl+Shift+A", "⇧⌘A"),
@@ -73,6 +75,13 @@ export interface Lesson {
   /** Finishing (or skipping) it sets `tour_completed` and stops the hints it
    *  taught — the quick tour only; every other lesson is replayable as is. */
   completesOnboarding?: true;
+  /** The experiment this lesson teaches: not offered while it is off (`lessonOffered`). */
+  experiment?: ExperimentalFlag;
+}
+
+/** Whether `lesson` is offered under these settings. */
+export function lessonOffered(lesson: Lesson, settings: Settings | null | undefined): boolean {
+  return !lesson.experiment || experimentalEnabled(settings, lesson.experiment);
 }
 
 /** The quick tour's lesson id — what the wizard's "Take a tour" and the
@@ -1370,6 +1379,7 @@ export const LESSONS: Lesson[] = [
     // other model lessons use), so the task waits for the view itself.
     id: "local-runtimes",
     category: "agentsModels",
+    experiment: "other_runtimes",
     titleKey: "lessons.localRuntimes.title",
     blurbKey: "lessons.localRuntimes.blurb",
     steps: [

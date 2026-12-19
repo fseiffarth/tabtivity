@@ -64,7 +64,7 @@ export async function hostAgentTabSpec(
   if (!item || !(agent.cmd in RESUMABLE_AGENTS)) return null;
   const open = useTabsStore.getState().tabsByScope[scope] ?? [];
   if (open.some((tab) => tab.sessionId === agent.sessionId && tab.cmd === agent.cmd)) return null;
-  const spec = buildStaticTabSpec(item, place.cwd ?? "", "", t);
+  const spec = buildStaticTabSpec(item, place.cwd ?? "", t);
   return {
     ...spec,
     ...place,

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
 import {
@@ -26,10 +26,13 @@ import { useGitDirtyStore, type GitDirtyState } from "../../stores/gitDirty";
 import { restoreProjectScope, useProjectsStore } from "../../stores/projects";
 import { hostStateOf, PRIMARY_HOST, useRemoteStatusStore, type ConnState } from "../../stores/remote/remoteStatus";
 import { useSyncStore } from "../../stores/remote/sync";
+import { useTabBoard, useTabMessagesStore } from "../../stores/tabMessages";
 import { useTabsStore } from "../../stores/tabs";
+import { holdTabMessages } from "../../lib/window/tabsMcp";
 import { EntryMenu, type MenuEntry } from "./EntryMenu";
-import { DotIcon, MoreIcon } from "../common/icons/Icon";
+import { ChevronDownIcon, ChevronRightIcon, DotIcon, MoreIcon } from "../common/icons/Icon";
 import { CockpitUntested } from "./CockpitUntested";
+import { ProjectBoard } from "./ProjectBoard";
 import { useCockpitNow, useCockpitScopes, usePushRequests } from "./useCockpitData";
 import { formatAgo } from "./cockpitFormat";
 
@@ -125,6 +128,23 @@ function gridClass(band: Band): string {
 function Row({ card, now, band }: { card: ProjectCard; now: number; band: Band }) {
   const t = useT();
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [boardOpen, setBoardOpen] = useState(false);
+  const itemRef = useRef<HTMLDivElement>(null);
+  // Only the small round counter is read for a closed row; the Board's own
+  // reads (messages, changed files) start when it is expanded.
+  const board = useTabBoard(card.id, card.loaded);
+  const asked = useCockpitStore((s) => s.boardAsked === card.id);
+  useEffect(() => {
+    if (!asked) return;
+    setBoardOpen(true);
+    useCockpitStore.getState().askBoard(null);
+    itemRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [asked]);
+  const chain = board && (board.held || board.round > 0) ? board : null;
+  const setHold = (hold: boolean) =>
+    void holdTabMessages(card.id, hold)
+      .then(() => useTabMessagesStore.getState().refreshBoard(card.id))
+      .catch(() => undefined);
   const kind = card.hostPinned && card.kind === "remote" ? "remoteOnly" : card.kind;
   const agents = agentsSummary(card.counts);
   const hosts = hostsSummary(card.hosts);
@@ -140,96 +160,127 @@ function Row({ card, now, band }: { card: ProjectCard; now: number; band: Band }
   ];
   const dim = !agents || (agents.working === 0 && agents.asking === 0);
   return (
-    <div
-      role="listitem"
-      aria-label={card.name}
-      className={`cockpit-prow ${gridClass(band)}`}
-      onClick={() => void openProject(card.id)}
-    >
-      <span className={`cockpit-state-mark state-${agents?.state ?? "idle"}`} aria-hidden>
-        <DotIcon />
-      </span>
-      <span className="cockpit-prow-name">
-        <button
-          type="button"
-          className="cockpit-prow-open"
-          title={t("cockpit.projects.open")}
-        >
-          {card.name}
-        </button>
-        <span className="cockpit-kind" title={t(KIND_LABEL[kind])}>{t(KIND_MARK[kind])}</span>
-      </span>
-      <span className={`cockpit-prow-agents${dim ? " dim" : ""}`}>
-        {agents && (
-          <>
-            {agents.working > 0 && <span className="working">{t("cockpit.projects.nWorking", { count: agents.working })}</span>}
-            {agents.asking > 0 && <span className="asking">{t("cockpit.projects.nAsking", { count: agents.asking })}</span>}
-            <span>{t("cockpit.projects.nAgents", { count: agents.total })}</span>
-          </>
-        )}
-      </span>
-      <span className="cockpit-prow-git" title={card.git ? t(GIT_LABEL[card.git]) : undefined}>
-        {card.git && (
-          <>
-            <span className={`cockpit-git-dot git-${card.git}`} aria-hidden>
-              <DotIcon />
-            </span>
-            <span>{t(GIT_WORD[card.git])}</span>
-          </>
-        )}
-        {card.pushPending > 0 && <span className="cockpit-chip">{t("cockpit.projects.push", { count: card.pushPending })}</span>}
-        {card.syncDiverged ? <span className="cockpit-chip">{t("cockpit.projects.sync", { count: card.syncDiverged })}</span> : null}
-      </span>
-      {band !== "narrow" && (
-        <span className="cockpit-prow-hosts" title={hostsTitle || undefined}>
-          {hosts?.kind === "single" && (
+    <div role="listitem" aria-label={card.name} ref={itemRef} onClick={() => void openProject(card.id)}>
+      <div className={`cockpit-prow ${gridClass(band)}`}>
+        <span className={`cockpit-state-mark state-${agents?.state ?? "idle"}`} aria-hidden>
+          <DotIcon />
+        </span>
+        <span className="cockpit-prow-name">
+          <button
+            type="button"
+            className="cockpit-prow-fold"
+            aria-expanded={boardOpen}
+            aria-label={t(boardOpen ? "tabsMcp.board.toggleHide" : "tabsMcp.board.toggle", { project: card.name })}
+            title={t(boardOpen ? "tabsMcp.board.toggleHide" : "tabsMcp.board.toggle", { project: card.name })}
+            onClick={(e) => {
+              e.stopPropagation();
+              setBoardOpen((open) => !open);
+            }}
+          >
+            {boardOpen ? <ChevronDownIcon /> : <ChevronRightIcon />}
+          </button>
+          <button
+            type="button"
+            className="cockpit-prow-open"
+            title={t("cockpit.projects.open")}
+          >
+            {card.name}
+          </button>
+          <span className="cockpit-kind" title={t(KIND_LABEL[kind])}>{t(KIND_MARK[kind])}</span>
+        </span>
+        <span className={`cockpit-prow-agents${dim ? " dim" : ""}`}>
+          {agents && (
             <>
-              <span className={`cockpit-lamp lamp-${hosts.host.ssh}`} aria-hidden>
-                <DotIcon />
-              </span>
-              <span>{hosts.host.label} · {t(LAMP_LABEL[hosts.host.ssh])}</span>
+              {agents.working > 0 && <span className="working">{t("cockpit.projects.nWorking", { count: agents.working })}</span>}
+              {agents.asking > 0 && <span className="asking">{t("cockpit.projects.nAsking", { count: agents.asking })}</span>}
+              <span>{t("cockpit.projects.nAgents", { count: agents.total })}</span>
             </>
           )}
-          {hosts?.kind === "many" && (
-            <span className={hosts.on === 0 ? "dim" : undefined}>
-              {hosts.on === 0
-                ? t("cockpit.projects.hostsAllOff", { count: hosts.total })
-                : t("cockpit.projects.hostsSomeOn", { on: hosts.on, count: hosts.total })}
-            </span>
-          )}
-          {card.runHost && <span className="dim">{hosts ? "· " : ""}{t("cockpit.projects.runHost", { host: card.runHost })}</span>}
         </span>
-      )}
-      {band === "wide" && (
-        <>
-          <span className="cockpit-prow-today">{card.timeTodaySecs ? formatWorkedTime(t, card.timeTodaySecs) : ""}</span>
-          <span className="cockpit-prow-last">{card.lastActivityAt !== undefined ? formatAgo(card.lastActivityAt, now) : ""}</span>
-        </>
-      )}
-      <span className="cockpit-prow-actions" onClick={(e) => e.stopPropagation()}>
+        <span className="cockpit-prow-git" title={card.git ? t(GIT_LABEL[card.git]) : undefined}>
+          {card.git && (
+            <>
+              <span className={`cockpit-git-dot git-${card.git}`} aria-hidden>
+                <DotIcon />
+              </span>
+              <span>{t(GIT_WORD[card.git])}</span>
+            </>
+          )}
+          {card.pushPending > 0 && <span className="cockpit-chip">{t("cockpit.projects.push", { count: card.pushPending })}</span>}
+          {card.syncDiverged ? <span className="cockpit-chip">{t("cockpit.projects.sync", { count: card.syncDiverged })}</span> : null}
+        </span>
         {band !== "narrow" && (
+          <span className="cockpit-prow-hosts" title={hostsTitle || undefined}>
+            {hosts?.kind === "single" && (
+              <>
+                <span className={`cockpit-lamp lamp-${hosts.host.ssh}`} aria-hidden>
+                  <DotIcon />
+                </span>
+                <span>{hosts.host.label} · {t(LAMP_LABEL[hosts.host.ssh])}</span>
+              </>
+            )}
+            {hosts?.kind === "many" && (
+              <span className={hosts.on === 0 ? "dim" : undefined}>
+                {hosts.on === 0
+                  ? t("cockpit.projects.hostsAllOff", { count: hosts.total })
+                  : t("cockpit.projects.hostsSomeOn", { on: hosts.on, count: hosts.total })}
+              </span>
+            )}
+            {card.runHost && <span className="dim">{hosts ? "· " : ""}{t("cockpit.projects.runHost", { host: card.runHost })}</span>}
+          </span>
+        )}
+        {band === "wide" && (
           <>
-            <button type="button" className="settings-btn sm" onClick={() => newAgentIn(card.id)}>{t("cockpit.projects.newAgent")}</button>
-            <button type="button" className="settings-btn sm" onClick={() => showAgentsOf(card.id)}>{t("cockpit.projects.agentsAction")}</button>
+            <span className="cockpit-prow-today">{card.timeTodaySecs ? formatWorkedTime(t, card.timeTodaySecs) : ""}</span>
+            <span className="cockpit-prow-last">{card.lastActivityAt !== undefined ? formatAgo(card.lastActivityAt, now) : ""}</span>
           </>
         )}
-        <button
-          type="button"
-          className="settings-btn sm cockpit-prow-more"
-          aria-label={t("cockpit.projects.more")}
-          title={t("cockpit.projects.more")}
-          aria-haspopup="menu"
-          aria-expanded={menu != null}
-          onClick={(e) => {
-            if (menu) return setMenu(null);
-            const rect = e.currentTarget.getBoundingClientRect();
-            setMenu({ x: rect.left, y: rect.bottom + 4 });
-          }}
-        >
-          <MoreIcon />
-        </button>
-      </span>
-      {menu && <EntryMenu x={menu.x} y={menu.y} entries={entries} onClose={() => setMenu(null)} />}
+        <span className="cockpit-prow-actions" onClick={(e) => e.stopPropagation()}>
+          {band !== "narrow" && (
+            <>
+              <button type="button" className="settings-btn sm" onClick={() => newAgentIn(card.id)}>{t("cockpit.projects.newAgent")}</button>
+              <button type="button" className="settings-btn sm" onClick={() => showAgentsOf(card.id)}>{t("cockpit.projects.agentsAction")}</button>
+            </>
+          )}
+          <button
+            type="button"
+            className="settings-btn sm cockpit-prow-more"
+            aria-label={t("cockpit.projects.more")}
+            title={t("cockpit.projects.more")}
+            aria-haspopup="menu"
+            aria-expanded={menu != null}
+            onClick={(e) => {
+              if (menu) return setMenu(null);
+              const rect = e.currentTarget.getBoundingClientRect();
+              setMenu({ x: rect.left, y: rect.bottom + 4 });
+            }}
+          >
+            <MoreIcon />
+          </button>
+        </span>
+        {menu && <EntryMenu x={menu.x} y={menu.y} entries={entries} onClose={() => setMenu(null)} />}
+      </div>
+      {chain && (
+        <div className="cockpit-prow-round" onClick={(e) => e.stopPropagation()}>
+          <span className="cockpit-meta">
+            {t("tabsMcp.board.round", { count: chain.round, max: chain.maxRounds })}
+            {chain.held ? ` · ${t("tabsMcp.board.stopped")}` : ""}
+          </span>
+          <button
+            type="button"
+            className="settings-btn sm"
+            title={t(chain.held ? "tabsMcp.board.resumeTitle" : "tabsMcp.board.stopTitle")}
+            onClick={() => setHold(!chain.held)}
+          >
+            {t(chain.held ? "tabsMcp.board.resume" : "tabsMcp.board.stop")}
+          </button>
+        </div>
+      )}
+      {boardOpen && (
+        <div onClick={(e) => e.stopPropagation()}>
+          <ProjectBoard scope={card.id} projectName={card.name} />
+        </div>
+      )}
     </div>
   );
 }

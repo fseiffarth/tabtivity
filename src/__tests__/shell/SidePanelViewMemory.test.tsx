@@ -91,7 +91,7 @@ async function renderPanel() {
 }
 
 describe("side panel view memory", () => {
-  it("uses the Classic rail as the only view switcher and keeps Files actions in the heading", async () => {
+  it("uses the rail as the only view switcher and keeps Files actions in the heading", async () => {
     settingsState.settings = { side_panel_view_by_project: { "proj-1": "sessions" } };
     await act(async () => { render(<SidePanel open railViewSwitcher />); });
     const heading = screen.getByRole("heading", { name: "Files" });

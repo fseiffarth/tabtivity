@@ -21,9 +21,9 @@ and the new version through the same probe, then compare the two labels.
 |------|---------------|
 | `flags.sh <cli> <label> <bin> [sub ...]` | `--version`, `--help`, each subcommand's `--help` → `flags/`; `diff -ru` two labels' `flags/` to see flags that moved. |
 | `tui.py <cli> <label> <name> [--step …] -- <bin> [args]` | Drives the TUI with steps (`sleep:`, `wait:TEXT[:SECS]`, `cap:`, `key:`, `type:`, `enter:`, `size:COLSxROWS`) and saves frames as `<name>/<frame>@<cols>x<rows>.esc`. `--home DIR` reuses a home (resume tests); `--env K=V`; `--stub openai\|gemini --port N` starts a stub. Default steps: one frame each at 120, 60 and 42 columns. |
-| `stub_openai.py <port> <log>` | OpenAI-compatible streaming model at `http://127.0.0.1:<port>/v1` (chat completions and `/v1/responses`) plus MCP at `/mcp/web` and `/mcp/help`. A prompt `STUB:CALL <tool> <json>` makes it call that tool, `STUB:SEQ a {…} ;; b {…}` several, `STUB:FAIL <status>` answers that HTTP status (400 is not retried, 500 is), `STUB:SLOW <secs>` sends nothing for that long first (a chat completion's first request of a turn: a stop before the first token); a Responses tool inside a namespace is `<namespace>.<tool>` (Codex's `multi_agent_v1.spawn_agent`; the GPT-6 family's `functions` namespace is plain names). It logs every request (offered tools, tool results; a chat completion also its `model` and every `STUBMARK-<WORD>` it carries), so you can force calls no real model would make. |
+| `stub_openai.py <port> <log>` | OpenAI-compatible streaming model at `http://127.0.0.1:<port>/v1` (chat completions and `/v1/responses`) plus MCP at `/mcp/web` and `/mcp/help`. A prompt `STUB:CALL <tool> <json>` makes it call that tool, `STUB:SEQ a {…} ;; b {…}` several, `STUB:FAIL <status>` answers that HTTP status (400 is not retried, 500 is), `STUB:SLOW <secs>` sends nothing for that long first (a chat completion's first request of a turn: a stop before the first token); a Responses tool inside a namespace is `<namespace>.<tool>` (Codex's `multi_agent_v1.spawn_agent`; the GPT-6 family's `functions` namespace is plain names). It logs every request (offered tools, tool results; a chat completion also its `model` and every `STUBMARK-<WORD>` it carries), so you can force calls no real model would make. `STUB_CACHED=<n>` (chat completions) reports n of its 100 prompt tokens as cached (OpenCode 2.6's cache-hit rate). |
 | `hookdump.py <log> <event>` | A hook command that appends its event, pid, environment names (and the tab, Copilot and hook-depth values) and stdin payload to a JSONL log. Register it for every event to see which fire, with what. |
-| `stub_anthropic.py <port> <log>` | Anthropic Messages API (`ANTHROPIC_BASE_URL=http://127.0.0.1:<port>`), streaming or not. `STUB:CALL`/`STUB:SEQ` as above (only in a request that offers tools), `STUB:ERR <status> <type>` answers that API error. Lets Claude run with no login and no paid turn. |
+| `stub_anthropic.py <port> <log>` | Anthropic Messages API (`ANTHROPIC_BASE_URL=http://127.0.0.1:<port>`), streaming or not. `STUB:CALL`/`STUB:SEQ` as above (only in a request that offers tools), `STUB:ERR <status> <type>` answers that API error. Each request's log line also lists every `STUBMARK-<WORD>` it carries (what a hook injected). Lets Claude run with no login and no paid turn. |
 | `stub_gemini.py <port> <log>` | Gemini streaming endpoint (`GOOGLE_GEMINI_BASE_URL`), answers `stub answer done`. A prompt `STUB:CALL <tool> <json>` anywhere in the current user turn (agy's `-p`
 adds a system message after the prompt) makes it call that tool once first, `STUB:FAIL` answers HTTP 500 (`STUB:FAIL <status>` that status, 429 a `RESOURCE_EXHAUSTED` quota answer; `STUB_FAIL_BODY=<file>` replaces its `error` object), `STUB:SLOW <secs>` waits first, `STUB:HOLD <secs>` beside a `STUB:CALL` waits before answering the tool's result (a screen mid-turn). `STUB_DECLS=<file>` writes the first request's tool declarations there. Each request's log line lists the tools offered and every `STUBMARK-<WORD>` the request carries (what a hook injected). |
 | `parsers/frames.probe.ts` | Replays every frame of two labels through the app's own readers (Reader live view, model pickers, decision lamp, cold-resume dialog, Antigravity picker/effort, phone sign-in) and lists the frames and fields that read differently. See below. |
@@ -111,7 +111,8 @@ gives its usage.
   that come before or beside a turn: `trust` and `imports` (their footers; 2.1.341
   lower-cases every key hint), `tasks` (`/tasks` over a running subagent), `ask` and
   `askmulti` (an `AskUserQuestion` answered in its free-text row with the Chat's
-  and phone's writes) and `remote` (`--remote-control`). `prompt.py`, `model.py`
+  and phone's writes), `remote` (`--remote-control`) and `auto`/`auto_esc` (the "Auto mode
+  can't check actions" screen at three widths, answered with Enter or Esc). `prompt.py`, `model.py`
   and `chat_send.py` now answer the trust and external-imports questions a binary
   asks of a folder under the repo (2.1.345 trusts no parent folder).
   `repo_trust.py <label> <bin> <port> [case…]` (no login, stub model) starts Claude in a
@@ -123,8 +124,27 @@ gives its usage.
   Enter, `turn_hooks.py`'s TUI cases stop on that default. `attach.py <label> <bin> <port>`
   (no login) sends a stream-json prompt with a picture and dumps the hook payload:
   2.1.348's `UserPromptSubmit` carries `attachments`.
+  `VERIFY_REPO_CALL='STUB:CALL Bash {…}'` makes `repo_trust.py` also type that call into a case
+  with no question and save the next screen (`call@…esc`, `call dialog:` in `result.txt`; `VERIFY_REPO_MODE=default` pins the mode, else the scratch
+  home opens in auto mode, where the stub has no classifier and a command gets "Auto mode can't
+  check actions in this session"): 2.1.349 asks before `git status`/`diff` in a trusted subfolder
+  of an untrusted repository (a three-row approval under a warning), 2.1.348 ran them;
+  `turn_hooks.py tui_auto` shows its hooks (`Notification` `agent_needs_input`, no
+  `PermissionRequest`). `repo_trust.py … home` makes the scratch HOME itself the repository (a
+  dotfiles repo): 2.1.352's approval of `git status` there names `claude --permission-mode manual`
+  as the way to trust it. `startup.py tasks` runs a Python sleep (2.1.349 stopped blocking a long
+  `sleep`, so the old `sleep 45` task now ran) and adds `done`, `/tasks` after it finished;
+  `otel.py … err` is a refused turn's span.
+- **Hook delivery** (`inject.py` in `claude/`, `codex/`, `copilot/`): `inject.py <label>
+  <bin> <port> [case…]` registers a hook that prints `STUBMARK-<WORD>`, runs a `-p`/`exec` turn
+  that calls one tool (`STUB:CALL`) against the stub and prints, per model request, the markers it
+  carried: a marker first seen in the request holding the tool result was injected mid-turn
+  (post-tool event), one in the first request beside the prompt (prompt event). Cases: the post-tool
+  hook printing JSON `additionalContext` or a bare word, the prompt hook likewise. No login, no
+  paid turn. It is the evidence for the tab-messages hint (`docs/third_party_update_checklist.md`
+  §1.7); Antigravity has `antigravity/inject.py` (written, never run: it needs a read-only copy of the binary); OpenCode and Muse have none yet.
 - **OpenCode** (`opencode/`): `round.sh <label> <bin> <port>` runs the whole
-  set below except `db.py` for one binary into `probe-<label>.log` (eight
+  set below except `db.py` for one binary into `probe-<label>.log` (eleven
   ports from `<port>`); run old and new at once, ports 100 apart, and diff the
   logs. `turns.py <label> <bin> <port> full|mini [ask|allow|deny]`
   forces tool calls through the stub in a tab-like home. The session plugin
@@ -179,7 +199,14 @@ gives its usage.
   `stopOpenCodeSubagent` over the pane (`parsers/subagentStop.probe.ts`).
   `scrollback.py <label> <bin> <port> [--standalone]` captures what `mini`
   writes into the terminal mid-turn and after a shell + read turn
-  (`VERBOSITY=`, `NO_PLUGIN=1` vary it). 2.3.2–2.5.0 print no tool lines at all.
+  (`VERBOSITY=`, `NO_PLUGIN=1` vary it). 2.3.2–2.5.0 print no tool lines at all. It must be
+  run with `--standalone`: without it `mini` starts a managed `serve --service` (and
+  its pty daemon) that outlives the run and makes the next binary's fail.
+  `nested.py <label> <bin> <port>` has a subagent spawn a subagent (2.6.0 raised the
+  default depth from 1 to 2) and prints the session tree, the offered `subagent` tool
+  per turn and the plugin's record and `<uid>.turn` word. `cache.py <label> <bin>
+  <port> full|mini [cached]` has the stub report cached tokens and captures the
+  status rows 2.6 extends (`80% cache`, `$0.00 sub`) at 120, 80, 60 and 40 columns.
   `takeback.py <label> <bin> <port> full|mini [case…]` holds an answer
   (`STUB:SLOW`), presses the Chat's Stop on it before the first token and
   reads what 2.4.2 hands back into the box, whether the session still stores
@@ -189,8 +216,12 @@ gives its usage.
   `VERIFY_OC_RESET=line` the line reset alone (the bug), and
   `VERIFY_OC_RESET_LINES` sizes the box reset. Keep its and `chat_send.py`'s
   `RESET` equal to what `agentInputWrites` writes.
+  `headless.py <label> <bin> <port>` is the tmux-free subset for Windows (run it with a real
+  `python.exe`, not the WindowsApps alias): two `opencode run` turns (one `write` call) against the stub, then
+  the store's tables, columns and row counts, part/message types, the plugin's record and `.turn`
+  word and the offered tools; diff two labels' output. It does not reach any TUI screen.
   Get a binary without installing it:
-  `npm pack @opencode/cli-linux-x64@<v>`, unpack, `package/bin/opencode`.
+  `npm pack @opencode/cli-linux-x64@<v>` (Windows: `@opencode/cli-windows-x64`, `opencode.exe`), unpack, `package/bin/opencode`.
   A bare `opencode models` starts a managed `serve --service` that outlives
   the call (and blocks the next version's with "port already in use"): run it
   as the app does, `models --standalone`, with a scratch HOME.
@@ -223,6 +254,17 @@ gives its usage.
   reached the model; `tabs` two tabs in one folder, each back on its own
   conversation; `format` whether a release runs the hook and sets
   `ANTIGRAVITY_AGENT` for tool commands (run it on every baseline).
+  `hooks.py fast` (1.6.0) sends the Chat's paste the moment the footer shows, on
+  a `--conversation`, a `--continue` and a bare launch, for hook discovery that
+  no longer blocks startup.
+  `server.py <label> <bin> <port>` (1.6.0, uses `<port>` and `<port>+1`) runs
+  `agy server status|start|stop` and `--server` offline and lists the processes
+  and sockets a bare launch leaves behind (none: `Shared Server` is off by
+  default; `server start` needs a saved login, so it stays unprobed).
+  `agentview.py <label> <bin> <port> [cols] [rows]` opens Agent View (Alt+[,
+  Alt+]), `agy agentview` and `agentViewOnStart`, and holds an approval to
+  capture the footer's `⚑ 1 needs you · alt+[ agents` tail at any width
+  (run it at 100, 60 and 44).
   `stub_gemini.py` forces the tool calls (`STUB:CALL <tool> <json>`).
   `steps.py <label> <bin> <port> [cols]` forces an `update_steps` call and
   holds the turn, for the step checklist (1.5.16) above the input box, and
@@ -315,6 +357,11 @@ gives its usage.
   decision lamp relies on a blocked tab painting only `[ ! ]`/`[ . ] Action
   Required | <thread> | <dir>` repaints (`titles.txt`, plus how often the
   screen text changed meanwhile).
+  `headless.py <label> <bin> <port>` (no tmux: Windows) runs one `codex exec` turn with a
+  `STUB:CALL exec_command` and a dumping hook on every event (`--dangerously-bypass-hook-trust`
+  goes before `exec`), and writes `events.txt` (hook events with payload keys) and `rollout.txt`
+  (record and payload types with keys); diff two labels. Run it with `-X utf8`; `-I` ignores
+  `PYTHONUTF8`, so `tools_offered.py` needs `python -I -X utf8` on Windows too.
 
 - **Copilot** (`copilot/`): `round.sh <label> <bin> <port>` runs every probe
   below for one binary into `probe-<label>.log` (five ports from `<port>`);
@@ -361,6 +408,15 @@ gives its usage.
   presses Enter at once, then Page Down and Enter on a second one: the clipped
   approval's hint (`pgdn/space to scroll`, or `to view before approving` over a
   shell command, which Enter does not answer yet) for the decision lamp.
+  `assisted.sh <label> <bin> [port]` types `/model` (under BYOK it opens the settings
+  pane, not the picker, which needs a signed-in account), switches the session to
+  Assisted Permissions through `/permissions` and forces a compound shell call
+  reading outside the folder: the `Allow path access` approval with its `Approval
+  check` row and `No (Esc)`; the stub gives no judge verdict, so a judge's summary
+  is not drawn. `help_topics.py <label> <bin> [topic…]` saves `help config`,
+  `environment`, `permissions`, `providers`, `logging`, `monitoring`, `hooks` (no
+  model) for `diff -ru` between two labels: the settings and variables the app
+  leans on are documented only there, not in `--help`.
   Run a probe through its script: a bare `copilot` in your shell loads the
   user's cached update from `~/.cache/copilot/pkg`, whatever binary it was.
   Get a binary without installing it: `npm pack @github/copilot-linux-x64@<v>`,
@@ -381,6 +437,10 @@ gives its usage.
   `--session-id <uuid>` (recorded, stored, resumable, refused when the ID exists).
   `local_config.py <label> <bin> <port>` runs a local-model tab's config (tools on, and `__no_tools__`)
   against the stub and prints the tools each request carries.
+  `headless.py <label> <bin> <port>` is the tmux-free subset (runs on Windows, `vibe -p`
+  against the stub): the local-model config and the tools a request offers, `VIBE_ACTIVE_MODEL`,
+  `.vibe/AGENTS.md`, a dump hook of every type, `--session-id`/`--resume <id>`/the refusal and
+  the store's `CURRENT`. It cannot show a TUI screen or run the app's `sh` session hook.
 
 - **Muse** (`muse/`): `resume.py <label> <bin>` writes the app's session
   hook (through the ignored test `writes_the_hook_for_a_probe`) into a scratch

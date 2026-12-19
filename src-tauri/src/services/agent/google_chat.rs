@@ -7,9 +7,14 @@
 //! trajectories: `steps.step_payload` is a CortexStep protobuf, not plain
 //! text. Its embedded descriptor defines user_input (19).user_response (2),
 //! planner_response (20).response (1), and metadata (5).created_at (1). Only
-//! these fields are decoded; tool output, thoughts, config and context never
-//! become chat. The model is the newest `gen_metadata` row's request (3).28
-//! ([`agy_model`]), the tab tag's fallback when the footer shows none.
+//! these fields are decoded; config and context never become chat. The model
+//! is the newest `gen_metadata` row's request (3).28 ([`agy_model`]), the tab
+//! tag's fallback when the footer shows none.
+//!
+//! A read with `steps` (the chats') also carries the tool calls and written-out
+//! reasoning as `step` and `thinking` entries (`agent_transcript::steps`):
+//! Gemini's `toolCalls` and `thoughts` ([`gemini_step`]), Antigravity's
+//! planner thinking, its calls and their steps' results ([`agy_steps`]).
 //!
 //! Antigravity's tab record (`live_sessions/<uid>`) is written by Tabtivity's
 //! `PreInvocation` hook (`antigravity_session`) at each model call of the
@@ -28,7 +33,12 @@ use crate::services::agent_sqlite::{Limits, open_read};
 use serde_json::Value;
 
 use crate::services::agent_chats::FolderChat;
-use crate::services::agent_transcript::{AgentTranscript, TranscriptUsage, prompt_cut_off, transcript_entry};
+use crate::services::agent_transcript::steps::{
+    DETAIL_LINES, SUBJECT_CHARS, file_url_path, first_line, head_lines, one_line, short_tool, step_entry, tail_lines, with_facts,
+};
+use crate::services::agent_transcript::{
+    AgentTranscript, StepFacts, TranscriptEntry, TranscriptUsage, prompt_cut_off, steps, tool_name_ok, transcript_entry,
+};
 use crate::services::home_io::{HomeDir, HomeFile};
 use crate::terminal::PtyOptions;
 
@@ -39,11 +49,13 @@ const MAX_STEP_BYTES: usize = 6 * 1024 * 1024;
 /// The tab's conversation: the folder's newest main one (begun since `since`
 /// when given). Antigravity's `own` is the one the Resume menu took the tab
 /// onto and when ([`recorded_conversation`]), read until it begins another.
-pub fn transcript(cmd: &str, home: &Path, directory: &str, since: Option<i64>, own: Option<(&str, i64)>, version: Option<&str>, limit: usize) -> AgentTranscript {
+/// `steps`: the chats' read, with tool calls and reasoning (`agent_transcript::steps`).
+#[allow(clippy::too_many_arguments)]
+pub fn transcript(cmd: &str, home: &Path, directory: &str, since: Option<i64>, own: Option<(&str, i64)>, version: Option<&str>, limit: usize, steps: bool) -> AgentTranscript {
     let read = if cmd == "gemini" {
-        gemini(home, directory, since, version, limit)
+        gemini(home, directory, since, version, limit, steps)
     } else {
-        antigravity(home, directory, since, own, version, limit)
+        antigravity(home, directory, since, own, version, limit, steps)
     };
     read.unwrap_or_else(|| AgentTranscript::unavailable("no_transcript"))
 }
@@ -84,7 +96,26 @@ fn finish(mut read: AgentTranscript, limit: usize) -> AgentTranscript {
     read
 }
 
-fn gemini(home: &Path, directory: &str, since: Option<i64>, version: Option<&str>, limit: usize) -> Option<AgentTranscript> {
+/// [`finish`] for a read with steps: `limit` counts prompts and answers only,
+/// tool calls and reasoning ride along, bounded; paths below `cwd` relative.
+fn finish_steps(mut read: AgentTranscript, limit: usize, cwd: Option<&str>) -> AgentTranscript {
+    let drop = steps::conversation_cut(&read.entries, limit);
+    if drop > 0 {
+        read.truncated = true;
+        read.cut_prompt = prompt_cut_off(&read.entries, drop);
+        read.entries.drain(..drop);
+    }
+    steps::bound_steps(&mut read.entries);
+    steps::relativize(&mut read.entries, cwd);
+    read
+}
+
+/// A version that tells a read with steps from one without.
+fn steps_version(version: String, steps: bool) -> String {
+    if steps { format!("{version}:steps") } else { version }
+}
+
+fn gemini(home: &Path, directory: &str, since: Option<i64>, version: Option<&str>, limit: usize, steps: bool) -> Option<AgentTranscript> {
     let root = HomeDir::open_existing(home, ".gemini")?;
     let tmp = root.open_subdir("tmp")?;
     let mut directories = vec![directory.to_string()];
@@ -116,7 +147,7 @@ fn gemini(home: &Path, directory: &str, since: Option<i64>, version: Option<&str
     candidates.sort_by_key(|candidate| std::cmp::Reverse(candidate.0));
     let mut budget = MAX_BYTES;
     for (_, file, jsonl, name) in candidates.into_iter().take(MAX_FILES) {
-        let current = format!("gemini:{}:{}:{since:?}:{limit}", key(&format!("{directory}:{name}")), stamp(&file)?);
+        let current = steps_version(format!("gemini:{}:{}:{since:?}:{limit}", key(&format!("{directory}:{name}")), stamp(&file)?), steps);
         if version == Some(current.as_str()) { return Some(empty(current, version)); }
         let len = file.open_read()?.metadata().ok()?.len();
         budget = budget.checked_sub(len)?;
@@ -128,6 +159,9 @@ fn gemini(home: &Path, directory: &str, since: Option<i64>, version: Option<&str
         record.get("sessionId")?.as_str()?;
         let mut read = empty(current, version);
         if read.unchanged { return Some(read); }
+        // With `steps`: the calls with no result yet, and where the newest turn began.
+        let mut open = Vec::new();
+        let mut turn_start = 0;
         for message in record.get("messages")?.as_array()? {
             let role = match message.get("type").and_then(Value::as_str) {
                 Some("user") => "prompt",
@@ -139,12 +173,36 @@ fn gemini(home: &Path, directory: &str, since: Option<i64>, version: Option<&str
             let content = message.get("displayContent").filter(|value| !value.is_null()).or_else(|| message.get("content"));
             let text = content.map(part_text).unwrap_or_default();
             let at = message.get("timestamp").and_then(Value::as_str).map(str::to_string);
-            read.entries.extend(transcript_entry(role, &text, at));
+            let with_steps = steps && message.get("type").and_then(Value::as_str) == Some("gemini");
+            if with_steps {
+                read.entries.extend(gemini_thoughts(message, at.as_deref()));
+            }
+            if role == "prompt" {
+                turn_start = read.entries.len();
+            }
+            read.entries.extend(transcript_entry(role, &text, at.clone()));
             if role == "answer" {
                 if let Some(model) = message.get("model").and_then(Value::as_str) { read.model = Some(model.to_string()); }
             }
+            if with_steps {
+                for call in message.get("toolCalls").and_then(Value::as_array).into_iter().flatten() {
+                    let Some((entry, done)) = gemini_step(call, at.as_deref()) else { continue };
+                    if !done {
+                        open.push(read.entries.len());
+                    }
+                    read.entries.push(entry);
+                }
+            }
         }
-        return Some(finish(read, limit));
+        if !steps {
+            return Some(finish(read, limit));
+        }
+        // A call with no result is at work in the turn going on; one an
+        // earlier turn never got a result for (the CLI was killed) is not.
+        for at in open {
+            read.entries[at].running = at >= turn_start;
+        }
+        return Some(finish_steps(read, limit, Some(directory)));
     }
     Some(empty(format!("gemini:new:{}:{since:?}:{limit}", key(directory)), version))
 }
@@ -156,6 +214,166 @@ fn part_text(value: &Value) -> String {
         Value::Object(part) if part.get("thought") != Some(&Value::Bool(true)) => part.get("text").and_then(Value::as_str).unwrap_or("").to_string(),
         _ => String::new(),
     }
+}
+
+/// A Gemini message's `thoughts` (`{subject, description, timestamp}`, the
+/// reasoning summaries Gemini writes out) as `thinking` entries.
+fn gemini_thoughts(message: &Value, at: Option<&str>) -> Vec<TranscriptEntry> {
+    let thoughts = message.get("thoughts").and_then(Value::as_array).into_iter().flatten();
+    thoughts
+        .filter_map(|thought| {
+            let field = |key: &str| thought.get(key).and_then(Value::as_str).map(str::trim).unwrap_or("");
+            let (subject, description) = (field("subject"), field("description"));
+            let text = match (subject.is_empty(), description.is_empty()) {
+                (false, false) => format!("{subject}\n\n{description}"),
+                (false, true) => subject.to_string(),
+                _ => description.to_string(),
+            };
+            let at = thought.get("timestamp").and_then(Value::as_str).or(at).map(str::to_string);
+            transcript_entry("thinking", &text, at)
+        })
+        .collect()
+}
+
+/// A Gemini tool's shared name (`agent_transcript::steps`), by the names
+/// gemini-cli declares (`tools/definitions/base-declarations.ts`).
+fn gemini_tool_name(name: &str) -> String {
+    let shared = match name {
+        "read_file" => "read",
+        "write_file" => "write",
+        "replace" => "edit",
+        "list_directory" => "ls",
+        "grep_search" => "grep",
+        "glob" => "glob",
+        "run_shell_command" => "bash",
+        "web_fetch" => "webfetch",
+        "google_web_search" => "websearch",
+        "write_todos" => "todowrite",
+        other => return short_tool(other),
+    };
+    shared.to_string()
+}
+
+/// What a Gemini call works on, by its shared tool name.
+fn gemini_subject(tool: &str, args: &Value) -> Option<String> {
+    let field = |key: &str| args.get(key).and_then(Value::as_str);
+    let raw = match tool {
+        "read" | "edit" | "write" => field("file_path").map(file_url_path),
+        "ls" => field("dir_path").map(str::to_string),
+        "grep" | "glob" => field("pattern").map(str::to_string),
+        "bash" => field("description").or_else(|| field("command").and_then(|c| c.lines().map(str::trim).find(|l| !l.is_empty()))).map(str::to_string),
+        // The fetch tool takes a prompt with the address in it.
+        "webfetch" => field("prompt").and_then(|p| p.split_whitespace().find(|w| w.starts_with("https://") || w.starts_with("http://"))).map(str::to_string),
+        "websearch" => field("query").map(str::to_string),
+        _ => None,
+    }?;
+    one_line(&raw, SUBJECT_CHARS)
+}
+
+/// A call's `result` (its `functionResponse` parts): the output and the
+/// error it gave back.
+fn gemini_response(result: Option<&Value>) -> (Option<&str>, Option<&str>) {
+    let parts: Vec<&Value> = match result {
+        Some(Value::Array(parts)) => parts.iter().collect(),
+        Some(part @ Value::Object(_)) => vec![part],
+        Some(Value::String(text)) => return (Some(text.as_str()), None),
+        _ => Vec::new(),
+    };
+    let response = parts.into_iter().find_map(|part| part.pointer("/functionResponse/response"));
+    let text = |key: &str| response.and_then(|r| r.get(key)).and_then(Value::as_str);
+    (text("output"), text("error"))
+}
+
+/// The lines a Gemini shell result ends in after its output.
+const SHELL_TRAILERS: &[&str] = &["Exit Code: ", "Signal: ", "Background PIDs: ", "Process Group PGID: ", "Error: "];
+
+/// A Gemini shell result (`Output: …`, then `Error:`, `Exit Code:`,
+/// `Signal:` … lines, `tools/shell.ts`): the output, and the exit code where
+/// it says one. A non-zero exit is written out; a finished `Output:` result
+/// with no exit line, error or signal ran to 0.
+fn gemini_shell(text: &str, finished: bool) -> (String, Option<i64>) {
+    let lines: Vec<&str> = text.trim_end().lines().collect();
+    let mut cut = lines.len();
+    let (mut exit, mut failed) = (None, false);
+    while cut > 0 {
+        let line = lines[cut - 1];
+        let Some(trailer) = SHELL_TRAILERS.iter().find(|prefix| line.starts_with(**prefix)) else { break };
+        match *trailer {
+            "Exit Code: " => exit = line[trailer.len()..].trim().parse().ok(),
+            "Signal: " | "Error: " => failed = true,
+            _ => {}
+        }
+        cut -= 1;
+    }
+    let body = lines[..cut].join("\n");
+    let output = body.strip_prefix("Output: ");
+    if exit.is_none() && finished && output.is_some() && !failed {
+        exit = Some(0);
+    }
+    let output = output.unwrap_or(body.as_str());
+    (if output.trim() == "(empty)" { String::new() } else { output.to_string() }, exit)
+}
+
+/// One Gemini `toolCalls` record as a step, and whether it has its result
+/// (`status` `success`, `error` or `cancelled`; `scheduled`, `validating`,
+/// `awaiting_approval` and `executing` have none yet).
+fn gemini_step(call: &Value, at: Option<&str>) -> Option<(TranscriptEntry, bool)> {
+    let name = call.get("name")?.as_str().filter(|name| tool_name_ok(name))?;
+    let tool = gemini_tool_name(name);
+    let args = call.get("args").unwrap_or(&Value::Null);
+    let at = call.get("timestamp").and_then(Value::as_str).or(at).map(str::to_string);
+    let mut entry = step_entry(&tool, gemini_subject(&tool, args).as_deref(), at)?;
+    let status = call.get("status").and_then(Value::as_str).unwrap_or_default();
+    let done = matches!(status, "success" | "error" | "cancelled");
+    let error = status == "error";
+    let (output, failure) = gemini_response(call.get("result"));
+    let display = call.get("resultDisplay");
+    let mut facts = StepFacts::default();
+    if tool == "bash" {
+        facts.command = args.get("command").and_then(Value::as_str).and_then(first_line);
+    }
+    if tool == "todowrite" {
+        if let Some(todos) = args.get("todos").and_then(Value::as_array) {
+            facts.total = Some(todos.len() as u64);
+            facts.done = Some(todos.iter().filter(|todo| todo.get("status").and_then(Value::as_str) == Some("completed")).count() as u64);
+        }
+    }
+    if done {
+        match tool.as_str() {
+            "bash" => {
+                let (text, exit) = gemini_shell(output.or(failure).unwrap_or_default(), status == "success");
+                facts.exit = exit;
+                facts.detail = Some(tail_lines(&text, DETAIL_LINES));
+                entry.error = error || exit.is_some_and(|code| code != 0);
+            }
+            "edit" | "write" if !error => {
+                // The written diff's lines, the model's and the user's own
+                // changes to it in the confirmation.
+                let stat = display.and_then(|d| d.get("diffStat")).filter(|stat| stat.is_object());
+                let lines = |key: &str| stat.and_then(|s| s.get(key)).and_then(Value::as_u64);
+                if let (Some(added), Some(removed)) = (lines("model_added_lines"), lines("model_removed_lines")) {
+                    facts.added = Some(added + lines("user_added_lines").unwrap_or(0));
+                    facts.removed = Some(removed + lines("user_removed_lines").unwrap_or(0));
+                } else if display.and_then(|d| d.get("isNewFile")).and_then(Value::as_bool) == Some(true) {
+                    if let Some(content) = display.and_then(|d| d.get("newContent")).and_then(Value::as_str) {
+                        (facts.added, facts.removed) = (Some(content.lines().count() as u64), Some(0));
+                    }
+                }
+            }
+            "grep" | "glob" if !error => {
+                facts.matches = display.and_then(|d| d.get("matches")).and_then(Value::as_array).map(|matches| matches.len() as u64);
+                facts.detail = output.map(|text| head_lines(text, DETAIL_LINES));
+            }
+            _ => {}
+        }
+        if error && tool != "bash" {
+            let text = failure.or(output).or_else(|| display.and_then(Value::as_str));
+            facts.detail = text.map(|text| head_lines(text, DETAIL_LINES));
+        }
+        entry.error |= error;
+    }
+    with_facts(&mut entry, facts);
+    Some((entry, done))
 }
 
 fn gemini_record(raw: &str, jsonl: bool) -> Option<Value> {
@@ -176,6 +394,15 @@ fn gemini_record(raw: &str, jsonl: bool) -> Option<Value> {
             for update in updates {
                 if let (Some(id), Some(content)) = (update.get("id").and_then(Value::as_str), update.get("content")) {
                     if let Some(message) = messages.iter_mut().find(|message| message.get("id").and_then(Value::as_str) == Some(id)) { message["content"] = content.clone(); }
+                }
+                // A call's result patched in by id (`MessagePatch.toolCalls`).
+                if let (Some(id), Some(calls)) = (update.get("id").and_then(Value::as_str), update.get("toolCalls").and_then(Value::as_array)) {
+                    let Some(message) = messages.iter_mut().find(|message| message.get("id").and_then(Value::as_str) == Some(id)) else { continue };
+                    for patch in calls {
+                        let (Some(call), Some(result)) = (patch.get("id"), patch.get("result")) else { continue };
+                        let recorded = message.get_mut("toolCalls").and_then(Value::as_array_mut).and_then(|recorded| recorded.iter_mut().find(|known| known.get("id") == Some(call)));
+                        if let Some(recorded) = recorded { recorded["result"] = result.clone(); }
+                    }
                 }
             }
             if let Some(ids) = patch.get("removeIds").and_then(Value::as_array) {
@@ -317,16 +544,17 @@ fn agy_tab_conversation(store: &AgyStore, ids: &[String], since: Option<i64>, ow
         .or_else(|| own.map(|(id, _)| id.to_string()))
 }
 
-fn antigravity(home: &Path, directory: &str, since: Option<i64>, own: Option<(&str, i64)>, version: Option<&str>, limit: usize) -> Option<AgentTranscript> {
+fn antigravity(home: &Path, directory: &str, since: Option<i64>, own: Option<(&str, i64)>, version: Option<&str>, limit: usize, steps: bool) -> Option<AgentTranscript> {
     let store = agy_store(home)?;
     let ids = agy_folder(&store, directory)?;
-    agy_by_folder(&store, &ids, directory, since, own, version, limit)
+    agy_by_folder(&store, &ids, directory, since, own, version, limit, steps)
 }
 
 /// The tab's conversation by the folder ([`agy_tab_conversation`]), read.
-fn agy_by_folder(store: &AgyStore, ids: &[String], directory: &str, since: Option<i64>, own: Option<(&str, i64)>, version: Option<&str>, limit: usize) -> Option<AgentTranscript> {
+#[allow(clippy::too_many_arguments)]
+fn agy_by_folder(store: &AgyStore, ids: &[String], directory: &str, since: Option<i64>, own: Option<(&str, i64)>, version: Option<&str>, limit: usize, steps: bool) -> Option<AgentTranscript> {
     match agy_tab_conversation(store, ids, since, own) {
-        Some(id) => agy_read(store, &id, &format!("{since:?}:{own:?}"), version, limit),
+        Some(id) => agy_read(store, &id, &format!("{since:?}:{own:?}"), version, limit, steps, Some(directory)),
         None => Some(empty(format!("agy:new:{}:{since:?}:{limit}", key(directory)), version)),
     }
 }
@@ -335,8 +563,9 @@ fn agy_by_folder(store: &AgyStore, ids: &[String], directory: &str, since: Optio
 /// [`tab_choice`]: its hook's record when that is authoritative, nothing yet
 /// for a tab that began fresh, else the folder's (the Resume menu's pick while
 /// the tab began none since, or the newest begun since `since`).
-pub fn antigravity_tab(home: &Path, directory: &str, project_id: Option<&str>, uid: &str, since: Option<i64>, version: Option<&str>, limit: usize) -> AgentTranscript {
-    antigravity_tab_by(home, directory, since, version, limit, |store, ids| tab_choice_for(store, ids, project_id, uid), |id| {
+#[allow(clippy::too_many_arguments)]
+pub fn antigravity_tab(home: &Path, directory: &str, project_id: Option<&str>, uid: &str, since: Option<i64>, version: Option<&str>, limit: usize, steps: bool) -> AgentTranscript {
+    antigravity_tab_by(home, directory, since, version, limit, steps, |store, ids| tab_choice_for(store, ids, project_id, uid), |id| {
         crate::services::antigravity_line::recorded_line(project_id, uid, id)
     })
 }
@@ -345,12 +574,14 @@ pub fn antigravity_tab(home: &Path, directory: &str, project_id: Option<&str>, u
 /// status-line record (`antigravity_line`) of the conversation `id` read by
 /// `line`: its figures ride on the tab's own conversation's read, and its text
 /// is part of the version, so a figure that moved alone is a change.
+#[allow(clippy::too_many_arguments)]
 fn antigravity_tab_by(
     home: &Path,
     directory: &str,
     since: Option<i64>,
     version: Option<&str>,
     limit: usize,
+    steps: bool,
     choose: impl FnOnce(&AgyStore, &[String]) -> TabChoice,
     line: impl FnOnce(&str) -> Option<(crate::services::antigravity_line::Line, String)>,
 ) -> AgentTranscript {
@@ -360,7 +591,7 @@ fn antigravity_tab_by(
             TabChoice::Own(id) => {
                 let line = line(&id);
                 let went_by = line.as_ref().map_or_else(|| "own".to_string(), |(_, text)| format!("own:{}", key(text)));
-                let mut read = agy_read(&store, &id, &went_by, version, limit)?;
+                let mut read = agy_read(&store, &id, &went_by, version, limit, steps, Some(directory))?;
                 if !read.unchanged {
                     if let Some((line, _)) = line {
                         read.usage = line.context_left.map(|left| TranscriptUsage { context_left: Some(left), ..Default::default() });
@@ -370,8 +601,8 @@ fn antigravity_tab_by(
                 Some(read)
             }
             TabChoice::Fresh => Some(empty(format!("agy:new:{}:fresh:{limit}", key(directory)), version)),
-            TabChoice::Picked(id, at) => agy_by_folder(&store, &ids, directory, since, Some((&id, at)), version, limit),
-            TabChoice::Unknown => agy_by_folder(&store, &ids, directory, since, None, version, limit),
+            TabChoice::Picked(id, at) => agy_by_folder(&store, &ids, directory, since, Some((&id, at)), version, limit, steps),
+            TabChoice::Unknown => agy_by_folder(&store, &ids, directory, since, None, version, limit, steps),
         }
     });
     read.unwrap_or_else(|| AgentTranscript::unavailable("no_transcript"))
@@ -446,20 +677,26 @@ fn tab_choice_in(store: &AgyStore, ids: &[String], notes: &Path, project_id: Opt
 
 /// The conversation `id`'s prompts and answers; `went_by` is what else the
 /// read went by, part of its version.
-fn agy_read(store: &AgyStore, id: &str, went_by: &str, version: Option<&str>, limit: usize) -> Option<AgentTranscript> {
-    agy_read_in(&store.conversations, id, went_by, version, limit)
+fn agy_read(store: &AgyStore, id: &str, went_by: &str, version: Option<&str>, limit: usize, steps: bool, cwd: Option<&str>) -> Option<AgentTranscript> {
+    agy_read_in(&store.conversations, id, went_by, version, limit, steps, cwd)
 }
 
-/// [`agy_read`] over a folder of conversation databases.
-fn agy_read_in(conversations: &HomeDir, id: &str, went_by: &str, version: Option<&str>, limit: usize) -> Option<AgentTranscript> {
+/// [`agy_read`] over a folder of conversation databases; with `steps` the
+/// tool calls and reasoning too ([`agy_steps`]), paths below `cwd` relative.
+fn agy_read_in(conversations: &HomeDir, id: &str, went_by: &str, version: Option<&str>, limit: usize, steps: bool, cwd: Option<&str>) -> Option<AgentTranscript> {
     let (file, conn) = agy_conversation_in(conversations, id)?;
     let mut current = format!("agy:{id}:{}:{}:{limit}", stamp(&file)?, key(went_by));
     // SQLite can keep new turns only in the WAL until a checkpoint.
     if let Some(wal) = conversations.file(&format!("{id}.db-wal")).and_then(|file| stamp(&file)) {
         current.push_str(&format!(":{wal}"));
     }
-    let mut read = empty(current, version);
+    let mut read = empty(steps_version(current, steps), version);
     if read.unchanged { return Some(read); }
+    if steps {
+        agy_steps(&conn, &mut read)?;
+        read.model = agy_model(&conn);
+        return Some(finish_steps(read, limit, cwd));
+    }
     let mut query = conn.prepare("SELECT step_type, step_payload FROM steps WHERE step_type IN (14, 15) AND status = 3 ORDER BY idx DESC LIMIT ?1").ok()?;
     let rows = query.query_map([4001], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?))).ok()?;
     let mut budget = MAX_BYTES as usize;
@@ -473,6 +710,187 @@ fn agy_read_in(conversations: &HomeDir, id: &str, went_by: &str, version: Option
     read.entries.reverse();
     read.model = agy_model(&conn);
     Some(finish(read, limit))
+}
+
+/// CortexStepStatus: done, error, and the states a step has not ended in
+/// yet (unspecified, pending, running, generating, waiting, queued).
+const AGY_DONE: i64 = 3;
+const AGY_ERROR: i64 = 7;
+const AGY_UNFINISHED: &[i64] = &[0, 1, 2, 8, 9, 11];
+
+/// Every step of the conversation, in order, as prompts, answers, reasoning
+/// and tool calls. Fields, from the CortexStep descriptor the binary embeds
+/// (1.5.31) and checked against 1.5.30 stores:
+/// - planner_response (20): thinking (3), thinking_redacted (5), tool_calls
+///   (7, ChatToolCall: id 1, name 2, arguments_json 3);
+/// - any tool step: metadata (5).tool_call (4), the same call by id, with
+///   created_at (1), started_at (32), completed_at (8); error (31,
+///   CortexErrorDetails: user_error_message 1, short_error 2, is_benign 4);
+/// - a generic tool step (140).result (2): result (1), step_render_info (3)
+///   with title_parts (9).file_diff (4).diff_stats (2) {additions 1,
+///   deletions 2} and content_blocks (10).terminal (3) {exit_code 3, output 4}.
+///
+/// The row's `status` is the step's CortexStepStatus. Rows over the step
+/// limit are left out, not read.
+fn agy_steps(conn: &Connection, read: &mut AgentTranscript) -> Option<()> {
+    let mut query = conn
+        .prepare("SELECT step_type, status, CASE WHEN length(step_payload) <= ?2 THEN step_payload END FROM steps ORDER BY idx DESC LIMIT ?1")
+        .ok()?;
+    let rows = query
+        .query_map(rusqlite::params![4001, MAX_STEP_BYTES as i64], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, Option<Vec<u8>>>(2)?)))
+        .ok()?;
+    let mut kept = Vec::new();
+    let mut budget = MAX_BYTES as usize;
+    for (index, row) in rows.enumerate() {
+        let (kind, status, payload) = row.ok()?;
+        let payload = payload.unwrap_or_default();
+        if index == 4000 || payload.len() > budget { read.truncated = true; break; }
+        budget -= payload.len();
+        kept.push((kind, status, payload));
+    }
+    kept.reverse();
+    // Each call's entry by its id, and the ones that have ended.
+    let mut calls: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut ended = std::collections::HashSet::new();
+    let mut turn_start = 0;
+    for (kind, status, payload) in &kept {
+        let at = step_time(payload).map(crate::services::prompt_blame::epoch_ms_to_iso);
+        match (*kind, *status) {
+            (14, AGY_DONE) => {
+                turn_start = read.entries.len();
+                read.entries.extend(transcript_entry("prompt", step_text(14, payload).unwrap_or(""), at));
+            }
+            (15, AGY_DONE) => {
+                let Some(response) = proto_bytes(payload, 20) else { continue };
+                if proto_uint(response, 5) != Some(1) {
+                    if let Some(thinking) = proto_str(response, 3) {
+                        read.entries.extend(transcript_entry("thinking", thinking, at.clone()));
+                    }
+                }
+                read.entries.extend(transcript_entry("answer", step_text(15, payload).unwrap_or(""), at.clone()));
+                for call in proto_all(response, 7) {
+                    let Some((id, entry)) = agy_call(call, at.clone()) else { continue };
+                    if let std::collections::hash_map::Entry::Vacant(slot) = calls.entry(id) {
+                        slot.insert(read.entries.len());
+                        read.entries.push(entry);
+                    }
+                }
+            }
+            (14 | 15, _) => {}
+            (_, status) => {
+                let Some(call) = proto_bytes(payload, 5).and_then(|metadata| proto_bytes(metadata, 4)) else { continue };
+                let Some(id) = proto_str(call, 1).filter(|id| !id.is_empty()) else { continue };
+                let index = match calls.get(id) {
+                    Some(&index) => index,
+                    None => {
+                        let Some((id, entry)) = agy_call(call, at) else { continue };
+                        calls.insert(id, read.entries.len());
+                        read.entries.push(entry);
+                        read.entries.len() - 1
+                    }
+                };
+                if !AGY_UNFINISHED.contains(&status) {
+                    agy_result(&mut read.entries[index], status, payload);
+                    ended.insert(index);
+                }
+            }
+        }
+    }
+    // A call that has not ended is at work in the turn going on; one an
+    // earlier turn never ended (the CLI was killed) is not.
+    for at in calls.into_values().filter(|at| !ended.contains(at)) {
+        read.entries[at].running = at >= turn_start;
+    }
+    Some(())
+}
+
+/// An Antigravity tool's shared name (`agent_transcript::steps`), by the
+/// names its 1.5.30 requests declared (`read_file`, `write_file`,
+/// `edit_file`, `run_command`, `search_web`, `update_steps`, …).
+fn agy_tool_name(name: &str) -> String {
+    let shared = match name {
+        "read_file" => "read",
+        "write_file" => "write",
+        "edit_file" => "edit",
+        "run_command" => "bash",
+        "search_web" => "websearch",
+        "update_steps" => "todowrite",
+        other => return short_tool(other),
+    };
+    shared.to_string()
+}
+
+/// A ChatToolCall (id 1, name 2, arguments_json 3) as its id and a step:
+/// the subject from its arguments as the CLI's own board reads them (a file
+/// tool's `Path`, `AbsolutePath` or `TargetFile`; `CommandLine`; `query`),
+/// an `update_steps` list's done and total.
+fn agy_call(call: &[u8], at: Option<String>) -> Option<(String, TranscriptEntry)> {
+    let id = proto_str(call, 1).filter(|id| !id.is_empty())?.to_string();
+    let name = proto_str(call, 2).filter(|name| tool_name_ok(name))?;
+    let tool = agy_tool_name(name);
+    let args: Value = proto_str(call, 3).and_then(|raw| serde_json::from_str(raw).ok()).unwrap_or(Value::Null);
+    let field = |key: &str| args.get(key).and_then(Value::as_str);
+    let command = field("CommandLine");
+    let subject = match tool.as_str() {
+        "read" | "write" | "edit" => field("Path").or_else(|| field("AbsolutePath")).or_else(|| field("TargetFile")).map(file_url_path),
+        "bash" => command.and_then(|c| c.lines().map(str::trim).find(|l| !l.is_empty())).map(str::to_string),
+        "websearch" => field("query").map(str::to_string),
+        _ => None,
+    }
+    .and_then(|raw| one_line(&raw, SUBJECT_CHARS));
+    let mut entry = step_entry(&tool, subject.as_deref(), at)?;
+    let mut facts = StepFacts { command: command.filter(|_| tool == "bash").and_then(first_line), ..Default::default() };
+    if tool == "todowrite" {
+        if let Some(list) = args.get("steps").and_then(Value::as_array) {
+            facts.total = Some(list.len() as u64);
+            facts.done = Some(list.iter().filter(|step| step.get("status").and_then(Value::as_str) == Some("done")).count() as u64);
+        }
+    }
+    with_facts(&mut entry, facts);
+    Some((id, entry))
+}
+
+/// What an ended Antigravity tool step came to (see [`agy_steps`]).
+fn agy_result(entry: &mut TranscriptEntry, status: i64, payload: &[u8]) {
+    let tool = entry.role.clone().unwrap_or_default();
+    let details = proto_bytes(payload, 31);
+    let mut error = status == AGY_ERROR || details.is_some_and(|details| proto_uint(details, 4) != Some(1));
+    let mut facts = entry.step.take().unwrap_or_default();
+    if let Some(metadata) = proto_bytes(payload, 5) {
+        let time = |field: u64| proto_bytes(metadata, field).and_then(timestamp_ms);
+        let started = time(32).or_else(|| time(1));
+        if let (Some(started), Some(ended)) = (started, time(8)) {
+            facts.ms = u64::try_from(ended - started).ok();
+        }
+    }
+    let result = proto_bytes(payload, 140).and_then(|generic| proto_bytes(generic, 2));
+    let text = result.and_then(|result| proto_str(result, 1)).unwrap_or("");
+    let render = result.and_then(|result| proto_bytes(result, 3));
+    match tool.as_str() {
+        "bash" => {
+            let terminal = render.into_iter().flat_map(|render| proto_all(render, 10)).find_map(|block| proto_bytes(block, 3));
+            // A proto3 optional int32: present when the command exited.
+            facts.exit = terminal.and_then(|terminal| proto_uint(terminal, 3)).map(|code| i64::from(code as i32));
+            let output = terminal.and_then(|terminal| proto_str(terminal, 4)).filter(|output| !output.trim().is_empty());
+            facts.detail = Some(tail_lines(output.unwrap_or(text), DETAIL_LINES));
+            error |= facts.exit.is_some_and(|code| code != 0);
+        }
+        "edit" | "write" if !error => {
+            let diff = render.into_iter().flat_map(|render| proto_all(render, 9)).find_map(|part| proto_bytes(part, 4));
+            if let Some(stats) = diff.and_then(|diff| proto_bytes(diff, 2)) {
+                let lines = |field: u64| proto_uint(stats, field).map_or(0, |n| u64::from(n as u32));
+                (facts.added, facts.removed) = (Some(lines(1)), Some(lines(2)));
+            }
+        }
+        _ => {}
+    }
+    if error && tool != "bash" {
+        let message = details.and_then(|details| proto_str(details, 1).or_else(|| proto_str(details, 2))).filter(|m| !m.trim().is_empty());
+        facts.detail = Some(head_lines(message.unwrap_or(text), DETAIL_LINES));
+    }
+    entry.error = error;
+    entry.running = false;
+    with_facts(entry, facts);
 }
 
 /// The folder `dir` of local copies of a remote host's conversation
@@ -490,7 +908,7 @@ fn copy_folder(dir: &Path) -> Option<HomeDir> {
 /// the WAL itself). Which conversation is the tab's was decided there.
 pub(crate) fn antigravity_copy(dir: &Path, id: &str, version: Option<&str>, limit: usize) -> AgentTranscript {
     copy_folder(dir)
-        .and_then(|conversations| agy_read_in(&conversations, id, "host", version, limit))
+        .and_then(|conversations| agy_read_in(&conversations, id, "host", version, limit, false, None))
         .unwrap_or_else(|| AgentTranscript::unavailable("no_transcript"))
 }
 
@@ -509,10 +927,10 @@ fn step_text(kind: i64, payload: &[u8]) -> Option<&str> {
 /// The earlier conversation `id` of `directory`, picked in the Reader's
 /// Resume menu (`services::agent_chats`): `no_transcript` unless it is one of
 /// the folder's.
-pub fn antigravity_chat(home: &Path, directory: &str, id: &str, version: Option<&str>, limit: usize) -> AgentTranscript {
+pub fn antigravity_chat(home: &Path, directory: &str, id: &str, version: Option<&str>, limit: usize, steps: bool) -> AgentTranscript {
     let read = agy_store(home).and_then(|store| {
         agy_folder(&store, directory)?.iter().any(|known| known == id).then_some(())?;
-        agy_read(&store, id, "chat", version, limit)
+        agy_read(&store, id, "chat", version, limit, steps, Some(directory))
     });
     read.unwrap_or_else(|| AgentTranscript::unavailable("no_transcript"))
 }
@@ -673,7 +1091,11 @@ fn continued_onto(args: &[String], id: &str) -> Vec<String> {
 }
 
 fn step_time(payload: &[u8]) -> Option<i64> {
-    let timestamp = proto_bytes(proto_bytes(payload, 5)?, 1)?;
+    timestamp_ms(proto_bytes(proto_bytes(payload, 5)?, 1)?)
+}
+
+/// A google.protobuf.Timestamp (seconds 1, nanos 2) in epoch ms.
+fn timestamp_ms(timestamp: &[u8]) -> Option<i64> {
     let seconds = proto_uint(timestamp, 1)?;
     let nanos = proto_uint(timestamp, 2).unwrap_or(0);
     i64::try_from(seconds).ok()?.checked_mul(1000)?.checked_add(i64::try_from(nanos / 1_000_000).ok()?)
@@ -693,29 +1115,57 @@ fn varint(bytes: &mut &[u8]) -> Option<u64> {
     None
 }
 
+/// The next field of `bytes`: its number, wire type and value (a varint's
+/// own bytes), `bytes` moved past it.
+fn next_field<'a>(bytes: &mut &'a [u8]) -> Option<(u64, u64, &'a [u8])> {
+    let key = varint(bytes)?;
+    if key >> 3 == 0 { return None; }
+    let (number, wire) = (key >> 3, key & 7);
+    let scalar = *bytes;
+    let length = match wire {
+        0 => { varint(bytes)?; scalar.len() - bytes.len() },
+        1 => 8,
+        2 => usize::try_from(varint(bytes)?).ok()?,
+        5 => 4,
+        _ => return None,
+    };
+    if wire == 0 {
+        return Some((number, wire, scalar.get(..length)?));
+    }
+    let rest = *bytes;
+    *bytes = rest.get(length..)?;
+    Some((number, wire, rest.get(..length)?))
+}
+
 fn proto_field(mut bytes: &[u8], wanted: u64) -> Option<(u64, &[u8])> {
     while !bytes.is_empty() {
-        let key = varint(&mut bytes)?;
-        if key >> 3 == 0 { return None; }
-        let (number, wire) = (key >> 3, key & 7);
-        let scalar = bytes;
-        let length = match wire {
-            0 => { varint(&mut bytes)?; scalar.len() - bytes.len() },
-            1 => 8,
-            2 => usize::try_from(varint(&mut bytes)?).ok()?,
-            5 => 4,
-            _ => return None,
-        };
-        let value = if wire == 0 { scalar.get(..length)? } else { bytes.get(..length)? };
+        let (number, wire, value) = next_field(&mut bytes)?;
         if number == wanted { return Some((wire, value)); }
-        if wire != 0 { bytes = bytes.get(length..)?; }
     }
     None
+}
+
+/// The most values of one repeated field read.
+const MAX_REPEATED: usize = 256;
+
+/// Every length-delimited `field` of a message (a repeated one), none when
+/// the message is malformed.
+fn proto_all(mut bytes: &[u8], field: u64) -> Vec<&[u8]> {
+    let mut values = Vec::new();
+    while !bytes.is_empty() && values.len() < MAX_REPEATED {
+        let Some((number, wire, value)) = next_field(&mut bytes) else { return Vec::new() };
+        if number == field && wire == 2 { values.push(value); }
+    }
+    values
 }
 
 fn proto_bytes(bytes: &[u8], field: u64) -> Option<&[u8]> {
     let (wire, value) = proto_field(bytes, field)?;
     (wire == 2).then_some(value)
+}
+
+fn proto_str(bytes: &[u8], field: u64) -> Option<&str> {
+    std::str::from_utf8(proto_bytes(bytes, field)?).ok()
 }
 
 fn proto_uint(bytes: &[u8], field: u64) -> Option<u64> {
@@ -754,20 +1204,20 @@ mod tests {
                 {"type": "error", "timestamp": "2026-10-15T12:00:02Z", "content": "You have exhausted your capacity on this model."}
             ]
         }));
-        let read = transcript("gemini", home.path(), directory, None, None, None, 60);
+        let read = transcript("gemini", home.path(), directory, None, None, None, 60, false);
         assert!(read.available);
         assert_eq!(texts(&read), [("prompt", "fix it"), ("answer", "Fixed."), ("answer", "You have exhausted your capacity on this model.")]);
         assert_eq!(read.entries[0].at.as_deref(), Some("2026-10-15T12:00:00Z"));
         assert_eq!(read.model.as_deref(), Some("gemini-test"));
         assert!(!read.version.as_deref().unwrap().contains(directory));
-        assert!(transcript("gemini", home.path(), directory, None, None, read.version.as_deref(), 60).unchanged);
-        let tail = transcript("gemini", home.path(), directory, None, None, read.version.as_deref(), 1);
+        assert!(transcript("gemini", home.path(), directory, None, None, read.version.as_deref(), 60, false).unchanged);
+        let tail = transcript("gemini", home.path(), directory, None, None, read.version.as_deref(), 1, false);
         assert!(!tail.unchanged);
         assert!(tail.truncated);
         assert_eq!(texts(&tail), [("answer", "You have exhausted your capacity on this model.")]);
-        let fresh = transcript("gemini", home.path(), directory, Some(epoch("2026-10-15T13:00:00Z").unwrap()), None, None, 60);
+        let fresh = transcript("gemini", home.path(), directory, Some(epoch("2026-10-15T13:00:00Z").unwrap()), None, None, 60, false);
         assert!(fresh.available && fresh.entries.is_empty());
-        assert!(transcript("gemini", home.path(), home.path().to_str().unwrap(), None, None, None, 60).entries.is_empty());
+        assert!(transcript("gemini", home.path(), home.path().to_str().unwrap(), None, None, None, 60, false).entries.is_empty());
     }
 
     #[test]
@@ -783,7 +1233,7 @@ mod tests {
         let answer = json!({"id": "a", "type": "gemini", "content": "Partial"});
         let patch = json!({"$patch": {"id": "a", "content": "Fixed."}});
         std::fs::write(chats.join("session-one.jsonl"), format!("{metadata}\n{prompt}\n{answer}\n{patch}\n")).unwrap();
-        let read = transcript("gemini", home.path(), directory, None, None, None, 60);
+        let read = transcript("gemini", home.path(), directory, None, None, None, 60, false);
         assert!(read.available);
         assert_eq!(texts(&read), [("prompt", "fix it"), ("answer", "Fixed.")]);
         assert!(!read.version.as_deref().unwrap().contains(directory));
@@ -805,6 +1255,102 @@ mod tests {
         assert_eq!(parsed["messages"], json!([{"id": "a", "type": "gemini", "content": "Complete"}]));
         assert_eq!(parsed["lastUpdated"], "2026-10-15T12:00:02Z");
         assert!(gemini_record("{broken}\n{}\n", true).is_none());
+    }
+
+    fn rows(read: &AgentTranscript) -> Vec<(&str, Option<&str>, &str)> {
+        read.entries.iter().map(|entry| (entry.kind.as_str(), entry.role.as_deref(), entry.text.as_str())).collect()
+    }
+
+    #[test]
+    fn gemini_steps_carry_its_tool_calls_and_thoughts_only_when_asked() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("project");
+        let directory = dir.to_str().unwrap();
+        let file = dir.join("src").join("main.rs");
+        let file = file.to_str().unwrap();
+        let rel = Path::new("src").join("main.rs").to_string_lossy().into_owned();
+        let response = |id: &str, name: &str, response: Value| json!([{"functionResponse": {"id": id, "name": name, "response": response}}]);
+        gemini_file(home.path(), directory, "session-one.json", json!({
+            "sessionId": "one", "projectHash": key(directory), "startTime": "2026-10-15T12:00:00Z", "messages": [
+                {"type": "user", "timestamp": "2026-10-15T12:00:00Z", "content": "fix it"},
+                {"type": "gemini", "timestamp": "2026-10-15T12:00:01Z", "model": "gemini-test", "content": "Looking.",
+                 "thoughts": [{"subject": "Plan", "description": "Read the file first.", "timestamp": "2026-10-15T12:00:01Z"}],
+                 "toolCalls": [
+                    {"id": "c1", "name": "read_file", "args": {"file_path": file}, "status": "success", "timestamp": "2026-10-15T12:00:02Z",
+                     "result": response("c1", "read_file", json!({"output": "fn main() {}"}))},
+                    {"id": "c2", "name": "run_shell_command", "args": {"command": "cargo test\n--quiet", "description": "Run the tests"}, "status": "success",
+                     "result": response("c2", "run_shell_command", json!({"output": "Output: 1 failed\nExit Code: 101\nProcess Group PGID: 42"}))},
+                    {"id": "c3", "name": "replace", "args": {"file_path": file, "old_string": "a", "new_string": "b"}, "status": "success",
+                     "resultDisplay": {"fileDiff": "@@", "fileName": "main.rs", "filePath": file, "originalContent": "a", "newContent": "b",
+                        "diffStat": {"model_added_lines": 2, "model_removed_lines": 1, "model_added_chars": 1, "model_removed_chars": 1,
+                            "user_added_lines": 1, "user_removed_lines": 0, "user_added_chars": 1, "user_removed_chars": 0}}},
+                    {"id": "c4", "name": "web_fetch", "args": {"prompt": "Summarize https://example.com/page please"}, "status": "error",
+                     "result": response("c4", "web_fetch", json!({"error": "fetch failed: 404"}))},
+                    {"id": "c5", "name": "activate_skill", "args": {"name": "private skill"}, "status": "success"},
+                    {"id": "c6", "name": "glob", "args": {"pattern": "**/*.md"}, "status": "scheduled"},
+                    {"id": "c7", "name": "write_todos", "args": {"todos": [{"description": "a", "status": "completed"}, {"description": "b", "status": "in_progress"}]}, "status": "success"},
+                    {"id": "c8", "name": "bad name!", "args": {}, "status": "success"}
+                 ]},
+                {"type": "user", "timestamp": "2026-10-15T12:00:10Z", "content": "and the docs"},
+                {"type": "gemini", "timestamp": "2026-10-15T12:00:11Z", "content": "",
+                 "toolCalls": [{"id": "c9", "name": "grep_search", "args": {"pattern": "TODO"}, "status": "executing"}]}
+            ]
+        }));
+        // Without steps: the conversation as before.
+        let plain = transcript("gemini", home.path(), directory, None, None, None, 60, false);
+        assert_eq!(texts(&plain), [("prompt", "fix it"), ("answer", "Looking."), ("prompt", "and the docs")]);
+        let read = transcript("gemini", home.path(), directory, None, None, None, 60, true);
+        assert_ne!(read.version, plain.version);
+        assert_eq!(rows(&read), [
+            ("prompt", None, "fix it"),
+            ("thinking", None, "Plan\n\nRead the file first."),
+            ("answer", None, "Looking."),
+            ("step", Some("read"), rel.as_str()),
+            ("step", Some("bash"), "Run the tests"),
+            ("step", Some("edit"), rel.as_str()),
+            ("step", Some("webfetch"), "https://example.com/page"),
+            ("step", Some("activate_skill"), "activate_skill"),
+            ("step", Some("glob"), "**/*.md"),
+            ("step", Some("todowrite"), "todowrite"),
+            ("prompt", None, "and the docs"),
+            ("step", Some("grep"), "TODO"),
+        ]);
+        let facts = |at: usize| read.entries[at].step.clone().unwrap_or_default();
+        assert_eq!(read.entries[3].at.as_deref(), Some("2026-10-15T12:00:02Z"));
+        assert!(read.entries[3].step.is_none() && !read.entries[3].error);
+        assert_eq!((facts(4).command.as_deref(), facts(4).exit, facts(4).detail.as_deref()), (Some("cargo test"), Some(101), Some("1 failed")));
+        assert!(read.entries[4].error, "a non-zero exit is an error");
+        assert_eq!((facts(5).added, facts(5).removed), (Some(3), Some(1)));
+        assert!(read.entries[6].error);
+        assert_eq!(facts(6).detail.as_deref(), Some("fetch failed: 404"));
+        assert_eq!((facts(9).done, facts(9).total), (Some(1), Some(2)));
+        // No result: at work in the newest turn only.
+        assert!(!read.entries[8].running && read.entries[11].running);
+        assert_eq!(read.entries.iter().filter(|entry| entry.running).count(), 1);
+        // The limit counts prompts and answers; the steps ride along.
+        let tail = transcript("gemini", home.path(), directory, None, None, None, 1, true);
+        assert!(tail.truncated);
+        assert_eq!(rows(&tail), [("prompt", None, "and the docs"), ("step", Some("grep"), "TODO")]);
+    }
+
+    #[test]
+    fn a_gemini_shell_result_says_its_output_and_exit() {
+        assert_eq!(gemini_shell("Output: ok\nline two", true), ("ok\nline two".to_string(), Some(0)));
+        assert_eq!(gemini_shell("Output: (empty)\nProcess Group PGID: 7", true), (String::new(), Some(0)));
+        assert_eq!(gemini_shell("Output: half\nSignal: 9", true), ("half".to_string(), None));
+        assert_eq!(gemini_shell("Output: x\nError: spawn failed\nExit Code: 127", false), ("x".to_string(), Some(127)));
+        assert_eq!(gemini_shell("Command moved to background (PID: 4).", true), ("Command moved to background (PID: 4).".to_string(), None));
+    }
+
+    #[test]
+    fn a_jsonl_patch_fills_in_a_calls_result() {
+        let raw = [
+            json!({"sessionId": "one", "projectHash": "hash"}),
+            json!({"id": "a", "type": "gemini", "content": "", "toolCalls": [{"id": "c1", "name": "read_file", "status": "success"}]}),
+            json!({"$patch": {"id": "a", "toolCalls": [{"id": "c1", "result": [{"text": "done"}]}, {"id": "gone", "result": []}]}}),
+        ].iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
+        let parsed = gemini_record(&raw, true).unwrap();
+        assert_eq!(parsed["messages"][0]["toolCalls"], json!([{"id": "c1", "name": "read_file", "status": "success", "result": [{"text": "done"}]}]));
     }
 
     fn uint(mut value: u64) -> Vec<u8> {
@@ -853,22 +1399,124 @@ mod tests {
         insert(&conn, 1, 15, 3, "Fixed.");
         insert(&conn, 2, 132, 3, "tool output");
         insert(&conn, 3, 15, 1, "partial answer");
-        let read = transcript("agy", home.path(), directory, None, None, None, 60);
+        let read = transcript("agy", home.path(), directory, None, None, None, 60, false);
         assert!(read.available);
         assert_eq!(texts(&read), [("prompt", "fix it"), ("answer", "Fixed.")]);
         assert!(read.entries.iter().all(|entry| entry.at.is_some()));
-        assert!(transcript("agy", home.path(), directory, None, None, read.version.as_deref(), 60).unchanged);
+        assert!(transcript("agy", home.path(), directory, None, None, read.version.as_deref(), 60, false).unchanged);
         conn.execute("UPDATE steps SET status = 3 WHERE idx = 3", []).unwrap();
-        let updated = transcript("agy", home.path(), directory, None, None, read.version.as_deref(), 60);
+        let updated = transcript("agy", home.path(), directory, None, None, read.version.as_deref(), 60, false);
         assert!(!updated.unchanged);
         assert_eq!(updated.entries.last().unwrap().text, "partial answer");
-        let fresh = transcript("agy", home.path(), directory, Some(1_791_979_201_000), None, None, 60);
+        let fresh = transcript("agy", home.path(), directory, Some(1_791_979_201_000), None, None, 60, false);
         assert!(fresh.available && fresh.entries.is_empty());
         let other = home.path().join("other");
-        assert!(transcript("agy", home.path(), other.to_str().unwrap(), None, None, None, 60).entries.is_empty());
-        let tail = transcript("agy", home.path(), directory, None, None, updated.version.as_deref(), 1);
+        assert!(transcript("agy", home.path(), other.to_str().unwrap(), None, None, None, 60, false).entries.is_empty());
+        let tail = transcript("agy", home.path(), directory, None, None, updated.version.as_deref(), 1, false);
         assert!(tail.truncated);
         assert_eq!(texts(&tail), [("answer", "partial answer")]);
+    }
+
+    /// A Timestamp: seconds and milliseconds.
+    fn time(seconds: u64, millis: u64) -> Vec<u8> {
+        [uint(8), uint(seconds), uint(16), uint(millis * 1_000_000)].concat()
+    }
+
+    /// A ChatToolCall: id, name, arguments as JSON.
+    fn call(id: &str, name: &str, args: Value) -> Vec<u8> {
+        [bytes(1, id.as_bytes()), bytes(2, name.as_bytes()), bytes(3, args.to_string().as_bytes())].concat()
+    }
+
+    /// A planner response step (15) with thinking, an answer and its calls.
+    fn planner(seconds: u64, thinking: &str, answer: &str, calls: &[Vec<u8>]) -> Vec<u8> {
+        let response = [vec![bytes(1, answer.as_bytes()), bytes(3, thinking.as_bytes())], calls.iter().map(|c| bytes(7, c)).collect()].concat().concat();
+        [uint(8), uint(15), bytes(5, &bytes(1, &time(seconds, 0))), bytes(20, &response)].concat()
+    }
+
+    /// A tool step of `kind` for `call`, started at `seconds`, completed
+    /// `ms` later when given, with the step's own field.
+    fn tool_step(kind: u64, call: &[u8], seconds: u64, ms: Option<u64>, rest: Vec<u8>) -> Vec<u8> {
+        let mut metadata = [bytes(1, &time(seconds, 0)), bytes(32, &time(seconds, 0)), bytes(4, call)].concat();
+        if let Some(ms) = ms {
+            metadata.extend(bytes(8, &time(seconds + ms / 1000, ms % 1000)));
+        }
+        [uint(8), uint(kind), bytes(5, &metadata), rest].concat()
+    }
+
+    /// A generic step's (140) result: its text and render info.
+    fn generic(text: &str, render: Vec<u8>) -> Vec<u8> {
+        bytes(140, &bytes(2, &[bytes(1, text.as_bytes()), bytes(3, &render)].concat()))
+    }
+
+    fn row(conn: &Connection, index: i64, kind: i64, status: i64, payload: Vec<u8>) {
+        conn.execute("INSERT INTO steps VALUES (?1, ?2, ?3, ?4)", rusqlite::params![index, kind, status, payload]).unwrap();
+    }
+
+    #[test]
+    fn antigravity_steps_carry_its_tool_calls_and_thinking_only_when_asked() {
+        let home = tempfile::tempdir().unwrap();
+        let directory = home.path().to_str().unwrap();
+        let (_summaries, conn) = agy_db(home.path(), directory);
+        let lib = home.path().join("src").join("lib.rs");
+        let rel = Path::new("src").join("lib.rs").to_string_lossy().into_owned();
+        let run = call("c1", "run_command", json!({"CommandLine": "cargo test\nmore", "toolSummary": "Test"}));
+        let edit = call("c2", "edit_file", json!({"TargetFile": lib.to_str().unwrap()}));
+        let read_file = call("c3", "read_file", json!({"AbsolutePath": lib.to_str().unwrap()}));
+        let todo = call("c5", "update_steps", json!({"steps": [{"title": "a", "status": "done"}, {"title": "b", "status": "pending"}]}));
+        let search = call("c4", "search_web", json!({"query": "rust"}));
+        insert(&conn, 0, 14, 3, "fix it");
+        row(&conn, 1, 15, 3, planner(1_791_979_201, "Need to test.", "Running.", &[run.clone(), edit.clone(), read_file.clone(), todo.clone()]));
+        // The command: a terminal block (content block 10 → terminal 3) with exit 2.
+        let terminal = [bytes(1, b"cargo test"), uint(24), uint(2), bytes(4, b"boom\n")].concat();
+        row(&conn, 2, 132, 3, tool_step(132, &run, 1_791_979_202, Some(3500), generic("Command exited with code 2.", bytes(10, &bytes(3, &terminal)))));
+        // The edit: a title part's file diff (9 → 4) with its stats (2).
+        let diff = [bytes(1, b"file:///x"), bytes(2, &[uint(8), uint(5), uint(16), uint(2)].concat())].concat();
+        row(&conn, 3, 132, 3, tool_step(132, &edit, 1_791_979_203, Some(10), generic("Edited.", bytes(9, &bytes(4, &diff)))));
+        // A refused read: the error status and its details (31).
+        row(&conn, 4, 8, 7, [tool_step(8, &read_file, 1_791_979_204, Some(5), Vec::new()), bytes(31, &bytes(1, b"denied"))].concat());
+        row(&conn, 5, 132, 3, tool_step(132, &todo, 1_791_979_205, Some(1), generic("ok", Vec::new())));
+        // A system message names no call.
+        row(&conn, 6, 101, 3, [uint(8), uint(101), bytes(114, &bytes(1, b"hook text"))].concat());
+        insert(&conn, 7, 14, 3, "more");
+        // A call still running (no planner row read for it).
+        row(&conn, 8, 132, 2, tool_step(132, &search, 1_791_979_208, None, Vec::new()));
+        // Without steps: the conversation as before.
+        let plain = transcript("agy", home.path(), directory, None, None, None, 60, false);
+        assert_eq!(texts(&plain), [("prompt", "fix it"), ("answer", "Running."), ("prompt", "more")]);
+        let read = transcript("agy", home.path(), directory, None, None, None, 60, true);
+        assert_ne!(read.version, plain.version);
+        assert_eq!(rows(&read), [
+            ("prompt", None, "fix it"),
+            ("thinking", None, "Need to test."),
+            ("answer", None, "Running."),
+            ("step", Some("bash"), "cargo test"),
+            ("step", Some("edit"), rel.as_str()),
+            ("step", Some("read"), rel.as_str()),
+            ("step", Some("todowrite"), "todowrite"),
+            ("prompt", None, "more"),
+            ("step", Some("websearch"), "rust"),
+        ]);
+        let facts = |at: usize| read.entries[at].step.clone().unwrap_or_default();
+        assert_eq!((facts(3).command.as_deref(), facts(3).exit, facts(3).detail.as_deref(), facts(3).ms), (Some("cargo test"), Some(2), Some("boom"), Some(3500)));
+        assert!(read.entries[3].error, "a non-zero exit is an error");
+        assert_eq!((facts(4).added, facts(4).removed, facts(4).ms), (Some(5), Some(2), Some(10)));
+        assert!(!read.entries[4].error);
+        assert!(read.entries[5].error);
+        assert_eq!(facts(5).detail.as_deref(), Some("denied"));
+        assert_eq!((facts(6).done, facts(6).total), (Some(1), Some(2)));
+        assert!(read.entries[..8].iter().all(|entry| !entry.running) && read.entries[8].running);
+        // The limit counts prompts and answers; the steps ride along.
+        let tail = transcript("agy", home.path(), directory, None, None, None, 1, true);
+        assert!(tail.truncated);
+        assert_eq!(rows(&tail), [("prompt", None, "more"), ("step", Some("websearch"), "rust")]);
+    }
+
+    #[test]
+    fn repeated_protobuf_fields_are_all_read_and_none_from_a_malformed_message() {
+        let message = [bytes(7, b"one"), bytes(1, b"x"), bytes(7, b"two")].concat();
+        assert_eq!(proto_all(&message, 7), [&b"one"[..], &b"two"[..]]);
+        assert!(proto_all(&[message.as_slice(), &[0xff_u8][..]].concat(), 7).is_empty());
+        assert_eq!(timestamp_ms(&time(2, 5)), Some(2005));
     }
 
     /// A `gen_metadata` row as 1.5.9 writes one: the request in field 3, its
@@ -887,12 +1535,12 @@ mod tests {
         insert(&conn, 0, 14, 3, "fix it");
         insert(&conn, 1, 15, 3, "Fixed.");
         // No table yet (a conversation before its first call): no model.
-        assert_eq!(transcript("agy", home.path(), directory, None, None, None, 60).model, None);
+        assert_eq!(transcript("agy", home.path(), directory, None, None, None, 60, false).model, None);
         conn.execute_batch("CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, size INTEGER NOT NULL DEFAULT 0)").unwrap();
         let row = |index: i64, data: Vec<u8>| conn.execute("INSERT INTO gen_metadata (idx, data) VALUES (?1, ?2)", rusqlite::params![index, data]).unwrap();
         row(0, gen_metadata(b"gemini-3.1-pro-low"));
         row(1, gen_metadata(b"gemini-3.8-flash-high"));
-        let read = transcript("agy", home.path(), directory, None, None, None, 60);
+        let read = transcript("agy", home.path(), directory, None, None, None, 60, false);
         assert_eq!(read.model.as_deref(), Some("gemini-3.8-flash-high"));
         assert_eq!(agy_conversation_model(home.path(), ID).as_deref(), Some("gemini-3.8-flash-high"));
         // What is not a model id is not taken, and a row with no request is none.
@@ -943,10 +1591,10 @@ mod tests {
         assert_eq!((page.len(), next), (1, Some(2)));
         assert!(antigravity_folder_chat(home.path(), directory, OLD));
         assert!(!antigravity_folder_chat(home.path(), home.path().join("other").to_str().unwrap(), OLD));
-        let read = antigravity_chat(home.path(), directory, OLD, None, 60);
+        let read = antigravity_chat(home.path(), directory, OLD, None, 60, false);
         assert_eq!(texts(&read), [("prompt", "fix it"), ("answer", "Fixed."), ("prompt", "and the tests")]);
-        assert!(antigravity_chat(home.path(), directory, OLD, read.version.as_deref(), 60).unchanged);
-        assert_eq!(antigravity_chat(home.path(), home.path().join("other").to_str().unwrap(), OLD, None, 60).reason.as_deref(), Some("no_transcript"));
+        assert!(antigravity_chat(home.path(), directory, OLD, read.version.as_deref(), 60, false).unchanged);
+        assert_eq!(antigravity_chat(home.path(), home.path().join("other").to_str().unwrap(), OLD, None, 60, false).reason.as_deref(), Some("no_transcript"));
     }
 
     #[test]
@@ -961,7 +1609,7 @@ mod tests {
         insert(&second, 10, 14, 3, "new question");
         let recorded = 1_791_979_212_000;
         // The newer conversation began before the record: the recorded one is the tab's.
-        let read = transcript("agy", home.path(), directory, None, Some((OLD, recorded)), None, 60);
+        let read = transcript("agy", home.path(), directory, None, Some((OLD, recorded)), None, 60, false);
         assert_eq!(texts(&read), [("prompt", "old question")]);
         let store = agy_store(home.path()).unwrap();
         let ids = agy_folder(&store, directory).unwrap();
@@ -1134,12 +1782,12 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         two_conversations(home.path());
         let directory = home.path().to_str().unwrap();
-        let read = |choice: TabChoice, since: Option<i64>| antigravity_tab_by(home.path(), directory, since, None, 60, |_, _| choice, |_| None);
+        let read = |choice: TabChoice, since: Option<i64>| antigravity_tab_by(home.path(), directory, since, None, 60, false, |_, _| choice, |_| None);
         // The tab's own conversation, though the folder has a newer one begun
         // since its launch.
         let own = read(TabChoice::Own(OLD.into()), Some(1_791_979_205_000));
         assert_eq!(texts(&own), [("prompt", "old question")]);
-        assert!(antigravity_tab_by(home.path(), directory, None, own.version.as_deref(), 60, |_, _| TabChoice::Own(OLD.into()), |_| None).unchanged);
+        assert!(antigravity_tab_by(home.path(), directory, None, own.version.as_deref(), 60, false, |_, _| TabChoice::Own(OLD.into()), |_| None).unchanged);
         // A fresh tab has none yet, not a sibling's.
         let fresh = read(TabChoice::Fresh, None);
         assert!(fresh.available && fresh.entries.is_empty());
@@ -1156,7 +1804,7 @@ mod tests {
         two_conversations(home.path());
         let directory = home.path().to_str().unwrap();
         let read = |version: Option<&str>, record: Option<(u8, &'static str)>| {
-            antigravity_tab_by(home.path(), directory, None, version, 60, |_, _| TabChoice::Own(OLD.into()), move |_| {
+            antigravity_tab_by(home.path(), directory, None, version, 60, false, |_, _| TabChoice::Own(OLD.into()), move |_| {
                 record.map(|(left, text)| (Line { context_left: Some(left), effort: Some("high".into()), title: None }, text.to_string()))
             })
         };
@@ -1173,11 +1821,11 @@ mod tests {
         let moved = read(with.version.as_deref(), Some((40, "b")));
         assert!(!moved.unchanged && moved.usage.as_ref().and_then(|usage| usage.context_left) == Some(40));
         // A record with no figure leaves the usage empty rather than drawing one.
-        let none = antigravity_tab_by(home.path(), directory, None, None, 60, |_, _| TabChoice::Own(OLD.into()),
+        let none = antigravity_tab_by(home.path(), directory, None, None, 60, false, |_, _| TabChoice::Own(OLD.into()),
             |_| Some((Line { context_left: None, effort: None, title: Some("T".into()) }, "t".into())));
         assert!(none.usage.is_none() && none.effort.is_none());
         // Another choice than the tab's own never takes the record.
-        let folder = antigravity_tab_by(home.path(), directory, None, None, 60, |_, _| TabChoice::Unknown, |_| unreachable!());
+        let folder = antigravity_tab_by(home.path(), directory, None, None, 60, false, |_, _| TabChoice::Unknown, |_| unreachable!());
         assert!(folder.usage.is_none());
     }
 
@@ -1209,7 +1857,7 @@ mod tests {
         let outside = home.path().join("outside.json");
         std::fs::write(&outside, "private data").unwrap();
         std::os::unix::fs::symlink(outside, path).unwrap();
-        let read = transcript("gemini", home.path(), directory, None, None, None, 60);
+        let read = transcript("gemini", home.path(), directory, None, None, None, 60, false);
         assert!(read.available && read.entries.is_empty());
     }
 }

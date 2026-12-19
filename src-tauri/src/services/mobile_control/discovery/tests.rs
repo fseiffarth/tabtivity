@@ -684,6 +684,53 @@ fn the_assistant_scope_is_listed_by_its_gate_alone_and_keeps_only_chats() {
     }
 }
 
+/// Tabby is one chat per device: a chat carries the phone it was made for
+/// (`assistantDevice`), the desktop's carry none, and each phone's view of the
+/// catalog lists its own chats alone, with the row's counts to match. A
+/// malformed device reads as the desktop's chat.
+#[test]
+fn each_phone_sees_only_its_own_tabby_chats() {
+    let dir = assistant_state(Some(serde_json::json!({ "assistant": true })), vec![]);
+    let state = dir.path();
+    let work = crate::services::assistant::work_root(state);
+    let (a, b) = (work.join(CHAT_A), work.join(CHAT_B));
+    fs::create_dir_all(&a).expect("chat a");
+    fs::create_dir_all(&b).expect("chat b");
+    let valid = serde_json::json!({ "cli": "claude" });
+    let (one, two) = ("phoneoneAAAAAAAAAAAAAAAAAAA", "phonetwoBBBBBBBBBBBBBBBBBBB");
+    let owned = |uid: &str, dir: &Path, tail: &str, device: serde_json::Value| {
+        let mut tab = chat_tab(uid, dir, valid.clone(), tail);
+        tab["assistantDevice"] = device;
+        tab
+    };
+    let tabs = vec![
+        chat_tab(CHAT_A, &a, valid.clone(), "aaaaaaaa01"),
+        owned(CHAT_A, &a, "aaaaaaaa02", one.into()),
+        owned(CHAT_B, &b, "aaaaaaaa03", two.into()),
+        owned(CHAT_B, &b, "aaaaaaaa04", "../not-a-device".into()),
+    ];
+    fs::write(state.join("sessions").join("assistant").join("terminals.json"), serde_json::json!({ "tabLayout": tabs }).to_string())
+        .expect("session");
+    let listed = load_assistant(state);
+    let devices: Vec<_> = listed[0].tabs.iter().map(|t| t.assistant_device.as_deref()).collect();
+    assert_eq!(devices, [None, Some(one), Some(two), None]);
+    let catalog = Catalog { projects: listed };
+    let seen = |device: &str| {
+        let view = catalog.clone().for_device(device, true);
+        let tabs: Vec<_> = view.projects[0].tabs.iter().map(|t| t.tmux_name.clone()).collect();
+        assert_eq!(view.projects[0].public.inactive_sessions + view.projects[0].public.live_sessions, tabs.len());
+        tabs
+    };
+    let tail = |name: &str| name.rsplit('-').next().unwrap_or_default().to_string();
+    assert_eq!(seen(one).iter().map(|n| tail(n)).collect::<Vec<_>>(), ["aaaaaaaa02"]);
+    assert_eq!(seen(two).iter().map(|n| tail(n)).collect::<Vec<_>>(), ["aaaaaaaa03"]);
+    assert!(seen("phonethreeCCCCCCCCCCCCCCCCC").is_empty(), "a phone with no chat sees none, not the desktop's");
+    // Another phone's chat is not a tab this phone can reach by id.
+    let theirs = catalog.projects[0].tabs[2].public.id.clone();
+    assert!(catalog.clone().for_device(one, true).tab(&theirs).is_none());
+    assert!(catalog.for_device(two, true).tab(&theirs).is_some());
+}
+
 /// The raw-JSON gate and `Settings::assistant_phone_open` are one rule:
 /// every combination of the flag, Debug mode, the explicit marker and the
 /// Mobile switch, and a value of the wrong type (which fails the typed
@@ -855,6 +902,7 @@ fn a_fresh_tab_reads_since_its_launch_unless_continued() {
 #[test]
 fn agent_label_names_the_cli_not_the_tab() {
     let tab = |label: &str, cmd: &str| SavedTab {
+        id: None,
         label: label.to_string(),
         cmd: cmd.to_string(),
         cwd: String::new(),
@@ -875,6 +923,7 @@ fn agent_label_names_the_cli_not_the_tab() {
         args: None,
         launched_at: None,
         assistant: None,
+        assistant_device: None,
         auto_label: None,
         task_name: None,
         last_used_at: None,
@@ -2312,6 +2361,27 @@ fn the_mirror_key_is_read_leniently() {
     assert_eq!(mobile_root(state, &blank), None, "a local record keeps its directory rule");
     let remote = ProjectRecord { remote: Some(serde_json::json!({ "host": "h" })), ..blank };
     assert_eq!(mobile_root(state, &remote), Some(crate::services::remote_sync::default_mirror_dir_in(state, "p")));
+}
+
+/// The tags (`categories`) are read leniently and cleaned the desktop's way:
+/// string entries only, whitespace collapsed, case-insensitive repeats and
+/// blanks dropped, capped in count and length; an odd value is no tags and
+/// the record still parses.
+#[test]
+fn the_tags_are_read_leniently_and_capped() {
+    let project = |value: &str| -> ProjectRecord {
+        serde_json::from_str(&format!(r#"{{"id":"p","name":"P","status":"active","categories":{value}}}"#)).unwrap()
+    };
+    assert_eq!(project(r#"["work", " client   x ", "Work", "", 3, null]"#).categories, ["work", "client x"]);
+    for odd in ["7", "null", r#""work""#, r#"{"a":1}"#, "true"] {
+        assert!(project(odd).categories.is_empty(), "{odd}");
+    }
+    let absent: ProjectRecord = serde_json::from_str(r#"{"id":"p","name":"P","status":"active"}"#).unwrap();
+    assert!(absent.categories.is_empty());
+    let many: Vec<String> = (0..30).map(|i| format!("t{i}")).collect();
+    assert_eq!(project(&serde_json::to_string(&many).unwrap()).categories.len(), MAX_PHONE_TAGS);
+    let long = project(&serde_json::to_string(&["x".repeat(200)]).unwrap());
+    assert_eq!(long.categories[0].chars().count(), MAX_PHONE_TAG_CHARS);
 }
 
 /// The per-phone list, end to end through a load: absent reaches every

@@ -593,7 +593,6 @@ export function RootView({
       <NewTabMenu
         scope={ROOT_SCOPE}
         projectCwd={rootDir}
-        projectName=""
         anchor={addMenu}
         onPick={addTab}
         onClose={() => setAddMenu(null)}

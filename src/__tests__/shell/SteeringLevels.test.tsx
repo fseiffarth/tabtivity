@@ -56,6 +56,7 @@ import {
   moveRegionCursorByLine,
   placeRegionCursor,
   regionCursor,
+  regionRoot,
   regionTargets,
 } from "../../lib/shortcuts/steeringRegion";
 
@@ -851,6 +852,24 @@ describe("region cursor", () => {
   it("finds controls and clickable rows once, skipping what is hidden", () => {
     const root = surface();
     expect(regionTargets(root).map((el) => el.id)).toEqual(["b1", "row", "field"]);
+  });
+
+  it("walks the top bar and the bottom status bar as one header region, and nothing between", () => {
+    document.body.innerHTML = `
+      <div class="app-shell">
+        <header class="app-header"><button id="box">box</button><button class="project-pill" id="pill">p</button></header>
+        <div class="app-body"><button id="inside">pane</button></div>
+        <footer class="app-statusbar"><button id="mail">mail</button><button id="gear">gear</button></footer>
+      </div>`;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 10, height: 10 } as DOMRect);
+    const root = regionRoot("header")!;
+    expect(regionTargets(root).map((el) => el.id)).toEqual(["box", "mail", "gear"]);
+    // A cursor left in the workspace is not one in the bars.
+    clearRegionCursor();
+    expect(placeRegionCursor(root)).toBe(true);
+    expect(regionCursor()?.id).toBe("box");
+    moveRegionCursor(root, -1);
+    expect(regionCursor()?.id).toBe("gear");
   });
 
   it("walks with wrapping, presses a button, and hands a text field the caret", () => {

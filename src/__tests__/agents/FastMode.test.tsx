@@ -109,7 +109,7 @@ describe("a withdrawn surface (the header resource readout)", () => {
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith("debug_app_resource_usage", { gpu: true });
     });
-    await screen.findByText(/12/);
+    await screen.findAllByText(/12/);
   });
 
   it("asks for no GPU reading while the GPU row is hidden", async () => {
@@ -141,6 +141,6 @@ describe("a withdrawn surface (the header resource readout)", () => {
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith("debug_app_resource_usage", { gpu: true });
     });
-    await screen.findByText(/12/);
+    await screen.findAllByText(/12/);
   });
 });

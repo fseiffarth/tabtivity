@@ -88,6 +88,8 @@ interface SearchPage {
 }
 
 const ACCOUNTS: TranslationKey[] = ["agents.groupAccounts"];
+/** Settings → Mobile's foot fold: This computer, Linked desktops, Connect to server. */
+const MOBILE_ADVANCED: TranslationKey[] = ["settings.advancedOptions"];
 const apiKeyItem = (provider: string, aliases: TranslationKey): SearchItem => ({
   id: `settings.searchProviderKey.${provider.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
   key: "settings.searchProviderKey",
@@ -105,24 +107,24 @@ const apiKeyItem = (provider: string, aliases: TranslationKey): SearchItem => ({
 const SEARCH_INDEX: Record<NavEntry, SearchPage> = {
   general: {
     items: [
-      { key: "settings.theme", aliases: "settings.searchAlias.theme" },
-      { key: "settings.uiStyle", aliases: "settings.searchAlias.uiStyle" },
-      { key: "settings.lanternCalm" },
-      { key: "settings.themeVars" },
       { key: "settings.language", aliases: "settings.searchAlias.language" },
       { key: "settings.showUntestedTags" },
-      { key: "settings.privacyCurtain" },
       { key: "settings.runScriptsBg" },
       { key: "settings.persistLocal", aliases: "settings.searchAlias.persistLocal" },
     ],
   },
   layout: {
     items: [
+      { key: "settings.theme", aliases: "settings.searchAlias.theme" },
+      { key: "settings.uiStyle", aliases: "settings.searchAlias.uiStyle" },
+      { key: "settings.lanternCalm" },
+      { key: "settings.themeVars" },
       { key: "settings.windowZoom", aliases: "settings.searchAlias.zoom" },
       { key: "settings.sidePanelAutoHide" },
       { key: "settings.closeSubwindowOnLastTab" },
       { key: "settings.minSubWidth" },
       { key: "settings.minSubHeight" },
+      { key: "settings.privacyCurtain" },
     ],
   },
   clock: { aliases: "settings.searchAlias.clock", labels: ["settings.showClockSeconds", "settings.clock24"] },
@@ -163,10 +165,10 @@ const SEARCH_INDEX: Record<NavEntry, SearchPage> = {
       { key: "mobile.noShells", aliases: "settings.searchAlias.mobileNoShells" },
       { key: "mobile.device.shells", aliases: "settings.searchAlias.mobileNoShells" },
       { key: "mobile.desktopImagesGate", aliases: "settings.searchAlias.mobileDesktopImages" },
-      { key: "mobile.stayAfterQuit", aliases: "settings.searchAlias.mobileStayAfterQuit" },
-      { key: "mobile.browserClient", aliases: "settings.searchAlias.mobileBrowserClient" },
-      { key: "mobile.linkedDesktops", aliases: "settings.searchAlias.linkedDesktops" },
-      { key: "connect.header", aliases: "settings.searchAlias.connectServer" },
+      { key: "mobile.stayAfterQuit", within: MOBILE_ADVANCED, aliases: "settings.searchAlias.mobileStayAfterQuit" },
+      { key: "mobile.browserClient", within: MOBILE_ADVANCED, aliases: "settings.searchAlias.mobileBrowserClient" },
+      { key: "mobile.linkedDesktops", within: MOBILE_ADVANCED, aliases: "settings.searchAlias.linkedDesktops" },
+      { key: "connect.header", within: MOBILE_ADVANCED, aliases: "settings.searchAlias.connectServer" },
     ],
   },
   performance: {
@@ -184,7 +186,7 @@ const SEARCH_INDEX: Record<NavEntry, SearchPage> = {
   resourceMonitor: { labels: ["settings.showCpu", "settings.showRam", "settings.showGpu", "statusCluster.settingLabel"] },
   experimental: {
     items: [{ key: "settings.copilotProvider", aliases: "settings.searchAlias.copilotProvider" }],
-    labels: ["settings.debug", "settings.terminalWebgl", "settings.gpuCompositing", "settings.windowsSessionHost", "settings.mdGraph", "settings.projectRemarks", "settings.copilotCompletion", "settings.copilotStaySignedIn", "settings.webBrowser", "settings.pythonRunDebug", "settings.deckPresenter", "settings.voiceHandsFree", "settings.turnCheckpoints", "settings.claudeOtelTokens"],
+    labels: ["settings.debug", "settings.terminalWebgl", "settings.gpuCompositing", "settings.windowsSessionHost", "settings.mdGraph", "settings.projectRemarks", "settings.copilotCompletion", "settings.copilotStaySignedIn", "settings.webBrowser", "settings.pythonRunDebug", "settings.deckPresenter", "settings.voiceHandsFree", "settings.turnCheckpoints", "settings.claudeOtelTokens", "settings.otherRuntimes"],
   },
   git: { keywords: ["nav.git.blurb"], aliases: "settings.searchAlias.git", items: [{ id: "access-token", key: "git.accessToken" }] },
   vpn: { keywords: ["nav.vpn.blurb"], aliases: "settings.searchAlias.vpn" },
@@ -229,6 +231,7 @@ const SEARCH_INDEX: Record<NavEntry, SearchPage> = {
       { key: "markupMcp.title", within: ["agents.groupTools"] },
       { key: "printMcp.title", within: ["agents.groupTools"] },
       { key: "tabsMcp.title", within: ["agents.groupTools"] },
+      { key: "tabsMcp.helpersAuto", within: ["agents.groupTools"] },
       { key: "agents.tools.root", within: ["agents.groupTools"] },
       { key: "agents.tools.web", within: ["agents.groupTools"] },
       { key: "agents.composerHeading", open: true },
@@ -290,8 +293,12 @@ export function settingsLinkTargets(t: ReturnType<typeof useT>) {
 
 export function settingsLinkTarget(page: string, setting: string | undefined, t: ReturnType<typeof useT>) {
   const targets = settingsLinkTargets(t);
+  const pageTarget = targets.find((target) => target.entry === page && target.id === undefined);
+  if (!pageTarget || setting === undefined) return pageTarget;
   return targets.find((target) => target.entry === page && target.id === setting)
-    ?? targets.find((target) => target.entry === page && target.id === undefined);
+    // A setting that moved to another page: a link saved before still finds it.
+    ?? targets.find((target) => target.id === setting)
+    ?? pageTarget;
 }
 
 /** The search: the pages and the settings that match every word typed, best

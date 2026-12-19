@@ -19,7 +19,7 @@ const t = (key: TranslationKey) => translate("en", key);
 describe("buildStaticTabSpec — custom agents", () => {
   it("launches a bare custom agent as a launch-only agent tab", () => {
     const ca: CustomAgent = { id: "1", label: "Mine", cmd: "my-agent" };
-    const spec = buildStaticTabSpec(customAgentToItem(ca), "/proj", "Proj", t);
+    const spec = buildStaticTabSpec(customAgentToItem(ca), "/proj", t);
     expect(spec.kind).toBe("agent");
     expect(spec.cmd).toBe("my-agent");
     expect(spec.args).toEqual([]);
@@ -37,7 +37,7 @@ describe("buildStaticTabSpec — custom agents", () => {
       cmd: "my-agent",
       args: ["--model", "x"],
     };
-    const spec = buildStaticTabSpec(customAgentToItem(ca), "/proj", "Proj", t);
+    const spec = buildStaticTabSpec(customAgentToItem(ca), "/proj", t);
     expect(spec.args).toEqual(["--model", "x"]);
   });
 
@@ -48,7 +48,7 @@ describe("buildStaticTabSpec — custom agents", () => {
       cmd: "my-agent",
       resumeArgs: ["--continue"],
     };
-    const spec = buildStaticTabSpec(customAgentToItem(ca), "/proj", "Proj", t);
+    const spec = buildStaticTabSpec(customAgentToItem(ca), "/proj", t);
     expect(spec.resumeArgs).toEqual(["--continue"]);
     // A session id is minted so the tab satisfies the persistence gate, and the
     // tab is tagged with the TABTIVITY_TAB_UID env var like the built-in resumables.
@@ -119,7 +119,7 @@ describe("Google Antigravity built-in", () => {
   it("launches agy and restores with its documented continue flag", () => {
     const item = AGENT_ITEMS.find((candidate) => candidate.cmd === "agy");
     expect(item?.label).toBe("Google Antigravity");
-    const spec = buildStaticTabSpec(item!, "/proj", "Proj", t);
+    const spec = buildStaticTabSpec(item!, "/proj", t);
     expect(spec.kind).toBe("agent");
     expect(spec.sessionId).toBeTruthy();
     expect(isResumableAgentTab(spec)).toBe(true);

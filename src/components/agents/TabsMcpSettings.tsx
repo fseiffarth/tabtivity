@@ -24,6 +24,26 @@ export function TabMessagesWakeToggle({ projectId }: { projectId: string }) {
   </>;
 }
 
+/** One project's "start helpers without a card" switch (`tab_helpers_auto` in
+ *  `projects.json`, off by default): a helper request inside the limits then
+ *  starts at once, over a limit it is refused; off, every request waits for
+ *  the approval card. */
+export function TabHelpersAutoToggle({ projectId }: { projectId: string }) {
+  const project = useProjectsStore((s) => s.projects.find((p) => p.id === projectId));
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  if (!project) return null;
+  return <>
+    <ToggleRow label={project.name} checked={project.tab_helpers_auto === true} disabled={busy}
+      onChange={(e) => {
+        setBusy(true);
+        void useProjectsStore.getState().setProjectTabHelpersAuto(projectId, e.target.checked)
+          .then(() => setError("")).catch((err) => setError(String(err))).finally(() => setBusy(false));
+      }} />
+    {error && <small role="alert">{error}</small>}
+  </>;
+}
+
 /** The on-by-default switch for tab messaging (`services::tabs_mcp`,
  *  `Settings::tabs_mcp`) in Manage CLIs, beside the print lane's. Off: new
  *  tabs get no `tabs_*` tools, and running tabs' calls answer `off`. On, the
@@ -39,6 +59,8 @@ export function TabsMcpSettings() {
     {enabled && <>
       <p className="settings-help">{t("tabsMcp.wakeHelp")} <UntestedTag id="tabs.mcp.wake" /></p>
       {projects.filter((p) => !p.remote).map((p) => <TabMessagesWakeToggle key={p.id} projectId={p.id} />)}
+      <p className="settings-help">{t("tabsMcp.helpersAutoHelp")} <UntestedTag id="tabs.mcp.helpersAuto" /></p>
+      {projects.filter((p) => !p.remote).map((p) => <TabHelpersAutoToggle key={p.id} projectId={p.id} />)}
     </>}
   </>;
 }

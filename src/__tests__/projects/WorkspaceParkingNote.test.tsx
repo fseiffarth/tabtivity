@@ -1,5 +1,5 @@
 /**
- * Settings → Layout says so when the desktop cannot hide other apps' windows on
+ * Settings → Appearance & layout says so when the desktop cannot hide other apps' windows on
  * a project switch (the `null` / `kde-wayland` workspace backends), and says
  * nothing otherwise — including when the backend predates the command, which
  * is routine here (`src/` hot-reloads ahead of `src-tauri/`), and on the

@@ -1,6 +1,6 @@
 [package]
 name = "tabtivity"
-version = "0.2.152"
+version = "0.2.157"
 edition = "2021"
 description = "A tab for each project. A tab for everything in it."
 license = "MIT OR Apache-2.0"
@@ -309,9 +309,10 @@ getrandom = "0.3"
 # every `pgp` release so far (0.22.0 included) requires `rsa` ^0.9 and no
 # feature gates it out, so `cargo audit` reports it until `pgp` moves to 0.10
 # (`security.yml` ignores it with the same reason). The mitigation is a key-algorithm choice, not a crate
-# choice: key generation defaults to **Curve25519** (Ed25519 signing, X25519
-# encryption), so the vulnerable PKCS#1 v1.5 decryption path is never exercised
-# for our own mail — nobody can encrypt to an RSA key we do not have.
+# choice: key generation is **Curve25519** only (Ed25519 signing, X25519
+# encryption), so a key made here never reaches the vulnerable PKCS#1 v1.5
+# decryption path. An RSA private key the user *imports* does reach it; that is
+# accepted, and the import warns (`mail_pgp::NOTE_IMPORTED_RSA_SECRET`).
 pgp = { version = "0.20", default-features = false }
 # rPGP's key-generation and encryption APIs take an RNG by value. Pinned to
 # **0.8**, which is the line `pgp` itself resolves — `rand` 0.9 is a different

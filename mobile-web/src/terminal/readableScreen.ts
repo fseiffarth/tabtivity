@@ -162,7 +162,7 @@ function sameStyle(a: Omit<ReadableSpan, "text">, b: Omit<ReadableSpan, "text">)
 
 /** Everything an agent draws its frames with. A line made only of these is
  * decoration, and on a phone it reflows into nonsense. */
-const BORDER_ONLY = /^[\s─-╿▀-▟―—]+$/u;
+export const BORDER_ONLY = /^[\s─-╿▀-▟―—]+$/u;
 /** A leading/trailing frame edge around real content on the same row.
  *
  * The left edge is bounded to the first few columns on purpose. A bar deeper
@@ -178,7 +178,7 @@ const RIGHT_EDGE = /\s*[│┃┆┇┊┋]\s*$/u;
 /** Labelled horizontal rules (e.g. `─ Worked for 2m ─────`). Keeping their
  * desktop-width strokes makes one divider wrap into many bright phone rows.
  * Require strokes on both sides; ordinary dashes in prose/code stay intact. */
-const LABELLED_RULE = /^\s*[╭┌┏╔]?[─━═]+\s+\S.*?\s+[─━═]+[╮┐┓╗]?\s*$/u;
+export const LABELLED_RULE = /^\s*[╭┌┏╔]?[─━═]+\s+\S.*?\s+[─━═]+[╮┐┓╗]?\s*$/u;
 const RULE_LEFT = /^\s*[╭┌┏╔]?[─━═]+\s+/u;
 const RULE_RIGHT = /\s+[─━═]+[╮┐┓╗]?\s*$/u;
 /** Claude Code's dialog edge (`▔`) with a session notice drawn into it —
@@ -206,7 +206,7 @@ const PADDED_END = / {2,}$/u;
  * (`ReaderLive.stray`). Windows' ConPTY does the same to every row of a TUI's
  * footer, sending each padded to the last column with no line break between
  * them (OpenCode 2.2.0): a padded row was finished, whatever follows it. */
-function startsOwnRow(above: ReadableSpan[], spans: ReadableSpan[]) {
+export function startsOwnRow(above: ReadableSpan[], spans: ReadableSpan[]) {
   const text = spanText(above);
   if (PADDED_END.test(text)) return true;
   return text.trim() !== ""
@@ -215,7 +215,7 @@ function startsOwnRow(above: ReadableSpan[], spans: ReadableSpan[]) {
 }
 
 /** Drops `count` characters from the front of a span run, in place. */
-function trimSpansLeft(spans: ReadableSpan[], count: number) {
+export function trimSpansLeft(spans: ReadableSpan[], count: number) {
   let remaining = count;
   while (remaining > 0 && spans.length > 0) {
     const span = spans[0];
@@ -230,7 +230,7 @@ function trimSpansLeft(spans: ReadableSpan[], count: number) {
 }
 
 /** Drops `count` characters from the end of a span run, in place. */
-function trimSpansRight(spans: ReadableSpan[], count: number) {
+export function trimSpansRight(spans: ReadableSpan[], count: number) {
   let remaining = count;
   while (remaining > 0 && spans.length > 0) {
     const span = spans[spans.length - 1];
@@ -244,7 +244,7 @@ function trimSpansRight(spans: ReadableSpan[], count: number) {
   }
 }
 
-function pushSpan(spans: ReadableSpan[], span: ReadableSpan) {
+export function pushSpan(spans: ReadableSpan[], span: ReadableSpan) {
   const previous = spans[spans.length - 1];
   if (previous && sameStyle(previous, span)) previous.text += span.text;
   else spans.push(span);
@@ -277,21 +277,30 @@ export interface ReadableOptions {
  * of one row to the first of the next ("come from" + "the session" read as
  * "come fromthe session"). The trim happens once the logical line is complete.
  */
-function rowSpans(line: ReadableLineLike, plain: boolean): ReadableSpan[] {
+export function rowSpans(line: ReadableLineLike, plain: boolean, writtenOnly = false): ReadableSpan[] {
   if (plain || typeof line.getCell !== "function") {
     const plain = line.translateToString().replace(SPARKLE, " ");
     return plain ? [{ text: plain }] : [];
   }
   const spans: ReadableSpan[] = [];
   const width = line.length ?? line.translateToString().length;
+  // `writtenOnly` walks the cells only as far as the program wrote and pads
+  // the rest as plain blanks (the same text): a desktop-width row is mostly
+  // padding, and Terminal view's mirror converts a whole scrollback the first
+  // time it opens. `translateToString(true)` stops at the last written cell
+  // and gives one character per cell this walk would.
+  const written = writtenOnly ? line.translateToString(true).length : Number.POSITIVE_INFINITY;
+  let produced = 0;
   let cell: ReadableCellLike | undefined;
-  for (let x = 0; x < width; x += 1) {
+  let x = 0;
+  for (; x < width && produced < written; x += 1) {
     cell = line.getCell(x, cell);
     if (!cell) break;
     // Width 0 is the trailing half of a wide glyph, already carried by the
     // cell before it.
     if (cell.getWidth() === 0) continue;
     const chars = cell.isInvisible() ? " ".repeat(cell.getChars().length || 1) : cell.getChars() || " ";
+    produced += chars.length;
     // A sparkle takes no style either: a coloured blank would still be a span.
     if (SPARKLE_CELL.test(chars)) {
       pushSpan(spans, { text: " " });
@@ -299,6 +308,7 @@ function rowSpans(line: ReadableLineLike, plain: boolean): ReadableSpan[] {
     }
     pushSpan(spans, { text: chars, ...styleOf(cell) });
   }
+  if (writtenOnly && x < width) pushSpan(spans, { text: " ".repeat(width - x) });
   return spans;
 }
 
@@ -311,7 +321,7 @@ function trimTrailing(spans: ReadableSpan[]) {
   return spans;
 }
 
-function spanText(spans: ReadableSpan[]) {
+export function spanText(spans: ReadableSpan[]) {
   return spans.map((span) => span.text).join("");
 }
 

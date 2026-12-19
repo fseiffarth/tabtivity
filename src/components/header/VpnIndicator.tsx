@@ -697,6 +697,10 @@ export function VpnIndicator() {
         {/* The glyph itself carries the state, like Mobile's phone icon — no
             separate lamp beside it. */}
         <VpnGlyph className={`header-status-glyph vpn-indicator-glyph ${lamp === "off" && unseenEnd ? "ended" : lamp}`} />
+        {/* Its word, shown only in the status bar (shell.css). */}
+        <span className="header-status-word" aria-hidden="true">
+          {t("vpnIndicator.shortLabel")}
+        </span>
       </button>
       {open && (
         <div className="tab-new-menu vpn-indicator-menu" role="menu">

@@ -3250,9 +3250,12 @@ fn posix_hook_script_body(live_dir: &str) -> String {
 fn posix_hook_script_body_with(live_dir: &str, proc_root: &str) -> String {
     let hint = crate::services::agent_hint::HINT;
     let name_hint = crate::services::cockpit_mcp::NAME_HINT;
+    let container_hint = crate::services::agent_hint::CONTAINER_TABS_HINT;
     let notice = crate::services::tabs_mcp::NOTICE;
+    let mid_turn = crate::services::agent_turn::mail_hook_json_post_tool();
     let mail_suffix = crate::services::agent_turn::MAIL_SUFFIX;
     let ask_suffix = crate::services::agent_turn::ASK_SUFFIX;
+    let asking_suffix = crate::services::agent_turn::ASKING_SUFFIX;
     let async_word = crate::services::agent_turn::ASYNC_WORD;
     format!(
         "#!/bin/sh\n\
@@ -3376,10 +3379,11 @@ fn posix_hook_script_body_with(live_dir: &str, proc_root: &str) -> String {
          # `<size> <model>` in `<uid>{LIVE_WINDOW_SUFFIX}`, rewritten only when it changed. A\n\
          # subagent's payload names its own `agent_id` (and may run another model):\n\
          # not the tab's figure. Written after the guard above, so a nested CLI\n\
-         # never reaches it.\n\
+         # never reaches it. `sub` remembers it for the turn state below.\n\
+         sub=\n\
          if [ \"${UPPER}_TAB_AGENT\" = claude ]; then\n\
          \x20 head=${{input%%'\"hook_event_name\"'*}}\n\
-         \x20 case \"$head\" in *'\"agent_id\"'*) ;; *)\n\
+         \x20 case \"$head\" in *'\"agent_id\"'*) sub=1 ;; *)\n\
          \x20   win=$(printf '%s' \"$head\" | sed -n 's/.*\"model\"[[:space:]]*:[[:space:]]*\"\\([^\"[:space:]]*\\)\"[[:space:]]*,[[:space:]]*\"context_window\"[[:space:]]*:[[:space:]]*{{[[:space:]]*\"context_window_size\"[[:space:]]*:[[:space:]]*\\([0-9][0-9]*\\).*/\\2 \\1/p')\n\
          \x20   if [ -n \"$win\" ]; then\n\
          \x20     wf=\"$dir/${UPPER}_TAB_UID{LIVE_WINDOW_SUFFIX}\"\n\
@@ -3387,8 +3391,12 @@ fn posix_hook_script_body_with(live_dir: &str, proc_root: &str) -> String {
          \x20   fi ;;\n\
          \x20 esac\n\
          fi\n\
-         case \"$event:${UPPER}_TAB_AGENT\" in SessionStart:claude|SessionStart:codex) [ -z \"${UPPER}_PROJECT_DIR\" ] ||\n\
-         \x20 printf '%s\\n' '{hint}' ;;\n\
+         # A container tab whose route to the tab messages lane works (the socket\n\
+         # variable is set only then) is told how to reach it: one fixed sentence.\n\
+         case \"$event:${UPPER}_TAB_AGENT\" in SessionStart:claude|SessionStart:codex) [ -z \"${UPPER}_PROJECT_DIR\" ] || {{\n\
+         \x20 printf '%s\\n' '{hint}'\n\
+         \x20 [ -z \"${UPPER}_TABS_MCP_SOCKET\" ] || printf '%s\\n' '{container_hint}'\n\
+         }} ;;\n\
          esac\n\
          # A new conversation (a fresh start or a /clear, not a resume) in a Claude\n\
          # tab holding the cockpit lane arms a reminder to name the tab; the first\n\
@@ -3403,13 +3411,24 @@ fn posix_hook_script_body_with(live_dir: &str, proc_root: &str) -> String {
          \x20 esac\n\
          fi\n\
          # Another agent tab of the project left this one a message (the tab\n\
-         # messages lane): the next real prompt carries one fixed notice beside\n\
-         # itself and spends the marker. The marker is empty; nothing a sibling\n\
-         # wrote reaches the prompt.\n\
-         if [ \"$event\" = UserPromptSubmit ] && [ \"${UPPER}_TAB_AGENT\" = claude ] && [ -n \"${UPPER}_TABS_MCP_URL\" ]; then\n\
+         # messages lane): the next real prompt (Claude, Codex) or, mid-turn, the\n\
+         # next finished tool (PostToolUse, a JSON reply: a bare word is not taken\n\
+         # there) carries one fixed notice and spends the marker. The marker is\n\
+         # empty; nothing a sibling wrote reaches the model. A subagent's own\n\
+         # PostToolUse (its payload names an `agent_id`) leaves the marker for\n\
+         # the tab's agent. The host leaves a marker at most once a minute.\n\
+         if [ -n \"${UPPER}_TABS_MCP_URL\" ] && {{ [ \"${UPPER}_TAB_AGENT\" = claude ] || [ \"${UPPER}_TAB_AGENT\" = codex ]; }}; then\n\
          \x20 mail=\"$dir/${UPPER}_TAB_UID{mail_suffix}\"\n\
-         \x20 if [ -f \"$mail\" ] && ! printf '%s' \"$input\" | grep -Eq '\"prompt\"[[:space:]]*:[[:space:]]*\"[[:space:]]*/(clear|new|resume)'; then\n\
-         \x20   rm -f \"$mail\"; printf '%s\\n' '{notice}'\n\
+         \x20 if [ -f \"$mail\" ]; then\n\
+         \x20   case \"$event\" in\n\
+         \x20     UserPromptSubmit) if ! printf '%s' \"$input\" | grep -Eq '\"prompt\"[[:space:]]*:[[:space:]]*\"[[:space:]]*/(clear|new|resume)'; then\n\
+         \x20       rm -f \"$mail\"; printf '%s\\n' '{notice}'\n\
+         \x20     fi ;;\n\
+         \x20     PostToolUse) case \"${{input%%'\"hook_event_name\"'*}}\" in\n\
+         \x20       *'\"agent_id\"'*) ;;\n\
+         \x20       *) rm -f \"$mail\"; printf '%s\\n' '{mid_turn}' ;;\n\
+         \x20     esac ;;\n\
+         \x20   esac\n\
          \x20 fi\n\
          fi\n\
          # The turn state, from the events the agent fires as it works: a prompt\n\
@@ -3482,6 +3501,21 @@ fn posix_hook_script_body_with(live_dir: &str, proc_root: &str) -> String {
          \x20   SessionStart|SessionEnd|Stop|StopFailure) rm -f \"$ask\" ;;\n\
          \x20 esac\n\
          \x20 [ -s \"$ask\" ] && [ \"$turn\" = working ] && {{ turn=decision; waits={async_word}; }}\n\
+         fi\n\
+         # A dialog the tab's own conversation opened (a question, an approval)\n\
+         # holds while its background subagents work on: their tool calls fire\n\
+         # this hook too, naming their `agent_id`, and each `working` wrote over\n\
+         # the open question (the tab read as working while its Chat showed the\n\
+         # question). `<uid>{asking_suffix}` marks that dialog; the conversation's own\n\
+         # next turn word or start ends it. A subagent's own dialog is not\n\
+         # marked, so its answer still reads as work.\n\
+         if [ \"${UPPER}_TAB_AGENT\" = claude ]; then\n\
+         \x20 asking=\"$dir/${UPPER}_TAB_UID{asking_suffix}\"\n\
+         \x20 if [ -n \"$sub\" ]; then\n\
+         \x20   [ \"$turn\" = working ] && [ -f \"$asking\" ] && turn=\n\
+         \x20 elif [ -n \"$turn\" ] || [ \"$event\" = SessionStart ]; then\n\
+         \x20   if [ \"$turn\" = decision ]; then : > \"$asking\"; else rm -f \"$asking\"; fi\n\
+         \x20 fi\n\
          fi\n\
          # A Bash call put in the background (`run_in_background`, or moved there\n\
          # while it ran) comes back with its task id, and its shell writes to\n\
@@ -3565,7 +3599,9 @@ fn powershell_hook_script_body(live_dir: &str, host_exe: &str) -> String {
     let hint = crate::services::agent_hint::HINT;
     let name_hint = crate::services::cockpit_mcp::NAME_HINT;
     let notice = crate::services::tabs_mcp::NOTICE;
+    let mid_turn = crate::services::agent_turn::mail_hook_json_post_tool();
     let mail_suffix = crate::services::agent_turn::MAIL_SUFFIX;
+    let asking_suffix = crate::services::agent_turn::ASKING_SUFFIX;
     let ask_suffix = crate::services::agent_turn::ASK_SUFFIX;
     let async_word = crate::services::agent_turn::ASYNC_WORD;
     format!(
@@ -3673,11 +3709,14 @@ fn powershell_hook_script_body(live_dir: &str, host_exe: &str) -> String {
          \x20 }} else {{ exit 0 }}\r\n\
          }}\r\n\
          # The model and the context window's size, from the payload's header (see the\r\n\
-         # POSIX twin): `<size> <model>`, rewritten only when it changed.\r\n\
+         # POSIX twin): `<size> <model>`, rewritten only when it changed. `$sub`\r\n\
+         # remembers a subagent's payload for the turn state below.\r\n\
+         $sub = $false\r\n\
          if ($env:{UPPER}_TAB_AGENT -eq 'claude') {{\r\n\
          \x20 $hi = $payload.IndexOf('\"hook_event_name\"')\r\n\
          \x20 $head = $payload\r\n\
          \x20 if ($hi -ge 0) {{ $head = $payload.Substring(0, $hi) }}\r\n\
+         \x20 $sub = $head.Contains('\"agent_id\"')\r\n\
          \x20 $mw = [regex]::Match($head, '(?s).*\"model\"\\s*:\\s*\"([^\"\\s]*)\"\\s*,\\s*\"context_window\"\\s*:\\s*\\x7B\\s*\"context_window_size\"\\s*:\\s*([0-9]+)')\r\n\
          \x20 if ($mw.Success -and -not $head.Contains('\"agent_id\"')) {{\r\n\
          \x20   $win = $mw.Groups[2].Value + ' ' + $mw.Groups[1].Value\r\n\
@@ -3706,11 +3745,21 @@ fn powershell_hook_script_body(live_dir: &str, host_exe: &str) -> String {
          \x20 }}\r\n\
          }}\r\n\
          # A message from another agent tab of the project (see the POSIX twin).\r\n\
-         if (($event -eq 'UserPromptSubmit') -and ($env:{UPPER}_TAB_AGENT -eq 'claude') -and $env:{UPPER}_TABS_MCP_URL) {{\r\n\
+         if ($env:{UPPER}_TABS_MCP_URL -and (($env:{UPPER}_TAB_AGENT -eq 'claude') -or ($env:{UPPER}_TAB_AGENT -eq 'codex'))) {{\r\n\
          \x20 $mail = $rec + '{mail_suffix}'\r\n\
-         \x20 if ((Test-Path -LiteralPath $mail) -and ($payload -notmatch '\"prompt\"\\s*:\\s*\"\\s*/(clear|new|resume)')) {{\r\n\
-         \x20   Remove-Item -LiteralPath $mail -Force -ErrorAction SilentlyContinue\r\n\
-         \x20   Write-Output '{notice}'\r\n\
+         \x20 if (Test-Path -LiteralPath $mail) {{\r\n\
+         \x20   if (($event -eq 'UserPromptSubmit') -and ($payload -notmatch '\"prompt\"\\s*:\\s*\"\\s*/(clear|new|resume)')) {{\r\n\
+         \x20     Remove-Item -LiteralPath $mail -Force -ErrorAction SilentlyContinue\r\n\
+         \x20     Write-Output '{notice}'\r\n\
+         \x20   }} elseif ($event -eq 'PostToolUse') {{\r\n\
+         \x20     $ci = $payload.IndexOf('\"hook_event_name\"')\r\n\
+         \x20     $chead = $payload\r\n\
+         \x20     if ($ci -ge 0) {{ $chead = $payload.Substring(0, $ci) }}\r\n\
+         \x20     if (-not $chead.Contains('\"agent_id\"')) {{\r\n\
+         \x20       Remove-Item -LiteralPath $mail -Force -ErrorAction SilentlyContinue\r\n\
+         \x20       Write-Output '{mid_turn}'\r\n\
+         \x20     }}\r\n\
+         \x20   }}\r\n\
          \x20 }}\r\n\
          }}\r\n\
          # The turn state, from the events the agent fires as it works (see the\r\n\
@@ -3750,6 +3799,16 @@ fn powershell_hook_script_body(live_dir: &str, host_exe: &str) -> String {
          \x20 'StopFailure' {{ $turn = 'done' }}\r\n\
          \x20 'Notification' {{ if (@('permission_prompt', 'elicitation_dialog', 'elicitation_url_dialog', 'agent_needs_input') -contains $ntype) {{ $turn = 'decision' }} elseif ($ntype -eq 'idle_prompt') {{ $turn = 'done' }} }}\r\n\
          \x20 'SessionEnd' {{ if (-not ($mr.Success -and ($mr.Groups[1].Value -eq 'clear'))) {{ $turn = 'idle' }} }}\r\n\
+         }}\r\n\
+         # The tab's own conversation's open dialog holds while its subagents work\r\n\
+         # on (see the POSIX twin).\r\n\
+         if ($env:{UPPER}_TAB_AGENT -eq 'claude') {{\r\n\
+         \x20 $asking = $rec + '{asking_suffix}'\r\n\
+         \x20 if ($sub) {{\r\n\
+         \x20   if (($turn -eq 'working') -and (Test-Path -LiteralPath $asking)) {{ $turn = '' }}\r\n\
+         \x20 }} elseif (($turn -ne '') -or ($event -eq 'SessionStart')) {{\r\n\
+         \x20   if ($turn -eq 'decision') {{ [IO.File]::WriteAllText($asking, '') }} else {{ Remove-Item -LiteralPath $asking -Force -ErrorAction SilentlyContinue }}\r\n\
+         \x20 }}\r\n\
          }}\r\n\
          # Codex's open async questions (see the POSIX twin).\r\n\
          $waits = ''\r\n\

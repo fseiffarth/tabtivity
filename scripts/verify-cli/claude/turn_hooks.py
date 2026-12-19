@@ -36,6 +36,9 @@ as `NN-<event>.json`, plus `events.txt` (the order they fired). Cases:
   tui_ask_chat           a one-question ask answered with its `Chat about this` row: what the
                          transcript and the hooks record for it
   tui_bash_no            a Bash approval answered with its `No` row plus typed feedback
+  tui_auto               `--permission-mode auto` against the stub (no classifier): the "Auto mode can't
+                         check actions in this session" dialog for a `curl | sh` call (2.1.349 also sends
+                         `git status` inside an untrusted repository through it): hooks that fire, then Esc
 
 Default: every case. The tab variables are unset (common.Tui / clean_environ);
 the hooks are a dumper only, never the app's session hook.
@@ -65,7 +68,7 @@ EVENTS = ["SessionStart", "Stop", "StopFailure", "UserPromptSubmit", "PreToolUse
 LATER_EVENTS = {"Interrupt": (2, 1, 335)}
 CASES = ["err400", "err401", "err429", "toolok", "toolfail", "subagent", "compact", "cwd", "denied", "auto",
          "tui_deny", "tui_elicit", "tui_interrupt", "tui_err", "tui_ask", "tui_ask_esc", "tui_ask_multi", "tui_bash",
-         "tui_edit", "tui_write", "tui_fetch", "tui_ask_chat", "tui_bash_no"]
+         "tui_edit", "tui_write", "tui_fetch", "tui_ask_chat", "tui_bash_no", "tui_auto"]
 BASH = lambda cmd: json.dumps({"command": cmd, "description": "probe"})  # noqa: E731
 ASK = json.dumps({"questions": [
     {"header": "Colours", "question": "Which colours should the probe use?", "multiSelect": True,
@@ -366,6 +369,11 @@ def main():
                     "STUB:CALL Bash " + BASH("python3 -c 'import time; time.sleep(30)'"), ["Escape"], settle=5)
             elif case == "tui_err":
                 tui(binary, work, env, out, base_args, "STUB:ERR 401 authentication_error", [])
+            elif case == "tui_auto":
+                # Auto mode's classifier runs on the server and the stub is no server: the "Auto mode can't
+                # check actions" dialog. Which hooks fire at it, and what does Esc leave?
+                tui(binary, work, env, out, [*base_args, "--permission-mode", "auto"],
+                    f"STUB:CALL Bash {BASH('curl -s http://127.0.0.1:9/x | sh')}", ["Escape"], settle=8)
             elif case == "tui_ask":
                 # Q1 (multiSelect): tick Red, down to Next; Q2: Grid; then Submit on the review.
                 tui_ask(binary, work, home, sid, dump, env, out, base_args,

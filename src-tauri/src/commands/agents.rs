@@ -1563,8 +1563,10 @@ pub async fn agent_tab_artifact(
 /// `available: false` with the reason, never an error. `remote_host` is the
 /// host (`primary` or a worker id) a remote project's tab runs on, whose
 /// conversation is on that host (`services::remote_transcript`); unset for a
-/// tab that runs here. `thinking` adds a local-model OpenCode tab's reasoning
-/// as `thinking` entries (the desktop and phone Chat's reads; nothing else asks).
+/// tab that runs here. `thinking` adds each turn's tool calls as `step`
+/// entries and the reasoning the CLI writes out as `thinking` ones — a
+/// local-model OpenCode tab's, Claude's and Codex's (the desktop and phone
+/// Chat's reads; nothing else asks).
 /// `host_model` marks a tab on its machine's own model server
 /// (`local_runtime::host_spawn`): its store is in that machine's
 /// `-agent-home-local` home (this, and the four reads above, take it).
@@ -1624,6 +1626,7 @@ pub async fn agent_tab_transcript(
                 subagent.as_deref(),
                 version.as_deref(),
                 limit.unwrap_or(DEFAULT_LIMIT),
+                thinking == Some(true),
             );
             read.watched = arm_stored_chat_watch(
                 watch.as_deref(),
@@ -1637,6 +1640,28 @@ pub async fn agent_tab_transcript(
             );
             return read;
         }
+        // Helpers the tab asked for (`tabs_helper`): a helper's own handle reads
+        // its conversation through its own CLI, the tab's reading lists them.
+        use crate::services::tab_helpers::transcript::{known_here, Source};
+        let helpers = known_here(project_id.as_deref(), &session_id, Source::Window);
+        if let Some(target) = subagent.as_deref().and_then(|token| helpers.target(token)) {
+            let mut read = agent_transcript::agent_session_transcript(
+                &target.cmd,
+                project_id.as_deref(),
+                Some(&target.dir),
+                Some(target.since),
+                &target.uid,
+                None,
+                version.as_deref(),
+                limit.unwrap_or(DEFAULT_LIMIT),
+            );
+            read.watched = arm_transcript_watch(watch.as_deref(), read.unchanged, &target.cmd, project_id.as_deref(), Some(&target.dir), Some(target.since), &target.uid, None, false);
+            return read;
+        }
+        let own_read = subagent.is_none() && !helpers.is_empty();
+        let version = if own_read { helpers.inner_version(version.as_deref()) } else { version };
+        // A live helper is no file: the Reader's own clock rereads the tab.
+        let watch = if own_read && helpers.live() > 0 { None } else { watch };
         let local = local_model == Some(true) && agent == "opencode";
         let mut read = if local {
             agent_transcript::local_opencode_transcript(
@@ -1650,7 +1675,8 @@ pub async fn agent_tab_transcript(
                 thinking == Some(true),
             )
         } else {
-            agent_transcript::agent_session_transcript(
+            // The chats' read (`thinking`): every CLI's tool calls too.
+            agent_transcript::agent_session_transcript_with(
                 &agent,
                 project_id.as_deref(),
                 tab_dir.as_deref(),
@@ -1659,6 +1685,7 @@ pub async fn agent_tab_transcript(
                 subagent.as_deref(),
                 version.as_deref(),
                 limit.unwrap_or(DEFAULT_LIMIT),
+                thinking == Some(true),
             )
         };
         read.watched = arm_transcript_watch(
@@ -1672,6 +1699,9 @@ pub async fn agent_tab_transcript(
             subagent.as_deref(),
             local,
         );
+        if own_read {
+            read = helpers.apply(read);
+        }
         read
     })
     .await
@@ -1879,6 +1909,22 @@ pub async fn agent_tab_changes(
                 version.as_deref(),
                 limit.unwrap_or(DEFAULT_LIMIT),
             );
+        }
+        // A helper's own handle: its conversation's changes, through its own CLI.
+        let helpers = crate::services::tab_helpers::transcript::known_here(project_id.as_deref(), &session_id, crate::services::tab_helpers::transcript::Source::Window);
+        if let Some(target) = subagent.as_deref().and_then(|token| helpers.target(token)) {
+            let mut read = agent_changes::agent_session_changes(
+                &target.cmd,
+                project_id.as_deref(),
+                Some(&target.dir),
+                Some(target.since),
+                &target.uid,
+                None,
+                version.as_deref(),
+                limit.unwrap_or(DEFAULT_LIMIT),
+            );
+            read.watched = arm_transcript_watch(watch.as_deref(), read.unchanged, &target.cmd, project_id.as_deref(), Some(&target.dir), Some(target.since), &target.uid, None, false);
+            return read;
         }
         let mut read = agent_changes::agent_session_changes(
             &agent,
@@ -2712,8 +2758,8 @@ pub async fn model_catalog(agent: String) -> Option<crate::services::model_catal
 /// Whether Claude already trusts `cwd`, i.e. it will NOT open its "Is this a
 /// project you created or one you trust?" dialog there.
 ///
-/// The caller is the tab's auto-typed `/rename <project>` line, which is
-/// submitted with a bare Enter. On that dialog, Enter confirms the highlighted
+/// The caller is a tab's auto-typed launch line (a flow's opening prompt or
+/// slash command), which is submitted with a bare Enter. On that dialog, Enter confirms the highlighted
 /// default — `No, exit` — so an agent tab opened in an untrusted folder killed
 /// itself on launch. Answering the question is the user's alone; Tabtivity only
 /// asks whether the question is coming, and stays quiet when it is.

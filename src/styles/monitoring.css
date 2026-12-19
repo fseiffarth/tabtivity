@@ -619,6 +619,22 @@
   font-style: normal;
 }
 
+/* Agent sessions (inside a project): the project rows' columns, with a
+   Delete button where the share sits. Not a button itself. */
+.du-agent-row {
+  display: grid;
+  grid-template-columns: 10px minmax(150px, 1.1fr) minmax(100px, 1.6fr) 68px auto;
+  align-items: center;
+  column-gap: 12px;
+  padding: 8px 6px;
+}
+
+.du-agents-note {
+  margin: 0 0 10px;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
 /* ── Scanning ────────────────────────────────────────────────────────────── */
 
 .du-scanning-title {
@@ -663,6 +679,19 @@
 
 .du-btn:hover {
   background: var(--control-hover-bg);
+}
+
+.du-btn.danger {
+  color: var(--danger);
+}
+
+.du-btn:disabled {
+  opacity: 0.5;
+  cursor: var(--cur-default, default);
+}
+
+.du-btn:disabled:hover {
+  background: var(--control-bg);
 }
 
 .du-btn.active {

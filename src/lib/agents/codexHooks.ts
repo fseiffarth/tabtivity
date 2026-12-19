@@ -57,7 +57,7 @@ export function openCodexHooksTab(): void {
   useTabsStore.getState().addTabToScope("root", {
     // `item` is a built-in agent (no `labelKey`), so buildStaticTabSpec never
     // resolves a translation through this — the label below overrides it anyway.
-    ...buildStaticTabSpec(item, rootDir, "", (key) => key),
+    ...buildStaticTabSpec(item, rootDir, (key) => key),
     label: translateNow("codexHooks.tabLabel"),
     initialInput: "/hooks",
   });

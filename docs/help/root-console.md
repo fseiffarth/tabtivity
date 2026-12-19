@@ -36,7 +36,7 @@ a lamp while a root agent works or asks.
   waiting on you. A **Box** filter narrows it to one box. The **Needs you** rail
   gathers what waits on you (agent questions, push requests, schedule
   proposals, markup questions, approvals); on a narrow window it is a "Needs you
-  N" chip. The header's cockpit indicator counts the same things.
+  N" chip. The status bar's cockpit indicator counts the same things.
 - **Projects** ("Every project") is a table of the projects with their agents,
   git state, hosts, time today and last activity. It has a filter field; a
   project that is not open is folded into "Not open", and a row opens the

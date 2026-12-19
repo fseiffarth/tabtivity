@@ -11,7 +11,7 @@ Tabtivity and it looks the answer up here instead of guessing.
 
 ## How to use it
 
-The quickest way is the **?** button in the top bar, beside the gear. It opens
+The quickest way is the **?** button in the status bar at the bottom of the window, beside the gear. It opens
 your default agent in a **Help** tab in the root console (the floating window
 over your projects), already told to answer from this help. Ask your question
 there; a second click brings the same Help tab back while it is running. If

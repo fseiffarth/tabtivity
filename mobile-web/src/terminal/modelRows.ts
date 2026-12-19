@@ -7,6 +7,8 @@ export interface ModelRow {
   label: string;
   description?: string;
   number?: number;
+  /** The picker would not take it (`SelectOption.unavailable`). */
+  unavailable?: boolean;
 }
 
 /** A picker's rows and the heading it drew above them. */
@@ -33,6 +35,7 @@ export function modelRowsOf(step: SelectStep): ModelRows {
       label: plainLabel(option.label),
       ...(option.description ? { description: option.description } : {}),
       number: option.number,
+      ...(option.unavailable ? { unavailable: true } : {}),
     })),
   };
 }
@@ -41,7 +44,8 @@ export function modelRowsOf(step: SelectStep): ModelRows {
 export function sameModelRows(a: SelectStep, b: SelectStep): boolean {
   const [x, y] = [modelRowsOf(a), modelRowsOf(b)];
   return x.title === y.title && x.rows.length === y.rows.length && x.rows.every((row, at) => row.label === y.rows[at].label
-    && row.description === y.rows[at].description && row.number === y.rows[at].number);
+    && row.description === y.rows[at].description && row.number === y.rows[at].number
+    && !row.unavailable === !y.rows[at].unavailable);
 }
 
 /** The remembered rows as a step a sheet lists, numbered as the picker
@@ -56,6 +60,7 @@ export function modelRowsStep(remembered: ModelRows | null | undefined): SelectS
       number: row.number ?? index + 1,
       label: row.label,
       ...(row.description ? { description: row.description } : {}),
+      ...(row.unavailable ? { unavailable: true as const } : {}),
     })),
   };
 }

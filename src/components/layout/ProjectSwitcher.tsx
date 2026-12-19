@@ -5,6 +5,9 @@ import { createPortal } from "react-dom";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ProjectPill } from "../projects/ProjectPill";
 import { BoxScopeChip } from "../projects/BoxScopeChip";
+import { TagFilterPill } from "../projects/TagFilterPill";
+import { TagDialogsHost } from "../projects/TagDialogsHost";
+import { categoryColor } from "../../lib/theme/categoryColor";
 import { BoxMemberChecklist } from "../projects/BoxMemberChecklist";
 import { barHiddenReason, setBarSolo, setProjectBarHidden, useBarHidden } from "../../lib/projects/barHidden";
 import { dissolveBoxSpec } from "../projects/BoxEditorDialog";
@@ -167,6 +170,8 @@ export function ProjectSwitcher({
   // "clone" is the import dialog opened straight onto its GitHub/GitLab source —
   // the same dialog, so the source can still be switched back inside it.
   const [dialog, setDialog] = useState<"new" | "import" | "clone" | "bundle" | "exportSet" | null>(null);
+  // "Export box…" from a box pill's menu: the same export dialog, in box mode.
+  const [exportBoxId, setExportBoxId] = useState<string | null>(null);
   const addMenu = useHeaderMenu(ADD_MENU_ID);
   const showAddMenu = addMenu.open;
   const closeHeaderMenu = useHeaderHoverMenuStore((s) => s.close);
@@ -362,6 +367,12 @@ export function ProjectSwitcher({
   const selectBox = useBoxSliceStore((s) => s.selectBox);
   const leaveBox = useBoxSliceStore((s) => s.leaveBox);
   const enterBox = useBoxSliceStore((s) => s.enterBox);
+  // The tag filter: a view over the strip (every project, or the slice), not a
+  // scope. A tag no project carries any more takes its filter with it.
+  const sliceTag = useBoxSliceStore((s) => s.sliceTag);
+  useEffect(() => {
+    useBoxSliceStore.getState().dropTagIfGone(projects);
+  }, [projects, sliceTag]);
 
   // Entering a box scope by any other door (the search popover, a restored
   // scope at launch, a popout's stream) selects its slice. One-way: leaving the
@@ -440,10 +451,13 @@ export function ProjectSwitcher({
   const aliveProjectIds = useMemo(() => new Set(projects.map((p) => p.id)), [projects]);
   const aliveBoxIds = useMemo(() => new Set(boxes.map((b) => b.id)), [boxes]);
 
+  // A tag filter, like a slice, ignores the hidden lists: looking into a tag
+  // is where its hidden projects are found.
   const visibleProjects = useMemo<ProjectEntry[]>(() => {
+    if (sliceTag) return stripProjects(projects, currentBox, scope, sliceTag);
     if (!currentBox) return barHiddenSplit.shown;
     return stripProjects(projects, currentBox, scope);
-  }, [barHiddenSplit, currentBox, projects, scope]);
+  }, [barHiddenSplit, currentBox, projects, scope, sliceTag]);
 
   // On steering's projects level, every pill wears its station number
   // (the digit that jumps there — 1 is the root pill). Numbered from the SAME
@@ -669,6 +683,11 @@ export function ProjectSwitcher({
           <ProjectSetExportDialog onClose={() => setDialog(null)} />
         </Suspense>
       )}
+      {exportBoxId && (
+        <Suspense fallback={null}>
+          <ProjectSetExportDialog boxId={exportBoxId} onClose={() => setExportBoxId(null)} />
+        </Suspense>
+      )}
 
       <div
         className="project-switcher"
@@ -690,8 +709,14 @@ export function ProjectSwitcher({
           // across the row, not only on the one pill.
           className={`project-pills-region${pillOverflow.left ? " overflow-left" : ""}${
             pillOverflow.right ? " overflow-right" : ""
-          }${currentBox ? " is-sliced" : ""}`}
-          style={currentBox ? ({ "--slice-color": boxColor(currentBox) } as CSSProperties) : undefined}
+          }${currentBox || sliceTag ? " is-sliced" : ""}`}
+          style={
+            currentBox || sliceTag
+              ? ({
+                  "--slice-color": currentBox ? boxColor(currentBox) : categoryColor(sliceTag ?? ""),
+                } as CSSProperties)
+              : undefined
+          }
         >
           {/* The row's leading segment: ONE chip for every scope that is not a
               project pill — the root terminal and the boxes. It sits outside .project-pills-scroll, which is what pins
@@ -728,6 +753,7 @@ export function ProjectSwitcher({
                 }
               });
             }}
+            onExport={setExportBoxId}
             active={!!boxFilter && scope === `${BOX_SCOPE_PREFIX}${boxFilter}`}
             rootActive={scope === ROOT_SCOPE}
             onSelectRoot={selectRoot}
@@ -754,6 +780,7 @@ export function ProjectSwitcher({
               the root console's subject, so both live there and only there
               (RootOverlay's ⚿ chip and the ✓ button beside it); the project bar
               keeps its width for the projects. */}
+          <TagFilterPill />
           <div className="pills-lead-sep" aria-hidden />
           <button
             type="button"
@@ -777,7 +804,7 @@ export function ProjectSwitcher({
             onMouseDown={startWindowDrag}
           >
             {!projectsLoaded && <SkeletonRows count={3} className="project-pills-skeleton" />}
-            {projectsLoaded && currentBox && visibleProjects.length === 0 && (
+            {projectsLoaded && currentBox && !sliceTag && visibleProjects.length === 0 && (
               <BoxEmptyLine boxId={currentBox.id} className="box-empty-strip" />
             )}
             {visibleProjects.map((project) => {
@@ -962,6 +989,7 @@ export function ProjectSwitcher({
       </div>
       {dialogs}
       {quickCreateDialogs}
+      <TagDialogsHost />
     </>
   );
 }

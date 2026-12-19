@@ -203,6 +203,9 @@ describe("Mobile bridge — the chat assistant", () => {
     await create({ assistant: "assistant-opencode_local:qwen3:8b" });
     expect(made[made.length - 1]).toEqual({ cli: "opencode_local", model: "qwen3:8b" });
     expect(made).toHaveLength(2);
+    // Tabby is one chat per device: the phone the sidecar named owns the chat.
+    await create({ assistant_device: "phoneAAAAAAAAAAAAAAAAAAAAAA" });
+    expect(made[made.length - 1]).toEqual({ cli: "claude", model: null, device: "phoneAAAAAAAAAAAAAAAAAAAAAA" });
   });
 
   it("refuses a launch id it did not derive, and a create that names anything else", async () => {
@@ -210,7 +213,7 @@ describe("Mobile bridge — the chat assistant", () => {
     for (const handle of ["claude", "assistant-claude_local:qwen3:8b", "assistant-opencode_local:other", "../../x"]) {
       expect(await create({ assistant: handle }), handle).toMatchObject({ status: "error", code: "unknown_agent" });
     }
-    for (const extra of [{ agent_id: "a" }, { mode: "plan" }, { worktree: "w" }, { cloud: "new" }, { sign_in: "default" }, { local: "l" }]) {
+    for (const extra of [{ agent_id: "a" }, { mode: "plan" }, { worktree: "w" }, { cloud: "new" }, { sign_in: "default" }, { local: "l" }, { assistant_device: 7 }]) {
       expect(await create(extra), JSON.stringify(extra)).toMatchObject({ status: "error", code: "invalid_request" });
     }
     expect(await create({ assistant: undefined })).toMatchObject({ status: "error", code: "invalid_request" });

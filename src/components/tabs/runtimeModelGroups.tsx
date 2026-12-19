@@ -13,6 +13,7 @@ import {
   type RuntimeListing,
 } from "../../lib/agents/localRuntimes";
 import type { RuntimeTarget } from "../../lib/agents/localTabSpec";
+import { useOtherRuntimes } from "../../lib/agents/otherRuntimes";
 import {
   hostDriverRows,
   hostMatchOf,
@@ -277,7 +278,8 @@ export function useRuntimeModelGroups(opts: {
   t: TFn;
 }): AddMenuGroup[] {
   const { scope, active, offered, t } = opts;
-  const on = active && offered;
+  const runtimesOn = useOtherRuntimes();
+  const on = active && offered && runtimesOn;
   const withHosts = opts.hostRuntimes !== false;
   const hereOffered = opts.hereOffered !== false;
   const runtimes = useLocalRuntimesStore((s) => s.runtimes);

@@ -3370,6 +3370,14 @@ export function insertTexEnvironment(
 
   const tail = closeRel < 0 ? "" : lineRest.slice(closeRel + 1);
   const closed = `${head}}`;
+  // Retyping the name of a pair that exists: each keystroke was mirrored into
+  // the partner (`syncTexEnvRename`), so the partner spells the half-typed name,
+  // not the completion — `hasMatchingTexEnd` below would miss it and open a
+  // second block. Accepting is the last keystroke of that rename: mirror it too.
+  if (closeRel >= 0) {
+    const renamed = syncTexEnvRename(source, closed + tail + afterLine, closed.length - 1);
+    if (renamed) return { text: renamed.text, caret: renamed.caret + 1 };
+  }
   const which = texEnvComplCommand(source, ctx);
   if (which !== "begin" || /\S/.test(tail) || hasMatchingTexEnd(rest, name)) {
     return { text: closed + tail + afterLine, caret: closed.length };

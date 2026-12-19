@@ -48,7 +48,7 @@ export interface SidePanelHooks {
 }
 
 const VIEW_TABS = ".side-panel-views [data-view]";
-const VIEW_TITLE = ".classic-dock-view-title[data-view]";
+const VIEW_TITLE = ".side-dock-view-title[data-view]";
 /** The shown view's list, and the head the tree pins above its rows. */
 const BODY = ".side-panel-scroll";
 const HEAD = ".file-tree-head";

@@ -164,6 +164,9 @@ interface CreateRequest {
   /** A chat of the assistant scope: the opaque launch id `launch_options`
    *  listed under `assistant.launches`, alone. */
   assistant?: string;
+  /** With `assistant`: the paired phone the chat is made for (Tabby is one
+   *  chat per device); only the sidecar sets it, from the authenticated phone. */
+  assistant_device?: string;
   /** Start the agent on the stored provider API key (`TabEntry.apiKey`), as
    *  the desktop "+"'s "<agent> (API)" row does. */
   api_key?: boolean;
@@ -1025,7 +1028,7 @@ async function create(request: CreateRequest, t: ReturnType<typeof useT>): Promi
     if (request.agent_id || request.mode) {
       return { status: "error", code: "invalid_request", message: "Shell requests cannot name an agent or mode" };
     }
-    spec = buildStaticTabSpec(SHELL_ITEMS[0], cwd, scope.name, t);
+    spec = buildStaticTabSpec(SHELL_ITEMS[0], cwd, t);
   } else {
     const choices = await agentChoices();
     const choice = choices.find((entry) => entry.public.id === request.agent_id);
@@ -1060,10 +1063,10 @@ async function create(request: CreateRequest, t: ReturnType<typeof useT>): Promi
       const wt = (await worktreesOf(scope)).find((entry) => entry.id === request.worktree)?.worktree;
       if (!wt) return { status: "error", code: "worktree_not_found", message: "Worktree is unavailable" };
       spec = wt.is_main
-        ? buildStaticTabSpec(item, cwd, scope.name, t)
-        : worktreeAgentSpec(item, wt, scope.name, t);
+        ? buildStaticTabSpec(item, cwd, t)
+        : worktreeAgentSpec(item, wt, t);
     } else {
-      spec = buildStaticTabSpec(item, cwd, scope.name, t);
+      spec = buildStaticTabSpec(item, cwd, t);
     }
   }
   // A remote project's agent runs in the mirror (`cwd`), as the window runs
@@ -1153,7 +1156,7 @@ async function connectVpnInTerminal(
       cwd,
       localFile: scope.localFile,
       requestHash,
-      spec: { ...buildStaticTabSpec(SHELL_ITEMS[0], cwd, scope.name, t), label: "OpenVPN", initialInput: command },
+      spec: { ...buildStaticTabSpec(SHELL_ITEMS[0], cwd, t), label: "OpenVPN", initialInput: command },
     });
   } catch (error) {
     return { status: "error", code: "persist_failed", message: String(error) };
@@ -1200,7 +1203,7 @@ async function createOnHost(scope: MobileScope, request: CreateRequest, t: Retur
   if (request.mode && !choice.public.modes.includes(request.mode)) {
     return { status: "error", code: "unsupported_mode", message: "Agent mode is unavailable" };
   }
-  const spec: Omit<TabEntry, "key"> = { ...buildStaticTabSpec(choice.item, directory, scope.name, t), location };
+  const spec: Omit<TabEntry, "key"> = { ...buildStaticTabSpec(choice.item, directory, t), location };
   // The phone lists a host tab off its saved record, which keeps only a
   // resumable agent.
   if (!isResumableAgentTab(spec)) {
@@ -1267,6 +1270,7 @@ async function createAssistantChat(scope: MobileScope, request: CreateRequest): 
     scope.id !== ASSISTANT_SCOPE || request.kind !== "agent" || !request.assistant
     || request.agent_id || request.mode || request.worktree || request.cloud || request.task
     || request.sign_in || request.like_tab || request.teleport || request.local
+    || (request.assistant_device !== undefined && typeof request.assistant_device !== "string")
   ) {
     return invalid("A chat names its launch and nothing else");
   }
@@ -1280,7 +1284,9 @@ async function createAssistantChat(scope: MobileScope, request: CreateRequest): 
   await ensureAssistantScopeHydrated();
   let chat;
   try {
-    chat = await assistantNewChat(launch.cli, launch.model);
+    // The phone's own chat: the backend stamps it with the device the
+    // sidecar named, and lists it to that phone alone.
+    chat = await assistantNewChat(launch.cli, launch.model, request.assistant_device ?? null);
   } catch (error) {
     return { status: "error", code: assistantErrorCode(error) || "launch_failed", message: "The chat could not be started" };
   }
@@ -3441,9 +3447,9 @@ async function agentTranscriptFor(
     limit: limit ?? null,
     // A local-model tab's agent runs in the scope's local-model home.
     localModel: readsLocalModel(tab),
-    // Its reasoning too, as the desktop Chat shows it: the model is the
-    // user's own machine talking (`opencode_store::session_transcript_with`).
-    thinking: readsLocalModel(tab),
+    // Its tool calls and written-out reasoning too, as the desktop Chat
+    // shows them: one work block per turn, whichever CLI.
+    thinking: true,
     // A tab on a remote project's host keeps its conversation there.
     remoteHost: hostTabId(tab, scope.project),
     // ...below its own home there when it runs on the host's model server.

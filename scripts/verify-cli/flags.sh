@@ -16,10 +16,17 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 out="${VERIFY_OUT:-$ROOT/tmp/verify-cli}/$cli/$label/flags"
 home="${VERIFY_OUT:-$ROOT/tmp/verify-cli}/$cli/$label/h-flags"
 mkdir -p "$out" "$home"
+# Windows CLIs read USERPROFILE/LOCALAPPDATA/APPDATA, not HOME: Copilot's launcher
+# would otherwise run the newest runtime cached in the real %LOCALAPPDATA%.
+win=()
+if command -v cygpath >/dev/null 2>&1; then
+  w=$(cygpath -w "$home")
+  win=(USERPROFILE="$w" LOCALAPPDATA="$w\\AppData\\Local" APPDATA="$w\\AppData\\Roaming")
+fi
 run() {
   env -u "${APP_ENV_PREFIX}TAB_UID" -u "${APP_LEGACY_ENV_PREFIX}TAB_UID" \
       -u "${APP_ENV_PREFIX}TAB_AGENT" -u "${APP_LEGACY_ENV_PREFIX}TAB_AGENT" \
-      HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share" \
+      "${win[@]}" HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share" \
       XDG_STATE_HOME="$home/.local/state" XDG_CACHE_HOME="$home/.cache" \
       timeout 30 "$bin" "$@" </dev/null 2>&1
 }

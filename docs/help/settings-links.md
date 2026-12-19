@@ -14,23 +14,23 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | Page | Setting | Link |
 |---|---|---|
 | general | General | tabtivity://settings/general |
-| general | Theme | tabtivity://settings/general/settings.theme |
-| general | Interface | tabtivity://settings/general/settings.uiStyle |
-| general | Calm motion | tabtivity://settings/general/settings.lanternCalm |
-| general | Theme colors | tabtivity://settings/general/settings.themeVars |
 | general | Language | tabtivity://settings/general/settings.language |
 | general | Show untested tags | tabtivity://settings/general/settings.showUntestedTags |
-| general | Hide other windows while presenting | tabtivity://settings/general/settings.privacyCurtain |
 | general | Run scripts in background | tabtivity://settings/general/settings.runScriptsBg |
 | general | Persistent local sessions | tabtivity://settings/general/settings.persistLocal |
-| layout | Layout | tabtivity://settings/layout |
+| layout | Appearance & layout | tabtivity://settings/layout |
+| layout | Theme | tabtivity://settings/layout/settings.theme |
+| layout | Interface | tabtivity://settings/layout/settings.uiStyle |
+| layout | Calm motion | tabtivity://settings/layout/settings.lanternCalm |
+| layout | Theme colors | tabtivity://settings/layout/settings.themeVars |
 | layout | Window zoom | tabtivity://settings/layout/settings.windowZoom |
 | layout | Auto-hide the side panel | tabtivity://settings/layout/settings.sidePanelAutoHide |
 | layout | Close a subwindow with its last tab | tabtivity://settings/layout/settings.closeSubwindowOnLastTab |
 | layout | Min subwindow width (px) | tabtivity://settings/layout/settings.minSubWidth |
 | layout | Min subwindow height (px) | tabtivity://settings/layout/settings.minSubHeight |
+| layout | Hide other windows while presenting | tabtivity://settings/layout/settings.privacyCurtain |
 | clock | Clock | tabtivity://settings/clock |
-| clock | Show seconds in header clock | tabtivity://settings/clock/settings.showClockSeconds |
+| clock | Show seconds in status bar clock | tabtivity://settings/clock/settings.showClockSeconds |
 | clock | 24-hour clock | tabtivity://settings/clock/settings.clock24 |
 | hintsOnboarding | Hints & onboarding | tabtivity://settings/hintsOnboarding |
 | hintsOnboarding | Show contextual hints | tabtivity://settings/hintsOnboarding/settings.showHints |
@@ -57,8 +57,8 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | mail | Mail client | tabtivity://settings/mail/settings.mailClient |
 | mail | Check for new mail | tabtivity://settings/mail/settings.mailCheckInterval |
 | calendar | Calendar | tabtivity://settings/calendar |
-| calendar | Calendar in the header | tabtivity://settings/calendar/settings.calendarGlobalApp |
-| calendar | To-do board button in the header | tabtivity://settings/calendar/settings.todoBoard |
+| calendar | Calendar in the status bar | tabtivity://settings/calendar/settings.calendarGlobalApp |
+| calendar | To-do board button in the status bar | tabtivity://settings/calendar/settings.todoBoard |
 | calendar | Week starts on | tabtivity://settings/calendar/settings.weekStartsOn |
 | calendar | Default view | tabtivity://settings/calendar/settings.defaultView |
 | calendar | Day grid starts at | tabtivity://settings/calendar/settings.dayGridStart |
@@ -103,6 +103,7 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | agents | Let project agents ask about your PDF marks (MCP) | tabtivity://settings/agents/markupMcp.title |
 | agents | Let project agents ask to print PDFs (MCP) | tabtivity://settings/agents/printMcp.title |
 | agents | Let agent tabs of a project message each other (MCP) | tabtivity://settings/agents/tabsMcp.title |
+| agents | Start helpers without asking, per project | tabtivity://settings/agents/tabsMcp.helpersAuto |
 | agents | Root-console tools | tabtivity://settings/agents/agents.tools.root |
 | agents | Web tools for Tabby | tabtivity://settings/agents/agents.tools.web |
 | agents | Prompt composer | tabtivity://settings/agents/agents.composerHeading |
@@ -162,7 +163,7 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | vm | QEMU and VM prerequisites | tabtivity://settings/vm/settings.vmPrerequisites |
 | vm | Install the missing packages in a tab | tabtivity://settings/vm/projectDialog.vmInstallBtn |
 | mobile | Mobile | tabtivity://settings/mobile |
-| mobile | Show Mobile connection in header | tabtivity://settings/mobile/settings.mobileIndicator |
+| mobile | Show Mobile connection in the status bar | tabtivity://settings/mobile/settings.mobileIndicator |
 | mobile | Only these phones | tabtivity://settings/mobile/mobile.phones.only |
 | mobile | Sections on this phone | tabtivity://settings/mobile/mobile.device.sections |
 | mobile | Projects on this phone | tabtivity://settings/mobile/mobile.device.projects |
@@ -202,7 +203,7 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | resourceMonitor | Show CPU usage | tabtivity://settings/resourceMonitor/settings.showCpu |
 | resourceMonitor | Show RAM usage | tabtivity://settings/resourceMonitor/settings.showRam |
 | resourceMonitor | Show GPU usage | tabtivity://settings/resourceMonitor/settings.showGpu |
-| resourceMonitor | Collapse header status indicators | tabtivity://settings/resourceMonitor/statusCluster.settingLabel |
+| resourceMonitor | Collapse the status bar's indicators | tabtivity://settings/resourceMonitor/statusCluster.settingLabel |
 | experimental | Experimental | tabtivity://settings/experimental |
 | experimental | Debug mode | tabtivity://settings/experimental/settings.debug |
 | experimental | WebGL terminal renderer | tabtivity://settings/experimental/settings.terminalWebgl |
@@ -218,4 +219,5 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | experimental | Hands-free voice in the Chat | tabtivity://settings/experimental/settings.voiceHandsFree |
 | experimental | Per-turn checkpoints | tabtivity://settings/experimental/settings.turnCheckpoints |
 | experimental | Claude token counts from trace spans | tabtivity://settings/experimental/settings.claudeOtelTokens |
+| experimental | Other local runtimes | tabtivity://settings/experimental/settings.otherRuntimes |
 | experimental | Code autocomplete provider | tabtivity://settings/experimental/settings.copilotProvider |

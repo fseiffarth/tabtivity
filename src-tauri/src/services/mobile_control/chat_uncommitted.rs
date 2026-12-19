@@ -192,7 +192,9 @@ fn status_of(checkout: &Path, paths: &[String]) -> Option<Vec<(String, &'static 
         .map(str::to_string)
         .collect();
     args.extend(paths.iter().map(|path| format!(":(literal){path}")));
-    let out = crate::services::git_bounded::output(crate::services::git_hardened::hardened_git_command_in(checkout, &args)).ok()?;
+    // A read with optional locks off: a clean quit may end it (`tabs_files` runs
+    // this on a thread that can outlive its call).
+    let out = crate::services::git_bounded::output_reaped_at_exit(crate::services::git_hardened::hardened_git_command_in(checkout, &args)).ok()?;
     if !out.status.success() {
         return None;
     }
@@ -243,6 +245,20 @@ pub fn remember(key: &str, answer: ChatUncommitted, now: Instant) {
 mod tests {
     use super::*;
     use crate::test_util::git;
+
+    /// The probe really joins the quit teardown (not only its source text): the
+    /// run it makes is registered while it lives.
+    #[test]
+    fn the_status_probe_registers_with_the_quit_teardown() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let d = tmp.path();
+        git(d, &["init", "-q"]);
+        std::fs::write(d.join("a.txt"), "a\n").expect("file");
+        crate::services::git_bounded::LAST_REGISTERED.with(|p| p.set(None));
+        let rows = status_of(d, &["a.txt".to_string()]).expect("status answered");
+        assert_eq!(rows, vec![("a.txt".to_string(), "added")]);
+        assert!(crate::services::git_bounded::LAST_REGISTERED.with(|p| p.get()).is_some(), "the probe's git run was never registered");
+    }
 
     #[test]
     fn status_rows_name_the_kind_of_change_and_skip_ignored_files() {

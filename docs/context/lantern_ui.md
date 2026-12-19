@@ -120,7 +120,11 @@ Desktop (step B), each a branch inside an existing component:
 - Shared actions the chrome reuses: `AlertsMenu` `openAlertTarget`,
   `RootRail` `RootRailPopover` (the Quay's full rail), `CockpitRoster`
   `jumpToRow`, `CliHandoffDialog` (also writes `lanternHandoffs`).
-- Pane focus/split (`components/layout/paneWorkspace.ts`,
+- The side panel's dock is shared by both styles (`styles/side-dock.css`): the
+  edge rail is the one view switcher and the heading holds the view's name and
+  actions. Lantern joins heading and project row into one header and rounds the
+  rows (`lantern-chrome.css`).
+- Pane focus (`components/layout/paneWorkspace.ts`,
   `tabs/PaneLayoutButton.tsx`) is shared by both styles, Lantern look in
   `lantern-chrome.css`; only the narrow-window dock borrowing (`compact`) is
   Classic-only. Focus leaves the Quay and Tide (window chrome) in place.

@@ -25,6 +25,11 @@ describe("settings links", () => {
     expect(settingsLinkTarget("git", "removed-control", t)?.id).toBeUndefined();
     expect(settingsLinkTarget("missing-page", undefined, t)).toBeUndefined();
   });
+  it("follows a setting that moved to another page", () => {
+    const target = settingsLinkTarget("general", "settings.theme", t);
+    expect(target?.entry).toBe("layout");
+    expect(target?.path).toEqual([t("settings.theme")]);
+  });
   it("attaches exact destinations to search hits", () => {
     const hits = searchSettings("access token", t, () => true);
     expect(hits.some((hit) => parseAppLink(hit.url)?.kind === "settings" && hit.path?.includes(t("git.accessToken")))).toBe(true);

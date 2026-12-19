@@ -205,18 +205,21 @@ export const useKeyboardSteeringStore = create<KeyboardSteeringState>((set, get)
  * **A box slice narrows the ring to the pills it shows** (`stripProjects`):
  * the box's members, inactive ones included (they have a pill in the slice),
  * plus the project in scope. Walking a slice never lands on a project whose
- * pill is hidden, and the badges count the same list.
+ * pill is hidden, and the badges count the same list. A tag filter narrows it
+ * the same way (`stripProjects`' `tag`).
  */
 export function projectStations(): (string | null)[] {
   const sliceId = useBoxSliceStore.getState().sliceBoxId;
   const box = sliceId ? useBoxesStore.getState().boxes.find((b) => b.id === sliceId) ?? null : null;
   const scope = useTabsStore.getState().scope;
   const { projects, activeId } = useProjectsStore.getState();
-  const strip = stripProjects(projects, box, scope);
-  // A slice ignores the hidden lists and hide mode (looking into a box is
-  // where its hidden members are found); only the unsliced strip drops them —
-  // in hide mode all but the project in scope, so the ring is root + that one.
-  const hidden = box ? new Set<string>() : barHiddenIdsNow(strip.map((p) => p.id));
+  const tag = useBoxSliceStore.getState().sliceTag;
+  const strip = stripProjects(projects, box, scope, tag);
+  // A slice or a tag filter ignores the hidden lists and hide mode (looking
+  // into a box or a tag is where its hidden projects are found); only the
+  // plain strip drops them — in hide mode all but the project in scope, so the
+  // ring is root + that one.
+  const hidden = box || tag ? new Set<string>() : barHiddenIdsNow(strip.map((p) => p.id));
   return [null, ...strip.filter((p) => !hidden.has(p.id) || p.id === scope || p.id === activeId).map((p) => p.id)];
 }
 

@@ -14,9 +14,9 @@
 ![Mobile](https://img.shields.io/badge/mobile-phone%20%7C%20iPad-blueviolet)
 ![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri)
 
-[![Tabtivity in 90 seconds: projects, any agent, local models, split tabs, Git, remote runs, PDF markup, the phone and iPad app, mail and calendar](screenshots/promo.gif)](screenshots/promo.mp4)
+[![Tabtivity in 90 seconds: projects, any agent and local models, the Chat view, split tabs, Git, remote runs, agents that message each other, PDF markup, the cockpit, Tabby and voice, the phone and iPad app, mail and calendar](screenshots/promo.gif)](screenshots/promo.mp4)
 
-▶ **[Watch the 90-second promo with sound](screenshots/promo.mp4)** · made with Tabtivity, by an AI agent working in a Tabtivity tab
+▶ **[Watch the 90-second promo with sound](screenshots/promo.mp4)** · made with Tabtivity, by an AI agent working in a Tabtivity tab ([source](docs/promo/))
 
 ## What is Tabtivity?
 

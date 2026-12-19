@@ -89,6 +89,8 @@ import { useProjectsStore } from "../../stores/projects";
 import { newTabTarget, useBoxesStore, type BoxMemberDir } from "../../stores/boxes";
 import { carriesAcrossHosts, switchTabLocation } from "../../stores/agents/agentLocationSwitch";
 import { useSettingsStore } from "../../stores/settings";
+import { useHelperWaits, useTabHelpersStore } from "../../stores/tabHelpers";
+import { helperWaitsFor, type TabHelper } from "../../lib/window/tabHelpers";
 import { useExperimental } from "../../lib/experimental";
 import { closeTabWithConfirm, closeTabsWithConfirm } from "../../lib/remote/closeRemoteTab";
 import { closedTabSlotHeld, noteTabClose, useClosedTabSlot } from "../../lib/tabs/closedTabSlot";
@@ -163,6 +165,7 @@ const NO_BOXES: ProjectBox[] = [];
 const NO_PROJECTS: ProjectEntry[] = [];
 const NO_BUSY_KIND: Record<string, BusyKind> = {};
 const NO_ATTENTION: Record<string, AttentionKind> = {};
+const NO_HELPERS: readonly TabHelper[] = [];
 
 // Whole-tab status ring (no dot, no width change, nothing animated —
 // see `--status-*` in themes.css):
@@ -189,9 +192,16 @@ function tabStateClassOf(
   busy: boolean,
   busyKind: BusyKind | undefined,
   rawAttention: AttentionKind | null,
+  helperWaits = false,
 ): string {
   const working = isPtyTabKind(tab.kind) && busy;
   const rawAttn = tab.kind === "agent" || tab.kind === "local_agent" ? rawAttention : null;
+  // A helper the tab asked for waits on the user: the tab's own decision lamp,
+  // marked so the strip can say whose question it is. Like a decision of its
+  // own it outranks working and shows on the viewed tab.
+  if (helperWaits && rawAttn !== "decision" && (tab.kind === "agent" || tab.kind === "local_agent")) {
+    return `${attentionStateClass("decision")} helper-waits`;
+  }
   const attn = !isActive || rawAttn === "decision" ? rawAttn : null;
   return working ? busyStateClass(busyKind, tab.kind) : attentionStateClass(attn);
 }
@@ -205,7 +215,8 @@ function useTabStateClass(scope: string, tab: TabEntry, isActive: boolean): stri
   const busy = useActivityStore((s) => !!s.busyByTab[ptyId]);
   const busyKind = useActivityStore((s) => s.busyKindByTab[ptyId]);
   const rawAttention = useActivityStore((s) => s.attentionByTab[ptyId] ?? null);
-  return tabStateClassOf(tab, isActive, busy, busyKind, rawAttention);
+  const helperWaits = useHelperWaits(scope, tab.id);
+  return tabStateClassOf(tab, isActive, busy, busyKind, rawAttention, helperWaits);
 }
 
 /** The bar's per-tab handlers, behind ONE object per bar that never changes
@@ -595,6 +606,8 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
   // is waiting on a decision, while not being looked at pulses until it's viewed.
   const attentionByTab = useActivityStore((s) => (hasStacks ? s.attentionByTab : NO_ATTENTION));
   const clearAttention = useActivityStore((s) => s.clearAttention);
+  // Folded members read the helpers' list whole, as they read the maps above.
+  const helpers = useTabHelpersStore((s) => (hasStacks ? s.helpers : NO_HELPERS));
   // All the "+"-menu data plumbing (agent registry probe, enabled/compact/
   // custom agents, local-model drivers, box-member rows) is the shared hook —
   // one implementation with the popout's NewTabMenu, so the two cannot drift.
@@ -632,10 +645,6 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
   );
   const launchCwd = boxTarget?.cwd || projectCwd;
 
-  // Active project's name, used to name an agent's own session on launch.
-  const projectName = useProjectsStore(
-    (s) => s.projects.find((p) => p.id === s.activeId)?.name ?? "",
-  );
   // "+ agent" starts in the worktree the git view has selected (#23).
   // Local projects only: a local agent on a remote project has its cwd pinned
   // to the mirror root at spawn, so a worktree there could not be honored.
@@ -643,7 +652,6 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
     projectCwd: launchCwd,
     // In a box the session is named after what it starts in, not after whichever
     // project happens to be the active one.
-    projectName: boxTarget ? (boxTarget.member?.name ?? memberTable?.box.name ?? projectName) : projectName,
     enabled: !isRemoteScope,
   });
 
@@ -922,20 +930,6 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
     // Adding always targets THIS group, so focus it first.
     focusGroup(groupId);
     setMenuPos({ x: r.left, y: r.bottom + 4 });
-  }
-
-  async function splitTerminal() {
-    // Same launch target as the + menu, including a box's active member.
-    const spec = await worktreePicker.specFor(SHELL_ITEM);
-    const state = useTabsStore.getState();
-    if (!spec || state.scope !== scope) return;
-    const single = state.layout?.type === "group";
-    const created = state.splitWithNewTab(spec, groupId, window.innerWidth <= 640 ? "bottom" : "right");
-    const next = useTabsStore.getState();
-    // Only the first split owns both fractions. Never resize another pair.
-    if (created && single && next.layout?.type === "split" && next.layout.children.length === 2) {
-      next.resizeSplit(next.layout.id, 0, 0.58);
-    }
   }
 
   function handleAdd(item: StaticMenuItem, location?: TabLocation) {
@@ -1245,6 +1239,7 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
       !!busyByTab[ptyId],
       busyKindByTab[ptyId],
       attentionByTab[ptyId] ?? null,
+      helperWaitsFor(helpers, scope, tab.id),
     );
   }
 
@@ -1937,11 +1932,7 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
         style={filesReserveWidth != null ? { width: filesReserveWidth } : undefined}
       >
         {groupId !== EMPTY_GROUP_ID && tabs.length > 0 && (
-          <PaneLayoutButton
-            groupId={groupId}
-            target={memberTable && boxTarget ? targetHeading(boxTarget.member, memberTable, t).text : undefined}
-            onSplit={() => void splitTerminal()}
-          />
+          <PaneLayoutButton groupId={groupId} />
         )}
         {groupId !== EMPTY_GROUP_ID && (
           <button

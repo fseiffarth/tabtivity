@@ -97,7 +97,7 @@ function Panel({ classic }: { classic: boolean }) {
   return (
     <>
     <div className="side-panel open">
-      {classic && <h2 id="view-title" className="classic-dock-view-title" data-view={view} data-y="0" tabIndex={-1}>{view}</h2>}
+      {classic && <h2 id="view-title" className="side-dock-view-title" data-view={view} data-y="0" tabIndex={-1}>{view}</h2>}
       <div className="side-panel-header" data-y={classic ? "20" : "0"}>
         <button id="menu" type="button">
           menu

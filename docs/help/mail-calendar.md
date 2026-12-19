@@ -86,7 +86,9 @@ account (and trusts it when every address on the key is one of your
 accounts), so use it only for a key that is really yours: an
 imported private key starts out unchecked, and a "here is my key" file can be
 someone else's private key with your contact's address on it. The button
-appears only for a key that names the account's address. A key the
+appears only for a key that names the account's address. Importing an **RSA**
+private key shows a warning: reading mail with it has a known timing weakness,
+so prefer a key generated here for new mail. A key the
 owner **revoked** or that has **expired** is labelled so and never used; an
 imported private key asks you to confirm before it is bound to an account.
 Tabtivity supports modern Curve25519 keys only, not RSA.
@@ -95,7 +97,7 @@ Tabtivity supports modern Curve25519 keys only, not RSA.
 
 Events, reminders, and `.ics` import and export, with CalDAV sync that merges
 by resource instead of replacing what is already there. Open it from the
-header's calendar indicator (shown by default) or `+` → Calendar. Drag in the
+status bar's calendar indicator (shown by default) or `+` → Calendar. Drag in the
 grid to create an event.
 
 A CalDAV server address must start with `https://`. Plain `http://` is refused,
@@ -112,7 +114,7 @@ you are asked which version to keep.
 ## To-do board
 
 A board of cards in columns over the same to-dos the calendar keeps — steps,
-tags and due dates included. Open it from the header's board indicator, shown
+tags and due dates included. Open it from the status bar's board indicator, shown
 by default.
 
 ## Browser

@@ -1,4 +1,5 @@
 import type { TranslationKey } from "../i18n";
+import { otherRuntimesOn } from "../agents/otherRuntimes";
 
 /**
  * The feature-hint catalogue: one short tip per important control, shown only
@@ -47,7 +48,7 @@ export const FEATURE_HINTS = [
   { id: "header-models-roles", anchor: ".local-model-btn", ambient: true },
   { id: "header-models-manage", anchor: ".local-model-btn", ambient: true },
   { id: "header-models-agents", anchor: ".local-model-btn", ambient: true },
-  { id: "header-models-runtimes", anchor: ".local-model-btn", ambient: true },
+  { id: "header-models-runtimes", anchor: ".local-model-btn", ambient: true, when: () => otherRuntimesOn() },
   { id: "header-models-speed", anchor: ".local-model-btn", ambient: true },
   { id: "header-vpn", anchor: ".vpn-indicator-btn", ambient: true },
   { id: "header-vpn-config", anchor: ".vpn-indicator-btn", ambient: true },

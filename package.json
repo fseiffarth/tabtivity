@@ -1,7 +1,7 @@
 {
   "name": "tabtivity",
   "private": true,
-  "version": "0.2.152",
+  "version": "0.2.157",
   "license": "MIT OR Apache-2.0",
   "type": "module",
   "engines": {
@@ -70,7 +70,7 @@
     "typescript": "^5",
     "typescript-eslint": "^8.71.2",
     "typescript-native": "npm:typescript@7.0.2",
-    "vite": "8.3.4",
+    "vite": "8.4.4",
     "vitest": "5.0.5"
   },
   "overrides": {

@@ -866,9 +866,24 @@ button.mobile-alert-row { cursor:pointer; }
 .mobile-calendar-screen .mobile-calendar-day.selected { background-color:transparent !important; border-color:transparent !important; }
 @media (max-width:360px) { .projects-row { margin-top:14px; } .mobile-calendar-day,.mobile-calendar-weekstrip .mobile-calendar-day { min-height:46px; } .mobile-tab { font-size:.68rem; } }
 /* While the full-bleed terminal is up: no document scroll to lose the header
-   down (see the `terminal-open` effect in screens/Terminal.tsx). */
-body.terminal-open { min-height:0; overflow:hidden; }
-.terminal-screen { height:100dvh; display:grid; grid-template-rows:auto 1fr auto; position:relative; background:#0b0d13; padding-top:env(safe-area-inset-top); padding-bottom:env(safe-area-inset-bottom); }
+   down, and no rubber band to drag it with (`useTerminalViewport`). */
+body.terminal-open { min-height:0; overflow:hidden; overscroll-behavior:none; }
+:root:has(> body.terminal-open) { overflow:hidden; overscroll-behavior:none; }
+/* Fixed to the visual viewport: `useTerminalViewport` writes `top` and
+   `height` inline from `visualViewport` (`terminal/viewportFit.ts`), so the
+   header stays at the top of what is on glass and the composer just over the
+   keyboard; `100dvh` is only the first frame's guess. The output row is the one
+   that gives: header and controls keep their rows, and the output keeps a few
+   lines even under a tall composer (the controls scroll instead). Never a
+   `transform` here: it would trap the sheets' `position:fixed`. */
+.terminal-screen { position:fixed; top:0; left:0; right:0; height:100dvh; display:grid; grid-template-rows:auto minmax(min(72px,30%),1fr) auto; background:#0b0d13; padding-top:env(safe-area-inset-top); padding-bottom:env(safe-area-inset-bottom); }
+/* The keyboard covers the home indicator: its inset would only be a gap
+   between the composer and the keys. */
+.terminal-screen[data-keyboard] { padding-bottom:0; }
+/* Held sideways the notch and the rounded corners cut into the sides: the
+   terminal's columns and its controls keep clear of them (the agent Chat view
+   pads its own, in the phone-landscape block). */
+.terminal-screen:not(.agent-tab[data-view="focus"]) > :is(.terminal-body,.terminal-controls) { margin-inline:env(safe-area-inset-left) env(safe-area-inset-right); }
 .terminal-screen header { padding:0 12px; gap:8px; }
 /* The Focus head: ‹ in a 44px box, the name over its caption, the view pill;
    a hairline under it, as the project screen's. */
@@ -1007,6 +1022,33 @@ body.terminal-open { min-height:0; overflow:hidden; }
 .alt-screen-notice strong { color:#e7e9f2; font-size:1rem; }
 .alt-screen-notice span { max-width:30ch; color:#9298aa; font-size:.85rem; line-height:1.5; }
 .alt-screen-notice button { margin-top:5px; }
+/* Terminal view's session at the phone's width (components/TerminalMirror,
+   terminal/terminalMirror.ts) over the hidden emulator, which keeps the
+   desktop window's geometry for the bytes it parses. Nothing in it is wider
+   than the box, so it scrolls natively and vertically only; a full-screen
+   program (the alternate buffer) takes the panned emulator back. */
+.terminal-body > .terminal.mirror-source { visibility:hidden; pointer-events:none; }
+.terminal-body > .terminal.mirror-source ~ .terminal-wide-hint { display:none; }
+.terminal-mirror { position:absolute; inset:0; overflow-x:hidden; overflow-y:auto; padding:6px 8px calc(12px + var(--float-notices-h, 0px)); background:#0b0d13; touch-action:pan-y; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; scrollbar-color:#454b62 #0b0d13; scrollbar-width:thin; }
+.terminal-mirror::-webkit-scrollbar { width:7px; }
+.terminal-mirror::-webkit-scrollbar-track { background:#0b0d13; }
+.terminal-mirror::-webkit-scrollbar-thumb { border-radius:0; background:#454b62; }
+.terminal-mirror-untested { display:block; margin:0 0 4px; color:#8fb8ff; font-size:.62rem; font-style:normal; text-align:right; text-transform:uppercase; letter-spacing:.05em; }
+/* Word wrap (`break-word`), not a terminal's break-anywhere: a word moves to
+   the next row whole and only a token longer than the row (a path, a URL) is
+   split, so a command line still reads as one. The hanging indent marks a
+   continuation row as one, which a flush row would not. A rule is clipped to
+   one row (`overflow:hidden`) instead of wrapping its desktop-width strokes. */
+.mirror-lines { color:#e7e9f2; font:400 13px/1.35 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-variant-ligatures:none; -webkit-user-select:text; user-select:text; }
+.mirror-line { min-width:0; padding-left:2ch; text-indent:-2ch; white-space:pre-wrap; overflow-wrap:break-word; }
+.mirror-line.rule { padding-left:0; text-indent:0; white-space:pre; overflow:hidden; }
+.mirror-blank { height:1.35em; }
+.mirror-line .b { font-weight:700; }
+.mirror-line .i { font-style:italic; }
+.mirror-line .u { text-decoration:underline; }
+.mirror-line .s { text-decoration:line-through; }
+.mirror-line .d { opacity:.62; }
+.mirror-line .mirror-cursor { background:#e7e9f2 !important; color:#0b0d13 !important; opacity:1; }
 .readable-output { position:absolute; inset:0; overflow:auto; padding:12px 14px calc(46px + var(--float-notices-h, 0px)); background:#0b0d13; overscroll-behavior:contain; scrollbar-color:#454b62 #0b0d13; scrollbar-width:thin; -webkit-overflow-scrolling:touch; }
 .readable-output::-webkit-scrollbar { width:7px; }
 .readable-output::-webkit-scrollbar-track { background:#0b0d13; }
@@ -1094,7 +1136,7 @@ body.terminal-open { min-height:0; overflow:hidden; }
    final answer, as on the desktop Chat — a summary header and, open, its
    calls, reasoning and words; 44px rows for the thumb. */
 .work-block { justify-self:stretch; min-width:0; border:1px solid #2c3142; border-radius:10px; background:#141826; color:#9aa0b4; font:400 .82rem/1.45 Inter,ui-sans-serif,system-ui,sans-serif; }
-.work-block-head { display:flex; flex-wrap:wrap; align-items:center; gap:2px 10px; min-height:44px; padding:4px 10px; }
+.work-block-head { display:flex; flex-wrap:wrap; align-items:center; gap:2px 10px; min-height:40px; padding:2px 10px; }
 .work-block-toggle { display:inline-flex; align-items:center; gap:8px; min-height:36px; padding:0; border:0; background:none; color:#e3e6f2; font:inherit; }
 .work-block-toggle > b { font-weight:600; }
 .work-block-chevron { width:12px; color:#7d8399; }
@@ -1108,31 +1150,34 @@ body.terminal-open { min-height:0; overflow:hidden; }
 .work-block-untested { font-style:normal; opacity:.75; }
 .work-block-now { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#b8b1ff; font-size:.78rem; }
 .work-block-all { min-height:32px; padding:2px 10px; border:1px solid #2c3142; border-radius:8px; background:#1b2031; color:#c9cde0; font:inherit; font-size:.76rem; }
-.work-block-items { margin:0; padding:2px 4px 6px; border-top:1px solid #23283a; list-style:none; }
+.work-block-items { margin:0; padding:2px 2px 4px; border-top:1px solid #23283a; list-style:none; }
 .work-block-item { min-width:0; }
-.work-block-row { display:flex; align-items:center; gap:10px; min-width:0; min-height:44px; padding:0 6px; }
-.work-block-icon { flex:none; display:inline-flex; align-items:center; justify-content:center; width:24px; height:24px; border-radius:6px; background:#1d2233; color:#c3c8da; }
-.work-block-icon svg { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+.work-block-row { display:flex; align-items:center; gap:8px; min-width:0; min-height:32px; padding:0 6px; border-radius:6px; -webkit-tap-highlight-color:transparent; }
+.work-block-row.openable:active { background:#1b2031; }
+.work-block-icon { flex:none; display:inline-flex; align-items:center; justify-content:center; width:18px; height:18px; border-radius:4px; color:#8a90a6; }
+.work-block-icon svg { width:13px; height:13px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
 .work-block-icon.running { color:#b8b1ff; }
 .work-block-icon.running svg { animation:work-block-spin 1s linear infinite; }
-.work-block-icon.error { color:#ff8a8a; background:#2a1722; }
+.work-block-icon.error { color:#ff8a8a; }
 @keyframes work-block-spin { to { transform:rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .work-block-icon.running svg { animation:none; } }
-.work-block-verb { flex:none; font-weight:600; color:#e3e6f2; white-space:nowrap; }
+.work-block-verb { flex:none; font-weight:500; color:#c9cde0; white-space:nowrap; }
+.work-block-thought-mark { flex:none; display:inline-flex; margin-left:-4px; color:#6f7590; }
+.work-block-thought-mark svg { fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
 .work-block-item.running .work-block-verb { color:#b8b1ff; }
 .work-block-item.error .work-block-verb { color:#ff8a8a; }
 .work-block-item.thinking .work-block-verb { font-weight:400; font-style:italic; color:#8a90a6; }
 .work-block-subject { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:ui-monospace,"JetBrains Mono",monospace; font-size:.76rem; }
 .work-block-more { color:#7d8399; font-family:Inter,ui-sans-serif,system-ui,sans-serif; }
 .work-block-path { padding:0; border:0; background:none; color:#b8b1ff; font:inherit; text-decoration:underline; text-underline-offset:2px; }
-.work-block-meta { flex:none; color:#8a90a6; font-size:.74rem; white-space:nowrap; }
-.work-block-caret { flex:none; width:36px; min-height:36px; padding:0; border:0; background:none; color:#8a90a6; font:inherit; }
-.work-block-detail { margin:0 6px 6px 40px; padding:6px 8px; max-height:14em; overflow:auto; border:1px solid #23283a; border-radius:6px; background:#0d1019; color:#c3c8da; font:400 .72rem/1.5 ui-monospace,"JetBrains Mono",monospace; white-space:pre-wrap; overflow-wrap:anywhere; }
+.work-block-meta { flex:none; color:#7d8399; font-size:.72rem; white-space:nowrap; }
+.work-block-caret { flex:none; width:20px; min-height:28px; padding:0; border:0; background:none; color:#6f7590; font:inherit; font-size:.7rem; }
+.work-block-detail { margin:0 6px 6px 32px; padding:6px 8px; max-height:14em; overflow:auto; border:1px solid #23283a; border-radius:6px; background:#0d1019; color:#c3c8da; font:400 .72rem/1.5 ui-monospace,"JetBrains Mono",monospace; white-space:pre-wrap; overflow-wrap:anywhere; }
 .work-block-command { color:#e3e6f2; }
-.work-block-group { margin:0 6px 6px 40px; padding-left:10px; border-left:2px solid #3a3f52; list-style:none; font:400 .74rem/1.7 ui-monospace,"JetBrains Mono",monospace; overflow-wrap:anywhere; }
-.work-block-thinking { margin:0 6px 6px 40px; padding-left:10px; border-left:2px solid #3a3f52; font-style:italic; white-space:pre-wrap; overflow-wrap:anywhere; }
-.work-block-text { padding:4px 6px 4px 40px; color:#e3e6f2; }
-.work-block-dropped { padding:6px 6px 6px 40px; color:#7d8399; font-size:.74rem; }
+.work-block-group { margin:0 6px 6px 32px; padding-left:10px; border-left:2px solid #3a3f52; list-style:none; font:400 .74rem/1.7 ui-monospace,"JetBrains Mono",monospace; overflow-wrap:anywhere; }
+.work-block-thinking { margin:0 6px 6px 32px; color:#8a90a6; padding-left:10px; border-left:2px solid #3a3f52; font-style:italic; white-space:pre-wrap; overflow-wrap:anywhere; }
+.work-block-text { padding:2px 6px 2px 32px; color:#e3e6f2; }
+.work-block-dropped { padding:4px 6px 4px 32px; color:#7d8399; font-size:.74rem; }
 .transcript-text { margin:0; min-width:0; white-space:pre-wrap; overflow-wrap:break-word; }
 /* An answer's Markdown (`answerHtml`): formatting only, in the chat's own
    palette — nothing in it loads anything; a web link asks before opening. */
@@ -1162,6 +1207,10 @@ body.terminal-open { min-height:0; overflow:hidden; }
 .code-copy-block { position:relative; }
 .code-copy-block > pre { padding-top:30px; }
 .code-copy { -webkit-user-select:none; user-select:none; position:absolute; top:3px; right:3px; display:inline-flex; align-items:center; gap:5px; min-width:32px; min-height:26px; padding:0 7px; border:0; border-radius:6px; background:transparent; color:#9aa0b8; font:500 .7rem/1.2 system-ui,sans-serif; }
+/* A list's row-button rule (`.chat-link-index-list button`: full width, boxed,
+   grid) also matches the copy button of a command opened inside that list, which
+   then drew as a bordered bar over the command's text. Put it back to its own look. */
+:is(.subagent-index-list,.chat-link-index-list) .code-copy { display:inline-flex; gap:5px; width:auto; padding:0 7px; border:0; border-radius:6px; background:transparent; color:#9aa0b8; text-align:right; }
 .code-copy:active { background:#2a2e42; }
 .code-copy[data-state="copied"] { color:#8fe3b0; }
 .code-copy[data-state="failed"] { color:#ff9a9a; }
@@ -1304,7 +1353,8 @@ body.terminal-open { min-height:0; overflow:hidden; }
 .file-name-cover .file-name { -webkit-line-clamp:5; padding:0; font-size:.78rem; }
 .file-name-chip { align-self:flex-start; padding:1px 5px; border-radius:4px; background:#2c3a55; color:#b9c4e0; font-size:.6rem; font-weight:700; letter-spacing:.06em; }
 .sent-index-more { padding:0 2px; color:#95a6c8; font-size:.68rem; }
-.git-sheet { max-height:92dvh; }
+.git-sheet, .board-sheet { max-height:92dvh; }
+.board-text { white-space:pre-wrap; }
 .git-body { display:grid; gap:6px; overflow:auto; }
 .git-head { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:0; padding:2px 6px; color:#9da3b6; font-size:.84rem; }
 .git-head strong { padding:3px 9px; background:#1c2336; color:#8fb6ff; font-size:.8rem; overflow-wrap:anywhere; }
@@ -1388,7 +1438,7 @@ body.terminal-open { min-height:0; overflow:hidden; }
 .readable-pinned-prompt .transcript-time { flex:0 0 auto; margin:0; align-self:flex-end; color:#a69fd4; }
 .readable-pinned-prompt em { flex:0 0 auto; color:#a99cf0; font-size:.68rem; font-style:normal; }
 .readable-jump { position:absolute; left:50%; bottom:calc(12px + var(--float-notices-h, 0px)); transform:translateX(-50%); padding:8px 14px; border:1px solid #4c5165; border-radius:999px; background:rgba(23,26,36,.94); color:#e7e9f2; font-size:.78rem; box-shadow:0 6px 18px rgba(0,0,0,.35); }
-.terminal-controls { min-height:0; overflow:auto; }
+.terminal-controls { min-height:0; overflow:auto; overscroll-behavior:contain; }
 /* Notices that arrive on their own float over the view's bottom edge (above
    the composer) instead of taking rows from the chat: the chat never moves
    under the reader. Terminal.tsx publishes their height as --float-notices-h,
@@ -1450,7 +1500,7 @@ body.terminal-open { min-height:0; overflow:hidden; }
 .fact-lamp.interrupted { background:#ff8a93; }
 .prompt-composer { --rim:var(--edge); display:flex; flex-direction:column; gap:4px; margin:4px 8px 6px; padding:8px 8px 8px 12px; border:1px solid var(--edge); background-color:var(--surface-group); }
 .prompt-composer:focus-within { --rim:#7c6cff; }
-.prompt-composer textarea,.prompt-composer .composer-secret { width:100%; min-height:42px; max-height:min(200px,32vh); resize:none; border:0; padding:8px 0; appearance:none; -webkit-appearance:none; background-color:var(--surface-group) !important; color:#fff !important; -webkit-text-fill-color:#fff; caret-color:#fff; font-size:var(--fs-body); line-height:1.4; }
+.prompt-composer textarea,.prompt-composer .composer-secret { width:100%; min-height:42px; max-height:min(200px,32vh,calc(var(--terminal-fit-h,100vh) * .32)); resize:none; border:0; padding:8px 0; appearance:none; -webkit-appearance:none; background-color:var(--surface-group) !important; color:#fff !important; -webkit-text-fill-color:#fff; caret-color:#fff; font-size:var(--fs-body); line-height:1.4; }
 .prompt-composer textarea:focus,.prompt-composer .composer-secret:focus { outline:0; }
 /* A pen writes here (`penWriting.ts`): about four lines to handwrite in, as
    the question box gives it; a longer draft still grows to the max-height. */
@@ -2484,6 +2534,13 @@ span.files-close { background:transparent; }
 .markup-ticks .markup-approve-all { margin-left:auto; min-height:32px; }
 .outbox-text-body { overflow:auto; padding:12px; }
 .outbox-text-body pre { margin:0 0 12px; white-space:pre-wrap; overflow-wrap:anywhere; font-size:.8rem; }
+/* An HTML file's preview (`OutboxViewer`): the page fills the stage on white,
+   as a browser would draw it. */
+.outbox-html-body { display:flex; flex-direction:column; min-height:0; }
+.outbox-html-body iframe { flex:1; width:100%; min-height:0; border:0; background:#fff; }
+.outbox-html-body .outbox-open { margin:8px 12px; }
+/* The outside hosts an HTML page would load from (`HtmlOpenSheet`). */
+.html-open-hosts { margin:0; padding:2px 4px 8px 22px; font-size:var(--fs-sub); overflow-wrap:anywhere; }
 .outbox-viewer:has(> [role=alert]) { grid-template-rows:auto auto minmax(0,1fr); }
 
 /* A prompt bubble the link lost (Terminal · `TranscriptTurns`): the bubble
@@ -2624,6 +2681,15 @@ ul.option-list:not(.files-list) > li:not(.option-list-group) { overflow:hidden; 
 .home-favorites-chip { position:relative; display:inline-flex; flex:0 0 auto; align-items:center; gap:5px; min-height:32px; padding:0 10px; border:1px solid #2b3040; border-radius:999px; background:transparent; color:#d7d3f5; font-size:var(--fs-foot); font-weight:600; }
 .home-favorites-chip > svg { color:#ffd36b; }
 .home-favorites-chip > .untested { position:absolute; top:-10px; right:-4px; margin:0; }
+/* Project tags on Home: a dot per tag on the card, and the tag filter's chips
+   under the Projects heading (the favourites chip's shape). */
+.home-tag-dots { display:inline-flex; gap:3px; margin-left:6px; vertical-align:middle; }
+.home-tag-dot { display:inline-block; width:7px; height:7px; border-radius:50%; flex:0 0 auto; }
+.home-tag-row { position:relative; display:flex; gap:6px; overflow-x:auto; padding:2px 2px 8px; scrollbar-width:none; }
+.home-tag-row::-webkit-scrollbar { display:none; }
+.home-tag-chip { display:inline-flex; flex:0 0 auto; align-items:center; gap:6px; min-height:30px; padding:0 10px; border:1px solid #2b3040; border-radius:999px; background:transparent; color:#d7d3f5; font-size:var(--fs-foot); font-weight:600; }
+.home-tag-chip .home-tag-dot { background:var(--tag-color); }
+.home-tag-chip.on { border-color:var(--tag-color); background:color-mix(in srgb, var(--tag-color) 22%, transparent); color:#fff; }
 /* A view other than Active: ‹ and its title in place of the start page. */
 .home-subview-head { display:flex; align-items:center; gap:var(--sp-1); margin:var(--sp-2) 0 var(--sp-2) -10px; }
 .home-subview-head h1 { flex:1 1 auto; margin:0; font-size:var(--fs-title); font-weight:700; }
@@ -2928,8 +2994,9 @@ ul.option-list:not(.files-list) > li:not(.option-list-group) { overflow:hidden; 
   .terminal-screen.agent-tab[data-view="focus"] .terminal-controls { padding-inline:max(0px,calc((100% - 660px) / 2)); }
 
   /* The composer: one floating pill surface around the field, the tools and
-     Send, a soft shadow in place of the rim (the rim returns on focus). */
-  .terminal-screen.agent-tab[data-view="focus"] .prompt-composer { margin:6px 16px max(14px,env(safe-area-inset-bottom)); padding:8px 8px 8px 16px; border:0; border-radius:28px; background:#1a1d2b; box-shadow:var(--soft); }
+     Send, a soft shadow in place of the rim (the rim returns on focus). The
+     screen already pads the home indicator's inset, so 14px clears it. */
+  .terminal-screen.agent-tab[data-view="focus"] .prompt-composer { margin:6px 16px 14px; padding:8px 8px 8px 16px; border:0; border-radius:28px; background:#1a1d2b; box-shadow:var(--soft); }
   .terminal-screen.agent-tab[data-view="focus"] .prompt-composer:focus-within { box-shadow:var(--soft),0 0 0 2px #7c6cff; }
 
   /* The project's tabs (`ChatTabsRail`), upright: one row of chips under the

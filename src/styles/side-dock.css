@@ -1,15 +1,18 @@
-/* The resize math reads this width from the window root. */
-:root:not([data-ui="lantern"]) {
+/* side-dock.css — the side panel's dock in both styles: the activity rail is
+   the one view switcher, and the panel's heading names the view on show and
+   holds its actions. Lantern's own look for it is in lantern-chrome.css.
+   The resize math reads this width from the window root. */
+:root {
   --side-rail-w: 48px;
 }
 
 @media (max-width: 640px) {
-  :root:not([data-ui="lantern"]) {
+  :root {
     --side-rail-w: 40px;
   }
 }
 
-:root:not([data-ui="lantern"]) .app-shell .side-panel-reveal-rail {
+:root .app-shell .side-panel-reveal-rail {
   justify-content: flex-start;
   align-items: center;
   gap: var(--space-1);
@@ -18,7 +21,7 @@
 
 /* The view group can scroll on a short window, while the two utility
    switches at the bottom stay within reach. */
-:root:not([data-ui="lantern"]) .app-shell .side-panel-reveal-rail .srr-group {
+:root .app-shell .side-panel-reveal-rail .srr-group {
   align-items: center;
   gap: var(--space-1);
   min-height: 0;
@@ -29,11 +32,11 @@
   scrollbar-width: none;
 }
 
-:root:not([data-ui="lantern"]) .app-shell .side-panel-reveal-rail .srr-group::-webkit-scrollbar {
+:root .app-shell .side-panel-reveal-rail .srr-group::-webkit-scrollbar {
   display: none;
 }
 
-:root:not([data-ui="lantern"]) .app-shell .side-panel-reveal-rail .side-panel-reveal-handle {
+:root .app-shell .side-panel-reveal-rail .side-panel-reveal-handle {
   position: relative;
   inset: auto;
   flex: 0 0 auto;
@@ -46,31 +49,41 @@
   box-shadow: none;
 }
 
-:root:not([data-ui="lantern"]) .app-shell .side-panel-reveal-rail .side-panel-reveal-handle:hover {
+:root .app-shell .side-panel-reveal-rail .side-panel-reveal-handle:hover {
   background: var(--bg-hover);
 }
 
-:root:not([data-ui="lantern"]) .app-shell .side-panel-reveal-rail .side-panel-reveal-handle.active {
+:root .app-shell .side-panel-reveal-rail .side-panel-reveal-handle.active {
   color: var(--accent);
   background: var(--pill-active-bg);
 }
 
-:root:not([data-ui="lantern"]) .app-shell .side-panel-reveal-rail .side-view-key {
+:root .app-shell .side-panel-reveal-rail .side-view-key {
   display: inline-flex;
   top: 0;
   right: 0;
 }
 
 /* Keep the closed dock's controls out of the window's tab order. */
-:root:not([data-ui="lantern"]) .app-shell .side-panel:not(.open) {
+:root .app-shell .side-panel:not(.open) {
   visibility: hidden;
 }
 
-:root:not([data-ui="lantern"]) .app-shell .side-panel.overlay:not(.resizing, .switching) {
+:root .app-shell .side-panel.overlay:not(.resizing, .switching) {
   transition: transform var(--transition-slow), visibility var(--transition-slow);
 }
 
-:root:not([data-ui="lantern"]) .app-shell .side-panel .classic-dock-view {
+/* The heading's untested pill is about Lantern's look. */
+:root:not([data-ui="lantern"]) .side-dock-view > .untested-tag {
+  display: none;
+}
+
+/* The heading and the project row: two rows, unless a style joins them. */
+.side-dock-head {
+  display: contents;
+}
+
+:root .app-shell .side-panel .side-dock-view {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -82,7 +95,7 @@
   border-bottom: 1px solid var(--border-subtle);
 }
 
-:root:not([data-ui="lantern"]) .app-shell .side-panel .classic-dock-view-title {
+:root .app-shell .side-panel .side-dock-view-title {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -92,20 +105,20 @@
   font-weight: 600;
 }
 
-:root:not([data-ui="lantern"]) .app-shell .side-panel .classic-dock-git-flag {
+:root .app-shell .side-panel .side-dock-git-flag {
   width: 6px;
   height: 6px;
   border-radius: 50%;
 }
 
-:root:not([data-ui="lantern"]) .app-shell .side-panel .classic-dock-view-actions {
+:root .app-shell .side-panel .side-dock-view-actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
   margin-inline-start: auto;
 }
 
-:root:not([data-ui="lantern"]) .app-shell .side-panel .classic-dock-view-actions .toolbar-btn--icon {
+:root .app-shell .side-panel .side-dock-view-actions .toolbar-btn--icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -114,15 +127,15 @@
   padding: 0;
 }
 
-:root:not([data-ui="lantern"]) .app-shell .side-panel .classic-dock-view-actions .toolbar-btn--icon svg {
+:root .app-shell .side-panel .side-dock-view-actions .toolbar-btn--icon svg {
   width: 14px;
   height: 14px;
 }
 
-:root:not([data-ui="lantern"]) .app-shell .side-panel .side-panel-header {
+:root .app-shell .side-panel .side-panel-header {
   background: var(--bg-side-panel);
 }
 
-:root:not([data-ui="lantern"]) .app-shell .side-panel .file-tree .file-entry.file-grid {
+:root .app-shell .side-panel .file-tree .file-entry.file-grid {
   min-height: 28px;
 }

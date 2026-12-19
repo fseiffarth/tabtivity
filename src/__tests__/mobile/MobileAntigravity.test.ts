@@ -13,6 +13,7 @@ import {
   readAntigravityPicker,
 } from "../../../mobile-web/src/terminal/antigravity";
 import { readLiveQuestion } from "../../../mobile-web/src/terminal/liveDialog";
+import { modelRowsOf, modelRowsStep, sameModelRows } from "../../../mobile-web/src/terminal/modelRows";
 import {
   readableScreen,
   type ReadableBufferLike,
@@ -581,6 +582,50 @@ describe(`${BRAND.display} Mobile — Antigravity 1.5.9, queued prompts`, () => 
   });
 });
 
+// Captured from 1.6.0 (Linux, a private home, the stub forcing a `run_command`
+// that waits on its approval) at 100, 60 and 44 columns. While a conversation
+// waits on the user the footer gains `⚑ 1 needs you · alt+[ agents` (the Agent
+// View's counter and key): after the model where it fits, in the model's place
+// where it does not. 1.5.32 drew `esc to cancel` and the model alone.
+describe(`${BRAND.display} Mobile — Antigravity 1.6.0, a waiting approval`, () => {
+  const wide = [
+    "Requesting permission for:",
+    "   echo approved > approved.out",
+    "Run this command?",
+    "> 1. Yes, run command",
+    "  2. Yes, and always allow in this conversation for commands that start with 'echo approved >",
+    "approved.out'",
+    "  3. Yes, and always allow for commands that start with 'echo approved > approved.out' (Persist to",
+    "settings.json)",
+    "  4. No, cancel",
+    "  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command",
+    "esc to cancel                                    Gemini 3.1 Pro · low · ⚑ 1 needs you · alt+[ agents",
+  ];
+  const sixty = [...wide.slice(0, -1), "esc to cancel            ⚑ 1 needs you · alt+[ agents"];
+  const narrow = [...wide.slice(0, -1), "esc to cancel   ⚑ 1 needs you · alt+[ agents"];
+
+  it("still reads the model past the counter, and the question beside it", () => {
+    const screen = capturedScreen(wide);
+    expect(sessionStatus(screen, LABEL)).toEqual({ model: "Gemini 3.1 Pro", effort: "low" });
+    expect(readLiveQuestion(screen, screen, LABEL)?.options[0]?.label).toBe("Yes, run command");
+  });
+
+  it("names no model, and not 'Gemini', where the pane keeps only the hint and the counter", () => {
+    expect(sessionStatus(capturedScreen(sixty), LABEL)).toEqual({});
+    expect(sessionStatus(capturedScreen(narrow), LABEL)).toEqual({});
+    expect(isAntigravityHintRow("esc to cancel   ⚑ 1 needs you · alt+[ agents")).toBe(true);
+    expect(antigravityFooter("esc to cancel   ⚑ 1 needs you · alt+[ agents")).toBeNull();
+  });
+
+  it("cuts the Agent View key hint and counter off any footer, and only those", () => {
+    const row = "? for shortcuts                       Gemini 4 Carbon · high · ⚑ 2 needs you · alt+[ agents";
+    expect(antigravityFooter(row)).toEqual({ model: "Gemini 4 Carbon", effort: "high" });
+    expect(antigravityFooter("? for shortcuts            Gemini 4 Carbon · high · alt+[ agents")).toEqual({ model: "Gemini 4 Carbon", effort: "high" });
+    // A fourth column that is neither is still no footer.
+    expect(antigravityFooter("? for shortcuts            Gemini 4 Carbon · high · extra · more")).toBeNull();
+  });
+});
+
 // Transcribed from a user's screenshot of 1.5.16 (not a pty capture): Enter
 // on a model the account's plan lacks leaves the dialog up, greys the row and
 // prints why under the list, with no effort slider.
@@ -631,6 +676,60 @@ describe(`${BRAND.display} Mobile — Antigravity 1.5.16, a model outside the pl
     expect(antigravityDialogStart(lines(...UNAVAILABLE_1516))).toBe(4);
     expect(antigravityDialogStart(lines(">", "Switch Model", "", "  Search:"))).toBe(1);
     expect(antigravityDialogStart(lines(...IDLE))).toBe(-1);
+  });
+});
+
+// Transcribed from a user's screenshot of 1.6.0 on the free Starter Quota: the
+// models outside the plan are drawn dim, highlighted or not (the shade of the
+// `(current)` note), and the note under the list names no model.
+describe(`${BRAND.display} Mobile — Antigravity 1.6.0, models of a paid plan`, () => {
+  const NOTE = "  Paid plan · Available on paid plans. Not included with your current plan.";
+  const row = (marker: string, label: string, dim: boolean, note = "") => ({
+    text: `${marker}${label}${note}`,
+    spans: [{ text: marker }, { text: label, ...(dim ? { className: "d" } : {}) }, ...(note ? [{ text: note, className: "d" }] : [])],
+  });
+  const dialog = (marked: number, notes: string[], greyed = true) => [
+    ...lines(">", "Switch Model", "", "  Search:", ""),
+    ...["Gemini 4 Hydrogen", "Gemini 4 Carbon", "Gemini 4 Neon", "Claude Opus 5.5", "Claude Sonnet 5.5"]
+      .map((label, at) => row(at === marked ? "> " : "  ", label, greyed && at > 0, at === 0 ? " (current)" : "")),
+    ...lines("", ...notes, "", "Keyboard: ↑/↓ Navigate  esc Go Back", "", "                              Gemini 4 Hydrogen · high"),
+  ];
+  const unavailable = (picker: ReturnType<typeof readAntigravityPicker>) => picker?.options.filter((option) => option.unavailable).map((option) => option.label);
+
+  it("marks every greyed model, and gives the highlighted one the dialog's reason", () => {
+    const picker = readAntigravityPicker(dialog(4, [NOTE]));
+    expect(unavailable(picker)).toEqual(["Gemini 4 Carbon", "Gemini 4 Neon", "Claude Opus 5.5", "Claude Sonnet 5.5"]);
+    expect(picker?.options[4].description).toBe(NOTE.trim());
+    expect(picker?.options[1].description).toBeUndefined();
+  });
+
+  it("marks them with the highlight on the model the plan has, whose dim note is not its label", () => {
+    const picker = readAntigravityPicker(dialog(0, []));
+    expect(picker?.options[0]).toMatchObject({ label: "Gemini 4 Hydrogen", description: "(current)" });
+    expect(unavailable(picker)).toHaveLength(4);
+    expect(unavailable(picker)).not.toContain("Gemini 4 Hydrogen");
+  });
+
+  it("goes by the note alone where the screen carries no styles, wrapped or not", () => {
+    const wrapped = ["  Paid plan · Available on paid plans. Not", "  included with your current plan."];
+    for (const notes of [[NOTE], wrapped]) {
+      const picker = readAntigravityPicker(dialog(4, notes, false));
+      expect(unavailable(picker)).toEqual(["Claude Sonnet 5.5"]);
+      expect(picker?.options[4].description).toBe(NOTE.trim());
+    }
+  });
+
+  it("marks nothing on a screen dimmed whole", () => {
+    const dimmed = dialog(0, []).map((line) => ({ text: line.text, spans: [{ text: line.text, className: "d" }] }));
+    expect(unavailable(readAntigravityPicker(dimmed))).toEqual([]);
+  });
+
+  it("keeps the mark on the remembered rows", () => {
+    const picker = readAntigravityPicker(dialog(0, []))!;
+    const kept = modelRowsStep(modelRowsOf(picker))!;
+    expect(kept.options.map((option) => !!option.unavailable)).toEqual([false, true, true, true, true]);
+    expect(sameModelRows(kept, picker)).toBe(true);
+    expect(sameModelRows(kept, readAntigravityPicker(dialog(0, [], false))!)).toBe(false);
   });
 });
 

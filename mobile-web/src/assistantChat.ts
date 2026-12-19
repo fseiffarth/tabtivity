@@ -1,9 +1,11 @@
 import { ApiError, TAB_CREATE_TIMEOUT, activateScope, api, closeTab, getLaunchOptions, getProjectDetail, type AssistantLaunchOptions, type ProjectDetail, type TabRow } from "./api";
 
 /**
- * Tabby on the phone is **one chat**, as in the desktop's side panel: Home's
- * FAB opens it (`TabbyOpen`), the Focus chat's head switches its CLI or
- * relaunches it. These are the two doors, both over the existing routes — the
+ * Tabby on the phone is **one chat of this phone's own**: Tabby is one chat
+ * per device, and the scope's detail lists this phone's chats alone (the
+ * sidecar stamps a chat with the phone that made it, `Catalog::for_device`),
+ * so the desktop's and another phone's never show here. Home's FAB opens it
+ * (`TabbyOpen`), the Focus chat's head switches its CLI or relaunches it. These are the two doors, both over the existing routes — the
  * scope's detail, `launch-options`' `assistant` block, a tab create carrying
  * the opaque launch id, `activate` for a chat with no process, and the close.
  */
@@ -27,8 +29,9 @@ export async function assistantLaunches(id: string, signal?: AbortSignal): Promi
   return (await getLaunchOptions(id, signal)).assistant;
 }
 
-/** Make a chat on `launch` and close every other chat of the scope. A close
- * that fails (no desktop window) leaves that chat behind, unseen. */
+/** Make a chat on `launch` and close every other chat of this phone's (the
+ * detail lists no other). A close that fails (no desktop window) leaves that
+ * chat behind, unseen. */
 async function startFresh(id: string, launch: string): Promise<TabRow> {
   const body = await api<{ tab: TabRow }>(
     `/api/v1/projects/${encodeURIComponent(id)}/tabs`,
@@ -69,7 +72,7 @@ export async function openAssistantChat(id: string, alive: () => boolean = () =>
   return startFresh(id, pick.id);
 }
 
-/** A fresh chat on `launch` in place of the scope's chats: the head's CLI
+/** A fresh chat on `launch` in place of this phone's chats: the head's CLI
  * pick, and Relaunch (the current chat's own launch). */
 export function replaceAssistantChat(id: string, launch: string): Promise<TabRow> {
   return startFresh(id, launch);

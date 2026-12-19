@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isDetachedWindow } from "./detachedContext";
 import { hydrateScopeFromDisk, refreshWorkspaceScope, useTabsStore, type TabEntry } from "./tabs";
-import { ASSISTANT_DEFAULT_MODEL, ASSISTANT_SCOPE, assistantCurrentModel, assistantNewChat, type AssistantLaunch } from "../lib/assistant";
+import { ASSISTANT_DEFAULT_MODEL, ASSISTANT_SCOPE, assistantCurrentModel, assistantNewChat, isDesktopAssistantChat, type AssistantLaunch } from "../lib/assistant";
 import { useAssistantViewStore } from "./assistantView";
 import { useOverlayAgentStore } from "./overlayAgent";
 import { onTerminalExit, onTerminalReady } from "../lib/terminal/terminalBus";
@@ -149,9 +149,16 @@ export async function switchAssistantModel(key: string, model: string): Promise<
   return true;
 }
 
-/** The scope's chat tabs, in the order the scope holds them (oldest first). */
+/** The scope's chat tabs, in the order the scope holds them (oldest first):
+ *  the desktop's and every phone's. */
 export function assistantTabs(): readonly TabEntry[] {
   return useTabsStore.getState().tabsByScope[ASSISTANT_SCOPE] ?? [];
+}
+
+/** The desktop's own chats (oldest first): Tabby is one chat per device, and a
+ *  phone's chats are that phone's (`isDesktopAssistantChat`). */
+export function desktopAssistantTabs(): readonly TabEntry[] {
+  return assistantTabs().filter(isDesktopAssistantChat);
 }
 
 /** The chat whose shared id is `tabId` (`assistant_new_chat`'s `tabId`). */
@@ -182,12 +189,12 @@ export async function mountAssistantChat(tabId: string): Promise<TabEntry | null
 }
 
 /**
- * A fresh chat on `launch`, selected in the Tabby view, and every other chat
- * of the scope removed, so the scope holds the one chat both surfaces show:
- * the view's Relaunch and CLI pick, and the Reader's Clear in a chat (its
- * slash commands are off, so `/clear` never reaches the CLI). Resolves null
- * when the new chat was gone before it mounted; a refused
- * `assistant_new_chat` rejects.
+ * A fresh desktop chat on `launch`, selected in the Tabby view, and every other
+ * desktop chat removed, so the desktop holds the one chat its view shows (a
+ * phone's chats are that phone's and stay): the view's Relaunch and CLI pick,
+ * and the Reader's Clear in a chat (its slash commands are off, so `/clear`
+ * never reaches the CLI). Resolves null when the new chat was gone before it
+ * mounted; a refused `assistant_new_chat` rejects.
  */
 export async function replaceAssistantChat(launch: AssistantLaunch): Promise<TabEntry | null> {
   // The scope first: a created tab arriving at an unhydrated scope is only
@@ -197,7 +204,7 @@ export async function replaceAssistantChat(launch: AssistantLaunch): Promise<Tab
   const tab = await mountAssistantChat(made.tabId);
   if (!tab) return null;
   useAssistantViewStore.getState().select(tab.key);
-  for (const old of assistantTabs().filter((c) => c.key !== tab.key)) deleteAssistantChat(old);
+  for (const old of desktopAssistantTabs().filter((c) => c.key !== tab.key)) deleteAssistantChat(old);
   return tab;
 }
 

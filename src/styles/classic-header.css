@@ -12,6 +12,10 @@
   top: calc(-1 * var(--classic-header-height));
 }
 
+:root:not([data-ui="lantern"]) .app-shell .app-statusbar {
+  box-shadow: 0 -1px 0 var(--border-subtle);
+}
+
 :root:not([data-ui="lantern"]) .app-shell .app-header[data-width-tier="3"] {
   --classic-header-control: 28px;
 }

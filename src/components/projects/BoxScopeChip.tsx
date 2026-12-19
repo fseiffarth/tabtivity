@@ -22,8 +22,8 @@ import { useRootOverlayStore } from "../../stores/rootOverlay";
 import { BoxColorPicker } from "./BoxColorPicker";
 import { BoxMemberChecklist } from "./BoxMemberChecklist";
 import { useBoxNameCheck, useQuickCreateBox } from "./useQuickCreateBox";
-import { BoxSwatch, CheckboxIcon, CheckIcon, ChevronLeftIcon, CloseIcon, MoreIcon, PlusIcon, SquareIcon } from "../common/icons/Icon";
-import { setBoxBarHidden, useBarHidden } from "../../lib/projects/barHidden";
+import { BoxSwatch, CheckboxIcon, CheckIcon, ChevronLeftIcon, CloseIcon, EyeIcon, MoreIcon, PlusIcon, SquareIcon } from "../common/icons/Icon";
+import { setBarSolo, setBoxBarHidden, useBarHidden } from "../../lib/projects/barHidden";
 import { BarHiddenSection, BarSoloToggle, type BarHiddenSet } from "./BarHiddenList";
 
 /** This chip's entry in the shared header hover-menu id (stores/headerHoverMenu). */
@@ -107,6 +107,9 @@ interface Props {
   /** "Dissolve box…" from a pill's menu: the caller asks the confirm question,
    *  leaves the box first when it is the one being looked at, and deletes. */
   onDissolve: (boxId: string) => void;
+  /** "Export box…" from a pill's menu: the caller opens the project-set export
+   *  dialog in box mode. The entry shows only when the caller offers it. */
+  onExport?: (boxId: string) => void;
   /** The selected box's scope is the current one — the `active` treatment on
    *  the box's own pill, driven off `scope` exactly as every project pill
    *  beside it is. */
@@ -161,6 +164,7 @@ export function BoxScopeChip({
   widthTier = 0,
   onRename,
   onDissolve,
+  onExport,
   active,
   rootActive,
   onSelectRoot,
@@ -285,7 +289,10 @@ export function BoxScopeChip({
   // The boxes in row order, and the ones that get a pill under the width
   // tier's budget (`boxPillsShown`: the selected box always among them).
   const ordered = useMemo(() => [...boxes].sort((a, b) => a.position - b.position), [boxes]);
-  const budget = boxPillBudget(widthTier);
+  // Hide mode (`bar_solo`) clears the box pills off the row too, as the
+  // narrowest header does: only the box being looked at keeps its pill, the
+  // rest are counted on the caret and wait in the list.
+  const budget = barHidden.solo ? 1 : boxPillBudget(widthTier);
   const shown = useMemo(
     () => boxPillsShown(ordered, selectedId, budget),
     [ordered, selectedId, budget],
@@ -475,6 +482,24 @@ export function BoxScopeChip({
             </>
           )}
         </button>
+        {/* Hide mode's way out on the row itself: while it is on, an eye
+            beside the caret turns it off, so the hidden projects and boxes
+            come back without opening the list. */}
+        {barHidden.solo && (
+          <button
+            type="button"
+            className="box-chip-caret-btn box-chip-unhide-btn"
+            title={t("barHidden.unhideTitle")}
+            aria-label={t("barHidden.unhide")}
+            onClick={(e) => {
+              e.stopPropagation();
+              void setBarSolo(false);
+            }}
+          >
+            <EyeIcon className="box-chip-unhide-icon" />
+            <UntestedTag id="barHidden.unhide" />
+          </button>
+        )}
         {/* Steering-mode station number, for the built-in scope the chip is
             naming — the root pill used to carry its own. */}
         {station != null && (
@@ -852,6 +877,17 @@ export function BoxScopeChip({
           >
             {t("boxPill.editBoxEllipsis")}
           </button>
+          {onExport && (
+            <button
+              onClick={() => {
+                setContextMenu(null);
+                onExport(menuBox.id);
+              }}
+              title={t("boxPill.exportBoxTitle")}
+            >
+              {t("boxPill.exportBox")} <UntestedTag id="transfer.exportBox" />
+            </button>
+          )}
           <button
             className="danger"
             onClick={() => {

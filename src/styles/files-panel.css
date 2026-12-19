@@ -1245,6 +1245,45 @@
   flex-direction: column;
 }
 
+/* The Git view's fold heads (Not staged, Staged, Outgoing, Branches,
+   Worktrees) stack as one block: row height and inset of the list rows, no
+   gap between folded heads, counts in one column at the right edge. An open
+   section keeps a little air under its contents before the next head. */
+.git-change-groups {
+  display: flex;
+  flex-direction: column;
+  margin-top: var(--space-1);
+}
+
+.git-change-group > .sp-head,
+.git-worktree-section > .sp-head {
+  min-height: 26px;
+  margin-top: 0;
+  border-radius: 0;
+}
+
+.git-change-group > .sp-head:hover,
+.git-worktree-section > .sp-head:hover {
+  background-color: var(--pill-hover-bg);
+}
+
+.git-change-group > .sp-head .sp-head-meta,
+.git-worktree-section > .sp-head .sp-head-meta {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.git-change-group > .sp-head svg,
+.git-worktree-section > .sp-head svg {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.git-change-group:has(> .sp-head[aria-expanded="true"]),
+.git-worktree-section:has(> .sp-head[aria-expanded="true"]) {
+  padding-bottom: var(--space-2);
+}
+
 .git-change-error {
   color: var(--danger);
   overflow-wrap: anywhere;
@@ -1317,6 +1356,9 @@
 .git-history {
   display: flex;
   flex-direction: column;
+  /* At least as tall as the panel (its scroller is a flex column), so the
+     "Load older commits" row below has a bottom edge to sit on. */
+  flex: 1 0 auto;
   font-size: var(--text-sm);
 }
 
@@ -1648,7 +1690,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 2px var(--space-3) 6px;
+  padding: var(--space-2) var(--space-3) 6px;
 }
 
 .git-commit-search-status {
@@ -1660,12 +1702,13 @@
 .git-commit-list {
   display: flex;
   flex-direction: column;
+  flex: 1 0 auto;
 }
 
 /* A commit is a `.sp-row` button: columns 1 and 2 hold the graph (empty in
-   list mode), then hash + subject + refs, then the date. */
+   list mode), then hash + subject + refs, then the date. The list stretches
+   it: a `width: 100%` on top of Lantern's row margins ran past the panel. */
 .git-commit-row {
-  width: 100%;
   border: none;
   background: transparent;
   font-family: inherit;
@@ -1682,8 +1725,10 @@
 }
 
 /* The lazy tail of the commit list: one more row, which is also the sentinel
-   that pages the next chunk in as it scrolls into view. */
+   that pages the next chunk in as it scrolls into view. It keeps to the
+   bottom of the panel while the list is shorter than it. */
 .git-commit-more {
+  margin-top: auto;
   color: var(--text-secondary);
   font-weight: 500;
 }

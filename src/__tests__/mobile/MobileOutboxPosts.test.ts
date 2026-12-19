@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { OutboxFile, TranscriptEntry } from "../../../mobile-web/src/api";
-import { outboxPosts, POST_GAP } from "../../../mobile-web/src/terminal/outboxPosts";
+import { outboxPosts, POST_GAP, postsByTurn } from "../../../mobile-web/src/terminal/outboxPosts";
 
 const secs = (iso: string) => Date.parse(iso) / 1000;
 const picture = (name: string, iso: string): OutboxFile => ({ name, kind: "image/png", size: 1, modified: secs(iso) });
@@ -54,5 +54,29 @@ describe("outboxPosts places the agent's files among the session's messages", ()
   it("lets a record without a time stand at the one before it", () => {
     const entries: TranscriptEntry[] = [ENTRIES[0], { kind: "answer", text: "no stamp" }, ENTRIES[3], ENTRIES[4]];
     expect(names(outboxPosts(entries, [picture("a.png", "2026-09-15T05:01:00Z")]))).toEqual({ 1: [["a.png"]] });
+  });
+
+  it("keeps a file before the next prompt though a record after it carries an older stamp", () => {
+    // OpenCode stamps a message's words with the message's creation, its
+    // calls with their start: the next turn's words can predate the file.
+    const entries: TranscriptEntry[] = [
+      ENTRIES[0],
+      { kind: "step", text: "send", at: "2026-09-15T05:04:00Z" },
+      { kind: "answer", text: "Sent.", at: "2026-09-15T05:03:00Z" },
+      { kind: "prompt", text: "fix the duplicates", at: "2026-09-15T05:10:00Z" },
+      { kind: "answer", text: "Looking.", at: "2026-09-15T05:02:00Z" },
+      { kind: "step", text: "read", at: "2026-09-15T05:11:00Z" },
+    ];
+    expect(names(outboxPosts(entries, [picture("a.png", "2026-09-15T05:05:00Z")]))).toEqual({ 2: [["a.png"]] });
+  });
+
+  it("hands a post keyed at a folded record to the turn it is drawn in", () => {
+    const post = (name: string) => ({ key: `outbox:${name}`, files: [picture(name, "2026-09-15T05:00:00Z")] });
+    // Records 2 and 3 are calls folded into the run that starts at 1.
+    const byTurn = postsByTurn([0, 1, 4], new Map([[3, [post("a.png")]], [4, [post("b.png")]], [1, [post("c.png")]]]));
+    expect(Object.fromEntries(Array.from(byTurn, ([index, list]) => [index, list.map((p) => p.key)]))).toEqual({
+      1: ["outbox:c.png", "outbox:a.png"],
+      4: ["outbox:b.png"],
+    });
   });
 });

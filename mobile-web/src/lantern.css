@@ -729,6 +729,33 @@ html:root[data-ui="lantern"] {
 :root[data-ui="lantern"] .ln-bloom-chat-note + .ln-bloom-reply {
   margin-top: -4px;
 }
+/* A tab that asks: in place of the field, where to answer it. */
+:root[data-ui="lantern"] .ln-bloom-asking {
+  display: grid;
+  gap: 8px;
+  padding: 0 12px 12px;
+}
+:root[data-ui="lantern"] .ln-bloom-chat-list + .ln-bloom-asking {
+  padding-top: 4px;
+}
+:root[data-ui="lantern"] .ln-bloom-asking > p {
+  margin: 0;
+  color: var(--ln-text-2);
+}
+:root[data-ui="lantern"] .ln-bloom-asking > p > .untested {
+  margin-left: 6px;
+}
+:root[data-ui="lantern"] .ln-bloom-asking > button {
+  justify-self: start;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--ln-accent);
+  border-radius: var(--ln-r-full);
+  background: var(--ln-accent);
+  color: var(--ln-accent-ink);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
 :root[data-ui="lantern"] .ln-bloom-reply-row {
   display: flex;
   align-items: flex-end;

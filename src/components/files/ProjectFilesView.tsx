@@ -348,7 +348,8 @@ export interface ProjectFilesViewProps {
   cover?: React.ReactNode;
   /** Panel-only bottom frame chrome, rendered outside the scrollable viewer. */
   footer?: React.ReactNode;
-  /** The Classic desktop dock switches views on the activity rail. */
+  /** The side panel's views are switched on its activity rail: a heading
+   *  with the view's name and actions takes the place of the view strip. */
   railViewSwitcher?: boolean;
 
   /** Host-owned view switcher selection. The side panel passes these so the view
@@ -1885,16 +1886,18 @@ export function ProjectFilesView({
       {cover}
       {importDrop.conflictModal}
       {dialogs}
+      <div className="side-dock-head">
       {railViewSwitcher && currentView && (
-        <div className="classic-dock-view">
-          <h2 className="classic-dock-view-title" data-view={view} tabIndex={-1}>
+        <div className="side-dock-view">
+          <h2 className="side-dock-view-title" data-view={view} tabIndex={-1}>
             {t(currentView.labelKey)}
             {currentCount > 0 && <span className="side-panel-orange-count">{currentCount}</span>}
             {view === "git" && gitPendingColor && (
-              <span className="classic-dock-git-flag" style={{ backgroundColor: gitPendingColor }} aria-hidden="true" />
+              <span className="side-dock-git-flag" style={{ backgroundColor: gitPendingColor }} aria-hidden="true" />
             )}
           </h2>
-          {view === "files" && <div className="classic-dock-view-actions">{filesActions}</div>}
+          <UntestedTag id="lantern.sidePanel" />
+          {view === "files" && <div className="side-dock-view-actions">{filesActions}</div>}
         </div>
       )}
       {/* Compact (docked subwindow) viewer: only the project-name/tags/source-
@@ -2166,6 +2169,7 @@ export function ProjectFilesView({
         )}
       </div>
       )}
+      </div>
 
       {hidden}
 
@@ -2289,7 +2293,7 @@ export function ProjectFilesView({
 
       {view === "git" && (
         <>
-        <div className="side-panel-scroll" style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
+        <div className="side-panel-scroll" style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, overflowY: "auto" }}>
           {nestedRoot && (
             <div className="nested-repo-toggle" role="group" aria-label={t("projectFilesView.gitRepositoryAriaLabel")}>
               <button

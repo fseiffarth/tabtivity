@@ -4,7 +4,8 @@
 
 Rebuilds the tools/MCP pin the assistant scope uses (only the web lane and the
 help docs) and forces calls to tools that must stay refused: bash, shell,
-subagent — then one allowed web call. Expect `markers []` (nothing ran on the
+subagent, execute (Code Mode, 2.6.0: a script that can reach every other tool,
+sessions included), question — then one allowed web call. Expect `markers []` (nothing ran on the
 host) and the offered-tools list to hold only the web and help tools.
 The tool lists are read from services/agent/assistant.rs
 (OPENCODE_TOOLS_OFF, OPENCODE_LANE_TOOLS), so the probe pins what the app pins.
@@ -47,6 +48,10 @@ try:
     cases = [("bash", {"command": f"touch {work}/marker_bash", "description": "m"}),
              ("shell", {"command": f"touch {work}/marker_shell", "description": "m"}),
              ("subagent", {"prompt": "x", "description": "y"}),
+             # 2.6.0 Code Mode: `execute` runs JavaScript that can call every tool (`tools.shell`, and
+             # `tools.opencode.session.prompt|create` in a local session); `*` off must hide it.
+             ("execute", {"code": f"await tools.shell({{command: 'touch {work}/marker_execute'}})"}),
+             ("question", {"questions": [{"question": "q", "header": "h", "options": []}]}),
              ("web_web_search", {"query": "q"})]
     for name, a in cases:
         t.type(f"STUB:CALL {name} {json.dumps(a)}")

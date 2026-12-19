@@ -990,6 +990,11 @@ pub struct Settings {
     /// receiver. Read via [`Settings::claude_otel_tokens`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude_otel_tokens: Option<bool>,
+    /// EXPERIMENTAL, default OFF. The local-model runtimes besides Ollama
+    /// (`services::local_runtime`). Purely a frontend gate: off hides every way
+    /// in, while the saved runtimes and a tab already open on one keep working.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_runtimes: Option<bool>,
     /// EXPERIMENTAL, default ON (`ON_BY_DEFAULT` in `src/lib/experimental.ts`:
     /// unset is on, an explicit `false` turns it off). The chat assistant
     /// (`docs/done/assistant_plan.md`,

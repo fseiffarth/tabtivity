@@ -884,19 +884,11 @@ pub(crate) async fn probe_agent_version(
     )
 }
 
-/// Whether the host's `claude` takes `--name` at launch, from the version store
-/// alone — a tab spawn never waits on a probe. A missing or day-old entry is
-/// refreshed in the background (one probe at a time, however many tabs a
-/// relaunch restores at once), so it is the *next* Claude tab that benefits;
+/// Whether the host's `codex` takes `--no-daemon` at launch, from the version
+/// store alone — a tab spawn never waits on a probe. A missing or day-old entry
+/// is refreshed in the background (one probe at a time, however many tabs a
+/// relaunch restores at once), so it is the *next* Codex tab that benefits;
 /// until then this answers from what the store holds, or no.
-pub(crate) fn claude_takes_name_flag() -> bool {
-    use std::sync::atomic::AtomicBool;
-    static PROBING: AtomicBool = AtomicBool::new(false);
-    host_agent_version_says("claude", &PROBING, crate::services::agent_versions::claude_takes_name_flag)
-}
-
-/// Whether the host's `codex` takes `--no-daemon` at launch — read the same
-/// way as [`claude_takes_name_flag`], never waiting on a probe.
 pub(crate) fn codex_takes_no_daemon() -> bool {
     use std::sync::atomic::AtomicBool;
     static PROBING: AtomicBool = AtomicBool::new(false);
@@ -904,7 +896,7 @@ pub(crate) fn codex_takes_no_daemon() -> bool {
 }
 
 /// Whether the host's `agy` has the quota JSON `agy usage --json` is read for
-/// (1.5.29 and later), read the same way as [`claude_takes_name_flag`].
+/// (1.5.29 and later), read the same way as [`codex_takes_no_daemon`].
 pub(crate) fn antigravity_reads_usage_json() -> bool {
     use std::sync::atomic::AtomicBool;
     static PROBING: AtomicBool = AtomicBool::new(false);
@@ -929,7 +921,7 @@ pub(crate) fn vibe_takes_session_id() -> bool {
 
 /// Whether the host's `agy` has `agy login` (1.5.28 and later): the sign-in
 /// tab runs `login --no-browser` and the signed-in check asks `login --status`
-/// only then. Read like [`claude_takes_name_flag`], never waiting on a probe.
+/// only then. Read like [`codex_takes_no_daemon`], never waiting on a probe.
 pub(crate) fn antigravity_has_login_command() -> bool {
     use std::sync::atomic::AtomicBool;
     static PROBING: AtomicBool = AtomicBool::new(false);

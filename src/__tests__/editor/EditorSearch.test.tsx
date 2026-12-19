@@ -142,11 +142,15 @@ describe("editor find bar (#67)", () => {
     expect(document.querySelectorAll(".file-viewer-search-match.current").length).toBe(1);
     expect(screen.getByText("1/2")).toBeTruthy();
 
-    // Enter advances to the next match.
+    // Tab advances to the next match, Shift+Tab goes back.
     await act(async () => {
-      fireEvent.keyDown(input, { key: "Enter" });
+      fireEvent.keyDown(input, { key: "Tab" });
     });
     expect(screen.getByText("2/2")).toBeTruthy();
+    await act(async () => {
+      fireEvent.keyDown(input, { key: "Tab", shiftKey: true });
+    });
+    expect(screen.getByText("1/2")).toBeTruthy();
   });
 
   it("the case toggle restricts matches and Esc closes the bar", async () => {
@@ -174,6 +178,71 @@ describe("editor find bar (#67)", () => {
       fireEvent.keyDown(input, { key: "Escape" });
     });
     await waitFor(() => expect(screen.queryByLabelText("Find")).toBeNull());
+  });
+
+  it("Enter in the find field closes the bar with the caret at the current match", async () => {
+    await renderTextView();
+    const textarea = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+    await waitFor(() => expect(textarea.value).toBe(TEXT));
+
+    await act(async () => {
+      fireEvent.keyDown(textarea, { key: "f", ctrlKey: true });
+    });
+    const input = (await screen.findByLabelText("Find")) as HTMLInputElement;
+    await act(async () => {
+      fireEvent.change(input, { target: { value: "hello" } });
+    });
+    await waitFor(() => expect(screen.getByText("1/2")).toBeTruthy());
+    await act(async () => {
+      fireEvent.keyDown(input, { key: "Tab" });
+    });
+    expect(screen.getByText("2/2")).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.keyDown(input, { key: "Enter" });
+    });
+    await waitFor(() => expect(screen.queryByLabelText("Find")).toBeNull());
+    const second = TEXT.indexOf("hello");
+    expect(document.activeElement).toBe(textarea);
+    expect(textarea.selectionStart).toBe(second);
+    expect(textarea.selectionEnd).toBe(second);
+  });
+
+  it("F3 / Shift+F3 walk the last search from the text with the bar closed", async () => {
+    await renderTextView();
+    const textarea = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+    await waitFor(() => expect(textarea.value).toBe(TEXT));
+
+    await act(async () => {
+      fireEvent.keyDown(textarea, { key: "f", ctrlKey: true });
+    });
+    const input = (await screen.findByLabelText("Find")) as HTMLInputElement;
+    await act(async () => {
+      fireEvent.change(input, { target: { value: "hello" } });
+    });
+    await waitFor(() => expect(screen.getByText("1/2")).toBeTruthy());
+    await act(async () => {
+      fireEvent.keyDown(input, { key: "Enter" });
+    });
+    await waitFor(() => expect(screen.queryByLabelText("Find")).toBeNull());
+    expect(textarea.selectionStart).toBe(0);
+
+    const second = TEXT.indexOf("hello");
+    await act(async () => {
+      fireEvent.keyDown(textarea, { key: "F3" });
+    });
+    expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([second, second + 5]);
+    // Past the last match it wraps to the first.
+    await act(async () => {
+      fireEvent.keyDown(textarea, { key: "F3" });
+    });
+    expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([0, 5]);
+    // Shift+F3 goes back, wrapping to the last.
+    await act(async () => {
+      fireEvent.keyDown(textarea, { key: "F3", shiftKey: true });
+    });
+    expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([second, second + 5]);
+    expect(screen.queryByLabelText("Find")).toBeNull();
   });
 
   it("Ctrl+R opens find-and-replace and Replace All rewrites every match", async () => {

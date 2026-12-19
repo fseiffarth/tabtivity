@@ -72,7 +72,7 @@ describe("AppResourceDisplay folded", () => {
   it("stops polling on fold but keeps its last reading, and resumes on unfold", async () => {
     const { rerender } = render(<AppResourceDisplay folded={false} peek={0} />);
     await flush();
-    expect(screen.getByText(/12/)).toBeTruthy();
+    expect(screen.getAllByText(/12/).length).toBeGreaterThan(0);
     expect(invokeMock).toHaveBeenCalledWith("debug_app_resource_usage", { gpu: true });
 
     rerender(<AppResourceDisplay folded peek={0} />);

@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light_lavender" data-ui="lantern">
+<head>
+<meta charset="utf-8">
+<title>Tabtivity promo</title>
+<!--
+  The README's 90-second promo, drawn as one page on a frame clock.
+  Open it in a browser to watch and scrub; `node docs/promo/render.mjs` turns it
+  into screenshots/promo.mp4 and screenshots/promo.gif (see docs/promo/README.md).
+  The app windows are the real app: snapshots.js holds the DOM that
+  snapshot.test.tsx renders from src/ (Lantern, the default interface, in the
+  default theme), styled here by the app's own src/styles. Terminals, file
+  previews and a few cards are drawn into them (scenes.js). Promo-only classes
+  start with pr- so the app's stylesheet never reaches them.
+-->
+<style>
+@font-face { font-family: "Inter Variable"; src: url("../../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; }
+@font-face { font-family: "JetBrains Mono Variable"; src: url("../../node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2") format("woff2"); font-weight: 100 800; }
+</style>
+<link rel="stylesheet" href="../../src/styles/index.css">
+<style>
+#stage, #ctl {
+  --pr-sans: "Inter Variable", Inter, system-ui, sans-serif;
+  --pr-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace;
+  --pr-ink: #2e2a3d; --pr-ink2: #565072; --pr-muted: #6b6486; --pr-faint: #9a93b5;
+  --pr-accent: #6f4fd3; --pr-soft: #ece6fb; --pr-subtle: #e6e1f3; --pr-border: #d2cae8;
+  --pr-ok: #2f9e6a; --pr-warn: #d9932b; --pr-bad: #d4544f;
+  --pr-stage: #0c0a12; --pr-gold: #f2b65a;
+}
+html, body { margin: 0; background: #000; height: auto; overflow: visible; }
+#stage { position: relative; width: 1280px; height: 720px; overflow: hidden; background: var(--pr-stage); color: #fff; font-family: var(--pr-sans); }
+#stage.render { cursor: none; }
+.pr-scene { position: absolute; inset: 0; visibility: hidden; }
+.pr-scene.pr-dark { background: radial-gradient(1100px 600px at 50% 18%, #1c1730 0%, #0c0a12 62%); }
+.pr-scene.pr-light { background: radial-gradient(900px 520px at 50% 45%, #ffffff 0%, #f1eefa 70%, #e7e2f6 100%); color: var(--pr-ink); }
+
+/* Headline and sub-line of a window scene. */
+.pr-head { position: absolute; left: 115px; top: 24px; font-size: 38px; font-weight: 750; letter-spacing: -0.02em; color: #f4f2fa; white-space: nowrap; line-height: 1.2; }
+.pr-head b { color: var(--pr-gold); font-weight: 750; }
+.pr-sub { position: absolute; left: 117px; top: 78px; font-size: 16px; color: #a39cba; white-space: nowrap; line-height: 1.3; }
+
+/* ---------- a real app window (one snapshot) ---------- */
+.pr-win { position: absolute; width: 1280px; height: 720px; transform-origin: 0 0; overflow: hidden; border-radius: 12px; color: var(--text-primary, #2e2a3d);
+  box-shadow: 0 40px 110px rgba(0,0,0,.65), 0 0 0 1.5px rgba(255,255,255,.08); background: var(--bg-main, #faf9fe); }
+.pr-win > div:first-child { height: 720px; }
+.pr-win .split > .split-child:not([style]) { flex: 1 1 0%; }
+.pr-win .untested-tag { display: none !important; }
+.pr-missing { color: #c33; font: 20px var(--pr-sans); padding: 40px; }
+
+/* ---------- drawn content inside windows ---------- */
+.pr-term { position: absolute; inset: 0; font-family: var(--pr-mono); font-size: 12.5px; line-height: 1.7; padding: 12px 16px; color: var(--pr-ink); white-space: pre; background: var(--bg-terminal, #fdfcff); overflow: hidden; }
+.pr-term .ps { display: inline-block; background: var(--pr-ink); color: #fff; padding: 0 6px; border-radius: 2px; }
+.pr-term .m { color: var(--pr-muted); } .pr-term .ok { color: var(--pr-ok); } .pr-term .ac { color: var(--pr-accent); } .pr-term .wa { color: var(--pr-warn); }
+.pr-caret::after { content: ""; display: inline-block; width: 7px; height: 14px; background: currentColor; vertical-align: -2px; margin-left: 1px; }
+.pr-term .ps.pr-caret::after { background: #fff; }
+.pr-fill { position: absolute; inset: 0; overflow: hidden; }
+.pr-pdfbg { position: absolute; inset: 0; background: #efecf7; overflow: hidden; }
+.pr-pdfpage { position: absolute; left: 50%; top: 18px; width: 340px; margin-left: -170px; bottom: -60px; background: #fff; box-shadow: 0 4px 16px rgba(46,42,61,.16); padding: 26px 30px; color: var(--pr-ink); font-family: var(--pr-sans); }
+.pr-tline { height: 5px; background: #dcd7ea; margin: 8px 0; border-radius: 1px; }
+.pr-code { position: absolute; inset: 0; font-family: var(--pr-mono); font-size: 12.5px; line-height: 1.75; padding: 10px 0; white-space: pre; color: var(--pr-ink); background: #fff; overflow: hidden; }
+.pr-code .n { display: inline-block; width: 40px; text-align: right; padding-right: 14px; color: var(--pr-faint); }
+.pr-code .k { color: #8a3ffc; } .pr-code .s { color: #1f8a70; } .pr-code .f { color: #3b6fe0; } .pr-code .cm { color: var(--pr-faint); font-style: italic; }
+.pr-card { position: absolute; background: #fff; border: 1px solid var(--pr-subtle); border-radius: 10px; box-shadow: 0 16px 40px rgba(46,42,61,.22); color: var(--pr-ink); font-family: var(--pr-sans); font-size: 13px; }
+.pr-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 5px 12px; border-radius: 7px; font-size: 12.5px; font-weight: 600; background: #fff; border: 1px solid var(--pr-border); color: var(--pr-ink); white-space: nowrap; }
+.pr-btn.pri { background: var(--pr-accent); border-color: var(--pr-accent); color: #fff; }
+.pr-btn.okb { background: var(--pr-ok); border-color: var(--pr-ok); color: #fff; }
+.pr-btn svg { width: 13px; height: 13px; }
+.pr-av { width: 16px; height: 16px; border-radius: 4px; display: inline-grid; place-items: center; font-size: 9.5px; font-weight: 800; color: #fff; flex: none; }
+.pr-wave { display: inline-flex; gap: 2px; align-items: center; height: 16px; } .pr-wave i { width: 3px; border-radius: 2px; background: currentColor; display: block; }
+.pr-hl { outline: 2.5px solid rgba(111,79,211,.75); outline-offset: 2px; border-radius: 6px; }
+
+/* ---------- the cursor ---------- */
+#cursor { position: absolute; left: 0; top: 0; width: 22px; height: 22px; z-index: 50; pointer-events: none; filter: drop-shadow(0 2px 3px rgba(0,0,0,.45)); }
+#ring { position: absolute; z-index: 49; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; border: 2px solid rgba(111,79,211,.9); pointer-events: none; opacity: 0; }
+
+/* ---------- intro / outro ---------- */
+.pr-word { position: absolute; font-size: 76px; font-weight: 780; letter-spacing: -0.035em; white-space: nowrap; line-height: 1.2; }
+.pr-tagline { position: absolute; left: 0; right: 0; text-align: center; font-size: 21px; color: var(--pr-ink2); line-height: 1.4; }
+.pr-tagline b { color: var(--pr-accent); font-weight: 650; }
+
+/* preview controls (not in renders) */
+#ctl { width: 1280px; display: flex; gap: 10px; align-items: center; padding: 8px 0; color: #ccc; font: 12px system-ui; }
+#ctl input { flex: 1; }
+#ctl button { background: #333; color: #eee; border: 1px solid #555; border-radius: 4px; padding: 2px 10px; }
+.render-mode #ctl { display: none; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="ctl"><button id="play">Pause</button><input id="scrub" type="range" min="0" max="90" step="0.0333"><span id="tlabel"></span></div>
+
+<!-- The real app's DOM per scene, generated: node docs/promo/render.mjs --snapshots -->
+<script src="snapshots.js"></script>
+<script>
+"use strict";
+/* ======================================================================
+   Frame clock. renderAt(t) draws the whole promo at second t, the same
+   way every time: the renderer calls it once per frame.
+   ====================================================================== */
+const FPS = 30;
+const XF = 0.35; // crossfade between scenes, seconds
+
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const lerp = (a, b, p) => a + (b - a) * p;
+const easeIO = p => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
+const easeOut = p => 1 - Math.pow(1 - p, 3);
+const prog = (t, a, b) => clamp((t - a) / (b - a));
+
+/* ---------- small icon set (stroke icons, 24-unit viewBox) ---------- */
+const P = {
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+  cal: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  todo: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="m8 12 3 3 5-6"/>',
+  spark: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 16l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/>',
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/>',
+  phone: '<rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18h2"/>',
+  branch: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 4-6 3-11.5 7.5"/>',
+  folder: '<path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  git: '<circle cx="12" cy="6" r="2"/><circle cx="12" cy="18" r="2"/><path d="M12 8v8"/>',
+  search: '<circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/>',
+  apps: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M17 14v6M14 17h6"/>',
+  split: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/>',
+  min: '<path d="M5 12h14"/>', max: '<rect x="5" y="5" width="14" height="14" rx="1"/>', close: '<path d="M6 6l12 12M18 6 6 18"/>',
+  pin: '<path d="M9 4h6l-1 5 3 3H7l3-3zM12 12v8"/>',
+  play: '<path d="M7 4l13 8-13 8z" fill="currentColor"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+  speaker: '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/>',
+  send: '<path d="M4 12 20 4l-6 16-3-7z"/>',
+  lamp: '<circle cx="12" cy="12" r="4" fill="currentColor"/>',
+  chevron: '<path d="m9 6 6 6-6 6"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
+  check: '<path d="m5 12 5 5 9-10"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',
+  book: '<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/>',
+  pen: '<path d="M4 20l4-1 11-11-3-3L5 16z"/>',
+  board: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h7M7 17h4"/>',
+  msg: '<path d="M4 5h16v11H9l-5 4z"/>',
+  cloud: '<path d="M7 18a4 4 0 0 1-.6-7.95A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9z"/>',
+  cpu: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
+};
+const I = (name, extra = "") => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" ${extra}>${P[name]}</svg>`;
+
+const LOGO = `<svg class="logo" viewBox="-8 -8 528 528" fill="none"><g transform="translate(0 8) scale(.96875)" stroke="#2e2a3d" stroke-linecap="round" stroke-linejoin="round" fill="none">
+<path d="M 165 190 L 165 238 L 233 306 L 233 470.74 A 20 20 0 0 1 209.07 490.35 A 239 239 0 1 1 302.93 490.35 A 20 20 0 0 1 279 470.74 L 279 306 L 347 238 L 347 190" stroke-width="13"/>
+<path d="M 256 161 L 256 499" stroke-width="13"/>
+<path d="M 98 249 L 98 289 L 135.2 326.2 M 174.8 365.8 L 233 424" stroke-width="13"/>
+<path d="M 414 249 L 414 289 L 376.8 326.2 M 337.2 365.8 L 279 424" stroke-width="13"/>
+<path d="M 183.98 353.76 L 162.76 374.98 L 133.79 367.21 L 126.02 338.24 L 147.24 317.02 L 176.21 324.79 Z" fill="#EB8182" stroke-width="10"/>
+<path d="M 128 221 L 113 246.98 L 83 246.98 L 68 221 L 83 195.02 L 113 195.02 Z" fill="#ED946C" stroke-width="10"/>
+<path d="M 195 162 L 180 187.98 L 150 187.98 L 135 162 L 150 136.02 L 180 136.02 Z" fill="#E7B369" stroke-width="10"/>
+<path d="M 377 162 L 362 187.98 L 332 187.98 L 317 162 L 332 136.02 L 362 136.02 Z" fill="#72D0D0" stroke-width="10"/>
+<path d="M 444 221 L 429 246.98 L 399 246.98 L 384 221 L 399 195.02 L 429 195.02 Z" fill="#5ABBE6" stroke-width="10"/>
+<path d="M 385.98 338.24 L 378.21 367.21 L 349.24 374.98 L 328.02 353.76 L 335.79 324.79 L 364.76 317.02 Z" fill="#80A3F0" stroke-width="10"/>
+<path class="star" d="M 256 52 L 265 87 L 284 73 L 270 92 L 305 101 L 270 110 L 284 129 L 265 115 L 256 150 L 247 115 L 228 129 L 242 110 L 207 101 L 242 92 L 228 73 L 247 87 Z" fill="#C79A45" stroke="none"/>
+</g></svg>`;
+
+
+const AGENT_COLORS = { Claude: "#d9774b", Codex: "#2e2a3d", Gemini: "#4b7bec", OpenCode: "#1f8a70", Tabby: "#6f4fd3" };
+const av = n => `<span class="pr-av" style="background:${AGENT_COLORS[n] || "#888"}">${n[0]}</span>`;
+const head = (a, b, sub) => `<div class="pr-head">${a} <b>${b}</b></div><div class="pr-sub">${sub}</div>`;
+
+/* ---------- real windows ---------- */
+// Where a window sits on the stage, and its scale (1280x720 -> 1050x590).
+const WIN = { x: 115, y: 116, s: 0.82 };
+const SNAPSHOTS = window.SNAPSHOTS || {};
+/** A real app window from snapshot `name`, as markup. */
+function snapWin(name, id, extra = "") {
+  const body = SNAPSHOTS[name] || `<div class="pr-missing">Snapshot “${name}” is missing: run node docs/promo/render.mjs --snapshots</div>`;
+  return `<div class="pr-win" id="${id}" data-snap="${name}" style="left:${WIN.x}px;top:${WIN.y}px;transform:scale(${WIN.s})" ${extra}>${body}</div>`;
+}
+/** Tidy one window once it is laid out: what jsdom could not measure, and the dev build's extras. */
+function fixWin(win) {
+  win.querySelectorAll(".side-panel-frame-footer > :not(.app-version-label)").forEach(e => e.remove());
+  win.querySelectorAll("textarea").forEach(e => { e.placeholder = e.placeholder.replace(/ — .*/, ""); });
+  // A visible pane covers its group's slot (the app measures that; jsdom could not).
+  const layer = win.querySelector(".pane-layer");
+  if (!layer) return;
+  const L = layer.getBoundingClientRect();
+  const slots = [...win.querySelectorAll(".subwindow-pane-slot")];
+  const panes = [...layer.querySelectorAll(":scope > .center-pane")].filter(p => p.style.display !== "none");
+  panes.forEach((p, i) => {
+    const r = slots[i]?.getBoundingClientRect();
+    if (r) Object.assign(p.style, { left: (r.left - L.left) / WIN.s + "px", top: (r.top - L.top) / WIN.s + "px", width: r.width / WIN.s + "px", height: r.height / WIN.s + "px" });
+  });
+}
+/** The i-th visible pane of a window (its center-pane), left to right. */
+const paneOf = (win, i) => [...win.querySelectorAll(".pane-layer > .center-pane")].filter(p => p.style.display !== "none")[i];
+/** The innermost element under `root` matching `sel` whose text starts with `text`. */
+function byText(root, sel, text) {
+  const all = [...root.querySelectorAll(sel)].filter(e => e.textContent.trim().startsWith(text));
+  return all.find(e => !all.some(o => o !== e && e.contains(o))) || null;
+}
+/** Draw `html` over a pane's content, keeping the pane's own toolbar when `keep` names it. */
+function drawInto(el, html, keep) {
+  if (!el) return null;
+  if (keep) {
+    const k = el.querySelector(keep);
+    // Everything after the kept toolbar gives way to the drawing.
+    let host = k ? k.parentElement : el;
+    [...host.children].forEach(c => { if (c !== k && !c.contains(k)) c.style.visibility = "hidden"; });
+    const box = document.createElement("div");
+    box.className = "pr-fill";
+    const top = k ? k.getBoundingClientRect().bottom - el.getBoundingClientRect().top : 0;
+    box.style.top = top / WIN.s + "px";
+    box.innerHTML = html;
+    el.style.position = el.style.position || "absolute";
+    el.appendChild(box);
+    return box;
+  }
+  const box = document.createElement("div");
+  box.className = "pr-fill";
+  box.innerHTML = html;
+  [...el.children].forEach(c => { c.style.visibility = "hidden"; });
+  el.appendChild(box);
+  return box;
+}
+
+/* ======================================================================
+   Scenes. Each scene: id, dur, cls, html, and optional declarative parts
+   the framework drives (and turns into sound):
+     cursor: [{at, to: selector | [x, y] | root => element, move, click, dx, dy}]
+     types:  [{id, text, at, cps}]      -> fills [data-type=id]
+     sfx:    [{at, kind}]
+   Elements with data-in / data-out (local seconds) fade in / out;
+   data-fx = rise | fade | scale | left | right | down; data-sfx = a sound at data-in.
+   init(root) runs once the windows are laid out; update(lt, root, api) every frame.
+   ====================================================================== */
+const SCENES = [];
+
+/* ---------- 0 · intro: Tabs + Productivity -> Tabtivity ---------- */
+SCENES.push({
+  id: "intro", dur: 4.5, cls: "light",
+  html: `
+    <div class="pr-word" id="iw" style="left:0;top:300px;width:1280px;text-align:center">
+      <span class="w-tab">Tab</span><span class="w-s">s</span><span class="w-plus" style="margin:0 0.22em">+</span><span class="w-p">Produc</span><span class="w-t">tivity</span>
+    </div>
+    <div id="ilogo" style="position:absolute;left:575px;top:150px;width:130px;height:130px;opacity:0">${LOGO.replace('class="logo"', 'style="width:130px;height:130px"')}</div>
+    <div class="pr-tagline" style="top:430px;opacity:0" id="itag">A tab for each <b>project</b>. A tab for <b>everything in it</b>.</div>`,
+  sfx: [{ at: 1.3, kind: "whoosh" }, { at: 2.15, kind: "chime" }],
+  init(root) {
+    // Measure where "Tab" and "tivity" sit, as the boxes they move as, so
+    // they can close up into "Tabtivity" in the middle.
+    const word = root.querySelector("#iw");
+    word.querySelectorAll("span").forEach(e => { e.style.display = "inline-block"; });
+    const r = s => root.querySelector(s).getBoundingClientRect();
+    const base = word.getBoundingClientRect();
+    const tab = r(".w-tab"), tiv = r(".w-t");
+    const left = base.left + (base.width - tab.width - tiv.width) / 2;
+    this.m = { tabDx: left - tab.left, tivDx: left + tab.width - tiv.left };
+  },
+  update(t, root) {
+    const q = s => root.querySelector(s);
+    const INK = [46, 42, 61], FAINT = [190, 184, 212], ACC = [111, 79, 211];
+    const rgb = (a, b, k) => `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * k)).join(",")})`;
+    // 1. The whole line fades in, centred.
+    const appear = easeOut(prog(t, 0.1, 0.7));
+    const word = q("#iw");
+    word.style.opacity = appear;
+    // 2. What goes ("s", "+", "Produc") pales, then fades out where it stands.
+    const pale = easeIO(prog(t, 0.95, 1.3));
+    const gone = 1 - easeIO(prog(t, 1.25, 1.6));
+    q(".w-s").style.color = q(".w-p").style.color = rgb(INK, FAINT, pale);
+    q(".w-plus").style.color = rgb(ACC, FAINT, pale);
+    for (const sel of [".w-s", ".w-plus", ".w-p"]) q(sel).style.opacity = gone;
+    // 3. "Tab" and "tivity" slide together into one word.
+    const join = easeIO(prog(t, 1.35, 2.1));
+    q(".w-tab").style.transform = `translateX(${this.m.tabDx * join}px)`;
+    q(".w-t").style.transform = `translateX(${this.m.tivDx * join}px)`;
+    // 4. The name rises a little for the logo, then the tagline.
+    const lift = easeIO(prog(t, 2.15, 2.75));
+    word.style.transform = `translateY(${(1 - appear) * 12 - 10 * lift}px)`;
+    const lg = easeOut(prog(t, 2.2, 2.8));
+    q("#ilogo").style.opacity = lg;
+    q("#ilogo").style.transform = `scale(${0.85 + 0.15 * lg})`;
+    const tg = easeOut(prog(t, 2.9, 3.4));
+    q("#itag").style.opacity = tg; q("#itag").style.transform = `translateY(${(1 - tg) * 8}px)`;
+  },
+});
+
+/* The other scenes are in scenes.js. */
+</script>
+<script src="scenes.js"></script>
+<script>
+"use strict";
+/* ======================================================================
+   Framework: build, timeline, sound list, renderAt.
+   ====================================================================== */
+const stage = document.getElementById("stage");
+let T0 = 0;
+for (const s of SCENES) {
+  s.start = T0; T0 += s.dur;
+  const el = document.createElement("div");
+  el.className = "pr-scene " + (s.cls ? "pr-" + s.cls : "");
+  el.id = "s-" + s.id;
+  el.innerHTML = s.html;
+  stage.appendChild(el);
+  s.root = el;
+}
+const DURATION = T0;
+const cursor = document.createElement("div");
+cursor.id = "cursor";
+cursor.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22"><path d="M4 2.5 L4 19 L8.6 14.8 L11.6 21.4 L14.4 20.2 L11.4 13.7 L17.6 13.4 Z" fill="#fff" stroke="#111" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+const ring = document.createElement("div");
+ring.id = "ring";
+stage.append(ring, cursor);
+
+// Sound cues, in global seconds, for the renderer.
+const SFX = [];
+const addSfx = (t, kind, s) => { if (t >= 0 && t <= s.dur + 0.01) SFX.push({ t: +(s.start + t).toFixed(3), kind }); };
+
+function ready() {
+  for (const s of SCENES) {
+    s.root.style.visibility = "visible";
+    s.root.querySelectorAll(".pr-win").forEach(fixWin);
+    s.init?.(s.root);
+    for (const el of s.root.querySelectorAll("[data-in]")) if (el.dataset.sfx) addSfx(+el.dataset.in, el.dataset.sfx, s);
+    for (const c of s.cursor || []) if (c.click) addSfx(c.at, "click", s);
+    for (const ty of s.types || []) for (let i = 0; i < ty.text.length; i++) if (ty.text[i] !== " ") addSfx(ty.at + i / (ty.cps || 22), "key", s);
+    for (const x of s.sfx || []) addSfx(x.at, x.kind, s);
+    if (s !== SCENES[0]) addSfx(0, "swish", s);
+    // Cursor targets: resolve selectors to stage coordinates once, while laid out.
+    const sr = stage.getBoundingClientRect();
+    for (const c of s.cursor || []) {
+      if (Array.isArray(c.to)) { c.x = c.to[0]; c.y = c.to[1]; continue; }
+      const el = typeof c.to === "function" ? c.to(s.root) : s.root.querySelector(c.to);
+      if (!el) { console.warn("cursor target missing", s.id, c.to); c.x = 640; c.y = 360; continue; }
+      const r = el.getBoundingClientRect();
+      c.x = r.left - sr.left + r.width / 2 + (c.dx || 0); c.y = r.top - sr.top + r.height / 2 + (c.dy || 0);
+    }
+    s.root.style.visibility = "hidden";
+  }
+  SFX.sort((a, b) => a.t - b.t);
+  window.PROMO = { duration: DURATION, fps: FPS, width: 1280, height: 720, sfx: SFX };
+}
+
+const FX = {
+  rise: k => `translateY(${(1 - k) * 8}px)`, down: k => `translateY(${(1 - k) * -6}px) scale(${0.98 + 0.02 * k})`,
+  scale: k => `scale(${0.92 + 0.08 * k})`, left: k => `translateX(${(1 - k) * -24}px)`, right: k => `translateX(${(1 - k) * 24}px)`, fade: () => "",
+};
+function drive(s, t) {
+  const root = s.root;
+  for (const el of root.querySelectorAll("[data-in],[data-out]")) {
+    const a = el.dataset.in != null ? +el.dataset.in : -1e9, b = el.dataset.out != null ? +el.dataset.out : 1e9;
+    const kin = easeOut(prog(t, a, a + 0.28)), kout = 1 - prog(t, b, b + 0.2);
+    const k = Math.min(kin, kout);
+    el.style.opacity = k;
+    const f = FX[el.dataset.fx || "rise"];
+    el.style.transform = k < 1 ? f(t < b ? kin : 1) : "";
+    el.style.visibility = k <= 0 ? "hidden" : "";
+  }
+  for (const ty of s.types || []) {
+    const n = Math.floor(clamp((t - ty.at) * (ty.cps || 22), 0, ty.text.length));
+    for (const el of root.querySelectorAll(`[data-type="${ty.id}"]`)) {
+      el.textContent = n ? ty.text.slice(0, n) : "\u200b";
+      el.classList.toggle("pr-caret", t >= ty.at - 0.4 && (n < ty.text.length || t < ty.at + ty.text.length / (ty.cps || 22) + (ty.hold ?? 0.6)));
+    }
+  }
+}
+function cursorAt(s, t) {
+  const cs = s.cursor;
+  if (!cs || !cs.length) return null;
+  let x = cs[0].x, y = cs[0].y;
+  for (let i = 1; i < cs.length; i++) {
+    const c = cs[i], mv = c.move ?? 0.6;
+    const p = easeIO(prog(t, c.at - mv, c.at));
+    x = lerp(x, c.x, p); y = lerp(y, c.y, p);
+  }
+  return { x, y };
+}
+
+let lastScene = null;
+function renderAt(t) {
+  t = clamp(t, 0, DURATION - 1e-6);
+  let shownCursor = null, ringK = 0, ringPos = null;
+  for (const s of SCENES) {
+    const lt = t - s.start;
+    const inS = lt >= -XF / 2 && lt <= s.dur + XF / 2;
+    if (!inS) { if (s.root.style.visibility !== "hidden") s.root.style.visibility = "hidden"; continue; }
+    s.root.style.visibility = "visible";
+    const a = s === SCENES[0] ? 1 : prog(lt, -XF / 2, XF / 2);
+    const b = s === SCENES[SCENES.length - 1] ? 1 : 1 - prog(lt, s.dur - XF / 2, s.dur + XF / 2);
+    const o = Math.min(a, b);
+    s.root.style.opacity = o;
+    // The headline hands over in turn (out, then in) while the windows crossfade,
+    // so two headlines never sit on top of each other.
+    const hIn = s === SCENES[0] ? 1 : prog(lt, 0, XF / 2), hOut = s === SCENES[SCENES.length - 1] ? 1 : 1 - prog(lt, s.dur - XF / 2, s.dur);
+    const h = o > 0 ? clamp(Math.min(hIn, hOut) / o) : 0;
+    for (const el of s.root.querySelectorAll(":scope > .pr-head, :scope > .pr-sub")) el.style.opacity = h;
+    s.root.style.zIndex = lt < s.dur / 2 ? 2 : 1;
+    const lc = clamp(lt, 0, s.dur);
+    drive(s, lc);
+    s.update?.(lc, s.root, { cursorAt: tt => cursorAt(s, tt) });
+    if (lt >= 0 && lt < s.dur && s.cursor) {
+      shownCursor = cursorAt(s, lc);
+      for (const c of s.cursor) if (c.click && lc >= c.at && lc < c.at + 0.4) { ringK = (lc - c.at) / 0.4; ringPos = { x: c.x, y: c.y }; }
+      if (s.cursorHide) { const h = s.cursorHide(lc); if (h) shownCursor = null; }
+    }
+  }
+  cursor.style.display = shownCursor ? "block" : "none";
+  if (shownCursor) cursor.style.transform = `translate(${shownCursor.x - 4}px, ${shownCursor.y - 2}px)`;
+  if (ringPos && shownCursor) {
+    ring.style.opacity = 1 - ringK;
+    ring.style.transform = `translate(${ringPos.x}px, ${ringPos.y}px) scale(${0.5 + ringK})`;
+  } else ring.style.opacity = 0;
+}
+window.renderAt = renderAt;
+
+/* Preview: plays in real time with a scrubber; ?render=1 leaves the clock to the renderer. */
+const RENDER = new URLSearchParams(location.search).has("render");
+document.fonts.ready.then(() => {
+  ready();
+  renderAt(+(new URLSearchParams(location.search).get("t") || 0));
+  window.PROMO_READY = true;
+  if (RENDER) { document.body.classList.add("render-mode"); stage.classList.add("render"); return; }
+  const scrub = document.getElementById("scrub"), lab = document.getElementById("tlabel"), btn = document.getElementById("play");
+  scrub.max = DURATION;
+  let playing = true, t = 0, last = performance.now();
+  btn.onclick = () => { playing = !playing; btn.textContent = playing ? "Pause" : "Play"; last = performance.now(); };
+  scrub.oninput = () => { t = +scrub.value; renderAt(t); };
+  const loop = now => {
+    if (playing) { t = (t + (now - last) / 1000) % DURATION; scrub.value = t; renderAt(t); }
+    last = now; lab.textContent = t.toFixed(2) + " / " + DURATION.toFixed(1) + " s";
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+});
+</script>
+</body>
+</html>

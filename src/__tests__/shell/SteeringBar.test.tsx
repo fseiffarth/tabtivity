@@ -395,11 +395,11 @@ describe("steering key caps on a window", () => {
     expect((document.querySelector('.steering-cap-row[data-anchor="tab"]') as HTMLElement).style.top).toBe("26px");
   });
 
-  it("pins nothing to a hidden control (the fullscreen header parked above the window)", () => {
+  it("pins nothing to a hidden control", () => {
     subwindow();
     document.body.insertAdjacentHTML(
       "beforeend",
-      `<header class="app-header" style="visibility: hidden"><button data-hint-anchor="settings">s</button></header>`,
+      `<footer class="app-statusbar" style="visibility: hidden"><button data-hint-anchor="settings">s</button></footer>`,
     );
     place(document.querySelector('[data-hint-anchor="settings"]')!, rect(500, 4, 32, 32));
     render(<SteeringLegend />);
@@ -407,7 +407,7 @@ describe("steering key caps on a window", () => {
     expect(caps("settings")).toEqual([]);
     expect(barLabels()).toContain("Settings");
     act(() => {
-      (document.querySelector(".app-header") as HTMLElement).style.visibility = "";
+      (document.querySelector(".app-statusbar") as HTMLElement).style.visibility = "";
       useKeyboardSteeringStore.getState().setLevel("panes");
     });
     expect(caps("settings")).toEqual(["/"]);

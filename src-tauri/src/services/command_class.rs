@@ -469,7 +469,9 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("patch_default_apps", Core),
     ("save_default_apps", Off(OffReason::WholeDocumentSave)),
     // commands/disk_usage.rs
+    ("disk_usage_agent_sessions", Core),
     ("disk_usage_cancel", Core),
+    ("disk_usage_clear_agent_sessions", Core),
     ("disk_usage_devices", Core),
     ("disk_usage_scan", Core),
     // commands/exec_trust.rs
@@ -883,10 +885,20 @@ static TABLE: &[(&str, CommandClass)] = &[
     // commands/tabs_mcp.rs — tab messaging is served by the window alone
     // (`Runtime::serves_tabs`); its state, the Deliver button and the idle
     // wake live where the window runs. Nothing crosses the phone.
+    ("set_project_tab_helpers_auto", Client),
     ("set_project_tab_messages_wake", Client),
+    ("tabs_mcp_board", Client),
+    ("tabs_mcp_changed", Client),
     ("tabs_mcp_clear", Client),
     ("tabs_mcp_deliver", Client),
+    ("tabs_mcp_helper_decide", Client),
+    ("tabs_mcp_helper_end", Client),
+    ("tabs_mcp_helper_launch", Client),
+    ("tabs_mcp_helper_tick", Client),
+    ("tabs_mcp_helper_requests", Client),
+    ("tabs_mcp_hold", Client),
     ("tabs_mcp_human_input", Client),
+    ("tabs_mcp_post", Client),
     ("tabs_mcp_traffic", Client),
     ("tabs_mcp_wake_claim", Client),
     // commands/project_runtime.rs
@@ -970,9 +982,11 @@ static TABLE: &[(&str, CommandClass)] = &[
     // commands/project_transfer.rs
     ("export_project", Core),
     ("export_project_set", Core),
+    ("import_box_from_set", Core),
     ("import_project_export", Core),
     ("inspect_project_bundle", Core),
     ("inspect_project_export", Core),
+    ("preview_box_export", Core),
     ("preview_host_export", Core),
     ("preview_project_export", Core),
     // commands/python.rs

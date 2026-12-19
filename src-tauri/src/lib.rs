@@ -2110,6 +2110,8 @@ pub fn run() {
             commands::project_transfer::import_project_export,
             commands::project_transfer::export_project_set,
             commands::project_transfer::inspect_project_bundle,
+            commands::project_transfer::preview_box_export,
+            commands::project_transfer::import_box_from_set,
             // Project boxes (meta-project grouping)
             commands::boxes::get_boxes,
             commands::boxes::save_boxes,
@@ -2493,11 +2495,23 @@ pub fn run() {
             commands::tabs_mcp::tabs_mcp_clear,
             commands::tabs_mcp::tabs_mcp_wake_claim,
             commands::tabs_mcp::tabs_mcp_human_input,
+            commands::tabs_mcp::tabs_mcp_post,
+            commands::tabs_mcp::tabs_mcp_board,
+            commands::tabs_mcp::tabs_mcp_changed,
+            commands::tabs_mcp::tabs_mcp_hold,
+            commands::tabs_mcp::tabs_mcp_helper_requests,
+            commands::tabs_mcp::tabs_mcp_helper_decide,
+            commands::tabs_mcp::tabs_mcp_helper_end,
+            commands::tabs_mcp::tabs_mcp_helper_launch,
+            commands::tabs_mcp::tabs_mcp_helper_tick,
+            commands::tabs_mcp::set_project_tab_helpers_auto,
             commands::tabs_mcp::set_project_tab_messages_wake,
             // Disk usage analyzer (commands::disk_usage)
             commands::disk_usage::disk_usage_scan,
             commands::disk_usage::disk_usage_cancel,
             commands::disk_usage::disk_usage_devices,
+            commands::disk_usage::disk_usage_agent_sessions,
+            commands::disk_usage::disk_usage_clear_agent_sessions,
             // LaTeX view / compile (gated on a TeX engine being on PATH)
             commands::tex::tex_capability,
             commands::tex::compile_tex,
@@ -3089,6 +3103,9 @@ pub fn run() {
                 // bounded by its own wall clock, ended here so none outlives
                 // the quit.
                 services::sheet_reader::kill_all_for_exit();
+                // A read-only `git status` probe still running (the tabs lane's
+                // changed-files read outlives its call): ended with its subtree.
+                services::git_bounded::kill_all_for_exit();
                 // A checkpoint snapshot in flight finishes (bounded); no new one starts.
                 services::checkpoints::stop_for_exit();
                 // The fenced Copilot language servers (one per consented project).

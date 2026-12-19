@@ -29,6 +29,8 @@ import { AgentDialogOpenError, SessionPickerOpenError, submitScheduledAgentMessa
 import type { LostReason } from "../../lib/agents/submitLanding";
 import { agentFamily, agentInputWrites, bracketsAgentMessage } from "../../../shared/agentComposer";
 import { writeAppInput } from "../../lib/terminal/terminalInput";
+import { endTabHelper } from "../../lib/window/tabHelpers";
+import { useTabHelpersStore } from "../../stores/tabHelpers";
 import { copyText } from "../../lib/terminal/copyText";
 import { isClaudeCommand } from "../../lib/terminal/terminalControl";
 import { terminalFor, watchTerminal } from "../../lib/terminal/terminalRegistry";
@@ -41,12 +43,13 @@ import { isPermissionDialog, permissionSubject, permissionSubjectLabel, type Per
 import { CliHandoffDialog } from "../agents/CliHandoffDialog";
 import { canContinueInAnotherCli } from "../agents/CliHandoffMenuItem";
 import { continuableTurn, type CliHandoffFrom } from "../../lib/agents/cliHandoff";
-import { ArrowRightIcon, CheckboxIcon, CommentIcon, DesktopIcon, PhoneIcon, SquareIcon } from "../common/icons/Icon";
+import { ArrowRightIcon, CheckIcon, CheckboxIcon, ChevronLeftIcon, CopyIcon, DesktopIcon, PhoneIcon, SquareIcon } from "../common/icons/Icon";
 import { promptOrigins, type PromptOrigin } from "../../lib/agents/prompt/origin";
 import { listen } from "@tauri-apps/api/event";
 import { subscribeTauri } from "../../hooks/useTauriListener";
 import { useAgentPromptsStore, type SentAgentPrompt } from "../../stores/agents/agentPrompts";
 import { noteInputFrom } from "../../lib/agents/inputFrom";
+import { noteTabMessagesHumanInput } from "../../lib/window/tabsMcp";
 import { useUse24h } from "../../lib/timeFormat";
 import { registerQuestionField, registerQueueMoves, registerReaderComposer } from "../../lib/agents/readerSteering";
 import { agentTabLabel, useAgentModelsStore, useAgentTabModelTag } from "../../stores/agents/agentModels";
@@ -67,6 +70,7 @@ import { SIGN_IN_CARD_CLASS } from "./TerminalSignInCard";
 import { ReaderSelectionMenu } from "./ReaderSelectionMenu";
 import { TerminalReaderFacts } from "./TerminalReaderFacts";
 import { ReaderDockStatus } from "./ReaderDockStatus";
+import { ReaderOverview, READER_OVERVIEW_MIN_WIDTH } from "./ReaderOverview";
 import { ReaderSubagentDock } from "./ReaderSubagentDock";
 import { FloatingBanners } from "../common/FloatingBanners";
 import type { DockAgent } from "../../lib/agents/subagentDock";
@@ -669,6 +673,23 @@ const PromptText = memo(function PromptText({ text, unlinked = false }: { text: 
   return <div ref={root} className="markdown-body terminal-reader-md" dangerouslySetInnerHTML={{ __html: html }} />;
 });
 
+/** Copies an answer as its agent wrote it (Markdown). */
+function CopyAnswer({ text }: { text: string }) {
+  const t = useT();
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  const label = t(copied ? "mobile.focus.copied" : "terminal.reader.copyAnswer");
+  return (
+    <button type="button" className="terminal-reader-continue" onClick={() => { void copyText(text).then(() => setCopied(true), () => {}); }} title={label} aria-label={label}>
+      {copied ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
+    </button>
+  );
+}
+
 /** The chat's setting row uses readable labels; command text stays intact
  * in the transcript and in data-prompt for restoring it to the composer. */
 function readerCommandLabel(command: NonNullable<TranscriptTurn["command"]>, t: ReturnType<typeof useT>): string {
@@ -693,7 +714,7 @@ const NO_HISTORY: readonly SentAgentPrompt[] = [];
 const phoneNameOf = (origin: PromptOrigin | undefined): string | undefined => (origin?.from === "phone" ? origin.name : undefined);
 
 /** What a subagent's card or list row opens: its handle and what it says. */
-type SubagentPick = Pick<TranscriptTurn, "subagent" | "text" | "role" | "workflow">;
+type SubagentPick = Pick<TranscriptTurn, "subagent" | "text" | "role" | "workflow" | "helper">;
 
 /** Memoised: the Reader re-renders on every live-screen tick while an agent
  * streams, and a turn already drawn has nothing new to say then. */
@@ -731,7 +752,8 @@ const Turn = memo(function Turn({ turn, onContinue, lead, cutLabel, planLabel, i
       <ArrowRightIcon size={12} />
     </button>
   );
-  const time = moment && <small className="terminal-reader-time">{carryOn}{chatTime(moment, use24h)}</small>;
+  const clock = moment && chatTime(moment, use24h);
+  const time = clock && <small className="terminal-reader-time">{carryOn}{clock}</small>;
   const cut = turn.cut && <small className="terminal-reader-cut">{cutLabel}</small>;
   if (turn.kind === "agent") {
     // The phone's `SubagentCard`: when it started, and a click opens its own
@@ -828,11 +850,10 @@ const Turn = memo(function Turn({ turn, onContinue, lead, cutLabel, planLabel, i
       {cut}
       {answerName && !turn.plan ? (
         <div className="terminal-reader-byline">
-          <span className="terminal-reader-byline-name" hidden>
-            <span className="terminal-reader-byline-icon"><CommentIcon size={14} /></span>
-            <strong>{answerName}</strong>
-          </span>
-          {time}
+          <CopyAnswer text={turn.text} />
+          {carryOn}
+          <strong>{answerName}</strong>
+          {clock && <small className="terminal-reader-time">{clock}</small>}
         </div>
       ) : time}
     </div>
@@ -919,7 +940,7 @@ function withoutTakenBack(entries: TranscriptEntry[], text: string | null): Tran
 /** The `/` menu's `/resume` row is the Resume menu's (`resumeFromComposer`). */
 const RESUME_ROW_FLAGS: readonly SlashRowFlag[] = [{ line: "/resume", untested: "terminal.reader.slashResume" }];
 
-function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, subagent, history, queued, focused, visible, docked, beside = false, resting, onBusy, steering, questionOpen, inputBlocked, suggestion, suggestionLocal = false, suggestionModel = "", onDraftEmpty, chipSlot, actionSlot, voiceLoop, onEscape, onStatus, onPulled, pullRef, takeBackRef }: {
+function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, subagent, helperOpen, history, queued, focused, visible, docked, beside = false, resting, onBusy, steering, questionOpen, inputBlocked, suggestion, suggestionLocal = false, suggestionModel = "", onDraftEmpty, chipSlot, actionSlot, voiceLoop, onEscape, onStatus, onPulled, pullRef, takeBackRef }: {
   scope: string;
   tabKey: string;
   tabRef: RefObject<TabEntry | undefined>;
@@ -933,6 +954,9 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
   ptyId: string;
   /** The open subagent to write to: its description and type. */
   subagent?: { task: string; role?: string };
+  /** A helper (`tabs_helper`) is open: its words go to the helper's own pane
+   * (`id`, while it lives), never to the session or Claude's agent list. */
+  helperOpen?: { id?: string };
   history: readonly string[];
   /** Prompts sent to the session while Claude works, still drawn as sending. */
   queued: readonly SentPrompt[];
@@ -1424,6 +1448,21 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
       if (isNewConversationCommand(command) && !(cli === "codex" && command === "/new")) {
         await backToSession();
         if (!(await startNewConversation(current))) return;
+      } else if (helperOpen && !/^\s*\//u.test(text)) {
+        // Words go to the open helper's own session, through the idle gate's
+        // input of its pane: no draft is ever put in a helper by the host.
+        if (!helperOpen.id) {
+          setSendError(t("tabHelper.sendEnded"));
+          return;
+        }
+        // A person's words into the helper: its own rounds start over (`noteInputFrom`
+        // above named the asker's PTY, not the helper's `scope:id` one).
+        noteTabMessagesHumanInput(`${scope}:${helperOpen.id}`);
+        const sent = await submitScheduledAgentMessage(helperOpen.id, text, { whileBusy: true }).then(() => true, () => false);
+        if (!sent) {
+          setSendError(t("tabHelper.sendFailed"));
+          return;
+        }
       } else if (subagent && !/^\s*\//u.test(text)) {
         // Words go to the open subagent; a command stays the session's.
         const target = current.scheduleTargetId;
@@ -2004,6 +2043,14 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     };
   }, [toolbarMenuOpen, navigationSlot]);
   const openStep = subagentPath[subagentPath.length - 1];
+  /** The helper (`tabs_helper`) the open conversation is, while it lives:
+   * found by its handle among this tab's own helpers, never by a name. */
+  const openHelper = useTabHelpersStore((s) => openStep?.helper
+    ? s.helpers.find((h) => h.state === "live" && h.token === openStep.token && h.scope === scope && !!paneTab?.id && h.parentTab === paneTab.id)
+    : undefined);
+  const stopHelper = openHelper ? () => {
+    void writeAppInput(`${openHelper.scope}:${openHelper.id}`, ENCODER.encode(stopKey(agentFamily(openHelper.cli)))).catch(() => {});
+  } : undefined;
   const subToken = openStep?.token;
   /** The last read of a subagent's conversation, and whose it is — a read
    * that belongs to another subagent is never drawn under this one's bar. */
@@ -2051,6 +2098,23 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
    * moving the element moves the one chat, its state and scroll intact. */
   const sideChatOn = useSettingsStore((s) => s.settings?.reader_side_chat ?? false);
   const wantsSide = sideChatOffered && sideChatOn && visible && (panelShown || !shown);
+  /** The session overview beside a wide Chat (`ReaderOverview`): hidden by its
+   * own button (`reader_overview`), and never in Tabby's one chat. A hidden
+   * Reader measures nothing and keeps the width it last had. */
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    const region = regionRef.current;
+    if (!region) return;
+    const observer = new ResizeObserver(() => {
+      if (region.offsetWidth > 0) setWide(region.offsetWidth >= READER_OVERVIEW_MIN_WIDTH);
+    });
+    observer.observe(region);
+    return () => observer.disconnect();
+  }, [host]);
+  const overviewOn = useSettingsStore((s) => s.settings?.reader_overview ?? true);
+  const overviewOffered = wide && shown && !panelShown && scope !== ASSISTANT_SCOPE;
+  const overviewShown = overviewOffered && overviewOn;
+  const setOverview = (on: boolean) => { void useSettingsStore.getState().updateSettings({ reader_overview: on }); };
   const sideLabel = tab?.label ?? "";
   const showChatRef = useRef(onShowChat);
   useLayoutEffect(() => { showChatRef.current = onShowChat; });
@@ -2692,8 +2756,9 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
         setReadSinceShown(true);
         return false;
       }
-      // A local model's reasoning is shown in the chat (`thinking`), here and on the phone.
-      const next = await invoke<SessionTranscript>("agent_tab_transcript", { ...args, watch, thinking: args.localModel === true })
+      // Every CLI's tool calls and written-out reasoning are shown in the
+      // chat (`thinking`), here and on the phone, as one work block per turn.
+      const next = await invoke<SessionTranscript>("agent_tab_transcript", { ...args, watch, thinking: true })
         .catch((): SessionTranscript => ({ available: false, reason: "read_failed", entries: [], truncated: false }));
       await learnPaths(next.entries);
       if (cancelled) return next.watched === true;
@@ -2719,7 +2784,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       if (!current) return false;
       const args = readerRequest(scope, current, cwd, subVersion, subLimit, subToken, chatId, remoteHost);
       if (!args) return false;
-      const next = await invoke<SessionTranscript>("agent_tab_transcript", { ...args, watch, thinking: args.localModel === true })
+      const next = await invoke<SessionTranscript>("agent_tab_transcript", { ...args, watch, thinking: true })
         .catch((): SessionTranscript => ({ available: false, reason: "read_failed", entries: [], truncated: false }));
       await learnPaths(next.entries);
       if (cancelled) return next.watched === true;
@@ -2840,7 +2905,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     setFollowing(null);
     // A Workflow run is no subagent the agent list views; a description
     // shared by two leaves the chat where it was.
-    const found = entries.filter((entry) => entry.kind === "agent" && entry.subagent && !entry.workflow
+    const found = entries.filter((entry) => entry.kind === "agent" && entry.subagent && !entry.workflow && !entry.helper
       && isViewedSubagent(following, { task: entry.text, role: entry.role }));
     const token = found.length === 1 ? found[0].subagent : undefined;
     if (!token) return;
@@ -2857,7 +2922,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   // agent list, so the terminal shows what the chat did. Only for the pane
   // the switch was made in (visible while the chat showed): the choice is per
   // CLI, and a hidden pane's terminal is not touched behind its back.
-  const terminalTarget = claudeTab && openStep && !browsed && !inWorkflow(subagentPath)
+  const terminalTarget = claudeTab && openStep && !openStep.helper && !browsed && !inWorkflow(subagentPath)
     ? { task: openStep.task, role: openStep.role }
     : undefined;
   const terminalTargetRef = useRef(terminalTarget);
@@ -2884,8 +2949,8 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   // The tab's own conversation only: a subagent's and an earlier chat are not
   // what the backend reads for the tab.
   const continueOffered = !openStep && !browsed && !!tab && canContinueInAnotherCli(scope, tab);
-  /** A local-model turn's calls, reasoning and words between them, one card
-   * each (`workSteps`); the turns they cover are drawn inside it. */
+  /** A turn's calls, reasoning and words between them, one card each
+   * (`workSteps`), whichever CLI; the turns they cover are drawn inside it. */
   const blocks = useMemo(() => workBlocks(turns), [turns]);
   const blockAt = useMemo(() => blockIndex(blocks), [blocks]);
   /** Bumped by the working chip: the live block opens on its running call. */
@@ -3299,7 +3364,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     const token = turn.subagent;
     if (!token) return;
     const top = listRef.current?.scrollTop ?? 0;
-    setSubagentPath((path) => openSubagent(path, { token, task: turn.text, role: turn.role, ...(turn.workflow ? { workflow: true } : {}) }, levelEntriesRef.current, top));
+    setSubagentPath((path) => openSubagent(path, { token, task: turn.text, role: turn.role, ...(turn.workflow ? { workflow: true } : {}), ...(turn.helper ? { helper: true } : {}) }, levelEntriesRef.current, top));
     if (!fromList) setSubagentListOpen(false);
     setSubLimit(READER_STEP);
     keepFromBottom.current = null;
@@ -3391,6 +3456,8 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     at: entry.at,
     atWork: subagentAtWork(entry, busy),
     ...(entry.workflow ? { workflow: true } : {}),
+    ...(entry.helper ? { helper: true } : {}),
+    ...(entry.helper && entry.decision ? { waiting: true } : {}),
   }] : []);
   const dockAgents: DockAgent[] | null = !transcript?.available ? null
     : !openStep ? (browsed ? null : agentsOf(entries, sessionBusy))
@@ -3405,6 +3472,8 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
           atWork: openSubagentRunning([...subagentPath.slice(0, -1), { ...sibling, siblings: openStep.siblings, scrollTop: openStep.scrollTop }], entries, sessionBusy),
           selected: sibling.token === openStep.token,
           ...(sibling.workflow ? { workflow: true } : {}),
+          ...(sibling.helper ? { helper: true } : {}),
+          ...(sibling.helper && sibling.decision ? { waiting: true } : {}),
         }));
   /** A workflow run's agents are labelled by phase: the run open, or one of
    * its agents. */
@@ -3465,7 +3534,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       if (!fromList) setSubagentListOpen(false);
       return;
     }
-    openAgent({ subagent: agent.token, text: agent.task, role: agent.role, workflow: agent.workflow }, fromList);
+    openAgent({ subagent: agent.token, text: agent.task, role: agent.role, workflow: agent.workflow, helper: agent.helper }, fromList);
   };
   /** The shells the shown conversation runs, beside its working row. One it
    * waits on shows only while that row does — a call the CLI never answered
@@ -3671,7 +3740,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       kind="working"
       line={subagentModel ? t("terminal.reader.workingModel", { model: subagentModel }) : t("terminal.reader.working")}
       facts={subagentFacts}
-      onStop={stopOpenSubagent ?? (live.working ? stop : undefined)}
+      onStop={openStep.helper ? stopHelper : stopOpenSubagent ?? (live.working ? stop : undefined)}
     />
   ) : live.working ? (
     <ReaderDockStatus
@@ -3697,7 +3766,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     />
     <div
       ref={regionRef}
-      className={`terminal-reader ${SIGN_IN_CARD_CLASS}${browsed ? " browsing" : ""}${actionSlot ? " has-topbar" : ""}${actionSlot || scope === ASSISTANT_SCOPE ? " card-composer" : ""}${changesOpen || filesOpen ? " panel-open" : ""}${dockOpen ? " dock-open" : ""}`}
+      className={`terminal-reader ${SIGN_IN_CARD_CLASS}${browsed ? " browsing" : ""}${actionSlot ? " has-topbar" : ""}${actionSlot || scope === ASSISTANT_SCOPE ? " card-composer" : ""}${changesOpen || filesOpen ? " panel-open" : ""}${dockOpen ? " dock-open" : ""}${overviewShown ? " has-overview" : ""}`}
       hidden={!shown}
       role="region"
       aria-label={t("terminal.reader.title")}
@@ -3740,6 +3809,22 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
           {subagentBarFacts && <small className="terminal-reader-subagent-facts">{subagentBarFacts}</small>}
         </nav>
       ) : null}
+      {overviewShown ? (
+        <ReaderOverview
+          listRef={listRef}
+          turns={turns}
+          pending={pending}
+          agents={dockAgents}
+          onAgent={(agent) => pickDocked(agent, false)}
+          files={readerFiles}
+          onFile={openInboxEntry}
+          onHide={() => setOverview(false)}
+        />
+      ) : overviewOffered && (
+        <button type="button" className="reader-overview-open" onClick={() => setOverview(true)} title={t("terminal.reader.overviewShow")}>
+          <ChevronLeftIcon />{t("mobile.chatOverview.title")}
+        </button>
+      )}
       {/* The stream's place; the stream itself is in `streamHost`, here or in
           the side panel (`sideSlot`). */}
       <div ref={attachAnchor} className="terminal-reader-stream-anchor" />
@@ -3965,7 +4050,20 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
             {/* OpenCode stops the one subagent through its Subagents panel.
                 Elsewhere Esc stops the session's turn: nothing to stop while
                 only a background subagent works on. */}
-            {stopOpenSubagent ? (
+            {openHelper ? (
+              <>
+                <button type="button" className="terminal-reader-stop" onClick={stopHelper} title={t("tabHelper.stopHint")}>
+                  {t("terminal.reader.stop")}
+                </button>
+                <button type="button" className="terminal-reader-stop" onClick={() => useTabHelpersStore.getState().view(openHelper.id)} title={t("tabHelper.terminalHint")}>
+                  {t("tabHelper.terminal")}
+                </button>
+                <button type="button" className="terminal-reader-stop" onClick={() => void endTabHelper(openHelper.id).catch(() => {})} title={t("tabHelper.endHint")}>
+                  {t("tabHelper.end")}
+                </button>
+                <UntestedTag id="tabs.mcp.helperDock" />
+              </>
+            ) : openStep.helper ? null : stopOpenSubagent ? (
               <button type="button" className="terminal-reader-stop" onClick={stopOpenSubagent} disabled={subagentStopping} title={t("terminal.reader.subagentStopHint")}>
                 {subagentStopping ? t("terminal.reader.subagentStopping") : t("terminal.reader.stop")}
                 <UntestedTag id="terminal.reader.openCodeSubagentStop" />
@@ -4078,30 +4176,6 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       {/* The dock: no box of its own (`display: contents`), only where a press
           or focus inside it engages it (`engageDock`). */}
       <div className="terminal-reader-dock" onPointerDown={engageDock} onClick={engageDock} onFocus={engageDock} onBlur={leaveDock}>
-      {/* No facts row in a Tabby chat: the view's own model dropdown says enough. */}
-      {tab && !browsed && scope !== ASSISTANT_SCOPE && (
-        <TerminalReaderFacts
-          tab={tab}
-          ptyId={ptyId}
-          agentLabel={agentLabel}
-          live={live}
-          modelTag={modelTag}
-          usage={transcript?.available && !sinceClear ? transcript.usage : undefined}
-          contextCard={transcript?.available && !sinceClear ? transcript.contextCard : undefined}
-          visible={visible}
-          canReadPermissions={visible && focused && composerEmpty && !tabBusy && pending.length === 0}
-          path={hostDir ?? tabDir}
-          effort={seenEffort}
-          onEffortPicked={setSeenEffort}
-          typeKeys={typeIntoPane}
-          onPicking={setPicking}
-          statusOpen={statusOpen}
-          statusRequest={statusRequest}
-          onStatusRequest={requestStatus}
-          onStatusClose={closeStatus}
-          chipSlot={setChipSlot}
-        />
-      )}
       {browsed ? (
         <div className="terminal-reader-chat-foot" role="note">
           <span>{t("terminal.chats.readOnly")}</span>
@@ -4119,7 +4193,8 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
         remoteHost={remoteHost}
         ptyId={ptyId}
         cli={agentFamily(agentLabel)}
-        subagent={openStep && isClaudeCommand(tab?.cmd) && !inWorkflow(subagentPath) ? openStep : undefined}
+        subagent={openStep && !openStep.helper && isClaudeCommand(tab?.cmd) && !inWorkflow(subagentPath) ? openStep : undefined}
+        helperOpen={openStep?.helper ? { id: openHelper?.id } : undefined}
         history={history}
         queued={queuedPrompts}
         focused={focused}
@@ -4144,6 +4219,30 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
         pullRef={pullQueued}
         takeBackRef={takeBackRef}
       />}
+      {/* Under the message box. No facts row in a Tabby chat: the view's own model dropdown says enough. */}
+      {tab && !browsed && scope !== ASSISTANT_SCOPE && (
+        <TerminalReaderFacts
+          tab={tab}
+          ptyId={ptyId}
+          agentLabel={agentLabel}
+          live={live}
+          modelTag={modelTag}
+          usage={transcript?.available && !sinceClear ? transcript.usage : undefined}
+          contextCard={transcript?.available && !sinceClear ? transcript.contextCard : undefined}
+          visible={visible}
+          canReadPermissions={visible && focused && composerEmpty && !tabBusy && pending.length === 0}
+          path={hostDir ?? tabDir}
+          effort={seenEffort}
+          onEffortPicked={setSeenEffort}
+          typeKeys={typeIntoPane}
+          onPicking={setPicking}
+          statusOpen={statusOpen}
+          statusRequest={statusRequest}
+          onStatusRequest={requestStatus}
+          onStatusClose={closeStatus}
+          chipSlot={setChipSlot}
+        />
+      )}
       </div>
       </>, dockHost)}
     </div>

@@ -15,6 +15,7 @@ import { headerMenuCloseDelay, useHeaderHoverMenuStore } from "../../stores/head
 import { useModelsOverlayStore } from "../../stores/modelsOverlay";
 import { useLocalRuntimesStore } from "../../stores/localRuntimes";
 import { runtimeSection } from "../../lib/agents/localRuntimes";
+import { useOtherRuntimes } from "../../lib/agents/otherRuntimes";
 import { isViewShown, useRootOverlayStore, useViewShown } from "../../stores/rootOverlay";
 import { BrainGlyph } from "../header/HeaderGlyphs";
 import { LOCAL_MODEL_MENU_ID, useAutoloadNotice, useModelsHub } from "../models/useModelsHub";
@@ -81,6 +82,7 @@ export function LocalModelMenu() {
   const hub = useModelsHub(open);
   // The saved runtimes besides Ollama: sibling blocks in the Local Models
   // section, re-read on each reveal (never on a timer).
+  const runtimesOn = useOtherRuntimes();
   const runtimes = useLocalRuntimesStore((s) => s.runtimes);
   const closeTimer = useRef<number | null>(null);
   // The click's surface: the console window's Models view (`models/ModelsView`).
@@ -482,7 +484,7 @@ export function LocalModelMenu() {
             hub={hub}
             layout="menu"
             onManageModels={openOllama}
-            runtimes={runtimes}
+            runtimes={runtimesOn ? runtimes : undefined}
             runtimesActive={open}
             onManageRuntime={openRuntime}
           />

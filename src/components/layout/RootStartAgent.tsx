@@ -42,7 +42,7 @@ export function RootStartAgent({
     <button
       type="button"
       className="center-placeholder-action"
-      onClick={() => onStart(buildStaticTabSpec(row.item, rootDir, "", t))}
+      onClick={() => onStart(buildStaticTabSpec(row.item, rootDir, t))}
     >
       {t("rootConsole.emptyStart", { agent: itemLabel(row.item, t) })}{" "}
       <UntestedTag id="rootConsole.emptyStart" />

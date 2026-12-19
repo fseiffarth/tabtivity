@@ -134,7 +134,19 @@ describe("pickHint with feature hints", () => {
     expect(spec?.ambient).toBeFalsy();
   });
 
+  it("offers the other-runtimes hint only with that experiment on", () => {
+    const before = useSettingsStore.getState();
+    const hint = HINTS.find((h) => h.id === "header-models-runtimes")!;
+    useSettingsStore.setState({ settings: {} });
+    expect(hint.when(active)).toBe(false);
+    useSettingsStore.setState({ settings: { other_runtimes: true } });
+    expect(hint.when(active)).toBe(true);
+    useSettingsStore.setState(before, true);
+  });
+
   it("skips seen hints and falls through the catalogue", () => {
+    const before = useSettingsStore.getState();
+    useSettingsStore.setState({ settings: { other_runtimes: true } });
     // Four projects and no box: the one situational hint (box-create) is eligible too.
     const ctx: HintCtx = { ...active, projectCount: 4, boxCount: 0 };
     const seen = new Set(seenCore);
@@ -147,6 +159,7 @@ describe("pickHint with feature hints", () => {
     }
     expect(order.length).toBe(FEATURE_HINTS.length);
     expect(pickHint(ctx, seen, true, { anchorOnScreen: () => true })).toBeNull();
+    useSettingsStore.setState(before, true);
   });
 
   describe("the box-create hint (a ghost pill, four projects, no box)", () => {

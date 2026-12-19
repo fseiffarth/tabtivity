@@ -153,4 +153,4 @@ slide), and the panel is only a small chip in its corner.
   where you share something else. Pressed in a covered window, it shows that
   window again. You can rebind it under **Settings → Keyboard**.
 - Turn the automatic panel off with **Hide other windows while presenting**
-  in **Settings → General**. The shortcut still works.
+  in **Settings → Appearance & layout**. The shortcut still works.

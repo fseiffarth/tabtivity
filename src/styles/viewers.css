@@ -662,10 +662,18 @@ select.file-viewer-run-args-input {
 /* #45 in-tab AI-assist controls: Autocomplete on/off + length mode, Grammar
    on/off. Same chrome as the save/format buttons; the "active" (enabled) state is
    accent-filled so it's obvious at a glance whether each is on for this tab. */
+/* The group wraps inside itself and may shrink to the header's width: as one
+   unbreakable item in the right-aligned header it overflowed to the left and
+   cut off its first control (the spelling language) in a narrow pane. */
 .file-viewer-ai-controls {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 4px;
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 100%;
 }
 .file-viewer-ai-btn {
   background: transparent;
@@ -2368,7 +2376,11 @@ select.file-viewer-run-args-input {
    body must not scroll — the textarea owns the scroll. Font metrics (size 12px,
    line-height 18px, 10px top padding) are shared so the numbers stay aligned. */
 .file-viewer-code-body {
+  /* Not a scroll container (ViewerOverflowClip.test.ts): the highlight layer
+     is as tall as the document, so a stray reveal used to scroll this box and
+     slide the textarea up out of reach of its own scroll. */
   overflow: hidden;
+  overflow: clip;
 }
 
 .file-viewer-code {
@@ -2385,7 +2397,9 @@ select.file-viewer-run-args-input {
 
 .file-viewer-gutter {
   flex-shrink: 0;
+  /* Not a scroll container: its lines follow the textarea by transform. */
   overflow: hidden;
+  overflow: clip;
   padding: 10px 8px 10px 10px;
   text-align: right;
   font-family: var(--font-mono, ui-monospace, "SF Mono", Menlo, Consolas, monospace);
@@ -2573,7 +2587,11 @@ select.file-viewer-run-args-input {
   flex: 1;
   min-width: 0;
   height: 100%;
+  /* Not a scroll container (ViewerOverflowClip.test.ts): the highlight layer
+     is as tall as the document, so a stray reveal used to scroll this box and
+     slide the textarea up out of reach of its own scroll. */
   overflow: hidden;
+  overflow: clip;
   background: var(--bg-panel);
 }
 
@@ -2611,7 +2629,7 @@ select.file-viewer-run-args-input {
 .file-viewer-highlight {
   position: absolute;
   /* Sized to its own content (not inset to the box) and translated to follow the
-     textarea's scroll; the parent (.file-viewer-code-area, overflow:hidden) clips
+     textarea's scroll; the parent (.file-viewer-code-area, overflow:clip) clips
      it. A transform isn't clamped to a scroll range, so it tracks the textarea
      past where the overlay could scroll itself — see syncScroll. */
   top: 0;
@@ -2850,13 +2868,15 @@ select.file-viewer-run-args-input {
 }
 
 /* Hover tooltip for a grammar mark: category, message, and a one-click fix.
-   position:fixed + anchored just above the pointer; pointer-events auto so the
-   Fix button is clickable (the underline overlay itself is pointer-events:none). */
+   position:fixed + anchored to the mark's box: just above the word (`.below`:
+   just under it, near the viewport top), so it never covers the word's line.
+   pointer-events auto so the Fix button is clickable (the underline overlay
+   itself is pointer-events:none). */
 .file-viewer-grammar-tip {
   position: fixed;
   z-index: 60;
   transform: translateY(-100%);
-  margin-top: -8px;
+  margin-top: -2px;
   max-width: 320px;
   padding: 6px 9px;
   border-radius: var(--radius);
@@ -2867,6 +2887,10 @@ select.file-viewer-run-args-input {
   font-size: 11px;
   line-height: 1.45;
   box-shadow: var(--shadow-2);
+}
+.file-viewer-grammar-tip.below {
+  transform: none;
+  margin-top: 2px;
 }
 .file-viewer-grammar-tip.cat-spelling { border-left-color: var(--danger); }
 .file-viewer-grammar-tip.cat-grammar { border-left-color: var(--accent); }

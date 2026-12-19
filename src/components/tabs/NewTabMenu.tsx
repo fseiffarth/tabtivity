@@ -45,10 +45,6 @@ interface Props {
   scope: string;
   /** cwd for the new tab (the popout group's project directory). */
   projectCwd: string;
-  /** Project name, used to auto-name an agent's session on launch. May be empty
-   *  (the detached window is inert to the projects store) — then session-rename
-   *  is simply skipped. */
-  projectName: string;
   /** Anchor position (viewport px) — the menu opens at this point and grows
    *  down/right, clamped back inside the viewport once measured. */
   anchor: { x: number; y: number };
@@ -93,7 +89,6 @@ interface Props {
 export function NewTabMenu({
   scope,
   projectCwd,
-  projectName,
   anchor,
   onPick,
   onClose,
@@ -160,7 +155,7 @@ export function NewTabMenu({
   // "+ agent" on a project with linked worktrees asks which one first (#23).
   // The popout cannot tell a remote project from a local one (it is inert to
   // the projects store), so the listing is the mirror side's — a local call.
-  const worktreePicker = useAgentWorktreePicker({ projectCwd, projectName, enabled: true });
+  const worktreePicker = useAgentWorktreePicker({ projectCwd, enabled: true });
   const contextGate = useOllamaContextGate();
   const asking = worktreePicker.asking || contextGate.asking;
 
@@ -321,7 +316,7 @@ export function NewTabMenu({
                   dot: <WarningIcon />,
                   color: "var(--danger)",
                   onPick: () => {
-                    const spec = buildStaticTabSpec(onOwnLogin(item), projectCwd, "", t);
+                    const spec = buildStaticTabSpec(onOwnLogin(item), projectCwd, t);
                     pickFixed({
                       ...spec,
                       label: t("newTabMenu.hostSessionLabel", { label: item.label }),

@@ -2,15 +2,16 @@
  * A new Claude tab in a folder Claude has never been trusted in must NOT be
  * auto-typed at.
  *
- * Every Claude tab carries an `initialInput` of `/rename <project>`, submitted
- * with a bare Enter a beat after the TUI starts drawing. In an untrusted folder
+ * A tab opened by a flow carries an `initialInput` (an opening prompt or a
+ * slash command), submitted with a bare Enter a beat after the TUI starts
+ * drawing. In an untrusted folder
  * the first thing Claude draws is its trust dialog, whose highlighted row is
  * `No, exit` — so that Enter answered it and the tab died on launch with
  * nothing but `[process exited]`. Every box folder is new, which is where this
  * surfaced, but a freshly created project hit it just as hard.
  *
  * The gate asks the backend whether the question is coming and, when it is,
- * leaves the tab entirely alone: the user answers, and the rename is skipped.
+ * leaves the tab entirely alone: the user answers, and the line is skipped.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, act } from "@testing-library/react";
@@ -147,7 +148,7 @@ describe("auto-typed initial input vs. Claude's trust dialog", () => {
           cmd="claude"
           cwd={`/home/u/${BRAND.slug}/boxes/new-box`}
           kind="agent"
-          initialInput="/rename New Box"
+          initialInput="/hooks"
           visible
           focused
         />,
@@ -164,12 +165,12 @@ describe("auto-typed initial input vs. Claude's trust dialog", () => {
       remoteHost: null,
       hostModel: null,
     });
-    // Neither the rename text nor — the fatal half — the Enter that would have
+    // Neither the line's text nor — the fatal half — the Enter that would have
     // confirmed `No, exit`.
     expect(writes()).toHaveLength(0);
   });
 
-  it("still types the rename once the folder is trusted", async () => {
+  it("still types the line once the folder is trusted", async () => {
     invoke.mockImplementation((cmd: unknown) =>
       Promise.resolve(cmd === "claude_folder_trusted" ? true : undefined),
     );
@@ -181,7 +182,7 @@ describe("auto-typed initial input vs. Claude's trust dialog", () => {
           cmd="claude"
           cwd={`/home/u/${BRAND.slug}/projects/p`}
           kind="agent"
-          initialInput="/rename P"
+          initialInput="/hooks"
           visible
           focused
         />,
@@ -197,7 +198,7 @@ describe("auto-typed initial input vs. Claude's trust dialog", () => {
     // Trust Tabtivity recorded inside the fence lives only in the fence's staged
     // `.claude.json`; an unfenced tab reads the host file. Turning a project's
     // fence off made the probe answer "trusted" from the record while the
-    // unfenced Claude asked anyway — and the rename's Enter said `No, exit`.
+    // unfenced Claude asked anyway — and the line's Enter said `No, exit`.
     invoke.mockImplementation((cmd: unknown) =>
       Promise.resolve(cmd === "claude_folder_trusted" ? false : undefined),
     );
@@ -210,7 +211,7 @@ describe("auto-typed initial input vs. Claude's trust dialog", () => {
           cwd={`/home/u/${BRAND.slug}/projects/audio`}
           kind="agent"
           projectId="p9"
-          initialInput="/rename Audio"
+          initialInput="/hooks"
           visible
           focused
         />,
@@ -233,7 +234,7 @@ describe("auto-typed initial input vs. Claude's trust dialog", () => {
   it("names a remote tab's host, so the backend asks that host's Claude", async () => {
     // A remote project's Claude runs on its host and reads the host's
     // `.claude.json`. Answered from this machine's file (the same path trusted
-    // here), the rename's Enter confirmed the host's `No, exit` by itself.
+    // here), the line's Enter confirmed the host's `No, exit` by itself.
     invoke.mockImplementation((cmd: unknown) =>
       Promise.resolve(cmd === "claude_folder_trusted" ? false : undefined),
     );
@@ -247,7 +248,7 @@ describe("auto-typed initial input vs. Claude's trust dialog", () => {
           kind="agent"
           projectId="r1"
           remoteHostId="primary"
-          initialInput="/rename Remote"
+          initialInput="/hooks"
           visible
           focused
         />,
@@ -278,7 +279,7 @@ describe("auto-typed initial input vs. Claude's trust dialog", () => {
           cmd="claude"
           cwd={`/home/u/${BRAND.slug}/projects/audio`}
           kind="agent"
-          initialInput="/rename Audio"
+          initialInput="/hooks"
           visible
           focused
         />,
@@ -374,7 +375,7 @@ describe("auto-typed initial input vs. Claude's trust dialog", () => {
           cmd="claude"
           cwd={`/home/u/${BRAND.slug}/projects/p`}
           kind="agent"
-          initialInput="/rename P"
+          initialInput="/hooks"
           visible
           focused
         />,

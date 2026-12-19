@@ -8,6 +8,7 @@ import {
   freeTextRow,
   freeTextWrites,
   questionTabKeys,
+  readClaudeAutoModePage,
   readCodexHooksPage,
   readReviewStep,
   readSelectPrompt,
@@ -167,6 +168,7 @@ export function readReaderLive(
   // the rows above it are output, however a list in them is marked.
   const question = ownPage ?? (tail.length > 0 && !boxHidesDialog(agentLabel, !noFrame, tail)
     ? (isOpenCodeTab(agentLabel) ? readOpenCodeNotice(tail) : null)
+      ?? readClaudeAutoModePage(tail, agentLabel)
       ?? readSelectPrompt(tail, agentLabel, columns) ?? readReviewStep(tail, agentLabel)
       ?? (noFrame && !agentWork(lines) ? readStrayDialog(tail, columns) : null)
     : null);

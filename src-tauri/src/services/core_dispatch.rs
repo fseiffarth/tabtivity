@@ -296,6 +296,7 @@ const USER_CONFINED: &[(&str, &str, Kind)] = &[
     ("git_fork_clone", "dest", UserPath),
     ("git_merge_sides", "path", UserPath),
     ("import_external_file", "sourcePath", UserPath),
+    ("import_box_from_set", "req.bundlePath", UserPath),
     ("import_project_export", "req.bundlePath", UserPath),
     ("import_project_export", "req.targetParent", UserPathOpt),
     ("import_project_export", "req.mirrorParent", UserPathOpt),

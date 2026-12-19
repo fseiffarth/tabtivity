@@ -1925,6 +1925,53 @@ describe("hide mode (bar_solo)", () => {
     expect(pillNames(container)).toEqual(["p1", "p2"]);
   });
 
+  it("clears the box pills off the row and shows an eye that leaves it", async () => {
+    const updateSettings = await withSolo(true);
+    useBoxesStore.setState({
+      boxes: [box("boxA", [], 1), box("boxB", [], 2)],
+      openBox: vi.fn(openBoxScope),
+    });
+    useProjectsStore.setState({ projects: [proj("p1", 10), proj("p2", 20)], activeId: "p1", loaded: true });
+    useTabsStore.setState({ scope: "p1" });
+
+    const container = await renderSwitcher();
+    expect(boxPillNames(container)).toEqual([]);
+    expect(caretCount(container)!.textContent).toBe("2");
+
+    const eye = container.querySelector<HTMLButtonElement>(".box-chip-unhide-btn");
+    expect(eye).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(eye!);
+    });
+    expect(updateSettings).toHaveBeenLastCalledWith({ bar_solo: undefined });
+    expect(container.querySelector(".box-chip-unhide-btn")).toBeNull();
+    expect(boxPillNames(container)).toEqual(["boxA", "boxB"]);
+    expect(pillNames(container)).toEqual(["p1", "p2"]);
+  });
+
+  it("keeps the pill of the box being looked at", async () => {
+    await withSolo(true);
+    useBoxesStore.setState({
+      boxes: [box("boxA", ["p1"], 1), box("boxB", [], 2)],
+      openBox: vi.fn(openBoxScope),
+    });
+    useProjectsStore.setState({ projects: [proj("p1", 10)], activeId: null, loaded: true });
+
+    const container = await renderSwitcher();
+    const menu = await openChipMenu(container);
+    await act(async () => {
+      fireEvent.click(menuRow(menu, "boxB"));
+    });
+    expect(boxPillNames(container)).toEqual(["boxB"]);
+  });
+
+  it("shows no eye while it is off", async () => {
+    await withSolo(false);
+    useProjectsStore.setState({ projects: [proj("p1", 10)], activeId: "p1", loaded: true });
+    const container = await renderSwitcher();
+    expect(container.querySelector(".box-chip-unhide-btn")).toBeNull();
+  });
+
   it("a slice ignores it and offers no switch", async () => {
     await withSolo(true);
     useBoxesStore.setState({ boxes: [box("boxA", ["p1", "p2"])], openBox: vi.fn(openBoxScope) });

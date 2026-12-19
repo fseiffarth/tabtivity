@@ -27,14 +27,16 @@ Settings → Agents → Manage CLIs (see `agent-clis`).
 
 ## Arrange tabs
 
-In Classic and Lantern alike, open **Pane layout** beside the file viewer
-button on a main window tab bar. **Split with terminal** opens a shell beside
-the current pane, or below it in a very narrow window. In a box, the menu shows
-the launch target. **Focus pane** keeps that pane's tabs and the project header
-visible while hiding the other panes and the side panel; in Lantern the Quay
-row and the Tide strip stay too, as they belong to the window. Click **Restore
-pane layout** or press **Escape** outside an editor or dialog to return.
-Switching projects or moving to a different pane also ends Focus.
+In Classic and Lantern alike, the **Focus pane** button (four corners pointing
+out) beside the file viewer button on a main window tab bar lets that pane take
+the whole workspace: its tabs and the project header stay visible while the
+other panes and the side panel hide; in Lantern the Quay row and the Tide strip
+stay too, as they belong to the window. While a pane is focused its frame turns
+the accent colour and its tab bar shows how many panes are hidden and a
+**Restore · Esc** chip. Click the chip or press **Escape** outside an editor or
+dialog to get the same layout back. Switching projects or moving to a different
+pane also ends Focus. (To work in a shell beside a pane, open a shell tab and
+drag it onto the pane's edge.)
 
 - Drag a tab left/right in its bar to reorder it.
 - Drag a tab onto a pane's top/bottom/left/right edge to split; drop it in the
@@ -91,7 +93,8 @@ Switching projects or moving to a different pane also ends Focus.
   to go to it). Right-click again to open or unlink the card.
 
 Your layout is saved automatically per project. A popped-out window follows
-the main window's zoom unless you give it its own in Settings → Layout.
+the main window's zoom unless you give it its own in Settings →
+Appearance & layout.
 
 ## Find a tab
 
@@ -125,6 +128,22 @@ The archive is kept per project across restarts; × on a row deletes it. On the
 phone, a card's ⋯ → **Archive tab** does the same, and the **Archived** fold
 under the cards lists the project's archive.
 
+## The chat on a wide window
+
+An agent tab's **Chat** uses the pane's whole width: answers as plain text,
+your prompts as bubbles at the right, the message box under them and the model,
+limits and context left in the line below it. For Claude, context left is the
+share of the model's whole window; Claude may compact the conversation sooner,
+and a status line of your own can show that nearer mark. Under each answer, the first
+button copies it and **→** continues from it in a new chat.
+
+On a wide pane, **In this chat** stands at the right: your prompts in order,
+the one you are reading opened onto the headings of its answer, then the files
+the conversation names and its subagents. Click a prompt or a heading to scroll
+there, a file to open it in **Data**, a subagent to open its conversation. **›**
+hides it and the **Overview** button at the top right brings it back; the choice
+is remembered. On a narrower pane only the chat shows.
+
 ## The file panel
 
 - Click an icon on the edge bar (or press Ctrl+B / ⌘B; Alt+1 also works from a
@@ -132,10 +151,9 @@ under the cards lists the project's archive.
   panel docks beside your work. Auto-hide (right-click the bar, or Settings)
   brings back the reveal-on-hover overlay. It can be resized (drag it narrow to
   close it, double-click the edge to reset) and moved to the left edge.
-- In Classic, the edge rail switches views and the panel heading shows the
-  current view and its actions. On narrow windows the panel opens over the
-  workspace so a split keeps its width. Lantern also shows the view buttons
-  in the panel header.
+- The edge rail switches views, and the panel heading shows the current view
+  and its actions. In Classic, on narrow windows the panel opens over the
+  workspace so a split keeps its width.
 - The available views include **Files**
   (tree with git markers and a context menu; its 🔍 searches file names and
   contents; in a wide panel the tree shows Git, Modified, Size and Share-of-folder
@@ -182,7 +200,7 @@ Host session, the tools and their settings.
 
 ## The Models & agents menu
 
-The chip-icon button in the header hubs local Ollama models (load, unload,
+The chip-icon button in the status bar hubs local Ollama models (load, unload,
 pull, role chips), installed agent CLIs (Default, "+ tab", Root and MCP
 chips), **Manage CLIs…**, **Skills library…**, and live CPU/RAM/GPU meters.
 Hover it for the quick menu; **click** it to open the **Models** view of the

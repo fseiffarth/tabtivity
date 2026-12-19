@@ -207,6 +207,15 @@ describe("the chat's file helpers", () => {
     expect(changedFiles({ changes: [change(old)], truncated: true }).more).toBe(true);
   });
 
+  it("leaves out a file that changed while a command ran that does not name it", () => {
+    const own = row("own.ts", "src", "text/plain", 1);
+    const other = row("other.ts", "src", "text/plain", 2);
+    const change = (file: PhoneMarkupFile, unnamed?: boolean) => ({ path: "x", kind: "edit" as const, diff: "", added: 0, removed: 0, shell: true, unnamed, file });
+    const read = changedFiles({ changes: [change(own), change(own, true), change(other, true)], truncated: false });
+    expect(read.files.map((file) => file.name)).toEqual(["src/own.ts"]);
+    expect(read.more).toBe(true);
+  });
+
   it("stands one file once, sent before changed before named", () => {
     const sentCopy = { name: "report.pdf", kind: "application/pdf", size: 2_000, modified: 300, from_tab: true, file_row: REPORT };
     const rows = sentFiles([sentCopy], [], new Map(), [rowFile(REPORT), rowFile(NOTES)], named);

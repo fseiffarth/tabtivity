@@ -494,6 +494,24 @@ export function SidebarIcon(p: IconProps) {
   );
 }
 
+/** Four corners pointing out — let one pane take the whole workspace. */
+export function FocusIcon(p: IconProps) {
+  return (
+    <Frame {...p}>
+      <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+    </Frame>
+  );
+}
+
+/** Four corners pointing in — bring the other panes back. */
+export function RestoreIcon(p: IconProps) {
+  return (
+    <Frame {...p}>
+      <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
+    </Frame>
+  );
+}
+
 /** A screen with an arrow leaving it to the right — "move to the next monitor". */
 export function NextScreenIcon(p: IconProps) {
   return (

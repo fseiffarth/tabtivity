@@ -21,15 +21,41 @@
  * Pointer Events are the reliable touch stream in current Android/iOS
  * browsers; some older embedded webviews only expose Touch Events, so keep
  * that path as a fallback.
+ *
+ * A drag let go while still moving carries on and slows down (`fling`), as
+ * every native scroller on a phone does: without it a flick stopped dead the
+ * instant the finger left the glass, and reaching history 10k lines back took
+ * a drag per screenful.
  */
 export interface TerminalScroller {
   scrollLines(lines: number): void;
+  /** The height of one rendered row in CSS pixels, so a drag moves history at
+   * the finger's speed. Unknown (or 0) falls back to `PIXELS_PER_LINE`. */
+  lineHeight?(): number;
 }
 
+/** A 14px font's row is ~17px, not 14: with this as the only figure a drag
+ * ran the buffer ahead of the finger, and visibly changed speed where the pan
+ * over the hidden rows handed over to the buffer. Only the fallback now. */
 const PIXELS_PER_LINE = 14;
 /** How far a drag must travel before it commits to an axis. Below it nothing
  * moves at all, so the wobble in a tap stays a tap. */
 const AXIS_SLACK = 8;
+/** Horizontal room under this is no room: sub-pixel widths are normal. */
+const PAN_SLACK = 2;
+/** Only the last stretch of a drag says how fast it was let go. */
+const VELOCITY_WINDOW_MS = 100;
+/** A finger that rested this long before lifting was placing, not flicking. */
+const REST_MS = 60;
+/** Slower than this at release (px/ms) is a placed drag, not a flick. */
+const FLING_MIN = 0.25;
+/** A ceiling on the launch speed (px/ms): one jittery sample is not a throw. */
+const FLING_MAX = 6;
+/** Where a fling stops (px/ms). */
+const FLING_STOP = 0.03;
+/** Speed kept per millisecond: a native-feeling glide that settles in about a
+ * second from a brisk flick. */
+const FLING_DECAY = 0.996;
 
 /** The axis a drag committed to, or "" while it is still under the slack. */
 type Axis = "" | "x" | "y";
@@ -42,6 +68,17 @@ export function installTerminalTouchScroll(host: HTMLElement, terminal: Terminal
   let lastX = 0;
   let lastY = 0;
   let remainder = 0;
+  /** The committed axis's recent positions, for the release speed. */
+  let samples: { at: number; position: number }[] = [];
+  let flingFrame = 0;
+  /** When the finger went down: the commit sample's time, so the slack the
+   * drag crossed before it had an axis is not read as instant speed. */
+  let downAt = 0;
+
+  const lineHeight = () => {
+    const measured = terminal.lineHeight?.() ?? 0;
+    return measured > 0 ? measured : PIXELS_PER_LINE;
+  };
 
   /**
    * Moves the box over the emulated screen and returns the pixels it could not
@@ -67,15 +104,70 @@ export function installTerminalTouchScroll(host: HTMLElement, terminal: Terminal
     if (room <= 0) return;
     host.scrollLeft = Math.min(room, Math.max(0, host.scrollLeft + delta));
   };
+  /** One vertical step of a drag or a fling: the hidden rows first, then
+   * whole rows of history; the part of a row left over waits for the next. */
+  const scrollRows = (delta: number) => {
+    remainder = panRows(remainder + delta);
+    const row = lineHeight();
+    const lines = remainder < 0 ? Math.ceil(remainder / row) : Math.floor(remainder / row);
+    if (lines) {
+      terminal.scrollLines(lines);
+      remainder -= lines * row;
+    }
+  };
+  const step = (along: Axis, delta: number) => {
+    if (along === "x") panColumns(delta);
+    else scrollRows(delta);
+  };
+  const stopFling = () => {
+    if (flingFrame) cancelAnimationFrame(flingFrame);
+    flingFrame = 0;
+  };
+  /** Carries a released drag on along its axis, slowing each frame. A new
+   * touch stops it (`begin`), as on any phone scroller. */
+  const fling = (along: Axis, speed: number) => {
+    stopFling();
+    if (typeof requestAnimationFrame !== "function") return;
+    let velocity = Math.max(-FLING_MAX, Math.min(FLING_MAX, speed));
+    let last: number | undefined;
+    const frame = (time: number) => {
+      const elapsed = last === undefined ? 16 : Math.min(64, Math.max(0, time - last));
+      last = time;
+      step(along, velocity * elapsed);
+      velocity *= FLING_DECAY ** elapsed;
+      flingFrame = Math.abs(velocity) < FLING_STOP ? 0 : requestAnimationFrame(frame);
+    };
+    flingFrame = requestAnimationFrame(frame);
+  };
+  const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+  const sample = (position: number) => {
+    const at = now();
+    samples.push({ at, position });
+    while (samples.length > 2 && at - samples[0].at > VELOCITY_WINDOW_MS) samples.shift();
+  };
+  /** Release speed along the committed axis, in drag-delta terms (positive
+   * moves toward the newest row / the right edge); 0 when there is none. */
+  const releaseSpeed = () => {
+    if (samples.length < 2) return 0;
+    const first = samples[0];
+    const latest = samples[samples.length - 1];
+    if (now() - latest.at > REST_MS) return 0;
+    const elapsed = latest.at - first.at;
+    if (!(elapsed > 0)) return 0;
+    return (first.position - latest.position) / elapsed;
+  };
   const begin = (id: number, clientX: number, clientY: number) => {
     if (activeId !== undefined) return false;
+    stopFling();
     activeId = id;
+    downAt = now();
     startX = clientX;
     startY = clientY;
     lastX = clientX;
     lastY = clientY;
     axis = "";
     remainder = 0;
+    samples = [];
     return true;
   };
   /** Whether the drag is this handler's; a `true` is swallowed and prevented. */
@@ -89,32 +181,29 @@ export function installTerminalTouchScroll(host: HTMLElement, terminal: Terminal
       const sideways = Math.abs(clientX - startX);
       const upright = Math.abs(clientY - startY);
       if (sideways <= AXIS_SLACK && upright <= AXIS_SLACK) return true;
-      axis = sideways > upright ? "x" : "y";
+      // Sideways only where there is something to pan to. A screen that fits
+      // the phone's width has no columns to reveal, and locking a thumb's
+      // diagonal drag onto that axis left the whole gesture moving nothing.
+      const canPan = host.scrollWidth - host.clientWidth > PAN_SLACK;
+      axis = canPan && sideways > upright ? "x" : "y";
+      samples = [{ at: downAt, position: axis === "x" ? startX : startY }];
     }
-    if (axis === "x") {
-      panColumns(lastX - clientX);
-      lastX = clientX;
-      lastY = clientY;
-      return true;
-    }
-    remainder += lastY - clientY;
+    const delta = axis === "x" ? lastX - clientX : lastY - clientY;
     lastX = clientX;
     lastY = clientY;
-    remainder = panRows(remainder);
-    const lines = remainder < 0
-      ? Math.ceil(remainder / PIXELS_PER_LINE)
-      : Math.floor(remainder / PIXELS_PER_LINE);
-    if (lines) {
-      terminal.scrollLines(lines);
-      remainder -= lines * PIXELS_PER_LINE;
-    }
+    sample(axis === "x" ? clientX : clientY);
+    step(axis, delta);
     return true;
   };
-  const end = (id: number) => {
+  const end = (id: number, cancelled = false) => {
     if (id !== activeId) return false;
+    const along = axis;
+    const speed = along && !cancelled ? releaseSpeed() : 0;
     activeId = undefined;
     axis = "";
-    remainder = 0;
+    samples = [];
+    if (along && Math.abs(speed) >= FLING_MIN) fling(along, speed);
+    else remainder = 0;
     return true;
   };
 
@@ -134,7 +223,7 @@ export function installTerminalTouchScroll(host: HTMLElement, terminal: Terminal
     event.stopPropagation();
   };
   const pointerEnd = (event: PointerEvent) => {
-    if (!end(event.pointerId)) return;
+    if (!end(event.pointerId, event.type === "pointercancel")) return;
     if (host.hasPointerCapture?.(event.pointerId)) host.releasePointerCapture?.(event.pointerId);
     event.stopPropagation();
   };
@@ -160,7 +249,7 @@ export function installTerminalTouchScroll(host: HTMLElement, terminal: Terminal
   };
   const touchEnd = (event: TouchEvent) => {
     if (activeId === undefined || !touchAt(event.changedTouches, activeId)) return;
-    end(activeId);
+    end(activeId, event.type === "touchcancel");
     event.stopPropagation();
   };
 
@@ -180,6 +269,7 @@ export function installTerminalTouchScroll(host: HTMLElement, terminal: Terminal
     host.addEventListener("touchstart", swallowTouch, touchOptions);
     host.addEventListener("touchmove", swallowTouch, touchOptions);
     return () => {
+      stopFling();
       host.removeEventListener("pointerdown", pointerStart, true);
       host.removeEventListener("pointermove", pointerMove, true);
       host.removeEventListener("pointerup", pointerEnd, true);
@@ -193,6 +283,7 @@ export function installTerminalTouchScroll(host: HTMLElement, terminal: Terminal
   host.addEventListener("touchend", touchEnd, options);
   host.addEventListener("touchcancel", touchEnd, options);
   return () => {
+    stopFling();
     host.removeEventListener("touchstart", touchStart, true);
     host.removeEventListener("touchmove", touchMove, true);
     host.removeEventListener("touchend", touchEnd, true);

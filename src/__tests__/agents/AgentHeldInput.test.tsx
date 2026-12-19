@@ -1,16 +1,12 @@
 /**
  * What the user types into a fresh agent tab before its auto-typed launch line
- * (Claude's `/rename <project>`, which names the Remote Control session) is in
- * must not run into that line.
+ * (a flow's opening prompt or slash command) is in must not run into that line.
  *
- * The rename is typed a second or more after launch, once the TUI has booted;
- * keystrokes made meanwhile landed in the same input box, and the tab
- * submitted `/rename Phello`. They are now held until the rename is submitted
- * and replayed after it — or dropped when the launch types nothing after all,
- * since flushed into Claude's trust dialog an Enter would answer `No, exit`.
- *
- * A host Claude new enough for `--name` (2.1.76+) is named on the launch argv
- * instead (`pty_spawn` answers `named`), and then nothing is typed or held.
+ * The line is typed a second or more after launch, once the TUI has booted;
+ * keystrokes made meanwhile landed in the same input box and ran together
+ * with it. They are now held until the line is submitted and replayed after
+ * it — or dropped when the launch types nothing after all, since flushed into
+ * Claude's trust dialog an Enter would answer `No, exit`.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, act } from "@testing-library/react";
@@ -93,7 +89,7 @@ vi.mock("../../stores/settings", () => ({
 }));
 
 import { TerminalView } from "../../components/terminal/TerminalView";
-import { claudeLaunchName, clearClaimedInitialInputsForTest } from "../../lib/terminal/terminalControl";
+import { clearClaimedInitialInputsForTest } from "../../lib/terminal/terminalControl";
 import { _clearPtyActivityForTest, noteAgentTurn } from "../../stores/activity";
 
 /** Everything written to the PTY, in order, as text. */
@@ -105,15 +101,15 @@ function written(): string {
     .join("");
 }
 
-async function openClaudeTab(id: string, trusted: boolean, named = false) {
+async function openClaudeTab(id: string, trusted: boolean) {
   invoke.mockImplementation((cmd: unknown) =>
     Promise.resolve(
-      cmd === "claude_folder_trusted" ? trusted : cmd === "pty_spawn" ? { named } : undefined,
+      cmd === "claude_folder_trusted" ? trusted : cmd === "pty_spawn" ? {} : undefined,
     ),
   );
   await act(async () => {
     render(
-      <TerminalView id={id} cmd="claude" cwd="/p" kind="agent" initialInput="/rename P" visible focused />,
+      <TerminalView id={id} cmd="claude" cwd="/p" kind="agent" initialInput="/hooks" visible focused />,
     );
   });
 }
@@ -139,7 +135,7 @@ describe("keystrokes typed before an agent tab's launch line", () => {
     invoke.mockImplementation(() => Promise.resolve(undefined));
   });
 
-  it("are replayed after the rename is submitted, not appended to it", async () => {
+  it("are replayed after the line is submitted, not appended to it", async () => {
     const id = "p1:t1";
     await openClaudeTab(id, true);
     await type("hel");
@@ -152,14 +148,14 @@ describe("keystrokes typed before an agent tab's launch line", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(8000);
     });
-    expect(written()).toBe("/rename P\rhello");
+    expect(written()).toBe("/hooks\rhello");
 
-    // Once the rename is in, keys go straight through again.
+    // Once the line is in, keys go straight through again.
     await type("!");
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10);
     });
-    expect(written()).toBe("/rename P\rhello!");
+    expect(written()).toBe("/hooks\rhello!");
   });
 
   it("are dropped when the launch leaves the tab alone for the trust dialog", async () => {
@@ -193,42 +189,16 @@ describe("keystrokes typed before an agent tab's launch line", () => {
     expect(written()).toBe("y");
   });
 
-  it("types nothing when the backend named the session at launch, and lets keys through at once", async () => {
-    const id = "p5:t1";
-    await openClaudeTab(id, true, true);
-    const spawnCall = invoke.mock.calls.find((c) => c[0] === "pty_spawn");
-    expect((spawnCall?.[1] as { sessionName?: string }).sessionName).toBe("P");
-    await type("hi");
-    await act(async () => {
-      bus.ready.get(id)?.();
-      bus.output.get(id)?.("\x1b[?25l");
-      await vi.advanceTimersByTimeAsync(8000);
-    });
-    // No `/rename` line and no Enter — only what the user typed.
-    expect(written()).toBe("hi");
-  });
-
-  it("still types the rename when the backend could not name it (old CLI, container, remote)", async () => {
-    const id = "p6:t1";
-    await openClaudeTab(id, true, false);
-    await act(async () => {
-      bus.ready.get(id)?.();
-      bus.output.get(id)?.("\x1b[?25l");
-      await vi.advanceTimersByTimeAsync(8000);
-    });
-    expect(written()).toBe("/rename P\r");
-  });
-
   // TODO #2347: a browser page that opens a tab another page already runs
   // gets its own tmux client onto the running program; the launch types
-  // nothing into it — no `/rename`, no run command — and keys pass at once.
+  // nothing into it — no opening line, no run command — and keys pass at once.
   it("types nothing into a tab another page already runs (`attached`)", async () => {
     const id = "p7:t1";
     invoke.mockImplementation((cmd: unknown) =>
       Promise.resolve(cmd === "claude_folder_trusted" ? true : cmd === "pty_spawn" ? { attached: true } : undefined),
     );
     await act(async () => {
-      render(<TerminalView id={id} cmd="claude" cwd="/p" kind="agent" initialInput="/rename P" visible focused />);
+      render(<TerminalView id={id} cmd="claude" cwd="/p" kind="agent" initialInput="/hooks" visible focused />);
     });
     await type("hi");
     await act(async () => {
@@ -258,7 +228,7 @@ describe("keystrokes typed before an agent tab's launch line", () => {
   describe("an opening prompt's Enter", () => {
     async function openWithPrompt(id: string) {
       invoke.mockImplementation((cmd: unknown) =>
-        Promise.resolve(cmd === "claude_folder_trusted" ? true : cmd === "pty_spawn" ? { named: false } : undefined),
+        Promise.resolve(cmd === "claude_folder_trusted" ? true : cmd === "pty_spawn" ? {} : undefined),
       );
       await act(async () => {
         render(<TerminalView id={id} cmd="claude" cwd="/p" kind="agent" initialInput="Read notes.md" visible focused />);
@@ -305,19 +275,5 @@ describe("keystrokes typed before an agent tab's launch line", () => {
       await vi.advanceTimersByTimeAsync(10);
     });
     expect(written()).toBe("z");
-  });
-});
-
-describe("claudeLaunchName", () => {
-  it("reads the name off a Claude tab's /rename line", () => {
-    expect(claudeLaunchName("claude", "/rename p1 (feature)")).toBe("p1 (feature)");
-    expect(claudeLaunchName("/usr/local/bin/claude", "/rename  Proj ")).toBe("Proj");
-  });
-
-  it("is null for other agents, other input, or an empty name", () => {
-    expect(claudeLaunchName("codex", "/rename P")).toBeNull();
-    expect(claudeLaunchName("claude", "Read notes.md and do the task")).toBeNull();
-    expect(claudeLaunchName("claude", "/rename ")).toBeNull();
-    expect(claudeLaunchName("claude", undefined)).toBeNull();
   });
 });

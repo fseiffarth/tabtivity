@@ -51,6 +51,7 @@ import { NAMES } from "../../lib/brand";
 import { usePoll } from "../../lib/usePoll";
 import { isHpcHost } from "../../lib/remote/hpc/hpcHost";
 import { CloseIcon } from "../common/icons/Icon";
+import { TagChipsField } from "./CategoryEditor";
 
 /** OS-appropriate command to install git, used by the one-click "Install git"
  *  prompt shown when creating/importing a git-backed project on a machine with
@@ -133,6 +134,8 @@ export function ProjectDialog({
   const [hostFolder, setHostFolder] = useState<string | null>(null);
   const [description, setDescription] = useState(memory.description ?? "");
   const [descriptionFillMode, setDescriptionFillMode] = useState(memory.descriptionFillMode ?? "manual");
+  // Tags, stored right after the project is registered (`applyTags`).
+  const [tags, setTags] = useState<string[]>([]);
   // Local models only (`services::agent_privacy`), asked for at creation: stored
   // right after the project is registered, before any of its tabs can open.
   // Always starts off; the dialog memory does not carry it.
@@ -901,6 +904,17 @@ export function ProjectDialog({
     }
   };
 
+  /** The tags picked here, written once the project is in the store. A write
+   *  that fails costs the tags only, never the project: said in a toast. */
+  const applyTags = async (project: ProjectEntry) => {
+    if (tags.length === 0) return;
+    try {
+      await useProjectsStore.getState().setProjectCategories(project.id, tags);
+    } catch (err) {
+      useProjectsStore.setState({ switchToast: t("projectDialog.tagsFailed", { error: String(err) }) });
+    }
+  };
+
   /** VM-tier creation (`docs/vm_projects_plan.md`): create (the backend
    *  synthesizes the loopback RemoteSpec; no mirror, no lockstep), boot, and
    *  for a clone run it **inside** the VM through a temporary proxy allow —
@@ -924,6 +938,7 @@ export function ProjectDialog({
       setBootingVm(false);
     }
     await onProject(project);
+    await applyTags(project);
     setDraftUsed(true);
     if (isCloneImport && repoUrl.trim()) {
       const host = cloneUrlHost(repoUrl);
@@ -1248,6 +1263,7 @@ export function ProjectDialog({
         rememberChosenPath();
       }
       await onProject(created);
+      await applyTags(created);
       setDraftUsed(true);
       if (privacyError) {
         await showMessage({
@@ -1546,6 +1562,15 @@ export function ProjectDialog({
     </label>
   );
 
+  const tagsField = (
+    <div className="project-tags-field">
+      <span>
+        {t("projectDialog.tagsLabel")} <UntestedTag id="tags.newProject" />
+      </span>
+      <TagChipsField value={tags} onChange={setTags} />
+    </div>
+  );
+
   return (
     <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) dismissUnlessBusy(); }}>
       <div ref={modalRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="project-dialog-title" className="project-dialog dialog-framed" onMouseDown={(e) => e.stopPropagation()}>
@@ -1638,6 +1663,7 @@ export function ProjectDialog({
             {nameField}
             {remoteJoinsName && hostFolderField}
             {descriptionField}
+            {tagsField}
             {ws.available && !pendingInit && !pendingPublish && (
               <>
                 <h3 className="project-form-heading">
@@ -1793,6 +1819,7 @@ export function ProjectDialog({
         {/* A remote project has these at the top of this step. */}
         {!isRemoteProject && nameField}
         {!isRemoteProject && descriptionField}
+        {!isRemoteProject && tagsField}
 
         {/* D14: the pill's auto-connect choice, asked at creation for a project
             that has nothing to open without its host. Pre-ticked only when it can

@@ -65,9 +65,25 @@ pub(crate) fn binding_for_spawn(state: &Path, opts: &crate::terminal::PtyOptions
 pub(crate) fn binding_for_spawn_with(
     state: &Path, opts: &crate::terminal::PtyOptions, mint: impl FnOnce() -> Option<String>,
 ) -> Option<Binding> {
+    binding_with(state, opts, mint, false)
+}
+
+/// The binding of a **container** tab (`opts.sandbox`), for the tab messages
+/// lane's container route only (`root_mcp::grant_container_route`): the same
+/// lookup as [`binding_for_spawn`] for the same saved agent tab, which a
+/// container spawn is as much as a host one. Every other caller keeps
+/// [`binding_for_spawn`], which still answers `None` for a sandbox spawn.
+#[cfg(target_os = "linux")]
+pub(crate) fn binding_for_container_spawn(state: &Path, opts: &crate::terminal::PtyOptions) -> Option<Binding> {
+    binding_with(state, opts, meta::mint_spawn, true)
+}
+
+fn binding_with(
+    state: &Path, opts: &crate::terminal::PtyOptions, mint: impl FnOnce() -> Option<String>, container: bool,
+) -> Option<Binding> {
     let scope = opts.project_id.as_deref().unwrap_or(crate::storage::ROOT_SCOPE);
     if crate::storage::is_reserved_scope(scope) && scope != crate::storage::ROOT_SCOPE { return None; }
-    if opts.assistant.is_some() || opts.sandbox || opts.tmux_attach.is_some() { return None; }
+    if opts.assistant.is_some() || opts.sandbox != container || opts.tmux_attach.is_some() { return None; }
     let key = spawn_tab_key(opts)?;
     let path = super::super::mobile_control::headless::session_file(state, scope);
     let saved: crate::schema::TerminalSession = crate::storage::read_json(&path).ok()?;

@@ -41,8 +41,12 @@ const ACTION_WORD: Record<BloomAction, TranslationKey> = {
  * With `onReply` the chat card ends in a field: what is typed there goes to
  * the tab as a held prompt (`holdPrompt`), typed at its next idle point, and
  * the bloom stays open so the chat shows it arrive.
+ *
+ * With `onAnswer` the tab is asking a question: a held prompt would wait
+ * behind it, so the card ends in a way to the question (the chat's dock)
+ * instead of the field.
  */
-export function LanternBloom({ look, glyph, label, title, tabId, agent = false, chatCard = true, actions, calm, busy = false, note, onAction, onReply, onClose }: {
+export function LanternBloom({ look, glyph, label, title, tabId, agent = false, chatCard = true, actions, calm, busy = false, note, onAction, onReply, onAnswer, onClose }: {
   look: LanternLook;
   /** The tab's symbol in the lamp's core (`TabRowGlyph`). */
   glyph: ReactNode;
@@ -65,6 +69,8 @@ export function LanternBloom({ look, glyph, label, title, tabId, agent = false, 
   onAction: (action: BloomAction) => void;
   /** Send typed words to the tab; the field is drawn only with it. */
   onReply?: (text: string) => Promise<void>;
+  /** The tab is asking: go answer it where the phone answers. */
+  onAnswer?: () => void;
   onClose: () => void;
 }) {
   const t = useT();
@@ -84,13 +90,13 @@ export function LanternBloom({ look, glyph, label, title, tabId, agent = false, 
     >
       {files && <ul className="ln-bloom-files" aria-label={t("lantern.phone.bloom.files")}>{orbit.map((slot) => <BloomFileRow key={slot.key} slot={slot} />)}</ul>}
       {!files && tabId && actions.length === 0 && !withChat && <p className="sheet-note">{t("lantern.phone.bloom.noFiles")}</p>}
-      {withChat && <BloomChat feed={chat} name={title ?? label} onReply={onReply} />}
+      {withChat && <BloomChat feed={chat} name={title ?? label} onReply={onReply} onAnswer={onAnswer} />}
     </OptionSheet>;
   }
-  return <BloomFan look={look} glyph={glyph} label={label} title={title} tabId={tabId} orbit={orbit} withChat={withChat} chat={chat} actions={actions} busy={busy} note={note} onAction={onAction} onReply={onReply} onClose={onClose} />;
+  return <BloomFan look={look} glyph={glyph} label={label} title={title} tabId={tabId} orbit={orbit} withChat={withChat} chat={chat} actions={actions} busy={busy} note={note} onAction={onAction} onReply={onReply} onAnswer={onAnswer} onClose={onClose} />;
 }
 
-function BloomFan({ look, glyph, label, title, tabId, orbit, withChat, chat, actions, busy, note, onAction, onReply, onClose }: {
+function BloomFan({ look, glyph, label, title, tabId, orbit, withChat, chat, actions, busy, note, onAction, onReply, onAnswer, onClose }: {
   look: LanternLook;
   glyph: ReactNode;
   label: string;
@@ -104,6 +110,7 @@ function BloomFan({ look, glyph, label, title, tabId, orbit, withChat, chat, act
   note?: string;
   onAction: (action: BloomAction) => void;
   onReply?: (text: string) => Promise<void>;
+  onAnswer?: () => void;
   onClose: () => void;
 }) {
   const t = useT();
@@ -142,7 +149,7 @@ function BloomFan({ look, glyph, label, title, tabId, orbit, withChat, chat, act
       {(isUntested("lantern.phone.bloom") || isUntested("lantern.phone.bloomFeed") || isUntested("lantern.phone.bloomReply") || (withChat && isUntested("lantern.phone.bloomScroll")) || (actions.length === 0 && isUntested("lantern.phone.chatBloomIdle"))) && <span className="untested ln-bloom-untested">{t("mobile.newTab.untested")}</span>}
     </div>
     {note && <p className="ln-bloom-note" role="alert">{note}</p>}
-    {withChat && <BloomChat feed={chat} name={title ?? label} onReply={onReply} />}
+    {withChat && <BloomChat feed={chat} name={title ?? label} onReply={onReply} onAnswer={onAnswer} />}
   </div>;
 }
 
@@ -191,8 +198,9 @@ const NEWEST_SLACK = 24;
 
 /** The chat, newest at the bottom and in view; scrolled up, it reads earlier
  *  turns in before the top is reached, and what is being read stays where it
- *  is. With `onReply` a field to answer in. */
-function BloomChat({ feed, name, onReply }: { feed: BloomFeed; name: string; onReply?: (text: string) => Promise<void> }) {
+ *  is. With `onReply` a field to answer in; with `onAnswer` (the tab asks) a
+ *  way to the question in its place. */
+function BloomChat({ feed, name, onReply, onAnswer }: { feed: BloomFeed; name: string; onReply?: (text: string) => Promise<void>; onAnswer?: () => void }) {
   const t = useT();
   const { turns, earlier, loading, loadEarlier } = feed;
   const list = useRef<HTMLDivElement>(null);
@@ -231,7 +239,12 @@ function BloomChat({ feed, name, onReply }: { feed: BloomFeed; name: string; onR
       {earlier && <p className="ln-bloom-chat-earlier" role="status">{loading ? t("lantern.phone.bloom.chatLoading") : ""}</p>}
       {turns.map((turn, index) => <BloomTurn key={keys[index]} kind={turn.kind} text={turn.text} />)}
     </div>}
-    {onReply && <BloomReply name={name} onReply={onReply} />}
+    {onAnswer
+      ? <div className="ln-bloom-asking">
+          <p>{t("lantern.phone.bloom.asking", { name })}{isUntested("lantern.phone.bloomAsking") && <span className="untested">{t("mobile.newTab.untested")}</span>}</p>
+          <button type="button" onClick={onAnswer}>{t("lantern.phone.bloom.answerInChat")}</button>
+        </div>
+      : onReply && <BloomReply name={name} onReply={onReply} />}
   </section>;
 }
 

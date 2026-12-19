@@ -14,11 +14,16 @@ on `<port>`. The folder Claude starts in is marked trusted in `.claude.json` (wh
   sub_skills a subfolder of a repository with a skill in `.claude/skills`
   sub_all    skills, tool pre-approvals and `enableAllProjectMcpServers` in the repository's
              `.claude/settings.local.json` together (this repository's own shape)
+  home       the scratch HOME is itself the git repository (a dotfiles repo) and the folder is
+             a subfolder of it (2.1.352's `git status` approval names a command that trusts it)
 
 2.1.347 asks the repository question with `No, continue without trusting the repository` as the
 default row. 2.1.348 asks with `No, exit` where the repository's settings pre-approve tools, so a bare
 Enter (the tab's `/rename`) ends the tab. The probe never answers: it waits, then saves the frame
 and what Claude printed last (`EXITED`), and the line it found highlighted in `result.txt`.
+`VERIFY_REPO_CALL='STUB:CALL Bash {"command":"git status","description":"probe"}'` types that line into a
+case that came up with no question and saves the next screen as the `call` frame (`call dialog:` in `result.txt`).
+`VERIFY_REPO_MODE=default` starts Claude with that `--permission-mode` (the scratch home otherwise opens in auto mode).
 """
 import json
 import os
@@ -29,7 +34,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import common  # noqa: E402
 
-CASES = ["plain", "sub", "sub_perms", "sub_hooks", "sub_skills", "sub_all"]
+CASES = ["plain", "sub", "sub_perms", "sub_hooks", "sub_skills", "sub_all", "home"]
 
 
 def git_init(path):
@@ -38,8 +43,8 @@ def git_init(path):
 
 def run_case(case, label, binp, port):
     out = common.out_dir("claude", label, "repo_trust", case)
-    repo = os.path.join(out, "repo")
     home = os.path.join(out, "home")
+    repo = home if case == "home" else os.path.join(out, "repo")
     work = repo if case == "plain" else os.path.join(repo, "sub")
     os.makedirs(os.path.join(home, ".claude"), exist_ok=True)
     os.makedirs(work, exist_ok=True)
@@ -74,7 +79,8 @@ def run_case(case, label, binp, port):
     }))
     for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDECODE"):
         env.pop(k, None)
-    t = common.Tui(out, [binp, "--model", "claude-stub"], work, env, size=(110, 36))
+    mode = os.environ.get("VERIFY_REPO_MODE")
+    t = common.Tui(out, [binp, "--model", "claude-stub", *(["--permission-mode", mode] if mode else [])], work, env, size=(110, 36))
     try:
         time.sleep(12)
         t.cap("first")
@@ -85,6 +91,19 @@ def run_case(case, label, binp, port):
         with open(os.path.join(out, "result.txt"), "w") as f:
             f.write(f"question: {asks}\nhighlighted: {marked}\n")
         print(case, "question" if asks else "no question", marked)
+        call = os.environ.get("VERIFY_REPO_CALL")
+        if call and not asks:
+            # A tool call the stub makes in that folder (2.1.349 changed `git status`, `diff` and `log` to
+            # ask first, auto mode aside): does a dialog come?
+            t.type(call)
+            t.keys("Enter")
+            time.sleep(8)
+            t.cap("call")
+            dialog = "Do you want to proceed" in t.plain()
+            with open(os.path.join(out, "result.txt"), "a") as f:
+                f.write(f"call dialog: {dialog}\n")
+            print(case, "call dialog" if dialog else "call ran without a dialog")
+            t.keys("Escape")
     finally:
         t.close()
 

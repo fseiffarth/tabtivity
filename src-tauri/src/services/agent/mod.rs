@@ -33,6 +33,9 @@ pub mod agent_hint;
 // Where each CLI keeps its conversations in an agent home, for export/import.
 pub mod agent_history;
 pub mod agent_home;
+// What each CLI's sessions take up in a scope's agent homes, and deleting
+// them (Disk Usage pane).
+pub mod agent_storage;
 // The first-start question a fresh install is asked before this computer's
 // agent logins and config are copied.
 pub mod agent_import_offer;

@@ -136,7 +136,6 @@ export function SyncHandoffButton({
     const spec = newAgentTabForDraft({
       agent: pickedAgent.item,
       cwd: project ? resolveProjectDirectory(project) : "",
-      projectName: project?.name ?? "",
       t,
     });
     addTabToScope(projectId, spec.tab);

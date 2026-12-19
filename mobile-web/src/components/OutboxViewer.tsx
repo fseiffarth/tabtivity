@@ -13,6 +13,9 @@ import { openingOutsideStrands } from "../platform";
 import { canPrint, clearPrint, printContent } from "../print";
 import { useBackLayer } from "../backStack";
 import { keepOpened, useKeepOpened } from "../offline/keep";
+import { buildPreviewDoc } from "../../../src/lib/viewers/format";
+import { isHtmlPage, outsideHosts, pageUrl, type PageMode } from "../htmlPage";
+import { HtmlOpenSheet } from "./HtmlOpenSheet";
 
 /** How a markup prompt left: into the agent's queue (it was working), typed
  * straight in, or not at all. */
@@ -225,6 +228,14 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
   const [text, setText] = useState<string | null>(null);
   const [failure, setFailure] = useState("");
   const isText = file.kind.startsWith("text/");
+  /** An HTML file: drawn in the viewer with its scripts off (Source shows
+   * its text), and opened in the browser's tab as a sandboxed page. */
+  const html = isText && isHtmlPage(file);
+  const [htmlSource, setHtmlSource] = useState(false);
+  /** The outside hosts the page loads from, while the reader is asked to
+   * approve them (`HtmlOpenSheet`). */
+  const [askHosts, setAskHosts] = useState<string[] | null>(null);
+  const asking = useRef(false);
   /** Past what the side hands over whole the file is only named — never
    * fetched, saved or shared as a refusal's JSON (`viewLimits`); a picture
    * or PDF too big to draw here can still be saved from this computer. */
@@ -447,6 +458,29 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
    * pages are the reader's to print (`MarkupView`). */
   const printable = canPrint() && !isPdf && (showsImage || (isText && text !== null && (file.size <= INLINE_LIMIT || whole)));
   const print = () => void printContent(isText ? { text: text ?? "" } : { pictures: [url] }, sentName(file));
+  /** Open in browser: not from a kept offline copy (no host to ask), nor in
+   * the iPhone/iPad Home Screen app, which could not be got back to. */
+  const canOpenPage = html && !offline && !strands && !tooLarge;
+  const openPage = (mode: PageMode) => {
+    void openOutside(pageUrl(url, mode)).then((opened) => { if (opened === "host_outdated") setFailure(t("mobile.open.hostOutdated")); });
+  };
+  /** A page that loads from outside asks first; one that names nothing
+   * outside opens at once, self-contained. */
+  const openInBrowser = () => {
+    const hosts = outsideHosts(text ?? "");
+    if (hosts.length === 0) { openPage("offline"); return; }
+    asking.current = true;
+    setAskHosts(hosts);
+  };
+  const answerAsk = (mode: PageMode) => {
+    // The sheet's pick unmounts it, and its Back layer may report a close
+    // after: one answer opens one tab.
+    if (!asking.current) return;
+    asking.current = false;
+    setAskHosts(null);
+    openPage(mode);
+  };
+  const pageAsk = askHosts && <HtmlOpenSheet name={sentName(file)} hosts={askHosts} onOpen={answerAsk} />;
   // Save is a download, and in the installed app on an iPhone or iPad a
   // download covers the app with the file and no way back (a PDF most of
   // all). There Share's sheet is the one door, named Save or share…: its
@@ -455,6 +489,8 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
     {t(sharing.ready === file.name ? "mobile.outbox.shareReady" : strands ? "mobile.outbox.saveOrShare" : "mobile.outbox.share")}
   </button>;
   const actions = <>
+    {html && <button className="outbox-action" aria-pressed={htmlSource} onClick={() => setHtmlSource((source) => !source)}>{t(htmlSource ? "mobile.outbox.html.preview" : "mobile.outbox.html.source")}</button>}
+    {canOpenPage && <button className="outbox-action" disabled={text === null && !failure} onClick={openInBrowser} aria-label={t("mobile.outbox.html.openFile", { name: sentName(file) })}>{t("mobile.outbox.html.open")}</button>}
     {markable && <button className="outbox-action" onClick={() => setMarking(true)} aria-label={t("mobile.markup.openFile", { name: sentName(file) })}>{t("mobile.markup.open")}</button>}
     {!tooLarge && !strands && <a className="outbox-action" href={saveUrl} download={sentName(file)}>{t("mobile.outbox.save")}</a>}
     {shareable && shareButton}
@@ -480,14 +516,20 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
           {((stepping && isUntested("mobile.outbox.step")) || (isImage && isUntested("mobile.outbox.zoom"))
             || (isText && file.size > INLINE_LIMIT && isUntested("mobile.outbox.wholeText"))
             || (!isText && !showsImage && !showsMedia && isUntested("mobile.outbox.noPreview"))
-            || (showsMedia && isUntested("mobile.outbox.media")))
+            || (showsMedia && isUntested("mobile.outbox.media"))
+            || (html && isUntested("mobile.outbox.html")))
             && <span className="untested">{t("mobile.outbox.untested")}</span>}
         </small>
       </div>
       {actions}
     </div>
     {(failure || sharing.failed === file.name) && <p role="alert">{failure || t("mobile.outbox.shareError")}</p>}
-    {isText ? <div className="outbox-text-body">
+    {html && !htmlSource && text !== null ? <div className="outbox-html-body">
+      {/* sandbox="" is load-bearing: no script of the file runs here, and its
+          own policy (`buildPreviewDoc`) loads nothing from outside. */}
+      <iframe sandbox="" srcDoc={buildPreviewDoc("html", text)} title={t("mobile.outbox.html.previewOf", { name: sentName(file) })} />
+      {file.size > INLINE_LIMIT && !whole && file.size <= WHOLE_LIMIT && <button className="outbox-open" onClick={() => setWholeOf(url)}>{t("mobile.outbox.whole")}</button>}
+    </div> : isText ? <div className="outbox-text-body">
       <pre>{text ?? (failure ? "" : t("mobile.outbox.loading"))}</pre>
       {file.size > INLINE_LIMIT && !whole && (file.size <= WHOLE_LIMIT || !strands) && <button className="outbox-open"
         onClick={() => { if (offline || file.size <= WHOLE_LIMIT) setWholeOf(url); else void openOutside(url).then((opened) => { if (opened === "host_outdated") setFailure(t("mobile.open.hostOutdated")); }); }}>{t("mobile.outbox.whole")}</button>}
@@ -524,5 +566,6 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
         : <a className="outbox-action" href={saveUrl} download={sentName(file)}>{t("mobile.outbox.save")}</a>)}
     </div>}
     {sizeAsk}
+    {pageAsk}
   </div>;
 }

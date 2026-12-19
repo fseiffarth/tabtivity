@@ -31,11 +31,11 @@ function cliRows(launches: readonly AssistantLaunchRow[], current: AssistantLaun
 }
 
 /**
- * The Focus chat's title on Tabby's one chat: the CLI it runs as a dropdown
+ * The Focus chat's title on this phone's Tabby chat: the CLI it runs as a dropdown
  * (the desktop's launches under their opaque ids, `launch-options`), its model
  * as a second one below it, and Relaunch beside them. Picking another CLI, or
- * Relaunch, starts a fresh chat on that launch and closes the others
- * (`replaceAssistantChat`); the chat then shows in place of this one
+ * Relaunch, starts a fresh chat on that launch and closes this phone's other
+ * chats (`replaceAssistantChat`); the chat then shows in place of this one
  * (`openTab`). Picking a model restarts the same chat on it (`model`). A CLI
  * that is not signed in on the desktop is listed dimmed with why — signing in
  * is the desktop's.

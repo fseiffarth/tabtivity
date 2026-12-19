@@ -2,7 +2,13 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <!-- `interactive-widget=resizes-visual`: the on-screen keyboard shrinks only
+         the visual viewport, on Android as on iOS (which has no other mode).
+         The layout viewport, `dvh` and the media queries keep their size, so a
+         portrait phone never reads as landscape with the keyboard up, and the
+         terminal pins itself to `visualViewport` the same way on both
+         (`terminal/viewportFit.ts`). -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-visual" />
     <meta name="theme-color" content="#fcfbff" />
     <!-- iOS reads none of the manifest's icons and draws its own status bar:
          without a PNG here the home-screen tile is a page screenshot. The

@@ -19,10 +19,16 @@ import {
   type TexComplContext,
 } from "../../lib/viewers/tex/tex";
 
+/** `src` without its one `|`, and the caret position that marks. */
+function splitCaret(src: string): { text: string; caret: number } {
+  const caret = src.indexOf("|");
+  if (caret < 0) throw new Error("the source needs a | for the caret");
+  return { text: src.slice(0, caret) + src.slice(caret + 1), caret };
+}
+
 /** The context the editor would build with the caret at `|` in `src`. */
 function ctxAt(src: string): { text: string; ctx: TexComplContext | null } {
-  const caret = src.indexOf("|");
-  const text = src.replace("|", "");
+  const { text, caret } = splitCaret(src);
   return { text, ctx: findTexComplAt(text, caret) };
 }
 
@@ -198,6 +204,29 @@ describe("insertTexEnvironment", () => {
     const out = insertTexEnvironment(text, ctx!, { name: "align" });
     expect(out.text).toBe("\\begin{align}\nx = y\n\\end{align}\n");
     expect(out.caret).toBe("\\begin{align}".length);
+  });
+
+  it("renames the \\end of an existing block instead of opening a second one", () => {
+    // Retyping an existing `\begin{itemize}` mirrored each keystroke into its
+    // `\end`, so the `\end` spells the half-typed name, not the completion.
+    const src = "\\begin{enu|}\n  \\item x\n\\end{enu}\n";
+    const { text, ctx } = ctxAt(src);
+    const out = insertTexEnvironment(text, ctx!, { name: "enumerate", item: "\\item " });
+    expect(out.text).toBe("\\begin{enumerate}\n  \\item x\n\\end{enumerate}\n");
+    expect(out.caret).toBe("\\begin{enumerate}".length);
+  });
+
+  it("renames the \\begin when completing a mirrored \\end", () => {
+    const { text, ctx } = ctxAt("\\begin{al}\nx\n\\end{al|}\n");
+    const out = insertTexEnvironment(text, ctx!, { name: "align" });
+    expect(out.text).toBe("\\begin{align}\nx\n\\end{align}\n");
+    expect(out.caret).toBe(out.text.length - 1);
+  });
+
+  it("renames a pair whose names were cleared before the completion", () => {
+    const { text, ctx } = ctxAt("\\begin{|}\nx\n\\end{}\n");
+    const out = insertTexEnvironment(text, { ...ctx!, query: "" }, { name: "center" });
+    expect(out.text).toBe("\\begin{center}\nx\n\\end{center}\n");
   });
 
   it("still opens a block when the only \\end ahead already belongs to a nested pair", () => {
@@ -522,7 +551,10 @@ describe("texDocumentUses", () => {
 });
 
 describe("texContextAt — where the caret is", () => {
-  const at = (src: string) => texContextAt(src.replace("|", ""), src.indexOf("|"));
+  const at = (src: string) => {
+    const { text, caret } = splitCaret(src);
+    return texContextAt(text, caret);
+  };
 
   it("names the innermost environment, starless, and math or text", () => {
     expect(at("\\begin{itemize}\\item a \\begin{enumerate} | ")).toEqual(["enumerate", "$text"]);

@@ -27,18 +27,18 @@ export const HISTORY_MAX_LINES = 20_000;
 
 /** A finished block of earlier output. `lines` never changes after freezing,
  * which is what lets the view memoize a revealed chunk. */
-export interface HistoryChunk {
+export interface HistoryChunk<L extends ReadableLine = ReadableLine> {
   id: number;
-  lines: readonly ReadableLine[];
+  lines: readonly L[];
 }
 
-export interface ReadableHistory {
+export interface ReadableHistory<L extends ReadableLine = ReadableLine> {
   /** Frozen chunks, oldest first. The array is mutated in place; publish a
    * copy when handing it to render state. */
-  chunks: HistoryChunk[];
+  chunks: HistoryChunk<L>[];
   /** The chunk still being filled; replaced (never mutated) on append, so an
    * unchanged reference means unchanged content. */
-  open: ReadableLine[];
+  open: L[];
   /** The first buffer row not yet absorbed, in current buffer coordinates. */
   end: number;
   /** Monotonic counter behind line keys and chunk ids. */
@@ -50,12 +50,12 @@ export interface ReadableHistory {
   lost: boolean;
 }
 
-export function emptyHistory(): ReadableHistory {
+export function emptyHistory<L extends ReadableLine = ReadableLine>(): ReadableHistory<L> {
   return { chunks: [], open: [], end: 0, seq: 0, droppedLines: 0, lost: false };
 }
 
 /** The buffer trimmed `trimmed` rows off its top; keep `end` on the same row. */
-export function shiftHistory(history: ReadableHistory, trimmed: number) {
+export function shiftHistory(history: Pick<ReadableHistory, "end" | "lost">, trimmed: number) {
   history.end -= trimmed;
   if (history.end < 0) {
     // Rows were trimmed before absorption reached them (a flood faster than
@@ -87,7 +87,7 @@ export function scrollbackTrimEvent(term: object): TrimEvent | undefined {
 
 /** The text of the newest absorbed line — the seam context the tail rebuild
  * hands to `readableRange` so a paragraph break survives the boundary. */
-export function lastHistoryText(history: ReadableHistory): string | undefined {
+export function lastHistoryText(history: Pick<ReadableHistory, "chunks" | "open">): string | undefined {
   const open = history.open;
   if (open.length > 0) return open[open.length - 1].text;
   const chunk = history.chunks[history.chunks.length - 1];
@@ -109,13 +109,31 @@ export function absorbHistory(
   history: ReadableHistory,
   tailRows: number,
 ): boolean {
+  return absorbRows(buffer, history, tailRows, readableRange);
+}
+
+/** Builds the lines of buffer rows [first, end), given the text of the line
+ * directly above them (the seam a blank-collapse needs). */
+export type RangeBuilder<L extends ReadableLine> = (
+  buffer: ReadableBufferLike, first: number, end: number, afterText?: string,
+) => L[];
+
+/** {@link absorbHistory} with its own line builder: Terminal view's mirror
+ * (`terminalMirror.ts`) keeps the decoration the reading view strips, on the
+ * same append-only log. */
+export function absorbRows<L extends ReadableLine>(
+  buffer: ReadableBufferLike,
+  history: ReadableHistory<L>,
+  tailRows: number,
+  build: RangeBuilder<L>,
+): boolean {
   let target = Math.max(history.end, buffer.length - tailRows);
   // Never split a logical line: back the boundary off to the start of the
   // wrapped run it lands inside, so the tail rebuild re-joins the line whole.
   while (target > history.end && buffer.getLine(target)?.isWrapped) target -= 1;
   if (target <= history.end) return false;
 
-  const lines = readableRange(buffer, history.end, target, lastHistoryText(history));
+  const lines = build(buffer, history.end, target, lastHistoryText(history));
   history.end = target;
   if (lines.length === 0) return false;
 

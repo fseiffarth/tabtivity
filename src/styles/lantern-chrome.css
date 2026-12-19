@@ -52,19 +52,18 @@
   align-items: center;
   gap: 8px;
   flex: 0 0 auto;
-  min-height: 30px;
+  /* One fixed height, empty or full: the band sits above the whole window, so
+     a band that grew with its chips (or shrank to its quiet empty line) moved
+     everything under it each time something started or stopped waiting. */
+  height: 30px;
   padding: 2px 12px;
   background: var(--top-frame-bg);
   border-bottom: 1px solid var(--top-frame-seam);
   color: var(--ln-text-2);
   font-family: var(--ln-font-ui);
 }
-:root[data-ui="lantern"] .ln-quay[data-empty] {
-  min-height: 24px;
-  padding-block: 1px;
-}
 :root[data-ui="lantern"] .ln-quay[data-held] {
-  min-height: 0;
+  height: 0;
   padding: 0;
   border-bottom: 0;
 }
@@ -732,11 +731,87 @@
   text-overflow: ellipsis;
 }
 
-/* ── Pane layout button: the tab bar's focus/split menu (`PaneLayoutButton`),
+/* ── The side panel (side-dock.css is its structure): the view's name, the
+   project and the view's actions read as one header on the panel's own
+   surface, without rules; rows are rounded and stand off the edges. ───── */
+:root[data-ui="lantern"] .app-shell .side-panel .side-dock-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 2px var(--space-2);
+  padding: var(--space-2) var(--space-3) var(--space-1);
+}
+:root[data-ui="lantern"] .app-shell .side-panel .side-dock-view {
+  display: contents;
+}
+:root[data-ui="lantern"] .app-shell .side-panel .side-dock-view-title {
+  order: 1;
+  font-size: var(--text-lg);
+}
+/* The view's name and its actions make the first row; the project row takes
+   the whole second one on a single line (its tags shrink and clip), so it no
+   longer wraps in the narrow space beside the name. */
+:root[data-ui="lantern"] .app-shell .side-panel .side-panel-header {
+  order: 2;
+  flex: 1 1 100%;
+  flex-wrap: nowrap;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ln-text-3);
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+:root[data-ui="lantern"] .app-shell .side-panel .side-dock-view > .untested-tag {
+  order: 1;
+}
+:root[data-ui="lantern"] .app-shell .side-panel .side-panel-header .side-panel-type-tags {
+  flex-wrap: nowrap;
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  margin-left: var(--space-1);
+}
+:root[data-ui="lantern"] .app-shell .side-panel .side-panel-header .side-panel-type-tags > * {
+  flex-shrink: 0;
+}
+:root[data-ui="lantern"] .app-shell .side-panel .side-dock-view-actions {
+  order: 1;
+}
+:root[data-ui="lantern"] .app-shell .side-panel .side-dock-view-actions .toolbar-btn--icon {
+  width: 26px;
+  height: 26px;
+}
+:root[data-ui="lantern"] .app-shell .side-panel .side-panel-toolbar {
+  background: none;
+  border-bottom: 0;
+}
+:root[data-ui="lantern"] .app-shell .side-panel-reveal-rail {
+  border-color: var(--ln-hairline);
+}
+:root[data-ui="lantern"] .app-shell .side-panel-reveal-rail .side-panel-reveal-handle {
+  width: 36px;
+  min-height: 36px;
+}
+:root[data-ui="lantern"] .app-shell .side-panel .sp-row {
+  min-height: 28px;
+  margin-inline: var(--space-1);
+  padding-inline: calc(var(--space-3) - var(--space-1));
+  border-radius: var(--ln-r-sm);
+}
+:root[data-ui="lantern"] .app-shell .side-panel .sp-row--two {
+  min-height: 42px;
+}
+
+/* ── Pane focus button: the tab bar's Focus button (`PaneLayoutButton`),
    just left of the file-viewer toggle (◫). Lantern leaves that toggle on its
    base rule (projects-tabs.css), so this copies its footprint, surface and
-   ink to sit beside it as a pair; lit while a pane is focused or the menu is
-   open. No motion. ─────────────────────────────────────────────────── */
+   ink to sit beside it as a pair; lit on hover. While a pane is focused the
+   Restore chip stands in its place (classic-panes.css). No motion. ─────────────────────────────────────────────────── */
 :root[data-ui="lantern"] .app-shell .pane-layout-button {
   display: grid;
   flex-shrink: 0;

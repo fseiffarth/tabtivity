@@ -94,7 +94,7 @@ import { readPromptSuggestion } from "../terminal/promptSuggestion";
 import { NEXT_PROMPT_CLAUDE_SETTLE_MS, NEXT_PROMPT_SETTLE_MS, useNextPrompt, usePageShown, usePromptCompletion, useWorkEndKey } from "../terminal/nextPrompt";
 import { readLiveQuestion } from "../terminal/liveDialog";
 import { transcriptModelTag } from "../../../src/lib/agents/agentModel";
-import { CONTEXT_LOW_PERCENT, contextMeterPercent } from "../terminal/contextMeter";
+import { CONTEXT_LOW_PERCENT, contextMeterPercent, shownContextLeft } from "../terminal/contextMeter";
 import { worktreeChoiceText, worktreeMoveNote } from "../../../src/lib/agents/agentWorktrees";
 import { sessionLimits } from "../terminal/sessionUsage";
 import { installFocusSwipe } from "../terminal/focusSwipe";
@@ -137,7 +137,7 @@ import { useAskedCard } from "./terminal/useAskedCard";
 import { isPermissionDialog, permissionSubject, permissionSubjectLabel } from "../terminal/permissionSubject";
 import { compactTokens, openSubagentRunning, siblingPosition, splitByWork, subagentAtWork, workingElapsed, workingModelName, type SubagentStep } from "../terminal/subagents";
 import { MAX_PENDING, pendingPrompt, withPending, type PendingPrompt } from "../terminal/pendingPrompts";
-import { type OutboxPost as ChatPost } from "../terminal/outboxPosts";
+import { type OutboxPost as ChatPost, postsByTurn } from "../terminal/outboxPosts";
 import { inboxInPlace, inboxLeaves, inboxSegments, markInboxGone, withoutInboxReferences } from "../terminal/inboxRefs";
 import { afterClear, type ClearMark } from "../terminal/clearedSession";
 import { readHeld } from "../terminal/heldPrompts";
@@ -149,6 +149,8 @@ import { hasSignInTab, overviewSaysSignedIn, readCloudLink, readCloudSession, re
 import { resolveResetAt, type LimitMeters } from "../../../shared/usageReport";
 import { isUntested } from "../../../src/lib/untested";
 import { ChatChanges } from "../components/ChatChanges";
+import { TerminalMirror } from "../components/TerminalMirror";
+import { EMPTY_MIRROR, type MirrorView } from "../terminal/terminalMirror";
 import { AnswerAlbum, type AnswerFiles } from "../components/AnswerFiles";
 import { readSlashCommands, slashCli } from "../slashCommands";
 import {
@@ -168,6 +170,7 @@ import { useResumeSheet } from "./terminal/useResumeSheet";
 import { ResumeSheet } from "./ResumeSheet";
 import { resumeAgentOf } from "../terminal/resumeChats";
 import { useTerminalViewport, useTerminalSocket } from "./terminal/useTerminalSocket";
+import { fitStyle, type ViewportFit } from "../terminal/viewportFit";
 import { useReadableFollow, useEarlierOutput } from "./terminal/useReadableView";
 import {
   useSessionTranscript, useSessionEntries, useSubagentReader, useReadAloud, useLimitsPoll,
@@ -459,9 +462,12 @@ const TranscriptTurns = memo(function TranscriptTurns({ entries, part, cutLabel,
 }) {
   // One bubble per record, keyed by its time (`transcriptTurns`).
   const turns = useMemo(() => transcriptTurns(entries), [entries]);
-  // A local-model turn's calls, reasoning and words between them: one card
-  // each (`workSteps`), the turns they cover drawn inside it.
+  // A turn's calls, reasoning and words between them, whichever CLI: one
+  // card each (`workSteps`), the turns they cover drawn inside it.
   const blockAt = useMemo(() => blockIndex(workBlocks(turns)), [turns]);
+  // The agent's files by the turn they follow: one keyed at a call folded
+  // into its run's first goes with that run.
+  const turnPosts = useMemo(() => (posts ? postsByTurn(turns.map((turn) => turn.index), posts) : undefined), [turns, posts]);
   const { tap, menu } = useMessageMenu();
   const openPath = useCallback((path: string) => {
     const file = answerFiles?.links.get(path);
@@ -499,7 +505,7 @@ const TranscriptTurns = memo(function TranscriptTurns({ entries, part, cutLabel,
             : text}
           untested={isUntested("mobile.transcript.workBlock") ? <em className="work-block-untested">{t("mobile.focus.untested")}</em> : undefined}
         />
-        {renderPost && turns.slice(block.first, block.last + 1).flatMap((covered) => posts?.get(covered.index) ?? []).map((post) => <Fragment key={post.key}>{renderPost(post)}</Fragment>)}
+        {renderPost && turns.slice(block.first, block.last + 1).flatMap((covered) => turnPosts?.get(covered.index) ?? []).map((post) => <Fragment key={post.key}>{renderPost(post)}</Fragment>)}
       </Fragment>;
     }
     return <Fragment key={turn.key}>
@@ -555,7 +561,7 @@ const TranscriptTurns = memo(function TranscriptTurns({ entries, part, cutLabel,
         </div>}
     {turn.kind === "answer" && !turn.queued && !turn.questions && answerFiles && <AnswerAlbum text={turn.text} files={answerFiles} />}
     {turn.queued && turn.kind === "prompt" && queuedActions}
-    {renderPost && posts?.get(turn.index)?.map((post) => <Fragment key={post.key}>{renderPost(post)}</Fragment>)}
+    {renderPost && turnPosts?.get(turn.index)?.map((post) => <Fragment key={post.key}>{renderPost(post)}</Fragment>)}
   </Fragment>;
   })}{menu}{linkSheet}</>;
 });
@@ -690,6 +696,11 @@ function QuestionList({ prompt, tabs, tabFocus, tabSubmit, question, sent, sendi
  * and a question turned down saying so. It is one record, so it is drawn once
  * and never changes.
  */
+/** The pinned prompt's gap below the top of the chat (px), and its height
+ * before it was first drawn: two lines of `.readable-pinned-prompt`. */
+const PINNED_PROMPT_GAP = 6;
+const PINNED_PROMPT_HEIGHT = 56;
+
 /** An agent chat's tips, in the order they come (`HintQueue`). */
 const CHAT_TIPS: readonly HintKey[] = ["statusModel", "composerAttach", "composerKeys", "composerPlanGoal", "composerClear", "composerCommit", "composerMic", "statusLamp", "statusMode", "statusWorktree", "sendHold", "chatMenu", "sentFiles", "fileHold", "markup", "pdfBlackOut", "codeCopy", "resumeChat", "handsFree", "voiceNavigate", "chatSwipe"];
 const TABBY_TIPS: readonly HintKey[] = ["sendHold", "chatMenu", "chatSwipe"];
@@ -860,7 +871,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   /** The attached screen's rows, the viewport only: whether OpenCode has a
    * dialog up over its composer (`openCodeDialogCloseKeys`). */
   const viewportRows = useRef<() => string[]>(() => []);
-  const [viewportHeight, setViewportHeight] = useState<number>();
+  /** Where the screen is pinned while the keyboard comes and goes (`viewportFit`). */
+  const [viewportFit, setViewportFit] = useState<ViewportFit>();
   const [connected, setConnected] = useState(false);
   const [stoppedReason, setStoppedReason] = useState("");
   // The desktop's AI switch is off: the bridge acked what was typed but
@@ -877,6 +889,10 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     return () => window.clearTimeout(id);
   }, [aiOffAt]);
   const [altScreen, setAltScreen] = useState(false);
+  /** Terminal view's session at the phone's width (`terminalMirror.ts`), built
+   * only while `mirrorShown` says Terminal view is on screen. */
+  const [mirror, setMirror] = useState<MirrorView>(EMPTY_MIRROR);
+  const mirrorShown = useRef(false);
   /** The alternate screen's visible frame, on an agent tab. It is not session
    * output — it is repainted whole and has no scrollback behind it — so it
    * reaches neither the reading view nor the history; it is read for the two
@@ -1026,11 +1042,18 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
    * prompt the read left behind "Show earlier turns" rides on that button,
    * so the turn that opens on its answers pins it too. The subagent index sticks over the top of the chat:
    * a bubble behind it is out of sight too, and the pin sits under it
-   * (`pinnedTop`, px below the view's top) — drawn over it, it was hidden. */
+   * (`pinnedTop`, px below the view's top) — drawn over it, it was hidden.
+   * A question card (`.transcript-screen`: the live dialog, an asked or an
+   * unread one) in the strip the pin covers takes it down: drawn over the
+   * card, it hid the question being asked. */
   const [pinnedPrompt, setPinnedPrompt] = useState("");
   const [pinnedTime, setPinnedTime] = useState("");
   const [pinnedTop, setPinnedTop] = useState(0);
   const pinnedPromptEl = useRef<HTMLElement | null>(null);
+  /** The pin as drawn, and its last height (two lines until it was drawn):
+   * the strip a question card must stay out of. */
+  const pinnedButton = useRef<HTMLButtonElement | null>(null);
+  const pinnedHeight = useRef(PINNED_PROMPT_HEIGHT);
   const checkPinnedPrompt = useCallback(() => {
     const stream = readableHost.current;
     const prompts = stream?.querySelectorAll<HTMLElement>("[data-prompt]") ?? [];
@@ -1048,6 +1071,13 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       owner = box.bottom <= top ? prompts[i] : null;
       break;
     }
+    const drawn = pinnedButton.current?.offsetHeight;
+    if (drawn) pinnedHeight.current = drawn;
+    const strip = top + PINNED_PROMPT_GAP + pinnedHeight.current;
+    if (owner && [...(stream?.querySelectorAll<HTMLElement>(".transcript-screen") ?? [])].some((card) => {
+      const box = card.getBoundingClientRect();
+      return box.height > 0 && box.top < strip && box.bottom > top;
+    })) owner = null;
     pinnedPromptEl.current = owner;
     setPinnedPrompt((owner?.dataset.prompt ?? "").trim());
     setPinnedTime(owner?.dataset.promptTime ?? owner?.querySelector(":scope > .transcript-time")?.textContent ?? "");
@@ -1562,6 +1592,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     setStoppedReason("");
     setAltScreen(false);
     setAltFrame([]);
+    setMirror(EMPTY_MIRROR);
     setCtrl(false);
     setSendFailed(false);
     setModelSheet(false);
@@ -1614,7 +1645,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     return () => { live = false; };
   }, [bare, tab.id]);
 
-  useTerminalViewport({ setViewportHeight });
+  useTerminalViewport({ setViewportFit });
 
 
   useTerminalSocket({
@@ -1624,9 +1655,15 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     setAiOffAt, setAiOff, setAltScreen, setAltFrame, setSendFailed, setLines, setClipped,
     setSignInSheet, setCopiedLink, linkAsked, linkTimer, setLinkAsking, setLinkMissing, setEarlier,
     followReadable, atNewest, setListening, setPreparingVoice, setVoiceStatus, setVoiceFailure,
-    setPending, setScreenTick, paneColumns, setPasswordPrompt,
+    setPending, setScreenTick, paneColumns, setPasswordPrompt, mirrorShown, setMirror,
   });
   useReadableFollow({ readableHost, refreshReadable, altScreen, view, atBottomRef, transcript });
+  // The mirror is built only while Terminal view is shown; opening it reads
+  // the screen at once rather than at the next output.
+  useLayoutEffect(() => {
+    mirrorShown.current = view === "terminal";
+    if (view === "terminal") refreshReadable.current();
+  }, [view]);
   const {
     setComposerTyping, typingStopped, chatUnavailable, sessionFocus, transcriptCurrent,
     transcriptVersion, holdStaleTranscript, setCommitRefresh, uncommitted, uncommittedCount,
@@ -1796,7 +1833,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const cutPrompt = transcript?.truncated && !sinceClear ? transcript.cutPrompt : undefined;
   const cutPromptMoment = chatMoment(cutPrompt?.at);
   const cutPromptTime = cutPromptMoment ? chatTime(cutPromptMoment) : undefined;
-  const contextLeft = status?.context ?? (storedUsage?.contextLeft != null ? `${storedUsage.contextLeft}%` : undefined);
+  const contextLeft = shownContextLeft(agentKey, status?.context, storedUsage?.contextLeft);
   const contextMeter = contextMeterPercent(contextLeft);
   const limitTime = new Date(limitsNow);
   const fromPanel = !!(limits.session || limits.week);
@@ -2626,7 +2663,10 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const headerBloomAct = (action: BloomAction) => {
     setHeaderBloom(false);
     if (action === "stop") stopTurn();
-    else if (action === "answer") readableHost.current?.querySelector(".transcript-screen")?.scrollIntoView?.({ block: "center" });
+    // The live card, not the first `.transcript-screen`: answered questions
+    // earlier in the chat are cards too. After the bloom has closed and handed
+    // focus back, so its focus return does not scroll the view away again.
+    else if (action === "answer") requestAnimationFrame(() => readableHost.current?.querySelector("[data-live-question]")?.scrollIntoView?.({ block: "center" }));
   };
   const chatInputBlocked = sessionFocus && (!!liveQuestion || pressHintShown(liveScreen));
   /** What the working row says beside the dots: the elapsed time and the
@@ -2708,7 +2748,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     {cloudSession && openTab && <div className="readable-notice">{teleportError || t("mobile.focus.cloudTeleportNote")}</div>}
   </>;
   // New turns push the prompt up as surely as a scroll does.
-  useLayoutEffect(checkPinnedPrompt, [checkPinnedPrompt, view, sessionFocus, sessionEntries, openStep, openChatIndex]);
+  useLayoutEffect(checkPinnedPrompt, [checkPinnedPrompt, view, sessionFocus, sessionEntries, openStep, openChatIndex, liveQuestion, unreadQuestion]);
   const jumpToLatest = () => {
     const stream = readableHost.current;
     if (!stream) return;
@@ -2802,8 +2842,9 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const pickerOptionsRaw: SheetOption[] = (shownStep?.options ?? []).map((option) => ({
     key: String(option.number),
     label: option.label,
-    description: option.description,
+    description: option.description ?? (option.unavailable ? t("terminal.reader.modelUnavailable") : undefined),
     current: option.number === shownAt,
+    disabled: option.unavailable,
   }));
   const pickerOptions = tab.kind === "agent" && isOpenCodeModelList(agentLabel, shownStep?.title)
     ? groupOpenCodeModels(pickerOptionsRaw).flatMap((group) => group.options.map((option) => ({
@@ -3057,7 +3098,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     if (view !== choice) chooseView(choice);
   };
   const worktreeCaption = tab.kind !== "agent" && tab.worktree ? [t("terminal.reader.worktree", { name: tab.worktree.label })] : [];
-  return <main className={`terminal-screen ${tab.kind}-tab`} data-view={view} data-rail={railAt} data-overview={paneAt} style={viewportHeight ? { height: viewportHeight } : undefined}><header><button className="back" onClick={back} aria-label={t("common.back")} title={t("common.back")}><ChevronLeftIcon size="1em" /></button>{lantern && <LampButton className="ln-chat-lamp" look={headerLook} size={32} glyph={<TabRowGlyph tab={tab} />} label={headerLampLabel} onClick={() => setHeaderBloom(true)} />}
+  return <main className={`terminal-screen ${tab.kind}-tab`} data-view={view} data-rail={railAt} data-overview={paneAt} data-keyboard={viewportFit?.keyboard ? "" : undefined} style={fitStyle(viewportFit)}><header><button className="back" onClick={back} aria-label={t("common.back")} title={t("common.back")}><ChevronLeftIcon size="1em" /></button>{lantern && <LampButton className="ln-chat-lamp" look={headerLook} size={32} glyph={<TabRowGlyph tab={tab} />} label={headerLampLabel} onClick={() => setHeaderBloom(true)} />}
       {lantern && (isUntested("lantern.phone.chatHeader") || isUntested("lantern.phone.lampGlyph")) && <span className="untested ln-chat-untested">{t("mobile.newTab.untested")}</span>}
       {bare && projectOfTab
         // Tabby's one chat: its CLI is the title, a dropdown, with Relaunch.
@@ -3232,8 +3273,13 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       </div>
     </div>}
     <div className="terminal-body">
-      <div ref={host} className={`terminal${view === "focus" ? " focus-source" : ""}`} />
+      {/* Terminal view shows the session re-wrapped to the phone's width
+          (`TerminalMirror`) over the hidden emulator; a full-screen program
+          (the alternate buffer) is drawn for its own geometry and keeps the
+          panned emulator. */}
+      <div ref={host} className={`terminal${view === "focus" ? " focus-source" : altScreen ? "" : " mirror-source"}`} />
       <div ref={wideHint} className="terminal-wide-hint" aria-hidden="true" />
+      {view === "terminal" && !altScreen && <TerminalMirror mirror={mirror} />}
       {diffsShown && <ChatChanges tabId={tab.id} subagent={view === "focus" ? openStep?.token : undefined}
         subagentTitle={openStep?.task || openStep?.role} visible onOpenFile={project ? openAskedRow : undefined} onClose={() => setDiffsOpen(false)} />}
       {/* The stored session does not depend on the screen, so a full-screen
@@ -3294,7 +3340,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
                   {cloudChat}
                   {transcript?.truncated && !sinceClear && <button className="readable-earlier" onClick={() => setTranscriptLimit((limit) => limit + TRANSCRIPT_STEP)} data-prompt={cutPrompt ? pinnedPromptText(cutPrompt.text) : undefined} data-prompt-time={cutPromptTime}>{t("mobile.transcript.earlier")}</button>}
                   <SentFileHold.Provider value={fileMenu.hold}><TranscriptTurns entries={sessionEntries} part="settled" cutLabel={t("mobile.transcript.cut")} promptLabel={t("mobile.transcript.prompt")} planLabel={t("mobile.transcript.plan")} planUntested={planUntested} agentLabel={t("mobile.subagent.region")} agentUntested={subagentUntested} busy={sessionBusy} onOpenAgent={openSubagentTurn} onResend={resendPrompt} onEdit={startEdit} asyncAsk={connected ? asyncAsk : undefined} posts={chatPosts} renderPost={renderPost} inbox={chatInbox} answerFiles={answerFiles} onOpenArtifact={setArtifactTarget} /></SentFileHold.Provider>
-                  {liveQuestion && <div className="transcript-screen" role="group" aria-label={t("mobile.transcript.question")}>
+                  {liveQuestion && <div className="transcript-screen" role="group" aria-label={t("mobile.transcript.question")} data-live-question="">
                     <small>{t("mobile.transcript.question")}{(isUntested("mobile.focus.onScreen") || (handsFree && isUntested("mobile.voice.handsFreeQuestion"))) && <> · {t("mobile.focus.untested")}</>}</small>
                     {/* The screen the dialog was drawn onto, as the screen drew
                         it — in Claude Code's permission dialog the file and the
@@ -3314,7 +3360,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
                     {liveQuestion.stash && <p className="transcript-screen-note">{t("mobile.transcript.questionStash")}{isUntested("mobile.transcript.questionStash") && <em> · {t("mobile.focus.untested")}</em>}</p>}
                     <QuestionList prompt={liveQuestion} tabs={questionTabs} tabFocus={questionTabFocus} tabSubmit={questionTabSubmit} question={questionAsk} sent={sentSignature === questionSignature ? questionSent?.number : undefined} sendingLabel={t("mobile.transcript.answering")} onPick={answerQuestion} onType={answerQuestionText} onStep={stepQuestion} attach={tab.on_host ? undefined : attachToAnswer} />
                   </div>}
-                  {unreadQuestion && <div className="transcript-screen" role="group" aria-label={t("mobile.transcript.question")} data-testid="question-unread">
+                  {unreadQuestion && <div className="transcript-screen" role="group" aria-label={t("mobile.transcript.question")} data-testid="question-unread" data-live-question="">
                     <small>{t("mobile.transcript.question")}{isUntested("mobile.focus.questionUnread") && <> · {t("mobile.focus.untested")}</>}</small>
                     <p className="transcript-screen-note">{t("mobile.transcript.questionUnread")}</p>
                     <button type="button" className="transcript-screen-action" onClick={() => chooseView("terminal")}>{t("mobile.transcript.toTerminal")}</button>
@@ -3356,7 +3402,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
         </section>
         {indexLinkSheet}
         {artifactTarget && <ArtifactSheet tabId={tab.id} target={artifactTarget} onClose={() => setArtifactTarget(null)} />}
-        {!openStep && pinnedPrompt && <button className="readable-pinned-prompt" style={pinnedTop ? { top: pinnedTop + 6 } : undefined} aria-label={t("mobile.focus.lastPrompt")}
+        {!openStep && pinnedPrompt && <button ref={pinnedButton} className="readable-pinned-prompt" style={pinnedTop ? { top: pinnedTop + PINNED_PROMPT_GAP } : undefined} aria-label={t("mobile.focus.lastPrompt")}
           onClick={() => pinnedPromptEl.current?.scrollIntoView({ block: "start", behavior: "smooth" })}>
           <span className="readable-pinned-prompt-text">{pinnedPrompt}</span>
           {pinnedTime && <small className="transcript-time">{pinnedTime}</small>}
@@ -3690,7 +3736,9 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
                 ...(picker?.hidden ? [t("terminal.reader.modelListing")] : []),
                 ...(isUntested("agents.copilot.modelList") ? [t("mobile.focus.untested")] : []),
               ].join(" · ") }
-              : undefined}
+              : antigravity && shownStep?.options.some((option) => option.unavailable) && isUntested("agents.antigravity.planModels")
+                ? { text: t("mobile.focus.untested") }
+                : undefined}
         options={pickerOptions}
         waiting={t(!connected
           ? "mobile.model.waitingConnection"
@@ -3808,7 +3856,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       onPick={chooseLocation}
       onClose={() => { if (!locationMoving) setLocationSheet(false); }}
     />}
-    {statusSheet && <StatusSheet tab={tab} live={status} onLimits={rememberLimits} onClose={() => setStatusSheet(false)} signIn={signInWay} />}
+    {statusSheet && <StatusSheet tab={tab} live={status && { ...status, context: contextLeft }} onLimits={rememberLimits} onClose={() => setStatusSheet(false)} signIn={signInWay} />}
     {signInSheet && <SignInSheet
       tabId={tab.id}
       agent={agentLabel}

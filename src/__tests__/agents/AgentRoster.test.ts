@@ -98,6 +98,16 @@ describe("agentRosterFacts", () => {
     expect(agentRosterFacts(SCOPE, local, 1).model).toBe("qwen3:8b");
   });
 
+  it("never tags a local-model tab with a sentence off its screen: the model it was started on stands", () => {
+    const local: TabEntry = { key: "local-2", label: "Local", cmd: "opencode", cwd: "/p", kind: "local_agent", env: { [envName("LOCAL_MODEL")]: "qwen4:latest" } };
+    const ptyId = `${SCOPE}:${local.key}`;
+    useAgentModelsStore.setState({ screenByTab: { [ptyId]: "Print a te · Python cal Erbschafts Briefm…" }, byTab: { [ptyId]: "Print a te · Python cal" } });
+    expect(agentRosterFacts(SCOPE, local, 1).model).toBe("qwen4:latest");
+    // A model id the session itself prints still wins over the started one.
+    useAgentModelsStore.setState({ screenByTab: { [ptyId]: "gemma4:e4b" } });
+    expect(agentRosterFacts(SCOPE, local, 1).model).toBe("gemma4:e4b");
+  });
+
   it("carries only the PLAN / GOAL marks that are on, and asks both model sources to re-read", () => {
     useAgentModelsStore.setState({ modeByTab: { [PTY]: { plan: true, goal: false } } });
     const facts = agentRosterFacts(SCOPE, tab, 1);

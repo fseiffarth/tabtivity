@@ -36,6 +36,10 @@ export interface TranscriptTurn {
   background?: boolean;
   /** On a subagent: a Claude `Workflow` run whose handle lists its agents. */
   workflow?: boolean;
+  /** On a subagent: a helper the tab asked for, no tab (`helper` of the entry). */
+  helper?: boolean;
+  /** On a helper: its turn waits on the user's decision (`decision` of the entry). */
+  decision?: boolean;
   /** On a subagent: the linked worktree it works in, when not the project folder. */
   worktree?: TabWorktree;
   /** On an `answer`: the plan the agent put up for approval. */
@@ -232,7 +236,7 @@ function buildTurns(entries: readonly TranscriptEntry[]): TranscriptTurn[] {
       index,
       ...((entry.pending !== undefined ? entry.sentAt : entry.at) ? { stamp: entry.pending !== undefined ? entry.sentAt : entry.at } : {}),
       command: entry.kind === "prompt" ? withSetting(slashCommand(entry.text), entry.setting) : null,
-      ...(entry.kind === "agent" ? { subagent: entry.subagent, role: entry.role, ...(entry.finished ? { finished: true } : {}), ...(entry.running ? { running: true } : {}), ...(entry.background ? { background: true } : {}), ...(entry.workflow ? { workflow: true } : {}), ...(entry.worktree ? { worktree: entry.worktree } : {}) } : {}),
+      ...(entry.kind === "agent" ? { subagent: entry.subagent, role: entry.role, ...(entry.finished ? { finished: true } : {}), ...(entry.running ? { running: true } : {}), ...(entry.background ? { background: true } : {}), ...(entry.workflow ? { workflow: true } : {}), ...(entry.helper ? { helper: true } : {}), ...(entry.helper && entry.decision ? { decision: true } : {}), ...(entry.worktree ? { worktree: entry.worktree } : {}) } : {}),
       ...(entry.kind === "step" && stepRun ? { steps: stepRun } : {}),
       ...(entry.kind === "answer" && entry.plan === true ? { plan: true } : {}),
       ...(entry.kind === "answer" && entry.model ? { model: entry.model } : {}),

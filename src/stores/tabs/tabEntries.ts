@@ -328,6 +328,8 @@ export function restoreSavedTab(
     // The launch of a Tabby chat; in any other scope the block is ignored (a
     // project's layout file is attacker-controlled).
     ...(ctx.scope === ASSISTANT_SCOPE ? { assistant: readAssistantLaunch(t.assistant) } : {}),
+    // The phone a chat belongs to (absent: the desktop's); only a string, only here.
+    ...(ctx.scope === ASSISTANT_SCOPE && typeof t.assistantDevice === "string" ? { assistantDevice: t.assistantDevice } : {}),
     // A Host session never auto-resumes after a restart: it comes back
     // paused and waits for an explicit Resume (only in the root scope,
     // the one place the marker means anything).

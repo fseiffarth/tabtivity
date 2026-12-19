@@ -129,6 +129,17 @@ describe("the agent pane's Reader", () => {
     expect(screen.queryByRole("navigation", { name: "Subagents in this conversation" })).toBeNull();
   });
 
+  it("says under an answer who wrote it and copies it as written", async () => {
+    reader(host);
+    await screen.findByText("fix the parser");
+    const byline = host.querySelector<HTMLElement>(".terminal-reader-byline")!;
+    expect(byline.querySelector("strong")?.textContent).toBe("Claude");
+    expect(byline.querySelector(".terminal-reader-time")?.textContent).toMatch(/\d/);
+    fireEvent.click(within(byline).getByRole("button", { name: "Copy answer" }));
+    expect(await within(byline).findByRole("button", { name: "Copied" })).toBeTruthy();
+    expect(invoke).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ text: "Done — **two** changes." }));
+  });
+
   it("recovers the completed reply when Claude cannot save it and drops the copy once recorded", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const echo = "❯ what is a probe?";
@@ -1645,30 +1656,32 @@ describe("the Reader's live rows", () => {
     expect(facts.textContent).not.toContain("5h 29%");
     expect(screen.getByRole("button", { name: "week 6%" }).getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "week 6%" }));
-    expect(facts.querySelector(".terminal-reader-limit-bar")).toBeNull();
+    // In words only the context keeps its bar.
+    expect(facts.querySelectorAll(".terminal-reader-limit-bar")).toHaveLength(1);
     expect(facts.textContent).toContain("5h 29%");
   });
 
-  it("shows the context left as the limits do, words or a bar on their toggle, from the screen's line or the stored record", async () => {
+  it("shows the context left as the limits do, words or a bar on their toggle, from the stored record or the screen's line", async () => {
+    let usage: object | undefined;
     invoke.mockImplementation((command: string) => Promise.resolve(
-      command === "agent_tab_transcript" ? { ...transcript, truncated: false, usage: { contextLeft: 91 } } : []));
-    // The screen's own line wins; with none on screen the record fills the gap.
+      command === "agent_tab_transcript" ? { ...transcript, truncated: false, usage } : []));
+    // With no record the screen's line fills the gap.
     term = fakeTerminal(["> fix it", "", "✻ Thinking… (9s · ↓ 1.2k tokens · esc to interrupt)", ">", "~/p (develop) · Opus 4.1 · 85% context left"]);
     registerTerminal("p:agent-1", term);
     const first = reader(host);
     await screen.findByText("Opus is working…");
     const fact = () => host.querySelector<HTMLElement>(".terminal-reader-facts .terminal-reader-context-fact");
     expect(fact()?.textContent).toContain("85% context left");
-    expect(fact()?.querySelector(".terminal-reader-limit-bar")).toBeNull();
+    expect(fact()?.querySelector<HTMLElement>(".terminal-reader-limit-bar > span")?.style.width).toBe("85%");
     expect(fact()?.classList.contains("high")).toBe(false);
-    // Its click flips it, with the limits, to a bar of what is left.
+    // Its click flips it, with the limits, to the bar without the words.
     fireEvent.click(fact()!);
     expect(fact()?.textContent).not.toContain("85% context left");
     expect(fact()?.querySelector<HTMLElement>(".terminal-reader-limit-bar > span")?.style.width).toBe("85%");
     fireEvent.click(fact()!);
     first.unmount();
-    term = fakeTerminal(["> fix it", "", "✻ Thinking… (9s · ↓ 1.2k tokens · esc to interrupt)", ">", "~/p (develop) · Opus 4.1"]);
-    registerTerminal("p:agent-1", term);
+    // Claude's line counts down to its auto-compact window: the record wins.
+    usage = { contextLeft: 91 };
     reader(host);
     await waitFor(() => expect(fact()?.textContent).toContain("91% context left"));
     fireEvent.click(fact()!);

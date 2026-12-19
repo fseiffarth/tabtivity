@@ -106,7 +106,10 @@ Each project keeps its server's last 200 `window/logMessage`, `$/logTrace` and
 stderr lines in `Sessions` (not the session, so they outlive a server that
 died or never finished starting), redacted (`gh?_…`, `github_pat_…`,
 `Bearer …`) and cut to 500 characters; `copilot_diagnostics` serves them from
-memory. A failed launch spends no restart budget, so "not installed" stays
+memory. Completion outcomes join that log as one line per change of outcome
+(`completion: failed (<code>)`, `no suggestion`, `suggestions received`; never
+candidate text; cancelled and outdated requests left out), so a failing editor
+shows why in Details. A failed launch spends no restart budget, so "not installed" stays
 visible. The document is authorized before a server starts. Proxy and CA
 variables reach the server through bwrap's own environment, not its argument
 list. The AI switch turning off stops every server, and none starts while it

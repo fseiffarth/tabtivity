@@ -13,9 +13,14 @@
 //! whose field 8 lists one blob per turn, with the prompt as typed and its
 //! time. What is read: the prompts (the text inside `<user_query>`), the
 //! assistant's text parts, and — for the Diffs — the diff a `Write` or
-//! `StrReplace` result carries and the content a delete removed. Reasoning
-//! (stored empty), tool calls and their other results, and the user's
-//! `<user_info>` block never become chat. This build retries a turn once or
+//! `StrReplace` result carries and the content a delete removed. A chat read
+//! (`steps`, the chats') adds the tool calls as steps — the assistant's AI-SDK
+//! `tool-call` parts, finished by the `tool` message of the same call id
+//! (Cursor's `highLevelToolCallResult`: `success` or `error`, the lines an
+//! edit changed, a shell's exit code and output) — and the reasoning, which
+//! this build stores empty. That shape beyond the edits' fields was taken from
+//! the store's AI-SDK messages, not from a real chat with each tool
+//! (unverified). The user's `<user_info>` block never becomes chat. This build retries a turn once or
 //! more ("Your previous response was interrupted. Continue from where you left
 //! off.", then the answer again): that synthetic prompt is stepped over and an
 //! answer repeating the one before it is dropped.
@@ -63,7 +68,11 @@ use crate::services::agent_changes::{AgentChanges, FileChange};
 use crate::services::agent_chats::FolderChat;
 use crate::services::agent_session::{is_uuid_shaped, live_sessions_dir, project_live_sessions_dir, TAB_AGENT_ENV};
 use crate::services::agent_sqlite::{self, Limits};
-use crate::services::agent_transcript::{prompt_cut_off, transcript_entry, AgentTranscript};
+use crate::services::agent_transcript::steps::{
+    bound_steps, conversation_cut, first_line, head_lines, one_line, relativize, short_tool, step_entry, tail_lines, with_facts, DETAIL_LINES,
+    SUBJECT_CHARS,
+};
+use crate::services::agent_transcript::{prompt_cut_off, tool_name_ok, transcript_entry, AgentTranscript, StepFacts, TranscriptEntry};
 use crate::services::home_io::HomeDir;
 use crate::terminal::PtyOptions;
 
@@ -384,23 +393,137 @@ fn text_parts(message: &Value) -> String {
         .join("\n")
 }
 
-/// One turn of the chat: a prompt or an answer.
+/// One turn of the chat: a prompt or an answer, or — in a `steps` read — a
+/// tool call or reasoning, already an entry.
 struct Turn {
     role: &'static str,
     text: String,
+    entry: Option<TranscriptEntry>,
 }
 
-/// The chat's prompts and answers in order, and the model it last ran on.
-fn turns(store: &mut Store, root: &Root) -> (Vec<Turn>, Option<String>) {
+impl Turn {
+    fn said(role: &'static str, text: String) -> Self {
+        Turn { role, text, entry: None }
+    }
+}
+
+/// A Cursor tool's shared name (`steps`' OpenCode vocabulary), any other by
+/// its own name lowercased. `None` for a subagent (`Task`: not read).
+fn cursor_tool(name: &str) -> Option<String> {
+    if !tool_name_ok(name) {
+        return None;
+    }
+    let shared = match name {
+        "Task" => return None,
+        "Read" | "ReadFile" => "read",
+        "Write" => "write",
+        "StrReplace" | "MultiStrReplace" | "Edit" | "ApplyPatch" => "edit",
+        "Shell" | "Bash" | "RunTerminalCommand" => "bash",
+        "Grep" => "grep",
+        "Glob" => "glob",
+        "LS" | "ListDir" => "ls",
+        "WebSearch" => "websearch",
+        "WebFetch" => "webfetch",
+        "TodoWrite" | "UpdateTodos" => "todowrite",
+        other => return Some(short_tool(other)),
+    };
+    Some(shared.to_string())
+}
+
+/// An assistant message's tool calls as steps, by call id: its `tool-call`
+/// parts (`toolCallId`, `toolName`, `args` or `input`). A `CallDynamicTool`
+/// goes by the tool it names.
+fn cursor_calls(message: &Value) -> Vec<(String, TranscriptEntry)> {
+    let parts = message.get("content").and_then(Value::as_array).into_iter().flatten();
+    parts
+        .filter(|part| part.get("type").and_then(Value::as_str) == Some("tool-call"))
+        .filter_map(|part| {
+            let id = part.get("toolCallId")?.as_str()?.to_string();
+            let args = part.get("args").or_else(|| part.get("input")).unwrap_or(&Value::Null);
+            let field = |keys: &[&str]| keys.iter().find_map(|key| args.get(*key).and_then(Value::as_str));
+            let mut name = part.get("toolName")?.as_str()?;
+            if name == "CallDynamicTool" {
+                name = field(&["toolName", "name"]).unwrap_or(name);
+            }
+            let tool = cursor_tool(name)?;
+            let subject = match tool.as_str() {
+                "read" | "write" | "edit" => field(&["path", "file_path", "target_file"]),
+                "ls" => field(&["path", "target_directory"]),
+                "bash" => field(&["description"]).or_else(|| field(&["command"]).and_then(|c| c.lines().map(str::trim).find(|l| !l.is_empty()))),
+                "grep" | "glob" => field(&["pattern", "glob_pattern", "query"]),
+                "webfetch" => field(&["url"]),
+                "websearch" => field(&["search_term", "query"]),
+                _ => None,
+            }
+            .and_then(|raw| one_line(raw, SUBJECT_CHARS));
+            let mut entry = step_entry(&tool, subject.as_deref(), None)?;
+            if tool == "bash" {
+                with_facts(&mut entry, StepFacts { command: field(&["command"]).and_then(first_line), ..Default::default() });
+            }
+            Some((id, entry))
+        })
+        .collect()
+}
+
+/// The call id a `tool` message answers: its `tool-result` part's.
+fn result_call(message: &Value) -> Option<&str> {
+    let parts = message.get("content").and_then(Value::as_array)?;
+    parts.iter().find(|part| part.get("type").and_then(Value::as_str) == Some("tool-result"))?.get("toolCallId")?.as_str()
+}
+
+/// What a Cursor call came to, from its `tool` message: the
+/// `highLevelToolCallResult` (`isError`; `output.success`, or no `success` for
+/// a call that failed), and the `tool-result` part's own words.
+fn cursor_result(entry: &mut TranscriptEntry, message: &Value) {
+    let tool = entry.role.clone().unwrap_or_default();
+    let high = message.pointer("/providerOptions/cursor/highLevelToolCallResult");
+    let output = high.and_then(|high| high.get("output")).filter(|output| output.is_object());
+    let success = output.and_then(|output| output.get("success"));
+    let failure = output.and_then(|output| output.get("error"));
+    let error = high.and_then(|high| high.get("isError")).and_then(Value::as_bool) == Some(true) || (output.is_some() && success.is_none());
+    let part = message.get("content").and_then(Value::as_array).into_iter().flatten().find(|part| part.get("type").and_then(Value::as_str) == Some("tool-result"));
+    let said = part
+        .and_then(|part| part.get("result").and_then(Value::as_str).or_else(|| part.pointer("/output/value").and_then(Value::as_str)))
+        .unwrap_or_default();
+    let mut facts = entry.step.take().unwrap_or_default();
+    let ran = success.or(failure);
+    let text = |key: &str| ran.and_then(|ran| ran.get(key)).and_then(Value::as_str).unwrap_or_default();
+    match tool.as_str() {
+        "edit" | "write" if !error => {
+            let lines = |key: &str| success.and_then(|s| s.get(key)).and_then(Value::as_u64);
+            (facts.added, facts.removed) = (lines("linesAdded"), lines("linesRemoved"));
+        }
+        "bash" => {
+            facts.exit = ran.and_then(|ran| ran.get("exitCode").or_else(|| ran.get("exit_code"))).and_then(Value::as_i64);
+            let out = [text("stdout"), text("stderr")].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n");
+            facts.detail = Some(tail_lines(if out.is_empty() { said } else { &out }, DETAIL_LINES));
+        }
+        _ => {}
+    }
+    if error && facts.detail.as_deref().is_none_or(|detail| detail.trim().is_empty()) {
+        let words = failure.and_then(|f| f.get("message").or_else(|| f.get("error")).and_then(Value::as_str).or_else(|| f.as_str())).unwrap_or(said);
+        facts.detail = Some(head_lines(words, DETAIL_LINES));
+    }
+    entry.error = error;
+    entry.running = false;
+    with_facts(entry, facts);
+}
+
+/// The chat's prompts and answers in order, and the model it last ran on;
+/// with `steps`, its tool calls and reasoning among them. Tool results are
+/// read in a pass of their own, so a chat of large ones never leaves the
+/// conversation short.
+fn turns(store: &mut Store, root: &Root, steps: bool) -> (Vec<Turn>, Option<String>) {
     let mut out: Vec<Turn> = Vec::new();
     let mut model = None;
+    let mut calls: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for id in &root.messages {
         let Some(message) = store.json(id, Take::NoTools) else { continue };
         match message.get("role").and_then(Value::as_str) {
             Some("user") => {
                 // A string is `<user_info>` or the retry's synthetic prompt.
                 if let Some(prompt) = user_query(&text_parts(&message)).filter(|prompt| !prompt.is_empty()) {
-                    out.push(Turn { role: "prompt", text: prompt.to_string() });
+                    out.push(Turn::said("prompt", prompt.to_string()));
                 }
             }
             Some("assistant") => {
@@ -414,13 +537,56 @@ fn turns(store: &mut Store, root: &Root) -> (Vec<Turn>, Option<String>) {
                 {
                     model = Some(name.to_string());
                 }
+                if steps {
+                    let reasoning: Vec<&str> = message
+                        .get("content")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter(|part| part.get("type").and_then(Value::as_str) == Some("reasoning"))
+                        .filter_map(|part| part.get("text").and_then(Value::as_str))
+                        .filter(|text| !text.trim().is_empty())
+                        .collect();
+                    if let Some(entry) = transcript_entry("thinking", &reasoning.join("\n\n"), None) {
+                        out.push(Turn { role: "thinking", text: String::new(), entry: Some(entry) });
+                    }
+                }
                 let text = text_parts(&message);
                 // The retry answers the same words again.
-                if !text.trim().is_empty() && !out.last().is_some_and(|last| last.role == "answer" && last.text == text) {
-                    out.push(Turn { role: "answer", text });
+                let said_last = out.iter().rev().find(|turn| turn.entry.is_none());
+                if !text.trim().is_empty() && !said_last.is_some_and(|last| last.role == "answer" && last.text == text) {
+                    out.push(Turn::said("answer", text));
+                }
+                if steps {
+                    for (call, entry) in cursor_calls(&message) {
+                        calls.entry(call).or_insert_with(|| {
+                            out.push(Turn { role: "step", text: String::new(), entry: Some(entry) });
+                            out.len() - 1
+                        });
+                    }
                 }
             }
             _ => {}
+        }
+    }
+    if steps && !calls.is_empty() {
+        store.spent = 0;
+        let mut done = std::collections::HashSet::new();
+        for id in &root.messages {
+            let Some(message) = store.json(id, Take::Tools) else { continue };
+            let Some(&at) = result_call(&message).and_then(|call| calls.get(call)) else { continue };
+            if let Some(entry) = out[at].entry.as_mut() {
+                cursor_result(entry, &message);
+                done.insert(at);
+            }
+        }
+        // A call with no result yet is running in the latest turn, and was
+        // cut off in an earlier one.
+        let turn_start = out.iter().rposition(|turn| turn.role == "prompt").unwrap_or(0);
+        for &at in calls.values().filter(|at| !done.contains(*at)) {
+            if let Some(entry) = out[at].entry.as_mut() {
+                entry.running = at > turn_start;
+            }
         }
     }
     (out, model)
@@ -434,8 +600,12 @@ fn empty(version: String, previous: Option<&str>) -> AgentTranscript {
     AgentTranscript { available: true, unchanged: previous == Some(version.as_str()), version: Some(version), ..Default::default() }
 }
 
-/// The chat's transcript; `went_by` is what else the read went by, part of its version.
-fn read(chat: &Chat, went_by: &str, version: Option<&str>, limit: usize) -> Option<AgentTranscript> {
+/// The chat's transcript; `went_by` is what else the read went by, part of
+/// its version. `steps` (the chats'): with its tool calls and reasoning,
+/// `limit` counting only prompts and answers, paths made relative to
+/// `directory`.
+fn read(chat: &Chat, directory: &str, went_by: &str, version: Option<&str>, limit: usize, steps: bool) -> Option<AgentTranscript> {
+    let went_by = if steps { format!("{went_by}:steps") } else { went_by.to_string() };
     let tag = crate::digest::sha256_hex(went_by.as_bytes());
     // Before its first prompt a chat has no database.
     let Some(mut store) = Store::open(chat) else {
@@ -449,7 +619,7 @@ fn read(chat: &Chat, went_by: &str, version: Option<&str>, limit: usize) -> Opti
     if out.unchanged {
         return Some(out);
     }
-    let (turns, model) = turns(&mut store, &root);
+    let (turns, model) = turns(&mut store, &root, steps);
     out.model = model;
     // The typed prompts' times line up with the prompts only when there are as many.
     let times: Vec<Option<i64>> = if turns.iter().filter(|t| t.role == "prompt").count() == root.turns.len() {
@@ -459,13 +629,26 @@ fn read(chat: &Chat, went_by: &str, version: Option<&str>, limit: usize) -> Opti
     };
     let mut prompt = 0;
     for turn in turns {
+        if let Some(entry) = turn.entry {
+            out.entries.push(entry);
+            continue;
+        }
         let at = (turn.role == "prompt").then(|| {
             prompt += 1;
             times.get(prompt - 1).copied().flatten().map(iso)
         });
         out.entries.extend(transcript_entry(turn.role, &turn.text, at.flatten()));
     }
-    if out.entries.len() > limit {
+    if steps {
+        let drop = conversation_cut(&out.entries, limit);
+        if drop > 0 {
+            out.truncated = true;
+            out.cut_prompt = prompt_cut_off(&out.entries, drop);
+            out.entries.drain(..drop);
+        }
+        bound_steps(&mut out.entries);
+        relativize(&mut out.entries, Some(normal(directory)));
+    } else if out.entries.len() > limit {
         let drop = out.entries.len() - limit;
         out.truncated = true;
         out.cut_prompt = prompt_cut_off(&out.entries, drop);
@@ -517,20 +700,22 @@ fn tab_chat<'a>(found: &'a [Chat], since: Option<i64>, own: Option<&Recorded>) -
     newest.or_else(|| own.and_then(|own| found.iter().find(|c| c.id == own.id)))
 }
 
-/// The tab's chat in `directory`: see [`tab_chat`].
-pub fn transcript(home: &Path, directory: &str, since: Option<i64>, own: Option<&Recorded>, version: Option<&str>, limit: usize) -> AgentTranscript {
+/// The tab's chat in `directory`: see [`tab_chat`]. `steps`: the chats' read,
+/// with tool calls and reasoning.
+pub fn transcript(home: &Path, directory: &str, since: Option<i64>, own: Option<&Recorded>, version: Option<&str>, limit: usize, steps: bool) -> AgentTranscript {
     let found = folder_chats_all(home, directory);
     let read = match tab_chat(&found, since, own) {
-        Some(chat) => read(chat, &format!("{since:?}:{own:?}"), version, limit),
+        Some(chat) => read(chat, directory, &format!("{since:?}:{own:?}"), version, limit, steps),
         None => Some(empty(format!("cursor:new:{}:{since:?}:{limit}", crate::digest::sha256_hex(directory.as_bytes())), version)),
     };
     read.unwrap_or_else(|| AgentTranscript::unavailable("no_transcript"))
 }
 
-/// The folder's earlier chat `id`, picked in the Resume menu.
-pub fn chat(home: &Path, directory: &str, id: &str, version: Option<&str>, limit: usize) -> AgentTranscript {
+/// The folder's earlier chat `id`, picked in the Resume menu; `steps` as
+/// [`transcript`].
+pub fn chat(home: &Path, directory: &str, id: &str, version: Option<&str>, limit: usize, steps: bool) -> AgentTranscript {
     folder_chat_of(home, directory, id)
-        .and_then(|chat| read(&chat, "chat", version, limit))
+        .and_then(|chat| read(&chat, directory, "chat", version, limit, steps))
         .unwrap_or_else(|| AgentTranscript::unavailable("no_transcript"))
 }
 
@@ -569,7 +754,7 @@ pub fn folder_chats(home: &Path, directory: &str, offset: usize, limit: usize, s
                 (first, at, last)
             }
             None => {
-                let (all, _) = turns(&mut store, &root);
+                let (all, _) = turns(&mut store, &root, false);
                 let mut prompts = all.into_iter().filter(|t| t.role == "prompt").map(|t| t.text);
                 let Some(first) = prompts.next() else { continue };
                 let last = prompts.next_back().filter(|text| *text != first);

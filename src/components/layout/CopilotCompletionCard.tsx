@@ -11,6 +11,7 @@ import { Toggle } from "../common/Toggle";
 import { UntestedTag } from "../common/UntestedTag";
 import { SettingsAdvanced, SettingsCard } from "./settingsUi";
 import { openExternalUrl } from "../../lib/externalLinks";
+import { copyText } from "../../lib/terminal/copyText";
 
 /** Backend `copilot_setup`. */
 interface CopilotSetup { supported: boolean; installed: boolean; installCommand: string | null }
@@ -32,13 +33,31 @@ function CopilotDiagnostics({ projectId }: { projectId: string }) {
   const t = useT();
   const [lines, setLines] = useState<string[] | null>(null);
   const [unavailable, setUnavailable] = useState(false);
+  // When the log was last read: a Refresh that brings no new line still
+  // shows it ran.
+  const [readAt, setReadAt] = useState<Date | null>(null);
   const load = useCallback(() => {
     setUnavailable(false);
     invoke<{ lines?: unknown }>("copilot_diagnostics", { projectId })
-      .then((d) => setLines(Array.isArray(d?.lines) ? d.lines.filter((l): l is string => typeof l === "string") : []))
+      .then((d) => {
+        setLines(Array.isArray(d?.lines) ? d.lines.filter((l): l is string => typeof l === "string") : []);
+        setReadAt(new Date());
+      })
       .catch(() => { setLines(null); setUnavailable(true); });
   }, [projectId]);
   useEffect(load, [load]);
+  // The window is user-select: none and a selection inside a scrolled box is
+  // hard to make reach its last line, so the whole log copies in one press.
+  const [copied, setCopied] = useState(false);
+  const copy = useCallback(() => {
+    if (!lines?.length) return;
+    void copyText(lines.join("\n")).then(() => setCopied(true), () => setCopied(false));
+  }, [lines]);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
   return (
     <>
       {unavailable ? <p className="settings-help">{t("settings.copilotDetailsUnavailable")}</p>
@@ -47,6 +66,16 @@ function CopilotDiagnostics({ projectId }: { projectId: string }) {
         : <pre className="ollama-install-log">{lines.join("\n")}</pre>}
       <div className="ollama-install-cmd-row">
         <button type="button" className="ollama-action-btn" onClick={load}>{t("settings.copilotDetailsRefresh")}</button>
+        {lines && lines.length > 0 && (
+          <button type="button" className="ollama-action-btn" onClick={copy}>
+            {copied ? t("settings.copilotDetailsCopied") : t("common.copy")}
+          </button>
+        )}
+        {readAt && !unavailable && (
+          <span className="settings-help">
+            {t("settings.copilotDetailsReadAt", { time: readAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) })}
+          </span>
+        )}
       </div>
     </>
   );

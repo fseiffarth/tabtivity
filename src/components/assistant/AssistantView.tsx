@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { isAiOffRefusal } from "../../lib/aiSwitch";
-import { ASSISTANT_DEFAULT_MODEL, ASSISTANT_SCOPE, assistantModelRows, type AssistantModelRow } from "../../lib/assistant";
+import { ASSISTANT_DEFAULT_MODEL, ASSISTANT_SCOPE, assistantModelRows, isDesktopAssistantChat, type AssistantModelRow } from "../../lib/assistant";
 import { useT } from "../../lib/i18n";
 import { useAssistantViewStore } from "../../stores/assistantView";
 import {
@@ -69,7 +69,10 @@ export function AssistantView() {
     };
   }, []);
 
-  const chats = useTabsStore((s) => s.tabsByScope[ASSISTANT_SCOPE]);
+  const scopeChats = useTabsStore((s) => s.tabsByScope[ASSISTANT_SCOPE]);
+  // Tabby is one chat per device: the desktop shows its own chats, never a
+  // phone's (`isDesktopAssistantChat`).
+  const chats = useMemo(() => scopeChats?.filter(isDesktopAssistantChat), [scopeChats]);
   const selectedKey = useAssistantViewStore((s) => s.selectedKey);
   // The chat a jump named, else the newest (the scope holds them oldest first).
   const chat = chats?.find((c) => c.key === selectedKey) ?? chats?.[chats.length - 1];

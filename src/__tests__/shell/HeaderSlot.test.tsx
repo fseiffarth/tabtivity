@@ -94,14 +94,14 @@ describe("HeaderSlot", () => {
   it("right-click offers to fold a pinned item and saves the override", () => {
     render(<HeaderSlot id="mail"><i data-testid="mail" /></HeaderSlot>);
     fireEvent.contextMenu(screen.getByTestId("mail"));
-    fireEvent.click(screen.getByText("Hide behind the ‹ chevron"));
+    fireEvent.click(screen.getByText("Hide behind the › chevron"));
     expect(updateSettings).toHaveBeenCalledWith({ header_pins: { mail: false } });
   });
 
   it("right-click offers to pin a folded item", () => {
     render(<HeaderSlot id="battery"><i data-testid="battery" /></HeaderSlot>);
     fireEvent.contextMenu(screen.getByTestId("battery"));
-    fireEvent.click(screen.getByText("Always show in the top bar"));
+    fireEvent.click(screen.getByText("Always show in the status bar"));
     expect(updateSettings).toHaveBeenCalledWith({ header_pins: { battery: true } });
   });
 
@@ -112,7 +112,7 @@ describe("HeaderSlot", () => {
       </HeaderSlot>,
     );
     fireEvent.contextMenu(screen.getByTestId("inner"));
-    expect(screen.queryByText("Hide behind the ‹ chevron")).toBeNull();
+    expect(screen.queryByText("Hide behind the › chevron")).toBeNull();
   });
 
   it("folds an icon dropped on the collapsed chevron, opening the folded icons on the way", () => {

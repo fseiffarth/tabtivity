@@ -178,17 +178,27 @@ export function agentTabModelTag(
   screenByTab: Record<string, string> = {},
 ): string | undefined {
   const ptyId = `${scope}:${tab.key}`;
-  const live = screenByTab[ptyId];
+  // A local-model tab drives one Ollama id (`qwen4:latest`): a reading that is
+  // a sentence — another session's prompt or title the screen parser took for
+  // the model row — is not a model, and the id it was started on stands.
+  const local = tab.kind === "local_agent";
+  const usable = (tag: string | undefined) => (tag && (!local || LOCAL_MODEL_ID.test(tag)) ? tag : undefined);
+  const live = usable(screenByTab[ptyId]);
   if (live) return live;
   const term = terminalFor(ptyId);
-  const shown = term && screenModelTag(term.buffer.active, agentTabLabel(tab));
+  const shown = usable(term ? screenModelTag(term.buffer.active, agentTabLabel(tab)) : undefined);
   if (shown) return shown;
   // Claude's slug is put in the screen's words, so a tag reads the same
   // whichever source answered.
   const read = byTab[ptyId];
-  if (read) return transcriptModelTag(read, isClaudeCommand(tab.cmd) ? "claude" : isAntigravityTab(agentTabLabel(tab)) ? "antigravity" : undefined);
-  return tab.kind === "local_agent" ? tab.env?.[envName("LOCAL_MODEL")] : undefined;
+  const tagged = read && usable(transcriptModelTag(read, isClaudeCommand(tab.cmd) ? "claude" : isAntigravityTab(agentTabLabel(tab)) ? "antigravity" : undefined));
+  if (tagged) return tagged;
+  return local ? tab.env?.[envName("LOCAL_MODEL")] : undefined;
 }
+
+/** What a local model's id looks like: one word of letters, digits and
+ *  `. _ : / @ + -`, never a phrase. */
+const LOCAL_MODEL_ID = /^[\w.:/@+-]{1,96}$/;
 
 /** `agentTabModelTag` for a component, woken only by this tab's own readings:
  * the maps are replaced whole, so a subscription to one would re-render on

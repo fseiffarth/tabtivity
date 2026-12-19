@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LESSON_CATEGORIES, LESSONS } from "../../lib/lessons";
+import { LESSON_CATEGORIES, LESSONS, lessonOffered } from "../../lib/lessons";
 import { REWARD_KEYS, isInteractive, rewardKey, taskClickSelector } from "../../lib/tour";
 import { translate } from "../../lib/i18n";
 
@@ -8,6 +8,13 @@ const t = (key: Parameters<typeof translate>[1]) => translate("en", key);
 const PLACEMENTS = new Set(["top", "bottom", "left", "right"]);
 
 describe("LESSONS catalog", () => {
+  it("offers the other-runtimes lesson only with that experiment on", () => {
+    const hidden = (settings: Parameters<typeof lessonOffered>[1]) =>
+      LESSONS.filter((l) => !lessonOffered(l, settings)).map((l) => l.id);
+    expect(hidden({})).toEqual(["local-runtimes"]);
+    expect(hidden({ other_runtimes: true })).toEqual([]);
+  });
+
   it("covers the requested lessons with unique ids, ordered easy → hard", () => {
     const ids = LESSONS.map((l) => l.id);
     expect(new Set(ids).size).toBe(ids.length);

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { goBack } from "../backStack";
 import { FileImageIcon } from "../../../src/components/common/icons/Icon";
-import { ArchiveIcon, BranchIcon, ChevronLeftIcon, ClockIcon, DiffIcon, PlusIcon, SearchIcon, SidebarIcon, UndoIcon, WindowIcon } from "../glyphs";
+import { ArchiveIcon, BranchIcon, ChevronLeftIcon, ClockIcon, DiffIcon, ListIcon, PlusIcon, SearchIcon, SidebarIcon, UndoIcon, WindowIcon } from "../glyphs";
 import { AGENT_SORTS, DEFAULT_AGENT_SORT, isAgentSort, sortAgentTabs, type AgentSort } from "../../../shared/agentSort";
 import { DivergedSheet } from "./DivergedSheet";
+import { BoardSheet } from "./BoardSheet";
 import { GitSheet } from "./GitSheet";
 import { ApiError, MAX_INBOX_FILE, TAB_CREATE_TIMEOUT, activateScope, api, archiveTab, clearOutbox, closeTab, restoreArchivedTab, deleteOutboxFile, getProjectDetail, PROJECT_DETAIL_POLL, listOutbox, lookUpFileRow, reopenTab, reorderTab, type AgentRow, type ArchivedTabRow, type ClosedTabRow, type CreateVerdict, type ProjectHost, type OutboxFile, type ProjectDetail, type TabPlace, type TabRow, type ViewerScope } from "../api";
 import { OUTBOX_POLL, sameOutbox } from "../outbox";
@@ -244,6 +245,8 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
   /** The read-only git overview (`GitSheet`), for a project scope only: a box
    * or the root console has no repo of its own. */
   const [gitOpen, setGitOpen] = useState(false);
+  /** The read-only tab-message Board (`BoardSheet`), offered with git: a project scope only. */
+  const [boardOpen, setBoardOpen] = useState(false);
   /** The Diverged list (`DivergedSheet`), for a remote project with a local copy. */
   const [divergedOpen, setDivergedOpen] = useState(false);
   const screenRef = useRef<HTMLElement | null>(null);
@@ -950,6 +953,7 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
         {isUntested("mobile.project.sortMenu") && <p className="project-menu-note"><span className="untested">{t("mobile.newTab.untested")}</span></p>}
       </div>
     </div>}
+    {boardOpen && detail && <BoardSheet projectId={id} label={detail.project.label} onClose={() => setBoardOpen(false)} />}
     {gitOpen && detail && <GitSheet projectId={id} label={detail.project.label} onClose={() => setGitOpen(false)} />}
     {divergedOpen && detail && <DivergedSheet projectId={id} label={detail.project.label} onClose={() => setDivergedOpen(false)} onChanged={() => void load()} />}
     {/* Only once the host has answered: `!detail?.desktop_available` was also
@@ -1161,6 +1165,10 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
           role="menuitem"
           onClick={() => { setDrawerOpen(false); setGitOpen(true); }}
         ><span aria-hidden="true" className="project-menu-icon"><BranchIcon size="1em" /></span><span><strong>{t("mobile.gitSheet.menu")}</strong>{isUntested("mobile.project.gitOverview") && <span className="untested">{t("mobile.newTab.untested")}</span>}</span></button>}
+        {gitOffered && <button
+          role="menuitem"
+          onClick={() => { setDrawerOpen(false); setBoardOpen(true); }}
+        ><span aria-hidden="true" className="project-menu-icon"><ListIcon size="1em" /></span><span><strong>{t("mobile.board.menu")}</strong>{isUntested("mobile.project.board") && <span className="untested">{t("mobile.newTab.untested")}</span>}</span></button>}
         {divergedOffered && <button
           role="menuitem"
           onClick={() => { setDrawerOpen(false); setDivergedOpen(true); }}
