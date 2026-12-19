@@ -112,7 +112,7 @@ describe("ModelView measure picks (real core)", () => {
     });
     expect(screen.getByText(/^Distance /)).toBeTruthy();
 
-    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.keyDown(document.querySelector("canvas")!, { key: "Escape" });
     await waitFor(() => expect(screen.queryByText(/^Distance /)).toBeNull());
   });
 });
