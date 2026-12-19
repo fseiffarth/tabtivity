@@ -2,6 +2,8 @@ import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode, typ
 import { useT } from "../../lib/i18n";
 import type { FileEntry } from "../../lib/viewers/fileUtils";
 import type { DockAgent } from "../../lib/agents/subagentDock";
+import { basename } from "../../lib/paths";
+import type { EditedFile } from "../../../mobile-web/src/terminal/workSteps";
 import { withoutInboxReferences } from "../../../mobile-web/src/terminal/inboxRefs";
 import { UntestedTag } from "../common/UntestedTag";
 import { FileIcon } from "../common/icons/FileIcon";
@@ -14,6 +16,7 @@ export const READER_OVERVIEW_MIN_WIDTH = 1360;
 /** How many of each list show before its Show all. */
 const PROMPTS_SHOWN = 10;
 const FILES_SHOWN = 8;
+const DIFFS_SHOWN = 8;
 const FINISHED_SHOWN = 4;
 
 /** A prompt bubble, or a slash command that ran as one; and an answer's
@@ -68,11 +71,12 @@ function readingAt(list: HTMLElement, prompts: readonly OutlinePrompt[]): { prom
 /**
  * The session beside its chat, where the pane is wide enough: the prompts on
  * one line through time, the one being read opened onto its answer's headings,
- * then the files the conversation names and its subagents, each a way there. The desktop's twin of the iPad chat's overview
+ * then the files the conversation names, the files its edits changed (each
+ * opening Diffs there) and its subagents, each a way there. The desktop's twin of the iPad chat's overview
  * (`ChatOverview`). It follows the chat's scroll itself, so a scroll never
  * re-renders the Reader.
  */
-export function ReaderOverview({ listRef, turns, pending, agents, onAgent, files, onFile, onHide }: {
+export function ReaderOverview({ listRef, turns, pending, agents, onAgent, files, onFile, diffs, onDiff, onHide }: {
   listRef: RefObject<HTMLElement>;
   /** What the chat draws: a change means its outline is read again. */
   turns: unknown;
@@ -82,6 +86,10 @@ export function ReaderOverview({ listRef, turns, pending, agents, onAgent, files
   onAgent: (agent: DockAgent) => void;
   files: readonly ReaderFile[];
   onFile: (entry: FileEntry) => void;
+  /** The files the chat's edits changed, the last edited first; empty where
+   *  the pane has no Diffs tab to open. */
+  diffs: readonly EditedFile[];
+  onDiff: (path: string) => void;
   onHide: () => void;
 }) {
   const t = useT();
@@ -131,6 +139,7 @@ export function ReaderOverview({ listRef, turns, pending, agents, onAgent, files
   const from = all.has("prompts") ? 0 : Math.max(0, Math.min(prompts.length - PROMPTS_SHOWN, active));
   const headings = prompts[active]?.headings ?? [];
   const shownFiles = all.has("files") ? files : files.slice(0, FILES_SHOWN);
+  const shownDiffs = all.has("diffs") ? diffs : diffs.slice(0, DIFFS_SHOWN);
   const running = agents?.filter((agent) => agent.atWork) ?? [];
   const done = agents?.filter((agent) => !agent.atWork).reverse() ?? [];
   const shownAgents = [...running, ...(all.has("agents") ? done : done.slice(0, FINISHED_SHOWN))];
@@ -176,6 +185,16 @@ export function ReaderOverview({ listRef, turns, pending, agents, onAgent, files
           <span className="reader-overview-text">{file.entry.name}</span>
         </button>
       )), files.length - shownFiles.length, files.length)}
+      {diffs.length > 0 && section("diffs", t("terminal.reader.overviewDiffs", { count: diffs.length }), shownDiffs.map((diff) => {
+        const name = basename(diff.path);
+        return (
+          <button type="button" key={diff.path} className="reader-overview-row" title={diff.path} onClick={() => onDiff(diff.path)}>
+            <FileIcon ext={/\.[^./\\]+$/u.exec(name)?.[0].toLowerCase() ?? null} size={15} />
+            <span className="reader-overview-text">{name}</span>
+            <small className="reader-overview-lines"><span className="added">+{diff.added}</span> <span className="removed">−{diff.removed}</span></small>
+          </button>
+        );
+      }), diffs.length - shownDiffs.length, diffs.length)}
       {agentCount > 0 && section("agents", t("mobile.subagent.index", { count: agentCount }), shownAgents.map((agent) => (
         <button type="button" key={agent.key} className={`reader-overview-row${agent.selected ? " active" : ""}`} aria-current={agent.selected || undefined} disabled={!agent.token} title={agent.task} onClick={() => onAgent(agent)}>
           {agent.atWork ? <AssistantIcon size={15} /> : <CheckIcon size={15} />}
@@ -185,7 +204,7 @@ export function ReaderOverview({ listRef, turns, pending, agents, onAgent, files
             : agent.role && <small>{agent.role}</small>}
         </button>
       )), agentCount - shownAgents.length, agentCount)}
-      {prompts.length + files.length + agentCount === 0 && <p className="sp-note">{t("terminal.reader.overviewEmpty")}</p>}
+      {prompts.length + files.length + diffs.length + agentCount === 0 && <p className="sp-note">{t("terminal.reader.overviewEmpty")}</p>}
     </aside>
   );
 }

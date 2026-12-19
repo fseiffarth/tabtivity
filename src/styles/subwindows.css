@@ -2723,6 +2723,8 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
 .reader-overview-row:hover:not(:disabled) { color: var(--text-primary); background: var(--bg-hover); }
 .reader-overview-row:disabled { opacity: 0.7; cursor: var(--cur-default, default); }
 .reader-overview-row.more { color: var(--text-muted); }
+.reader-overview-lines > .added { color: var(--success); }
+.reader-overview-lines > .removed { color: var(--danger); }
 /* The prompts on one line through time; the one being read opens onto the
    headings of its answer. */
 .reader-overview-line { position: relative; }

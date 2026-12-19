@@ -133,7 +133,7 @@ import { insertIntoReader, onReaderInsert, pasteIntoAgentBox, spliceSpaced } fro
 import { compactTokens, inWorkflow, openSubagent, openSubagentRunning, siblingPosition, splitByWork, stepSibling, subagentAtWork, workingElapsed, workingModelName, type SubagentStep } from "../../../mobile-web/src/terminal/subagents";
 import { chatLinksOf, type ChatLink } from "../../../mobile-web/src/terminal/chatLinks";
 import { COMMAND_SEPARATOR, commandArgsInline, commandRuns, commandSettingKey, pinnedPromptText, readableCommandLabel, slashCommand, stepText, transcriptTurns, type TranscriptTurn, type TurnStep } from "../../../mobile-web/src/terminal/transcriptTurns";
-import { blockIndex, blockLive, workBlocks } from "../../../mobile-web/src/terminal/workSteps";
+import { blockIndex, blockLive, editedFiles, workBlocks } from "../../../mobile-web/src/terminal/workSteps";
 import { WorkBlockCard } from "../../../mobile-web/src/components/WorkBlockCard";
 import { afterClear, clearMark } from "../../../mobile-web/src/terminal/clearedSession";
 import { recordedRun, recordsPrompt } from "../../../mobile-web/src/terminal/pendingPrompts";
@@ -2961,6 +2961,9 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     setChangesPick({ path, at: Date.now() });
     onShowChanges();
   } : undefined;
+  /** The overview's Diffs: where a work block's Diff would open them. */
+  const diffsOffered = !!onShowChanges && !openStep;
+  const overviewDiffs = useMemo(() => (diffsOffered ? editedFiles(turns) : []), [diffsOffered, turns]);
   // Each prompt's sender, off the project's prompt history (which the phone's
   // sends, the composer's and adopted terminal prompts all reach). Not on a
   // subagent's conversation: its brief was the agent's, not a screen's.
@@ -3818,6 +3821,8 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
           onAgent={(agent) => pickDocked(agent, false)}
           files={readerFiles}
           onFile={openInboxEntry}
+          diffs={overviewDiffs}
+          onDiff={(path) => showChangesOf?.(path)}
           onHide={() => setOverview(false)}
         />
       ) : overviewOffered && (

@@ -139,8 +139,10 @@ button copies it and **→** continues from it in a new chat.
 
 On a wide pane, **In this chat** stands at the right: your prompts in order,
 the one you are reading opened onto the headings of its answer, then the files
-the conversation names and its subagents. Click a prompt or a heading to scroll
-there, a file to open it in **Data**, a subagent to open its conversation. **›**
+the conversation names, **Diffs** (the files its edits changed, the last edited
+first, with the lines added and removed) and its subagents. Click a prompt or a
+heading to scroll there, a file to open it in **Data**, a diff to open the
+**Diffs** tab at that file, a subagent to open its conversation. **›**
 hides it and the **Overview** button at the top right brings it back; the choice
 is remembered. On a narrower pane only the chat shows.
 

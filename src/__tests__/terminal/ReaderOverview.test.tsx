@@ -24,7 +24,7 @@ function chat(): HTMLDivElement {
 function overview(props: Partial<Parameters<typeof ReaderOverview>[0]> = {}, list: HTMLDivElement | null = chat()) {
   const listRef = createRef<HTMLElement>() as { current: HTMLElement | null };
   listRef.current = list;
-  render(<ReaderOverview listRef={listRef} turns={0} pending={0} agents={null} onAgent={() => {}} files={[]} onFile={() => {}} onHide={() => {}} {...props} />);
+  render(<ReaderOverview listRef={listRef} turns={0} pending={0} agents={null} onAgent={() => {}} files={[]} onFile={() => {}} diffs={[]} onDiff={() => {}} onHide={() => {}} {...props} />);
   return list;
 }
 
@@ -66,6 +66,16 @@ describe("the Chat's session overview", () => {
     expect(headings()).toEqual(["Old heading"]);
     // Its heading is still below the line being read.
     expect(screen.getByRole("button", { name: "Old heading" }).getAttribute("aria-current")).toBeNull();
+  });
+
+  it("lists the edited files under Diffs with their lines and opens Diffs at one", () => {
+    const onDiff = vi.fn();
+    const diffs = Array.from({ length: 9 }, (_, i) => ({ path: `src/d${i}.ts`, edits: 1, added: i, removed: 1 }));
+    overview({ diffs, onDiff });
+    expect(rows("Diffs (9)")).toEqual(["d0.ts", "d1.ts", "d2.ts", "d3.ts", "d4.ts", "d5.ts", "d6.ts", "d7.ts", "Show all (9)"]);
+    expect(screen.getByRole("button", { name: /d2\.ts/ }).textContent).toContain("+2 −1");
+    fireEvent.click(screen.getByRole("button", { name: /d2\.ts/ }));
+    expect(onDiff).toHaveBeenCalledWith("src/d2.ts");
   });
 
   it("opens files and subagents, those at work first, and folds the rest", () => {
