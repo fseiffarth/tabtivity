@@ -6,6 +6,7 @@
 // throws a `ModelError`; nothing allocates in proportion to a declared number.
 
 import { ModelError } from "./errors";
+import type { ModelHost } from "./limits";
 
 const fail = (detail: string): ModelError => new ModelError("parse_failed", { detail });
 const tooLarge = (triangles: number, limit: number): ModelError => new ModelError("too_large", { triangles, limit });
@@ -19,18 +20,32 @@ const uint = (v: unknown): number | undefined =>
 
 // -- STL ----------------------------------------------------------------------
 
+/** STLLoader's own rule for binary versus ASCII, byte for byte: the exact size
+ *  arithmetic makes it binary; otherwise "solid" within the first five bytes
+ *  (case-sensitive, after a possible byte order mark) makes it ASCII. Every
+ *  check here must use the loader's rule: any other lets a file read as one
+ *  kind by the preflight and as the other by the loader. */
+export function isBinaryStl(bytes: ArrayBuffer): boolean {
+  if (bytes.byteLength < 84) return false;
+  const declared = new DataView(bytes).getUint32(80, true);
+  if (84 + declared * 50 === bytes.byteLength) return true;
+  const b = new Uint8Array(bytes, 0, 10);
+  const solid = [115, 111, 108, 105, 100];
+  for (let off = 0; off < 5; off++) {
+    if (solid.every((c, i) => b[off + i] === c)) return false;
+  }
+  return true;
+}
+
 /** Binary STL: 80-byte header, a uint32 triangle count, 50 bytes a triangle.
- *  A file that starts `solid` and does not fit that arithmetic is ASCII (the
- *  loader's own rule); one that starts otherwise and does not fit is corrupt. */
+ *  An ASCII STL is read by the core's own linear tokenizer (`parseStl`), which
+ *  counts triangles as it goes; there is nothing to check up front. */
 export function checkStl(bytes: ArrayBuffer, maxTriangles: number): void {
   if (bytes.byteLength < 84) throw fail("STL is shorter than its header");
+  if (!isBinaryStl(bytes)) return;
   const declared = new DataView(bytes).getUint32(80, true);
-  if (84 + declared * 50 === bytes.byteLength) {
-    if (declared > maxTriangles) throw tooLarge(declared, maxTriangles);
-    return;
-  }
-  const head = String.fromCharCode(...new Uint8Array(bytes, 0, 5)).toLowerCase();
-  if (head !== "solid") throw fail("STL triangle count does not match its size");
+  if (84 + declared * 50 !== bytes.byteLength) throw fail("STL triangle count does not match its size");
+  if (declared > maxTriangles) throw tooLarge(declared, maxTriangles);
 }
 
 // -- PLY ----------------------------------------------------------------------
@@ -50,38 +65,64 @@ const PLY_HEADER_MAX = 65536;
 const PLY_MAX_ELEMENTS = 16;
 const PLY_MAX_PROPERTIES = 256;
 
-/** The whole PLY header, validated; what a loader would otherwise take on
- *  trust. Throws `parse_failed` / `too_large`. */
-export function checkPly(bytes: ArrayBuffer, maxTriangles: number): void {
-  const headBytes = new Uint8Array(bytes, 0, Math.min(bytes.byteLength, PLY_HEADER_MAX));
-  let text = "";
-  for (let i = 0; i < headBytes.length; i++) text += String.fromCharCode(headBytes[i]);
-  if (!text.startsWith("ply")) throw fail("not a PLY file");
-  const endMatch = /(^|\n)end_header\r?\n/.exec(text);
-  if (!endMatch) throw fail("PLY header is not terminated");
-  const bodyStart = endMatch.index + endMatch[0].length;
-  const lines = text.slice(0, endMatch.index + endMatch[1].length).split(/\r?\n/);
-  if (lines[0].trim() !== "ply") throw fail("not a PLY file");
+export interface PlyHeader {
+  format: string;
+  vertices: number;
+  faces: number;
+  /** Elements other than vertex and face: the loader walks each of them. */
+  otherCount: number;
+  /** Where the body starts, and the least bytes the declared elements need. */
+  bodyStart: number;
+  minBody: number;
+}
+
+/** The whole PLY header, split and read the way PLYLoader does (a line ends at
+ *  CR, LF or CRLF; the header ends at the first line that is exactly
+ *  `end_header`), validated. Throws `parse_failed`. */
+export function parsePlyHeader(bytes: ArrayBuffer): PlyHeader {
+  const head = new Uint8Array(bytes, 0, Math.min(bytes.byteLength, PLY_HEADER_MAX));
+  const lines: string[] = [];
+  let line = "";
+  let bodyStart = -1;
+  for (let i = 0; i < head.length; i++) {
+    const c = head[i];
+    if (c !== 10 && c !== 13) {
+      line += String.fromCharCode(c);
+      continue;
+    }
+    if (line === "end_header") {
+      bodyStart = c === 13 && head[i + 1] === 10 ? i + 2 : i + 1;
+      break;
+    }
+    if (line !== "") lines.push(line);
+    line = "";
+  }
+  if (bodyStart < 0) throw fail("PLY header is not terminated");
+  if (lines.length === 0 || lines[0].trim() !== "ply") throw fail("not a PLY file");
 
   let format: string | null = null;
   let vertices = 0;
   let faces = 0;
+  let otherCount = 0;
   let minBody = 0;
-  let current: { count: number; props: number; bytes: number } | null = null;
+  let current: { name: string; count: number; props: number; bytes: number } | null = null;
   let elements = 0;
   let properties = 0;
   const closeElement = (): void => {
     if (!current) return;
     if (current.props === 0) throw fail("PLY element without properties");
     minBody += current.count * (format === "ascii" ? current.props : current.bytes);
+    if (current.name !== "vertex" && current.name !== "face") otherCount += current.count;
   };
   for (const raw of lines.slice(1)) {
-    const line = raw.trim();
-    if (line === "") continue;
-    const w = line.split(/\s+/);
+    const text = raw.trim();
+    if (text === "") continue;
+    const w = text.split(/\s+/);
     switch (w[0]) {
       case "comment":
       case "obj_info":
+        // The loader looks for the header's end in raw text too.
+        if (text.includes("end_header")) throw fail("PLY comment names the end of the header");
         break;
       case "format":
         if (format !== null || elements > 0) throw fail("PLY format line misplaced");
@@ -94,7 +135,7 @@ export function checkPly(bytes: ArrayBuffer, maxTriangles: number): void {
         if (w.length !== 3 || !/^\w+$/.test(w[1]) || !/^\d{1,15}$/.test(w[2])) throw fail("PLY element line is malformed");
         if (++elements > PLY_MAX_ELEMENTS) throw fail("PLY has too many elements");
         const count = Number(w[2]);
-        current = { count, props: 0, bytes: 0 };
+        current = { name: w[1], count, props: 0, bytes: 0 };
         if (w[1] === "vertex") vertices = count;
         else if (w[1] === "face") faces = count;
         break;
@@ -120,11 +161,75 @@ export function checkPly(bytes: ArrayBuffer, maxTriangles: number): void {
   }
   closeElement();
   if (format === null) throw fail("PLY has no format line");
+  return { format, vertices, faces, otherCount, bodyStart, minBody };
+}
+
+/** What a loader would otherwise take on trust. Throws `parse_failed` /
+ *  `too_large`. */
+export function checkPly(bytes: ArrayBuffer, maxTriangles: number): void {
+  const h = parsePlyHeader(bytes);
   // Every element needs at least these body bytes; a count that outruns the
   // file is a lie told to make the loader allocate (or loop).
-  if (minBody > bytes.byteLength - bodyStart) throw fail("PLY element counts exceed the file size");
-  if (faces > maxTriangles) throw tooLarge(faces, maxTriangles);
-  if (vertices > maxTriangles * 3) throw tooLarge(Math.floor(vertices / 3), maxTriangles);
+  if (h.minBody > bytes.byteLength - h.bodyStart) throw fail("PLY element counts exceed the file size");
+  if (h.faces > maxTriangles) throw tooLarge(h.faces, maxTriangles);
+  if (h.vertices > maxTriangles * 3) throw tooLarge(Math.floor(h.vertices / 3), maxTriangles);
+  // The loader walks every other element too (edges, ranges, junk).
+  if (h.otherCount > maxTriangles * 3) throw fail("PLY has too many entries in its other elements");
+}
+
+// -- OBJ ----------------------------------------------------------------------
+
+/** Objects and groups, and materials: each starts a mesh the loader builds. */
+const OBJ_MAX_OBJECTS = 10_000;
+
+/** A linear count of what OBJLoader will build, over the text it will be given
+ *  (CRLF and `\` continuations already folded): faces fan into `n - 2`
+ *  triangles, so one line can carry a million; every `o`/`g`/`usemtl` starts a
+ *  mesh. Throws `too_large` / `parse_failed`. */
+export function checkObj(text: string, maxTriangles: number): void {
+  let triangles = 0;
+  let vertices = 0;
+  let uvs = 0;
+  let normals = 0;
+  let objects = 0;
+  let materials = 0;
+  const maxVertices = maxTriangles * 3;
+  let pos = 0;
+  const n = text.length;
+  while (pos < n) {
+    let end = text.indexOf("\n", pos);
+    if (end < 0) end = n;
+    // Leading whitespace, as `trimStart` takes it.
+    let i = pos;
+    while (i < end && text.charCodeAt(i) <= 32) i++;
+    const first = i < end ? text.charCodeAt(i) : 0;
+    if (first === 102 /* f */) {
+      // The loader treats any line starting with `f` as a face.
+      let tokens = 0;
+      let j = i + 1;
+      while (j < end) {
+        while (j < end && text.charCodeAt(j) <= 32) j++;
+        if (j >= end) break;
+        tokens++;
+        while (j < end && text.charCodeAt(j) > 32) j++;
+      }
+      if (tokens > 2) triangles += tokens - 2;
+      if (triangles > maxTriangles) throw tooLarge(triangles, maxTriangles);
+    } else if (first === 118 /* v */) {
+      const second = i + 1 < end ? text.charCodeAt(i + 1) : 0;
+      if (second === 110 /* n */) normals++;
+      else if (second === 116 /* t */) uvs++;
+      else vertices++;
+      if (vertices > maxVertices || uvs > maxVertices || normals > maxVertices) {
+        throw tooLarge(Math.floor(Math.max(vertices, uvs, normals) / 3), maxTriangles);
+      }
+    } else if (first === 111 /* o */ || first === 103 /* g */) {
+      if (++objects > OBJ_MAX_OBJECTS) throw fail("OBJ has too many objects");
+    } else if (first === 117 /* u */ && text.startsWith("usemtl ", i)) {
+      if (++materials > OBJ_MAX_OBJECTS) throw fail("OBJ has too many materials");
+    }
+    pos = end + 1;
+  }
 }
 
 // -- GLB ----------------------------------------------------------------------
@@ -136,10 +241,16 @@ export interface GlbParts {
   bin: { offset: number; length: number } | null;
 }
 
-/** The GLB container: its JSON chunk parsed and its BIN chunk located. */
+/** The GLB container, strictly: version 2, the header length equal to the
+ *  file's, a JSON chunk first, then at most one BIN chunk, then nothing.
+ *  GLTFLoader reads the LAST chunk of each kind it meets while this reads the
+ *  first, so any other layout would let a second JSON chunk hide from every
+ *  check here. */
 export function readGlb(bytes: ArrayBuffer): GlbParts {
   const view = new DataView(bytes);
   if (bytes.byteLength < 20 || view.getUint32(0, true) !== 0x46546c67 /* "glTF" */) throw fail("not a GLB file");
+  if (view.getUint32(4, true) !== 2) throw fail("GLB is not version 2");
+  if (view.getUint32(8, true) !== bytes.byteLength) throw fail("GLB length does not match the file");
   const jsonLength = view.getUint32(12, true);
   if (view.getUint32(16, true) !== 0x4e4f534a /* "JSON" */ || 20 + jsonLength > bytes.byteLength) {
     throw fail("GLB has no JSON chunk");
@@ -153,12 +264,12 @@ export function readGlb(bytes: ArrayBuffer): GlbParts {
   if (!isObj(json)) throw fail("GLB JSON is not an object");
   let bin: GlbParts["bin"] = null;
   const next = 20 + jsonLength;
-  if (next + 8 <= bytes.byteLength) {
+  if (next !== bytes.byteLength) {
+    if (next + 8 > bytes.byteLength) throw fail("GLB has stray bytes after its JSON chunk");
     const length = view.getUint32(next, true);
-    if (view.getUint32(next + 4, true) === 0x004e4942 /* "BIN\0" */) {
-      if (next + 8 + length > bytes.byteLength) throw fail("GLB BIN chunk is cut short");
-      bin = { offset: next + 8, length };
-    }
+    if (view.getUint32(next + 4, true) !== 0x004e4942 /* "BIN\0" */) throw fail("GLB has a chunk that is not BIN");
+    if (next + 8 + length !== bytes.byteLength) throw fail("GLB has bytes after its BIN chunk");
+    bin = { offset: next + 8, length };
   }
   return { bytes, json, bin };
 }
@@ -188,9 +299,18 @@ const TYPE_ITEMS: Record<string, number> = {
 export const GLB_MAX_SIDE = 8192;
 export const GLB_MAX_IMAGE_PIXELS = 16 * 1024 * 1024;
 export const GLB_MAX_TOTAL_PIXELS = 64 * 1024 * 1024;
+/** The phone's budget for decoded texture pixels (each GPU upload counts). */
+export const GLB_MAX_TOTAL_PIXELS_PHONE = 16 * 1024 * 1024;
+/** Attributes on one primitive (position, normal, tangent, uv sets, colour, skin). */
+export const GLB_MAX_ATTRIBUTES = 8;
+/** What morph targets may add up to, in vertex bytes over all primitives. */
+const GLB_MAX_MORPH_BYTES = 128 * 1024 * 1024;
 export const GLB_MAX_DRAW_CALLS = 10_000;
 export const GLB_MAX_NODE_DEPTH = 256;
-const GLB_MAX_NODE_VISITS = 100_000;
+/** Nodes the file declares, and node visits with every path counted. A node
+ *  without a mesh costs next to nothing; the draw-call cap is what bounds work. */
+const GLB_MAX_NODES = 200_000;
+const GLB_MAX_NODE_VISITS = 400_000;
 /** What an accessor with no bufferView may make the loader zero-fill. */
 const GLB_MAX_ZERO_FILL = 32 * 1024 * 1024;
 
@@ -250,7 +370,7 @@ interface View { offset: number; length: number; stride?: number }
  *  the JSON and the container alone: bufferViews inside the BIN chunk, accessors
  *  inside their views, images small enough and in a format we can read, and the
  *  triangles and draw calls the scene adds up to once nodes instance meshes. */
-export function checkGlbBounds(parts: GlbParts, maxTriangles: number): void {
+export function checkGlbBounds(parts: GlbParts, maxTriangles: number, host: ModelHost = "desktop"): void {
   const { json, bin } = parts;
   const binLength = bin?.length ?? 0;
 
@@ -268,6 +388,11 @@ export function checkGlbBounds(parts: GlbParts, maxTriangles: number): void {
     const stride = uint(v.byteStride);
     return { offset, length, stride };
   });
+  // Views may not overlap: N views over the same bytes would let N accessors
+  // each claim the whole chunk.
+  let viewTotal = 0;
+  for (const raw of asArray(json.bufferViews)) viewTotal += uint(asRecord(raw).byteLength) ?? 0;
+  if (viewTotal > binLength) throw fail("GLB bufferViews add up to more than the BIN chunk");
   const view = (i: unknown): View => {
     const idx = uint(i);
     const found = idx === undefined ? null : views[idx];
@@ -278,6 +403,9 @@ export function checkGlbBounds(parts: GlbParts, maxTriangles: number): void {
   // Accessors.
   const accessors = asArray(json.accessors).map(asRecord);
   const maxElements = maxTriangles * 3;
+  // All accessor data together may not exceed the BIN chunk plus what the
+  // loader may zero-fill; each accessor is read once, however often it is used.
+  let accessorBytes = 0;
   for (const a of accessors) {
     const count = uint(a.count);
     const comp = COMPONENT_BYTES[a.componentType as number];
@@ -285,6 +413,8 @@ export function checkGlbBounds(parts: GlbParts, maxTriangles: number): void {
     if (count === undefined || comp === undefined || items === undefined) throw fail("GLB accessor is malformed");
     if (count > maxElements) throw tooLarge(Math.floor(count / 3), maxTriangles);
     const elem = items * comp;
+    accessorBytes += count * elem;
+    if (accessorBytes > binLength + GLB_MAX_ZERO_FILL) throw fail("GLB accessors add up to more than the file holds");
     const sparse = isObj(a.sparse) ? a.sparse : null;
     if (a.bufferView === undefined) {
       // The loader zero-fills such an accessor: count x items x bytes of memory
@@ -305,7 +435,9 @@ export function checkGlbBounds(parts: GlbParts, maxTriangles: number): void {
   }
 
   // Images: embedded, in a format we decode, and small once decoded.
+  const budget = host === "phone" ? GLB_MAX_TOTAL_PIXELS_PHONE : GLB_MAX_TOTAL_PIXELS;
   let totalPixels = 0;
+  const imagePixels: number[] = [];
   for (const raw of asArray(json.images)) {
     const img = asRecord(raw);
     const mime = img.mimeType;
@@ -319,19 +451,57 @@ export function checkGlbBounds(parts: GlbParts, maxTriangles: number): void {
     if (size.width > GLB_MAX_SIDE || size.height > GLB_MAX_SIDE || pixels > GLB_MAX_IMAGE_PIXELS) {
       throw fail("GLB image is too large");
     }
+    imagePixels.push(pixels);
     totalPixels += pixels;
-    if (totalPixels > GLB_MAX_TOTAL_PIXELS) throw fail("GLB images are too large together");
+    if (totalPixels > budget) throw fail("GLB images are too large together");
   }
+  // Every (image, sampler) pair a material uses is its own GPU upload.
+  const textures = asArray(json.textures).map(asRecord);
+  const used = new Set<string>();
+  let uploaded = 0;
+  const useTexture = (index: unknown): void => {
+    const t = textures[uint(index) ?? -1];
+    if (!t) return;
+    const ext = asRecord(t.extensions);
+    const source = uint(t.source) ?? uint(asRecord(ext.EXT_texture_webp).source) ?? uint(asRecord(ext.KHR_texture_basisu).source);
+    if (source === undefined || imagePixels[source] === undefined) return;
+    const key = `${source}:${uint(t.sampler) ?? -1}`;
+    if (used.has(key)) return;
+    used.add(key);
+    uploaded += imagePixels[source];
+    if (uploaded > budget) throw fail("GLB textures are too large together");
+  };
+  // Material JSON: any `...Texture` member with an `index`, extensions included.
+  const walkMaterial = (value: unknown, depth: number): void => {
+    if (depth > 6 || !isObj(value)) return;
+    for (const [key, v] of Object.entries(value)) {
+      if (isObj(v) && /texture$/i.test(key) && uint(v.index) !== undefined) useTexture(v.index);
+      else if (isObj(v)) walkMaterial(v, depth + 1);
+    }
+  };
+  for (const m of asArray(json.materials)) walkMaterial(m, 0);
 
   // Scene: triangles and draw calls with every node instance counted.
   const nodes = asArray(json.nodes).map(asRecord);
   const meshes = asArray(json.meshes).map(asRecord);
-  if (nodes.length > GLB_MAX_DRAW_CALLS || meshes.length > GLB_MAX_DRAW_CALLS) throw fail("GLB has too many parts");
+  if (nodes.length > GLB_MAX_NODES || meshes.length > GLB_MAX_DRAW_CALLS) throw fail("GLB has too many parts");
+  let morphBytes = 0;
   const meshInfo = meshes.map((m) => {
     let triangles = 0;
     const prims = asArray(m.primitives);
     for (const prim of prims) {
       const p = asRecord(prim);
+      if (Object.keys(asRecord(p.attributes)).length > GLB_MAX_ATTRIBUTES) throw fail("GLB primitive has too many attributes");
+      // Morph targets are loaded per primitive, each as full vertex data.
+      for (const target of asArray(p.targets)) {
+        for (const idx of Object.values(asRecord(target))) {
+          const a = typeof idx === "number" ? accessors[idx] : undefined;
+          const count = uint(a?.count);
+          const elem = a ? (TYPE_ITEMS[a.type as string] ?? 16) * (COMPONENT_BYTES[a.componentType as number] ?? 4) : 0;
+          if (count !== undefined) morphBytes += count * elem;
+        }
+        if (morphBytes > GLB_MAX_MORPH_BYTES) throw fail("GLB morph targets are too large");
+      }
       const mode = typeof p.mode === "number" ? p.mode : 4;
       if (mode !== 4 && mode !== 5 && mode !== 6) continue; // not a triangle mode
       const idxAcc = typeof p.indices === "number" ? accessors[p.indices] : undefined;

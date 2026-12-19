@@ -193,6 +193,8 @@ describe("parseModel refuses hostile headers before allocating", () => {
   it("the result is checked against the limit too (an OBJ has no header)", async () => {
     const err = await errorOf(parseModel(objText(cube), "obj", { maxTriangles: 5 }));
     expect(err.code).toBe("too_large");
-    expect(err.triangles).toBe(12);
+    // Refused by the pre-scan, which stops at the first count past the limit.
+    expect(err.triangles).toBeGreaterThan(0);
+    expect(err.limit).toBe(5);
   });
 });

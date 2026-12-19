@@ -2,6 +2,7 @@
 // caps are the core's, not each host's: both call these.
 
 import type { ModelFormat } from "./formats";
+import { isBinaryStl, parsePlyHeader } from "./preflight";
 
 export type ModelHost = "desktop" | "phone";
 
@@ -34,20 +35,17 @@ export function isAsciiModel(format: ModelFormat, bytes: ArrayBuffer): boolean {
       return true;
     case "glb":
       return false;
-    case "stl": {
-      if (bytes.byteLength < 84) return true;
-      const declared = new DataView(bytes).getUint32(80, true);
-      return 84 + declared * 50 !== bytes.byteLength;
-    }
-    case "ply": {
-      // The whole header (`checkPly` allows 64 KiB of it, and comments may come
-      // before the format line): a short window would let a text file past the
-      // text cap by pushing its `format ascii` line out of sight.
-      const head = new Uint8Array(bytes, 0, Math.min(bytes.byteLength, 65536));
-      let text = "";
-      for (let i = 0; i < head.length; i++) text += String.fromCharCode(head[i]);
-      const end = text.search(/(^|\n)end_header\r?\n/);
-      return /^format\s+ascii\b/m.test(end < 0 ? text : text.slice(0, end));
-    }
+    case "stl":
+      // The loader's own rule (`isBinaryStl`), so the cap and the parser agree.
+      return bytes.byteLength < 84 || !isBinaryStl(bytes);
+    case "ply":
+      // From the same header read the preflight and the loader's rules use; a
+      // header that does not read is text as far as the cap goes (it is refused
+      // right after).
+      try {
+        return parsePlyHeader(bytes).format === "ascii";
+      } catch {
+        return true;
+      }
   }
 }

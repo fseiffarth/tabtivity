@@ -5,6 +5,7 @@
 
 import {
   BufferGeometry,
+  Float32BufferAttribute,
   Group,
   LoadingManager,
   Material,
@@ -25,9 +26,11 @@ import { isAsciiModel, modelByteCap, modelTriangleCap, type ModelHost } from "./
 import {
   checkGlbBounds,
   checkGlbSelfContained,
+  checkObj,
   checkPly,
   checkStl,
   glbExtensionNames,
+  isBinaryStl,
   readGlb,
 } from "./preflight";
 
@@ -52,6 +55,7 @@ const CREASE_ANGLE = Math.PI / 6;
 const COMPRESSED_EXTENSIONS = [
   "KHR_draco_mesh_compression",
   "EXT_meshopt_compression",
+  "KHR_meshopt_compression",
   "KHR_texture_basisu",
 ];
 
@@ -183,13 +187,60 @@ function failed(e: unknown): ModelError {
   return new ModelError("parse_failed", { detail: e instanceof Error ? e.message : String(e) });
 }
 
+/** An ASCII STL in one pass over its text: every `vertex x y z` adds a vertex,
+ *  three make a triangle, anything else is skipped. STLLoader's own ASCII
+ *  parser runs lazy regexes that go quadratic on a file of repeated keywords
+ *  (half a megabyte takes ten seconds), so this core never calls it. */
+export function parseAsciiStl(bytes: ArrayBuffer, maxTriangles: number): BufferGeometry {
+  const text = new TextDecoder().decode(bytes);
+  const n = text.length;
+  let out = new Float32Array(3 * 3 * 1024);
+  let used = 0;
+  let i = 0;
+  const isSpace = (c: number): boolean => c <= 32;
+  /** The next whitespace-separated token's [start, end), or null at the end. */
+  let start = 0;
+  let end = 0;
+  const next = (): boolean => {
+    while (i < n && isSpace(text.charCodeAt(i))) i++;
+    if (i >= n) return false;
+    start = i;
+    while (i < n && !isSpace(text.charCodeAt(i))) i++;
+    end = i;
+    return true;
+  };
+  const number = (): number => {
+    if (!next()) throw new ModelError("parse_failed", { detail: "STL ends inside a vertex" });
+    const v = Number(text.slice(start, end));
+    if (!Number.isFinite(v)) throw new ModelError("parse_failed", { detail: "the model has non-finite coordinates" });
+    return v;
+  };
+  while (next()) {
+    // "vertex", compared without making a string of every token.
+    if (end - start !== 6 || !text.startsWith("vertex", start)) continue;
+    if (used + 3 > out.length) {
+      const bigger = new Float32Array(out.length * 2);
+      bigger.set(out);
+      out = bigger;
+    }
+    out[used++] = number();
+    out[used++] = number();
+    out[used++] = number();
+    if (used / 9 > maxTriangles) throw new ModelError("too_large", { triangles: Math.floor(used / 9), limit: maxTriangles });
+  }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new Float32BufferAttribute(out.slice(0, Math.floor(used / 9) * 9), 3));
+  return geometry;
+}
+
 function parseStl(bytes: ArrayBuffer, maxTriangles: number): Object3D {
   checkStl(bytes, maxTriangles);
-  // STL carries per-face normals; smoothing them where the surface is gentle
-  // keeps curved parts round while a cube's edges stay crisp.
-  const geometry = new STLLoader().parse(bytes);
+  // The binary layout carries per-face normals; smoothing them where the surface
+  // is gentle keeps curved parts round while a cube's edges stay crisp.
+  const geometry = isBinaryStl(bytes) ? new STLLoader().parse(bytes) : parseAsciiStl(bytes, maxTriangles);
   const n = triangleCount(geometry);
   const g = n > 0 && n <= CREASE_MAX_TRIANGLES ? creasedOf(geometry) : geometry;
+  if (!g.getAttribute("normal") && n > 0) g.computeVertexNormals();
   return new Group().add(new Mesh(g, neutralMaterial()));
 }
 
@@ -199,8 +250,13 @@ function creasedOf(geometry: BufferGeometry): BufferGeometry {
   return creased;
 }
 
-function parseObj(bytes: ArrayBuffer): Object3D {
-  const text = new TextDecoder().decode(bytes);
+function parseObj(bytes: ArrayBuffer, maxTriangles: number): Object3D {
+  // The loader's own line handling first (CRLF, `\` continuations), then a
+  // linear count of what it will build, before it builds anything.
+  let text = new TextDecoder().decode(bytes);
+  if (text.includes("\r\n")) text = text.replace(/\r\n/g, "\n");
+  if (text.includes("\\\n")) text = text.replace(/\\\n/g, "");
+  checkObj(text, maxTriangles);
   const group = new OBJLoader().parse(text);
   const material = neutralMaterial();
   group.traverse((o) => {
@@ -301,6 +357,23 @@ export function createGltfLoader(gate: BlobGate): GLTFLoader {
   return loader;
 }
 
+/** Attributes the viewer draws; everything else (morph targets, skin weights,
+ *  tangents, custom attributes) is dropped so a file cannot make it hold more. */
+const KEPT_ATTRIBUTES = ["position", "normal", "uv", "uv1", "uv2", "uv3", "color"];
+
+function slimGeometry(source: BufferGeometry): BufferGeometry {
+  const slim = new BufferGeometry();
+  for (const name of KEPT_ATTRIBUTES) {
+    const a = source.getAttribute(name);
+    if (a) slim.setAttribute(name, a);
+  }
+  if (source.index) slim.setIndex(source.index);
+  for (const g of source.groups) slim.addGroup(g.start, g.count, g.materialIndex);
+  // The attributes now belong to `slim`; nothing is uploaded yet, so the old
+  // geometry has nothing on the GPU to free.
+  return slim;
+}
+
 /** Keep the meshes of a loaded glTF scene and drop the rest (lights, cameras,
  *  lines, points; animations are never read). A skinned mesh becomes a plain
  *  mesh at its world pose. The result is one flat group, so nothing downstream
@@ -319,6 +392,7 @@ function flattenMeshes(gltf: GLTF): Group {
   for (const mesh of found) {
     const world = mesh.matrixWorld.clone();
     mesh.removeFromParent();
+    mesh.geometry = slimGeometry(mesh.geometry);
     const out = mesh.isSkinnedMesh ? new Mesh(mesh.geometry, mesh.material) : mesh;
     out.name = mesh.name;
     world.decompose(out.position, out.quaternion, out.scale);
@@ -332,12 +406,12 @@ function flattenMeshes(gltf: GLTF): Group {
   return flat;
 }
 
-async function parseGlb(bytes: ArrayBuffer, maxTriangles: number): Promise<Object3D> {
+async function parseGlb(bytes: ArrayBuffer, maxTriangles: number, host: ModelHost): Promise<Object3D> {
   const parts = readGlb(bytes);
   const blocked = glbExtensionNames(parts.json).find((e) => COMPRESSED_EXTENSIONS.includes(e));
   if (blocked) throw new ModelError("compressed_glb", { detail: blocked });
   checkGlbSelfContained(parts.json);
-  checkGlbBounds(parts, maxTriangles);
+  checkGlbBounds(parts, maxTriangles, host);
   const gate = new BlobGate();
   try {
     // The Promise wraps a loader that can also throw synchronously.
@@ -390,13 +464,13 @@ export async function parseModel(
         object = parseStl(bytes, maxTriangles);
         break;
       case "obj":
-        object = parseObj(bytes);
+        object = parseObj(bytes, maxTriangles);
         break;
       case "ply":
         object = parsePly(bytes, maxTriangles);
         break;
       case "glb":
-        object = await parseGlb(bytes, maxTriangles);
+        object = await parseGlb(bytes, maxTriangles, host);
         break;
     }
   } catch (e) {
