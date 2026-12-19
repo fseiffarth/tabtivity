@@ -282,6 +282,22 @@ describe("offline", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  it("a re-render of the parent with a fresh offline object does not reload the model", async () => {
+    let n = 0;
+    vi.spyOn(URL, "createObjectURL").mockImplementation(() => `blob:test-${++n}`);
+    const kept = bytes();
+    const view = (offline: { bytes: ArrayBuffer }) => <OutboxViewer scope={scope} file={file("part.stl")} offline={offline} onClose={() => {}} />;
+    const { rerender } = render(view({ bytes: kept }));
+    await waitFor(() => expect(core.stages.length).toBe(1));
+    rerender(view({ bytes: kept }));
+    rerender(view({ bytes: kept }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(n).toBeGreaterThan(1); // the blob URL did change
+    expect(parseModel).toHaveBeenCalledTimes(1);
+    expect(core.stages.length).toBe(1);
+    expect((core.stages[0].dispose as ReturnType<typeof vi.fn>)).not.toHaveBeenCalled();
+  });
+
   it("a model opened online is kept from the bytes it drew, read once", async () => {
     noteProjectLabels({ id: "p1", label: "Print" }, [{ id: "t1" }]);
     const keep = vi.fn(async () => true);

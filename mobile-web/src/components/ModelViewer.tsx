@@ -65,17 +65,24 @@ export default function ModelViewer({ url, format, bytes, onBytes, onReady, onFa
   const [measuring, setMeasuring] = useState(false);
   const [picks, setPicks] = useState<{ points: number; distance: number | null }>({ points: 0, distance: null });
 
+  // What the file is read from: a kept offline file's own bytes, else the URL.
+  // The bytes' identity is what counts: the host mints a new blob URL for them
+  // whenever its parent re-renders, and a reload on the same canvas (whose
+  // WebGL context the old stage force-lost) would draw nothing.
+  const source: ArrayBuffer | string = bytes ?? url;
   useEffect(() => {
     const element = canvas.current;
     if (!element) return;
+    const given = typeof source === "string" ? undefined : source;
+    const href = typeof source === "string" ? source : "";
     let cancelled = false;
     const controller = new AbortController();
     let parsed: ParsedModel | null = null;
     const fail = (failure: ModelFailure) => { if (!cancelled) hostCalls.current.onFailed(failure); };
     void (async () => {
-      let data = bytes;
+      let data = given;
       if (!data) {
-        const response = await fetch(url, { signal: controller.signal, cache: "no-store" }).catch(() => null);
+        const response = await fetch(href, { signal: controller.signal, cache: "no-store" }).catch(() => null);
         if (!response?.ok) return fail({ code: "fetch_failed" });
         data = await response.arrayBuffer().catch(() => undefined);
         if (!data) return fail({ code: "fetch_failed" });
@@ -114,7 +121,7 @@ export default function ModelViewer({ url, format, bytes, onBytes, onReady, onFa
       stage.current?.dispose();
       stage.current = null;
     };
-  }, [url, format, bytes]);
+  }, [source, format]);
 
   // A hidden PWA draws nothing; showing it again catches up.
   useEffect(() => {
