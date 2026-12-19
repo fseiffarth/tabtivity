@@ -605,11 +605,13 @@ Screen app, which could not be got back to from a browser tab.
 
 **3D models.** An `.stl`, `.obj`, `.ply` or `.glb` (from the files, the chat or
 the agent's outbox) opens in a 3D viewer: one finger turns it, two fingers pinch
-to zoom and pan. The bar below has **Fit**, Smooth / Flat / Wireframe, **Up**
-(Z or Y), **Cut** (a slider across the model along X, Y or Z, with Flip) and
-**Measure** (tap two points on the surface for the distance). A model past 1.5
-million triangles, a compressed GLB or a browser without WebGL shows a message
-and **Save**.
+to zoom and pan, and its size and triangle count show at the top. The bar below
+has **Fit**; a button that steps through Smooth, Flat and Wireframe; **Up** (Z or
+Y); **Cut**, a small sheet with X, Y or Z, a slider across the model, **Flip**
+and **Cut off**; and **Measure** (tap two points on the surface for the
+distance). A model past 1.5 million triangles, a file past 48 MB (24 MB for an
+OBJ, ASCII STL or ASCII PLY), a compressed GLB or a browser without WebGL shows a
+message and **Save**. The file is kept for Offline files like any other you open.
 
 **Remarks.** With **Phone may write remarks into PDFs** on (Settings → Mobile,
 off by default, needs **Project files on the phone**), a project PDF opened from

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState, type ComponentType, type PointerEvent } from "react";
 import type { MarkupOpen } from "../markup/openTarget";
 import { CloseIcon } from "../glyphs";
 import { useT } from "../../../src/lib/i18n";
@@ -16,6 +16,41 @@ import { keepOpened, useKeepOpened } from "../offline/keep";
 import { buildPreviewDoc } from "../../../src/lib/viewers/format";
 import { isHtmlPage, outsideHosts, pageUrl, type PageMode } from "../htmlPage";
 import { HtmlOpenSheet } from "./HtmlOpenSheet";
+// Startup code: only the three-free halves of the model core. The viewer
+// itself (three) is a lazy chunk, fetched when a model is opened.
+import { modelFormatOf } from "../../../shared/model3d/formats";
+import { modelByteCap } from "../../../shared/model3d/limits";
+import { modelDetail, modelReason, type ModelFailure } from "./modelReason";
+
+type ModelViewerProps = {
+  url: string;
+  format: NonNullable<ReturnType<typeof modelFormatOf>>;
+  bytes?: ArrayBuffer;
+  onBytes?: (bytes: ArrayBuffer) => void;
+  onReady: () => void;
+  onFailed: (failure: ModelFailure) => void;
+};
+
+/** What stands in for the viewer when its chunk did not arrive (offline, a
+ * build that moved on): the card says so, with Save. */
+function ModelUnavailable({ onFailed }: ModelViewerProps) {
+  const report = useRef(onFailed);
+  report.current = onFailed;
+  useEffect(() => { report.current({ code: "chunk_failed" }); }, []);
+  return null;
+}
+
+let loadedModelViewer: ComponentType<ModelViewerProps> | null = null;
+/** The 3D viewer and three: its own chunk, fetched once a model is opened, so
+ * the phone's entry bundle carries none of it. A chunk that did not arrive is
+ * forgotten, so the next model asks for it again. */
+function modelViewer(): ComponentType<ModelViewerProps> {
+  loadedModelViewer ??= lazy<ComponentType<ModelViewerProps>>(() => import("./ModelViewer").catch(() => {
+    loadedModelViewer = null;
+    return { default: ModelUnavailable };
+  }));
+  return loadedModelViewer;
+}
 
 /** How a markup prompt left: into the agent's queue (it was working), typed
  * straight in, or not at all. */
@@ -227,7 +262,10 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
   }>({ pointers: new Map(), startView: FIT, start: { x: 0, y: 0 }, distance: 0, pinched: false, lastTap: null });
   const [text, setText] = useState<string | null>(null);
   const [failure, setFailure] = useState("");
-  const isText = file.kind.startsWith("text/");
+  /** A 3D model, picked by its name: the host's MIME guesses for these are
+   * inconsistent, and an `.obj` may even come as `text/*`. */
+  const modelFormat = modelFormatOf(file.name);
+  const isText = file.kind.startsWith("text/") && !modelFormat;
   /** An HTML file: drawn in the viewer with its scripts off (Source shows
    * its text), and opened in the browser's tab as a sandboxed page. */
   const html = isText && isHtmlPage(file);
@@ -253,7 +291,16 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
   const [picture, setPicture] = useState<{ url: string; state: "loaded" | "failed" } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const pictureState = picture?.url === url ? picture.state : "loading";
-  const settled = !showsImage || pictureState !== "loading";
+  // A model's own state, by its URL: ready once drawn, or why it was not.
+  const [model, setModel] = useState<{ url: string; failure?: ModelFailure } | null>(null);
+  const modelFailure = model?.url === url ? model.failure : undefined;
+  /** Past the phone's byte cap for its format (tighter than `viewLimits`),
+   * a model is never fetched: it is named, with Save. */
+  const modelTooBig = !!modelFormat && file.size > modelByteCap(modelFormat, "phone");
+  const drawsModel = !!modelFormat && limits.show && !modelTooBig;
+  const showsModel = drawsModel && !modelFailure;
+  const modelState = model?.url === url ? (model.failure ? "failed" : "ready") : "loading";
+  const settled = (!showsImage || pictureState !== "loading") && (!showsModel || modelState !== "loading");
   // The whole of a long text is read in here, not handed to the browser's
   // own tab: on an iPhone or iPad the installed app could not be got back to
   // from there. Only a text too big for that still goes out — where it can.
@@ -439,8 +486,10 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
   // Everything opened is kept for offline (`offline/keep.ts`): a picture or
   // text once on screen; a PDF from its reader's own fetch.
   const keepContext = { layerProject: target, place: marked.place, folder: marked.folder };
-  useKeepOpened(scope, file, !offline && !isPdf && settled && limits.save, keepContext);
+  // A model drawn here hands its own bytes over (`onBytes`): not read twice.
+  useKeepOpened(scope, file, !offline && !isPdf && !drawsModel && settled && limits.save, keepContext);
   const keepPdf = offline ? undefined : (bytes: ArrayBuffer) => keepOpened(marked.scope, marked.file, bytes, keepContext);
+  const keepModel = offline ? undefined : (bytes: ArrayBuffer) => keepOpened(scope, file, bytes, keepContext);
   const offlineSource = offline && offlineUrl ? { bytes: offline.bytes, url: offlineUrl } : undefined;
   const offlineSend = offlineMarks ? () => false as const : undefined;
   /** Share… inside marking, where the head's actions are not shown. */
@@ -515,8 +564,9 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
           {stepping && `${t("mobile.outbox.position", { index: index + 1, count: steps.length })} · `}{formatBytes(file.size)}
           {((stepping && isUntested("mobile.outbox.step")) || (isImage && isUntested("mobile.outbox.zoom"))
             || (isText && file.size > INLINE_LIMIT && isUntested("mobile.outbox.wholeText"))
-            || (!isText && !showsImage && !showsMedia && isUntested("mobile.outbox.noPreview"))
+            || (!isText && !showsImage && !showsMedia && !showsModel && isUntested("mobile.outbox.noPreview"))
             || (showsMedia && isUntested("mobile.outbox.media"))
+            || (showsModel && isUntested("mobile.outbox.model"))
             || (html && isUntested("mobile.outbox.html")))
             && <span className="untested">{t("mobile.outbox.untested")}</span>}
         </small>
@@ -552,7 +602,13 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
       {file.kind.startsWith("video/")
         ? <video src={url} controls playsInline preload="metadata" aria-label={sentName(file)} onError={() => setBroken(url)} />
         : <audio src={url} controls preload="metadata" aria-label={sentName(file)} onError={() => setBroken(url)} />}
-    </div> : <div className="outbox-no-preview">
+    </div> : showsModel && modelFormat ? <Suspense fallback={<div className="outbox-viewer-stage"><p className="outbox-viewer-status" role="status">{t("mobile.outbox.loading")}</p></div>}>
+      {(() => {
+        const ModelViewer = modelViewer();
+        return <ModelViewer key={attempt} url={url} format={modelFormat} bytes={offline?.bytes} onBytes={keepModel}
+          onReady={() => setModel({ url })} onFailed={(failure) => setModel({ url, failure })} />;
+      })()}
+    </Suspense> : <div className="outbox-no-preview">
       {/* A kind the phone cannot draw (an office file, an archive, a film it
           cannot play), or one too large to be handed over: named, with Save
           where it can. */}
@@ -560,8 +616,13 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
       <strong>{sentName(file)}</strong>
       <small>{formatBytes(file.size)}</small>
       <p>{tooLarge ? t("mobile.outbox.tooLarge")
+        : modelFormat && (modelFailure || modelTooBig) ? modelReason(t, modelFailure ?? { code: "too_large", bytes: file.size, byteLimit: modelByteCap(modelFormat, "phone") })
         : (isImage || file.kind === "application/pdf") && !limits.show ? t("mobile.outbox.tooLargeToShow")
         : t("mobile.outbox.noPreview")}</p>
+      {/* The core's own words (a loader's message), as plain text only. */}
+      {modelFailure && modelDetail(modelFailure) && <small>{modelDetail(modelFailure)}</small>}
+      {(modelFailure?.code === "fetch_failed" || modelFailure?.code === "chunk_failed") && <button className="outbox-action"
+        onClick={() => { setModel(null); setAttempt((n) => n + 1); }}>{t("mobile.app.retry")}</button>}
       {!tooLarge && (strands ? shareable && shareButton
         : <a className="outbox-action" href={saveUrl} download={sentName(file)}>{t("mobile.outbox.save")}</a>)}
     </div>}
