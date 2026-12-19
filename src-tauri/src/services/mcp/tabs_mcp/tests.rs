@@ -1677,8 +1677,8 @@ fn claim_and_files_replies_name_no_scope_tab_id_pty_or_absolute_path() {
     let state_text = state.path().to_string_lossy().to_string();
     for reply in replies {
         let text = reply.to_string();
-        for secret in [scope, "tab-id-alpha", "tab-id-bravo", "uid-alpha", "uid-bravo", a.pty.as_str(), b.pty.as_str(), state_text.as_str()] {
-            assert!(!text.contains(secret), "{secret} in {text}");
+        for needle in [scope, "tab-id-alpha", "tab-id-bravo", "uid-alpha", "uid-bravo", a.pty.as_str(), b.pty.as_str(), state_text.as_str()] {
+            assert!(!text.contains(needle), "{needle} in {text}");
         }
     }
 }

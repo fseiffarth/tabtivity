@@ -914,8 +914,8 @@ async fn pin_custom(base: &str, judge: Judge) -> Result<Pinned, Unpinned> {
 fn listener_refused_text(refusal: crate::services::loopback_owner::Refusal, endpoint: &str) -> String {
     use crate::services::loopback_owner::Refusal as Owner;
     match refusal {
-        Owner::Other { uid } => format!(
-            "another account (uid {uid}) is listening on {endpoint}, not you, root or a system service, so the API key was not sent to it"
+        Owner::Other { uid: account } => format!(
+            "another account (uid {account}) is listening on {endpoint}, not you, root or a system service, so the API key was not sent to it"
         ),
         Owner::Fenced => format!(
             "a sandboxed process (an agent's, not a server you started) is listening on {endpoint}, so the API key was not sent to it: \
@@ -1911,10 +1911,8 @@ async fn handle(State(state): State<ProxyState>, request: Request) -> Response {
         match pin_custom(&upstream_base, state.judge).await {
             Ok(pinned) => Some(pinned),
             Err(Unpinned::Refused(refusal)) => {
-                eprintln!(
-                    "[api-proxy] {}",
-                    listener_refused_text(refusal, &crate::services::agent_api_keys::base_url_host(&upstream_base))
-                );
+                let refused = listener_refused_text(refusal, &crate::services::agent_api_keys::base_url_host(&upstream_base));
+                eprintln!("[api-proxy] {refused}");
                 return refuse(Some(provider), Refusal::Listener);
             }
             Err(Unpinned::Nobody) => return refuse(Some(provider), Refusal::Upstream),

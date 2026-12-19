@@ -440,7 +440,7 @@ mod tests {
         let session = dir.path().join("sessions").join("assistant").join("terminals.json");
         let chat = new_chat_at(dir.path(), &session, " claude ", None, None).unwrap();
         assert_eq!(chat.scope, "assistant");
-        assert!(crate::services::agent_session::is_uuid_shaped(&chat.uid), "{}", chat.uid);
+        assert!(crate::services::agent_session::is_uuid_shaped(&chat.uid), "the new chat's id is not uuid-shaped");
         assert!(chat.version > 0);
         let snapshot = crate::services::workspace::snapshot_in(&session).unwrap();
         assert_eq!(snapshot.version, chat.version);

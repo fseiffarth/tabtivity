@@ -26,7 +26,7 @@ const ADDRESS_ATTR = /\b(?:src|href|xlink:href|poster|data)\s*=\s*["']?\s*((?:ht
 /** CSS loads (`url(…)`, `@import "…"`) and module imports, anywhere. */
 const CSS_OR_IMPORT = /(?:url\(\s*["']?|@import\s+["']|\bimport\s*\(?\s*["']|\bfrom\s+["'])\s*((?:https?:)?\/\/[^"'\s)]+)/gi;
 /** Any address a script names (a `fetch`, a loader's base). */
-const SCRIPT_BLOCK = /<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi;
+const SCRIPT_BLOCK = /<script\b[^>]*>([\s\S]*?)<\/script\b[^>]*>/gi;
 const SCRIPT_ADDRESS = /["'`]((?:https?:)?\/\/[a-z0-9.-]+(?::\d+)?)/gi;
 
 /** The host of an absolute or protocol-relative address, lower-cased; `null`
