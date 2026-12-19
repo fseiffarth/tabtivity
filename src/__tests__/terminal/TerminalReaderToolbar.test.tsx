@@ -223,16 +223,16 @@ describe("desktop conversation toolbar", () => {
   });
 
   it("links a sent file no viewer shows; it opens only in the Files tab, outside the app on a click there", async () => {
-    entries.push({ kind: "answer", text: "Sent to your desktop:\n\nblender/kb_top.stl", at: "2026-10-25T09:01:00Z" });
+    entries.push({ kind: "answer", text: "Sent to your desktop:\n\nblender/kb_top.blend", at: "2026-10-25T09:01:00Z" });
     invoke.mockImplementation((command: string, args?: { candidates?: string[]; path?: string }) => {
       if (command === "agent_tab_transcript") return Promise.resolve({ available: true, entries, truncated: false, version: "1" });
-      if (command === "resolve_text_paths") return Promise.resolve(args?.candidates?.map((path) => path === "blender/kb_top.stl"
-        ? { name: "kb_top.stl", path: "/project/blender/kb_top.stl", is_dir: false, size: 2048, extension: ".stl" } : null));
+      if (command === "resolve_text_paths") return Promise.resolve(args?.candidates?.map((path) => path === "blender/kb_top.blend"
+        ? { name: "kb_top.blend", path: "/project/blender/kb_top.blend", is_dir: false, size: 2048, extension: ".blend" } : null));
       return Promise.resolve([]);
     });
     render(<Pane host={host} />);
     const link = await waitFor(() => {
-      const found = host.querySelector<HTMLElement>('[data-path-link="blender/kb_top.stl"]');
+      const found = host.querySelector<HTMLElement>('[data-path-link="blender/kb_top.blend"]');
       expect(found).not.toBeNull();
       return found!;
     });
