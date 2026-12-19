@@ -14709,5 +14709,7 @@ export const enSource = {
   "modelView.error.compressed_glb": "This GLB uses compressed geometry or textures (Draco, meshopt or KTX2), which the viewer cannot decode.",
   "modelView.error.empty": "This model has no triangles to draw.",
   "modelView.error.too_large": "{count} triangles is more than the viewer draws ({limit})",
+  "modelView.error.context_lost": "The graphics context was lost (the GPU reset or ran out of memory). Open the file again.",
+  "modelView.error.too_large_bytes": "This file is {size}, more than the viewer opens ({limit})",
   // modelView end
 } as const;

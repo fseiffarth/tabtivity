@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Mesh, MeshStandardMaterial, type Scene, type PerspectiveCamera } from "three";
+import { BufferAttribute, BufferGeometry, InstancedMesh, Mesh, MeshStandardMaterial, Object3D, type Scene, type PerspectiveCamera } from "three";
 import { ModelError } from "./errors";
 import { parseModel } from "./parse";
 import { ModelStage, type StageRenderer, type StageOptions } from "./stage";
@@ -489,5 +489,83 @@ describe("dispose", () => {
     const dispose = vi.spyOn(model, "dispose");
     expect(() => stage.show(model)).toThrow(ModelError);
     expect(dispose).toHaveBeenCalled();
+  });
+});
+
+describe("hostile models at show()", () => {
+  it("counts instances again from the scene, not from the parser's number", async () => {
+    const { stage } = rig({ maxTriangles: 1000 });
+    const source = await cube();
+    const geometry = (source.object.children[0] as Mesh).geometry;
+    const instanced = new InstancedMesh(geometry, new MeshStandardMaterial(), 100); // 12 x 100
+    const dispose = vi.fn();
+    expect(() =>
+      stage.show({ format: "stl", object: instanced, triangles: 12, vertices: 36, dispose }),
+    ).toThrow(expect.objectContaining({ code: "too_large", triangles: 1200, limit: 1000 }));
+    expect(dispose).toHaveBeenCalled();
+  });
+
+  it("software paint caps the triangles at 1 M, whatever the host asked", () => {
+    const heavy = (): Mesh => {
+      const g = new BufferGeometry();
+      g.setAttribute("position", new BufferAttribute(new Float32Array(9), 3));
+      g.setIndex(new BufferAttribute(new Uint32Array(3_300_000), 1)); // 1.1 M triangles
+      return new Mesh(g, new MeshStandardMaterial());
+    };
+    const model = () => ({ format: "stl" as const, object: heavy(), triangles: 1, vertices: 3, dispose: vi.fn() });
+    expect(() => rig({ maxTriangles: 5_000_000, lowPower: true }).stage.show(model())).toThrow(
+      expect.objectContaining({ code: "too_large", limit: 1_000_000 }),
+    );
+    // Without software paint the same model is within the host's 5 M.
+    const ok = rig({ maxTriangles: 5_000_000 });
+    expect(ok.stage.show(model()).triangles).toBe(1_100_000);
+  });
+
+  it("a scene nested past the stack is parse_failed, and freed", () => {
+    const { stage } = rig();
+    const root = new Object3D();
+    let tip = root;
+    for (let i = 0; i < 60_000; i++) {
+      const child = new Object3D();
+      tip.children.push(child); // add() would recurse nowhere, but skip its bookkeeping
+      child.parent = tip;
+      tip = child;
+    }
+    const g = new BufferGeometry();
+    g.setAttribute("position", new BufferAttribute(new Float32Array(9), 3));
+    tip.children.push(new Mesh(g, new MeshStandardMaterial()));
+    const dispose = vi.fn();
+    expect(() =>
+      stage.show({ format: "glb", object: root, triangles: 1, vertices: 3, dispose }),
+    ).toThrow(expect.objectContaining({ code: "parse_failed" }));
+    expect(dispose).toHaveBeenCalled();
+  });
+});
+
+describe("context loss", () => {
+  it("prevents the default, reports context_lost once and stops drawing", async () => {
+    const onError = vi.fn();
+    const { stage, canvas, renderer } = rig({ onError });
+    stage.show(await cube());
+    flushFrames();
+    renderer.render.mockClear();
+    const event = new Event("webglcontextlost", { cancelable: true });
+    canvas.dispatchEvent(event);
+    canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+    expect(event.defaultPrevented).toBe(true);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect((onError.mock.calls[0][0] as ModelError).code).toBe("context_lost");
+    stage.setMode("flat");
+    flushFrames();
+    expect(renderer.render).not.toHaveBeenCalled();
+    stage.dispose();
+  });
+
+  it("dispose stops listening, so the loss it causes itself reports nothing", () => {
+    const onError = vi.fn();
+    const { stage, canvas } = rig({ onError });
+    stage.dispose();
+    canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+    expect(onError).not.toHaveBeenCalled();
   });
 });

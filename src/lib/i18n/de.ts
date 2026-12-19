@@ -14618,5 +14618,7 @@ export const dict: Dict = {
   "modelView.error.compressed_glb": "Dieses GLB nutzt komprimierte Geometrie oder Texturen (Draco, meshopt oder KTX2), die der Viewer nicht entschlüsseln kann.",
   "modelView.error.empty": "Dieses Modell hat keine Dreiecke zum Zeichnen.",
   "modelView.error.too_large": "{count} Dreiecke sind mehr, als der Viewer zeichnet ({limit})",
+  "modelView.error.context_lost": "Der Grafikkontext ging verloren (die GPU wurde zurückgesetzt oder hatte keinen Speicher mehr). Öffne die Datei erneut.",
+  "modelView.error.too_large_bytes": "Diese Datei ist {size} groß, mehr als der Viewer öffnet ({limit})",
   // modelView end
 };

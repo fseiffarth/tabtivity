@@ -10,7 +10,9 @@ export type { CutState } from "./cut";
 export { cutPlane, cutPosition } from "./cut";
 export { Measurement, PICK_SLOP_PX, TAP_MAX_MS, distanceBetween, isPick } from "./measure";
 export type { MeasureReading, Vec3 } from "./measure";
-export { DEFAULT_MAX_TRIANGLES, blobOnlyManager, parseModel, type ParsedModel } from "./parse";
+export { BlobGate, BlobTextureLoader, countGeometry, createGltfLoader, parseModel } from "./parse";
+export type { ParseOptions, ParsedModel } from "./parse";
+export { isAsciiModel, modelByteCap, modelTriangleCap, type ModelHost } from "./limits";
 export {
   ModelStage,
   createWebGLRenderer,

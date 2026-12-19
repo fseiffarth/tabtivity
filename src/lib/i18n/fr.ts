@@ -14616,5 +14616,7 @@ export const dict: Dict = {
   "modelView.error.compressed_glb": "Ce GLB utilise une géométrie ou des textures compressées (Draco, meshopt ou KTX2) que la visionneuse ne sait pas décoder.",
   "modelView.error.empty": "Ce modèle n'a aucun triangle à dessiner.",
   "modelView.error.too_large": "{count} triangles dépassent ce que la visionneuse affiche ({limit})",
+  "modelView.error.context_lost": "Le contexte graphique a été perdu (le GPU a été réinitialisé ou manque de mémoire). Rouvrez le fichier.",
+  "modelView.error.too_large_bytes": "Ce fichier fait {size}, plus que ce que la visionneuse ouvre ({limit})",
   // modelView end
 };

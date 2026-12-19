@@ -40,7 +40,7 @@ import { cutPlane, type CutState } from "./cut";
 import { ModelError } from "./errors";
 import type { ModelFormat } from "./formats";
 import { Measurement, TAP_MAX_MS, isPick, type Vec3 } from "./measure";
-import { disposeMaterial, disposeObject, type ParsedModel } from "./parse";
+import { countGeometry, disposeMaterial, disposeObject, type ParsedModel } from "./parse";
 import type { MeasureEvent, ModelStats, RenderMode, StageColors } from "./types";
 
 /** The slice of `THREE.WebGLRenderer` the stage uses. A test (or any host that
@@ -71,12 +71,15 @@ export interface StageOptions {
   colors: StageColors;
   /** Triangles above this make `show` refuse with `too_large`. */
   maxTriangles: number;
-  /** Software paint: no antialiasing, pixel ratio 1. */
+  /** Software paint: no antialiasing, pixel ratio 1, and at most 1 M triangles. */
   lowPower?: boolean;
   /** A touch host: a pick is a short tap (under 600 ms) as well as a still one. */
   touch?: boolean;
   /** Fires on every pick, on clear and when measuring is switched off. */
   onMeasure?: (m: MeasureEvent) => void;
+  /** The GPU took the WebGL context away (`context_lost`). The stage stops
+   *  drawing; the host shows the error and may create a new stage. */
+  onError?: (e: ModelError) => void;
   /** Test seam; defaults to `createWebGLRenderer`. */
   createRenderer?: RendererFactory;
 }
@@ -124,6 +127,8 @@ export class ModelStage {
   private dotMaterial: MeshBasicMaterial | null = null;
   private lineMaterial: LineBasicMaterial | null = null;
 
+  private readonly maxTriangles: number;
+  private lost = false;
   private active = true;
   private dirty = true;
   private frame = 0;
@@ -138,6 +143,7 @@ export class ModelStage {
     this.canvas = canvas;
     this.opts = options;
     this.colors = options.colors;
+    this.maxTriangles = options.lowPower ? Math.min(options.maxTriangles, 1_000_000) : options.maxTriangles;
     const factory = options.createRenderer ?? createWebGLRenderer;
     this.renderer = factory(canvas, { antialias: !options.lowPower });
     const dpr = typeof window !== "undefined" ? (window.devicePixelRatio || 1) : 1;
@@ -156,6 +162,7 @@ export class ModelStage {
     this.controls.screenSpacePanning = true;
     this.controls.addEventListener("change", this.requestDraw);
 
+    canvas.addEventListener("webglcontextlost", this.onContextLost);
     canvas.addEventListener("pointerdown", this.onPointerDown);
     canvas.addEventListener("pointerup", this.onPointerUp);
     canvas.addEventListener("pointercancel", this.onPointerCancel);
@@ -185,7 +192,7 @@ export class ModelStage {
   }
 
   /** Show a parsed model. The stage takes ownership of `model`, also when this
-   *  throws (`empty`, `too_large`): it is freed, the caller must not reuse it.
+   *  throws (`empty`, `too_large`, `parse_failed`): it is freed, the caller must not reuse it.
    *  `keepView` (a reload of the same file) keeps camera, mode, up axis and
    *  cut; otherwise they reset (smooth, the format's up axis, no cut). A
    *  measurement is always cleared. */
@@ -194,20 +201,25 @@ export class ModelStage {
       model.dispose();
       throw new ModelError("no_webgl", { detail: "stage disposed" });
     }
-    if (model.triangles === 0) {
+    let bounds: Box3;
+    let counts: { triangles: number; vertices: number };
+    try {
+      // Counted again from the scene: a node may instance a mesh many times.
+      counts = countGeometry(model.object);
+      if (counts.triangles === 0) throw new ModelError("empty");
+      if (counts.triangles > this.maxTriangles) {
+        throw new ModelError("too_large", { triangles: counts.triangles, limit: this.maxTriangles });
+      }
+      model.object.updateMatrixWorld(true);
+      bounds = new Box3().setFromObject(model.object);
+      const sum = bounds.min.x + bounds.max.x + bounds.min.y + bounds.max.y + bounds.min.z + bounds.max.z;
+      if (bounds.isEmpty() || !Number.isFinite(sum)) throw new ModelError("empty");
+    } catch (e) {
       model.dispose();
-      throw new ModelError("empty");
-    }
-    if (model.triangles > this.opts.maxTriangles) {
-      const err = new ModelError("too_large", { triangles: model.triangles, limit: this.opts.maxTriangles });
-      model.dispose();
-      throw err;
-    }
-    model.object.updateMatrixWorld(true);
-    const bounds = new Box3().setFromObject(model.object);
-    if (bounds.isEmpty() || !Number.isFinite(bounds.min.x + bounds.max.x + bounds.min.y + bounds.max.y + bounds.min.z + bounds.max.z)) {
-      model.dispose();
-      throw new ModelError("empty");
+      // A RangeError is a hostile file's depth or size hitting the stack.
+      throw e instanceof ModelError
+        ? e
+        : new ModelError("parse_failed", { detail: e instanceof Error ? e.message : String(e) });
     }
 
     const hadModel = this.model !== null;
@@ -215,7 +227,7 @@ export class ModelStage {
     this.model = model;
     this.localBounds = bounds;
     const size = bounds.getSize(new Vector3());
-    this.stats = { triangles: model.triangles, vertices: model.vertices, size: [size.x, size.y, size.z] };
+    this.stats = { triangles: counts.triangles, vertices: counts.vertices, size: [size.x, size.y, size.z] };
     this.centered.position.copy(bounds.getCenter(new Vector3())).negate();
     this.centered.add(model.object);
     this.meshes = [];
@@ -348,6 +360,7 @@ export class ModelStage {
     if (this.frame) cancelAnimationFrame(this.frame);
     this.frame = 0;
     this.observer?.disconnect();
+    this.canvas.removeEventListener("webglcontextlost", this.onContextLost);
     this.canvas.removeEventListener("pointerdown", this.onPointerDown);
     this.canvas.removeEventListener("pointerup", this.onPointerUp);
     this.canvas.removeEventListener("pointercancel", this.onPointerCancel);
@@ -367,7 +380,7 @@ export class ModelStage {
   // -- drawing ---------------------------------------------------------------
 
   private readonly requestDraw = (): void => {
-    if (this.disposed) return;
+    if (this.disposed || this.lost) return;
     this.dirty = true;
     if (!this.active || this.frame) return;
     this.frame = requestAnimationFrame(() => {
@@ -376,8 +389,19 @@ export class ModelStage {
     });
   };
 
+  private readonly onContextLost = (e: Event): void => {
+    // Without this the browser never restores the context; we do not restore
+    // either: the host shows the error and can mount a fresh stage.
+    e.preventDefault();
+    if (this.disposed || this.lost) return;
+    this.lost = true;
+    if (this.frame) cancelAnimationFrame(this.frame);
+    this.frame = 0;
+    this.opts.onError?.(new ModelError("context_lost"));
+  };
+
   private draw(): void {
-    if (this.disposed || !this.active) return;
+    if (this.disposed || this.lost || !this.active) return;
     this.dirty = false;
     // The light rides on the camera, so the lit side is always the visible one.
     this.light.position.copy(this.camera.position);

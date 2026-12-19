@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ModelError } from "./errors";
-import { blobOnlyManager, parseModel } from "./parse";
+import { parseModel } from "./parse";
 import { binaryStl, asciiStl, cubeTriangles, glb, objText, plyText, textBuffer } from "./testModels";
 import { Mesh, MeshStandardMaterial } from "three";
 
@@ -131,7 +131,7 @@ describe("parseModel refuses hostile headers before allocating", () => {
   const cube = cubeTriangles(10);
 
   it("a binary STL over the limit is too_large, by its declared count", async () => {
-    const err = await errorOf(parseModel(binaryStl(cube), "stl", 5));
+    const err = await errorOf(parseModel(binaryStl(cube), "stl", { maxTriangles: 5 }));
     expect(err.code).toBe("too_large");
     expect(err.triangles).toBe(12);
     expect(err.limit).toBe(5);
@@ -151,7 +151,7 @@ describe("parseModel refuses hostile headers before allocating", () => {
   });
 
   it("a PLY declaring more faces than the limit is too_large", async () => {
-    const err = await errorOf(parseModel(plyText(cube, true), "ply", 5));
+    const err = await errorOf(parseModel(plyText(cube, true), "ply", { maxTriangles: 5 }));
     expect(err.code).toBe("too_large");
     expect(err.triangles).toBe(12);
   });
@@ -185,24 +185,14 @@ describe("parseModel refuses hostile headers before allocating", () => {
   });
 
   it("a GLB whose primitives add up past the limit is too_large", async () => {
-    const err = await errorOf(parseModel(glb(), "glb", 0));
+    const err = await errorOf(parseModel(glb(), "glb", { maxTriangles: 0 }));
     expect(err.code).toBe("too_large");
     expect(err.triangles).toBe(1);
   });
 
   it("the result is checked against the limit too (an OBJ has no header)", async () => {
-    const err = await errorOf(parseModel(objText(cube), "obj", 5));
+    const err = await errorOf(parseModel(objText(cube), "obj", { maxTriangles: 5 }));
     expect(err.code).toBe("too_large");
     expect(err.triangles).toBe(12);
-  });
-});
-
-describe("blobOnlyManager", () => {
-  it("lets blob URLs through and throws for anything else", () => {
-    const m = blobOnlyManager();
-    expect(m.resolveURL("blob:http://localhost/abc")).toBe("blob:http://localhost/abc");
-    for (const url of ["https://example.test/a.png", "http://127.0.0.1/x", "file:///etc/passwd", "data:text/plain,hi", "tex.png"]) {
-      expect(() => m.resolveURL(url)).toThrow(ModelError);
-    }
   });
 });

@@ -93,19 +93,24 @@ export function plyText(tris: Tri[], colours = true): ArrayBuffer {
   return textBuffer([...head, ...body, ...faces].join("\n"));
 }
 
-/** A one-triangle GLB. `json` extras (e.g. `extensionsUsed`) are merged in. */
-export function glb(extra: Record<string, unknown> = {}): ArrayBuffer {
-  const bin = new ArrayBuffer(44);
+/** A one-triangle GLB. `extra` keys replace the JSON's own (`images`,
+ *  `nodes`, `accessors`, ...). `tail` bytes follow the triangle in the BIN
+ *  chunk (reachable as byte offset 44, e.g. an embedded image); the buffer's
+ *  byteLength follows them unless `extra` gives `buffers`. */
+export function glb(extra: Record<string, unknown> = {}, tail: Uint8Array = new Uint8Array(0)): ArrayBuffer {
+  const binLength = 44 + Math.ceil(tail.length / 4) * 4;
+  const bin = new ArrayBuffer(binLength);
   const dv = new DataView(bin);
   [0, 0, 0, 1, 0, 0, 0, 1, 0].forEach((c, i) => dv.setFloat32(i * 4, c, true));
   [0, 1, 2].forEach((c, i) => dv.setUint16(36 + i * 2, c, true));
+  new Uint8Array(bin).set(tail, 44);
   const json = {
     asset: { version: "2.0" },
     scene: 0,
     scenes: [{ nodes: [0] }],
     nodes: [{ mesh: 0 }],
     meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
-    buffers: [{ byteLength: 44 }],
+    buffers: [{ byteLength: binLength }],
     bufferViews: [
       { buffer: 0, byteOffset: 0, byteLength: 36, target: 34962 },
       { buffer: 0, byteOffset: 36, byteLength: 6, target: 34963 },
@@ -133,4 +138,33 @@ export function glb(extra: Record<string, unknown> = {}): ArrayBuffer {
   v.setUint32(o + 4, 0x004e4942, true);
   new Uint8Array(out, o + 8).set(new Uint8Array(bin));
   return out;
+}
+
+/** The first bytes of a PNG: signature and an IHDR of the given size. */
+export function pngHeader(width: number, height: number): Uint8Array {
+  const b = new Uint8Array(33);
+  const dv = new DataView(b.buffer);
+  b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  dv.setUint32(8, 13);
+  b.set([0x49, 0x48, 0x44, 0x52], 12);
+  dv.setUint32(16, width);
+  dv.setUint32(20, height);
+  return b;
+}
+
+/** A GLB whose BIN chunk also holds `image` as a bufferView (index 2) that
+ *  `images[0]` points at, declared as `mimeType`. */
+export function glbWithImage(image: Uint8Array, mimeType = "image/png", extra: Record<string, unknown> = {}): ArrayBuffer {
+  return glb(
+    {
+      bufferViews: [
+        { buffer: 0, byteOffset: 0, byteLength: 36, target: 34962 },
+        { buffer: 0, byteOffset: 36, byteLength: 6, target: 34963 },
+        { buffer: 0, byteOffset: 44, byteLength: image.length },
+      ],
+      images: [{ bufferView: 2, mimeType }],
+      ...extra,
+    },
+    image,
+  );
 }

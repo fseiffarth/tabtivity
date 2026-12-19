@@ -5,28 +5,30 @@
 
 import {
   BufferGeometry,
-  LoadingManager,
   Group,
+  LoadingManager,
   Material,
   Mesh,
   MeshStandardMaterial,
   Object3D,
+  TextureLoader,
   type Texture,
 } from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { GLTFLoader, type GLTF } from "three/addons/loaders/GLTFLoader.js";
 import { OBJLoader } from "three/addons/loaders/OBJLoader.js";
 import { PLYLoader } from "three/addons/loaders/PLYLoader.js";
 import { STLLoader } from "three/addons/loaders/STLLoader.js";
 import { toCreasedNormals } from "three/addons/utils/BufferGeometryUtils.js";
 import { ModelError } from "./errors";
 import type { ModelFormat } from "./formats";
+import { isAsciiModel, modelByteCap, modelTriangleCap, type ModelHost } from "./limits";
 import {
-  checkGlbCounts,
+  checkGlbBounds,
   checkGlbSelfContained,
   checkPly,
   checkStl,
   glbExtensionNames,
-  readGlbJson,
+  readGlb,
 } from "./preflight";
 
 export interface ParsedModel {
@@ -65,6 +67,25 @@ export function triangleCount(geometry: BufferGeometry): number {
   return Math.floor(n / 3);
 }
 
+/** Triangles and vertices of everything drawable under `root`, an instanced
+ *  mesh counted once per instance. Iterative: a hostile scene can be deep. */
+export function countGeometry(root: Object3D): { triangles: number; vertices: number } {
+  let triangles = 0;
+  let vertices = 0;
+  const stack: Object3D[] = [root];
+  while (stack.length) {
+    const o = stack.pop()!;
+    const mesh = o as Mesh & { isInstancedMesh?: boolean; count?: number };
+    if (mesh.isMesh) {
+      const times = mesh.isInstancedMesh ? (mesh.count ?? 1) : 1;
+      triangles += triangleCount(mesh.geometry) * times;
+      vertices += (mesh.geometry.getAttribute("position")?.count ?? 0) * times;
+    }
+    for (const c of o.children) stack.push(c);
+  }
+  return { triangles, vertices };
+}
+
 /** Free every geometry, material and texture under `root`. */
 export function disposeObject(root: Object3D): void {
   const seen = new Set<unknown>();
@@ -94,30 +115,52 @@ export function disposeMaterial(m: Material, seen: Set<unknown> = new Set()): vo
   m.dispose();
 }
 
-function finish(format: ModelFormat, object: Object3D, maxTriangles: number): ParsedModel {
-  let triangles = 0;
-  let vertices = 0;
-  object.traverse((o) => {
+/** Index values must point at a vertex that exists, and every coordinate be
+ *  a number: a loader hands both through unchecked. */
+function checkGeometry(root: Object3D): void {
+  const stack: Object3D[] = [root];
+  while (stack.length) {
+    const o = stack.pop()!;
     const mesh = o as Mesh;
-    if (!mesh.isMesh) return;
-    triangles += triangleCount(mesh.geometry);
-    vertices += mesh.geometry.getAttribute("position")?.count ?? 0;
-  });
-  const model: ParsedModel = {
-    format,
-    object,
-    triangles,
-    vertices,
-    dispose: () => disposeObject(object),
-  };
+    if (mesh.isMesh) {
+      const g = mesh.geometry;
+      const pos = g.getAttribute("position");
+      const vertexCount = pos?.count ?? 0;
+      if (g.index) {
+        const arr = g.index.array;
+        for (let i = 0; i < arr.length; i++) {
+          if (arr[i] >= vertexCount) throw new ModelError("parse_failed", { detail: "a face points at a missing vertex" });
+        }
+      }
+      // Not `computeBoundingBox`: three logs a console error for NaN input.
+      for (let i = 0; i < vertexCount; i++) {
+        if (!Number.isFinite(pos.getX(i) + pos.getY(i) + pos.getZ(i))) {
+          throw new ModelError("parse_failed", { detail: "the model has non-finite coordinates" });
+        }
+      }
+    }
+    for (const c of o.children) stack.push(c);
+  }
+}
+
+function finish(format: ModelFormat, object: Object3D, maxTriangles: number): ParsedModel {
+  const dispose = (): void => disposeObject(object);
+  try {
+    checkGeometry(object);
+  } catch (e) {
+    dispose();
+    throw e;
+  }
+  const { triangles, vertices } = countGeometry(object);
+  const model: ParsedModel = { format, object, triangles, vertices, dispose };
   if (triangles === 0) {
-    model.dispose();
+    dispose();
     throw new ModelError("empty");
   }
   // After the header checks: what they cannot see (OBJ and ASCII STL sizes, a
   // GLB node that instances a mesh many times).
   if (triangles > maxTriangles) {
-    model.dispose();
+    dispose();
     throw new ModelError("too_large", { triangles, limit: maxTriangles });
   }
   return model;
@@ -136,6 +179,7 @@ function ensureNormals(geometry: BufferGeometry): BufferGeometry {
 
 function failed(e: unknown): ModelError {
   if (e instanceof ModelError) return e;
+  // A RangeError is a stack or size limit hit on a hostile file.
   return new ModelError("parse_failed", { detail: e instanceof Error ? e.message : String(e) });
 }
 
@@ -184,51 +228,161 @@ function parsePly(bytes: ArrayBuffer, maxTriangles: number): Object3D {
   return new Group().add(new Mesh(geometry, material));
 }
 
-/** A loading manager that lets nothing but `blob:` URLs through. GLTFLoader
- *  turns embedded images into blob URLs itself; a URL of any other kind is the
- *  file asking us to fetch something, which a viewer must never do. */
-export function blobOnlyManager(): LoadingManager {
-  const manager = new LoadingManager();
-  manager.setURLModifier((url) => {
-    if (url.startsWith("blob:")) return url;
-    throw new ModelError("parse_failed", { detail: "the file asks for an external resource" });
-  });
-  return manager;
+/** Where a GLB's embedded images may come from: only blob URLs the core's own
+ *  texture loader registered. The manager is the backstop for everything the
+ *  stock loader might still try (a buffer, a texture by name, an extension's
+ *  own request): it throws, never returns a URL to fetch (and never ''). */
+export class BlobGate {
+  private readonly allowed = new Set<string>();
+  readonly manager: LoadingManager;
+
+  constructor() {
+    this.manager = new LoadingManager();
+    this.manager.setURLModifier((url) => {
+      if (this.allowed.has(url)) return url;
+      throw new ModelError("parse_failed", { detail: "the file asks for an external resource" });
+    });
+  }
+
+  allow(url: string): void {
+    this.allowed.add(url);
+  }
+
+  /** Revoke every blob URL the loader made (it revokes its own after a load;
+   *  this covers a parse that stopped half way). */
+  revokeAll(): void {
+    if (typeof URL === "undefined" || typeof URL.revokeObjectURL !== "function") return;
+    for (const url of this.allowed) URL.revokeObjectURL(url);
+    this.allowed.clear();
+  }
 }
 
-function parseGlb(bytes: ArrayBuffer, maxTriangles: number): Promise<Object3D> {
-  const json = readGlbJson(bytes);
-  const blocked = glbExtensionNames(json).find((e) => COMPRESSED_EXTENSIONS.includes(e));
-  if (blocked) return Promise.reject(new ModelError("compressed_glb", { detail: blocked }));
-  checkGlbSelfContained(json);
-  checkGlbCounts(json, maxTriangles);
-  return new Promise((resolve, reject) => {
-    new GLTFLoader(blobOnlyManager()).parse(
-      bytes,
-      "",
-      (gltf) => resolve(gltf.scene),
-      (e) => reject(failed(e)),
-    );
-  });
+/** A texture loader for the images GLTFLoader pulls out of a GLB's bufferViews
+ *  as blob URLs. The stock one (an `ImageBitmapLoader`) `fetch()`es that URL,
+ *  which the pages' `connect-src` does not allow; an `<img>` is covered by
+ *  `img-src blob:`. Anything but a blob URL is refused. */
+export class BlobTextureLoader {
+  readonly isBlobTextureLoader = true;
+  private readonly inner: TextureLoader;
+
+  constructor(private readonly gate: BlobGate) {
+    this.inner = new TextureLoader(gate.manager);
+  }
+
+  // GLTFLoader configures its loader through these; nothing to configure.
+  setCrossOrigin(): this { return this; }
+  setWithCredentials(): this { return this; }
+  setRequestHeader(): this { return this; }
+  setPriority(): this { return this; }
+  setCache(): this { return this; }
+
+  load(
+    url: string,
+    onLoad: (texture: Texture) => void,
+    _onProgress?: unknown,
+    onError?: (e: unknown) => void,
+  ): void {
+    if (!url.startsWith("blob:")) {
+      onError?.(new ModelError("parse_failed", { detail: "the file asks for an external resource" }));
+      return;
+    }
+    this.gate.allow(url);
+    this.inner.load(url, onLoad, undefined, onError);
+  }
 }
 
-/** Most triangles `parseModel` accepts when the host passes no limit of its
- *  own (the desktop's; the phone passes less). */
-export const DEFAULT_MAX_TRIANGLES = 5_000_000;
+/** A GLTFLoader that reads only what the GLB carries inside itself. */
+export function createGltfLoader(gate: BlobGate): GLTFLoader {
+  const loader = new GLTFLoader(gate.manager);
+  loader.register((parser) => {
+    (parser as unknown as { textureLoader: unknown }).textureLoader = new BlobTextureLoader(gate);
+    return { name: "model3d_blob_textures" };
+  });
+  return loader;
+}
 
-/** Parse a model file. Throws `ModelError` (`parse_failed`, `compressed_glb`,
- *  `empty`, `too_large`); on success the caller owns the result and must either
- *  show it in a stage or call `dispose()`. `maxTriangles` is checked against
- *  the file's headers before any loader allocates (binary STL, PLY and GLB
- *  declare their counts up front) and against the result.
+/** Keep the meshes of a loaded glTF scene and drop the rest (lights, cameras,
+ *  lines, points; animations are never read). A skinned mesh becomes a plain
+ *  mesh at its world pose. The result is one flat group, so nothing downstream
+ *  recurses through a deep node tree. */
+function flattenMeshes(gltf: GLTF): Group {
+  const scene = gltf.scene;
+  scene.updateMatrixWorld(true);
+  const found: Array<Mesh & { isSkinnedMesh?: boolean }> = [];
+  const stack: Object3D[] = [scene];
+  while (stack.length) {
+    const o = stack.pop()!;
+    if ((o as Mesh).isMesh) found.push(o as Mesh);
+    for (const c of o.children) stack.push(c);
+  }
+  const flat = new Group();
+  for (const mesh of found) {
+    const world = mesh.matrixWorld.clone();
+    mesh.removeFromParent();
+    const out = mesh.isSkinnedMesh ? new Mesh(mesh.geometry, mesh.material) : mesh;
+    out.name = mesh.name;
+    world.decompose(out.position, out.quaternion, out.scale);
+    out.updateMatrix();
+    flat.add(out);
+  }
+  // What is left holds no meshes; free any geometry of lines and points, and
+  // the scenes the file had besides the default one.
+  disposeObject(scene);
+  for (const other of gltf.scenes) if (other !== scene) disposeObject(other);
+  return flat;
+}
+
+async function parseGlb(bytes: ArrayBuffer, maxTriangles: number): Promise<Object3D> {
+  const parts = readGlb(bytes);
+  const blocked = glbExtensionNames(parts.json).find((e) => COMPRESSED_EXTENSIONS.includes(e));
+  if (blocked) throw new ModelError("compressed_glb", { detail: blocked });
+  checkGlbSelfContained(parts.json);
+  checkGlbBounds(parts, maxTriangles);
+  const gate = new BlobGate();
+  try {
+    // The Promise wraps a loader that can also throw synchronously.
+    const gltf = await new Promise<GLTF>((resolve, reject) => {
+      try {
+        createGltfLoader(gate).parse(bytes, "", resolve, (e) => reject(failed(e)));
+      } catch (e) {
+        reject(failed(e));
+      }
+    });
+    return flattenMeshes(gltf);
+  } finally {
+    gate.revokeAll();
+  }
+}
+
+export interface ParseOptions {
+  /** Which host's caps apply (file size and triangles). Default `desktop`. */
+  host?: ModelHost;
+  /** Software paint: the triangle cap drops to 1 M. */
+  lowPower?: boolean;
+  /** Overrides the triangle cap (tests; hosts use `host`/`lowPower`). */
+  maxTriangles?: number;
+}
+
+/** Parse a model file. Throws `ModelError`: `too_large` (by file size, before
+ *  anything is read; or by triangles), `parse_failed`, `compressed_glb`,
+ *  `empty`. On success the caller owns the result and must either show it in a
+ *  stage or call `dispose()`.
  *
- *  A model file is untrusted input: nothing is fetched (a GLB with an external
- *  `uri` is refused, and the loader's manager passes only `blob:` URLs). */
+ *  A model file is untrusted input. The file-size cap and the headers' declared
+ *  counts are checked before a loader allocates; nothing is ever fetched (a GLB
+ *  with an external `uri` is refused, embedded images are decoded through the
+ *  core's own blob loader); and the result is re-counted and bounds-checked. */
 export async function parseModel(
   bytes: ArrayBuffer,
   format: ModelFormat,
-  maxTriangles: number = DEFAULT_MAX_TRIANGLES,
+  options: ParseOptions = {},
 ): Promise<ParsedModel> {
+  const host = options.host ?? "desktop";
+  const maxTriangles = options.maxTriangles ?? modelTriangleCap(host, options.lowPower);
+  const byteLimit = modelByteCap(format, host, isAsciiModel(format, bytes));
+  if (bytes.byteLength > byteLimit) {
+    throw new ModelError("too_large", { bytes: bytes.byteLength, byteLimit });
+  }
   let object: Object3D;
   try {
     switch (format) {
