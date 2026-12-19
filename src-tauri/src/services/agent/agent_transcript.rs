@@ -655,7 +655,7 @@ pub fn agent_session_transcript_with(
         }
         let home = crate::services::agent_home::scope_home(project_id);
         let own = crate::services::cursor_session::recorded(project_id, launch_id);
-        return crate::services::cursor_session::transcript(&home, directory, since, own.as_ref(), version, limit);
+        return crate::services::cursor_session::transcript(&home, directory, since, own.as_ref(), version, limit, steps);
     }
     if cmd == "copilot" {
         return copilot_transcript(project_id, launch_id, subagent, version, limit, steps);
@@ -713,7 +713,7 @@ pub fn stored_chat_transcript(
                 return crate::services::muse_session::chat(&home, dir, chat, version, limit, steps);
             }
             if cmd == "cursor-agent" {
-                return crate::services::cursor_session::chat(&home, dir, chat, version, limit);
+                return crate::services::cursor_session::chat(&home, dir, chat, version, limit, steps);
             }
             return crate::services::google_chat::antigravity_chat(&home, dir, chat, version, limit, steps);
         }

@@ -496,7 +496,7 @@ Chat when OpenCode or Claude Code drives it.
   phone), and a finished turn ends in a **Finished · took …** line. A
   slash command shows as a thin rule marked **Session** (it applies to the
   prompts after it) or **Once**.
-- For Claude, Codex, Copilot, Gemini, Antigravity, Muse, a local-model
+- For Claude, Codex, Copilot, Gemini, Antigravity, Muse, Cursor, a local-model
   OpenCode tab and a Tabby chat on OpenCode, the turn's tool calls, the words between them and the reasoning
   the CLI writes out sit in one **work block** with time, calls, files
   edited and failures; each call has a verb, its subject and result. Click

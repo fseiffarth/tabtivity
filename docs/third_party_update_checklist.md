@@ -2474,6 +2474,16 @@ and how to re-check it:
   whose `success` has `deletedFile`, `prevContent`. A failed call has no
   `success`. Where: `cursor_session.rs` `chat_changes_of`,
   `agent_changes.rs`. Verify: the same real-store test lists the changes.
+- **Tool calls (unverified).** The Chat's steps read the assistant's `tool-call`
+  parts (`toolCallId`, `toolName`, `args` or `input`; a `CallDynamicTool` by its
+  `args.toolName`) and the `tool` message of the same call id
+  (`highLevelToolCallResult`: `isError`, `output.success` or none for a failure,
+  `linesAdded`/`linesRemoved`, a shell's `exitCode`/`stdout`/`stderr`). Only the
+  edit fields were seen on a real store; the tool names (`Read`, `Shell`, `Grep`,
+  `Glob`, `LS`, `WebSearch`, `WebFetch`, `TodoWrite`) and argument keys are
+  guesses. Reasoning parts are stored empty. Where: `cursor_session.rs`
+  (`cursor_tool`, `cursor_calls`, `cursor_result`). Verify: the real-store test
+  prints each step's tool, subject and facts.
 - **No question tool.** Asked for `AskQuestion` the model answered "There's no
   AskQuestion tool in this session": no question entry is read. Re-check with
   a prompt asking for it.

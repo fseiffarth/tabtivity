@@ -63,20 +63,39 @@ enum Tool<'a> {
     Failed { path: &'a str },
     /// A delete through the dynamic tool.
     Delete { path: &'a str, was: &'a str },
+    /// A shell command that ran.
+    Shell { command: &'a str, stdout: &'a str, exit: i64 },
+    /// A shell command with no result yet.
+    Pending { command: &'a str },
+}
+
+impl Tool<'_> {
+    /// The call's `toolName` and `args`.
+    fn call(&self) -> Option<(&'static str, Value)> {
+        Some(match self {
+            Tool::None => return None,
+            Tool::Write { path, .. } => ("Write", serde_json::json!({"path": path})),
+            Tool::Failed { path } => ("StrReplace", serde_json::json!({"path": path})),
+            Tool::Delete { path, .. } => ("CallDynamicTool", serde_json::json!({"toolName": "Delete", "args": {"path": path}})),
+            Tool::Shell { command, .. } | Tool::Pending { command } => ("Shell", serde_json::json!({"command": command})),
+        })
+    }
 }
 
 struct Step<'a> {
     text: &'a str,
+    /// The message's reasoning text (this build stores it empty).
+    thought: &'a str,
     tool: Tool<'a>,
 }
 
-fn assistant(text: &str, call: Option<&str>) -> Value {
-    let mut parts = vec![serde_json::json!({"type": "reasoning", "text": "", "signature": "sig", "providerOptions": {"cursor": {"modelName": "cursor-grok-4.5-high"}}})];
+fn assistant(text: &str, thought: &str, call: Option<(&str, &str, Value)>) -> Value {
+    let mut parts = vec![serde_json::json!({"type": "reasoning", "text": thought, "signature": "sig", "providerOptions": {"cursor": {"modelName": "cursor-grok-4.5-high"}}})];
     if !text.is_empty() {
         parts.push(serde_json::json!({"type": "text", "text": text}));
     }
-    if let Some(id) = call {
-        parts.push(serde_json::json!({"type": "tool-call", "toolCallId": id, "toolName": "Write", "args": {}}));
+    if let Some((id, name, args)) = call {
+        parts.push(serde_json::json!({"type": "tool-call", "toolCallId": id, "toolName": name, "args": args}));
     }
     serde_json::json!({"role": "assistant", "content": parts, "id": "msg_1"})
 }
@@ -128,10 +147,13 @@ fn store(path: &Path, agent: &str, turns: &[Turn<'_>]) {
         root.extend(pb_bytes(1, &json(&serde_json::json!({"role": "user", "content": [{"type": "text", "text": query}], "providerOptions": {"cursor": {"requestId": format!("r{n}")}}}))));
         for (s, step) in turn.steps.iter().enumerate() {
             let call = format!("call-{n}-{s}\nfc_x");
-            let has_call = !matches!(step.tool, Tool::None);
-            root.extend(pb_bytes(1, &json(&assistant(step.text, has_call.then_some(call.as_str())))));
+            let made = step.tool.call().map(|(name, args)| (call.as_str(), name, args));
+            root.extend(pb_bytes(1, &json(&assistant(step.text, step.thought, made))));
             let result = match &step.tool {
-                Tool::None => None,
+                Tool::None | Tool::Pending { .. } => None,
+                Tool::Shell { command, stdout, exit } => {
+                    Some(tool_result(&call, "Shell", serde_json::json!({"success": {"command": command, "exitCode": exit, "stdout": stdout, "stderr": ""}})))
+                }
                 Tool::Write { path, diff } => Some(tool_result(&call, "Write", serde_json::json!({"success": {"path": path, "linesAdded": 1, "linesRemoved": 0, "diffString": diff, "afterFullFileContent": "x"}}))),
                 Tool::Failed { path } => Some(tool_result(&call, "StrReplace", serde_json::json!({"error": {"path": path, "message": "no match"}}))),
                 Tool::Delete { path, was } => Some(tool_result(&call, "CallDynamicTool", serde_json::json!({"success": {"path": path, "deletedFile": path, "fileSize": "5", "prevContent": was}}))),
@@ -143,7 +165,7 @@ fn store(path: &Path, agent: &str, turns: &[Turn<'_>]) {
         // The retry: a synthetic prompt, and the last answer once more.
         root.extend(pb_bytes(1, &json(&serde_json::json!({"role": "user", "content": RETRY}))));
         if let Some(last) = turn.steps.last().filter(|s| !s.text.is_empty()) {
-            root.extend(pb_bytes(1, &json(&assistant(last.text, None))));
+            root.extend(pb_bytes(1, &json(&assistant(last.text, "", None))));
         }
         let mut step = pb_bytes(1, turn.prompt.as_bytes());
         step.extend(pb_bytes(2, b"9f784000-52e9-4419-9a97-b64f73649d2e"));
@@ -164,7 +186,7 @@ const NEW_FILE: &str = "--- /dev/null\n+++ b//w/hello.txt\n@@ -1,0 +1 @@\n+alpha
 const EDIT: &str = "--- a//w/hello.txt\n+++ b//w/hello.txt\n@@ -1 +1 @@\n-alpha\n+beta";
 
 fn say(text: &str) -> Step<'_> {
-    Step { text, tool: Tool::None }
+    Step { text, thought: "", tool: Tool::None }
 }
 
 struct Work {
@@ -226,8 +248,67 @@ fn reads_prompts_and_answers_and_steps_over_the_retry() {
     assert_eq!(read.entries[1].at, None);
 }
 
+#[test]
+fn a_chat_read_carries_the_tool_calls_their_results_and_reasoning_as_steps() {
+    let w = work();
+    let file = Path::new(&w.dir).join("hello.txt").to_string_lossy().into_owned();
+    let none = |text: &'static str| Step { text, thought: "", tool: Tool::None };
+    chat(
+        w.home.path(),
+        &w.dir,
+        A,
+        1,
+        2,
+        &[
+            Turn {
+                prompt: "make it",
+                steps: vec![
+                    Step { text: "Creating.", thought: "Plan the file.", tool: Tool::Write { path: &file, diff: NEW_FILE } },
+                    Step { text: "", thought: "", tool: Tool::Failed { path: &file } },
+                    Step { text: "", thought: "", tool: Tool::Delete { path: &file, was: "x" } },
+                    Step { text: "", thought: "", tool: Tool::Shell { command: "ls -la\necho done", stdout: "hello.txt\ndone", exit: 0 } },
+                    none("Done."),
+                ],
+                at: 1,
+            },
+            Turn { prompt: "again", steps: vec![Step { text: "", thought: "", tool: Tool::Pending { command: "sleep 9" } }], at: 2 },
+        ],
+    );
+    let read = super::chat(w.home.path(), &w.dir, A, None, 100, true);
+    assert_eq!(
+        pairs(&read),
+        [
+            ("prompt", "make it"),
+            ("thinking", "Plan the file."),
+            ("answer", "Creating."),
+            ("step", "hello.txt"),
+            ("step", "hello.txt"),
+            ("step", "delete"),
+            ("step", "ls -la"),
+            ("answer", "Done."),
+            ("prompt", "again"),
+            ("step", "sleep 9"),
+        ]
+    );
+    let step = |at: usize| &read.entries[at];
+    let roles: Vec<_> = read.entries.iter().filter(|e| e.kind == "step").map(|e| e.role.as_deref().unwrap_or_default()).collect();
+    assert_eq!(roles, ["write", "edit", "delete", "bash", "bash"]);
+    let facts = |at: usize| step(at).step.clone().unwrap_or_default();
+    assert_eq!((facts(3).added, facts(3).removed, step(3).error, step(3).running), (Some(1), Some(0), false, false));
+    assert!(step(4).error, "a StrReplace with no success failed");
+    assert_eq!(facts(4).detail.as_deref(), Some("no match"));
+    assert_eq!((facts(6).exit, facts(6).command.as_deref(), facts(6).detail.as_deref()), (Some(0), Some("ls -la"), Some("hello.txt\ndone")));
+    assert!(!step(6).running);
+    assert!(step(9).running, "the latest turn's call with no result is running");
+    // The plain read (handoff, helpers) stays prompts and answers.
+    let plain = super::chat(w.home.path(), &w.dir, A, None, 100, false);
+    assert_eq!(pairs(&plain), [("prompt", "make it"), ("answer", "Creating."), ("answer", "Done."), ("prompt", "again")]);
+    // The two reads are told apart by their version.
+    assert_ne!(plain.version, read.version);
+}
+
 fn chat_of(w: &Work, id: &str, version: Option<&str>) -> AgentTranscript {
-    super::chat(w.home.path(), &w.dir, id, version, 100)
+    super::chat(w.home.path(), &w.dir, id, version, 100, false)
 }
 
 #[test]
@@ -249,7 +330,7 @@ fn a_read_with_the_version_it_returned_is_unchanged_until_the_store_moves() {
 fn the_entry_limit_keeps_the_newest_and_pins_the_prompt_they_answer() {
     let w = work();
     chat(w.home.path(), &w.dir, A, 1, 2, &[Turn { prompt: "p1", steps: vec![say("a1"), say("a2"), say("a3")], at: 1 }]);
-    let read = super::chat(w.home.path(), &w.dir, A, None, 2);
+    let read = super::chat(w.home.path(), &w.dir, A, None, 2, false);
     assert_eq!(pairs(&read), [("answer", "a2"), ("answer", "a3")]);
     assert!(read.truncated);
     assert_eq!(read.cut_prompt.as_deref().map(|p| p.text.as_str()), Some("p1"));
@@ -285,7 +366,7 @@ fn only_chats_that_began_in_the_folder_with_a_meta_file_count() {
     assert!(!super::folder_chat(w.home.path(), &w.dir, SUB));
     assert!(!super::folder_chat(w.home.path(), &w.dir, B));
     assert!(!super::folder_chat(w.home.path(), &w.dir, "../x"));
-    assert_eq!(super::chat(w.home.path(), &w.dir, SUB, None, 10).reason.as_deref(), Some("no_transcript"));
+    assert_eq!(super::chat(w.home.path(), &w.dir, SUB, None, 10, false).reason.as_deref(), Some("no_transcript"));
 }
 
 #[test]
@@ -326,10 +407,10 @@ fn the_diffs_come_from_the_tool_results_and_a_failed_call_lists_nothing() {
         &[Turn {
             prompt: "edit",
             steps: vec![
-                Step { text: "Creating.", tool: Tool::Write { path: "/w/hello.txt", diff: NEW_FILE } },
-                Step { text: "", tool: Tool::Write { path: "/w/hello.txt", diff: EDIT } },
-                Step { text: "", tool: Tool::Failed { path: "/w/hello.txt" } },
-                Step { text: "", tool: Tool::Delete { path: "/w/old.txt", was: "one\ntwo\n" } },
+                Step { text: "Creating.", thought: "", tool: Tool::Write { path: "/w/hello.txt", diff: NEW_FILE } },
+                Step { text: "", thought: "", tool: Tool::Write { path: "/w/hello.txt", diff: EDIT } },
+                Step { text: "", thought: "", tool: Tool::Failed { path: "/w/hello.txt" } },
+                Step { text: "", thought: "", tool: Tool::Delete { path: "/w/old.txt", was: "one\ntwo\n" } },
                 say("done"),
             ],
             at: 1,
@@ -354,7 +435,7 @@ fn the_diffs_come_from_the_tool_results_and_a_failed_call_lists_nothing() {
 // ── which chat is the tab's ─────────────────────────────────────────────────
 
 fn tab(w: &Work, since: Option<i64>, own: Option<&Recorded>) -> Vec<(String, String)> {
-    let read = super::transcript(w.home.path(), &w.dir, since, own, None, 100);
+    let read = super::transcript(w.home.path(), &w.dir, since, own, None, 100, false);
     read.entries.iter().map(|e| (e.kind.clone(), e.text.clone())).collect()
 }
 
@@ -629,10 +710,10 @@ fn reads_a_real_cursor_store() {
     println!("{} chats with a conversation (next {next:?})", chats.len());
     for row in &chats {
         println!("== {} {:?} last {:?} started {:?}", row.id, row.title, row.last, row.started);
-        let read = super::chat(Path::new(&home), &dir, &row.id, None, 200);
+        let read = super::chat(Path::new(&home), &dir, &row.id, None, 200, true);
         assert!(read.available, "{read:?}");
         for entry in &read.entries {
-            println!("  {} {:?}", entry.kind, entry.text.chars().take(80).collect::<String>());
+            println!("  {} {:?} {:?} {:?}", entry.kind, entry.role, entry.text.chars().take(80).collect::<String>(), entry.step);
         }
         let changes = super::chat_changes(Path::new(&home), &dir, &row.id, None, 200);
         for change in &changes.changes {
