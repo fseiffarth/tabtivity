@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 // Bytes → a `ParsedModel`, for STL, OBJ, PLY and GLB, parsed in a Worker.
 //
 // The parse (byte cap, preflight, the stock loaders, normals, the GLB
