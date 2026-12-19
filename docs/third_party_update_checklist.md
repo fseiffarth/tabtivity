@@ -1267,8 +1267,11 @@ tab and resume/fork remain tagged for live verification.
   `PreToolUse`, `Stop`, `SessionEnd` with the same keys, 18 rollout records of the same
   shapes). Not exercised: every TUI surface (mode lines and Shift+Tab, title and approval
   rows including the new retry approval, the `/model` sheet and its slash-menu row, the
-  writer lock, the queue, `turn_hooks.py`), the two `C2_PROBE_CODEX` probes (cargo stayed
-  locked by other builds), the signed-in model list and usage read, a live tab.
+  writer lock, the queue, `turn_hooks.py`), the API-key proxy probe
+  (`codex_cli_talks_to_the_proxy`), the signed-in model list and usage read, a live tab.
+  Re-run 2026-12-19 on the same host: all of the above again identical, and
+  `C2_PROBE_CODEX=<0.179.0> cargo test -p tabtivity --lib codex_parses_the_local_catalog
+  -- --ignored` passes.
 - **0.178.0 (2026-12-16), outside Tabtivity, beside 0.177.4** (npm
   `@openai/codex@<v>-linux-x64`, the `vendor/x86_64-unknown-linux-musl/bin/codex`
   inside; npm's tarball is the same layout as the release asset); release notes
