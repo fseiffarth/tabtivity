@@ -95,6 +95,7 @@ import {
 import { type TextMetrics, loadMetrics, unencodableIn } from "../../../lib/viewers/deck/fonts";
 import type { IconDef } from "../../../lib/viewers/deck/icons";
 import { exportDeck, exportPathFor } from "../../../lib/viewers/deck/export";
+import { applyNotes, notesForPages, parseBeamerNotes } from "../../../lib/viewers/deck/beamerNotes";
 import {
   starterTex,
   starterTexFigure,
@@ -247,6 +248,10 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
 
   const [deck, setDeck] = useState<Deck | null>(null);
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
+  /** The base pages of the last load, with their SyncTeX lines: what the
+   *  Beamer notes import matches frames to. */
+  const basePagesRef = useRef<BasePage[]>([]);
+  const [importingNotes, setImportingNotes] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [slideIndex, setSlideIndex] = useState(0);
@@ -378,6 +383,7 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
       }
 
       const r = reconcile(parsed.deck, pages);
+      basePagesRef.current = pages;
       setDoc(opened);
       setDeck(r.deck);
       deckRef.current = r.deck;
@@ -1033,6 +1039,74 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
       setGenerating(false);
     }
   }, [path, scope, commit, toDeckRelative, t]);
+
+  /**
+   * Copy the Beamer `\note{…}`s of the deck's `.tex` onto its slides
+   * (`lib/viewers/deck/beamerNotes`). Frames are matched to pages by the last
+   * build's SyncTeX lines, so a source saved after that build is refused
+   * rather than matched by stale line numbers. Replacing notes typed by hand
+   * asks first; the import is one undoable edit.
+   */
+  const importTexNotes = useCallback(async () => {
+    const cur = deckRef.current;
+    if (!cur) return;
+    setImportingNotes(true);
+    setNotice(null);
+    try {
+      const dir = dirOf(path);
+      const pdfPath = resolveRel(dir, cur.base ?? pdfPathForDeck(path));
+      // SyncTeX's lines are the main file's, the one named like the PDF.
+      const texPath = cur.source ? resolveRel(dir, cur.source) : pdfPath.replace(/\.pdf$/i, ".tex");
+      let tex: string;
+      try {
+        tex = await readFileText(texPath, scope);
+      } catch {
+        setNotice(t("deckNotes.importNoTex", { name: basename(texPath) }));
+        return;
+      }
+      const [texMt, pdfMt] = await Promise.all([
+        fileMtime(texPath, scope).catch(() => null),
+        fileMtime(pdfPath, scope).catch(() => null),
+      ]);
+      if (texMt != null && pdfMt != null && texMt > pdfMt) {
+        setNotice(t("deckNotes.importStale", { name: basename(texPath) }));
+        return;
+      }
+      const frames = parseBeamerNotes(tex);
+      if (!frames.some((f) => f.notes.length > 0)) {
+        setNotice(t("deckNotes.importNone", { name: basename(texPath) }));
+        return;
+      }
+      const pages = basePagesRef.current;
+      if (!pages.some((p) => p.lines?.length)) {
+        setNotice(t("deckNotes.importNoSync"));
+        return;
+      }
+      const pageNotes = notesForPages(frames, pages);
+      const plan = applyNotes(deckRef.current ?? cur, pageNotes);
+      if (plan.replaced > 0) {
+        const ok = await confirmAction({
+          title: t("deckNotes.importReplaceHeading"),
+          body: t("deckNotes.importReplaceBody", { n: plan.replaced }),
+          confirmLabel: t("deckNotes.importReplace"),
+        });
+        if (!ok) return;
+      }
+      // Re-plan against the deck as it is now: it may have changed while the
+      // question was open.
+      const now = deckRef.current;
+      if (!now) return;
+      const final = applyNotes(now, pageNotes);
+      if (final.deck !== now) commit(() => final.deck);
+      setNotice(
+        final.filled + final.replaced === 0
+          ? t("deckNotes.importUpToDate")
+          : t("deckNotes.imported", { n: final.filled + final.replaced }),
+      );
+    } finally {
+      setImportingNotes(false);
+    }
+  }, [path, scope, commit, confirmAction, t]);
 
   /**
    * Place an image. Stored **deck-relative** when the file is under the deck's
@@ -1961,7 +2035,12 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
             texBusyIds={texBusyIds}
           />
         ) : mode === "notes" && slide ? (
-          <DeckNotes slide={slide} onSlideChange={patchSlide} />
+          <DeckNotes
+            slide={slide}
+            onSlideChange={patchSlide}
+            onImport={() => void importTexNotes()}
+            importing={importingNotes}
+          />
         ) : mode === "animate" && slide ? (
           <DeckAnimate
             slide={slide}

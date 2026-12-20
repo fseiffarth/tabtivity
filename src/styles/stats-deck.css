@@ -696,6 +696,10 @@
   resize: none;
 }
 
+.deck-notes-import {
+  margin-top: var(--space-2);
+}
+
 /* --- TeX-figures list mode --- */
 
 .deck-tex-panel {

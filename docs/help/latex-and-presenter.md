@@ -94,7 +94,15 @@ Switch on **Deck presenter** in **Settings → System → Experimental**. Then:
 - **Builds** give objects steps (appear, fade in, rise, scale, wipe, draw);
   **Transition** sets how a slide leaves; **Animation after this slide** plays
   a GIF between slides.
-- **Speaker notes** are shown only in the presenter view.
+- **Speaker notes** are shown only in the presenter view. Type them in the
+  deck's **Notes** mode, or click **Import notes from LaTeX** there to copy
+  the Beamer `\note{…}` lines of the deck's source onto the slides their
+  frames produced. Overlay specs count: `\note<2>{…}` lands on the frame's
+  second slide only, and a `\note` placed after a frame goes on its last
+  slide. Slides are matched through the last build's SyncTeX map, so
+  recompile first if you changed the source; frames in an `\input` file are
+  not matched. Replacing notes you typed asks first, and Ctrl+Z undoes the
+  import.
 - Present in the tab, or across two displays or windows: the audience sees
   the slides fullscreen, you keep the speaker notes and a timer. The finished
   deck exports to PDF.
