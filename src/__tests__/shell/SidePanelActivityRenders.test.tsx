@@ -9,7 +9,7 @@
  * tab's still lights its subwindow's row.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, act } from "@testing-library/react";
+import { render, screen, act, fireEvent } from "@testing-library/react";
 
 const { mockInvoke, fileViewRenders } = vi.hoisted(() => ({
   mockInvoke: vi.fn(() => Promise.resolve(null)),
@@ -114,9 +114,37 @@ describe("side panel activity subscription", () => {
     expect(fileViewRenders.count).toBe(before);
   });
 
+  it("is one collapsed line at first, and opens into its rows", async () => {
+    const { container } = render(<SidePanel open={true} />);
+    await act(async () => {});
+    expect(screen.getByText("1 hidden window")).toBeTruthy();
+    expect(container.querySelector(".hidden-subwindows")!.classList.contains("open")).toBe(false);
+    expect(container.querySelector(".hidden-sw-row")).toBeNull();
+    const toggle = container.querySelector<HTMLElement>(".hidden-sw-header")!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    // Shut, the bar's own dot still carries the rolled-up status.
+    expect(container.querySelector(".hidden-sw-status-dot")).toBeNull();
+    act(() => {
+      useActivityStore.setState({
+        busyByTab: { [`${SCOPE}:parked`]: true },
+        busyKindByTab: { [`${SCOPE}:parked`]: "shell" },
+      });
+    });
+    expect(container.querySelector(".hidden-sw-status-dot.working")).not.toBeNull();
+    act(() => {
+      useActivityStore.setState({ busyByTab: {}, busyKindByTab: {} });
+    });
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(container.querySelectorAll(".hidden-sw-row")).toHaveLength(1);
+    fireEvent.click(toggle);
+    expect(container.querySelector(".hidden-sw-row")).toBeNull();
+  });
+
   it("still lights a hidden subwindow's row when its tab works or waits", async () => {
     const { container } = render(<SidePanel open={true} />);
     await act(async () => {});
+    fireEvent.click(container.querySelector(".hidden-sw-header")!);
     // The row is the subwindow, not its tabs: it carries the positional name
     // and names the tab only in its tooltip.
     expect(screen.queryByText("Parked agent")).toBeNull();

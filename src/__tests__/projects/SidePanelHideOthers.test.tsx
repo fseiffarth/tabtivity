@@ -1,8 +1,8 @@
 /**
- * The side panel header's hide-mode switch (`ProjectFilesView`): the pill
- * menu's "Hide other projects" / "Show other projects" as a header button.
- * Toggles `bar_solo`, shows only for a project on the unsliced strip, and
- * switches to the panel's project first when turning the mode on elsewhere.
+ * The side panel's hide-mode row (`ProjectFilesView`): the pill menu's "Hide
+ * other projects" as a check row of the header's ⋯ menu. Toggles `bar_solo`,
+ * shows only for a project on the unsliced strip, and switches to the panel's
+ * project first when turning the mode on elsewhere.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen } from "@testing-library/react";
@@ -34,6 +34,9 @@ async function renderPanel() {
   });
 }
 
+const openMenu = (user: ReturnType<typeof userEvent.setup>) =>
+  user.click(screen.getByRole("button", { name: "Project menu for Project" }));
+
 beforeEach(() => {
   vi.clearAllMocks();
   clearFileViewSnapshots();
@@ -48,12 +51,17 @@ describe("side panel hide-mode switch", () => {
   it("turns hide mode on and off", async () => {
     const user = userEvent.setup();
     await renderPanel();
-    await user.click(screen.getByRole("button", { name: "Hide other projects" }));
+    await openMenu(user);
+    const row = screen.getByRole("menuitemcheckbox", { name: "Hide other projects" });
+    expect(row.getAttribute("aria-checked")).toBe("false");
+    await user.click(row);
     expect(updateSettings).toHaveBeenLastCalledWith({ bar_solo: true });
     expect(setActive).not.toHaveBeenCalled();
-    const off = await screen.findByRole("button", { name: "Show other projects" });
-    expect(off.getAttribute("aria-pressed")).toBe("true");
-    await user.click(off);
+    // The menu closed on the pick; reopened, the row is ticked.
+    await openMenu(user);
+    const on = await screen.findByRole("menuitemcheckbox", { name: "Hide other projects" });
+    expect(on.getAttribute("aria-checked")).toBe("true");
+    await user.click(on);
     expect(updateSettings).toHaveBeenLastCalledWith({ bar_solo: undefined });
   });
 
@@ -61,7 +69,8 @@ describe("side panel hide-mode switch", () => {
     useTabsStore.setState({ scope: "other" });
     const user = userEvent.setup();
     await renderPanel();
-    await user.click(screen.getByRole("button", { name: "Hide other projects" }));
+    await openMenu(user);
+    await user.click(screen.getByRole("menuitemcheckbox", { name: "Hide other projects" }));
     expect(setActive).toHaveBeenCalledWith("p");
     expect(updateSettings).toHaveBeenLastCalledWith({ bar_solo: true });
   });
@@ -69,6 +78,8 @@ describe("side panel hide-mode switch", () => {
   it("is absent inside a box slice, which ignores hide mode", async () => {
     useBoxSliceStore.setState({ sliceBoxId: "b" });
     await renderPanel();
-    expect(screen.queryByRole("button", { name: "Hide other projects" })).toBeNull();
+    await openMenu(userEvent.setup());
+    expect(screen.queryByRole("menuitemcheckbox", { name: "Hide other projects" })).toBeNull();
+    expect(screen.getByText("Project settings…")).toBeTruthy();
   });
 });

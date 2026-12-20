@@ -1589,16 +1589,6 @@ button.category-chip.has-count .tag-chip-count {
   max-width: 320px;
 }
 
-/* Same tag chips, inline beside the side panel's project-name header instead
-   of in the pill hover popup. */
-.side-panel-type-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  flex-shrink: 0;
-  margin-left: 8px;
-}
-
 /* A project type tag (git, a provider, SSH…): one neutral chip, its kind's
    colour (`--tag-color`, set inline) only on the lamp. Until 2026-11-04 each
    tag was an outline in its own colour, so two tags side by side were a green

@@ -1,6 +1,6 @@
 /* side-dock.css — the side panel's dock in both styles: the activity rail is
-   the one view switcher, and the panel's heading names the view on show and
-   holds its actions. Lantern's own look for it is in lantern-chrome.css.
+   the one view switcher, and each view's own title row names it. Lantern's own
+   look for it is in lantern-chrome.css.
    The resize math reads this width from the window root. */
 :root {
   --side-rail-w: 48px;
@@ -85,70 +85,13 @@
   transition: transform var(--transition-slow), visibility var(--transition-slow);
 }
 
-/* The heading's untested pill is about Lantern's look. */
-:root:not([data-ui="lantern"]) .side-dock-view > .untested-tag {
-  display: none;
-}
-
-/* The project row and the heading: two rows, unless a style joins them. The
-   project row always comes first, above the view's name. */
+/* The dock's head is the project's two lines (`.side-panel-header`, in
+   files-panel.css) and nothing else: the view's name is not a row of its own,
+   each view's first `.sp-toolbar` starts with it (`SidePanelViewTitle`). */
 .side-dock-head {
   display: flex;
   flex-direction: column;
   flex: 0 0 auto;
-}
-
-:root .app-shell .side-panel .side-dock-head > .side-panel-header {
-  order: -1;
-}
-
-:root .app-shell .side-panel .side-dock-view {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-2);
-  flex: 0 0 auto;
-  min-height: 38px;
-  padding: var(--space-1) var(--space-3);
-  background: var(--bg-side-panel-header);
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-:root .app-shell .side-panel .side-dock-view-title {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin: 0;
-  color: var(--text-primary);
-  font-size: var(--text-md);
-  font-weight: 600;
-}
-
-:root .app-shell .side-panel .side-dock-git-flag {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-}
-
-:root .app-shell .side-panel .side-dock-view-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  margin-inline-start: auto;
-}
-
-:root .app-shell .side-panel .side-dock-view-actions .toolbar-btn--icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-}
-
-:root .app-shell .side-panel .side-dock-view-actions .toolbar-btn--icon svg {
-  width: 14px;
-  height: 14px;
 }
 
 :root .app-shell .side-panel .side-panel-header {

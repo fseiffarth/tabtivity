@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { FileTree } from "./FileTree";
 import { DownloadsSection } from "./DownloadsSection";
@@ -31,6 +31,7 @@ import { resolveLocalMirror, resolveProjectDirectory } from "../../types";
 import type { ProjectBox, ProjectEntry } from "../../types";
 import type { TreeSortKey } from "./useFileTreeRows";
 import { useT } from "../../lib/i18n";
+import { SidePanelDockContext, SidePanelViewTitle } from "./SidePanelViewTitle";
 import { isHostPinned } from "../../lib/projectTabHost";
 import { UntestedTag } from "../common/UntestedTag";
 import { useLockstepState } from "../../hooks/useLockstepState";
@@ -875,6 +876,9 @@ export function ProjectFilesPane({
   takeReveals = false,
 }: Props) {
   const t = useT();
+  // In the dock the view's name is its toolbar row's title; the actions' own
+  // row (a box, a disconnected host: no tree draws the row) starts with it.
+  const docked = useContext(SidePanelDockContext);
   const { activeBox, boxRoots } = useBoxRoots(scope);
   const memberOrder = useMemo(
     () => boxRoots.filter((r) => r.variant === "member").map((r) => r.rootId),
@@ -1206,6 +1210,7 @@ export function ProjectFilesPane({
           remote source whose tree is not mounted while disconnected. */}
       {toolbarActions !== undefined && (!!activeBox || (isRemoteProject && (source === "remote" || pinned) && remoteBlocked)) && (
         <div className="sp-toolbar files-actions-row">
+          {docked && <SidePanelViewTitle view="files" />}
           <div className="sp-toolbar-end">{toolbarActions}</div>
         </div>
       )}

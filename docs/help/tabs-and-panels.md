@@ -157,9 +157,23 @@ is remembered. On a narrower pane only the chat shows.
   panel docks beside your work. Auto-hide (right-click the bar, or Settings)
   brings back the reveal-on-hover overlay. It can be resized (drag it narrow to
   close it, double-click the edge to reset) and moved to the left edge.
-- The edge rail switches views, and the panel heading shows the current view
-  and its actions. In Classic, on narrow windows the panel opens over the
+- The edge rail switches views, and each view's own title row names it and holds
+  its actions. In Classic, on narrow windows the panel opens over the
   workspace so a split keeps its width.
+- The panel's head is two lines: the project's mark, name and a **⋯** menu, then
+  one quiet line of its facts (Git, host, scaffold) as words. Hover the name for
+  the project card, right-click it for the project pill's menu. The **⋯** menu
+  holds what used to sit beside the name: **Open in <IDE>** (where the folder
+  has IDE markers), **Phone access…** (while the Mobile host is running),
+  **Hide other projects**, **Remote machines…**, **Disconnect from <host>**
+  and **Project settings…**; its last line is the running version and build
+  commit. A remote project adds one connection row under the head, in every
+  view: **Connected**, **Connecting** or **Not connected** in words, the
+  Remote/Local switch, the machine scripts run on, and a **Connect** button
+  while the host is down. Subwindows you hide wait in a bar at the panel's
+  foot, "N hidden windows": click it to list them (rename, restore, close).
+  The Files toolbar's **+** menu holds Import files…, Import folder…, Open in
+  file manager and Recent downloads.
 - The available views include **Files**
   (tree with git markers and a context menu; its 🔍 searches file names and
   contents; in a wide panel the tree shows Git, Modified, Size and Share-of-folder

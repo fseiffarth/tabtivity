@@ -123,7 +123,9 @@ describe("the file panel of a host-pinned project", () => {
     setSsh("off");
     await renderPanel();
     expect(await screen.findByText("The files live only on lab-box. Connect to browse them.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
+    // The tree's prompt and the connection strip each carry a Connect.
+    expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(2);
+    expect(screen.getByText("Not connected")).toBeTruthy();
     expect(calls("list_dir")).toHaveLength(0);
     expect(document.querySelector(".side-panel-source-switch")).toBeNull();
   });

@@ -708,47 +708,149 @@
   font-weight: 600;
 }
 
+/* The panel's head: two lines, no switches (`docs/side_panel_redesign_plan.md`).
+   Line 1 is the project's mark, its name and the ⋯ menu; line 2 is one quiet
+   status line of words. The shared secondary-chrome surface (themes.css), the
+   same one a subwindow's tab bar wears: the head has to read apart from the
+   panel body under it (--bg-panel) and from the window's top bar above it. The
+   toolbar row below takes the same fill so the rows read as ONE block. */
 .side-panel-header {
   display: flex;
-  align-items: center;
-  /* Wrap so the git action bar drops to its own row instead of overflowing the
-     panel's right edge when the project name + Add/Commit/Push don't fit on one
-     line (common at the default/narrow widths). */
-  flex-wrap: wrap;
-  row-gap: 6px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
   padding: var(--space-2) var(--space-3);
-  /* The shared secondary-chrome surface (themes.css), the same one a subwindow's
-     tab bar wears: the panel's header block has to read apart from the panel
-     body under it (--bg-panel) and from the window's top bar above it. The
-     toolbar row below takes the same fill so the two rows read as ONE header
-     block rather than as a header and a stray strip. */
   background-color: var(--bg-subheader);
   border-bottom: 1px solid var(--border-subtle);
   font-size: var(--text-sm);
-  font-weight: 600;
   color: var(--text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
 }
 
-/* Buttons keep their size; the title span (min-width:0) truncates instead, so
-   the rightmost actions never get pushed off the panel's right edge. */
-.side-panel-header > button {
+.side-panel-head-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.side-panel-head-line > button {
   flex-shrink: 0;
 }
 
-/* Per-project Tabtivity Mobile opt-in. Shown only while the local Mobile host is
-   live, so this control never suggests a project is reachable from a stopped
-   companion service. Kept visually apart from the `.pill-popup-tag` chips on
-   the same row: those are static labels (pill, uppercase, tinted by kind),
-   this is a switch, so it takes the square icon-button shape the header's
-   other actions use. Off draws a slash through the phone; on lights it green,
-   the same language as the header's Mobile host indicator. */
+/* The project's mark: its first letter, tinted with its category colour when it
+   has one (`--mark-color`, set inline), else the accent. Decoration: the name
+   beside it is the label. */
+.side-panel-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--mark-color, var(--accent)) 20%, transparent);
+  color: var(--mark-color, var(--accent));
+  font-size: var(--text-md);
+  font-weight: 700;
+  line-height: 1;
+  user-select: none;
+}
+
+/* The name takes what the ⋯ leaves and truncates before anything else does. */
+.side-panel-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+/* The ⋯ menu button: the header's one control. */
+.project-menu-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: var(--cur-pointer, pointer);
+  transition: color var(--transition), background var(--transition);
+}
+.project-menu-btn:hover,
+.project-menu-btn[aria-expanded="true"] {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+/* A check row in the ⋯ and + menus: the tick has its own slot, so the labels
+   of ticked and unticked rows start on one line. */
+.project-menu-check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.project-menu-check-slot {
+  display: inline-flex;
+  width: 14px;
+  flex: 0 0 14px;
+}
+
+/* The ⋯ menu's last line: version and commit, muted, not a button. */
+.project-menu-version {
+  padding: var(--space-1) 9px 2px;
+  font-family: var(--font-mono, monospace);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  white-space: nowrap;
+  user-select: text;
+}
+
+/* Line 2: the project's facts as words joined by " · ". Clips rather than
+   wraps: the hover card holds the full set. */
+.side-panel-status {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  padding-left: calc(24px + var(--space-2));
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: 1.3;
+}
+.side-panel-status-word {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.side-panel-status-word.is-actionable {
+  cursor: var(--cur-pointer, pointer);
+}
+.side-panel-status-word.is-actionable:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+}
+.side-panel-status-sep {
+  flex: 0 0 auto;
+  opacity: 0.6;
+}
+
+/* The project settings gear of the docked viewer, which has no header: it ends
+   the view strip instead. */
 .side-panel-mobile-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  margin-left: auto;
   flex-shrink: 0;
   width: 20px;
   height: 20px;
@@ -769,61 +871,63 @@
   background: var(--bg-hover);
 }
 
-.side-panel-mobile-btn:disabled {
-  opacity: 0.4;
-  cursor: var(--cur-default, default);
-}
-
-.side-panel-mobile-btn.on {
-  opacity: 1;
-  color: var(--success);
-  border-color: color-mix(in srgb, var(--success) 45%, transparent);
-  background: color-mix(in srgb, var(--success) 16%, transparent);
-}
-
-/* The IDE button shares the Mobile button's shape and takes the row's
-   right-push (`margin-left: auto`); the Mobile button then sits beside it. */
-.side-panel-ide-btn ~ .side-panel-mobile-btn {
-  margin-left: 2px;
-}
-
-/* The hide-mode switch leads the right-hand group when shown: it takes the
-   row's right-push and the IDE / Mobile buttons sit beside it. On reads as
-   accent, not the Mobile switch's green "reachable". */
-.side-panel-solo-btn ~ .side-panel-mobile-btn {
-  margin-left: 2px;
-}
-
-/* The project settings button ends the header's right-hand group: it takes
-   the row's right-push only when it is the group's first button. */
-.side-panel-mobile-btn ~ .side-panel-settings-btn {
-  margin-left: 2px;
-}
-
-/* In the docked viewer, which has no header row, it ends the view strip. */
 .side-panel-views > .side-panel-settings-btn {
   margin-left: auto;
 }
 
-.side-panel-mobile-btn.side-panel-solo-btn.on {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-}
-
-.side-panel-mobile-btn-icon {
-  width: 13px;
-  height: 13px;
-  display: block;
-}
-
 .side-panel-mobile-access-error {
-  flex-basis: 100%;
   color: var(--danger);
   font-size: var(--text-sm);
   font-weight: 400;
   letter-spacing: normal;
   text-transform: none;
+}
+
+/* The remote connection strip: one row under the head in every view
+   (`ConnectionStrip`). Its state is a word first; the wash only repeats it. */
+.conn-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+  padding: var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+.conn-strip[data-conn="connected"] {
+  background: var(--success-soft);
+}
+.conn-strip[data-conn="off"] {
+  background: var(--warning-soft);
+}
+.conn-strip-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+}
+.conn-strip-word {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.conn-strip .side-panel-source-switch,
+.conn-strip .side-panel-run-host {
+  margin-left: 0;
+}
+/* ▶ machine ▾: the full sentence is the tooltip, the machine's name may clip. */
+.side-panel-run-host--strip {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 100%;
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: 600;
+}
+.conn-strip-connect {
+  margin-left: auto;
+  padding: 1px var(--space-2);
 }
 
 /* Second header row: view switch (Files/Git/Search/Apps) + import/open/settings,
@@ -950,40 +1054,50 @@
   flex: 0 0 auto;
 }
 
-/* Auto-pinned "Hidden subwindows" section: shown above the view toolbar only
-   when the current scope has ≥1 hidden subwindow, so a hidden pane is always one
-   click from coming back regardless of the active view. */
+/* The hidden-subwindows bar, at the panel's foot above the footer slot: one
+   collapsed line ("N hidden windows", the rolled-up status dot), opening upward
+   into its rows. Shown only while the scope has a hidden subwindow, so a hidden
+   pane is always one click from coming back whatever view is open. */
 .hidden-subwindows {
-  border-bottom: 1px solid var(--border-subtle);
+  flex: 0 0 auto;
+  border-top: 1px solid var(--border-subtle);
   background: var(--bg-panel);
 }
 .hidden-sw-header {
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-2);
   padding: var(--space-1) var(--space-3);
+  min-height: 28px;
   border: none;
   background: transparent;
   color: var(--text-secondary, var(--text-muted));
   font-size: var(--text-sm);
   font-weight: 600;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
   cursor: var(--cur-pointer, pointer);
 }
 .hidden-sw-header:hover {
   color: var(--text-primary);
 }
+.hidden-sw-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: left;
+}
+/* The caret points up while the list is shut (where it will open) and down once
+   it is open. */
 .hidden-sw-caret {
-  font-size: var(--text-xs);
-  width: 10px;
-  display: inline-block;
+  margin-left: auto;
+  transform: rotate(180deg);
+}
+.hidden-subwindows.open .hidden-sw-caret {
+  transform: none;
 }
 .hidden-sw-list {
   display: flex;
   flex-direction: column;
-  padding: 0 var(--space-3) var(--space-1);
+  padding: var(--space-1) var(--space-3) 0;
   gap: 2px;
   max-height: 30vh;
   overflow-y: auto;
@@ -1000,6 +1114,7 @@
 }
 .hidden-sw-icon {
   flex-shrink: 0;
+  display: inline-flex;
   color: var(--text-muted);
   font-size: var(--text-md);
 }
@@ -1027,7 +1142,6 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  margin-left: 2px;
   text-transform: none;
 }
 /* A 6px dot has no room for dots of its own, so working/finished part as HOLLOW vs
