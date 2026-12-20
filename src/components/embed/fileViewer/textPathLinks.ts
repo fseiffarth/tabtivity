@@ -23,6 +23,37 @@ const MAX_SCAN_CHARS = 2_000_000;
 const NO_LINKS: ReadonlyMap<string, FileEntry> = new Map();
 
 /**
+ * Open a Markdown link's target when it is a folder (`[parts](stl/v4_1)`): a
+ * Files (Project) tab on it, like a folder path the text names. Resolves
+ * true when it opened one; false for a file, a path outside the file's folder
+ * and project, or a file read over SFTP — the caller then opens the target
+ * as a file. Looked up through `resolve_text_paths`, so the same confinement
+ * as the text's path links applies.
+ */
+export function useOpenFolderLink(path: string, projectId: string | null): (target: string) => Promise<boolean> {
+  const t = useT();
+  const remoteSource = useFileSource() === "remote";
+  const projectDir = useProjectsStore((s) => {
+    const project = projectId ? s.projects.find((p) => p.id === projectId) : undefined;
+    return project && !project.remote ? resolveProjectDirectory(project) : "";
+  });
+  const fileDir = dirname(path);
+  return useCallback(
+    async (target: string) => {
+      if (remoteSource || !projectDir) return false;
+      const bases = [fileDir, projectDir].filter((b, i, all) => !!b && all.indexOf(b) === i);
+      const entry = (await resolvePathCandidates(bases, [target])).get(target);
+      if (!entry?.is_dir) return false;
+      const rel = relativePathWithin(projectDir, entry.path);
+      if (rel === null) return false;
+      openProjectFilesTab(t, projectDir, rel, projectId ?? undefined);
+      return true;
+    },
+    [remoteSource, projectDir, fileDir, projectId, t],
+  );
+}
+
+/**
  * File paths written in a document's text (`Scripts/Setup.ps1`, `src/a.ts:120`)
  * as links, for the markdown preview and the text editor — the agent chat's
  * path links (`lib/terminal/pathLinks`) applied to a file's own text.

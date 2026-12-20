@@ -27,7 +27,7 @@ import { MdGraphView } from "./lazyViewers";
 import { useViewerState } from "./viewerState";
 import { openLinkedFile, openMarkdownTarget, viewerForPath } from "./openLinked";
 import { ViewerHeader } from "./ViewerHeader";
-import { useTextPathLinks } from "./textPathLinks";
+import { useOpenFolderLink, useTextPathLinks } from "./textPathLinks";
 import { PATH_LINK_ATTR, linkPathsInHtml } from "../../../lib/terminal/pathLinks";
 import { type EditorApi, useEditableFile, ExternalChangeBanner } from "./editableFile";
 import { FloatingBanners } from "../../common/FloatingBanners";
@@ -161,6 +161,7 @@ export function MarkdownView({
   // File paths the text names (`Scripts/Setup.ps1`, `src/a.ts:12`) that exist
   // in the file's folder or project: links in the preview, Ctrl+click in Edit.
   const pathLinks = useTextPathLinks({ enabled: loaded, text: draft, path, projectId: scope, tabKey });
+  const openFolder = useOpenFolderLink(path, scope);
   // Keep the hidden DOM stable; regenerate from the latest draft on show.
   const lastPreview = useRef("");
   const rendered = useMemo(() => {
@@ -455,10 +456,10 @@ export function MarkdownView({
       onMarkdownLinkClick(e, {
         root: previewRef.current,
         basePath: path,
-        open: openMarkdownTarget(tabKey, path),
+        open: openMarkdownTarget(tabKey, path, openFolder),
       });
     },
-    [path, tabKey, draft, setDraft, pathLinks],
+    [path, tabKey, draft, setDraft, pathLinks, openFolder],
   );
 
   return (

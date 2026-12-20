@@ -13,8 +13,10 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})), emit: vi.fn(() => Promise.resolve()) }));
 const openLinkedFile = vi.fn();
 vi.mock("../../components/embed/fileViewer/openLinked", () => ({ openLinkedFile: (...args: unknown[]) => openLinkedFile(...args) }));
+const openProjectFilesTab = vi.fn();
+vi.mock("../../lib/tabs/openProjectFilesTab", () => ({ openProjectFilesTab: (...args: unknown[]) => openProjectFilesTab(...args) }));
 
-import { useTextPathLinks } from "../../components/embed/fileViewer/textPathLinks";
+import { useOpenFolderLink, useTextPathLinks } from "../../components/embed/fileViewer/textPathLinks";
 import { clearPathLinkCache, linkPathsInHtml } from "../../lib/terminal/pathLinks";
 import { FileSourceContext, type FileSource } from "../../lib/files/fileAccess";
 import { useProjectsStore } from "../../stores/projects";
@@ -34,6 +36,7 @@ const EXISTING: Record<string, FileEntry> = {
   "/p/src/a.ts": file("/p/src/a.ts"),
   "Source/Game": file("/p/Source/Game", true),
   "tool.exe": file("/p/docs/tool.exe"),
+  "/p/stl/v4_1": file("/p/stl/v4_1", true),
 };
 
 const TEXT = "Run `Scripts/Setup.ps1`, see ../src/a.ts:12 and Source/Game, not missing.md or tool.exe.";
@@ -114,6 +117,26 @@ describe("useTextPathLinks", () => {
       { wrapper: wrapper("none") },
     );
     await new Promise((r) => setTimeout(r, 500));
+    expect(invoke).not.toHaveBeenCalledWith("resolve_text_paths", expect.anything());
+  });
+});
+
+describe("useOpenFolderLink", () => {
+  beforeEach(() => openProjectFilesTab.mockClear());
+
+  it("opens a Markdown link to a folder in a Files tab, and leaves a file to the caller", async () => {
+    const { result } = renderHook(() => useOpenFolderLink("/p/README.md", "p"), { wrapper: wrapper("none") });
+    await expect(result.current("/p/stl/v4_1")).resolves.toBe(true);
+    expect(openProjectFilesTab).toHaveBeenCalledWith(expect.any(Function), "/p", "stl/v4_1", "p");
+    openProjectFilesTab.mockClear();
+    await expect(result.current("/p/src/a.ts")).resolves.toBe(false);
+    await expect(result.current("/p/missing")).resolves.toBe(false);
+    expect(openProjectFilesTab).not.toHaveBeenCalled();
+  });
+
+  it("asks nothing for a file read over SFTP", async () => {
+    const { result } = renderHook(() => useOpenFolderLink("/p/README.md", "p"), { wrapper: wrapper("remote") });
+    await expect(result.current("/p/stl/v4_1")).resolves.toBe(false);
     expect(invoke).not.toHaveBeenCalledWith("resolve_text_paths", expect.anything());
   });
 });

@@ -76,7 +76,7 @@ image pan come back when you reopen the file or restart Tabtivity.
 | Viewer | Files | What you can do |
 |---|---|---|
 | Text / code | `.txt`, `.py`, `.ts`, `.rs`, `.cpp`, `.toml` and many more, plus `Dockerfile` and similar | Edit with syntax highlighting, find, find and replace, save |
-| Markdown | `.md`, `.markdown`, `.mdx` | Rendered preview with an Edit/Preview toggle; `mermaid` diagrams and `$…$` math; links to local files open them, and so do file paths written in the text |
+| Markdown | `.md`, `.markdown`, `.mdx` | Rendered preview with an Edit/Preview toggle; `mermaid` diagrams and `$…$` math; links to local files open them (a link to a folder opens it in a Files tab), and so do file paths written in the text |
 | YAML / JSON | `.yaml`, `.yml`, `.json` | Edit as a tree (Tree/Source toggle) |
 | BibTeX | `.bib`, `.bibtex` | One card per entry, editable fields, filter, duplicate keys flagged |
 | LaTeX | `.tex` | A workspace tab per document — see `latex-and-presenter` |
