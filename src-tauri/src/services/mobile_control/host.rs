@@ -36,6 +36,7 @@ use super::{
     chat_uncommitted,
     config::{verify_tailscale_serve, HostConfig},
     deadline,
+    deck,
     diverged,
     discovery::{desktop_images_open, shells_open, terminals_support, AgentCounts, Catalog, CatalogCache, PublicTab, ResolvedProject, ResolvedTab, ScopeKind, TabPrompt, TabSchedules},
     files,
@@ -9195,7 +9196,9 @@ fn files_rel(
 /// **Upload here** may write into this folder (`project_files_upload`): the
 /// switch is on and no segment of the folder starts with a dot. `remarks`
 /// says whether the reader may write remarks into a PDF of it
-/// (`project_files_remarks`). `hidden_ext` names the rows the desktop side
+/// (`project_files_remarks`). `decks` says whether the phone may open a deck
+/// sidecar as an editor (`decks::deck_read`): the browser is on and so is the
+/// desktop's deck presenter experiment. `hidden_ext` names the rows the desktop side
 /// panel hides by ending (`hidden_ext_of`), which the phone folds away. A
 /// file row with an open markup object carries `markup: "open" | "needs"`
 /// (`needs`: a question waits on it or ticked marks wait for approval).
@@ -9232,6 +9235,7 @@ async fn project_files_list(
                 answer["hidden_ext"] = json!(hidden_ext);
                 answer["uploads"] = json!(false);
                 answer["remarks"] = json!(false);
+                answer["decks"] = json!(false);
                 (StatusCode::OK, Json(answer))
             }
             Err(error) => files_error(error),
@@ -9288,6 +9292,7 @@ async fn project_files_list(
             }
             answer["uploads"] = json!(accepts && uploads::uploads_open(&state.config.state_dir));
             answer["remarks"] = json!(remarks::remarks_open(&state.config.state_dir));
+            answer["decks"] = json!(deck::decks_open(&state.config.state_dir));
             (StatusCode::OK, Json(answer))
         }
         Err(error) => files_error(error),
@@ -10202,6 +10207,17 @@ fn router(state: HostState) -> Router {
             post(project_files_remarks).layer(DefaultBodyLimit::max(REMARKS_BODY)),
         )
         .route(
+            "/api/v1/projects/{project_id}/files/deck",
+            // The body is the deck's own text, not an envelope: `deck::MAX_DECK`
+            // and one byte more, so an over-size deck is refused by the layer.
+            get(decks::deck_read).merge(post(decks::deck_save).layer(DefaultBodyLimit::max(deck::MAX_DECK + 1))),
+        )
+        .route("/api/v1/projects/{project_id}/presenting", get(decks::presenting))
+        .route(
+            "/api/v1/projects/{project_id}/presenting/{talk}/step",
+            post(decks::presenting_step).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
             "/api/v1/projects/{project_id}/outbox",
             get(project_outbox_list).delete(project_outbox_clear),
         )
@@ -10672,6 +10688,8 @@ fn adopt_activation_fd(fd: i32) -> Result<tokio::net::UnixListener, String> {
 
 /// The phone's Board route (`docs/tab_coordination_plan.md`, section 9).
 mod board;
+/// The phone's deck routes and clicker relay (`docs/phone_deck_plan.md`).
+mod decks;
 /// The phone's routes on markup objects (`docs/markup_objects_plan.md` §2.5).
 mod markup_objects;
 

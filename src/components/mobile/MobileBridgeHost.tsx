@@ -360,6 +360,8 @@ type DesktopRequest =
   | { type: "markup_questions"; request_id: string; project_id: string; tmux_session: string; path?: string | null }
   | { type: "markup_answer"; request_id: string; project_id: string; tmux_session: string; ask_id: string; answers: MobileMarkupAnswer[]; device_id?: string }
   | { type: "markup_dismiss"; request_id: string; project_id: string; tmux_session: string; ask_id: string }
+  | { type: "present_state"; request_id: string; project_id: string }
+  | { type: "present_step"; request_id: string; project_id: string; talk: string; action: PresentRemoteAction; from?: number | null }
   | { type: "refresh"; request_id: string; project_id?: string | null; slices: string[] }
   | { type: "local_models"; request_id: string }
   | { type: "local_model_mutate"; request_id: string; action: LocalModelAction }
@@ -406,10 +408,35 @@ type DesktopResponse =
   | { status: "worktree_moved"; moved: "carried" | "fresh" }
   | { status: "attached"; attachment: InboxAttachment }
   | { status: "markup_questions"; asks: MobileMarkupAsk[]; ticks: MarkupTick[] }
+  | { status: "present_state"; talks: MobilePresentTalk[] }
   | ({ status: "local_models" } & MobileLocalModelList)
   | Extract<MobileVpnResponse, { status: "vpn" }>
   | { status: "cli_overview"; clis: CliOverviewRow[] }
   | { status: "error"; code: string; message: string };
+
+/** The five presses the phone's clicker may send a deck presenter
+ * (`protocol::PresentAction`); never end, goto or the grid. */
+export type PresentRemoteAction = "next" | "prev" | "next_slide" | "prev_slide" | "black";
+
+/** One talk a deck presenter runs, as the phone's clicker reads it
+ * (`protocol::MobilePresentTalk`, camelCase on every hop): an opaque talk id
+ * and the deck's leaf name — never a path or a project id. `stop` is the stop
+ * index the phone echoes back as `from`. The sidecar re-checks every field. */
+export interface MobilePresentTalk {
+  id: string;
+  name: string;
+  slide: number;
+  total: number;
+  step: number;
+  steps: number;
+  overlay?: number;
+  overlays?: number;
+  stop: number;
+  notes: string;
+  black: boolean;
+  elapsedMs: number;
+  paused: boolean;
+}
 
 /** One agent tab closed in the scope, as the phone's "Recently closed" row
  * shows it: the opaque id minted at close, never the session id. */
@@ -3531,6 +3558,10 @@ async function handleRequest(
     case "markup_questions": return markupQuestionsFor(request.project_id, request.tmux_session, request.path ?? undefined);
     case "markup_answer": return answerMarkupFromPhone(request.project_id, request.tmux_session, request.ask_id, request.answers, request.device_id);
     case "markup_dismiss": return dismissMarkupFromPhone(request.project_id, request.tmux_session, request.ask_id);
+    // The phone's clicker (`docs/phone_deck_plan.md`). Stubs until the
+    // presenter publishes its state: no talk is running, every step finds none.
+    case "present_state": return { status: "present_state", talks: [] };
+    case "present_step": return { status: "error", code: "not_presenting", message: "No deck is being presented" };
     case "refresh": return refreshSlices(request.project_id, request.slices);
     // Both check the host-wide switch first (`lib/mobileLocalModels`).
     case "local_models": return localModelsList();
@@ -3584,6 +3615,8 @@ export function mutationDomain(type: DesktopRequest["type"]): string | null {
     case "mail_mark": case "mail_reply": return "mail";
     // A markup answer queues its prompt as a phone hold does.
     case "schedule_mutate": case "prompt_mutate": case "hold_prompt": case "edit_held_prompt": case "markup_answer": case "markup_dismiss": return "schedules";
+    // A clicker press: taps reach the presenter in the order they were made.
+    case "present_step": return "present";
     // Phone loads, unloads and starts run one at a time, in arrival order.
     case "local_model_mutate": return "local_models";
     case "vpn_mutate": return "vpn";

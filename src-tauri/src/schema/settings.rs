@@ -931,9 +931,10 @@ pub struct Settings {
     /// `docs/deck_presenter_plan.md`): editable object layers over a base PDF, kept in
     /// a `*.tabdeck.json` sidecar (older decks: `*.eldeck.json`), plus the animate
     /// mode and the fullscreen presenter.
-    /// Purely a frontend gate — a deck is an ordinary text file the existing fs
-    /// commands read and write, and its PDF export is built in the webview by pdf-lib,
-    /// so nothing in the backend reads this.
+    /// A frontend gate — a deck is an ordinary text file the existing fs
+    /// commands read and write, and its PDF export is built in the webview by pdf-lib.
+    /// The one backend reader is the phone's deck editor and clicker
+    /// (`mobile_control::deck::decks_open`, the same rule as raw JSON).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deck_presenter: Option<bool>,
     /// EXPERIMENTAL, default OFF. Paint terminals with xterm's WebGL renderer

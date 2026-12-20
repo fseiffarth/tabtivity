@@ -638,9 +638,12 @@ files, and they go into the folder the drawer stands in, one after another,
 under their own name. A row per file says **Uploading…**, then **Added to
 <folder>** with the name the file got, and the folder's list refreshes.
 
-- Nothing is ever overwritten: a name already taken gets `-2`, `-3`, … before
-  the extension (`report-2.pdf`). Spaces and symbols become `_`, and a name
-  starting with a dot loses the dot.
+- An upload never overwrites a file: a name already taken gets `-2`, `-3`, …
+  before the extension (`report-2.pdf`). Spaces and symbols become `_`, and a
+  name starting with a dot loses the dot. The one thing the same switch lets
+  the phone save over is a deck (`.tabdeck.json`) it has opened to edit, and
+  only that file: that save is not an upload, is not in the inbox and has no
+  Undo (git is the undo).
 - Folders whose name starts with a dot (`.github`, `.cargo`, `.vscode`, …)
   and everything inside them take nothing: there the button is missing and
   the drawer's note still says read-only. Elsewhere the note reads
