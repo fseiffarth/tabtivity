@@ -1,7 +1,7 @@
 ---
 id: latex-and-presenter
 title: LaTeX workspaces and the deck presenter
-keywords: [latex, tex, compile, pdflatex, xelatex, lualatex, latexmk, synctex, input, include, bibtex, cite, ref, label, beamer, overlay, preview, structure, presenter, presentation, deck, slides, speaker notes, tabdeck, eldeck, second screen, swap screens, move to other monitor, screen sharing, privacy, hide windows, curtain, animation, animations, animate, build steps, builds, transition, transitions, crossfade, fade, wipe, push, pause, overlays, uncover, only, onslide, algorithm, step by step, frame, slide objects, arrow]
+keywords: [latex, tex, compile, latexmk, synctex, bibtex, beamer, overlay, preview, structure, presenter, presentation, deck, slides, speaker notes, tabdeck, eldeck, second screen, move to other monitor, screen sharing, hide windows, curtain, animation, animate, build steps, transition, overlays, step by step, frame, slide objects, arrow]
 related: [pdf-and-markup, files-and-viewers, keyboard]
 ---
 
