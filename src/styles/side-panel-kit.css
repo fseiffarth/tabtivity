@@ -27,6 +27,25 @@
   white-space: nowrap;
 }
 
+/* The view's name as the row's title (`SidePanelViewTitle`): one size up, so
+   the row reads as the panel's heading; its count or state dot rides after it. */
+.sp-view-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.sp-view-title-flag {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
 .sp-toolbar-meta {
   min-width: 0;
   overflow: hidden;
