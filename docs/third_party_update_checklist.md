@@ -4112,6 +4112,30 @@ its diff body) reads as a version difference. Compare against a fresh label
 (also [2.6.3](https://github.com/anomalyco/opencode/releases/tag/v2.6.3) and
 [2.6.4](https://github.com/anomalyco/opencode/releases/tag/v2.6.4))
 
+**2.6.6** (2026-12-20, Linux, local stub, npm `@opencode/cli-linux-x64` beside
+2.6.5, both run at once on fresh homes; the 2.6.6 notes read). No code or test
+change was needed. The release is Desktop/Web work (GUI plugins on Web and
+remote servers, sidebar headers, Media panel, startup and idle-CPU work); its
+one Core line adds `include=files`/`revision` to `GET /api/plugin/gui`, which
+the app never calls. `--help` and all 18 subcommand helps are byte-identical;
+`OPENCODE_DISABLE_AUTOUPDATE`, `OPENCODE_MODELS_URL`, `blob_ref_v2`,
+`session_asset` and `doorbell` occur as often as in 2.6.5. `round.sh` gives the
+same nine PASS verdicts and the same hook sequence per case (only the words the
+poll caught between `working` and `done` and the timings differ); the store has
+identical tables and columns; `remote_store.py` (WAL restarts/frames/commits per
+turn identical) and the resume probes read the same; `extras.sh` (`chat_send`,
+`queue`, `takeback`, `subagent_stop`, `scrollback`, `picture`) is identical after
+masking ids and times; `cache.py` rows are byte-identical at 120, 80, 60 and 40
+columns. `parsers/frames.probe.ts` (`2.6.5r` beside `2.6.6`): 184 frames read the
+same, 11 differ only in `live.screen` or in the binary's path inside a
+permission title. The store reader reads the same entries on both
+(`h-pmini`: 18 entries, the subagent, two changes), `cargo test -q -p tabtivity
+--lib opencode` passes (115, 2 ignored), the six OpenCode vitest files pass
+(116 tests), and `opencode models --standalone` lists the same 21 models.
+Not run: a real provider, a Console sign-in, the update check with
+`OPENCODE_DISABLE_AUTOUPDATE` unset, and everything only a window shows.
+[OpenCode release notes](https://github.com/anomalyco/opencode/releases/tag/v2.6.6)
+
 Pictures, 2026-12-12 (`picture.py`, new): a pasted or typed `@<picture>`
 reaches the model as those words only; a pasted path, relative too, is
 attached as `[Image N]`, and the composer now sends one per inbox picture. A
