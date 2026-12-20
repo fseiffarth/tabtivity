@@ -30,7 +30,9 @@
 # the first still carries). This looks them up across the repo's runs,
 # counting only runs of this repository's own branches.
 #
-# Package jobs (package-linux, -server, -windows, -macos) skip on a branch
+# Package jobs (package-linux, -server, -windows, -macos) now run on main
+# pushes only (ci-cd.yml gates them), where this never skips them; what
+# follows is inert until a branch packages again. They skip on a branch
 # push other than main when they already passed on the same packaging input:
 # the packaging key hashes only PACKAGING paths (bundler config, icons,
 # manifests and lockfiles bump-normalized as above, the toolchain, the code

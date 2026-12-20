@@ -790,10 +790,10 @@ jobs:
     name: package-windows
     runs-on: windows-2025
     timeout-minutes: 50
-    # A test job ci-plan skipped counts as passed (its verdict stands). On a
-    # branch other than main, ci-plan skips this job when its packaging
-    # input already packaged green (scripts/ci-skip.sh); no plan runs it.
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.privacy.result == 'success' && needs.brand.result == 'success' && (needs.test-windows.result == 'success' || (needs.test-windows.result == 'skipped' && needs.ci-plan.outputs.skip_windows == 'true')) && needs.ci-plan.outputs.skip_package_windows != 'true' }}
+    # Main pushes only: release.yml releases main's own run, and a branch
+    # push's bundles were an hour-plus of runners nobody downloads (user's
+    # call, 2026-12-20). A test job ci-plan skipped counts as passed.
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.privacy.result == 'success' && needs.brand.result == 'success' && (needs.test-windows.result == 'success' || (needs.test-windows.result == 'skipped' && needs.ci-plan.outputs.skip_windows == 'true')) && needs.ci-plan.outputs.skip_package_windows != 'true' }}
     # `privacy` gates every package job: a build that leaks must never become a
     # downloadable artifact, let alone a release asset.
     needs: [ci-plan, test-windows, privacy, brand]
@@ -892,10 +892,10 @@ jobs:
     name: package-linux
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    # A test job ci-plan skipped counts as passed (its verdict stands). On a
-    # branch other than main, ci-plan skips this job when its packaging
-    # input already packaged green (scripts/ci-skip.sh); no plan runs it.
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.privacy.result == 'success' && needs.brand.result == 'success' && (needs.test-ubuntu.result == 'success' || (needs.test-ubuntu.result == 'skipped' && needs.ci-plan.outputs.skip_linux == 'true')) && needs.ci-plan.outputs.skip_package_linux != 'true' }}
+    # Main pushes only: release.yml releases main's own run, and a branch
+    # push's bundles were an hour-plus of runners nobody downloads (user's
+    # call, 2026-12-20). A test job ci-plan skipped counts as passed.
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.privacy.result == 'success' && needs.brand.result == 'success' && (needs.test-ubuntu.result == 'success' || (needs.test-ubuntu.result == 'skipped' && needs.ci-plan.outputs.skip_linux == 'true')) && needs.ci-plan.outputs.skip_package_linux != 'true' }}
     needs: [ci-plan, test-ubuntu, privacy, brand]
 
     steps:
@@ -998,10 +998,10 @@ jobs:
     name: package-server
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    # A test job ci-plan skipped counts as passed (its verdict stands). On a
-    # branch other than main, ci-plan skips this job when its packaging
-    # input already packaged green (scripts/ci-skip.sh); no plan runs it.
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.privacy.result == 'success' && needs.brand.result == 'success' && (needs.test-ubuntu.result == 'success' || (needs.test-ubuntu.result == 'skipped' && needs.ci-plan.outputs.skip_linux == 'true')) && needs.ci-plan.outputs.skip_package_server != 'true' }}
+    # Main pushes only: release.yml releases main's own run, and a branch
+    # push's bundles were an hour-plus of runners nobody downloads (user's
+    # call, 2026-12-20). A test job ci-plan skipped counts as passed.
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.privacy.result == 'success' && needs.brand.result == 'success' && (needs.test-ubuntu.result == 'success' || (needs.test-ubuntu.result == 'skipped' && needs.ci-plan.outputs.skip_linux == 'true')) && needs.ci-plan.outputs.skip_package_server != 'true' }}
     needs: [ci-plan, test-ubuntu, privacy, brand]
 
     steps:
@@ -1062,10 +1062,10 @@ jobs:
     # warm it took 67 minutes (2026-12-12), cold it ran past the old 90 on
     # both 2026-12-14 runs, and a cut-off job saved no cache for the next.
     timeout-minutes: 160
-    # A test job ci-plan skipped counts as passed (its verdict stands). On a
-    # branch other than main, ci-plan skips this job when its packaging
-    # input already packaged green (scripts/ci-skip.sh); no plan runs it.
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.privacy.result == 'success' && needs.brand.result == 'success' && (needs.test-macos.result == 'success' || (needs.test-macos.result == 'skipped' && needs.ci-plan.outputs.skip_macos == 'true')) && needs.ci-plan.outputs.skip_package_macos != 'true' }}
+    # Main pushes only: release.yml releases main's own run, and a branch
+    # push's bundles were an hour-plus of runners nobody downloads (user's
+    # call, 2026-12-20). A test job ci-plan skipped counts as passed.
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.privacy.result == 'success' && needs.brand.result == 'success' && (needs.test-macos.result == 'success' || (needs.test-macos.result == 'skipped' && needs.ci-plan.outputs.skip_macos == 'true')) && needs.ci-plan.outputs.skip_package_macos != 'true' }}
     needs: [ci-plan, test-macos, privacy, brand]
 
     steps:

@@ -30,16 +30,14 @@ file still compiles everywhere), so main, which release.yml releases from,
 always runs every OS; a `workflow_dispatch` run is a full run too. Package
 jobs accept a test job ci-plan skipped.
 
-The same plan skips a package job on a branch push when that job already
-passed on the same *packaging key*: a hash of the packaging inputs only
-(bundler config, icons, manifests and lockfiles with the version bump
-blanked, the toolchain, the voice GPU code, the package scripts, ci-cd.yml).
-Verdicts are `package-passed-<job>-<key>` artifacts. Why: branch packaging
-is only an early warning, since release.yml releases main's own run and main
-always packages, and building every bundle on every develop push cost an
-hour-plus of runners for nothing a test job didn't already check. A
-cancelled run records no verdict, so the next push packages instead. Limits:
-a release-profile-only break in other code first shows up on main.
+Package jobs run on main pushes only (the user's call, 2026-12-20). Why:
+release.yml releases main's own push run out of that run's bundles, a PR from
+develop runs nothing, and building every bundle on a develop push cost an
+hour-plus of runners (package-macos alone ~70 min) for an early warning
+nobody asked for. Limits: a packaging or release-profile-only break first
+shows up on main, i.e. on the release merge. `ci-skip.sh` still computes the
+packaging key and its `skip_package_*` outputs; on main they never skip, so
+they are inert.
 
 ## A cargo step that rebuilds everything, or never ends
 
