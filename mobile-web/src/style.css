@@ -3218,3 +3218,5 @@ ul.option-list:not(.files-list) > li:not(.option-list-group) { overflow:hidden; 
 
 /* A document an Antigravity chat wrote (`ArtifactSheet`): the answer's own Markdown, scrolling inside the sheet. */
 .artifact-sheet .artifact-body { max-height:68dvh; overflow:auto; padding:0 4px 12px; -webkit-overflow-scrolling:touch; -webkit-user-select:text; user-select:text; }
+/* A model's Mark up is drawn over the viewer, which stays laid out for the stage's snapshot. */
+.outbox-viewer-behind { visibility:hidden; }

@@ -1738,6 +1738,7 @@ export const dict: Dict = {
   "mobile.markup.failed.fetch": "Impossibile caricare il file dal desktop.",
   "mobile.markup.failed.timeout": "L’apertura delle pagine ha richiesto troppo tempo.",
   "mobile.markup.failed.picture": "Impossibile mostrare l’immagine.",
+  "mobile.markup.failed.model": "Impossibile disegnare la vista del modello.",
   "mobile.markup.round.sent": "Inviato — in attesa dell’agente",
   "mobile.markup.round.queued": "In coda — l’agente lo prende dopo il passo corrente",
   "mobile.markup.round.working": "L’agente sta lavorando…",
@@ -14600,5 +14601,9 @@ export const dict: Dict = {
   "modelView.error.too_large_bytes": "Questo file pesa {size}, più di quanto apre il visore ({limit})",
   "modelView.reloadFailed": "Il file è cambiato ma non è stato possibile leggerlo; resta visibile la versione precedente.",
   "modelView.changed": "Il file è cambiato sul disco.",
+  "modelView.markupTitle": "Annota questa vista del modello e invia le annotazioni a una scheda agente di questo progetto",
+  "modelView.markupFrozen": "Stai annotando una vista congelata del modello. La rotazione e i controlli del modello sono disattivati finché non esci da Segna.",
+  "modelView.markupLocked": "Questo modello ha già delle annotazioni, quindi Segna apre la vista su cui sono state disegnate.",
+  "modelView.markupFailed": "Non è stato possibile catturare la vista per l'annotazione.",
   // modelView end
 };

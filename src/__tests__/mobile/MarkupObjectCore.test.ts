@@ -7,6 +7,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
+import type { ModelViewState } from "../../../shared/model3d/view";
 import {
   addMark, approveMark, EMPTY_LAYER, forgetRound, markSent, tickedMarks, type InkMark, type Layer, type Mark, type PageLayer,
 } from "../../../mobile-web/src/markup/layer";
@@ -71,6 +72,7 @@ function fakeBackend() {
     if (change.message !== undefined) { next.message = change.message; next.messageRev = rev; }
     if (change.fingerprint) next.fingerprint = change.fingerprint;
     if (change.kind) next.kind = change.kind;
+    if (change.view) next.view = change.view;
     const empty = !Object.keys(next.pages).length && !Object.keys(next.sent.pages).length && !next.rounds.some((r) => r.state === "out");
     if (empty) {
       objects.delete(source);
@@ -185,6 +187,55 @@ describe("decodeObject", () => {
     expect(decoded.layer).toEqual(layer);
     expect(encodeChange(decoded.layer, decoded.layer)).toEqual({});
     expect(decoded.revs.pages[3]).toBe(1);
+  });
+});
+
+const VIEW: ModelViewState = { v: 1, position: [3, 2, 1], target: [0, 0, 0], up: "z", mode: "smooth", cut: null };
+
+describe("a model markup (docs/model_markup_plan.md)", () => {
+  it("decodeObject keeps kind model and its view, and drops a malformed view to null", () => {
+    const layer = addMark(EMPTY_LAYER, 1, SIZE, ink(1));
+    const decoded = decodeObject(objectOf(layer, { kind: "model", view: VIEW }));
+    expect(decoded.kind).toBe("model");
+    expect(decoded.view).toEqual(VIEW);
+    expect(decodeObject(objectOf(layer, { kind: "model", view: { ...VIEW, position: [0, 0, 0] } })).view).toBeNull();
+    expect(decodeObject(objectOf(layer, { kind: "model", view: { ...VIEW, up: "x" as never } })).view).toBeNull();
+    expect(decodeObject(objectOf(layer, { kind: "model" })).view).toBeNull();
+    // Not a model: a view on the wire is ignored.
+    expect(decodeObject(objectOf(layer, { kind: "image", view: VIEW })).view).toBeNull();
+    expect(decodeObject(objectOf(layer)).kind).toBe("pdf");
+  });
+
+  it("the first save writes kind and view; later writes send neither; a changed view is sent again", async () => {
+    const backend = fakeBackend();
+    const sync = createMarkupSync(backend.transport, "m");
+    await sync.load();
+    const one = addMark(EMPTY_LAYER, 1, SIZE, ink(1));
+    sync.save({ layer: one, kind: "model", view: VIEW });
+    await sync.flush();
+    expect(backend.saves[0].change).toMatchObject({ kind: "model", view: VIEW });
+    expect(sync.current()).toMatchObject({ kind: "model", view: VIEW });
+    sync.save({ layer: addMark(one, 1, SIZE, ink(2)), kind: "model", view: VIEW });
+    await sync.flush();
+    expect(backend.saves[1].change.view).toBeUndefined();
+    expect(backend.saves[1].change.kind).toBeUndefined();
+    const turned: ModelViewState = { ...VIEW, position: [5, 5, 5] };
+    sync.save({ layer: addMark(one, 1, SIZE, ink(3)), kind: "model", view: turned });
+    await sync.flush();
+    expect(backend.saves[2].change.view).toEqual(turned);
+    expect(sync.current()?.view).toEqual(turned);
+  });
+
+  it("a draft without a view never sends one, and a view alone writes nothing", async () => {
+    const backend = fakeBackend();
+    const sync = createMarkupSync(backend.transport, "m");
+    await sync.load();
+    sync.save({ layer: EMPTY_LAYER, kind: "model", view: VIEW });
+    await sync.flush();
+    expect(backend.saves).toHaveLength(0);
+    sync.save({ layer: addMark(EMPTY_LAYER, 1, SIZE, ink(1)), kind: "model" });
+    await sync.flush();
+    expect(backend.saves[0].change.view).toBeUndefined();
   });
 });
 

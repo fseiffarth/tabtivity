@@ -8437,6 +8437,7 @@ fn submit_recorded(
     let handle = markups::ensure(state_dir, raw_id, &file, None).ok();
     request.handle = handle.clone();
     let change = request.markup.take();
+    request.view = markups::view_for_submit(state_dir, raw_id, handle.as_deref(), change.as_ref().and_then(|c| c.change.view));
     let legacy: Vec<markups::SubmittedPage> = match change {
         Some(_) => Vec::new(),
         None => request.pages.iter().map(|p| markups::SubmittedPage { n: p.n, size: p.size, marks: p.marks.clone() }).collect(),

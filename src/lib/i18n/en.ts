@@ -1677,6 +1677,7 @@ export const enSource = {
   "mobile.markup.failed.fetch": "The file could not be loaded from the desktop.",
   "mobile.markup.failed.timeout": "The pages took too long to open.",
   "mobile.markup.failed.picture": "The picture could not be shown.",
+  "mobile.markup.failed.model": "The view of the model could not be drawn.",
   "mobile.markup.round.sent": "Sent — waiting for the agent",
   "mobile.markup.round.queued": "Queued — the agent takes it after its current step",
   "mobile.markup.round.working": "Agent is working…",
@@ -14695,5 +14696,9 @@ export const enSource = {
   "modelView.error.too_large_bytes": "This file is {size}, more than the viewer opens ({limit})",
   "modelView.reloadFailed": "The file changed but could not be read; the previous version stays on screen.",
   "modelView.changed": "The file changed on disk.",
+  "modelView.markupTitle": "Mark up this view of the model and send the marks to an agent tab of this project",
+  "modelView.markupFrozen": "Marking a frozen view of the model. Orbiting and the model controls are off until you leave Mark up.",
+  "modelView.markupLocked": "This model already carries marks, so Mark up opens the view they were drawn on.",
+  "modelView.markupFailed": "The view could not be captured for marking.",
   // modelView end
 } as const;

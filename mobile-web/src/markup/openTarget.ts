@@ -8,6 +8,7 @@
  * desktop". Pure.
  */
 import type { OutboxFile, PhoneMarkupFile, ViewerScope } from "../api";
+import type { MarkupKind } from "./object";
 
 /** What a viewer needs to show a markup's file. */
 export type MarkupOpen = { id: string; scope: ViewerScope; file: OutboxFile; place?: string; folder?: string };
@@ -19,12 +20,18 @@ function imageKind(name: string): string {
   return ext === "jpg" || ext === "jpeg" ? "image/jpeg" : ext === "gif" ? "image/gif" : ext === "webp" ? "image/webp" : "image/png";
 }
 
+/** A copy's type by its leaf and the markup's kind: a picture's own, a PDF's,
+ * and for a 3D model none (the viewer picks it by the name's extension). */
+function copyKind(kind: MarkupKind | undefined, name: string): string {
+  return kind === "image" ? imageKind(name) : kind === "model" ? "application/octet-stream" : "application/pdf";
+}
+
 /** The viewer target of a markup of project `projectId`: its project file
  * (`file`, the drawer's row) when the host sent one, else its outbox copy by
  * the stamped leaf (`outbox`), else null — not openable on this phone. */
 export function markupOpenOf(
   projectId: string,
-  markup: { id: string; kind?: "pdf" | "image"; file: PhoneMarkupFile | null | undefined; outbox?: string | null },
+  markup: { id: string; kind?: MarkupKind; file: PhoneMarkupFile | null | undefined; outbox?: string | null },
 ): MarkupOpen | null {
   if (!projectId || projectId.startsWith("tab:")) return null;
   const row = markup.file;
@@ -40,7 +47,7 @@ export function markupOpenOf(
   const leaf = markup.outbox;
   if (!leaf) return null;
   // The host names the copy by its leaf: its size and time come with the bytes.
-  return { id: markup.id, scope: { project: projectId }, file: { name: leaf, kind: markup.kind === "image" ? imageKind(leaf) : "application/pdf", size: 0, modified: 0 } };
+  return { id: markup.id, scope: { project: projectId }, file: { name: leaf, kind: copyKind(markup.kind, leaf), size: 0, modified: 0 } };
 }
 
 /** A key that tells two opened files apart (not a token: a listing seals it

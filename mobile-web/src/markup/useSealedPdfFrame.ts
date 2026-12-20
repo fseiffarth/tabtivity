@@ -8,7 +8,7 @@ import { acceptFrameMessage, MAX_FRAME_PAGES, type FrameFailure, type FromFrame,
 export type Size = [number, number];
 export type Picture = { bitmap: ImageBitmap; width: number };
 type FrameBoxes ={ x: number; y: number; w: number; h: number }[];
-export type Failure = FrameFailure | "tooLarge" | "fetch" | "timeout" | "picture";
+export type Failure = FrameFailure | "tooLarge" | "fetch" | "timeout" | "picture" | "model";
 
 /** How long the frame may take to open a document once its bytes are in,
  * and to draw one page before that page is. The download has no limit of

@@ -106,8 +106,14 @@ impl FileRef {
     }
 
     fn kind(&self) -> Kind {
-        let name = self.file_name().to_ascii_lowercase();
-        if name.ends_with(".pdf") { Kind::Pdf } else { Kind::Image }
+        let name = self.file_name();
+        if name.to_ascii_lowercase().ends_with(".pdf") {
+            Kind::Pdf
+        } else if is_model_name(&name) {
+            Kind::Model
+        } else {
+            Kind::Image
+        }
     }
 }
 
@@ -136,11 +142,123 @@ pub fn identity(root: &Path, source: &ResolvedSource) -> FileRef {
     FileRef::from(source)
 }
 
+/// The 3D model files Mark up takes (`shared/model3d/formats.ts`
+/// `MODEL_EXTENSIONS`), lower case, without the dot.
+pub const MODEL_EXTENSIONS: [&str; 5] = ["stl", "obj", "ply", "glb", "3mf"];
+
+/// Whether `name` ends in a model extension, in any case.
+pub fn is_model_name(name: &str) -> bool {
+    let Some((stem, ext)) = name.rsplit_once('.') else { return false };
+    !stem.is_empty() && MODEL_EXTENSIONS.iter().any(|m| ext.eq_ignore_ascii_case(m))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Pdf,
     Image,
+    /// A frozen view of a 3D model (`docs/model_markup_plan.md`): a picture
+    /// of the model, with the camera it was drawn on in `view`.
+    Model,
+}
+
+/// The largest coordinate a view may hold (`shared/model3d/view.ts`).
+pub const VIEW_MAX_COORD: f64 = 1e9;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ViewUp {
+    Y,
+    Z,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ViewMode {
+    Smooth,
+    Flat,
+    Wireframe,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ViewAxis {
+    X,
+    Y,
+    Z,
+}
+
+/// The cut plane of a view: along `axis`, `at` 0..1 across the model's box.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ViewCut {
+    pub axis: ViewAxis,
+    pub at: f64,
+    pub flip: bool,
+}
+
+/// The camera a model markup was drawn on (`ModelViewState` in
+/// `shared/model3d/view.ts`): in the viewer's world frame, the model centred
+/// on the origin and turned to `up`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelView {
+    pub v: u32,
+    pub position: [f64; 3],
+    pub target: [f64; 3],
+    pub up: ViewUp,
+    pub mode: ViewMode,
+    #[serde(default)]
+    pub cut: Option<ViewCut>,
+}
+
+impl ModelView {
+    /// What `parseModelView` accepts: version 1, finite coordinates within
+    /// [`VIEW_MAX_COORD`], a camera that is not at its target, a cut inside
+    /// the box.
+    pub fn valid(&self) -> bool {
+        let coord = |n: &f64| n.is_finite() && n.abs() <= VIEW_MAX_COORD;
+        self.v == 1
+            && self.position.iter().all(coord)
+            && self.target.iter().all(coord)
+            && self.position != self.target
+            && self.cut.is_none_or(|c| c.at.is_finite() && (0.0..=1.0).contains(&c.at))
+    }
+
+    /// The view in plain words, for a prompt or a listing: where the camera
+    /// stands and looks, which axis is up, how it is drawn, any cut.
+    pub fn words(&self) -> String {
+        let n = |v: f64| {
+            let r = (v * 1000.0).round() / 1000.0;
+            if r == 0.0 { "0".to_string() } else { format!("{r}") }
+        };
+        let p = |v: &[f64; 3]| format!("({}, {}, {})", n(v[0]), n(v[1]), n(v[2]));
+        let up = match self.up {
+            ViewUp::Y => "Y",
+            ViewUp::Z => "Z",
+        };
+        let mode = match self.mode {
+            ViewMode::Smooth => "smooth shading",
+            ViewMode::Flat => "flat shading",
+            ViewMode::Wireframe => "wireframe",
+        };
+        let mut text = format!(
+            "camera at {} looking at {} (the model is centred on the origin, in its own units), {up} axis up, drawn in {mode}",
+            p(&self.position),
+            p(&self.target)
+        );
+        if let Some(cut) = self.cut {
+            let axis = match cut.axis {
+                ViewAxis::X => "X",
+                ViewAxis::Y => "Y",
+                ViewAxis::Z => "Z",
+            };
+            let side = if cut.flip { "low" } else { "high" };
+            text.push_str(&format!(
+                ", cut by a plane across the {axis} axis at {}% of the model's extent (the {side} side kept)",
+                (cut.at * 100.0).round()
+            ));
+        }
+        text
+    }
 }
 
 /// The file the marks were drawn on, as the view saw it.
@@ -246,6 +364,9 @@ pub struct MarkupObject {
     pub rev: u64,
     #[serde(default)]
     pub fingerprint: Option<Fingerprint>,
+    /// The camera of a `Model` object; locked while it holds marks or a round.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<ModelView>,
     #[serde(default)]
     pub pages: BTreeMap<u32, Page>,
     #[serde(default)]
@@ -275,6 +396,7 @@ impl MarkupObject {
             updated: now,
             rev: 0,
             fingerprint: None,
+            view: None,
             pages: BTreeMap::new(),
             sent: Sent::default(),
             message: String::new(),
@@ -343,6 +465,10 @@ pub struct MarkupChange {
     pub kind: Option<Kind>,
     #[serde(default)]
     pub fingerprint: Option<Fingerprint>,
+    /// A model markup's camera: only on a `Model` object, and only while it
+    /// holds no marks and no round is out (else `conflict`).
+    #[serde(default)]
+    pub view: Option<ModelView>,
     #[serde(default)]
     pub pages: BTreeMap<u32, Option<PageChange>>,
     #[serde(default)]
@@ -447,11 +573,24 @@ fn check_message(message: &str) -> Result<(), MarkupsError> {
     Ok(())
 }
 
+/// A change's view against the object it is written to: well formed, and on a
+/// `Model` object (the change's own `kind` counts).
+fn check_view(object: &MarkupObject, change: &MarkupChange) -> Result<(), MarkupsError> {
+    let Some(view) = &change.view else { return Ok(()) };
+    if !view.valid() || change.kind.unwrap_or(object.kind) != Kind::Model {
+        return Err(MarkupsError::Invalid);
+    }
+    Ok(())
+}
+
 /// Whether `change` may be written over `object` seen at `base`: every piece
-/// it names was not written since.
+/// it names was not written since, and a new view is only for an object that
+/// holds no mark and no round out (its view is what the marks were drawn on).
 fn fits(object: &MarkupObject, base: u64, change: &MarkupChange) -> bool {
+    let view_ok = change.view.is_none_or(|view| object.view == Some(view) || object.is_empty());
     let page_ok = |pages: &BTreeMap<u32, Page>, n: &u32| pages.get(n).is_none_or(|p| p.rev <= base);
-    change.pages.keys().all(|n| page_ok(&object.pages, n))
+    view_ok
+        && change.pages.keys().all(|n| page_ok(&object.pages, n))
         && change.sent_pages.keys().all(|n| page_ok(&object.sent.pages, n))
         && ((change.log.is_none() && change.sent_rounds.is_none()) || object.sent.log_rev <= base)
         && (change.message.is_none() || object.message_rev <= base)
@@ -472,8 +611,15 @@ fn apply(object: &mut MarkupObject, rev: u64, change: MarkupChange) -> Result<()
             }
         }
     };
+    check_view(object, &change)?;
     if let Some(kind) = change.kind {
         object.kind = kind;
+        if kind != Kind::Model {
+            object.view = None;
+        }
+    }
+    if let Some(view) = change.view {
+        object.view = Some(view);
     }
     if let Some(fingerprint) = change.fingerprint {
         object.fingerprint = Some(fingerprint);
@@ -763,6 +909,9 @@ pub fn save(state_dir: &Path, project: &str, file: &FileRef, base: Option<u64>, 
     if let Some(log) = change.log.as_deref() {
         check_log(log)?;
     }
+    if change.view.is_some_and(|view| !view.valid()) {
+        return Err(MarkupsError::Invalid);
+    }
     let existing = find(state_dir, project, file)?;
     if existing.is_none() {
         if base.is_some() {
@@ -783,6 +932,7 @@ pub fn save(state_dir: &Path, project: &str, file: &FileRef, base: Option<u64>, 
         if &object.file != file {
             return Err(MarkupsError::Conflict);
         }
+        check_view(object, &change)?;
         if !fits(object, base, &change) {
             return Err(MarkupsError::Conflict);
         }
@@ -803,6 +953,16 @@ pub fn save(state_dir: &Path, project: &str, file: &FileRef, base: Option<u64>, 
     };
     changed(project);
     Ok(saved)
+}
+
+/// The camera a Submit's prompt names: the view the Submit's own change
+/// carries (it is what the marks are on), else the stored object's. `None`
+/// for a file that is no model, or one whose view was never recorded.
+pub fn view_for_submit(state_dir: &Path, project: &str, handle: Option<&str>, change_view: Option<ModelView>) -> Option<ModelView> {
+    change_view.filter(ModelView::valid).or_else(|| {
+        let object = get(state_dir, project, handle?).ok().flatten()?;
+        object.view.filter(ModelView::valid)
+    })
 }
 
 /// The object of `file`, made empty if it has none (an agent asks about a
@@ -1242,6 +1402,163 @@ mod tests {
         assert_eq!(save(s, "p", &paper(), Some(9), control), Err(MarkupsError::Invalid));
         let log = MarkupChange { log: Some(vec![WireRound { id: "R1".into(), pages: BTreeMap::new(), words: None }]), ..MarkupChange::default() };
         assert_eq!(save(s, "p", &paper(), Some(9), log), Err(MarkupsError::Invalid));
+    }
+
+    fn bracket() -> FileRef {
+        FileRef::Files("models/Bracket.STL".into())
+    }
+
+    fn view() -> ModelView {
+        ModelView {
+            v: 1,
+            position: [30.0, 20.0, 25.0],
+            target: [0.0, 0.0, 0.0],
+            up: ViewUp::Z,
+            mode: ViewMode::Smooth,
+            cut: Some(ViewCut { axis: ViewAxis::X, at: 0.5, flip: false }),
+        }
+    }
+
+    fn model_change(view: Option<ModelView>, marks: Vec<Value>) -> MarkupChange {
+        MarkupChange { kind: Some(Kind::Model), view, pages: [(1, page(marks))].into_iter().collect(), ..MarkupChange::default() }
+    }
+
+    #[test]
+    fn a_file_is_a_model_by_its_extension_in_any_case() {
+        for name in ["a.stl", "A.STL", "dir/part.Obj", "x.ply", "scan.GLB", "plate.3MF"] {
+            assert_eq!(FileRef::Files(name.into()).kind(), Kind::Model, "{name}");
+        }
+        for name in ["a.pdf", "a.png", "stl", ".stl", "a.stlx", "a.gltf"] {
+            assert_ne!(FileRef::Files(name.into()).kind(), Kind::Model, "{name}");
+        }
+        // An outbox copy is named by its leaf without the send stamps.
+        assert_eq!(FileRef::Outbox("20261216-120000-bracket.stl".into()).kind(), Kind::Model);
+        assert_eq!(bracket().kind(), Kind::Model);
+    }
+
+    #[test]
+    fn a_model_object_round_trips_with_its_view_in_camel_case_json() {
+        let state = tempfile::tempdir().unwrap();
+        let s = state.path();
+        let saved = save(s, "p", &bracket(), None, model_change(Some(view()), vec![ink(1.0)])).unwrap();
+        let object = get(s, "p", &saved.id).unwrap().unwrap();
+        assert_eq!((object.kind, object.view), (Kind::Model, Some(view())));
+        let json = client_view(&object);
+        assert_eq!(json["kind"], "model");
+        assert_eq!(json["view"]["up"], "z");
+        assert_eq!(json["view"]["cut"]["axis"], "x");
+        assert_eq!(json["view"]["position"], json!([30.0, 20.0, 25.0]));
+        let back: MarkupObject = serde_json::from_value(json).unwrap();
+        assert_eq!(back.view, Some(view()));
+        // A picture's object holds none, and a stored object from before has no `view` key.
+        let plain = save(s, "p", &paper(), None, pages(vec![(1, page(vec![ink(1.0)]))])).unwrap();
+        let plain = get(s, "p", &plain.id).unwrap().unwrap();
+        assert!(plain.view.is_none() && client_view(&plain).get("view").is_none());
+        assert_eq!(summary(&object, None, 0).kind, Kind::Model);
+    }
+
+    #[test]
+    fn a_view_is_validated_like_the_views_parser() {
+        let state = tempfile::tempdir().unwrap();
+        let s = state.path();
+        let bad = vec![
+            ModelView { v: 2, ..view() },
+            ModelView { position: [f64::NAN, 0.0, 1.0], ..view() },
+            ModelView { position: [2e9, 0.0, 1.0], ..view() },
+            ModelView { target: [0.0, f64::INFINITY, 0.0], ..view() },
+            ModelView { position: [1.0, 2.0, 3.0], target: [1.0, 2.0, 3.0], ..view() },
+            ModelView { cut: Some(ViewCut { axis: ViewAxis::Y, at: 1.5, flip: false }), ..view() },
+            ModelView { cut: Some(ViewCut { axis: ViewAxis::Y, at: -0.1, flip: true }), ..view() },
+        ];
+        for view in bad {
+            assert_eq!(save(s, "p", &bracket(), None, model_change(Some(view), vec![ink(1.0)])), Err(MarkupsError::Invalid), "{view:?}");
+        }
+        assert!(find(s, "p", &bracket()).unwrap().is_none(), "a refused first write leaves nothing");
+        // The enums are checked by the wire shape.
+        let wire = json!({"v": 1, "position": [1, 2, 3], "target": [0, 0, 0], "up": "x", "mode": "smooth", "cut": null});
+        assert!(serde_json::from_value::<ModelView>(wire).is_err());
+        let wire = json!({"v": 1, "position": [1, 2, 3], "target": [0, 0, 0], "up": "y", "mode": "shaded", "cut": null});
+        assert!(serde_json::from_value::<ModelView>(wire).is_err());
+        let wire = json!({"v": 1, "position": [1, 2, 3], "target": [0, 0, 0], "up": "y", "mode": "flat", "cut": {"axis": "w", "at": 0.5, "flip": false}});
+        assert!(serde_json::from_value::<ModelView>(wire).is_err());
+        let wire = json!({"v": 1, "position": [1, 2, 3], "target": [0, 0, 0], "up": "y", "mode": "wireframe"});
+        assert_eq!(serde_json::from_value::<ModelView>(wire).unwrap().cut, None);
+    }
+
+    #[test]
+    fn a_view_is_refused_on_an_object_that_is_not_a_model() {
+        let state = tempfile::tempdir().unwrap();
+        let s = state.path();
+        let on_pdf = MarkupChange { view: Some(view()), ..pages(vec![(1, page(vec![ink(1.0)]))]) };
+        assert_eq!(save(s, "p", &paper(), None, on_pdf.clone()), Err(MarkupsError::Invalid));
+        let saved = save(s, "p", &paper(), None, pages(vec![(1, page(vec![ink(1.0)]))])).unwrap();
+        assert_eq!(save(s, "p", &paper(), Some(saved.rev), on_pdf), Err(MarkupsError::Invalid));
+        let on_image = MarkupChange { kind: Some(Kind::Image), view: Some(view()), ..pages(vec![(1, page(vec![ink(1.0)]))]) };
+        assert_eq!(save(s, "p", &FileRef::Files("a.png".into()), None, on_image), Err(MarkupsError::Invalid));
+        // Not even through a Submit's round record.
+        let bump = record_round(s, "p", &saved.id, round("r1", RoundState::Out), Some((Some(saved.rev), MarkupChange { view: Some(view()), ..MarkupChange::default() }))).unwrap();
+        assert!(!bump.saved);
+        assert!(get(s, "p", &saved.id).unwrap().unwrap().view.is_none());
+    }
+
+    #[test]
+    fn a_view_cannot_change_while_the_object_holds_marks_or_a_round_is_out() {
+        let state = tempfile::tempdir().unwrap();
+        let s = state.path();
+        let first = save(s, "p", &bracket(), None, model_change(Some(view()), vec![ink(1.0)])).unwrap();
+        let turned = ModelView { position: [5.0, 5.0, 5.0], ..view() };
+        let only_view = MarkupChange { view: Some(turned), ..MarkupChange::default() };
+        // Unsent marks lock it.
+        assert_eq!(save(s, "p", &bracket(), Some(first.rev), only_view.clone()), Err(MarkupsError::Conflict));
+        // The same view again is not a change.
+        let same = MarkupChange { view: Some(view()), ..MarkupChange::default() };
+        assert!(save(s, "p", &bracket(), Some(first.rev), same).is_ok());
+        // Sent marks lock it.
+        let sent = MarkupChange { sent_pages: [(1, page(vec![ink(1.0)]))].into_iter().collect(), pages: [(1, None)].into_iter().collect(), ..MarkupChange::default() };
+        let after = save(s, "p", &bracket(), Some(first.rev), sent).unwrap();
+        assert_eq!(save(s, "p", &bracket(), Some(after.rev), only_view.clone()), Err(MarkupsError::Conflict));
+        // With every mark gone but a round out, still locked.
+        let object = get(s, "p", &first.id).unwrap().unwrap();
+        let clear = MarkupChange { sent_pages: [(1, None)].into_iter().collect(), ..MarkupChange::default() };
+        let cleared = save(s, "p", &bracket(), Some(object.rev), clear).unwrap();
+        assert!(cleared.empty);
+        record_round(s, "p", &first.id, round("r1", RoundState::Out), None).unwrap();
+        let rev = get(s, "p", &first.id).unwrap().unwrap().rev;
+        assert_eq!(save(s, "p", &bracket(), Some(rev), only_view.clone()), Err(MarkupsError::Conflict));
+        // The round done and no marks: the view may change, and the next marks sit on it.
+        set_round_state(s, "p", &first.id, "r1", RoundState::Done).unwrap();
+        let rev = get(s, "p", &first.id).unwrap().unwrap().rev;
+        let moved = save(s, "p", &bracket(), Some(rev), only_view).unwrap();
+        assert_eq!(get(s, "p", &first.id).unwrap().unwrap().view, Some(turned));
+        assert!(moved.rev > rev);
+        // A view written with the first marks of an object that has none.
+        let again = ModelView { mode: ViewMode::Wireframe, ..turned };
+        save(s, "p", &bracket(), Some(moved.rev), model_change(Some(again), vec![ink(2.0)])).unwrap();
+        assert_eq!(get(s, "p", &first.id).unwrap().unwrap().view, Some(again));
+    }
+
+    #[test]
+    fn the_view_for_a_submit_is_the_change_s_own_else_the_object_s() {
+        let state = tempfile::tempdir().unwrap();
+        let s = state.path();
+        let saved = save(s, "p", &bracket(), None, model_change(Some(view()), vec![ink(1.0)])).unwrap();
+        let turned = ModelView { position: [5.0, 5.0, 5.0], ..view() };
+        assert_eq!(view_for_submit(s, "p", Some(&saved.id), None), Some(view()));
+        assert_eq!(view_for_submit(s, "p", Some(&saved.id), Some(turned)), Some(turned));
+        assert_eq!(view_for_submit(s, "p", None, None), None);
+        assert_eq!(view_for_submit(s, "p", Some("mk-00000000"), None), None);
+        assert_eq!(view_for_submit(s, "p", Some(&saved.id), Some(ModelView { v: 9, ..turned })), Some(view()));
+    }
+
+    #[test]
+    fn a_view_reads_in_plain_words() {
+        let words = view().words();
+        assert!(words.contains("camera at (30, 20, 25) looking at (0, 0, 0)"), "{words}");
+        assert!(words.contains("Z axis up") && words.contains("smooth shading"), "{words}");
+        assert!(words.contains("cut by a plane across the X axis at 50% of the model's extent (the high side kept)"), "{words}");
+        let plain = ModelView { cut: None, mode: ViewMode::Wireframe, up: ViewUp::Y, position: [0.12345, -1.0, 2.0], ..view() };
+        let words = plain.words();
+        assert!(words.contains("(0.123, -1, 2)") && words.contains("Y axis up") && words.contains("wireframe") && !words.contains("cut"), "{words}");
     }
 
     #[test]

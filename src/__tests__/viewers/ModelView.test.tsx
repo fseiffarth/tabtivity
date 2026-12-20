@@ -52,6 +52,7 @@ vi.mock("../../../shared/model3d", async (importOriginal) => {
     clearMeasure = vi.fn();
     setColors = vi.fn();
     setActive = vi.fn();
+    setInteractive = vi.fn();
     dispose = vi.fn(() => { this.disposed = true; });
   }
   return { ...actual, ModelStage: FakeStage, parseModel: h.parse };

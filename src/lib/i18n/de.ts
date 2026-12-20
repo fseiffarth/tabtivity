@@ -1738,6 +1738,7 @@ export const dict: Dict = {
   "mobile.markup.failed.fetch": "Die Datei konnte nicht vom Desktop geladen werden.",
   "mobile.markup.failed.timeout": "Das Öffnen der Seiten dauerte zu lange.",
   "mobile.markup.failed.picture": "Das Bild konnte nicht angezeigt werden.",
+  "mobile.markup.failed.model": "Die Ansicht des Modells konnte nicht gezeichnet werden.",
   "mobile.markup.round.sent": "Gesendet — wartet auf den Agenten",
   "mobile.markup.round.queued": "Eingereiht — der Agent nimmt es nach seinem aktuellen Schritt",
   "mobile.markup.round.working": "Der Agent arbeitet…",
@@ -14604,5 +14605,9 @@ export const dict: Dict = {
   "modelView.error.too_large_bytes": "Diese Datei ist {size} groß, mehr als der Viewer öffnet ({limit})",
   "modelView.reloadFailed": "Die Datei hat sich geändert, konnte aber nicht gelesen werden; die vorherige Version bleibt sichtbar.",
   "modelView.changed": "Die Datei hat sich auf dem Datenträger geändert.",
+  "modelView.markupTitle": "Diese Ansicht des Modells markieren und die Markierungen an einen Agent-Tab dieses Projekts senden",
+  "modelView.markupFrozen": "Du markierst eine eingefrorene Ansicht des Modells. Drehen und die Modell-Werkzeuge sind aus, bis du das Markieren verlässt.",
+  "modelView.markupLocked": "Dieses Modell trägt schon Markierungen, daher öffnet das Markieren die Ansicht, auf der sie gezeichnet wurden.",
+  "modelView.markupFailed": "Die Ansicht konnte zum Markieren nicht erfasst werden.",
   // modelView end
 };

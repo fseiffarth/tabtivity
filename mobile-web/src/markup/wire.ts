@@ -14,12 +14,14 @@
  * did in the layer that was written.
  */
 
+import { parseModelView, type ModelViewState } from "../../../shared/model3d/view";
 import { EMPTY_LAYER, isLayer, MAX_LOGGED_ROUNDS, type Layer, type Mark, type MarkTick, type PageLayer, type SentLayer, type SentRound } from "./layer";
 import type {
   ChangePage,
   MarkupChange,
   MarkupFingerprint,
   MarkupId,
+  MarkupKind,
   MarkupObject,
   MarkupRound,
   WireMarkRef,
@@ -113,10 +115,12 @@ export function isEmptyChange(change: MarkupChange): boolean {
  *  every piece — what a rebase reads to tell whose change is whose. */
 export type DecodedMarkup<F = unknown> = {
   id: MarkupId;
-  kind: "pdf" | "image";
+  kind: MarkupKind;
   file: F;
   rev: number;
   fingerprint: MarkupFingerprint | null;
+  /** The camera of a `model` markup, checked; null for the rest. */
+  view: ModelViewState | null;
   layer: Layer;
   message: string;
   rounds: MarkupRound[];
@@ -191,10 +195,11 @@ export function decodeObject<F>(wire: MarkupObject<F>): DecodedMarkup<F> {
     : [];
   return {
     id: wire.id,
-    kind: wire.kind === "image" ? "image" : "pdf",
+    kind: wire.kind === "image" || wire.kind === "model" ? wire.kind : "pdf",
     file: wire.file,
     rev: typeof wire.rev === "number" ? wire.rev : 0,
     fingerprint: wire.fingerprint ?? null,
+    view: wire.kind === "model" ? parseModelView(wire.view) : null,
     layer,
     message: typeof wire.message === "string" ? wire.message : "",
     rounds: Array.isArray(wire.rounds) ? wire.rounds : [],

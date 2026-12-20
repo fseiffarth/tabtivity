@@ -12,15 +12,17 @@
  * the mode.
  *
  * A host adds only what is its own: `PdfViewer` puts the blackout tool and
- * the page rail away on the way in, `ImageView` focuses its viewport.
+ * the page rail away on the way in, `ImageView` focuses its viewport,
+ * `ModelView` freezes the camera view as the picture it marks.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { useFileScope, useFileSource, usePaneVisible } from "../../../lib/files/fileAccess";
-import { diskChangeAction, markupGate } from "../../../lib/viewers/pdfMarkup";
+import { diskChangeAction, markupGate, MAX_MARKUP_PDF } from "../../../lib/viewers/pdfMarkup";
 import { isDetachedWindow } from "../../../stores/detachedContext";
 import { useSettingsStore } from "../../../stores/settings";
 import { useMarkupsStore } from "../../../stores/viewers/markups";
+import type { ModelViewState } from "../../../../shared/model3d/view";
 import { markupStripKeyUp } from "./PdfMarkupBar";
 import { tickBadgesByPage } from "./PdfMarkupTicks";
 import { usePdfMarkup } from "./usePdfMarkup";
@@ -35,11 +37,13 @@ export function useMarkupHost({
   docVersion,
   doc,
   picture,
+  modelView,
   reload,
   onStale,
 }: {
-  /** A PDF's pages or a picture (the one page, in its natural pixels). */
-  kind: "pdf" | "image";
+  /** A PDF's pages, a picture (the one page, in its natural pixels) or a
+   *  frozen view of a 3D model: a picture as far as marking goes. */
+  kind: "pdf" | "image" | "model";
   /** The file's absolute path. */
   path: string;
   /** The loaded file's size in bytes; `null` until it is loaded. */
@@ -55,6 +59,8 @@ export function useMarkupHost({
   docVersion: number;
   doc?: PDFDocumentProxy | null;
   picture?: HTMLImageElement | null;
+  /** A model's view the picture was rendered from (`usePdfMarkup`). */
+  modelView?: ModelViewState | null;
   /** Read the file again, same path. */
   reload: () => void;
   /** A new version arrived over unsaved page edits. */
@@ -66,7 +72,10 @@ export function useMarkupHost({
   const [marking, setMarking] = useState(false);
   const markingRef = useRef(marking);
   markingRef.current = marking;
-  const gateInput = { scope, source, detached: isDetachedWindow(), size, pristine, dirty };
+  // A model is never read by a Submit (only the picture is sent), so its size
+  // does not hold Mark up back as a PDF's does.
+  const gateSize = kind === "model" && size !== null ? Math.min(size, MAX_MARKUP_PDF) : size;
+  const gateInput = { scope, source, detached: isDetachedWindow(), size: gateSize, pristine, dirty };
   const markup = usePdfMarkup({
     projectId: markupGate(gateInput).show ? scope : null,
     scope,
@@ -78,7 +87,9 @@ export function useMarkupHost({
     docVersion,
     doc,
     picture,
-    isPicture: kind === "image",
+    isPicture: kind !== "pdf",
+    isModel: kind === "model",
+    modelView,
   });
   // The latest of each, for the callbacks below: they are handed to polls and
   // key handlers that outlive a render.

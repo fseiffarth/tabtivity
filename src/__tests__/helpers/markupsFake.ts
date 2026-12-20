@@ -96,6 +96,7 @@ export function markupsFake(bridge: MarkupsBridge = {}) {
     }
     if (change.fingerprint) next.fingerprint = change.fingerprint;
     if (change.kind) next.kind = change.kind;
+    if (change.view) next.view = structuredClone(change.view);
     const gone = !Object.keys(next.pages).length && !Object.keys(next.sent.pages).length && !next.rounds.some((round) => round.state === "out");
     if (gone) {
       objects.delete(path);
@@ -128,11 +129,13 @@ export function markupsFake(bridge: MarkupsBridge = {}) {
     };
   };
   /** The file's layer as an earlier session saved it, with its extras. */
-  const seed = (path: string, layer: Layer, extra: { message?: string; rounds?: MarkupRound[]; ticks?: MarkupTickRecord[]; fingerprint?: Stored["fingerprint"] } = {}): Stored | null => {
+  const seed = (path: string, layer: Layer, extra: { message?: string; rounds?: MarkupRound[]; ticks?: MarkupTickRecord[]; fingerprint?: Stored["fingerprint"]; kind?: Stored["kind"]; view?: Stored["view"] } = {}): Stored | null => {
     adopted.add(path);
     const change = encodeChange(EMPTY_LAYER, layer);
     if (extra.message) change.message = extra.message;
     if (extra.fingerprint) change.fingerprint = extra.fingerprint;
+    if (extra.kind) change.kind = extra.kind;
+    if (extra.view) change.view = extra.view;
     if (!Object.keys(change).length && !extra.rounds?.length) return null;
     const onSave = bridge.onSave;
     bridge.onSave = undefined;

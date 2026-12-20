@@ -4,6 +4,7 @@ import { ModelError } from "./errors";
 import { parseModel } from "./parse";
 import { ModelStage, type StageRenderer, type StageOptions } from "./stage";
 import { asciiStl, cubeTriangles } from "./testModels";
+import type { ModelViewState } from "./view";
 import type { MeasureEvent, StageColors } from "./types";
 
 const COLORS: StageColors = {
@@ -567,5 +568,211 @@ describe("context loss", () => {
     stage.dispose();
     canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
     expect(onError).not.toHaveBeenCalled();
+  });
+});
+
+describe("view, setView and setInteractive", () => {
+  function viewOf(extra: Partial<ModelViewState> = {}): ModelViewState {
+    return { v: 1, position: [30, 20, 25], target: [1, 2, 3], up: "y", mode: "smooth", cut: null, ...extra };
+  }
+
+  it("view() reads the camera, the target, the up axis, the mode and the cut", async () => {
+    const { stage } = rig();
+    stage.show(await cube());
+    const v = stage.view();
+    expect(v.v).toBe(1);
+    expect(v.up).toBe("z");
+    expect(v.mode).toBe("smooth");
+    expect(v.cut).toBeNull();
+    expect(v.target).toEqual([0, 0, 0]);
+    expect(v.position.every((n) => Number.isFinite(n))).toBe(true);
+    stage.setMode("wireframe");
+    stage.setCut({ axis: "x", at: 0.25, flip: true });
+    expect(stage.view()).toMatchObject({ mode: "wireframe", cut: { axis: "x", at: 0.25, flip: true } });
+  });
+
+  it("setView then view round-trips exactly, also far outside the default orbit range", async () => {
+    const { stage } = rig();
+    stage.show(await cube());
+    const want = viewOf({ position: [900, 700, 800], up: "y", mode: "flat", cut: { axis: "z", at: 0.4, flip: false } });
+    stage.setView(want);
+    expect(stage.view()).toEqual({ ...want, position: expect.any(Array), target: expect.any(Array) });
+    const got = stage.view();
+    got.position.forEach((n, i) => expect(n).toBeCloseTo(want.position[i], 3));
+    got.target.forEach((n, i) => expect(n).toBeCloseTo(want.target[i], 3));
+  });
+
+  it("setView applies the up axis without a refit, the mode and the cut", async () => {
+    const { stage, renderer } = rig();
+    stage.show(await cube());
+    expect(stage.upAxis).toBe("z");
+    stage.setView(viewOf({ up: "y", mode: "wireframe", cut: { axis: "y", at: 0.5, flip: false } }));
+    expect(stage.upAxis).toBe("y");
+    expect(stage.mode).toBe("wireframe");
+    const mat = meshOf(stage).material as { wireframe: boolean; clippingPlanes: unknown[] | null };
+    expect(mat.wireframe).toBe(true);
+    expect(mat.clippingPlanes).not.toBeNull();
+    // No refit: the camera is where the view put it, not at the default angle.
+    expect(stage.view().position[0]).toBeCloseTo(30, 3);
+    flushFrames();
+    expect(renderer.render).toHaveBeenCalled();
+    stage.setView(viewOf({ up: "z", cut: null }));
+    expect(stage.upAxis).toBe("z");
+    expect(stage.view().cut).toBeNull();
+    expect((meshOf(stage).material as { clippingPlanes: unknown[] | null }).clippingPlanes).toBeNull();
+  });
+
+  it("setView clears a measurement when the up axis changes, and does nothing without a model or once disposed", async () => {
+    const empty = rig();
+    empty.stage.setView(viewOf());
+    expect(empty.stage.upAxis).toBe("y");
+    expect(empty.stage.mode).toBe("smooth");
+    const { stage, canvas, measures } = rig();
+    stage.show(await cube());
+    flushFrames();
+    stage.setMeasuring(true);
+    click(canvas, 100, 100);
+    expect(last(measures)).toEqual({ points: 1, distance: null });
+    stage.setView(viewOf({ up: "y" }));
+    expect(last(measures)).toEqual({ points: 0, distance: null });
+    stage.dispose();
+    stage.setView(viewOf({ mode: "flat" }));
+    expect(stage.mode).toBe("smooth");
+  });
+
+  it("setInteractive(false) turns the controls and measure picks off", async () => {
+    const { stage, canvas, measures } = rig();
+    stage.show(await cube());
+    const controls = (stage as unknown as { controls: { enabled: boolean } }).controls;
+    stage.setMeasuring(true);
+    stage.setInteractive(false);
+    expect(controls.enabled).toBe(false);
+    click(canvas, 100, 100);
+    expect(measures.filter((m) => m.points > 0)).toEqual([]);
+    stage.setInteractive(true);
+    expect(controls.enabled).toBe(true);
+    click(canvas, 100, 100);
+    expect(measures.some((m) => m.points === 1)).toBe(true);
+  });
+});
+
+describe("snapshot", () => {
+  let draws: Array<{ source: unknown; x: number; y: number }>;
+  let sizes: Array<[number, number]>;
+
+  beforeEach(() => {
+    draws = [];
+    sizes = [];
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
+      sizes.push([this.width, this.height]);
+      return {
+        drawImage: (source: unknown, x: number, y: number) => draws.push({ source, x, y }),
+      } as unknown as CanvasRenderingContext2D;
+    } as never);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("renders at exactly the asked size and ratio 1, copies the frame at once, then restores", async () => {
+    const { stage, canvas, renderer } = rig();
+    stage.show(await cube());
+    flushFrames();
+    renderer.render.mockClear();
+    renderer.setSize.mockClear();
+    renderer.setPixelRatio.mockClear();
+    const camera = (stage as unknown as { camera: PerspectiveCamera }).camera;
+    const aspect = camera.aspect;
+    const out = stage.snapshot(640, 320);
+    expect(out).not.toBeNull();
+    expect([out!.width, out!.height]).toEqual([640, 320]);
+    expect(renderer.render).toHaveBeenCalledTimes(1);
+    expect(renderer.setSize.mock.calls[0]).toEqual([640, 320, false]);
+    expect(renderer.setPixelRatio.mock.calls[0]).toEqual([1]);
+    // The copy happens in the same task as the render.
+    expect(draws).toEqual([{ source: canvas, x: 0, y: 0 }]);
+    // Restored: the CSS-box size, the stage's ratio and the camera aspect.
+    expect(last(renderer.setSize.mock.calls)).toEqual([200, 200, false]);
+    expect(last(renderer.setPixelRatio.mock.calls)).toEqual([window.devicePixelRatio ? Math.min(window.devicePixelRatio, 2) : 1]);
+    expect(camera.aspect).toBe(aspect);
+    // And it redraws for the screen.
+    renderer.render.mockClear();
+    flushFrames();
+    expect(renderer.render).toHaveBeenCalledTimes(1);
+    expect(sizes[0]).toEqual([640, 320]);
+  });
+
+  it("the camera aspect is width / height while shooting", async () => {
+    const { stage, renderer } = rig();
+    stage.show(await cube());
+    const camera = (stage as unknown as { camera: PerspectiveCamera }).camera;
+    let seen = 0;
+    renderer.render.mockImplementationOnce(() => {
+      seen = camera.aspect;
+    });
+    stage.snapshot(400, 100);
+    expect(seen).toBe(4);
+  });
+
+  it("hides the measure marks for the shot and shows them again", async () => {
+    const { stage, renderer } = rig();
+    stage.show(await cube());
+    const group = (stage as unknown as { measureGroup: { visible: boolean } }).measureGroup;
+    let during: boolean | null = null;
+    renderer.render.mockImplementationOnce(() => {
+      during = group.visible;
+    });
+    stage.snapshot(100, 100);
+    expect(during).toBe(false);
+    expect(group.visible).toBe(true);
+  });
+
+  it("works while the pane is hidden, and still redraws on show", async () => {
+    const { stage, renderer } = rig();
+    stage.show(await cube());
+    stage.setActive(false);
+    renderer.render.mockClear();
+    expect(stage.snapshot(100, 80)).not.toBeNull();
+    expect(renderer.render).toHaveBeenCalledTimes(1);
+    flushFrames();
+    expect(renderer.render).toHaveBeenCalledTimes(1);
+    stage.setActive(true);
+    flushFrames();
+    expect(renderer.render).toHaveBeenCalledTimes(2);
+  });
+
+  it("restores the sizes even when the render throws, and returns null", async () => {
+    const { stage, renderer } = rig();
+    stage.show(await cube());
+    renderer.render.mockImplementationOnce(() => {
+      throw new Error("gl");
+    });
+    expect(stage.snapshot(100, 100)).toBeNull();
+    expect(last(renderer.setSize.mock.calls)).toEqual([200, 200, false]);
+  });
+
+  it("is null without a model, with a bad size, once the context is lost and once disposed", async () => {
+    const empty = rig();
+    expect(empty.stage.snapshot(100, 100)).toBeNull();
+    const { stage, canvas } = rig();
+    stage.show(await cube());
+    expect(stage.snapshot(0, 100)).toBeNull();
+    expect(stage.snapshot(Number.NaN, 100)).toBeNull();
+    expect(stage.snapshot(100, -3)).toBeNull();
+    canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+    expect(stage.snapshot(100, 100)).toBeNull();
+    const other = rig();
+    other.stage.show(await cube());
+    other.stage.dispose();
+    expect(other.stage.snapshot(100, 100)).toBeNull();
+  });
+
+  it("is null when no 2D context can be made", async () => {
+    vi.mocked(HTMLCanvasElement.prototype.getContext).mockImplementation((() => null) as never);
+    const { stage, renderer } = rig();
+    stage.show(await cube());
+    renderer.render.mockClear();
+    expect(stage.snapshot(100, 100)).toBeNull();
+    expect(renderer.render).not.toHaveBeenCalled();
   });
 });

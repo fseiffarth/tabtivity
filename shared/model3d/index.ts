@@ -22,3 +22,12 @@ export {
   type StageOptions,
   type StageRenderer,
 } from "./stage";
+export {
+  SNAPSHOT_MAX_SIDE,
+  SNAPSHOT_MIN_SIDE,
+  VIEW_MAX_COORD,
+  parseModelView,
+  sameModelView,
+  snapshotSize,
+  type ModelViewState,
+} from "./view";

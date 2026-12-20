@@ -6,6 +6,8 @@ import {
   ModelError, ModelStage, formatLength, modelTriangleCap, parseModel,
   type CutState, type ModelFormat, type ModelStats, type ParsedModel, type RenderMode,
 } from "../../../shared/model3d";
+import { snapshotSize, type ModelViewState } from "../../../shared/model3d/view";
+import type { ModelShooter } from "../markup/modelSnapshot";
 import type { ModelFailure } from "./modelReason";
 
 /** The stage's colours: the phone's viewer is always dark. Not display text. */
@@ -24,8 +26,28 @@ function failureOf(error: unknown): ModelFailure {
   return { code: "parse_failed" };
 }
 
+/** The stage's snapshot door for Mark up (`ModelShooter`): the stored `view`
+ * applied first, then one frame at `size` — the page's pixels, else the stage
+ * box's at the screen's pixel ratio — as a PNG object URL. `applied` tells the
+ * bar what a stored view changed. */
+function shooterOf(stage: ModelStage, box: () => { width: number; height: number } | undefined, applied: (view: ModelViewState) => void): ModelShooter {
+  return async (view, size) => {
+    if (view) {
+      stage.setView(view);
+      applied(view);
+    }
+    const rect = box();
+    const [width, height] = size ?? snapshotSize(rect?.width ?? 0, rect?.height ?? 0, window.devicePixelRatio);
+    const shot = stage.snapshot(width, height);
+    if (!shot) return null;
+    const blob = await new Promise<Blob | null>((resolve) => shot.toBlob(resolve, "image/png"));
+    if (!blob) return null;
+    return { url: URL.createObjectURL(blob), view: view ?? stage.view(), size: [shot.width, shot.height] };
+  };
+}
+
 /**
- * A 3D model (`.stl`, `.obj`, `.ply`, `.glb`) in the phone's viewer: the shared
+ * A 3D model (`.stl`, `.obj`, `.ply`, `.glb`, `.3mf`) in the phone's viewer: the shared
  * core's stage fills the body, a compact bar below it holds Fit · Mode · Up ·
  * Cut · Measure. One finger orbits and two pinch and pan (OrbitControls' own
  * touch handling); a short tap picks a point while Measuring.
@@ -37,11 +59,17 @@ function failureOf(error: unknown): ModelFailure {
  * failure is reported through `onFailed` and `OutboxViewer` draws the card
  * with Save; this view then draws nothing of its own.
  *
+ * **Mark up** is the host's (`OutboxViewer`): it freezes this stage's view as
+ * a picture. `onShooter` hands it the snapshot door (`shoot`) once the model is
+ * drawn: the stored view applied first when the markup has one, then one frame
+ * at the page's size as a PNG object URL. While it is open (`paused`) the stage
+ * takes no touches; this view stays mounted beneath it for the stage.
+ *
  * The stage is disposed on unmount, which is also a close and a step to
  * another file (the host remounts this on a new `url`). While the PWA is
  * hidden nothing is drawn.
  */
-export default function ModelViewer({ url, format, bytes, onBytes, onReady, onFailed }: {
+export default function ModelViewer({ url, format, bytes, onBytes, onReady, onFailed, paused = false, onShooter }: {
   url: string;
   format: ModelFormat;
   /** A kept offline file's bytes: nothing is asked of the host. */
@@ -50,13 +78,15 @@ export default function ModelViewer({ url, format, bytes, onBytes, onReady, onFa
   onBytes?: (bytes: ArrayBuffer) => void;
   onReady: () => void;
   onFailed: (failure: ModelFailure) => void;
+  paused?: boolean;
+  onShooter?: (shoot: ModelShooter | null) => void;
 }) {
   const t = useT();
   const canvas = useRef<HTMLCanvasElement>(null);
   const stage = useRef<ModelStage | null>(null);
   // The host's callbacks change every render; the load must not restart for them.
-  const hostCalls = useRef({ onBytes, onReady, onFailed });
-  hostCalls.current = { onBytes, onReady, onFailed };
+  const hostCalls = useRef({ onBytes, onReady, onFailed, onShooter });
+  hostCalls.current = { onBytes, onReady, onFailed, onShooter };
   const [stats, setStats] = useState<ModelStats | null>(null);
   const [mode, setMode] = useState<RenderMode>("smooth");
   const [up, setUp] = useState<"y" | "z">("y");
@@ -114,6 +144,13 @@ export default function ModelViewer({ url, format, bytes, onBytes, onReady, onFa
         setMode(next.mode);
         setUp(next.upAxis);
         next.setActive(!document.hidden);
+        hostCalls.current.onShooter?.(shooterOf(next, () => element.parentElement?.getBoundingClientRect(), (view) => {
+          // The bar follows a stored view applied from outside.
+          setMode(view.mode);
+          setUp(view.up);
+          setCutOn(view.cut !== null);
+          if (view.cut) setCut(view.cut);
+        }));
         hostCalls.current.onReady();
       } catch (error) {
         fail(failureOf(error));
@@ -124,10 +161,22 @@ export default function ModelViewer({ url, format, bytes, onBytes, onReady, onFa
       controller.abort();
       // A model parsed but never shown (closed in between) is ours to free.
       parsed?.dispose();
+      if (stage.current) hostCalls.current.onShooter?.(null);
       stage.current?.dispose();
       stage.current = null;
     };
   }, [source, format]);
+
+  // Mark up over the stage: its view is frozen, orbit and picks off, and the
+  // sheets of this bar are put away.
+  useEffect(() => {
+    stage.current?.setInteractive(!paused);
+    if (!paused) return;
+    setCutOpen(false);
+    if (measuring) { stage.current?.setMeasuring(false); setMeasuring(false); setPicks({ points: 0, distance: null }); }
+    // `measuring` is read once, as Mark up opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paused, stats]);
 
   // A hidden PWA draws nothing; showing it again catches up.
   useEffect(() => {

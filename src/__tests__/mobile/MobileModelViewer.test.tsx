@@ -37,6 +37,7 @@ vi.mock("../../../shared/model3d", async (importOriginal) => {
     setMeasuring = vi.fn();
     clearMeasure = vi.fn();
     setActive = vi.fn();
+    setInteractive = vi.fn();
     dispose = vi.fn();
     canvas: unknown;
     constructor(_canvas: unknown, opts: unknown) {

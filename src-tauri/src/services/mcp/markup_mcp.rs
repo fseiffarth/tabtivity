@@ -70,7 +70,7 @@ pub const TOOL_DONE: &str = "markup_done";
 /// The tools, in the order `tools/list` gives them.
 pub const TOOLS: &[&str] = &[TOOL_LIST, TOOL_READ, TOOL_ASK, TOOL_WITHDRAW, TOOL_DONE];
 
-pub const INSTRUCTIONS: &str = concat!("The user's markups in ", crate::app_name!(), ": each marked PDF or picture of this project has one markup (a handle like `mk-1a2b3c4d`) holding the user's marks, the rounds sent to agent tabs, questions and ticks, open to every agent tab of the project. markup_list shows the project's open markups; markup_read shows one again as text — each round's marks with their references (`p<page> m<mark>`) and a ✓ on the ones already ticked, then marks the user has drawn but not sent yet, which you must not act on unless the user asks. When a mark leaves you a choice the markup prompt says to ask about, call markup_ask with the markup (or its file) and up to four questions, each with 2–6 options, the 1-based page and a short quote of the page's own words the mark is on; the user taps an answer beside the file. markup_ask returns at once — the answer arrives as your next prompt, so end your turn after asking. A new ask replaces this tab's open one; markup_withdraw takes one back. After you have made the change a mark asks for, call markup_done with the markup, the round and each handled mark's page and mark number; the user sees a tick on each and approves it. Without `markup` or `file`, a call means the markup last sent to this tab, else the project's only one. You never change or remove marks yourself. Every refusal is a normal result with a fixed `category` and a `message`. Budget per tab and hour: twenty asks, sixty markup_done calls, 120 markup_list and markup_read calls.");
+pub const INSTRUCTIONS: &str = concat!("The user's markups in ", crate::app_name!(), ": each marked PDF, picture or 3D model view of this project has one markup (a handle like `mk-1a2b3c4d`) holding the user's marks, the rounds sent to agent tabs, questions and ticks, open to every agent tab of the project. markup_list shows the project's open markups; markup_read shows one again as text — each round's marks with their references (`p<page> m<mark>`) and a ✓ on the ones already ticked, then marks the user has drawn but not sent yet, which you must not act on unless the user asks. When a mark leaves you a choice the markup prompt says to ask about, call markup_ask with the markup (or its file) and up to four questions, each with 2–6 options, the 1-based page and a short quote of the page's own words the mark is on; the user taps an answer beside the file. markup_ask returns at once — the answer arrives as your next prompt, so end your turn after asking. A new ask replaces this tab's open one; markup_withdraw takes one back. After you have made the change a mark asks for, call markup_done with the markup, the round and each handled mark's page and mark number; the user sees a tick on each and approves it. Without `markup` or `file`, a call means the markup last sent to this tab, else the project's only one. You never change or remove marks yourself. Every refusal is a normal result with a fixed `category` and a `message`. Budget per tab and hour: twenty asks, sixty markup_done calls, 120 markup_list and markup_read calls.");
 
 /// Bounds, in characters after cleaning (`file` in bytes).
 pub const MAX_QUESTIONS: usize = 4;
@@ -1092,8 +1092,14 @@ fn draft_line(n: u32, size: [f64; 2], mark: &Value, picture: bool) -> String {
 
 /// `markup_read`'s text (§2.4), whole lines up to [`MAX_READ_BYTES`].
 fn read_text(object: &MarkupObject, round: Option<&str>, target: &str) -> String {
-    let picture = object.kind == markups::Kind::Image;
-    let mut head = vec![format!("Markup `{}` of `{}` ({}).", object.id, object.file.rel(), if picture { "picture" } else { "PDF" })];
+    let model = object.kind == markups::Kind::Model;
+    let picture = model || object.kind == markups::Kind::Image;
+    let what = if model { "3D model view, a picture" } else if picture { "picture" } else { "PDF" };
+    let mut head = vec![format!("Markup `{}` of `{}` ({what}).", object.id, object.file.rel())];
+    // A model's marks are on a rendered view of it: say from where. The same
+    // line opens each round's listing, so it is not repeated under a round.
+    let view_line = model.then(|| markup::model_view_line(object.view.as_ref()));
+    head.extend(view_line.clone());
     let mut body: Vec<String> = Vec::new();
     for r in object.rounds.iter().filter(|r| round.is_none_or(|want| r.id == want)) {
         let to = match r.target.as_deref() { Some(t) if t == target => "sent to this tab", Some(_) => "sent to another tab", None => "sent" };
@@ -1104,7 +1110,12 @@ fn read_text(object: &MarkupObject, round: Option<&str>, target: &str) -> String
         if r.listing.trim().is_empty() {
             body.push("(No mark lines were kept for this round.)".into());
         }
-        body.extend(r.listing.lines().filter(|l| !l.trim().is_empty()).map(|l| ticked_line(l, object, &r.id)));
+        body.extend(
+            r.listing
+                .lines()
+                .filter(|l| !l.trim().is_empty() && view_line.as_deref() != Some(*l))
+                .map(|l| ticked_line(l, object, &r.id)),
+        );
     }
     if round.is_some() && body.is_empty() {
         head.push("This markup has no such round.".into());
@@ -1681,6 +1692,36 @@ mod tests {
     }
 
     #[test]
+    fn markup_read_treats_a_model_like_a_picture_and_adds_the_view_line() {
+        let view: markups::ModelView = serde_json::from_value(json!({
+            "v": 1, "position": [10, 12.5, -3], "target": [0, 0, 0], "up": "y", "mode": "smooth", "cut": null,
+        }))
+        .unwrap();
+        let object = MarkupObject {
+            v: 1, id: "mk-0000000b".into(), kind: markups::Kind::Model, file: FileRef::Files("models/part.stl".into()), created: String::new(), updated: String::new(),
+            rev: 1, fingerprint: None, view: Some(view), pages: BTreeMap::new(), sent: markups::Sent::default(), message: String::new(), message_rev: 0,
+            rounds: vec![markups::Round {
+                id: "r1".into(), at: String::new(), target: None, origin: markups::Origin::Phone, mode: markup::Mode::List, undo: None, no_undo: None,
+                marked: Some("inbox/part-marked.png".into()), state: RoundState::Out, owner: None,
+                listing: format!("{}\n- m1: red pen mark\n- m2: box", markup::model_view_line(Some(&view))),
+            }],
+            ticks: vec![markups::Tick { round: "r1".into(), page: 1, mark: 2, by: "t".into(), at: String::new() }], ended: false,
+        };
+        let text = read_text(&object, None, "t");
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "Markup `mk-0000000b` of `models/part.stl` (3D model view, a picture).");
+        assert!(lines[1].starts_with("The picture is a rendered view of the 3D model") && lines[1].contains("camera at (10, 12.5, -3) looking at (0, 0, 0)"), "{text}");
+        assert_eq!(text.matches("rendered view of the 3D model").count(), 1, "the round's copy of the line is not repeated: {text}");
+        assert!(text.contains("- m1: red pen mark\n") && text.contains("- m2: box ✓"), "{text}");
+        // An unsent note on a model is named by mark alone, as a picture's is.
+        let mut draft = object.clone();
+        draft.rounds.clear();
+        draft.pages.insert(1, markups::Page { rev: 1, size: [1200.0, 1553.0], marks: vec![json!({"kind": "text", "color": "blue", "at": [500, 700], "size": 12, "text": "thicker"})] });
+        let text = read_text(&draft, None, "t");
+        assert!(text.contains("- blue note") && !text.contains("- p1 "), "{text}");
+    }
+
+    #[test]
     fn read_is_capped_and_listing_lines_parse() {
         assert_eq!(line_marks("- p3 m4–m9: red pen mark"), Some((3, 4..=9)));
         assert_eq!(line_marks("- m2: arrow"), Some((1, 2..=2)));
@@ -1688,7 +1729,7 @@ mod tests {
         assert_eq!(line_marks("note"), None);
         let mut object = MarkupObject {
             v: 1, id: "mk-0000000a".into(), kind: markups::Kind::Pdf, file: FileRef::Files("a.pdf".into()), created: String::new(), updated: String::new(),
-            rev: 1, fingerprint: None, pages: BTreeMap::new(), sent: markups::Sent::default(), message: String::new(), message_rev: 0,
+            rev: 1, fingerprint: None, view: None, pages: BTreeMap::new(), sent: markups::Sent::default(), message: String::new(), message_rev: 0,
             rounds: Vec::new(), ticks: Vec::new(), ended: false,
         };
         let listing = (1..=3000).map(|m| format!("- p1 m{m}: red pen mark {}", "x".repeat(40))).collect::<Vec<_>>().join("\n");

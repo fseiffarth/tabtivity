@@ -1738,6 +1738,7 @@ export const dict: Dict = {
   "mobile.markup.failed.fetch": "No se pudo cargar el archivo desde el escritorio.",
   "mobile.markup.failed.timeout": "Las páginas tardaron demasiado en abrirse.",
   "mobile.markup.failed.picture": "No se pudo mostrar la imagen.",
+  "mobile.markup.failed.model": "No se pudo dibujar la vista del modelo.",
   "mobile.markup.round.sent": "Enviado — esperando al agente",
   "mobile.markup.round.queued": "En cola — el agente lo toma tras su paso actual",
   "mobile.markup.round.working": "El agente está trabajando…",
@@ -14600,5 +14601,9 @@ export const dict: Dict = {
   "modelView.error.too_large_bytes": "Este archivo ocupa {size}, más de lo que abre el visor ({limit})",
   "modelView.reloadFailed": "El archivo cambió pero no se pudo leer; se sigue mostrando la versión anterior.",
   "modelView.changed": "El archivo cambió en el disco.",
+  "modelView.markupTitle": "Marcar esta vista del modelo y enviar las marcas a una pestaña de agente de este proyecto",
+  "modelView.markupFrozen": "Estás marcando una vista congelada del modelo. Girar y los controles del modelo están desactivados hasta que salgas de Marcar.",
+  "modelView.markupLocked": "Este modelo ya tiene marcas, así que Marcar abre la vista en la que se dibujaron.",
+  "modelView.markupFailed": "No se pudo capturar la vista para marcarla.",
   // modelView end
 };

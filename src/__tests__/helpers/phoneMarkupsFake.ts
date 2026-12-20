@@ -25,6 +25,7 @@ import type { MarkupChange, MarkupObject, MarkupRound, MarkupSaved, MarkupSummar
 import { decodeObject, encodeChange } from "../../../mobile-web/src/markup/wire";
 import type { MarkupSync } from "../../../mobile-web/src/markup/sync";
 import type { PhoneMarkupAsk, PhoneMarkupFile } from "../../../mobile-web/src/api";
+import type { ModelViewState } from "../../../shared/model3d/view";
 
 type Stored = MarkupObject<PhoneMarkupFile | null>;
 type Ask = PhoneMarkupAsk & { tab: string | null };
@@ -85,6 +86,7 @@ export function phoneMarkupsFake(options: { onSave?: (source: string, layer: Lay
     if (change.message !== undefined) { next.message = change.message; next.messageRev = rev; }
     if (change.fingerprint) next.fingerprint = change.fingerprint;
     if (change.kind) next.kind = change.kind;
+    if (change.view) next.view = structuredClone(change.view);
     if (endsNow(next)) {
       objects.delete(source);
       if (recording) saved.push([source, EMPTY_LAYER]);
@@ -135,12 +137,13 @@ export function phoneMarkupsFake(options: { onSave?: (source: string, layer: Lay
       return objects.size === 1 ? [...objects.values()][0] : undefined;
     },
     /** The file's layer as an earlier session saved it, with its extras. */
-    seed(source: string, layer: Layer, extra: { message?: string; rounds?: MarkupRound[]; ticks?: MarkupTickRecord[]; fingerprint?: Stored["fingerprint"]; file?: PhoneMarkupFile | null; kind?: "pdf" | "image" } = {}): Stored {
+    seed(source: string, layer: Layer, extra: { message?: string; rounds?: MarkupRound[]; ticks?: MarkupTickRecord[]; fingerprint?: Stored["fingerprint"]; file?: PhoneMarkupFile | null; kind?: "pdf" | "image" | "model"; view?: ModelViewState } = {}): Stored {
       const had = objects.get(source);
       const change = encodeChange(had ? decodeObject(had).layer : EMPTY_LAYER, layer);
       if (extra.message) change.message = extra.message;
       if (extra.fingerprint) change.fingerprint = extra.fingerprint;
       if (extra.kind) change.kind = extra.kind;
+      if (extra.view) change.view = extra.view;
       recording = false;
       try {
         if (Object.keys(change).length) write(source, had?.rev ?? null, change);
@@ -330,7 +333,7 @@ interface LegacyStore {
 /** `adoptLegacyLayer` over a test's mocked legacy store (see the top). */
 export function legacyStoreBridge(store: LegacyStore) {
   return {
-    async adoptLegacyLayer<F>(key: string, sync: MarkupSync<F>, extra: { kind?: "pdf" | "image"; message?: string; fingerprint?: Stored["fingerprint"] } = {}) {
+    async adoptLegacyLayer<F>(key: string, sync: MarkupSync<F>, extra: { kind?: "pdf" | "image" | "model"; message?: string; fingerprint?: Stored["fingerprint"] } = {}) {
       bridge = store;
       const source = phoneMarkups.lastRead;
       if (!source) return { result: "none" as const, layer: null };

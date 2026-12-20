@@ -132,7 +132,7 @@ fn submit_in_with_undo(
     round: Option<String>,
     undo: markup::UndoRequest,
 ) -> Result<PdfMarkupSubmitted, String> {
-    submit_core(root, path, pages, picture_png, instruction, ask, round, None, undo).map(|done| submitted(done, None))
+    submit_core(root, path, pages, picture_png, instruction, ask, round, None, None, undo).map(|done| submitted(done, None))
 }
 
 fn submitted(done: markup::Submitted, markup: Option<RoundRecorded>) -> PdfMarkupSubmitted {
@@ -162,6 +162,7 @@ fn submit_core(
     ask: Option<u8>,
     round: Option<String>,
     handle: Option<String>,
+    view: Option<markups::ModelView>,
     undo: markup::UndoRequest,
 ) -> Result<markup::Submitted, String> {
     if pages.is_empty() || pages.len() > markup::MAX_PAGES {
@@ -190,7 +191,7 @@ fn submit_core(
         }
         None => None,
     };
-    markup::submit_local_with_undo(root, Path::new(path), local, picture, instruction, ask, round, handle, undo).map_err(|error| error.code().into())
+    markup::submit_local_with_undo(root, Path::new(path), local, picture, instruction, ask, round, handle, view, undo).map_err(|error| error.code().into())
 }
 
 /// Where a Submit records its round: the state dir, the project, the asking
@@ -230,7 +231,10 @@ fn submit_recorded(
     };
     let round = round.filter(|r| markup::valid_round(r));
     let undo = markup::UndoRequest { mode, target: Ok(markup::UndoTarget { state_dir: rec.state_dir, owner: rec.owner.clone() }) };
-    let done = match submit_core(root, path, pages, picture_png, instruction, ask, round.clone(), handle.clone(), undo) {
+    // The camera the marks were drawn on: this Submit's own change, else the
+    // object's (`markups::view_for_submit`).
+    let view = markups::view_for_submit(rec.state_dir, rec.project, handle.as_deref(), change.as_ref().and_then(|c| c.change.view));
+    let done = match submit_core(root, path, pages, picture_png, instruction, ask, round.clone(), handle.clone(), view, undo) {
         Ok(done) => done,
         Err(code) => {
             if let Some(id) = &handle {
@@ -534,6 +538,7 @@ mod tests {
             origin: markup::Origin::Viewer,
             markup: None,
             handle: None,
+            view: None,
         };
         markup::validate(&phone).unwrap();
         let sidecar = markup::submit(&root, &markup::ResolvedSource::Files("docs/draft.pdf".into()), &phone, false).unwrap();
@@ -647,6 +652,7 @@ mod tests {
             round: None,
             list_round: false,
             send_back: true,
+            model: None,
         });
         assert!(text.len() <= MAX_PROMPT_BYTES, "{} bytes", text.len());
         assert!(text.contains(concat!("Page 1: @.", crate::app_slug!(), "/inbox/")));
@@ -786,5 +792,114 @@ mod tests {
         assert_eq!(submit_in_with_undo(&root, &pdf, vec![page(1)], Some(b64(&png())), None, None, None, list()), Err("unsupported_source".into()));
         assert_eq!(submit_in_with_undo(&root, &picture, vec![page(1)], Some(b64(b"not a png")), None, None, None, list()), Err("invalid_layer".into()));
         assert!(inbox_names(&root).is_empty(), "nothing written before a refusal");
+    }
+
+    fn view() -> markups::ModelView {
+        serde_json::from_value(serde_json::json!({
+            "v": 1, "position": [30, 20, 25], "target": [0, 0, 0], "up": "z", "mode": "flat",
+            "cut": {"axis": "y", "at": 0.25, "flip": true},
+        }))
+        .unwrap()
+    }
+
+    /// A model of `len` bytes (sparse: nothing of it is ever read) at `rel`.
+    fn model_at(root: &Path, rel: &str, len: u64) {
+        let file = fs::File::create(root.join(rel)).unwrap();
+        file.set_len(len).unwrap();
+    }
+
+    fn list() -> markup::UndoRequest<'static> {
+        markup::UndoRequest { mode: markup::Mode::List, target: Err(markup_rounds::NoUndo::Failed) }
+    }
+
+    #[test]
+    fn a_model_submit_is_the_picture_of_its_view_and_never_reads_the_model() {
+        let (_dir, root, _pdf) = project();
+        // Over the outbox's file cap, and not even a model's bytes: only its name and presence count.
+        model_at(&root, "docs/Part.STL", crate::services::mobile_control::outbox::MAX_OUTBOX_FILE + 1);
+        let mut one = page(1);
+        one.size = [1200.0, 1553.0];
+        let done = submit_core(&root, &path_of(&root, "docs/Part.STL"), vec![one], Some(b64(&png())), None, None, Some("r1".into()), None, Some(view()), list()).unwrap();
+        let marked = done.marked.clone().expect("the picture with the marks");
+        assert!(marked.ends_with("-Part-marked.png"), "{marked}");
+        assert_eq!(fs::read(root.join(&marked)).unwrap(), png());
+        assert!(done.prompt.starts_with("I marked these changes by hand on a rendered view of the 3D model `docs/Part.STL`."), "{}", done.prompt);
+        assert!(done.prompt.contains("rendered view of the 3D model"), "{}", done.prompt);
+        assert!(done.prompt.contains("camera at (30, 20, 25) looking at (0, 0, 0)"), "{}", done.prompt);
+        assert!(done.prompt.contains("Z axis up") && done.prompt.contains("flat shading") && done.prompt.contains("cut by a plane across the Y axis at 25%"), "{}", done.prompt);
+        assert!(done.prompt.contains(&format!("The picture with my marks drawn on it:\n@{marked}")), "{}", done.prompt);
+        assert!(done.prompt.contains("m1"), "a picture's marks are named by number alone");
+        assert!(!done.prompt.contains(&root.to_string_lossy().to_string()), "no absolute path in the prompt");
+        assert!(done.listing.starts_with("The picture is a rendered view of the 3D model") && done.listing.contains("camera at (30, 20, 25)"), "{}", done.listing);
+        assert!(done.listing.contains("- m1:"), "{}", done.listing);
+        // The model is untouched.
+        assert_eq!(fs::metadata(root.join("docs/Part.STL")).unwrap().len(), crate::services::mobile_control::outbox::MAX_OUTBOX_FILE + 1);
+        // No view known: the prompt still says what the picture is.
+        let mut one = page(1);
+        one.size = [1200.0, 1553.0];
+        let bare = submit_core(&root, &path_of(&root, "docs/Part.STL"), vec![one], Some(b64(&png())), None, None, None, None, None, list()).unwrap();
+        assert!(bare.prompt.contains("its camera was not recorded"), "{}", bare.prompt);
+    }
+
+    #[test]
+    fn a_model_submit_needs_its_picture_and_the_file_and_never_takes_an_undo_snapshot() {
+        let (_dir, root, _pdf) = project();
+        model_at(&root, "docs/part.obj", 10);
+        let path = path_of(&root, "docs/part.obj");
+        assert_eq!(submit_core(&root, &path, vec![page(1)], None, None, None, None, None, Some(view()), list()), Err("unsupported_source".into()));
+        assert_eq!(submit_core(&root, &path, vec![page(2)], Some(b64(&png())), None, None, None, None, Some(view()), list()), Err("unsupported_source".into()));
+        assert_eq!(
+            submit_core(&root, &path_of(&root, "docs/gone.ply"), vec![page(1)], Some(b64(&png())), None, None, None, None, Some(view()), list()),
+            Err("file_not_found".into())
+        );
+        let bad = markups::ModelView { v: 7, ..view() };
+        assert_eq!(submit_core(&root, &path, vec![page(1)], Some(b64(&png())), None, None, None, None, Some(bad), list()), Err("invalid_markup".into()));
+        assert!(inbox_names(&root).is_empty(), "nothing written before a refusal");
+        // Apply directly never edits a model's project: it runs as a list round with no snapshot.
+        let state = tempfile::tempdir().unwrap();
+        let apply = markup::UndoRequest {
+            mode: markup::Mode::Apply,
+            target: Ok(markup::UndoTarget { state_dir: state.path(), owner: desktop_owner("p") }),
+        };
+        let done = submit_core(&root, &path, vec![page(1)], Some(b64(&png())), None, None, None, None, Some(view()), apply).unwrap();
+        assert_eq!((done.mode, done.undo.clone(), done.no_undo), (markup::Mode::List, None, Some(markup_rounds::NoUndo::NotPdf)));
+    }
+
+    #[test]
+    fn a_model_submit_records_its_view_with_the_round_and_reads_it_from_the_object_later() {
+        let (_dir, root, _pdf) = project();
+        let state = tempfile::tempdir().unwrap();
+        model_at(&root, "docs/part.glb", 4);
+        let path = path_of(&root, "docs/part.glb");
+        let list = markup::Mode::List;
+        let ink_json = serde_json::to_value(ink()).unwrap();
+        let change = |view: Option<markups::ModelView>| -> MarkupChange {
+            let mut change: MarkupChange = serde_json::from_value(serde_json::json!({
+                "kind": "model",
+                "sentPages": {"1": {"size": [1200, 1553], "marks": [ink_json.clone()]}},
+                "sentRounds": 1,
+            }))
+            .unwrap();
+            change.view = view;
+            change
+        };
+        let mut one = page(1);
+        one.size = [1200.0, 1553.0];
+        // The first Submit carries the view in its own change: the prompt names it before any save landed.
+        let body = SubmitMarkup { base: None, change: change(Some(view())) };
+        let done = submit_recorded(recording(state.path(), "p"), &root, &path, vec![one], Some(b64(&png())), None, None, Some("ab12".into()), list, Some(body)).unwrap();
+        assert!(done.prompt.contains("camera at (30, 20, 25)"), "{}", done.prompt);
+        let rec = done.markup.clone().expect("recorded");
+        assert!(rec.saved);
+        let object = markups::get(state.path(), "p", &rec.id).unwrap().unwrap();
+        assert_eq!((object.kind, object.view), (markups::Kind::Model, Some(view())));
+        assert!(object.rounds[0].listing.contains("rendered view of the 3D model"), "{}", object.rounds[0].listing);
+        assert_eq!(object.rounds[0].no_undo, None, "a list round asked for no snapshot");
+        // A later Submit whose change names no view uses the object's.
+        let mut two = page(1);
+        two.size = [1200.0, 1553.0];
+        let body = SubmitMarkup { base: Some(rec.rev), change: change(None) };
+        let again = submit_recorded(recording(state.path(), "p"), &root, &path, vec![two], Some(b64(&png())), None, None, None, list, Some(body)).unwrap();
+        assert!(again.prompt.contains("camera at (30, 20, 25)"), "{}", again.prompt);
     }
 }

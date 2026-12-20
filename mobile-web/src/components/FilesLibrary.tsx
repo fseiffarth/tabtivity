@@ -24,6 +24,7 @@ import { useTapHolds } from "../newTabDefault";
 import { useModalFocus } from "../modalFocus";
 import { useMediaQuery } from "../useMediaQuery";
 import { useDocumentScanner } from "../scan/useDocumentScanner";
+import { modelFormatOf } from "../../../shared/model3d/formats";
 
 /** One folder on the way down: its sealed token (none for the project root)
  * and the name the reader tapped. */
@@ -1049,7 +1050,7 @@ export function FilesLibrary({ projectId, label, onClose, markup: markupOffer, s
     if (entry.kind === "dir") actions.push({ key: "color", label: t("mobile.files.item.color"), run: () => setSheet({ kind: "color", place: savedPlace(item), name: entry.name }) });
     if (hit) actions.push({ key: "show", label: t("mobile.files.item.show"), run: () => showHit(hit) });
     if (saved) actions.push({ key: "show", label: t("mobile.files.item.show"), run: () => showSaved(saved) });
-    if ((markup || showTab) && markable(entry.kind)) {
+    if ((markup || showTab) && (markable(entry.kind) || modelFormatOf(entry.name))) {
       actions.push({ key: "markup", label: t("mobile.markup.open"), run: () => saved ? openSaved(saved, true) : open(entry, at, true) });
     }
     if (entry.kind === "dir" && !onHost && !saved) {

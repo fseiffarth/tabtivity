@@ -612,6 +612,10 @@ and **Cut off**; and **Measure** (tap two points on the surface for the
 distance). A model past 1.5 million triangles, a file past 48 MB (24 MB for an
 OBJ, ASCII STL or ASCII PLY), a compressed GLB or a browser without WebGL shows a
 message and **Save**. The file is kept for Offline files like any other you open.
+**Mark up** (in the head, where a picture has it) freezes the view you are looking at as a
+picture and marks it with the picture's tools; **Send to agent** sends the picture with your
+marks, the model file and the camera. Once a markup holds a mark its view is locked: opening it
+again, also from the Markups list, restores that exact view.
 
 **Remarks.** With **Phone may write remarks into PDFs** on (Settings → Mobile,
 off by default, needs **Project files on the phone**), a project PDF opened from

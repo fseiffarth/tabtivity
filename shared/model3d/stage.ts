@@ -42,6 +42,7 @@ import type { ModelFormat } from "./formats";
 import { Measurement, TAP_MAX_MS, isPick, type Vec3 } from "./measure";
 import { countGeometry, disposeMaterial, disposeObject, type ParsedModel } from "./scene";
 import type { MeasureEvent, ModelStats, RenderMode, StageColors } from "./types";
+import type { ModelViewState } from "./view";
 
 /** The slice of `THREE.WebGLRenderer` the stage uses. A test (or any host that
  *  wants one) can supply its own through `StageOptions.createRenderer`. */
@@ -135,6 +136,8 @@ export class ModelStage {
   private disposed = false;
   private width = 0;
   private height = 0;
+  private pixelRatio = 1;
+  private interactive = true;
 
   private down: { id: number; x: number; y: number; at: number } | null = null;
   private pointers = new Set<number>();
@@ -147,7 +150,8 @@ export class ModelStage {
     const factory = options.createRenderer ?? createWebGLRenderer;
     this.renderer = factory(canvas, { antialias: !options.lowPower });
     const dpr = typeof window !== "undefined" ? (window.devicePixelRatio || 1) : 1;
-    this.renderer.setPixelRatio(options.lowPower ? 1 : Math.min(dpr, 2));
+    this.pixelRatio = options.lowPower ? 1 : Math.min(dpr, 2);
+    this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.localClippingEnabled = true;
     this.renderer.setClearColor(this.colors.background);
 
@@ -297,6 +301,104 @@ export class ModelStage {
     this.cutValue = cut ? { ...cut } : null;
     this.applyCut();
     this.requestDraw();
+  }
+
+  /** The camera, orbit target, up axis, mode and cut as they are now (what a
+   *  markup of the model is drawn on). Positions are in the stage's world
+   *  frame: the model centred on the origin and turned to the up axis. */
+  view(): ModelViewState {
+    const p = this.camera.position;
+    const t = this.controls.target;
+    return {
+      v: 1,
+      position: [p.x, p.y, p.z],
+      target: [t.x, t.y, t.z],
+      up: this.upValue,
+      mode: this.modeValue,
+      cut: this.cutValue ? { axis: this.cutValue.axis, at: this.cutValue.at, flip: this.cutValue.flip } : null,
+    };
+  }
+
+  /** Apply a saved view: the up axis (without refitting), the mode, the cut,
+   *  then the camera and its target. The clip range and the orbit limits are
+   *  widened to hold the saved camera, so a view from another device lands
+   *  exactly. A measurement is cleared when the up axis changes. */
+  setView(view: ModelViewState): void {
+    if (this.disposed || !this.model) return;
+    if (view.up !== this.upValue) {
+      this.upValue = view.up;
+      this.pivot.rotation.x = view.up === "z" ? -Math.PI / 2 : 0;
+      this.clearMeasureInternal();
+      this.updateWorldFrame(false);
+    }
+    this.modeValue = view.mode;
+    this.cutValue = view.cut ? { axis: view.cut.axis, at: view.cut.at, flip: view.cut.flip } : null;
+    this.applyMode();
+    this.applyCut();
+    this.camera.position.set(view.position[0], view.position[1], view.position[2]);
+    this.controls.target.set(view.target[0], view.target[1], view.target[2]);
+    this.camera.lookAt(this.controls.target);
+    this.applyClipRange();
+    const dist = this.camera.position.distanceTo(this.controls.target);
+    this.controls.minDistance = Math.min(this.controls.minDistance, dist);
+    this.controls.maxDistance = Math.max(this.controls.maxDistance, dist);
+    this.camera.far = Math.max(this.camera.far, this.camera.position.length() + this.radius * 4);
+    this.camera.updateProjectionMatrix();
+    this.controls.update();
+    this.requestDraw();
+  }
+
+  /** Orbit, pan, zoom and measure picks on or off (off while a markup is being
+   *  drawn over a frozen view). */
+  setInteractive(on: boolean): void {
+    if (this.disposed || on === this.interactive) return;
+    this.interactive = on;
+    this.controls.enabled = on;
+    this.down = null;
+    this.pointers.clear();
+  }
+
+  /** One frame of the current view at exactly `width` × `height` pixels
+   *  (pixel ratio 1, camera aspect = width / height), copied at once into a new
+   *  2D canvas: the WebGL buffer is not kept after the task. Measure marks are
+   *  hidden for the shot. The renderer's size, ratio and aspect are restored
+   *  and the stage redraws. Works while the pane is hidden. `null` when
+   *  disposed, the context is lost, there is no model or the size is not
+   *  usable. */
+  snapshot(width: number, height: number): HTMLCanvasElement | null {
+    if (this.disposed || this.lost || !this.model) return null;
+    const w = Math.floor(width);
+    const h = Math.floor(height);
+    if (!Number.isFinite(w) || !Number.isFinite(h) || w < 1 || h < 1) return null;
+    const out = document.createElement("canvas");
+    out.width = w;
+    out.height = h;
+    const ctx = out.getContext("2d");
+    if (!ctx) return null;
+    const hadMeasure = this.measureGroup.visible;
+    const aspect = this.camera.aspect;
+    let ok = false;
+    try {
+      this.measureGroup.visible = false;
+      this.renderer.setPixelRatio(1);
+      this.renderer.setSize(w, h, false);
+      this.camera.aspect = w / h;
+      this.camera.updateProjectionMatrix();
+      this.light.position.copy(this.camera.position);
+      this.renderer.render(this.scene, this.camera);
+      ctx.drawImage(this.renderer.domElement, 0, 0);
+      ok = true;
+    } catch {
+      ok = false;
+    } finally {
+      this.measureGroup.visible = hadMeasure;
+      this.renderer.setPixelRatio(this.pixelRatio);
+      if (this.width > 0 && this.height > 0) this.renderer.setSize(this.width, this.height, false);
+      this.camera.aspect = aspect;
+      this.camera.updateProjectionMatrix();
+      this.requestDraw();
+    }
+    return ok ? out : null;
   }
 
   setMeasuring(on: boolean): void {
@@ -590,7 +692,7 @@ export class ModelStage {
     const down = this.down;
     this.pointers.delete(e.pointerId);
     this.down = null;
-    if (!down || down.id !== e.pointerId || !this.measuring || !this.model) return;
+    if (!down || down.id !== e.pointerId || !this.measuring || !this.interactive || !this.model) return;
     if (!isPick(e.clientX - down.x, e.clientY - down.y)) return;
     if (this.opts.touch && performance.now() - down.at > TAP_MAX_MS) return;
     const point = this.pickAt(e.clientX, e.clientY);

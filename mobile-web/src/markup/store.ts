@@ -31,6 +31,8 @@
 
 import { hasSent, isEmpty, isLayer, LIMITS, SENT_LIMITS, within, type Layer, type Mark, type PageLayer } from "./layer";
 import type { MarkupSync, UnsavedDraft } from "./sync";
+import type { MarkupKind } from "./object";
+import { parseModelView } from "../../../shared/model3d/view";
 import { sameMarkValue } from "./wire";
 import { LEGACY_NAMES, NAMES } from "../../../src/lib/brand";
 import { adoptLegacyDatabase, databaseHost, databasePort } from "../../../src/lib/brandMigration";
@@ -516,7 +518,9 @@ function readPending(value: unknown): UnsavedDraft | null {
   };
   if (typeof v.message === "string") draft.message = v.message;
   if (v.fingerprint && typeof v.fingerprint.size === "number" && typeof v.fingerprint.modified === "number") draft.fingerprint = v.fingerprint;
-  if (v.kind === "pdf" || v.kind === "image") draft.kind = v.kind;
+  if (v.kind === "pdf" || v.kind === "image" || v.kind === "model") draft.kind = v.kind;
+  const view = parseModelView(v.view);
+  if (view) draft.view = view;
   return draft;
 }
 
@@ -583,7 +587,7 @@ export type LegacyAdoption = "none" | "adopted" | "dropped" | "kept";
 export async function adoptLegacyLayer<F>(
   key: string,
   sync: MarkupSync<F>,
-  extra: { kind?: "pdf" | "image"; message?: string; fingerprint?: Fingerprint } = {},
+  extra: { kind?: MarkupKind; message?: string; fingerprint?: Fingerprint } = {},
   backend: LayerBackend = indexedDbBackend,
 ): Promise<{ result: LegacyAdoption; layer: Layer | null; past?: Layer[] }> {
   const stored = await loadLayer(key, backend);

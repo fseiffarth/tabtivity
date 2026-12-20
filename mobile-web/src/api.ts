@@ -2358,7 +2358,7 @@ function readSummary(value: unknown): MobileMarkupSummary | null {
   const file = row.file && typeof row.file === "object" && typeof row.file.token === "string" && typeof row.file.name === "string" ? row.file : null;
   return {
     id: row.id,
-    kind: row.kind === "image" ? "image" : "pdf",
+    kind: row.kind === "image" || row.kind === "model" ? row.kind : "pdf",
     file,
     fileName: row.fileName,
     missing: row.missing === true,

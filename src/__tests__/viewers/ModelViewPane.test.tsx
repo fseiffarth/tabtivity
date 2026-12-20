@@ -22,6 +22,8 @@ vi.mock("../../../shared/model3d", async (importOriginal) => {
     show = () => ({ triangles: 12, vertices: 8, size: [1, 2, 3] });
     fit = () => {};
     setActive = () => {};
+    setInteractive = () => {};
+    setMeasuring = () => {};
     dispose = () => {};
   }
   return { ...actual, ModelStage: FakeStage, parseModel: h.parse };
