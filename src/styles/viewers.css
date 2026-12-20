@@ -140,6 +140,11 @@
   border-color: var(--accent);
   color: var(--bg-panel);
 }
+/* The generic hover outranks `.on`: without this its accent icon vanishes on
+   the accent fill. */
+.presentation-tool.on:hover:not(:disabled) {
+  color: var(--bg-panel);
+}
 
 .presentation-sep {
   width: 1px;

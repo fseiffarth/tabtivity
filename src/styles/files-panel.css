@@ -644,6 +644,12 @@
   color: var(--bg-main);
   border-color: var(--accent);
 }
+/* After the generic hover, which outranks `.primary` and would pair its pale
+   background with the white label. */
+.folder-picker-new-folder button.primary:not(:disabled):hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
 .folder-picker-new-folder button:disabled {
   opacity: 0.55;
   cursor: var(--cur-default, default);
@@ -665,6 +671,12 @@
   background: var(--accent);
   color: var(--bg-main);
   border-color: var(--accent);
+}
+/* After the generic hover, which outranks `.primary` and would pair its pale
+   background with the white label. */
+.folder-picker-actions button.primary:not(:disabled):hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 .folder-picker-actions button:disabled {
   opacity: 0.55;
