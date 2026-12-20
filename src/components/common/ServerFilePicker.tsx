@@ -173,7 +173,7 @@ export function ServerFilePicker({ mode, title, directory = false, multiple = fa
                     onDoubleClick={() => { if (mode === "open") onPick(multiple ? [file.path] : file.path); }}
                     title={file.path}
                   >
-                    <span className="folder-picker-icon"><FileIcon ext={file.name.split(".").pop() ?? ""} isDir={false} /></span>
+                    <span className="folder-picker-icon"><FileIcon ext={file.name.split(".").pop() ?? ""} name={file.name} isDir={false} /></span>
                     <span className="folder-picker-name">{file.name}</span>
                     <span className="settings-help">{fmtSize(file.size)}</span>
                   </button>

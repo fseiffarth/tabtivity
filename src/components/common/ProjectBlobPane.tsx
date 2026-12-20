@@ -868,7 +868,7 @@ export function ProjectBlobPane({ visible = true }: { visible?: boolean } = {}) 
               label = node.label;
             } else {
               cls += node.entry.is_dir ? " blob-node-file blob-file-dir" : " blob-node-file blob-file-doc";
-              icon = <FileIcon ext={node.entry.extension ?? null} isDir={node.entry.is_dir} />;
+              icon = <FileIcon ext={node.entry.extension ?? null} name={node.entry.name} isDir={node.entry.is_dir} />;
               label = node.entry.name;
             }
             if (isActive) cls += " blob-node-active";

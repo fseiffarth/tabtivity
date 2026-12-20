@@ -716,9 +716,12 @@ function compareEntries(
 }
 
 /** Which drawn icon a file row shows; `components/common/icons/FileIcon` renders it. */
-export type FileIconKind = "code" | "text" | "data" | "book" | "image" | "script" | "file";
+export type FileIconKind = "code" | "text" | "data" | "book" | "image" | "script" | "deck" | "file";
 
-export function fileIconKind(ext: string | null): FileIconKind {
+/** The icon kind for an entry: by extension, except a deck sidecar
+ *  (`talk.tabdeck.json`), which only its full `name` tells apart from JSON. */
+export function fileIconKind(ext: string | null, name?: string | null): FileIconKind {
+  if (name && isDeckFile(name)) return "deck";
   switch (ext) {
     case ".py":
     case ".rs":

@@ -112,6 +112,18 @@ export function FileTerminalIcon(p: IconProps) {
   );
 }
 
+/** Presentation (a deck): a projection screen on its stand, a play mark on it. */
+export function FileDeckIcon(p: IconProps) {
+  return (
+    <Frame {...p}>
+      <rect x="3" y="3.5" width="18" height="12.5" rx="1.5" />
+      <path d="M10.3 7.3v5.4l4.4-2.7z" />
+      <path d="M12 16v3" />
+      <path d="M8.5 21l3.5-2 3.5 2" />
+    </Frame>
+  );
+}
+
 /** Bibliography / references: a closed book. */
 export function BookIcon(p: IconProps) {
   return (

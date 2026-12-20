@@ -643,7 +643,7 @@ export const FileRow = React.memo(function FileRow({
       <GitMarker status={ignored ? undefined : status} />
       <span className="sp-row-act file-act">{act}</span>
       <span className="sp-row-main file-main">
-        <span className="file-icon"><FileIcon ext={e.extension} isDir={e.is_dir} /></span>
+        <span className="file-icon"><FileIcon ext={e.extension} name={e.name} isDir={e.is_dir} /></span>
         <span className="file-name">{e.name}</span>
         {markup && (
           <span

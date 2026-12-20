@@ -152,7 +152,7 @@ export function ReaderFileGroups({ groups, folded, onFold, limits, activePath, c
                     if (file) onFile(file, event);
                     else if (diff) onDiff(diff.path);
                   }}>
-                  <FileIcon ext={row.ext} size={15} />
+                  <FileIcon ext={row.ext} name={row.name} size={15} />
                   <span className="reader-overview-text">{row.name}</span>
                   {diff && !file && <small className="reader-overview-lines">{lines}</small>}
                 </button>
