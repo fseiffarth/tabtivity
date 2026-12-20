@@ -171,6 +171,28 @@ describe("autoTabNames", () => {
     expect(tab()).toMatchObject({ label: cli.label, autoLabel: cli.label, taskName: "Fix settings", autoNamed: true });
   });
 
+  it("a name read off the screen gives way to the transcript's first prompt, once", () => {
+    seed({ cmd: "codex", label: "Codex", autoLabel: "Codex" });
+    // Turn start: the transcript holds nothing yet, the screen echo read took a
+    // CLI notice for the prompt.
+    useAgentModelsStore.setState({ promptByTab: { [PTY]: "Watch now Don't ask again for 2026" } });
+    expect(tab().taskName).toBe("Watch now Don't ask again for 2026");
+    read(["how far is the core plan"]);
+    expect(tab()).toMatchObject({ label: "Codex", taskName: "how far is the core plan", autoNamed: true });
+    // From then on the name stays, as any transcript name does.
+    read(["how far is the core plan", "make a new suggestion"]);
+    useAgentModelsStore.setState({ recentByTab: {}, promptByTab: { [PTY]: "something else on screen" } });
+    expect(tab().taskName).toBe("how far is the core plan");
+  });
+
+  it("a screen-read name the user replaced stays replaced", () => {
+    seed({ cmd: "codex", label: "Codex", autoLabel: "Codex" });
+    useAgentModelsStore.setState({ promptByTab: { [PTY]: "Watch now" } });
+    useTabsStore.setState((state) => ({ tabsByScope: { ...state.tabsByScope, p1: [{ ...tab(), label: "Mine" }] } }));
+    read(["the real prompt"]);
+    expect(tab()).toMatchObject({ label: "Mine", taskName: "Watch now" });
+  });
+
   it("names an older Codex tab without an automatic-label marker", () => {
     seed({ cmd: "codex", label: "Codex", autoLabel: undefined });
     read(["Fix phone naming"]);
