@@ -507,6 +507,7 @@ const TranscriptTurns = memo(function TranscriptTurns({ entries, part, cutLabel,
             ? <button type="button" className="work-block-path" onClick={() => openPath(text)}>{text}</button>
             : text}
           untested={isUntested("mobile.transcript.workBlock") ? <em className="work-block-untested">{t("mobile.focus.untested")}</em> : undefined}
+          failedUntested={isUntested("terminal.reader.work.onlyFailed") ? <em className="work-block-untested">{t("mobile.focus.untested")}</em> : undefined}
         />
         {renderPost && turns.slice(block.first, block.last + 1).flatMap((covered) => turnPosts?.get(covered.index) ?? []).map((post) => <Fragment key={post.key}>{renderPost(post)}</Fragment>)}
       </Fragment>;

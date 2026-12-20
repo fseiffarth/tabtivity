@@ -501,7 +501,10 @@ Chat when OpenCode or Claude Code drives it.
   the CLI writes out sit in one **work block** with time, calls, files
   edited and failures; each call has a verb, its subject and result. Click
   (or tap) a row to open its detail: the reasoning that led to it, a
-  command's output, a search's hits or the error. Edits have a **Diff**
+  command's output, a search's hits or the error. Click (or tap) the red
+  **N failed** in the header to see only the failed calls with their
+  errors, or **N edited** to see only the edits; **Show all** brings
+  back the rest. Edits have a **Diff**
   button. A Claude or Codex command's output is cut to its last lines; on
   the desktop, **Show full output** under it reads the whole output (up to
   the last 512 KB) from the conversation, and **Show less** goes back.

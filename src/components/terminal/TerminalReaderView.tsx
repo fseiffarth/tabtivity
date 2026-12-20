@@ -3908,6 +3908,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
                     untested={<UntestedTag id="terminal.reader.workBlock" />}
                     loadOutput={loadStepOutput}
                     wholeUntested={<UntestedTag id="terminal.reader.stepFullOutput" />}
+                    failedUntested={<UntestedTag id="terminal.reader.work.onlyFailed" />}
                   />
                 ) : !runs.folded.has(index) && <Turn turn={turn} onContinue={continueOffered ? onContinueFrom : undefined} lead={runs.lead.get(index)} cutLabel={cutLabel} planLabel={planLabel} interruptedLabel={t("tabBar.statusInterrupted")} agentLabel={subagentLabel} answerName={openStep?.role || agentLabel} use24h={use24h} onOpenAgent={openAgent}
                   pickAsync={turn.asking && canAnswerAsync ? asyncAsk.pick : undefined}

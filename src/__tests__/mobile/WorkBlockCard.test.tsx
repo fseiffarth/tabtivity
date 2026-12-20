@@ -71,6 +71,55 @@ describe("WorkBlockCard", () => {
     expect(onLeave).toHaveBeenCalledTimes(1);
   });
 
+  it("shows only the failed calls, opened, from the header's N failed, and all again on Show all", () => {
+    const failing = workBlocks(transcriptTurns([
+      { kind: "prompt", text: "fix it", at: at(0) },
+      step("read", "src/a.ts", 1),
+      step("shell", "Run the tests", 2, { error: true, step: { detail: "no such file" } }),
+      step("read", "src/b.ts", 3),
+    ]))[0];
+    render(<WorkBlockCard block={failing} live={false} renderText={words} failedUntested={<i>pill</i>} />);
+    expect(document.querySelector(".work-block-items")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "1 failed" }));
+    const rows = [...document.querySelectorAll(".work-block-item")];
+    expect(rows).toHaveLength(1);
+    expect(rows[0].querySelector(".work-block-detail")?.textContent).toBe("no such file");
+    expect(screen.getByRole("button", { name: "1 failed" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText("pill")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Expand all" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show all calls" }));
+    expect(document.querySelectorAll(".work-block-item")).toHaveLength(3);
+    expect(screen.queryByText("pill")).toBeNull();
+    // Pressed again it toggles back; folding the block clears it.
+    fireEvent.click(screen.getByRole("button", { name: "1 failed" }));
+    expect(document.querySelectorAll(".work-block-item")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: /Worked/u }));
+    fireEvent.click(screen.getByRole("button", { name: /Worked/u }));
+    expect(document.querySelectorAll(".work-block-item")).toHaveLength(3);
+  });
+
+  it("shows only the edits from the header's N edited, switching straight to the failures", () => {
+    const mixed = workBlocks(transcriptTurns([
+      { kind: "prompt", text: "fix it", at: at(0) },
+      step("read", "src/a.ts", 1),
+      step("edit", "src/a.ts", 2, { step: { added: 3, removed: 1 } }),
+      step("shell", "Run the tests", 3, { error: true, step: { detail: "no such file" } }),
+      step("edit", "src/b.ts", 4, { step: { added: 2, removed: 0 } }),
+    ]))[0];
+    render(<WorkBlockCard block={mixed} live={false} renderText={words} />);
+    fireEvent.click(screen.getByRole("button", { name: /2 edited/u }));
+    let rows = [...document.querySelectorAll(".work-block-row")].map((row) => row.textContent ?? "");
+    expect(rows).toHaveLength(2);
+    expect(rows.every((row) => row.startsWith("Edited"))).toBe(true);
+    expect(screen.getByRole("button", { name: /2 edited/u }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "1 failed" }));
+    rows = [...document.querySelectorAll(".work-block-row")].map((row) => row.textContent ?? "");
+    expect(rows).toHaveLength(1);
+    expect(screen.getByRole("button", { name: /2 edited/u }).getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: "1 failed" }));
+    expect(document.querySelectorAll(".work-block-item")).toHaveLength(4);
+  });
+
   it("opens on a jump, a fold chosen by hand outlasting the turn", () => {
     const view = render(<WorkBlockCard block={block} live={false} renderText={words} jump={0} />);
     expect(document.querySelector(".work-block-items")).toBeNull();

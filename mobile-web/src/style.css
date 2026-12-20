@@ -1147,6 +1147,9 @@ body.terminal-open { min-height:0; overflow:hidden; overscroll-behavior:none; }
 .work-block .added { color:#7ee787; }
 .work-block .removed,.work-block .bad { color:#ff8a8a; }
 .work-block-fill { flex:1 1 auto; min-width:0; }
+.work-block-only { min-height:28px; padding:0 6px; margin:0 -6px; border:0; border-radius:6px; background:none; color:inherit; font:inherit; -webkit-tap-highlight-color:transparent; }
+.work-block-only[aria-pressed="true"] { background:rgba(138,144,166,.18); color:#e3e6f2; }
+.work-block-only.bad[aria-pressed="true"] { background:rgba(255,138,138,.14); color:#ff8a8a; }
 .work-block-untested { font-style:normal; opacity:.75; }
 .work-block-now { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#b8b1ff; font-size:.78rem; }
 .work-block-all { min-height:32px; padding:2px 10px; border:1px solid #2c3142; border-radius:8px; background:#1b2031; color:#c9cde0; font:inherit; font-size:.76rem; }

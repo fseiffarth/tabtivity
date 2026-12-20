@@ -14,6 +14,8 @@ import { callSubject, hasDetail, stepDuration, stepKind, type StepKind, type Wor
  * turns' blocks. A tap anywhere on a row opens its
  * detail (the reasoning that led to the call, a shell's command and output
  * tail, a search's hits, an error, a folded run's calls).
+ * The header's "N failed" shows only the failed calls, opened, and "N
+ * edited" only the edits; a second press (or Show all) brings the rest back.
  * With `keys`, j/k (↑/↓) walk the rows, Enter opens one and Esc hands the
  * keyboard back (`onLeave`).
  */
@@ -78,6 +80,8 @@ export interface WorkBlockCardProps {
   loadOutput?: (call: string) => Promise<StepOutput | null>;
   /** The untested pill beside "Show full output". */
   wholeUntested?: ReactNode;
+  /** The untested pill beside "Show all" while only failed or edit calls show. */
+  failedUntested?: ReactNode;
 }
 
 /** A row's whole output, as far as it was asked for. */
@@ -92,12 +96,15 @@ export function resetLiveFold() {
   liveFolded = true;
 }
 
-export function WorkBlockCard({ block, live, renderText, renderSubject, onDiff, keys = false, onLeave, jump = 0, untested, loadOutput, wholeUntested }: WorkBlockCardProps) {
+export function WorkBlockCard({ block, live, renderText, renderSubject, onDiff, keys = false, onLeave, jump = 0, untested, loadOutput, wholeUntested, failedUntested }: WorkBlockCardProps) {
   const t = useT();
   /** The reader's own fold, once chosen: it outlasts the turn's end. */
   const [chosen, setChosen] = useState<boolean | null>(null);
   const open = chosen ?? (live && !liveFolded);
   const [details, setDetails] = useState<ReadonlySet<string>>(() => new Set());
+  /** Only the failed calls or the edits show (the header's "N failed" or
+   * "N edited" pressed). */
+  const [only, setOnly] = useState<"failed" | "edited" | null>(null);
   /** Rows whose whole output was asked for, by row key. */
   const [wholes, setWholes] = useState<ReadonlyMap<string, WholeOutput>>(() => new Map());
   const setWhole = (key: string, whole: WholeOutput) => setWholes((was) => new Map(was).set(key, whole));
@@ -137,6 +144,22 @@ export function WorkBlockCard({ block, live, renderText, renderSubject, onDiff, 
     else next.add(key);
     return next;
   });
+  // Errors never fold into a run (`workSteps`), so a failed row is one call.
+  const failedKeys = block.items.flatMap((item) => item.kind === "calls" && item.steps.some((step) => step.error) ? [item.key] : []);
+  // The edits the header's "N edited" counts (`workSteps`): done, not failed.
+  const editedKeys = block.items.flatMap((item) => item.kind === "calls" && item.stepKind === "edit"
+    && item.steps.some((step) => !step.error && !step.running) ? [item.key] : []);
+  const onlyKeys = only === "failed" ? failedKeys : only === "edited" ? editedKeys : [];
+  const filter = open && onlyKeys.length > 0 ? only : null;
+  const filtered = filter !== null;
+  const showOnly = (which: "failed" | "edited") => {
+    if (filter === which) return setOnly(null);
+    if (live && !open) liveFolded = false;
+    setChosen(true);
+    setOnly(which);
+    // A failure's error is what the reader came for: open it.
+    if (which === "failed") setDetails((was) => new Set([...was, ...failedKeys]));
+  };
   const shell = summary.lastShell;
   const shellExit = shell?.facts?.exit;
 
@@ -263,6 +286,7 @@ export function WorkBlockCard({ block, live, renderText, renderSubject, onDiff, 
       <div className="work-block-head">
         <button type="button" className="work-block-toggle" aria-expanded={open} onClick={() => {
           if (live) liveFolded = open;
+          if (open) setOnly(null);
           setChosen(!open);
         }}>
           <span className="work-block-chevron" aria-hidden="true">{open ? "▾" : "▸"}</span>
@@ -271,10 +295,20 @@ export function WorkBlockCard({ block, live, renderText, renderSubject, onDiff, 
         </button>
         <span className="work-block-facts">
           <span>{t("terminal.reader.work.calls", { count: summary.calls })}</span>
-          {summary.files > 0 && (
+          {summary.files > 0 && (editedKeys.length > 0 ? (
+            <button type="button" className="work-block-only" aria-pressed={filter === "edited"}
+              title={t(filter === "edited" ? "terminal.reader.work.showAll" : "terminal.reader.work.onlyEdited")}
+              onClick={() => showOnly("edited")}>
+              {t("terminal.reader.work.edited", { count: summary.files })} <span className="added">+{summary.added}</span> <span className="removed">−{summary.removed}</span>
+            </button>
+          ) : (
             <span>{t("terminal.reader.work.edited", { count: summary.files })} <span className="added">+{summary.added}</span> <span className="removed">−{summary.removed}</span></span>
-          )}
-          {summary.failed > 0 && <span className="bad">{t("terminal.reader.work.failed", { count: summary.failed })}</span>}
+          ))}
+          {summary.failed > 0 && (failedKeys.length > 0 ? (
+            <button type="button" className="work-block-only bad" aria-pressed={filter === "failed"}
+              title={t(filter === "failed" ? "terminal.reader.work.showAll" : "terminal.reader.work.onlyFailed")}
+              onClick={() => showOnly("failed")}>{t("terminal.reader.work.failed", { count: summary.failed })}</button>
+          ) : <span className="bad">{t("terminal.reader.work.failed", { count: summary.failed })}</span>)}
           {!open && !live && shellExit !== undefined && <span className={shellExit === 0 ? undefined : "bad"}>{t("terminal.reader.work.exit", { code: shellExit })}</span>}
         </span>
         {untested}
@@ -282,7 +316,13 @@ export function WorkBlockCard({ block, live, renderText, renderSubject, onDiff, 
         {!open && live && summary.running && (
           <span className="work-block-now">{t(VERBS[stepKind(summary.running.tool)].running, { tool: summary.running.tool })} {callSubject([summary.running]).text}</span>
         )}
-        {open && openable.length > 0 && (
+        {filtered && (
+          <button type="button" className="work-block-all" onClick={() => setOnly(null)}>
+            {t("terminal.reader.work.showAll")}
+          </button>
+        )}
+        {filtered && failedUntested}
+        {open && !filtered && openable.length > 0 && (
           <button type="button" className="work-block-all" onClick={() => setDetails(allOpen ? new Set() : new Set(openable.map((item) => item.key)))}>
             {t(allOpen ? "terminal.reader.work.collapseAll" : "terminal.reader.work.expandAll")}
           </button>
@@ -291,6 +331,7 @@ export function WorkBlockCard({ block, live, renderText, renderSubject, onDiff, 
       {open && (
         <ol className="work-block-items">
           {block.items.map((item) => {
+            if (filtered && !onlyKeys.includes(item.key)) return null;
             if (item.kind === "calls") return callRow(item);
             if (item.kind === "dropped") {
               return <li key={item.key} className="work-block-dropped">{t("terminal.reader.work.dropped", { count: item.count })}</li>;
