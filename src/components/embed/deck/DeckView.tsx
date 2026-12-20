@@ -65,6 +65,7 @@ import {
   alignObjects,
   footerObject,
   duplicateObjects,
+  type Interstitial,
   isVideoInterstitial,
   insertSlide,
   lowerObjects,
@@ -117,11 +118,13 @@ import {
   figureTarget,
   gifKey,
   interstitialsOf,
+  posterTarget,
   resolveRel,
   texFigureDir,
   useDeckGifs,
   useDeckImages,
   useDeckVideos,
+  videoContainerPlayable,
 } from "./deckAssets";
 import { useDeckFonts } from "./deckFonts";
 import { DeckStage } from "./DeckStage";
@@ -847,12 +850,16 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
   // A video is loaded in the editor only while the author needs it: ▶ Play
   // runs its stop, and the poster picker shows frames (`pickClip`). A deck
   // with a dozen clips must not hold a dozen files in memory to be edited.
-  const pickClip: string | null = null;
+  const [pickClip, setPickClip] = useState<string | null>(null);
+  // Leaving the slide or the mode frees the clip the poster picker loaded.
+  useEffect(() => setPickClip(null), [slideIndex, mode]);
+  /** Clips the editor saw fail to play (the poster picker's element), by `gifKey`. */
+  const [brokenClips, setBrokenClips] = useState<ReadonlySet<string>>(new Set());
   const editorVideoWanted = useMemo(() => {
     if (!deck) return [];
     const out =
       playing && mode === "animate" ? playPlanVideos(deck, playPlan(deck, slideIndex)) : [];
-    const picked = pickClip ? interstitials.find((a) => a.id === pickClip) : undefined;
+    const picked = pickClip && mode === "animate" ? interstitials.find((a) => a.id === pickClip) : undefined;
     if (picked && isVideoInterstitial(picked) && !out.includes(picked)) out.push(picked);
     return out;
   }, [deck, playing, mode, slideIndex, pickClip, interstitials]);
@@ -1049,6 +1056,33 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
       commit((d) => ({ ...d, slides: updateSlide(d.slides, slideIndex, patch) }));
     },
     [commit, slideIndex],
+  );
+
+  /** This computer cannot play the video: its container is unknown to the
+   *  webview, the file could not be read, or the element failed on it. */
+  const clipUnplayable = useCallback(
+    (a: Interstitial) =>
+      isVideoInterstitial(a) &&
+      (!videoContainerPlayable(a.src) || brokenClips.has(gifKey(a)) || failedVideos.has(gifKey(a))),
+    [brokenClips, failedVideos],
+  );
+
+  /** The author chose a poster frame: keep its time on the deck and the still
+   *  beside it (`posterTarget`). The only moment the still is written. */
+  const pickVideoPoster = useCallback(
+    async (ms: number, png: Uint8Array | null) => {
+      const clip = deck?.slides[slideIndex]?.after;
+      if (!clip) return;
+      patchSlide((s) => ({ ...s, after: s.after && { ...s.after, poster: ms } }));
+      const target = posterTarget(path, clip.id);
+      if (!png || !target) return;
+      try {
+        await writeFileBytes(target, png, scope, { ownFolderUnlinked: true });
+      } catch (e) {
+        setError(t(describeFileErrorKey(e)));
+      }
+    },
+    [deck, slideIndex, patchSlide, path, scope, t],
   );
 
   // --- generate a base plate ----------------------------------------------
@@ -1994,8 +2028,14 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
               )}
               {s.after && (
                 <span
-                  className="deck-rail-gif"
-                  title={t(isVideoInterstitial(s.after) ? "deckView.videoPlaysTitle" : "deckView.gifPlaysTitle")}
+                  className={`deck-rail-gif${clipUnplayable(s.after) ? " is-unplayable" : ""}`}
+                  title={t(
+                    clipUnplayable(s.after)
+                      ? "deckAnimate.videoCantPlay"
+                      : isVideoInterstitial(s.after)
+                        ? "deckView.videoPlaysTitle"
+                        : "deckView.gifPlaysTitle",
+                  )}
                 >
                   <PlayIcon />
                 </span>
@@ -2226,6 +2266,12 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
             playing={playing}
             frame={frameOf(slideIndex) ?? undefined}
             onTransitionToFrame={transitionToFrame}
+            videoUrl={slide.after ? videos.get(gifKey(slide.after)) : undefined}
+            videoFailed={slide.after ? failedVideos.has(gifKey(slide.after)) : false}
+            videoUnplayable={slide.after ? clipUnplayable(slide.after) : false}
+            onLoadVideo={() => setPickClip(slide.after?.id ?? null)}
+            onPickPoster={(ms, png) => void pickVideoPoster(ms, png)}
+            onVideoBroken={() => slide.after && setBrokenClips((cur) => new Set(cur).add(gifKey(slide.after!)))}
           />
         ) : (
           <DeckInspector

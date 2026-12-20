@@ -1033,6 +1033,26 @@
   white-space: nowrap;
 }
 
+.deck-animate-poster-video {
+  width: 100%;
+  max-height: 140px;
+  background: #000;
+  border-radius: var(--radius-sm);
+}
+
+.deck-animate-poster-at {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.deck-animate-unplayable {
+  color: var(--warning);
+}
+
+.deck-rail-gif.is-unplayable {
+  background: var(--warning);
+}
+
 /* A numbered badge on every object with a build step. Without it the reveal
    order is invisible and the mode is unusable. */
 .deck-build-badge {

@@ -10,8 +10,8 @@
  * selection in paint order, which is the one-click "reveal this list a line at a
  * time" the list-style model exists to make cheap.
  *
- * **Interstitials** are the headline: a GIF that plays *between* this slide and
- * the next, occupying its own stop in the presentation. A TeX-generated PDF
+ * **Interstitials** are the headline: a GIF or a video that plays *between* this
+ * slide and the next, occupying its own stop in the presentation. A TeX-generated PDF
  * cannot carry animation at all, so without this the author has to leave the deck
  * and alt-tab to a video player mid-talk. It is not a transition effect and not
  * an object — it never composites onto a page.
@@ -26,6 +26,7 @@ import {
   type Slide,
   type Transition,
   maxBuildStep,
+  isVideoInterstitial,
   newInterstitialId,
   stagger,
   updateObjects,
@@ -34,6 +35,8 @@ import { useT, type TranslationKey } from "../../../lib/i18n";
 import { basename } from "../../../lib/paths";
 import { UntestedTag } from "../../common/UntestedTag";
 import { PlayIcon, StopIcon } from "../../common/icons/Icon";
+import { VIDEO_EXTS, isVideoPath } from "../../../lib/viewers/mediaKinds";
+import { DeckVideoPoster } from "./DeckVideoPoster";
 
 export interface DeckAnimateProps {
   slide: Slide;
@@ -53,6 +56,18 @@ export interface DeckAnimateProps {
   frame?: { step: number; steps: number };
   /** Give this transition to every step of the slide's frame but the last. */
   onTransitionToFrame?: (transition: Transition) => void;
+  /** The slide's video clip, as the editor has it (it loads one only for the
+   *  poster picker and ▶ Play): its blob URL, whether the read failed, and
+   *  whether this computer cannot play it. */
+  videoUrl?: string;
+  videoFailed?: boolean;
+  videoUnplayable?: boolean;
+  /** Load the clip so a poster frame can be picked. */
+  onLoadVideo?: () => void;
+  /** The author picked the poster: its time (ms) and PNG, to be saved beside the deck. */
+  onPickPoster?: (ms: number, png: Uint8Array | null) => void;
+  /** The element could not play the file. */
+  onVideoBroken?: () => void;
 }
 
 export const EFFECT_KEYS: Array<{ id: BuildEffect; key: TranslationKey }> = [
@@ -76,6 +91,12 @@ export function DeckAnimate({
   playing = false,
   frame,
   onTransitionToFrame,
+  videoUrl,
+  videoFailed = false,
+  videoUnplayable = false,
+  onLoadVideo,
+  onPickPoster,
+  onVideoBroken,
 }: DeckAnimateProps) {
   const t = useT();
   const ids = [...selection];
@@ -83,24 +104,57 @@ export function DeckAnimate({
   const steps = maxBuildStep(slide);
   const after = slide.after;
 
+  const isVideo = after ? isVideoInterstitial(after) : false;
+
   const pickGif = async () => {
     const chosen = await open({
       multiple: false,
-      filters: [{ name: t("deckAnimate.gifFilter"), extensions: ["gif"] }],
+      filters: [{ name: t("deckAnimate.clipFilter"), extensions: ["gif", ...VIDEO_EXTS] }],
     });
     if (typeof chosen !== "string") return;
-    onSlideChange((s) => ({
-      ...s,
-      after: {
-        id: s.after?.id ?? newInterstitialId(),
-        src: toDeckRelative(chosen),
-        fit: s.after?.fit ?? "contain",
-        background: s.after?.background ?? "#000000",
-        advance: s.after?.advance ?? { on: "manual" },
-        poster: s.after?.poster ?? 0,
-      },
-    }));
+    const src = toDeckRelative(chosen);
+    onSlideChange((s) => {
+      const prev = s.after;
+      // A poster means a frame for a GIF and milliseconds for a video, and a
+      // trim belongs to one file: a replacement starts those afresh, but keeps
+      // the interstitial's id, look and ending (so its identity survives).
+      const replacesVideo = prev ? isVideoInterstitial(prev) : false;
+      const keepPoster = prev != null && !isVideoPath(src) && !replacesVideo;
+      return {
+        ...s,
+        after: {
+          id: prev?.id ?? newInterstitialId(),
+          src,
+          fit: prev?.fit ?? "contain",
+          background: prev?.background ?? "#000000",
+          advance: prev?.advance ?? { on: "manual" },
+          poster: keepPoster ? prev.poster : 0,
+          ...(isVideoPath(src) && prev?.sound ? { sound: true } : {}),
+        },
+      };
+    });
   };
+
+  /** Seconds field → ms (null when empty or not a number). */
+  const secToMs = (v: string): number | null => {
+    if (v.trim() === "") return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(0, Math.round(n * 1000)) : null;
+  };
+  const setTrim = (which: "start" | "end", ms: number | null) =>
+    onSlideChange((s) => {
+      const a = s.after;
+      if (!a) return s;
+      const next = { ...a };
+      if (which === "start") {
+        if (ms && ms > 0) next.start = ms;
+        else delete next.start;
+      } else if (ms && ms > 0) next.end = ms;
+      else delete next.end;
+      // An end at or before the start would play nothing: drop the trim end.
+      if (next.end != null && next.end <= (next.start ?? 0)) delete next.end;
+      return { ...s, after: next };
+    });
 
   return (
     <div className="deck-inspector deck-animate">
@@ -242,14 +296,24 @@ export function DeckAnimate({
       <p className="deck-inspector-empty">{t("deckAnimate.afterDesc")}</p>
 
       {!after ? (
-        <button className="deck-inspector-btn" onClick={() => void pickGif()}>
-          {t("deckAnimate.addGifBtn")}
-        </button>
+        <div className="deck-field-row">
+          <button className="deck-inspector-btn" onClick={() => void pickGif()}>
+            {t("deckAnimate.addGifBtn")}
+          </button>
+          <UntestedTag id="deckPresenter.videoInterstitial" />
+        </div>
       ) : (
         <>
           <div className="deck-animate-file" title={after.src}>
             {basename(after.src)}
+            {isVideo && <UntestedTag id="deckPresenter.videoInterstitial" />}
           </div>
+          {isVideo && (videoUnplayable || videoFailed) && (
+            <p className="deck-inspector-empty deck-animate-unplayable">{t("deckAnimate.videoCantPlay")}</p>
+          )}
+          <button className="deck-inspector-btn" onClick={() => void pickGif()}>
+            {t("deckAnimate.replaceBtn")}
+          </button>
           <div className="deck-field-row">
             <label className="deck-field">
               <span>{t("deckAnimate.fitLabel")}</span>
@@ -317,6 +381,62 @@ export function DeckAnimate({
               />
             </label>
           )}
+          {isVideo ? (
+            <>
+              <div className="deck-field">
+                <span title={t("deckAnimate.posterTitle")}>{t("deckAnimate.posterLabel")}</span>
+                <DeckVideoPoster
+                  url={videoUrl}
+                  failed={videoFailed}
+                  posterMs={after.poster}
+                  onLoad={() => onLoadVideo?.()}
+                  onPick={(ms, png) => onPickPoster?.(ms, png)}
+                  onBroken={() => onVideoBroken?.()}
+                />
+              </div>
+              <div className="deck-field-row" title={t("deckAnimate.trimTitle")}>
+                <label className="deck-field deck-field-narrow">
+                  <span>{t("deckAnimate.trimStartLabel")}</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={0.1}
+                    value={after.start != null ? after.start / 1000 : ""}
+                    placeholder="0"
+                    onChange={(e) => setTrim("start", secToMs(e.target.value))}
+                  />
+                </label>
+                <label className="deck-field deck-field-narrow">
+                  <span>{t("deckAnimate.trimEndLabel")}</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={0.1}
+                    value={after.end != null ? after.end / 1000 : ""}
+                    placeholder="—"
+                    onChange={(e) => setTrim("end", secToMs(e.target.value))}
+                  />
+                </label>
+              </div>
+              <label className="deck-check" title={t("deckAnimate.soundTitle")}>
+                <input
+                  type="checkbox"
+                  checked={after.sound === true}
+                  onChange={(e) =>
+                    onSlideChange((s) => {
+                      if (!s.after) return s;
+                      const next = { ...s.after };
+                      if (e.target.checked) next.sound = true;
+                      else delete next.sound;
+                      return { ...s, after: next };
+                    })
+                  }
+                />
+                <span>{t("deckAnimate.soundLabel")}</span>
+              </label>
+              <p className="deck-inspector-empty">{t("deckAnimate.videoFormatHint")}</p>
+            </>
+          ) : (
           <label className="deck-field deck-field-narrow">
             <span>{t("deckAnimate.posterLabel")}</span>
             <input
@@ -331,6 +451,7 @@ export function DeckAnimate({
               }}
             />
           </label>
+          )}
           <button
             className="deck-inspector-btn"
             onClick={() => onSlideChange((s) => ({ ...s, after: undefined }))}

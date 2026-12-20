@@ -459,6 +459,18 @@ export async function exportVideoPoster(
   }
 }
 
+/**
+ * Whether the webview knows the video's container at all (`canPlayType` says
+ * something for its MIME). A cheap preflight for the editor's can't-play mark:
+ * it cannot see a missing codec inside a known container, which only a real
+ * attempt shows (`DeckView`'s observed failures).
+ */
+export function videoContainerPlayable(src: string): boolean {
+  const mime = VIDEO_MIME_BY_EXT[extOfPath(src)];
+  if (!mime || typeof document === "undefined") return false;
+  return document.createElement("video").canPlayType(mime) !== "";
+}
+
 /** The `useDeckGifs` cache key for an interstitial — see the hook's own note on
  *  why the source path is part of it. */
 export function gifKey(a: Pick<Interstitial, "id" | "src">): string {
