@@ -21,6 +21,7 @@ import { isPromptTargetTab } from "./promptTarget";
 import { ArrowUpRightIcon, ChevronDownIcon, ChevronRightIcon, ClockIcon, HourglassIcon, PencilIcon, RefreshIcon, SparkleIcon } from "../common/icons/Icon";
 import { ErrorNote } from "../common/ErrorNote";
 import { UntestedTag } from "../common/UntestedTag";
+import { SidePanelViewTitle } from "../files/SidePanelViewTitle";
 import { storageKey } from "../../lib/brand";
 
 interface Props { scope: string; active: boolean }
@@ -30,6 +31,8 @@ type AgentState = "working" | "decision" | "done" | "idle";
 /** The row's status word wears the kit's lamp: green while it works, amber
  *  while it waits on the user, muted once it has nothing to say. */
 const STATUS_CLASS: Record<AgentState, string> = { working: " sp-status--running", decision: " sp-status--waiting", done: "", idle: "" };
+/** The state groups, in the order they read: what waits on the user first. */
+const GROUP_ORDER: readonly AgentState[] = ["decision", "working", "done", "idle"];
 
 /** The list's order is the reader's, kept across relaunches; the phone keeps
  * its own copy of the same choice (`mobile-web/src/prefs.ts`). */
@@ -269,22 +272,13 @@ export function AgentSchedulesView({ scope, active }: Props) {
 
   const toggle = (setter: typeof setUnfolded, key: string) => setter((keys) => keys.includes(key) ? keys.filter((item) => item !== key) : [...keys, key]);
 
-  return <div className="agent-prompts-view">
-    <div className="sp-toolbar">
-      <span className="sp-toolbar-title">{t("agentPrompts.tabsHeading")}</span>
-      {agentTabs.length > 0 && <span className="sp-count">{agentTabs.length}</span>}
-      <div className="sp-toolbar-end">
-        {agentTabs.length > 1 && <div className="agent-prompts-sort" data-testid="agent-sort">
-          <span>{t("agentPrompts.sort.label")}</span>
-          <Dropdown value={sort} title={t("agentPrompts.sort.title")} options={AGENT_SORTS.map((value) => ({ value, label: t(`agentPrompts.sort.${value}`) }))} onChange={(value) => { if (isAgentSort(value)) chooseSort(value); }} />
-        </div>}
-        <button className="toolbar-btn toolbar-btn--sm" type="button" data-testid="open-prompt-chart" title={t("promptChart.openTabTitle")} aria-label={t("promptChart.openTab")} onClick={() => void openPromptChartTab(scope)}><HourglassIcon /></button>
-      </div>
-    </div>
-    <div className="side-panel-scroll agent-prompts-list">
-      {/* Agent push requests for this scope (`services::git_push_mcp`). */}
-      <GitPushProposals projectId={scope} />
-      {agentTabs.length === 0 ? <p className="sp-note">{t("agentPrompts.noTabs")}</p> : sortedTabs.map((tab) => {
+  // The state groups (Needs you / Working / Finished / Idle) for the two
+  // computed orders, each keeping the sort's order inside it. The manual order
+  // stays one list a row can be dragged within.
+  const groups = sort === "native" ? null : GROUP_ORDER
+    .map((state) => ({ state, tabs: sortedTabs.filter((tab) => stateOf(tab) === state) }))
+    .filter((group) => group.tabs.length > 0);
+  const renderRow = (tab: TabEntry) => {
         const schedules = schedulesByTarget[scheduleCacheKey(scope, tab.scheduleTargetId!)] ?? EMPTY_SCHEDULES;
         const summary = scheduleSummary(schedules, now);
         const queued = schedules.filter((schedule) => scheduleStatus(schedule, now).kind === "due");
@@ -315,7 +309,7 @@ export function AgentSchedulesView({ scope, active }: Props) {
           ref={(node) => { if (node) rowRefs.current.set(tab.key, node); else rowRefs.current.delete(tab.key); }}
         >
           <div
-            className={`sp-row sp-row--two agent-prompts-tab${expanded ? " selected" : ""}${canReorder ? " reorderable" : ""}`}
+            className={`sp-row sp-row--two agent-prompts-tab${expanded ? " selected" : ""}${canReorder ? " reorderable" : ""}${state === "decision" ? " agent-prompts-tab--needs" : ""}`}
             onPointerDown={(event) => onRowPointerDown(event, tab.key)}
             title={`${t(`agentPrompts.state.${state}`)} · ${t("agentPrompts.jumpTitle", { tab: tab.label })}`}
             data-testid="agent-prompts-tab"
@@ -343,6 +337,7 @@ export function AgentSchedulesView({ scope, active }: Props) {
             </span>
             <span className="sp-row-meta">
               <span className={`sp-status${STATUS_CLASS[state]}`}>{t(`agentPrompts.state.${state}`)}</span>
+              {state === "decision" && <button className="settings-btn sm agent-prompts-open" type="button" data-testid="agent-open" title={t("agentPrompts.jumpTitle", { tab: tab.label })} onClick={() => jumpToTab(scope, tab.key)}>{t("agentPrompts.open")}</button>}
             </span>
           </div>
           {proposals.length > 0 && <div className="agent-prompts-details">{proposals.map(proposal)}</div>}
@@ -361,7 +356,29 @@ export function AgentSchedulesView({ scope, active }: Props) {
             {open && <AgentTabComposer scope={scope} tab={tab} offered={prefaceCommandsFor(tab.cmd, settings?.agent_preface_commands)} models={agentModelsFor(tab.cmd, settings?.agent_models)} />}
           </div>}
         </div>;
-      })}
+  };
+
+  return <div className="agent-prompts-view">
+    <div className="sp-toolbar">
+      <SidePanelViewTitle view="agents" count={agentTabs.length} />
+      <UntestedTag id="agents.stateGroups" />
+      <div className="sp-toolbar-end">
+        {agentTabs.length > 1 && <div className="agent-prompts-sort" data-testid="agent-sort">
+          <span>{t("agentPrompts.sort.label")}</span>
+          <Dropdown value={sort} title={t("agentPrompts.sort.title")} options={AGENT_SORTS.map((value) => ({ value, label: t(`agentPrompts.sort.${value}`) }))} onChange={(value) => { if (isAgentSort(value)) chooseSort(value); }} />
+        </div>}
+        <button className="toolbar-btn toolbar-btn--sm" type="button" data-testid="open-prompt-chart" title={t("promptChart.openTabTitle")} aria-label={t("promptChart.openTab")} onClick={() => void openPromptChartTab(scope)}><HourglassIcon /></button>
+      </div>
+    </div>
+    <div className="side-panel-scroll agent-prompts-list">
+      {/* Agent push requests for this scope (`services::git_push_mcp`). */}
+      <GitPushProposals projectId={scope} />
+      {agentTabs.length === 0 ? <p className="sp-note">{t("agentPrompts.noTabs")}</p> : groups
+        ? groups.map(({ state, tabs: groupTabs }) => <section className="agent-prompts-group" data-group={state} key={state}>
+          <div className="sp-head agent-prompts-group-head"><span>{t(`agentPrompts.group.${state}`)}</span><span className="sp-count">{groupTabs.length}</span></div>
+          {groupTabs.map(renderRow)}
+        </section>)
+        : sortedTabs.map(renderRow)}
     </div>
     {dialog && <AgentScheduleDialog scope={scope} tab={dialog} onClose={() => setDialog(null)} />}
   </div>;

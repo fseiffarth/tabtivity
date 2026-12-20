@@ -132,6 +132,7 @@ import { tmuxSessionRest } from "../../lib/brandMigration";
 import { usePaneSleepHold } from "../../lib/sleepWhenHidden";
 import { useTabArchive } from "../../stores/tabArchive";
 import { TabArchiveList } from "../tabs/TabArchiveList";
+import { SidePanelViewTitle } from "./SidePanelViewTitle";
 
 /** How long the pointer must rest on a session row before its stats card opens
  *  (TODO #85) — same value and rationale as `FileTree`'s `TOOLTIP_DWELL_MS`:
@@ -170,6 +171,10 @@ const SESSION_KIND_LABEL: Record<TmuxSessionKind, TranslationKey> = {
   shell: "projectFilesView.sessionKindShells",
   other: "projectFilesView.sessionKindOther",
 };
+
+/** A workspace's remaining-days bar is full from this many days up (the site
+ *  reports no total lifetime to measure the rest against). */
+const WS_BAR_DAYS = 30;
 
 /** Absolute local-time readout for a host-clock epoch timestamp, for the
  *  session-stats popup (the row itself only ever shows relative age). */
@@ -1488,7 +1493,18 @@ function ProjectFilesViewBody({
   const gitCanRelease = !!gitStatus && !onNestedRepo && !project?.remote && gitStatus.has_remote && !gitStatus.head_tagged &&
     networkAhead === 0 && networkBehind === 0 && (!exchange || (!!networkBranch && destinations.length === 0 && !!networkBranch.upstream));
   const gitPrimary = gitCanCommit ? "commit" : gitCanPush ? "push" : gitCanAdd ? "add" : gitCanPull ? "pull" : gitCanRelease ? "release" : null;
-  const gitBtn = (action: NonNullable<typeof gitPrimary>) => `settings-btn sm git-action-btn${gitPrimary === action ? " primary" : ""}`;
+  // One solid primary (the next step); the other actions are quiet.
+  const gitBtn = (action: NonNullable<typeof gitPrimary>) => gitPrimary === action ? "settings-btn sm primary git-action-btn" : "btn-quiet git-action-btn";
+  // "Nothing to commit …" above the history, only once the status is known
+  // and names an upstream to compare with.
+  const gitCleanNote = gitStatus?.is_repo && networkBranch?.upstream
+    && gitStatus.unstaged + gitStatus.untracked + gitStatus.staged === 0
+    ? networkAhead > 0
+      ? t(networkAhead === 1 ? "projectFilesView.gitCleanAheadOne" : "projectFilesView.gitCleanAheadMany", { count: networkAhead, upstream: networkBranch.upstream })
+      : networkBehind === 0
+        ? t("projectFilesView.gitCleanInStep", { upstream: networkBranch.upstream })
+        : null
+    : null;
   // The inline change lists re-read whenever the status they summarise moves.
   const gitChangesKey = JSON.stringify([gitStatus, unpushedCommits]);
   const actionLabel = (dest: GitBranchDestination) => {
@@ -2206,12 +2222,14 @@ function ProjectFilesViewBody({
             connected={active && !remoteBlocked}
             pullRequest={pullRequest}
             upstream={networkBranch && (networkBranch.ahead !== null || networkBranch.behind !== null)
-              ? t("projectFilesView.branchCounts", {
+              ? {
                   destination: networkBranch.upstream ?? networkBranch.branch,
                   ahead: networkBranch.ahead ?? 0,
                   behind: networkBranch.behind ?? 0,
-                })
+                }
               : undefined}
+            titleFlag={gitPendingColor}
+            cleanNote={gitCleanNote}
             // The files behind Add / Commit / Push, inline above the history
             // (they were popovers off the footer's carets until 2026-11-22).
             // Read only while the repo is reachable: a remote read over a dead
@@ -2254,36 +2272,36 @@ function ProjectFilesViewBody({
         {!activeBox && gitStatus?.is_repo && (
           <div className="sp-foot git-action-bar">
             {commitMsg !== null && (
-              <textarea
-                ref={commitRef}
-                value={commitMsg}
-                onChange={(e) => setCommitMsg(e.target.value)}
-                rows={7}
-                className="git-commit-input"
-                data-steering-field
-              />
+              <label className="git-commit-card">
+                <span className="git-commit-card-label">{t("projectFilesView.commitMessageLabel")}</span>
+                <textarea
+                  ref={commitRef}
+                  value={commitMsg}
+                  onChange={(e) => setCommitMsg(e.target.value)}
+                  rows={7}
+                  className="git-commit-input"
+                  data-steering-field
+                />
+              </label>
             )}
             {commitMsg !== null ? (
               <>
-                <button className="settings-btn sm primary git-action-btn" disabled={gitBusy} onClick={handleCommitConfirm} title={t("projectFilesView.confirmCommitTitle")}>
-                  <span data-testid="commit-bar" className="git-step-dot" style={{ background: GIT_STATE_COLOR.staged }} />
+                <button className="settings-btn sm primary git-action-btn" data-testid="commit-bar" disabled={gitBusy} onClick={handleCommitConfirm} title={t("projectFilesView.confirmCommitTitle")}>
                   <CheckIcon /><span className="git-btn-label">{t("projectFilesView.confirm")}</span>
                 </button>
-                <button className="settings-btn sm git-action-btn" disabled={gitBusy} onClick={() => setCommitMsg(null)} title={t("projectFilesView.goBackTitle")}>
+                <button className="btn-quiet git-action-btn" disabled={gitBusy} onClick={() => setCommitMsg(null)} title={t("projectFilesView.goBackTitle")}>
                   <ArrowLeftIcon /><span className="git-btn-label">{t("projectFilesView.back")}</span>
                 </button>
               </>
             ) : (
               <>
                 {gitCanAdd && (
-                  <button className={gitBtn("add")} disabled={gitBusy} onClick={handleAdd} title={t("projectFilesView.stageAllTitle", { count: gitStatus.unstaged + gitStatus.untracked })}>
-                    <span data-testid="add-bar" className="git-step-dot" style={{ background: GIT_STATE_COLOR.modified }} />
+                  <button className={gitBtn("add")} data-testid="add-bar" disabled={gitBusy} onClick={handleAdd} title={t("projectFilesView.stageAllTitle", { count: gitStatus.unstaged + gitStatus.untracked })}>
                     <PlusIcon /><span className="git-btn-label">{t("projectFilesView.add", { count: gitStatus.unstaged + gitStatus.untracked })}</span>
                   </button>
                 )}
                 {gitCanCommit && (
-                  <button className={gitBtn("commit")} disabled={gitBusy} onClick={handleCommitOpen} title={t("projectFilesView.commitStagedTitle", { count: gitStatus.staged })}>
-                    <span data-testid="commit-bar" className="git-step-dot" style={{ background: GIT_STATE_COLOR.staged }} />
+                  <button className={gitBtn("commit")} data-testid="commit-bar" disabled={gitBusy} onClick={handleCommitOpen} title={t("projectFilesView.commitStagedTitle", { count: gitStatus.staged })}>
                     <CheckIcon /><span className="git-btn-label">{t("projectFilesView.commit", { count: gitStatus.staged })}</span>
                   </button>
                 )}
@@ -2304,8 +2322,7 @@ function ProjectFilesViewBody({
                   </button>
                 )}
                 {gitCanPush && (
-                  <button className={gitBtn("push")} disabled={gitBusy || gitRecovery !== null} onClick={handlePush} title={exchange ? undefined : t(networkAhead === 1 ? "projectFilesView.pushCommitOneTitle" : "projectFilesView.pushCommitManyTitle", { count: networkAhead })}>
-                    <span data-testid="push-bar" className="git-step-dot" style={{ background: GIT_STATE_COLOR.unpushed }} />
+                  <button className={gitBtn("push")} data-testid="push-bar" disabled={gitBusy || gitRecovery !== null} onClick={handlePush} title={exchange ? undefined : t(networkAhead === 1 ? "projectFilesView.pushCommitOneTitle" : "projectFilesView.pushCommitManyTitle", { count: networkAhead })}>
                     <ArrowUpIcon />
                     <span className="git-btn-label">{destinations.length > 1
                       ? t("projectFilesView.choosePushTarget")
@@ -2371,7 +2388,59 @@ function ProjectFilesViewBody({
 
       {view === "orange" && (
         <div className="side-panel-scroll sp-list-view diverged-view" style={{ flex: 1, overflowY: "auto" }}>
-          <div className="sp-toolbar orange-take-newer">
+          {/* The title row: the view, how many files diverged, and the bulk
+              "take the newer copy" (it was an icon in the group head). */}
+          <div className="sp-toolbar">
+            <SidePanelViewTitle view="orange" />
+            {orangeFiles.length > 0 && (
+              <span className="sp-toolbar-meta">{t(orangeFiles.length === 1 ? "projectFilesView.divergedFilesMetaOne" : "projectFilesView.divergedFilesMetaMany", { count: orangeFiles.length })}</span>
+            )}
+            {orangeFiles.length > 0 && (
+              <span className="sp-toolbar-end">
+                <button
+                  type="button"
+                  className="toolbar-btn toolbar-btn--sm orange-take-newer-all"
+                  aria-label={t("projectFilesView.takeNewerAllAria")}
+                  title={t("projectFilesView.takeNewerAllTitle")}
+                  disabled={remoteBlocked || newerSplit.host.length + newerSplit.local.length === 0}
+                  onClick={() => {
+                    if (!projectId) return;
+                    void (async () => {
+                      // ONE confirmation for both directions, naming each
+                      // side's files: a second ask would only come up once the
+                      // first transfer finished — minutes later, maybe over
+                      // another project.
+                      const ok = await confirmSyncTransfer({
+                        projectId,
+                        relPath: "",
+                        isDir: true,
+                        label: project?.name ?? projectId,
+                        newer: newerSplit,
+                        force: true,
+                      });
+                      if (!ok) return;
+                      setOrangeError(null);
+                      const outcomes: SyncResolveOutcome[] = [];
+                      if (newerSplit.host.length > 0) {
+                        outcomes.push(
+                          await useSyncStore.getState().resolveAll(projectId, newerSplit.host, "host"),
+                        );
+                      }
+                      if (newerSplit.local.length > 0)
+                        outcomes.push(
+                          await useSyncStore.getState().resolveAll(projectId, newerSplit.local, "local"),
+                        );
+                      noteResolveFailures(...outcomes);
+                    })();
+                  }}
+                >
+                  <ArrowsHorizontalIcon /> {t("projectFilesView.takeNewerAllLabel")}
+                </button>
+                <UntestedTag id="projectFilesView.takeNewerAll" />
+              </span>
+            )}
+          </div>
+          <div className="orange-auto-row">
             <label className="tmux-scope-toggle" title={t("projectFilesView.takeNewerAutoTitle")}>
               <input
                 type="checkbox"
@@ -2451,7 +2520,7 @@ function ProjectFilesViewBody({
                       })();
                     }}
                   >
-                    <ArrowDownIcon />
+                    <ArrowDownIcon /> {t("projectFilesView.divergedBulkHost")}
                   </button>
                   <button
                     type="button"
@@ -2479,48 +2548,8 @@ function ProjectFilesViewBody({
                       })();
                     }}
                   >
-                    <ArrowUpIcon />
+                    <ArrowUpIcon /> {t("projectFilesView.divergedBulkLocal")}
                   </button>
-                  <button
-                    type="button"
-                    className="orange-file-act orange-file-act--icon"
-                    aria-label={t("projectFilesView.takeNewerAllAria")}
-                    title={t("projectFilesView.takeNewerAllTitle")}
-                    disabled={remoteBlocked || newerSplit.host.length + newerSplit.local.length === 0}
-                    onClick={() => {
-                      if (!projectId) return;
-                      void (async () => {
-                        // ONE confirmation for both directions, naming each
-                        // side's files: a second ask would only come up once the
-                        // first transfer finished — minutes later, maybe over
-                        // another project.
-                        const ok = await confirmSyncTransfer({
-                          projectId,
-                          relPath: "",
-                          isDir: true,
-                          label: project?.name ?? projectId,
-                          newer: newerSplit,
-                          force: true,
-                        });
-                        if (!ok) return;
-                        setOrangeError(null);
-                        const outcomes: SyncResolveOutcome[] = [];
-                        if (newerSplit.host.length > 0) {
-                          outcomes.push(
-                            await useSyncStore.getState().resolveAll(projectId, newerSplit.host, "host"),
-                          );
-                        }
-                        if (newerSplit.local.length > 0)
-                          outcomes.push(
-                            await useSyncStore.getState().resolveAll(projectId, newerSplit.local, "local"),
-                          );
-                        noteResolveFailures(...outcomes);
-                      })();
-                    }}
-                  >
-                    <ArrowsHorizontalIcon />
-                  </button>
-                  <UntestedTag id="projectFilesView.takeNewerAll" />
                   <SyncHandoffButton
                     projectId={projectId}
                     connected={!remoteBlocked}
@@ -2623,16 +2652,17 @@ function ProjectFilesViewBody({
                 // transfer, nothing to merge — the only sensible action left is
                 // to stop tracking the entry.
                 const goneBoth = noHostFile && noLocalFile;
-                // The row's chip: which side moved, as one letter (the cue's
-                // word is its title and the second line). Gone on both: D;
-                // only the host's copy moved or is left: R; the local one: L;
-                // both changed: B.
+                // The row's chip: which side moved, as a direction (the cue's
+                // word is its title and the second line). Newer here: up;
+                // newer on the host: down; only here (no host copy): plus;
+                // only on the host (no local copy): down; both changed: B;
+                // gone on both: D.
                 const chip = goneBoth ? "D"
-                  : noHostFile ? "L"
-                  : noLocalFile ? "R"
+                  : noHostFile ? "+"
+                  : noLocalFile ? "down"
                   : rowHostDiverged && rowLocalDiverged ? "B"
-                  : rowHostDiverged ? "R"
-                  : rowLocalDiverged ? "L"
+                  : rowHostDiverged ? "down"
+                  : rowLocalDiverged ? "up"
                   : "=";
                 const chipColor = chip === "B" ? "var(--warning)"
                   : mtimeCue.tone === "remote" ? "var(--warning)"
@@ -2641,7 +2671,9 @@ function ProjectFilesViewBody({
                 return (
                   <div key={rel} className="sp-row sp-row--two orange-file-row" title={rel}>
                     <span className="sp-row-state">
-                      <span className="sp-chip" style={{ color: chipColor }} title={mtimeCue.text}>{chip}</span>
+                      <span className="sp-chip" style={{ color: chipColor }} title={mtimeCue.text}>
+                        {chip === "up" ? <ArrowUpIcon /> : chip === "down" ? <ArrowDownIcon /> : chip === "+" ? <PlusIcon /> : chip}
+                      </span>
                     </span>
                     <span className="sp-row-act" />
                     <button
@@ -2852,7 +2884,7 @@ function ProjectFilesViewBody({
                   {newLocalFiles.map((rel) => (
                     <div key={rel} className="sp-row orange-file-row" title={rel}>
                       <span className="sp-row-state">
-                        <span className="sp-chip" title={t("projectFilesView.newLocalChipTitle")}>N</span>
+                        <span className="sp-chip" title={t("projectFilesView.newLocalChipTitle")}><PlusIcon /></span>
                       </span>
                       <span className="sp-row-act" />
                       <button
@@ -2920,22 +2952,33 @@ function ProjectFilesViewBody({
       )}
 
       {view === "sessions" && (
+        <>
         <div className="side-panel-scroll sp-list-view sessions-view" style={{ flex: 1, overflowY: "auto" }}>
-          {!remoteBlocked && (
-            <div className="sp-toolbar">
-              <label
-                className="tmux-scope-toggle"
-                title={t("projectFilesView.tmuxScopeOff") + t("projectFilesView.tmuxScopeOn")}
-              >
-                <input
-                  type="checkbox"
-                  checked={showAllSessions}
-                  onChange={(e) => setShowAllSessions(e.target.checked)}
-                />
-                {t("projectFilesView.allHostSessions")}
-              </label>
-            </div>
-          )}
+          <div className="sp-toolbar">
+            <SidePanelViewTitle view="sessions" count={sessionRows.length} />
+            {sessionRows.length > 0 && (
+              <span className="sp-toolbar-meta">
+                {sessionGroups.length === 1
+                  ? t("projectFilesView.sessionsLiveOn", { count: sessionRows.length, host: sessionGroups[0].hostLabel })
+                  : t("projectFilesView.sessionsLiveOnMany", { count: sessionRows.length, hosts: sessionGroups.length })}
+              </span>
+            )}
+            {!remoteBlocked && (
+              <span className="sp-toolbar-end">
+                <label
+                  className="tmux-scope-toggle"
+                  title={t("projectFilesView.tmuxScopeOff") + t("projectFilesView.tmuxScopeOn")}
+                >
+                  <input
+                    type="checkbox"
+                    checked={showAllSessions}
+                    onChange={(e) => setShowAllSessions(e.target.checked)}
+                  />
+                  {t("projectFilesView.allHostSessions")}
+                </label>
+              </span>
+            )}
+          </div>
           {sessionRows.length === 0 ? (
             <p className="sp-note">
               {t(
@@ -2953,40 +2996,15 @@ function ProjectFilesViewBody({
                 key={hostId}
                 aria-label={t("projectFilesView.persistentSessionsOnHostAria", { host: hostLabel })}
               >
-                {/* The machine is the group's head, its bulk kills at the end. */}
-                <div className="sp-head tmux-machine-head">
-                  <span className="tmux-machine-group-name">{hostLabel}</span>
-                  <span className="sp-count">{hostRows.length}</span>
-                  <UntestedTag id="projectFilesView.8" />
-                  <span className="sp-head-end tmux-machine-actions">
-                    <button
-                      type="button"
-                      className="btn-quiet is-danger"
-                      title={t("projectFilesView.killClosedSessionsTitle")}
-                      aria-label={t("projectFilesView.killClosedSessionsAria", { host: hostLabel })}
-                      disabled={!hostRows.some((r) => isClosedSession(hostId, r.session))}
-                      onClick={() =>
-                        void killHostSessions(
-                          hostId,
-                          hostLabel,
-                          hostRows.filter((r) => isClosedSession(hostId, r.session)),
-                          true,
-                        )
-                      }
-                    >
-                      {t("projectFilesView.killClosedSessions")}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-quiet is-danger"
-                      title={t("projectFilesView.killAllSessionsTitle")}
-                      aria-label={t("projectFilesView.killAllSessionsAria", { host: hostLabel })}
-                      onClick={() => void killHostSessions(hostId, hostLabel, hostRows, false)}
-                    >
-                      {t("projectFilesView.killAllSessions")}
-                    </button>
-                  </span>
-                </div>
+                {/* The machine is the group's head when there are several; the
+                    bulk kills live in the view's foot. */}
+                {sessionGroups.length > 1 && (
+                  <div className="sp-head tmux-machine-head">
+                    <span className="tmux-machine-group-name">{hostLabel}</span>
+                    <span className="sp-count">{hostRows.length}</span>
+                    <UntestedTag id="projectFilesView.8" />
+                  </div>
+                )}
                 {kindGroups.map(({ kind, rows }) => (
                   <div className="tmux-kind-group" key={kind}>
                     <div className="sp-head tmux-kind-head">
@@ -3067,6 +3085,43 @@ function ProjectFilesViewBody({
             ))
           )}
         </div>
+        {/* The bulk kills, one row per machine, under the scrolling list. */}
+        {sessionGroups.length > 0 && (
+          <div className="sp-foot sessions-foot">
+            {sessionGroups.map(({ hostId, hostLabel, rows: hostRows }) => (
+              <div key={hostId} className="sessions-foot-host">
+                {sessionGroups.length > 1 && <span className="sessions-foot-label">{hostLabel}</span>}
+                <button
+                  type="button"
+                  className="btn-quiet"
+                  title={t("projectFilesView.killClosedSessionsTitle")}
+                  aria-label={t("projectFilesView.killClosedSessionsAria", { host: hostLabel })}
+                  disabled={!hostRows.some((r) => isClosedSession(hostId, r.session))}
+                  onClick={() =>
+                    void killHostSessions(
+                      hostId,
+                      hostLabel,
+                      hostRows.filter((r) => isClosedSession(hostId, r.session)),
+                      true,
+                    )
+                  }
+                >
+                  {t("projectFilesView.endSessionsWithoutTab")}
+                </button>
+                <button
+                  type="button"
+                  className="btn-quiet is-danger"
+                  title={t("projectFilesView.killAllSessionsTitle")}
+                  aria-label={t("projectFilesView.killAllSessionsAria", { host: hostLabel })}
+                  onClick={() => void killHostSessions(hostId, hostLabel, hostRows, false)}
+                >
+                  {t("projectFilesView.endAllSessions")}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        </>
       )}
       {sessionTooltip && (() => {
         const statsRow = sessionRows.find(
@@ -3131,6 +3186,7 @@ function ProjectFilesViewBody({
       {view === "jobs" && (
         <div className="side-panel-scroll sp-list-view jobs-view" style={{ flex: 1, overflowY: "auto" }}>
           <div className="sp-toolbar">
+            <SidePanelViewTitle view="jobs" count={jobRows.length} />
             <UntestedTag id="projectFilesView.6" />
             {wsRows.length > 0 && project?.hpc?.logs_dir && (
               <span className="sp-toolbar-end">
@@ -3228,8 +3284,11 @@ function ProjectFilesViewBody({
               {wsRows.map((ws) => {
                 const here = projectWs !== undefined && sameWorkspace(projectWs, ws);
                 const sub = [here ? t("projectFilesView.thisProject") : "", ws.filesystem ?? ""].filter(Boolean).join(" · ");
+                // A workspace is deleted at expiry: the last week is tinted.
+                const tone = expiryTone(ws);
+                const expiring = tone === "warn" || tone === "urgent";
                 return (
-                  <div key={`${ws.filesystem ?? ""}/${ws.id}/${ws.path}`} className={`sp-row${sub ? " sp-row--two" : ""} orange-file-row`} title={ws.path}>
+                  <div key={`${ws.filesystem ?? ""}/${ws.id}/${ws.path}`} className={`sp-row${sub ? " sp-row--two" : ""} orange-file-row jobs-ws-row${expiring ? " expiring" : ""}`} title={ws.path}>
                     <span className="sp-row-state jobs-ws-here" aria-hidden="true">{here ? <DotIcon /> : <RingIcon />}</span>
                     <span className="sp-row-act" />
                     <span className="sp-row-main">
@@ -3239,7 +3298,12 @@ function ProjectFilesViewBody({
                       </span>
                     </span>
                     <span className="sp-row-meta">
-                      <span className={`hpc-ws-remaining tone-${expiryTone(ws)}`}>{remainingLabel(ws)}</span>
+                      {ws.remaining_days !== undefined && (
+                        <span className="sp-bar jobs-ws-bar" aria-hidden="true">
+                          <span style={{ width: `${Math.round(Math.min(Math.max(ws.remaining_days, 0), WS_BAR_DAYS) / WS_BAR_DAYS * 100)}%` }} />
+                        </span>
+                      )}
+                      <span className={`hpc-ws-remaining tone-${tone}`}>{remainingLabel(ws)}</span>
                       {!here && project?.remote && (
                         <button
                           type="button"
@@ -3257,7 +3321,7 @@ function ProjectFilesViewBody({
                         title={t("projectFilesView.extendWorkspaceTitle")}
                         onClick={() => void extendWs(ws)}
                       >
-                        {t("projectFilesView.extend")}
+                        {t("projectFilesView.extendEllipsis")}
                       </button>
                     </span>
                   </div>
@@ -3330,7 +3394,9 @@ function ProjectFilesViewBody({
         const appRow = (w: (typeof scopedWindows)[number]) => (
           <div key={w.id} className="sp-row sp-row--plain apps-row">
             <span className="sp-row-main" title={w.exec}>
-              <span className="apps-row-icon"><WindowIcon /></span>
+              <span className="apps-row-avatar" aria-hidden="true">
+                {(basename(w.exec) || w.exec).charAt(0).toUpperCase() || <WindowIcon />}
+              </span>
               <span className="sp-row-name apps-row-name">
                 {basename(w.exec) || w.exec}
                 {w.file && <span className="apps-row-file"> {basename(w.file)}</span>}
@@ -3358,6 +3424,10 @@ function ProjectFilesViewBody({
         return (
           <div className="side-panel-scroll sp-list-view apps-view" style={{ flex: 1, overflowY: "auto" }}>
             <div className="sp-toolbar">
+              <SidePanelViewTitle view="windows" />
+              {scopedWindows.length > 0 && (
+                <span className="sp-toolbar-meta">{t("projectFilesView.appsOpenMeta", { count: scopedWindows.length })}</span>
+              )}
               <UntestedTag id="projectFilesView.7" />
             </div>
             {/* A desktop that parks nothing is said once for the list; a

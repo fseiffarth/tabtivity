@@ -151,3 +151,17 @@ describe("Apps view parking honesty", () => {
     expect(closeOf("code")?.innerHTML).not.toBe(closeOf("pycharm")?.innerHTML);
   });
 });
+
+describe("Apps view title row and avatars", () => {
+  it("starts with the view title and 'N open', and gives each app a letter avatar", async () => {
+    backend({ backend: "x11", can_park: true, wayland_session: false });
+    const c = await mountAppsView();
+    const bar = c.querySelector(".apps-view .sp-toolbar")!;
+    expect(bar.querySelector("h2.sp-view-title")!.textContent).toBe("Apps");
+    expect(bar.querySelector(".sp-toolbar-meta")!.textContent).toBe("3 open");
+    expect(rows(c).map((r) => r.querySelector(".apps-row-avatar")?.textContent)).toEqual(["P", "G", "C"]);
+    // Close app (a live process) and Remove from list (pid 0) keep distinct icons.
+    const icon = (r: HTMLElement) => r.querySelector(".apps-row-btn svg path")?.getAttribute("d");
+    expect(icon(rows(c)[0])).not.toBe(icon(rows(c)[2]));
+  });
+});

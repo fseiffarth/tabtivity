@@ -76,8 +76,13 @@ describe("AgentSchedulesView order and model tag", () => {
     expect(names()).toEqual(["Claude", "Codex"]);
     fireEvent.click(screen.getByRole("button", { name: /Last working/ }));
     fireEvent.click(screen.getByRole("option", { name: "Last done" }));
-    expect(names()).toEqual(["Codex", "Claude"]);
+    // The state group still comes first: the working tab leads whatever the order.
+    expect(names()).toEqual(["Claude", "Codex"]);
     expect(localStorage.getItem(storageKey("agentsSort"))).toBe("lastDone");
+    // Once nobody works, the order inside the group is the sort's.
+    act(() => { useActivityStore.setState({ busyByTab: {} }); });
+    expect(names()).toEqual(["Codex", "Claude"]);
+    act(() => { useActivityStore.setState({ busyByTab: { "p:agent-1": true } }); });
     fireEvent.click(screen.getByRole("button", { name: /Last done/ }));
     fireEvent.click(screen.getByRole("option", { name: "Tab order" }));
     expect(names()).toEqual(["Claude", "Codex"]);
@@ -281,5 +286,47 @@ describe("AgentSchedulesView prompt chart", () => {
     await act(async () => { render(<PromptChartTab scope="p" />); });
     const queue = await screen.findByTestId("prompt-timeline-queue");
     expect(within(queue).getByText("Wait for idle")).toBeTruthy();
+  });
+});
+
+describe("AgentSchedulesView state groups", () => {
+  const second: TabEntry = { key: "agent-2", label: "Codex", cmd: "codex", cwd: "/project", kind: "agent", sessionId: "session-def", scheduleTargetId: "target-2" };
+  const third: TabEntry = { key: "agent-3", label: "Gemini", cmd: "gemini", cwd: "/project", kind: "agent", sessionId: "session-ghi", scheduleTargetId: "target-3" };
+  const heads = (container: HTMLElement) => [...container.querySelectorAll(".agent-prompts-group-head")].map((head) => head.textContent);
+
+  beforeEach(() => {
+    localStorage.removeItem(storageKey("agentsSort"));
+    useTabsStore.setState((state) => ({ ...state, tabsByScope: { p: [agent, second, third, shell] } }));
+    useActivityStore.setState({
+      busyByTab: { "p:agent-2": true },
+      attentionByTab: { "p:agent-1": "decision", "p:agent-3": "done" },
+    });
+  });
+
+  it("groups the rows as Needs you / Working / Finished, in that order, and leaves empty groups out", async () => {
+    const { container } = render(<AgentSchedulesView scope="p" active />);
+    await act(async () => {});
+    expect(heads(container)).toEqual(["Needs you1", "Working1", "Finished1"]);
+    const rows = [...container.querySelectorAll(".agent-prompts-group")].map((group) => [...group.querySelectorAll(".agent-prompts-tab-name")].map((n) => n.textContent));
+    expect(rows).toEqual([["Claude"], ["Codex"], ["Gemini"]]);
+  });
+
+  it("tints a row that waits on the user and gives it an Open button; no other row has one", async () => {
+    render(<AgentSchedulesView scope="p" active />);
+    await act(async () => {});
+    const needs = screen.getAllByTestId("agent-prompts-tab").filter((row) => row.className.includes("agent-prompts-tab--needs"));
+    expect(needs).toHaveLength(1);
+    expect(within(needs[0]).getByText("Needs a decision")).toBeTruthy();
+    expect(within(needs[0]).getByRole("button", { name: "Open" })).toBeTruthy();
+    expect(screen.getAllByTestId("agent-open")).toHaveLength(1);
+  });
+
+  it("is one flat reorderable list under the manual (Tab order) sort", async () => {
+    localStorage.setItem(storageKey("agentsSort"), "native");
+    const { container } = render(<AgentSchedulesView scope="p" active />);
+    await act(async () => {});
+    expect(container.querySelector(".agent-prompts-group")).toBeNull();
+    expect(container.querySelector(".agent-prompts-group-head")).toBeNull();
+    expect(screen.getAllByTestId("agent-prompts-tab").map((row) => row.querySelector(".agent-prompts-tab-name")?.textContent)).toEqual(["Claude", "Codex", "Gemini"]);
   });
 });

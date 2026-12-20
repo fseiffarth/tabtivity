@@ -188,6 +188,19 @@ is remembered. On a narrower pane only the chat shows.
   adds **Diverged** (the ± sync view), **Sessions** and, with SLURM, **Jobs**.
   Ctrl+click a path link in a terminal to show the file in the Files tree; the
   Sessions view highlights the active tab's session.
+- **Git**, **Diverged**, **Sessions**, **Jobs** and **Apps** each start with one
+  title row holding the view's name and its actions. **Git** shows the branch
+  as a chip, ↑ and ↓ counts against its upstream, the worktree and Fetch /
+  Refresh; a dot after the title carries the next step (add, commit, push). Under
+  it a line says "Nothing to commit …" when the tree is clean and whether
+  commits are still missing from the upstream. In the history, commits the
+  upstream lacks have a hollow green dot and "not pushed". The footer's
+  next step is the solid button. **Diverged** shows how many files differ and
+  **Take newer for all**; a row's arrow says which side is newer (↑ here, ↓ on
+  the host, + only here). **Sessions** keeps "End sessions without a tab" and
+  "End all…" in a footer, per machine. **Jobs** shows a workspace's remaining
+  days as a bar, tinted in its last week with **Extend…**. **Apps** gives each
+  tracked window a letter badge.
 - Double-click a file to open it in Tabtivity's built-in viewers: PDF, LaTeX,
   Markdown, notebooks, YAML/JSON, tables/CSV, SQLite, images, audio/video,
   code and more. Right-click → **Set default app…** sends a type to an

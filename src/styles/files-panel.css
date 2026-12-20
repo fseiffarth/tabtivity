@@ -1308,11 +1308,31 @@
 }
 
 /* The commit message box, above the buttons: the footer grows upward, so the
-   confirm stays the bottom-most control. Tall enough for a subject line, a
-   blank line and a real body — a three-line box is where multi-line commit
-   messages quietly stop being written — but capped at a third of the panel so
-   it can never crowd out the history it is describing. Still `resize:
-   vertical`, so the drag handle remains the way to go bigger or smaller. */
+   confirm stays the bottom-most control. A card of its own with a "Commit
+   message" label. Tall enough for a subject line, a blank line and a real body
+   — a three-line box is where multi-line commit messages quietly stop being
+   written — but capped at a third of the panel so it can never crowd out the
+   history it is describing. Still `resize: vertical`, so the drag handle
+   remains the way to go bigger or smaller. */
+.git-commit-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--space-2);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius);
+  background: var(--bg-main);
+}
+.git-commit-card:focus-within {
+  border-color: var(--accent);
+}
+.git-commit-card-label {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
 .git-commit-input {
   width: 100%;
   box-sizing: border-box;
@@ -1323,31 +1343,22 @@
   padding: 3px 5px;
   resize: vertical;
   color: var(--text-primary);
-  background: var(--bg-main);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
+  background: transparent;
+  border: 0;
+  outline: 0;
 }
 
-/* The footer's actions are `.settings-btn.sm`, the next step `.primary`. The
-   state lamp in Add / Commit / Push carries the git state colour; the label
-   stays ink. */
+/* The footer's actions: the next step is the solid `.settings-btn.sm.primary`,
+   the rest are `.btn-quiet`. The label carries the state; no lamp. */
 .git-action-btn {
+  display: inline-flex;
+  align-items: center;
   gap: var(--space-1);
 }
 
 .git-btn-label {
   font-size: var(--text-sm);
   line-height: 1;
-}
-
-/* The colored state dot inside a git action button (add/commit/push). The
-   color comes from lib/theme/gitColors' GIT_STATE_COLOR via inline style; only the
-   geometry lives here so the buttons cannot drift. */
-.git-step-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
 }
 
 /* ── Change groups ────────────────────────────────────────────────────── */
@@ -1476,27 +1487,59 @@
   font-size: var(--text-sm);
 }
 
-/* The view's one `.sp-toolbar`: branch, then its upstream line and the
-   worktree it is checked out in, then graph / fetch / refresh. */
+/* The view's one `.sp-toolbar`: the title (with the next-step dot), the branch
+   as a chip, then ↑n ↓n against the upstream and the worktree it is checked
+   out in, then fetch / refresh. */
 .git-history-branch {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  flex-shrink: 0;
-  max-width: 50%;
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 45%;
+  height: 20px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--bg-subtle);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
   overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .git-history-branch .app-icon {
+  flex-shrink: 0;
   color: var(--text-secondary);
+}
+.git-history-branch-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .git-history-meta {
   flex: 1;
   margin-left: var(--space-1);
 }
-/* The parts after the upstream line, in meta ink, joined by a middle dot. */
+.git-history-upstream {
+  display: inline-flex;
+  gap: var(--space-2);
+}
+.git-history-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+/* The parts after the counts, in meta ink, joined by a middle dot. */
 .git-history-meta > span + span::before {
   content: " · ";
+}
+
+/* "Nothing to commit. …": the clean state, said once above the history. */
+.git-clean-note {
+  margin: var(--space-1) var(--space-3) 0;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--success) 10%, transparent);
+  color: var(--text-secondary);
 }
 
 .git-history-mode {
@@ -1850,7 +1893,7 @@
 /* Graph mode: rows are a fixed height so the lane lines drawn per row meet
    seamlessly across row boundaries (GRAPH_ROW_H in GitHistory). */
 .git-commit-list.graph .git-commit-row {
-  height: 26px;
+  height: 40px;
 }
 
 .git-commit-graph {
@@ -1868,6 +1911,20 @@
   font-size: var(--text-sm);
   color: var(--text-muted);
   flex-shrink: 0;
+}
+
+/* A commit's first line: subject, then its refs. The second line is the hash,
+   the author and, while the upstream lacks it, the word "not pushed" (the
+   hollow dot in the graph is the same fact). */
+.git-commit-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.git-commit-unpushed {
+  color: var(--success);
+  font-weight: 600;
 }
 
 /* A ref is a neutral outlined chip; a branch's lane colour, when it has one,
@@ -2017,6 +2074,30 @@
   border-bottom: 0;
 }
 
+/* "Take the newer copy automatically": one quiet line under the title row. */
+.sp-list-view .orange-auto-row {
+  padding: 0 var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+.sp-list-view .orange-auto-row .tmux-scope-toggle {
+  padding: 0;
+}
+
+/* The bulk "Host" / "Local" actions in the group head carry their word. */
+.sp-list-view .sp-head .orange-file-act--icon {
+  width: auto;
+  gap: 3px;
+  padding: 0 var(--space-1);
+}
+
+/* The title row's "take the newer copy for all". */
+.sp-list-view .orange-take-newer-all {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
 /* The diverged head's "exclude changed on both" tick, under the head. */
 .sp-list-view .orange-bulk-exclude {
   padding: 0 var(--space-3) var(--space-1);
@@ -2069,6 +2150,31 @@
   border-bottom: 0;
 }
 
+/* The bulk kills, under the list: one row per machine (a label only when
+   there are several), "End all" in danger ink. */
+.sessions-foot {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-1);
+}
+.sessions-foot-host {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.sessions-foot-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+.sessions-foot-host:not(:has(.sessions-foot-label)) {
+  justify-content: space-between;
+}
+
 .sessions-view .tmux-attached {
   color: var(--text-muted);
 }
@@ -2105,6 +2211,19 @@
   padding: 0 var(--space-1);
 }
 
+/* A workspace row: its remaining days as a bar, the last week tinted
+   warning-soft (the data is deleted at expiry) with Extend… beside it. */
+.jobs-view .jobs-ws-row.expiring,
+.jobs-view .jobs-ws-row.expiring:hover {
+  background-color: var(--warning-soft);
+}
+.jobs-view .jobs-ws-bar {
+  width: 36px;
+}
+.jobs-view .jobs-ws-row.expiring .jobs-ws-bar > span {
+  background: var(--warning);
+}
+
 .jobs-view .jobs-ws-here {
   color: var(--text-muted);
 }
@@ -2118,9 +2237,19 @@
 /* Apps: two sections on a desktop that parks (hidden on a project switch,
    stays on screen), else one list. A row is the app's icon and name, the
    file it opened in meta ink, and Close app or Remove from list. */
-.apps-view .apps-row-icon {
+.apps-view .apps-row-avatar {
   display: inline-flex;
-  color: var(--text-secondary);
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1;
+  color: var(--accent);
 }
 
 .apps-view .apps-row-file {

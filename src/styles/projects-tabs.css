@@ -4280,6 +4280,13 @@ html:not(.show-untested-tags) .untested-tag {
    neighbour's edge — a static border, never an animated shadow. The rule sits
    on the item (row + its open details), so a drop lands past the details. */
 .agent-prompts-item { position: relative; }
+/* State groups (computed sorts): Needs you / Working / Finished / Idle, each a
+   `.sp-head` over its rows. A row that waits on the user is tinted warning-soft
+   and carries an Open button; the status word says it too. */
+.agent-prompts-group { display: flex; flex-direction: column; }
+.agent-prompts-tab--needs,
+.agent-prompts-tab--needs:hover { background-color: var(--warning-soft); }
+.agent-prompts-open { flex-shrink: 0; }
 .agent-prompts-tab { cursor: var(--cur-pointer, pointer); }
 .agent-prompts-tab.reorderable { cursor: var(--cur-grab, grab); }
 .agent-prompts-item.dragging { opacity: 0.5; }
