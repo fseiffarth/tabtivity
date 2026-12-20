@@ -132,13 +132,14 @@ import { sanitizeVoiceTranscript, spokenSend } from "../../../shared/voice";
 import { insertIntoReader, onReaderInsert, pasteIntoAgentBox, spliceSpaced } from "../../lib/terminal/terminalDrop";
 import { compactTokens, inWorkflow, openSubagent, openSubagentRunning, siblingPosition, splitByWork, stepSibling, subagentAtWork, workingElapsed, workingModelName, type SubagentStep } from "../../../mobile-web/src/terminal/subagents";
 import { chatLinksOf, type ChatLink } from "../../../mobile-web/src/terminal/chatLinks";
-import { COMMAND_SEPARATOR, commandArgsInline, commandRuns, commandSettingKey, pinnedPromptText, readableCommandLabel, slashCommand, stepText, transcriptTurns, type TranscriptTurn, type TurnStep } from "../../../mobile-web/src/terminal/transcriptTurns";
+import { COMMAND_SEPARATOR, commandArgsInline, commandRuns, commandSettingKey, pinnedPromptText, readableCommandLabel, slashCommand, transcriptTurns, type TranscriptTurn, type TurnStep } from "../../../mobile-web/src/terminal/transcriptTurns";
 import { blockIndex, blockLive, editedFiles, workBlocks } from "../../../mobile-web/src/terminal/workSteps";
 import { WorkBlockCard } from "../../../mobile-web/src/components/WorkBlockCard";
+import { shownShells } from "../../../mobile-web/src/components/RunningShells";
 import { afterClear, clearMark } from "../../../mobile-web/src/terminal/clearedSession";
 import { recordedRun, recordsPrompt } from "../../../mobile-web/src/terminal/pendingPrompts";
 import { limitWarnings } from "../../../mobile-web/src/terminal/sessionUsage";
-import type { AskedQuestion, RunningShell, TranscriptEntry } from "../../../mobile-web/src/api";
+import type { AskedQuestion, RunningShell, StepOutput, TranscriptEntry } from "../../../mobile-web/src/api";
 import type { AsyncAnswer } from "../../../mobile-web/src/screens/terminal/useAsyncAsk";
 import type { UntestedId } from "../../lib/untested";
 import { projectIdOfScope } from "../../lib/terminal/ptyId";
@@ -169,10 +170,10 @@ const STRAY_MS = 3000;
 const ENCODER = new TextEncoder();
 
 
-/** A shell command the agent waits on — or sent to the background, where it
- * runs on past the turn — as a line under its working row: what it does (the
- * agent's description, else the command), and on a click the whole command —
- * the terminal shows only its first rows. */
+/** A shell command sent to the background, where it runs on past the turn,
+ * as a line under the working row: what it does (the agent's description,
+ * else the command), and on a click the whole command — the terminal shows
+ * only its first rows. */
 function RunningShellLine({ shell }: { shell: RunningShell }) {
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -2854,17 +2855,6 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   useEffect(() => {
     if (takenBack !== null && entries === (sinceClear ?? storedEntries)) setTakenBack(null);
   }, [takenBack, entries, sinceClear, storedEntries]);
-  /** The tool call the turn at work is on, or made last: a local-model
-   * OpenCode tab's read has them (`step`), and its footer names no activity,
-   * so the working row says it. Only a call after the newest prompt. */
-  const workingStep = useMemo(() => {
-    for (let at = entries.length - 1; at >= 0; at -= 1) {
-      const entry = entries[at];
-      if (entry.kind === "prompt") return null;
-      if (entry.kind === "step") return { tool: entry.role ?? entry.text, text: entry.text, running: entry.running === true, error: entry.error === true };
-    }
-    return null;
-  }, [entries]);
   /** Codex's own "less than N% of your limit left" heads-up, off the limits
    * its rollout records (no other CLI's transcript carries them). */
   const lowLimits = transcript?.available && !sinceClear && !chatId ? limitWarnings(transcript.usage, new Date()) : [];
@@ -2953,14 +2943,23 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
    * (`workSteps`), whichever CLI; the turns they cover are drawn inside it. */
   const blocks = useMemo(() => workBlocks(turns), [turns]);
   const blockAt = useMemo(() => blockIndex(blocks), [blocks]);
-  /** Bumped by the working chip: the live block opens on its running call. */
-  const [workJump, setWorkJump] = useState(0);
   /** The file a work block's Diff asked Diffs to show. */
   const [changesPick, setChangesPick] = useState<{ path: string; at: number } | null>(null);
   const showChangesOf = onShowChanges ? (path: string) => {
     setChangesPick({ path, at: Date.now() });
     onShowChanges();
   } : undefined;
+  /** A work row's whole output, read off the conversation shown (the open
+   * subagent's, an earlier chat's) when its detail was cut. */
+  const loadStepOutput = (call: string): Promise<StepOutput | null> => {
+    const current = tabRef.current;
+    const args = current ? readerRequest(scope, current, cwd, undefined, 0, subToken, chatId, remoteHost) : null;
+    if (!args) return Promise.resolve(null);
+    return invoke<StepOutput | null>("agent_tab_step_output", {
+      agent: args.agent, projectId: args.projectId, tabDir: args.tabDir, sessionId: args.sessionId,
+      subagent: args.subagent, chat: args.chat, remoteHost: args.remoteHost, hostModel: args.hostModel, call,
+    });
+  };
   /** The overview's Diffs: where a work block's Diff would open them. */
   const diffsOffered = !!onShowChanges && !openStep;
   const overviewDiffs = useMemo(() => (diffsOffered ? editedFiles(turns) : []), [diffsOffered, turns]);
@@ -3539,14 +3538,11 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     }
     openAgent({ subagent: agent.token, text: agent.task, role: agent.role, workflow: agent.workflow, helper: agent.helper }, fromList);
   };
-  /** The shells the shown conversation runs, beside its working row. One it
-   * waits on shows only while that row does — a call the CLI never answered
-   * (killed mid-command) is not a shell at work; a background one shows while
-   * the backend sees it still running, the agent at work or not. */
-  const shellsWaited = openStep ? subagentWorking : !!live.working;
-  const runningShells = shownTranscript?.available && !browsed
-    ? (shownTranscript.shells ?? []).filter((shell) => shell.background || shellsWaited)
-    : [];
+  /** The shells the shown conversation runs in the background, beside its
+   * working row, while the backend sees them still running, the agent at work
+   * or not. One it waits on is the live work block's running row already
+   * (`shownShells`). */
+  const runningShells = shownTranscript?.available && !browsed ? shownShells(shownTranscript.shells) : [];
 
   /** Where the earlier chat shown stands among the menu's, and the ways
    * along them, back to the session and onto it in the tab. */
@@ -3894,14 +3890,14 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
                   <WorkBlockCard
                     block={block}
                     live={!browsed && blockLive(block, turns, openStep ? subagentWorking : sessionBusy)}
-                    now={now.getTime()}
                     renderText={workText}
                     renderSubject={workSubject}
                     onDiff={!openStep ? showChangesOf : undefined}
                     keys
                     onLeave={() => listRef.current?.closest(OPTION_BUTTONS_ROOT)?.querySelector<HTMLTextAreaElement>(".terminal-reader-composer textarea")?.focus()}
-                    jump={workJump}
                     untested={<UntestedTag id="terminal.reader.workBlock" />}
+                    loadOutput={loadStepOutput}
+                    wholeUntested={<UntestedTag id="terminal.reader.stepFullOutput" />}
                   />
                 ) : !runs.folded.has(index) && <Turn turn={turn} onContinue={continueOffered ? onContinueFrom : undefined} lead={runs.lead.get(index)} cutLabel={cutLabel} planLabel={planLabel} interruptedLabel={t("tabBar.statusInterrupted")} agentLabel={subagentLabel} answerName={openStep?.role || agentLabel} use24h={use24h} onOpenAgent={openAgent}
                   pickAsync={turn.asking && canAnswerAsync ? asyncAsk.pick : undefined}
@@ -4017,6 +4013,89 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
             // open when a shell before it returns.
             <RunningShellLine key={`${shell.at ?? ""}:${shell.command}:${runningShells.slice(0, index).filter((other) => other.at === shell.at && other.command === shell.command).length}`} shell={shell} />
           ))}
+          {/* The working row and the subagents at work (`ReaderSubagentDock`),
+              last in the chat and sticky at its bottom edge: right under the
+              newest work block while the chat is short, pinned over the
+              chat's bottom when the user scrolls up. Its slot keeps its height
+              with or without a turn running, so a turn starting or ending
+              never moves what the user reads. Over Chat only: under Diffs or
+              Data, or with the chat in the side panel, the dock status line
+              and the top bar's menus stand for it. */}
+          {!panelShown && !sideSent && <div className="terminal-reader-agent-dock-slot"><ReaderSubagentDock
+            working={openStep ? !browsed && subagentWorking && (
+              <div className="terminal-reader-working terminal-reader-agent-dock-working" role="status">
+                <span className="terminal-reader-working-dots" aria-hidden="true"><i /><i /><i /></span>
+                <span>{subagentModel ? t("terminal.reader.workingModel", { model: subagentModel }) : t("terminal.reader.working")}</span>
+                {subagentFacts && <small>{subagentFacts} <UntestedTag id="terminal.reader.subagentWorkingFacts" /></small>}
+                <UntestedTag id="terminal.reader.subagentWorking" />
+                {/* OpenCode stops the one subagent through its Subagents panel.
+                    Elsewhere Esc stops the session's turn: nothing to stop while
+                    only a background subagent works on. */}
+                {openHelper ? (
+                  <>
+                    <button type="button" className="terminal-reader-stop" onClick={stopHelper} title={t("tabHelper.stopHint")}>
+                      {t("terminal.reader.stop")}
+                    </button>
+                    <button type="button" className="terminal-reader-stop" onClick={() => useTabHelpersStore.getState().view(openHelper.id)} title={t("tabHelper.terminalHint")}>
+                      {t("tabHelper.terminal")}
+                    </button>
+                    <button type="button" className="terminal-reader-stop" onClick={() => void endTabHelper(openHelper.id).catch(() => {})} title={t("tabHelper.endHint")}>
+                      {t("tabHelper.end")}
+                    </button>
+                    <UntestedTag id="tabs.mcp.helperDock" />
+                  </>
+                ) : openStep.helper ? null : stopOpenSubagent ? (
+                  <button type="button" className="terminal-reader-stop" onClick={stopOpenSubagent} disabled={subagentStopping} title={t("terminal.reader.subagentStopHint")}>
+                    {subagentStopping ? t("terminal.reader.subagentStopping") : t("terminal.reader.stop")}
+                    <UntestedTag id="terminal.reader.openCodeSubagentStop" />
+                  </button>
+                ) : live.working && (
+                  <button type="button" className="terminal-reader-stop" onClick={stop} title={t("terminal.reader.stopHint")}>
+                    {t("terminal.reader.stop")}
+                  </button>
+                )}
+                {subagentStopNote}
+              </div>
+            ) : !browsed && !live.working && stopAllSubagents ? (
+              <div className="terminal-reader-working terminal-reader-agent-dock-working" role="status">
+                <span className="terminal-reader-working-dots" aria-hidden="true"><i /><i /><i /></span>
+                <span>{t("terminal.reader.subagentsAtWork", { count: subagentsAtWork.length })}</span>
+                <button type="button" className="terminal-reader-stop" onClick={stopAllSubagents} disabled={subagentStopping} title={t("terminal.reader.stopAllSubagentsHint")}>
+                  {subagentStopping ? t("terminal.reader.subagentStopping") : t("terminal.reader.stopAllSubagents")}
+                </button>
+                <UntestedTag id="terminal.reader.openCodeSubagentStop" />
+                {subagentStopNote}
+              </div>
+            ) : !browsed && live.working && (
+              <div className="terminal-reader-working terminal-reader-agent-dock-working" role="status">
+                <span className="terminal-reader-working-dots" aria-hidden="true"><i /><i /><i /></span>
+                <span>{workingLine}</span>
+                {(live.working.elapsed || live.working.tokens) && (
+                  <small>{[live.working.elapsed, live.working.tokens && t("terminal.reader.workingTokens", { count: live.working.tokens })].filter(Boolean).join(" · ")}</small>
+                )}
+                <button
+                  type="button"
+                  className="terminal-reader-stop"
+                  onClick={sessionStop}
+                  disabled={subagentStopping}
+                  title={t(subagentsAtWork.length > 0 ? "terminal.reader.stopWithSubagentsHint" : "terminal.reader.stopHint")}
+                >
+                  {subagentStopping ? t("terminal.reader.subagentStopping") : t("terminal.reader.stop")}
+                </button>
+                {subagentStopNote}
+              </div>
+            )}
+            agents={dockAgents}
+            phases={dockPhases}
+            earlier={openStep ? 0 : agentsEarlier}
+            active={visible && shown}
+            listOpen={subagentListOpen}
+            onListOpen={setSubagentListOpen}
+            listId={subagentListId}
+            onPick={pickDocked}
+            onEarlier={showEarlier}
+            main={openStep ? { label: upName, title: backLabel, onUp: subagentUp } : undefined}
+          /></div>}
           </div>
         </div>
         </ReaderAnswerFilesContext.Provider>
@@ -4039,92 +4118,6 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
         )}
       </div>
       </>, streamHost)}
-      {/* Pinned under the chat, outside its scroller: the working row and the
-          subagents at work (`ReaderSubagentDock`). Over Chat only: under
-          Diffs or Data the dock status line and the top bar's menus stand
-          for it. It floats over the chat's bottom edge from a zero-height
-          anchor (the turns keep room for it at their end), so a turn starting
-          or ending never shrinks the chat and moves what the user reads. */}
-      {!panelShown && <div className="terminal-reader-agent-dock-anchor"><ReaderSubagentDock
-        working={openStep ? !browsed && subagentWorking && (
-          <div className="terminal-reader-working terminal-reader-agent-dock-working" role="status">
-            <span className="terminal-reader-working-dots" aria-hidden="true"><i /><i /><i /></span>
-            <span>{subagentModel ? t("terminal.reader.workingModel", { model: subagentModel }) : t("terminal.reader.working")}</span>
-            {subagentFacts && <small>{subagentFacts} <UntestedTag id="terminal.reader.subagentWorkingFacts" /></small>}
-            <UntestedTag id="terminal.reader.subagentWorking" />
-            {/* OpenCode stops the one subagent through its Subagents panel.
-                Elsewhere Esc stops the session's turn: nothing to stop while
-                only a background subagent works on. */}
-            {openHelper ? (
-              <>
-                <button type="button" className="terminal-reader-stop" onClick={stopHelper} title={t("tabHelper.stopHint")}>
-                  {t("terminal.reader.stop")}
-                </button>
-                <button type="button" className="terminal-reader-stop" onClick={() => useTabHelpersStore.getState().view(openHelper.id)} title={t("tabHelper.terminalHint")}>
-                  {t("tabHelper.terminal")}
-                </button>
-                <button type="button" className="terminal-reader-stop" onClick={() => void endTabHelper(openHelper.id).catch(() => {})} title={t("tabHelper.endHint")}>
-                  {t("tabHelper.end")}
-                </button>
-                <UntestedTag id="tabs.mcp.helperDock" />
-              </>
-            ) : openStep.helper ? null : stopOpenSubagent ? (
-              <button type="button" className="terminal-reader-stop" onClick={stopOpenSubagent} disabled={subagentStopping} title={t("terminal.reader.subagentStopHint")}>
-                {subagentStopping ? t("terminal.reader.subagentStopping") : t("terminal.reader.stop")}
-                <UntestedTag id="terminal.reader.openCodeSubagentStop" />
-              </button>
-            ) : live.working && (
-              <button type="button" className="terminal-reader-stop" onClick={stop} title={t("terminal.reader.stopHint")}>
-                {t("terminal.reader.stop")}
-              </button>
-            )}
-            {subagentStopNote}
-          </div>
-        ) : !browsed && !live.working && stopAllSubagents ? (
-          <div className="terminal-reader-working terminal-reader-agent-dock-working" role="status">
-            <span className="terminal-reader-working-dots" aria-hidden="true"><i /><i /><i /></span>
-            <span>{t("terminal.reader.subagentsAtWork", { count: subagentsAtWork.length })}</span>
-            <button type="button" className="terminal-reader-stop" onClick={stopAllSubagents} disabled={subagentStopping} title={t("terminal.reader.stopAllSubagentsHint")}>
-              {subagentStopping ? t("terminal.reader.subagentStopping") : t("terminal.reader.stopAllSubagents")}
-            </button>
-            <UntestedTag id="terminal.reader.openCodeSubagentStop" />
-            {subagentStopNote}
-          </div>
-        ) : !browsed && live.working && (
-          <div className="terminal-reader-working terminal-reader-agent-dock-working" role="status">
-            <span className="terminal-reader-working-dots" aria-hidden="true"><i /><i /><i /></span>
-            <span>{workingLine}</span>
-            {workingStep && (
-              <button type="button" className="terminal-reader-working-step" title={t("terminal.reader.work.jump")} onClick={() => setWorkJump((n) => n + 1)}>
-                <b>{workingStep.tool}</b> {stepText(workingStep)} <UntestedTag id="terminal.reader.workBlock" />
-              </button>
-            )}
-            {(live.working.elapsed || live.working.tokens) && (
-              <small>{[live.working.elapsed, live.working.tokens && t("terminal.reader.workingTokens", { count: live.working.tokens })].filter(Boolean).join(" · ")}</small>
-            )}
-            <button
-              type="button"
-              className="terminal-reader-stop"
-              onClick={sessionStop}
-              disabled={subagentStopping}
-              title={t(subagentsAtWork.length > 0 ? "terminal.reader.stopWithSubagentsHint" : "terminal.reader.stopHint")}
-            >
-              {subagentStopping ? t("terminal.reader.subagentStopping") : t("terminal.reader.stop")}
-            </button>
-            {subagentStopNote}
-          </div>
-        )}
-        agents={dockAgents}
-        phases={dockPhases}
-        earlier={openStep ? 0 : agentsEarlier}
-        active={visible && shown}
-        listOpen={subagentListOpen}
-        onListOpen={setSubagentListOpen}
-        listId={subagentListId}
-        onPick={pickDocked}
-        onEarlier={showEarlier}
-        main={openStep ? { label: upName, title: backLabel, onUp: subagentUp } : undefined}
-      /></div>}
       {/* Diffs or Data in place of the chat, which `.panel-open` hides without
           unmounting it: inside the Reader, so the composer under them is the
           same one. Beside the stream, never in it: none of the chat's

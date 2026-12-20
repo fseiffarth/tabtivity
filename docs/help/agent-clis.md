@@ -502,7 +502,9 @@ Chat when OpenCode or Claude Code drives it.
   edited and failures; each call has a verb, its subject and result. Click
   (or tap) a row to open its detail: the reasoning that led to it, a
   command's output, a search's hits or the error. Edits have a **Diff**
-  button.
+  button. A Claude or Codex command's output is cut to its last lines; on
+  the desktop, **Show full output** under it reads the whole output (up to
+  the last 512 KB) from the conversation, and **Show less** goes back.
 - A prompt still queued behind a busy turn shows **Send now** (Claude sends
   it into the turn with its own Ctrl+X Ctrl+S, so a running command moves to
   the background; Codex takes it in at its next step; OpenCode stops the turn)

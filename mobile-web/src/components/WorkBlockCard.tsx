@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useT, type TranslationKey } from "../../../src/lib/i18n";
 import { workingElapsed } from "../terminal/subagents";
+import type { StepOutput } from "../api";
 import type { TurnStep } from "../terminal/transcriptTurns";
 import { callSubject, hasDetail, stepDuration, stepKind, type StepKind, type WorkBlock, type WorkItem } from "../terminal/workSteps";
 
@@ -8,8 +9,9 @@ import { callSubject, hasDetail, stepDuration, stepKind, type StepKind, type Wor
  * A local-model turn's work as one card (`workSteps`), shared by the desktop
  * Reader and the phone's Chat: a header that sums it up (time, calls, files
  * edited with +/−, failures) and a timeline of its calls, reasoning and the
- * words between them. Open while the turn works, folded once it is done; a
- * fold the reader chose by hand stays. A tap anywhere on a row opens its
+ * words between them. Folded by default, working or done; a fold the reader
+ * chose by hand stays, and one chosen while a turn works carries to the next
+ * turns' blocks. A tap anywhere on a row opens its
  * detail (the reasoning that led to the call, a shell's command and output
  * tail, a search's hits, an error, a folded run's calls).
  * With `keys`, j/k (↑/↓) walk the rows, Enter opens one and Esc hands the
@@ -58,8 +60,6 @@ export interface WorkBlockCardProps {
   block: WorkBlock;
   /** The turn this block belongs to is still at work. */
   live: boolean;
-  /** Now (epoch ms), for a live block's time. */
-  now: number;
   /** Draws words the agent wrote between calls (the chat's answer text). */
   renderText: (text: string, cut: boolean) => ReactNode;
   /** Draws a call's subject: a file link where the chat has one. */
@@ -73,14 +73,43 @@ export interface WorkBlockCardProps {
   jump?: number;
   /** The untested pill, drawn in the header. */
   untested?: ReactNode;
+  /** Reads a call's whole output by its `full` id (desktop): a row whose
+   * detail was cut offers "Show full output". */
+  loadOutput?: (call: string) => Promise<StepOutput | null>;
+  /** The untested pill beside "Show full output". */
+  wholeUntested?: ReactNode;
 }
 
-export function WorkBlockCard({ block, live, now, renderText, renderSubject, onDiff, keys = false, onLeave, jump = 0, untested }: WorkBlockCardProps) {
+/** A row's whole output, as far as it was asked for. */
+type WholeOutput = { state: "loading" } | { state: "missing" } | { state: "shown"; output: StepOutput } | { state: "hidden"; output: StepOutput };
+
+/** The fold the reader last chose on a block still at work: a new block starts
+ * the same way. Folded until they open one, then open until they fold one. */
+let liveFolded = true;
+
+/** Back to the folded default (tests). */
+export function resetLiveFold() {
+  liveFolded = true;
+}
+
+export function WorkBlockCard({ block, live, renderText, renderSubject, onDiff, keys = false, onLeave, jump = 0, untested, loadOutput, wholeUntested }: WorkBlockCardProps) {
   const t = useT();
   /** The reader's own fold, once chosen: it outlasts the turn's end. */
   const [chosen, setChosen] = useState<boolean | null>(null);
-  const open = chosen ?? live;
+  const open = chosen ?? (live && !liveFolded);
   const [details, setDetails] = useState<ReadonlySet<string>>(() => new Set());
+  /** Rows whose whole output was asked for, by row key. */
+  const [wholes, setWholes] = useState<ReadonlyMap<string, WholeOutput>>(() => new Map());
+  const setWhole = (key: string, whole: WholeOutput) => setWholes((was) => new Map(was).set(key, whole));
+  const toggleWhole = (key: string, call: string) => {
+    const was = wholes.get(key);
+    if (was?.state === "loading") return;
+    if (was?.state === "shown") return setWhole(key, { state: "hidden", output: was.output });
+    if (was?.state === "hidden") return setWhole(key, { state: "shown", output: was.output });
+    if (!loadOutput) return;
+    setWhole(key, { state: "loading" });
+    void loadOutput(call).catch(() => null).then((output) => setWhole(key, output ? { state: "shown", output } : { state: "missing" }));
+  };
   const rootRef = useRef<HTMLElement>(null);
   const jumped = useRef(jump);
   useEffect(() => {
@@ -92,11 +121,12 @@ export function WorkBlockCard({ block, live, now, renderText, renderSubject, onD
   }, [jump]);
 
   const { summary } = block;
-  const time = live
-    ? (summary.startedAt !== undefined ? workingElapsed(new Date(summary.startedAt).toISOString(), now) : undefined)
-    : (summary.startedAt !== undefined && summary.endedAt !== undefined ? workingElapsed(new Date(summary.startedAt).toISOString(), summary.endedAt) : undefined);
+  // A live block names no time: the working row under it counts the turn's,
+  // and two clocks side by side read as one counting wrong.
+  const time = !live && summary.startedAt !== undefined && summary.endedAt !== undefined
+    ? workingElapsed(new Date(summary.startedAt).toISOString(), summary.endedAt) : undefined;
   const headline = live
-    ? (time ? t("terminal.reader.work.working", { time }) : t("terminal.reader.work.workingNoTime"))
+    ? t("terminal.reader.work.workingNoTime")
     : (time ? t("terminal.reader.work.worked", { time }) : t("terminal.reader.work.workedNoTime"));
   const openable = block.items.filter((item): item is CallItem | Extract<WorkItem, { kind: "thinking" }> =>
     (item.kind === "calls" && hasDetail(item)) || item.kind === "thinking");
@@ -137,6 +167,8 @@ export function WorkBlockCard({ block, live, now, renderText, renderSubject, onD
     const facts = step.facts;
     const detail = hasDetail(item);
     const shown = details.has(item.key);
+    const whole = wholes.get(item.key);
+    const fullCall = facts?.full;
     const meta: ReactNode[] = [];
     if (step.error) meta.push(<span key="failed" className="work-block-meta bad">{t("terminal.reader.stepFailed")}</span>);
     else if (!step.running && !many) {
@@ -190,7 +222,7 @@ export function WorkBlockCard({ block, live, now, renderText, renderSubject, onD
         {detail && shown && item.thought && (
           <p className="work-block-thinking">{item.thought.text}{item.thought.cut && "…"}</p>
         )}
-        {detail && shown && (many || facts?.detail || facts?.command) && (
+        {detail && shown && (many || facts?.detail || facts?.command || facts?.full) && (
           many ? (
             <ol className="work-block-group">
               {item.steps.map((one, index) => (
@@ -200,10 +232,26 @@ export function WorkBlockCard({ block, live, now, renderText, renderSubject, onD
               ))}
             </ol>
           ) : (
-            <pre className="work-block-detail">
-              {facts?.command && <span className="work-block-command">$ {facts.command}{"\n"}</span>}
-              {facts?.detail}
-            </pre>
+            <>
+              <pre className={whole?.state === "shown" ? "work-block-detail whole" : "work-block-detail"}>
+                {facts?.command && <span className="work-block-command">$ {facts.command}{"\n"}</span>}
+                {whole?.state === "shown" ? whole.output.text : facts?.detail}
+              </pre>
+              {fullCall && loadOutput && (
+                <div className="work-block-whole">
+                  {whole?.state === "shown" && whole.output.cut && <span className="work-block-meta">{t("terminal.reader.work.wholeCut")}</span>}
+                  {whole?.state === "missing"
+                    ? <span className="work-block-meta">{t("terminal.reader.work.wholeMissing")}</span>
+                    : (
+                      <button type="button" className="work-block-whole-toggle" disabled={whole?.state === "loading"} aria-expanded={whole?.state === "shown"}
+                        onClick={() => toggleWhole(item.key, fullCall)}>
+                        {t(whole?.state === "loading" ? "terminal.reader.work.wholeLoading" : whole?.state === "shown" ? "terminal.reader.work.wholeLess" : "terminal.reader.work.wholeShow")}
+                      </button>
+                    )}
+                  {wholeUntested}
+                </div>
+              )}
+            </>
           )
         )}
       </li>
@@ -213,7 +261,10 @@ export function WorkBlockCard({ block, live, now, renderText, renderSubject, onD
   return (
     <section ref={rootRef} className={`work-block${open ? " open" : ""}${live ? " live" : ""}`} aria-label={t("terminal.reader.work.region")} onKeyDown={keys ? onKey : undefined}>
       <div className="work-block-head">
-        <button type="button" className="work-block-toggle" aria-expanded={open} onClick={() => setChosen(!open)}>
+        <button type="button" className="work-block-toggle" aria-expanded={open} onClick={() => {
+          if (live) liveFolded = open;
+          setChosen(!open);
+        }}>
           <span className="work-block-chevron" aria-hidden="true">{open ? "▾" : "▸"}</span>
           <span className={`work-block-state${live ? " live" : summary.failed ? " bad" : ""}`} aria-hidden="true" />
           <b>{headline}</b>

@@ -498,7 +498,6 @@ const TranscriptTurns = memo(function TranscriptTurns({ entries, part, cutLabel,
         <WorkBlockCard
           block={block}
           live={blockLive(block, turns, busy)}
-          now={now.getTime()}
           renderText={(text, cut) => <><AnswerText text={text} links={links} paths={answerFiles?.links} />{cut && <small className="transcript-cut">{cutLabel}</small>}</>}
           renderSubject={(_step, text) => answerFiles?.links.get(text)
             ? <button type="button" className="work-block-path" onClick={() => openPath(text)}>{text}</button>
@@ -3047,7 +3046,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
                 background subagent works on. */}
             {sessionBusy && stopButton}
           </div>}
-          <RunningShells shells={shownShells(subTranscript.shells, subagentWorking)} untested={shellsUntested} onShowTerminal={() => setView("terminal")} />
+          <RunningShells shells={shownShells(subTranscript.shells)} untested={shellsUntested} onShowTerminal={() => setView("terminal")} />
         </div>}
   </>;
   const shownBranch = statusBranch ?? linkedBranch ?? cwdBranch;
@@ -3374,7 +3373,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
                     </small>}
                     {stopButton}
                   </div>}
-                  <RunningShells shells={shownShells(transcript?.shells, sessionBusy)} untested={shellsUntested} onShowTerminal={() => setView("terminal")} />
+                  <RunningShells shells={shownShells(transcript?.shells)} untested={shellsUntested} onShowTerminal={() => setView("terminal")} />
                   {/* A prompt sent while the agent worked waits below its work
                       until the desktop types it in: not taken yet. */}
                   {/* Both act on the CLI's whole queue, so every queued bubble

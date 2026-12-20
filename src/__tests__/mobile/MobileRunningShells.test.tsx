@@ -10,10 +10,9 @@ const waiting: RunningShell = { command: "", description: "Run the tests" };
 const background: RunningShell = { command: "", background: true };
 
 describe("the phone chat's running shells", () => {
-  it("shows a shell the agent waits on only while it works, a background one always", () => {
-    expect(shownShells([waiting, background], true)).toEqual([waiting, background]);
-    expect(shownShells([waiting, background], false)).toEqual([background]);
-    expect(shownShells(undefined, true)).toEqual([]);
+  it("shows only background shells: the work block says one the agent waits on", () => {
+    expect(shownShells([waiting, background])).toEqual([background]);
+    expect(shownShells(undefined)).toEqual([]);
   });
 
   it("names each shell by its description and says which run in the background", () => {

@@ -1019,11 +1019,14 @@ describe("the Reader's subagents", () => {
     term = fakeTerminal(["> survey", "", "✻ Thinking… (9s · esc to interrupt)", ">", "~/p (develop) · Opus 4.1 · 85% context left"]);
     registerTerminal("p:agent-1", term);
     reader(host);
-    // The session's working row sits in the dock, outside the scrolling chat.
+    // The session's working row sits in the dock, the chat's sticky last row.
     const sessionRow = (await screen.findByText("Opus is working…")).closest(".terminal-reader-working")!;
     expect(sessionRow.closest(".terminal-reader-agent-dock")).not.toBeNull();
     expect(sessionRow.classList.contains("terminal-reader-agent-dock-working")).toBe(true);
-    expect(sessionRow.closest(".terminal-reader-list")).toBeNull();
+    const slot = sessionRow.closest(".terminal-reader-agent-dock-slot")!;
+    expect(slot).not.toBeNull();
+    expect(slot.parentElement?.lastElementChild).toBe(slot);
+    expect(slot.parentElement?.classList.contains("terminal-reader-turns")).toBe(true);
     // A pill for the one at work, with its dots; the two others fold into done.
     const pills = [...dock()!.querySelectorAll<HTMLButtonElement>(".terminal-reader-agent-pill:not(.done):not(.main)")];
     expect(pills.map((pill) => pill.querySelector(".terminal-reader-agent-pill-task")?.textContent)).toEqual(["Find the parser"]);
@@ -1580,15 +1583,26 @@ describe("the Reader's live rows", () => {
     expect(written).toEqual(["\u001b"]);
   });
 
-  it("shows the shell at work under the working row, and its whole command on a click", async () => {
-    const command = "cargo test -q --manifest-path src-tauri/Cargo.toml \\\n  -- --test-threads=1";
+  it("leaves a shell the agent waits on to the work block, even while it works", async () => {
     invoke.mockImplementation((name: string) => Promise.resolve(name === "agent_tab_transcript"
-      ? { ...transcript, shells: [{ command, description: "Run the backend tests", at: "2026-09-30T08:03:00Z" }] }
+      ? { ...transcript, shells: [{ command: "sleep 999", description: "Wait for the gates" }] }
       : []));
     term = fakeTerminal(["> fix it", "", "✻ Thinking… (9s · ↓ 1.2k tokens · esc to interrupt)", "> ", "  ? for shortcuts"]);
     registerTerminal("p:agent-1", term);
     reader(host);
-    const line = await screen.findByText("Shell is running…");
+    await screen.findByText("Agent is working…");
+    expect(screen.queryByText("Shell is running…")).toBeNull();
+  });
+
+  it("shows a background shell under the working row, and its whole command on a click", async () => {
+    const command = "cargo test -q --manifest-path src-tauri/Cargo.toml \\\n  -- --test-threads=1";
+    invoke.mockImplementation((name: string) => Promise.resolve(name === "agent_tab_transcript"
+      ? { ...transcript, shells: [{ command, description: "Run the backend tests", at: "2026-09-30T08:03:00Z", background: true }] }
+      : []));
+    term = fakeTerminal(["> fix it", "", "✻ Thinking… (9s · ↓ 1.2k tokens · esc to interrupt)", "> ", "  ? for shortcuts"]);
+    registerTerminal("p:agent-1", term);
+    reader(host);
+    const line = await screen.findByText("Background shell running…");
     const toggle = line.closest("button")!;
     expect(toggle.textContent).toMatch(/Run the backend tests/);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");

@@ -294,7 +294,8 @@ export function stepDuration(ms: number | undefined): string {
 }
 
 /** Whether a row has detail to open: an output, hits or an error, a
- * command, a folded run's own calls, or the reasoning that led to it. */
+ * command, a whole output to read, a folded run's own calls, or the
+ * reasoning that led to it. */
 export function hasDetail(item: Extract<WorkItem, { kind: "calls" }>): boolean {
-  return item.steps.length > 1 || !!item.thought || item.steps.some((step) => !!step.facts?.detail || !!step.facts?.command);
+  return item.steps.length > 1 || !!item.thought || item.steps.some((step) => !!step.facts?.detail || !!step.facts?.command || !!step.facts?.full);
 }

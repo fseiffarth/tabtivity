@@ -2877,11 +2877,14 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
 /* The files a prompt sent from the phone (`ReaderInbox`, the phone's
    `InboxAlbum`): pictures as one album above the words, other files as slim
    cards. Built from the theme's tokens; the markup and class names are the
-   phone's, so the two stay one component. */
+   phone's, so the two stay one component. The max-width holds the size in a
+   prompt bubble too, whose `flex: 0 0 100%` on its pictures would otherwise
+   stretch them to a long prompt's width across the full-width Chat. */
 .terminal-reader-turn .inbox-album {
   display: grid;
   gap: 4px;
   width: min(300px, 60vw);
+  max-width: min(300px, 60vw);
   margin-bottom: 6px;
 }
 .terminal-reader-turn .inbox-album:last-child {
@@ -3219,6 +3222,24 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
   overflow-wrap: anywhere;
 }
 .work-block-command { color: var(--text-primary); }
+.work-block-detail.whole { max-height: 32em; }
+.work-block-whole {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  margin: -2px 6px 6px 34px;
+  font-size: var(--text-xs, 11px);
+}
+.work-block-whole-toggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: var(--cur-pointer, pointer);
+}
+.work-block-whole-toggle:hover { text-decoration: underline; }
+.work-block-whole-toggle:disabled { color: var(--text-muted); cursor: var(--cur-default, default); text-decoration: none; }
 .work-block-group {
   margin: 0 6px 6px 34px;
   padding: 0 0 0 var(--space-3);
@@ -3240,25 +3261,6 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
 }
 .work-block-text { padding: 4px 6px 4px 34px; color: var(--text-primary); }
 .work-block-dropped { padding: 3px 6px 3px 34px; color: var(--text-muted); font-size: var(--text-xs, 11px); }
-/* The dock's working chip names the call at work; a click opens its block. */
-button.terminal-reader-working-step {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: var(--cur-pointer, pointer);
-}
-button.terminal-reader-working-step:hover { color: var(--text-primary); text-decoration: underline; }
-.terminal-reader-working-step > b { font-weight: 600; }
-.terminal-reader-agent-dock-working > button.terminal-reader-working-step {
-  flex: 0 100 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 /* The model a turn's final answer ran on, where it differs from the turn before. */
 .terminal-reader-model-chip {
   display: block;
@@ -3996,25 +3998,33 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   padding: 6px calc(var(--reader-margin, 0px) + 18px);
 }
 .terminal-reader-agent-dock:empty { display: none; }
-/* The dock floats over the chat's bottom edge from this zero-height anchor, so
-   it coming and going with every turn never resizes the chat's scroller; the
-   turns keep its height free at their end, so the newest line is never under
-   it once scrolled to the bottom. The fill is the Reader's own. */
-.terminal-reader-agent-dock-anchor {
-  position: relative;
-  flex: none;
-  height: 0;
-  z-index: 3;
-}
-.terminal-reader-agent-dock-anchor > .terminal-reader-agent-dock {
-  position: absolute;
-  left: 0;
-  right: 0;
+/* The dock's slot: the chat's last row, sticky at the scroller's bottom edge,
+   so it sits right under the newest work block in a short chat and stays in
+   sight over the chat's bottom when scrolled up. The slot holds the dock's
+   height with or without a turn running, so it coming and going never moves
+   what the user reads. It reaches across the turns' side padding; empty, it
+   lets presses through to the chat under it. The fill is the Reader's own. */
+.terminal-reader-agent-dock-slot {
+  position: sticky;
   bottom: 0;
-  background: var(--reader-page);
+  z-index: 3;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 48px;
+  margin: 0 calc(-1 * (var(--reader-margin, 0px) + 18px + min(var(--reader-margin, 0px), 18px))) -24px;
+  pointer-events: none;
 }
-.terminal-reader:has(> .terminal-reader-agent-dock-anchor) .terminal-reader-turns {
-  padding-bottom: 54px;
+.terminal-reader-agent-dock-slot > .terminal-reader-agent-dock {
+  flex: 1 0 auto;
+  background: var(--reader-page);
+  pointer-events: auto;
+}
+/* The Subagents list opens down when the chat above has no room for it
+   (`ReaderSubagentDock`). */
+.terminal-reader-agents-done .terminal-reader-subagent-list.below {
+  top: calc(100% + 6px);
+  bottom: auto;
 }
 /* The stream's working row, minus its stream-only layout. It keeps its width
    while there is room; in a narrow pane its words ellipsise (the facts first)
