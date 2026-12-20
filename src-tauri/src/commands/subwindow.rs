@@ -995,9 +995,13 @@ fn present_on_monitor(app: &AppHandle, label: &str, monitor: MonitorRect, size: 
             spawn_first_paint_nudge(on_main.clone(), label);
             return;
         };
+        let target_rect = gtk::gdk::Display::default()
+            .and_then(|d| d.monitor(index))
+            .map(|m| gdk_monitor_rect(&m))
+            .or(fallback);
         {
             let d = gtk::gdk::Display::default();
-            let target_size = d.as_ref().and_then(|d| d.monitor(index)).map(|m| gdk_monitor_rect(&m));
+            let target_size = target_rect;
             say(format!(
                 "start target={index}/{} ({}x{}) saved screen {} size={:?}",
                 d.as_ref().map_or(0, |d| d.n_monitors()),
@@ -1007,20 +1011,29 @@ fn present_on_monitor(app: &AppHandle, label: &str, monitor: MonitorRect, size: 
                 size,
             ));
         }
-        // Sized on the screen that is gone: no larger than the one it lands on.
-        let size = match (size, fallback) {
+        // Measured against the screen it is aimed at, every time (not only when
+        // its own screen is gone): Mutter pushes a window too big for that
+        // screen's work area across the edges onto the next screen, so a
+        // popout that filled its screen came back on another one, a little
+        // wider each round (seen live: 1920 → 1926 px on a 1920 px screen).
+        // One that fills the screen is maximized there instead; any other is
+        // capped to it.
+        let plan = match (size, target_rect) {
             (Some(size), Some(rect)) => {
                 let scale = win.scale_factor().unwrap_or(1.0);
-                Some(fit_size_to(size, rect, scale))
+                Some(respawn_restore(size, rect, scale))
             }
-            (size, _) => size,
+            (Some(size), None) => Some(RespawnRestore::Size(size)),
+            (None, _) => None,
         };
         let restore = {
-            let win = win.clone();
-            move || {
-                if let Some(size) = size {
+            let (win, gtk_win) = (win.clone(), gtk_win.clone());
+            move || match plan {
+                Some(RespawnRestore::Size(size)) => {
                     let _ = win.set_size(size);
                 }
+                Some(RespawnRestore::Maximize) => gtk_win.maximize(),
+                None => {}
             }
         };
         use std::cell::Cell;
@@ -1204,6 +1217,38 @@ fn fit_size_to(size: Size, monitor: MonitorRect, scale: f64) -> Size {
     }
 }
 
+/// What a respawned popout gets once it has left fullscreen on its screen.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum RespawnRestore {
+    Size(Size),
+    Maximize,
+}
+
+/// Logical px a saved size may fall short of its screen and still count as
+/// filling it: the panels (GNOME's top bar, a dock) a client cannot measure on
+/// Wayland, where GTK's work area is the whole screen.
+#[cfg(any(target_os = "linux", test))]
+const FILLS_SCREEN_SLACK: (u32, u32) = (64, 128);
+
+/// `size` restored on `monitor` (GDK's logical rect, `scale` to physical px):
+/// maximized when it fills the screen, which is where Mutter would otherwise
+/// push it off onto a neighbour, else capped to the screen.
+#[cfg(any(target_os = "linux", test))]
+fn respawn_restore(size: Size, monitor: MonitorRect, scale: f64) -> RespawnRestore {
+    let (w, h) = match size {
+        Size::Physical(p) => (f64::from(p.width) / scale, f64::from(p.height) / scale),
+        Size::Logical(l) => (l.width, l.height),
+    };
+    let fills = w + f64::from(FILLS_SCREEN_SLACK.0) >= f64::from(monitor.w)
+        && h + f64::from(FILLS_SCREEN_SLACK.1) >= f64::from(monitor.h);
+    if fills {
+        RespawnRestore::Maximize
+    } else {
+        RespawnRestore::Size(fit_size_to(size, monitor, scale))
+    }
+}
+
 #[cfg(not(target_os = "linux"))]
 fn present_on_monitor(app: &AppHandle, label: &str, _monitor: MonitorRect, _size: Option<Size>) {
     spawn_first_paint_nudge(app.clone(), label.to_string());
@@ -1258,7 +1303,8 @@ fn fit_detached_bounds(
 /// rect to the monitors would measure it against the ORIGIN monitor and shrink
 /// a big popout to that one's size; and the compositor drops a position
 /// anyway. The size was real on the screen the popout comes back to
-/// (`present_on_monitor`); a screen that is gone caps it there (`fit_size_to`).
+/// (`present_on_monitor`), which measures it against that screen: one that
+/// fills it is maximized there, any other capped to it (`respawn_restore`).
 fn wayland_detached_fit(width: Option<f64>, height: Option<f64>) -> (Option<Position>, Option<Size>) {
     (None, detached_size(width, height))
 }
@@ -2722,6 +2768,37 @@ mod tests {
         );
         let small = Size::Physical(PhysicalSize::new(900, 640));
         assert_eq!(fit_size_to(small, laptop, 1.0), small);
+    }
+
+    #[test]
+    fn a_respawn_that_fills_its_screen_is_maximized_there() {
+        let screen = MonitorRect { x: 0, y: 0, w: 1920, h: 1080 };
+        // The live case: a screen-filling popout, a little wider each round.
+        for w in [1920, 1922, 1926] {
+            let size = Size::Physical(PhysicalSize::new(w, 1080));
+            assert_eq!(respawn_restore(size, screen, 1.0), RespawnRestore::Maximize);
+        }
+        // Maximized under GNOME's top bar last time: still fills it.
+        let under_bar = Size::Physical(PhysicalSize::new(1920, 1048));
+        assert_eq!(respawn_restore(under_bar, screen, 1.0), RespawnRestore::Maximize);
+        // Scaled: 2880x1620 physical at 1.5 is the whole 1920x1080 screen.
+        let scaled = Size::Physical(PhysicalSize::new(2880, 1620));
+        assert_eq!(respawn_restore(scaled, screen, 1.5), RespawnRestore::Maximize);
+    }
+
+    #[test]
+    fn a_respawn_smaller_than_its_screen_keeps_its_size_capped_to_it() {
+        let screen = MonitorRect { x: 0, y: 0, w: 1920, h: 1080 };
+        let half = Size::Physical(PhysicalSize::new(960, 1080));
+        assert_eq!(respawn_restore(half, screen, 1.0), RespawnRestore::Size(half));
+        let ordinary = Size::Physical(PhysicalSize::new(1200, 800));
+        assert_eq!(respawn_restore(ordinary, screen, 1.0), RespawnRestore::Size(ordinary));
+        // Full width, short: capped to the screen's width, not maximized.
+        let wide = Size::Physical(PhysicalSize::new(2400, 600));
+        assert_eq!(
+            respawn_restore(wide, screen, 1.0),
+            RespawnRestore::Size(Size::Physical(PhysicalSize::new(1920, 600)))
+        );
     }
 
     #[test]
