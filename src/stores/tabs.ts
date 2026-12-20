@@ -20,7 +20,7 @@ import { useSettingsStore } from "./settings";
 import { basename, relativePathWithin, resolvePath, samePath } from "../lib/paths";
 import { getDetachedWindowContext, type DetachedWindowContext } from "./detachedContext";
 import { usePopoutViewStore } from "./popoutView";
-import { closePdfPresentWindows } from "../lib/window/closePdfPresent";
+import { switchPresentScope } from "../lib/window/presentScope";
 import { currentTabCommand } from "../lib/brandMigration";
 import { noteRestoredStopped, restoresStopped } from "../lib/agents/agentTabStopMarks";
 import { ASSISTANT_SCOPE, readAssistantLaunch } from "../lib/assistant";
@@ -1278,9 +1278,10 @@ export const useTabsStore = create<TabsStore>((set, get) => ({
         .then(() => {
           if (get().scope === scope) get().respawnDetachedForScope(scope);
         });
-      // A PDF presented fullscreen belongs to a tab of the scope just left;
-      // unlike a popout it is closed, not parked (see `closePdfPresent`).
-      void closePdfPresentWindows();
+      // A PDF presented fullscreen or a deck talk belongs to a tab of the scope
+      // just left: it goes away (PDF closed, talk hidden) and comes back when
+      // that scope does (see `presentScope`).
+      void switchPresentScope(prev, scope, () => get().scope === scope);
     }
     set((s) => {
       const tabs = s.tabsByScope[scope] ?? [];

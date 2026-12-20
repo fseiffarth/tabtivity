@@ -33,6 +33,7 @@ import {
 import { useT, type TranslationKey } from "../../../lib/i18n";
 import { basename } from "../../../lib/paths";
 import { UntestedTag } from "../../common/UntestedTag";
+import { PlayIcon, StopIcon } from "../../common/icons/Icon";
 
 export interface DeckAnimateProps {
   slide: Slide;
@@ -44,6 +45,14 @@ export interface DeckAnimateProps {
   onPreviewStep: (step: number) => void;
   /** Turns an absolute path into one relative to the deck, for storage. */
   toDeckRelative: (absolute: string) => string;
+  /** ▶ Play: run this slide's animation on the stage (`DeckAnimatePlayer`). */
+  onPlay?: () => void;
+  playing?: boolean;
+  /** This slide's place in its Beamer frame (`model.talkFrame`): step k of n;
+   *  `steps` 1 when it is a frame of its own. */
+  frame?: { step: number; steps: number };
+  /** Give this transition to every step of the slide's frame but the last. */
+  onTransitionToFrame?: (transition: Transition) => void;
 }
 
 export const EFFECT_KEYS: Array<{ id: BuildEffect; key: TranslationKey }> = [
@@ -63,6 +72,10 @@ export function DeckAnimate({
   previewStep,
   onPreviewStep,
   toDeckRelative,
+  onPlay,
+  playing = false,
+  frame,
+  onTransitionToFrame,
 }: DeckAnimateProps) {
   const t = useT();
   const ids = [...selection];
@@ -163,6 +176,18 @@ export function DeckAnimate({
       )}
 
       {/* --- preview --- */}
+      {onPlay && (
+        <div className="deck-field-row">
+          <button
+            className={`deck-inspector-btn${playing ? " active" : ""}`}
+            onClick={onPlay}
+            title={t("deckAnimate.playTitle")}
+          >
+            {playing ? <StopIcon /> : <PlayIcon />} {playing ? t("deckAnimate.stopBtn") : t("deckAnimate.playBtn")}
+          </button>
+          <UntestedTag id="deckAnimate.playBtn" />
+        </div>
+      )}
       <div className="deck-field">
         <span>{t("deckAnimate.previewStep", { step: previewStep, total: steps })}</span>
         <input
@@ -192,6 +217,25 @@ export function DeckAnimate({
           <option value="wipe">{t("deckAnimate.transitionWipe")}</option>
         </select>
       </label>
+      {frame && frame.steps > 1 && (
+        <>
+          <p className="deck-inspector-empty">
+            {t("deckAnimate.frameStepNote", { n: frame.step, total: frame.steps })}{" "}
+            <UntestedTag id="deckAnimate.frameStepNote" />
+          </p>
+          {onTransitionToFrame && (
+            <div className="deck-field-row">
+              <button
+                className="deck-inspector-btn"
+                onClick={() => onTransitionToFrame(slide.transition)}
+                title={t("deckAnimate.frameApplyTitle")}
+              >
+                {t("deckAnimate.frameApplyBtn")}
+              </button>
+            </div>
+          )}
+        </>
+      )}
 
       {/* --- interstitial --- */}
       <div className="deck-inspector-head">{t("deckAnimate.afterTitle")}</div>

@@ -14,11 +14,12 @@
 //!
 //! Deliberately NOT a detached subwindow (#42): a popout is a tab group with a
 //! layout, a seed protocol, dock-back, parking and persistence. None of that
-//! applies here — an audience window has no tabs, must survive nothing, and above
-//! all must **not be parked**: `project_runtime::switch` hides a project-owned
-//! window when its project goes inactive, which mid-talk would blank the
-//! projector. So it is registered nowhere and owned only by the presenter that
-//! opened it.
+//! applies here — an audience window has no tabs and must survive nothing, so it
+//! is registered nowhere and owned only by the presenter that opened it. A scope
+//! change still puts a deck talk away: the main window hides its speaker and
+//! audience windows (`presenter_park_talks`) and shows them when that scope comes
+//! back (`presenter_unpark_talks`), the talk running on underneath
+//! (`src/lib/window/presentScope.ts`).
 
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
 
@@ -214,6 +215,8 @@ pub async fn open_presenter_window(
     // Idempotent: presenting the same deck twice re-uses (and re-focuses) the
     // window already on the projector rather than stacking a second one on it.
     if let Some(win) = app.get_webview_window(&label) {
+        // A talk put away by a scope change is hidden: Present shows it again.
+        let _ = win.show();
         let _ = win.set_focus();
         return Ok(label);
     }
@@ -505,6 +508,57 @@ pub fn close_presenter_window(app: AppHandle, label: String) -> Result<(), Strin
         let _ = win.destroy();
     }
     Ok(())
+}
+
+/// A deck talk window a scope change put away, and whether it was fullscreen:
+/// hiding a window need not keep that, so showing it puts it back.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ParkedTalk {
+    pub label: String,
+    pub fullscreen: bool,
+}
+
+/// Whether `label` is a deck talk's window (speaker or audience), as opposed to
+/// a PDF present window, which a scope change closes instead.
+pub fn is_talk_label(label: &str) -> bool {
+    valid_presenter_label(label) && !label.starts_with("present-pdf-")
+}
+
+/// Hide every deck talk window on screen and say which, for the scope being
+/// left. Nothing is closed: the talk (its slide, timer, blank screen) keeps
+/// running hidden until [`presenter_unpark_talks`] shows it again.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub fn presenter_park_talks(app: AppHandle) -> Vec<ParkedTalk> {
+    let mut parked = Vec::new();
+    for (label, win) in app.webview_windows() {
+        if !is_talk_label(&label) || !win.is_visible().unwrap_or(false) {
+            continue;
+        }
+        let fullscreen = win.is_fullscreen().unwrap_or(false);
+        if win.hide().is_ok() {
+            parked.push(ParkedTalk { label, fullscreen });
+        }
+    }
+    parked
+}
+
+/// Show the talk windows [`presenter_park_talks`] hid. A window closed since
+/// (the talk ended) is skipped; a label that is not a talk window is ignored.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub fn presenter_unpark_talks(app: AppHandle, talks: Vec<ParkedTalk>) {
+    for talk in talks {
+        if !is_talk_label(&talk.label) {
+            continue;
+        }
+        let Some(win) = app.get_webview_window(&talk.label) else {
+            continue;
+        };
+        let _ = win.show();
+        if talk.fullscreen && !win.is_fullscreen().unwrap_or(false) {
+            let _ = win.set_fullscreen(true);
+        }
+    }
 }
 
 // ── Keeping the projector awake ──────────────────────────────────────────────
@@ -910,6 +964,24 @@ pub fn privacy_curtain_set(app: AppHandle, ctx: crate::tauri_host::Ctx, up: bool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scope_change_parks_deck_talk_windows_only() {
+        assert!(is_talk_label("present-spk-1a2b"));
+        assert!(is_talk_label("present-1a2b"));
+        // A PDF present window is closed by the scope change, not parked.
+        assert!(!is_talk_label("present-pdf-1a2b"));
+        assert!(!is_talk_label("main"));
+        assert!(!is_talk_label("detached-p1-g-1"));
+    }
+
+    #[test]
+    fn a_parked_talk_crosses_in_camel_case() {
+        let talk = ParkedTalk { label: "present-1a2b".into(), fullscreen: true };
+        let json = serde_json::to_value(&talk).unwrap();
+        assert_eq!(json, serde_json::json!({ "label": "present-1a2b", "fullscreen": true }));
+        assert_eq!(serde_json::from_value::<ParkedTalk>(json).unwrap(), talk);
+    }
 
     #[test]
     fn audience_monitor_index_names_the_chosen_output() {

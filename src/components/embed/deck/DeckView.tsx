@@ -84,6 +84,9 @@ import {
   toFront,
   updateObjects,
   updateSlide,
+  overlayLeads,
+  overlaySteps,
+  type Transition,
 } from "../../../lib/viewers/deck/model";
 import {
   type BasePage,
@@ -121,6 +124,7 @@ import { useDeckFonts } from "./deckFonts";
 import { DeckStage } from "./DeckStage";
 import { DeckInspector } from "./DeckInspector";
 import { DeckAnimate } from "./DeckAnimate";
+import { DeckAnimatePlayer } from "./DeckAnimatePlayer";
 import { DeckNotes } from "./DeckNotes";
 import { DeckTexPanel } from "./DeckTexPanel";
 import { DeckSlideTex, type SlideTexDraft } from "./DeckSlideTex";
@@ -275,6 +279,8 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
   const [picking, setPicking] = useState<null | "new" | "replace">(null);
   const [mode, setMode] = useState<"design" | "animate" | "notes" | "tex" | "deck">("design");
   const [previewStep, setPreviewStep] = useState(0);
+  /** Animate mode's ▶ Play is running on the stage (`DeckAnimatePlayer`). */
+  const [playing, setPlaying] = useState(false);
   const [presenting, setPresenting] = useState(false);
   // A talk in progress keeps a sleepable pane awake (performance plan §5.3):
   // the presenter (and its audience window) is portaled out of this view, so
@@ -329,6 +335,14 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
   /** Mirrors `hold` for the flush paths, which cannot read state. */
   const holdRef = useRef<string | null>(null);
   holdRef.current = hold;
+  /** The hold the author dismissed with "Edit anyway", kept across reloads of
+   *  this deck. A reload (a poll, a rebuild) re-runs `reconcile` and meets the
+   *  same blockers again; re-raising them made the dismissal last only until
+   *  the next one. A different hold still shows. */
+  const dismissedHoldRef = useRef<string | null>(null);
+  /** A write of ours is in flight: the poll must not read its new mtime as a
+   *  foreign write (it would reload, and the reload re-raise the hold). */
+  const writingRef = useRef(false);
   /** Last mtime this view saw on the sidecar itself, so a foreign write (a
    *  second deck tab, or the JSON edited in a text tab beside it) is noticed
    *  rather than silently clobbered (TODO V #116). */
@@ -356,6 +370,10 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
   }, []);
 
   // --- load --------------------------------------------------------------
+  useEffect(() => {
+    dismissedHoldRef.current = null;
+  }, [path, scope]);
+
   useEffect(() => {
     let cancelled = false;
     let opened: PDFDocumentProxy | null = null;
@@ -421,7 +439,8 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
       if (r.ambiguous) {
         blockers.push(t("deckView.ambiguousBlocker"));
       }
-      if (blockers.length) setHold(blockers.join(" "));
+      const held = blockers.join(" ");
+      if (held && held !== dismissedHoldRef.current) setHold(held);
 
       const notes: string[] = [];
       if (parsed.repaired) notes.push(t("deckView.repairedNote", { detail: parsed.repaired }));
@@ -464,6 +483,7 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
     const d = deckRef.current;
     if (!d || !dirtyRef.current || holdRef.current) return;
     setSaving(true);
+    writingRef.current = true;
     try {
       await writeFileBytes(path, new TextEncoder().encode(serializeDeck(d)), scope);
       dirtyRef.current = false;
@@ -475,6 +495,7 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
       // Still dirty — a failed write must not look like a saved one.
       setError(t(describeFileErrorKey(e)));
     } finally {
+      writingRef.current = false;
       setSaving(false);
     }
   }, [path, scope, t]);
@@ -525,6 +546,8 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
     path,
     scope,
     () => {
+      // Our own save, seen between its write and its mtime bookkeeping.
+      if (writingRef.current) return;
       if (dirtyRef.current) {
         setHold(t("deckView.externalChangeHeld"));
       } else {
@@ -969,6 +992,36 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
     setSlideIndex((i) => Math.min(n - 1, Math.max(0, i + delta)));
     setSelection(new Set());
   }, []);
+
+  // A preview belongs to the slide and mode it was started on.
+  useEffect(() => {
+    setPlaying(false);
+  }, [slideIndex, mode]);
+
+  /** Slide → the first slide of its Beamer frame (`model.overlayLeads`): what
+   *  the rail groups and the Animate panel's frame controls act on. */
+  const leads = useMemo(() => (deck ? overlayLeads(deck) : []), [deck]);
+  const frameSteps = useMemo(() => (deck ? overlaySteps(deck) : []), [deck]);
+
+  /** Give `transition` to every page of the current slide's frame but the
+   *  last, whose transition is how the frame is left. One undo step. */
+  const transitionToFrame = useCallback(
+    (transition: Transition) => {
+      const lead = leads[slideIndex];
+      if (lead == null) return;
+      commit((d) => {
+        const members = d.slides.map((_, i) => i).filter((i) => leads[i] === lead);
+        const lastMember = members[members.length - 1];
+        return {
+          ...d,
+          slides: d.slides.map((s, i) =>
+            leads[i] === lead && i !== lastMember ? { ...s, transition } : s,
+          ),
+        };
+      });
+    },
+    [commit, leads, slideIndex],
+  );
 
   const patchSlide = useCallback(
     (patch: (s: import("../../../lib/viewers/deck/model").Slide) => import("../../../lib/viewers/deck/model").Slide) => {
@@ -1554,6 +1607,9 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
   const talkCount = deck ? deck.slides.filter((s) => !s.skip).length : 0;
   const talkIndex =
     deck && slide ? deck.slides.filter((s) => !s.skip).findIndex((s) => s.id === slide.id) : 0;
+  /** Slide `i`'s step within its Beamer frame, or null when it is a frame of
+   *  its own (or skipped): the rail's bracket and badge, the Animate note. */
+  const frameOf = (i: number) => frameSteps[i] ?? null;
 
   if (error) {
     return (
@@ -1844,7 +1900,10 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
           <span>{hold}</span>
           <button
             className="deck-inspector-btn"
-            onClick={() => setHold(null)}
+            onClick={() => {
+              dismissedHoldRef.current = hold;
+              setHold(null);
+            }}
             title={t("deckView.editAnywayTitle")}
           >
             {t("deckView.editAnywayBtn")}
@@ -1873,7 +1932,7 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
               key={s.id}
               className={`deck-rail-item${i === slideIndex ? " active" : ""}${
                 s.skip ? " skipped" : ""
-              }`}
+              }${frameOf(i) ? " in-frame" : ""}${frameOf(i) && leads[i] !== i ? " frame-step" : ""}`}
               role="option"
               aria-selected={i === slideIndex}
               tabIndex={0}
@@ -1896,6 +1955,14 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
                 height={Math.max(1, ((liveRailWidth ?? railWidth) - 12) * (deck.pageHeight / deck.pageWidth))}
               />
               <span className="deck-rail-num">{i + 1}</span>
+              {frameOf(i) && (
+                <span
+                  className="deck-rail-frame"
+                  title={t("deckView.frameStepTitle", { n: frameOf(i)!.step, total: frameOf(i)!.steps })}
+                >
+                  {t("deckView.frameStepBadge", { n: frameOf(i)!.step, total: frameOf(i)!.steps })}
+                </span>
+              )}
               {s.objects.length > 0 && (
                 <span
                   className="deck-rail-badge"
@@ -1996,7 +2063,18 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
           onPointerDown={startRailResize}
         />
 
-        {slide ? (
+        {deck && slide && playing && mode === "animate" ? (
+          <DeckAnimatePlayer
+            key={`play-${slideIndex}`}
+            deck={deck}
+            slideIndex={slideIndex}
+            doc={doc}
+            metrics={metrics}
+            assets={assets}
+            gifs={gifs}
+            onDone={() => setPlaying(false)}
+          />
+        ) : slide ? (
           <DeckStage
             slide={slide}
             doc={doc}
@@ -2116,6 +2194,10 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
             previewStep={previewStep}
             onPreviewStep={setPreviewStep}
             toDeckRelative={toDeckRelative}
+            onPlay={() => setPlaying((p) => !p)}
+            playing={playing}
+            frame={frameOf(slideIndex) ?? undefined}
+            onTransitionToFrame={transitionToFrame}
           />
         ) : (
           <DeckInspector

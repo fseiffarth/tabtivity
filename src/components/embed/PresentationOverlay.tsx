@@ -5,8 +5,9 @@ import { subscribeTauri } from "../../hooks/useTauriListener";
 import { usePresentationStore } from "../../stores/viewers/presentation";
 import { useT, type TranslationKey } from "../../lib/i18n";
 import { CloseIcon, TrashIcon } from "../common/icons/Icon";
-import { type LaserPoint, paintLaserFrame, paintStrokes } from "./laserPaint";
+import { type LaserLine, type LaserPoint, liveLaserLines, paintLaserFrame, paintStrokes } from "./laserPaint";
 import {
+  type InkPoint,
   type InkStroke,
   type PresentInk,
   type PresentReady,
@@ -34,8 +35,9 @@ import {
  *    Strokes live on a `<canvas>` in NORMALIZED (0..1) pane coordinates, so they
  *    rescale when the pane is resized rather than drifting off the content.
  *  - **Laser** — a glowing dot that follows the cursor with a short fading
- *    trail, drawn on its own transient canvas driven by rAF. Nothing it draws
- *    is kept; it exists only while the pointer moves.
+ *    trail, drawn on its own transient canvas driven by rAF. Holding the left
+ *    button draws a laser line that stays lit until the button comes up, then
+ *    fades out slowly (`laserPaint.ts`). Nothing it draws is kept.
  *
  * It is mounted ONCE by `FileViewerPane` over the chosen viewer, so no
  * per-viewer wiring is needed. When no tool is active the whole overlay is
@@ -56,6 +58,13 @@ import {
  */
 
 type Tool = "off" | "marker" | "laser";
+
+/** A laser line, plus its id and slide-fraction copy for the audience window
+ *  (null: no slide was on screen when it began, so it stays on this screen). */
+interface OverlayLaserLine extends LaserLine {
+  id: number;
+  wire: InkPoint[] | null;
+}
 
 /** One completed marker stroke: it carries the color, width and opacity it was
  *  drawn WITH, so changing the menu never restyles marks already on the page. */
@@ -128,6 +137,10 @@ export function PresentationOverlay({ mirrorTo, resetKey }: PresentationOverlayP
   // fading trail so the dot stays lit while the pointer is STILL; null once the
   // cursor leaves the pane.
   const laserPos = useRef<{ x: number; y: number } | null>(null);
+  // Laser lines on screen (pane-local px) and the one the held button draws.
+  const laserLines = useRef<OverlayLaserLine[]>([]);
+  const drawingLine = useRef<OverlayLaserLine | null>(null);
+  const lineId = useRef(0);
   const rafRef = useRef<number | null>(null);
   // Latest tool/strokes/color/width/alpha for callbacks that close over stale state.
   const toolRef = useRef(tool);
@@ -268,6 +281,13 @@ export function PresentationOverlay({ mirrorTo, resetKey }: PresentationOverlayP
     setStrokes((prev) => (prev.length ? [] : prev));
     drawMarker();
     batcherRef.current?.send({ kind: "strokes", strokes: [] });
+    // A laser line belongs to the slide it was drawn over, like a stroke.
+    // (One still held keeps drawing — on this screen only.)
+    if (laserLines.current.length) {
+      laserLines.current = drawingLine.current ? [drawingLine.current] : [];
+      if (drawingLine.current) drawingLine.current.wire = null;
+      batcherRef.current?.send({ kind: "laserClear" });
+    }
   }, [resetKey, drawMarker]);
 
   // ── Mirroring to the audience window ──────────────────────────────────────
@@ -322,8 +342,12 @@ export function PresentationOverlay({ mirrorTo, resetKey }: PresentationOverlayP
       if (trail.current.length || laserPos.current) {
         batcherRef.current?.laser(null, colorRef.current);
       }
+      const held = drawingLine.current;
+      if (held?.wire) batcherRef.current?.line(held.id, held.wire, true);
       trail.current = [];
       laserPos.current = null;
+      laserLines.current = [];
+      drawingLine.current = null;
       if (rafRef.current != null) {
         cancelAnimationFrame(rafRef.current);
         rafRef.current = null;
@@ -335,7 +359,11 @@ export function PresentationOverlay({ mirrorTo, resetKey }: PresentationOverlayP
     }
     const tick = () => {
       const c = laserRef.current;
-      if (c) trail.current = paintLaserFrame(c, trail.current, laserPos.current, colorRef.current, performance.now());
+      const now = performance.now();
+      laserLines.current = liveLaserLines(laserLines.current, now);
+      if (c) {
+        trail.current = paintLaserFrame(c, trail.current, laserPos.current, colorRef.current, now, 1, laserLines.current);
+      }
       rafRef.current = requestAnimationFrame(tick);
     };
     rafRef.current = requestAnimationFrame(tick);
@@ -370,13 +398,42 @@ export function PresentationOverlay({ mirrorTo, resetKey }: PresentationOverlayP
     const p = { x: e.clientX - r.left, y: e.clientY - r.top };
     laserPos.current = p;
     trail.current.push({ ...p, t: performance.now() });
+    const line = drawingLine.current;
+    if (line) line.pts.push(p);
     const batcher = batcherRef.current;
     if (batcher) {
       // The room sees the dot only while it is on the slide.
       const frame = slideRect();
       const f = frame ? toFrame(p.x, p.y, frame) : null;
       batcher.laser(f && onFrame(f) ? f : null, colorRef.current);
+      // A line runs on past the slide's edge, as a marker stroke does there.
+      if (line?.wire && f) {
+        line.wire.push(f);
+        batcher.line(line.id, line.wire, false);
+      }
     }
+  };
+
+  /** Left button down with the laser: start a line at the pointer. */
+  const startLaserLine = () => {
+    lineId.current += 1;
+    // In the deck the line crosses to the room only if it starts on a slide.
+    const line: OverlayLaserLine = {
+      id: lineId.current,
+      pts: [],
+      end: null,
+      wire: batcherRef.current && slideRect() ? [] : null,
+    };
+    drawingLine.current = line;
+    laserLines.current.push(line);
+  };
+
+  const endLaserLine = () => {
+    const line = drawingLine.current;
+    if (!line) return;
+    drawingLine.current = null;
+    line.end = performance.now();
+    if (line.wire) batcherRef.current?.line(line.id, line.wire, true);
   };
 
   const onPointerDown = (e: React.PointerEvent) => {
@@ -396,6 +453,7 @@ export function PresentationOverlay({ mirrorTo, resetKey }: PresentationOverlayP
       batcherRef.current?.draft(draftId.current, draftWire(drawing.current));
       drawMarker();
     } else if (toolRef.current === "laser") {
+      if (e.button === 0) startLaserLine();
       pushLaser(e);
     }
   };
@@ -414,6 +472,7 @@ export function PresentationOverlay({ mirrorTo, resetKey }: PresentationOverlayP
   };
 
   const onPointerUp = () => {
+    endLaserLine();
     if (toolRef.current === "marker" && drawing.current) {
       const s = drawing.current;
       drawing.current = null;
@@ -628,6 +687,7 @@ export function PresentationOverlay({ mirrorTo, resetKey }: PresentationOverlayP
               <CloseIcon />
             </button>
             <UntestedTag id="presentationOverlay.1" />
+            {tool === "laser" && <UntestedTag id="presentationOverlay.laserLine" />}
             {deckMode && <UntestedTag id="presentationOverlay.deck" />}
           </div>
         )}

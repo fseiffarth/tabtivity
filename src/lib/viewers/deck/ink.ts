@@ -121,6 +121,8 @@ export interface InkBatcher {
   laser(p: InkPoint | null, color: string): void;
   /** The in-progress stroke changed (its `pts` grow in place). */
   draft(id: number, stroke: InkStroke): void;
+  /** Laser line `id` grew (its `pts` grow in place) or, `done`, ended. */
+  line(id: number, pts: readonly InkPoint[], done: boolean): void;
   /** Send now, after whatever is pending — order is kept, so a commit is never
    *  overtaken by a late part of the stroke it commits. */
   send(msg: PresentInk): void;
@@ -144,6 +146,9 @@ export function createInkBatcher(
   let draft: { id: number; stroke: InkStroke } | null = null;
   let sentId = -1;
   let sentLen = 0;
+  let line: { id: number; pts: readonly InkPoint[]; done: boolean } | null = null;
+  let lineSentId = -1;
+  let lineSentLen = 0;
 
   const flush = () => {
     if (handle != null) {
@@ -154,6 +159,18 @@ export function createInkBatcher(
       const l = laser;
       laser = null;
       emit({ kind: "laser", color: l.color, pts: l.pts.slice(-MAX_LASER_PTS), head: l.head });
+    }
+    if (line) {
+      const { id, pts, done } = line;
+      line = null;
+      if (id !== lineSentId) {
+        lineSentId = id;
+        lineSentLen = 0;
+      }
+      if (pts.length > lineSentLen || done) {
+        emit({ kind: "laserLine", id, start: lineSentLen, pts: pts.slice(lineSentLen).map(wirePoint), done });
+        lineSentLen = pts.length;
+      }
     }
     if (draft) {
       const { id, stroke } = draft;
@@ -203,6 +220,14 @@ export function createInkBatcher(
       draft = { id, stroke };
       arm();
     },
+    line(id, pts, done) {
+      if (disposed) return;
+      // A new line while the last one's end is still pending: send that first,
+      // so the receiver never keeps a line that never ends.
+      if (line && line.id !== id) flush();
+      line = { id, pts, done };
+      arm();
+    },
     send(msg) {
       if (disposed) return;
       flush();
@@ -213,6 +238,7 @@ export function createInkBatcher(
       disposed = true;
       laser = null;
       draft = null;
+      line = null;
       if (handle != null) cancel(handle);
       handle = null;
     },
@@ -259,4 +285,37 @@ export function applyInk(pic: InkPicture, msg: PresentInk): InkPicture {
     default:
       return pic;
   }
+}
+
+/** A received laser line: slide fractions, and when it ended on this clock. */
+export interface ReceivedLaserLine {
+  id: number;
+  pts: InkPoint[];
+  /** `performance.now()` when its `done` arrived; null while still drawn. */
+  end: number | null;
+}
+
+/**
+ * Apply one message to the laser lines on screen. A line is only started from
+ * its first point; a resent overlap is taken, a part that does not join up is
+ * dropped (its end still counts, so a line never stays lit for good). `off` and `laserClear` drop all.
+ */
+export function applyLaserLine(
+  lines: ReceivedLaserLine[],
+  msg: PresentInk,
+  now: number,
+): ReceivedLaserLine[] {
+  if (msg.kind === "off" || msg.kind === "laserClear") return lines.length ? [] : lines;
+  if (msg.kind !== "laserLine") return lines;
+  const i = lines.findIndex((l) => l.id === msg.id);
+  const end = msg.done ? now : null;
+  if (i < 0) {
+    if (msg.start !== 0 || msg.pts.length === 0) return lines;
+    return [...lines, { id: msg.id, pts: msg.pts, end }];
+  }
+  const cur = lines[i];
+  const pts = msg.start <= cur.pts.length ? cur.pts.slice(0, msg.start).concat(msg.pts) : cur.pts;
+  const next = lines.slice();
+  next[i] = { id: cur.id, pts, end: end ?? cur.end };
+  return next;
 }

@@ -413,6 +413,29 @@
   pointer-events: none;
 }
 
+/* A Beamer frame's overlay pages (`model.overlaySteps`): one bracket down the
+   left of the run, pulled together so the run reads as one slide in steps,
+   with "k/n" in the corner. A flat accent edge, not a shadow or an animation. */
+.deck-rail-item.in-frame {
+  border-left: 3px solid var(--accent-secondary);
+}
+
+.deck-rail-item.frame-step {
+  margin-top: -4px;
+}
+
+.deck-rail-frame {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  padding: 0 3px;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  border-radius: var(--radius-sm);
+  background: var(--accent-secondary);
+  color: var(--bg-main);
+}
+
 /* The one affordance that is not per-slide: growing the deck from its foot. */
 .deck-rail-add {
   flex: 0 0 auto;
@@ -433,6 +456,31 @@
 }
 
 /* --- stage --- */
+
+/* Animate mode's ▶ Play (`DeckAnimatePlayer`): the talk's own slide renderer
+   in the stage's place, with a slim bar under it. */
+.deck-anim-play {
+  flex-direction: column;
+  align-items: stretch;
+  padding: var(--space-3);
+  gap: var(--space-2);
+}
+
+.deck-anim-play-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.deck-anim-play-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
 
 .deck-stage {
   flex: 1;

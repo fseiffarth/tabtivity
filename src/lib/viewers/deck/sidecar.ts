@@ -609,9 +609,30 @@ export const FINGERPRINT_CHARS = 200;
  *
  * Both are chosen for that asymmetry: they separate overlays without making an
  * ordinary edit invalidate every page's anchor.
+ *
+ * **Digits are left out.** A Beamer footline prints the frame number and often
+ * the total ("5 / 42"), so one inserted frame changed every later page's text,
+ * and a total changed every page's. Every fingerprint went stale on an ordinary
+ * recompile. Without digits, two pages that differ only in a number share a
+ * fingerprint, and step 3 does not trust a shared one, so that costs a match,
+ * never a wrong one. The run count still separates them in most cases.
+ *
+ * Prints written before this rule (no `v2:` prefix) still match through
+ * {@link printMatches}.
  */
 export function fingerprint(p: Pick<BasePage, "width" | "height" | "text" | "items">): string {
-  const collapsed = p.text.replace(/\s+/g, " ").trim().toLowerCase();
+  return `${PRINT_V2}${printBody(p, true)}`;
+}
+
+const PRINT_V2 = "v2:";
+
+function printBody(
+  p: Pick<BasePage, "width" | "height" | "text" | "items">,
+  dropDigits: boolean,
+): string {
+  let collapsed = p.text.toLowerCase();
+  if (dropDigits) collapsed = collapsed.replace(/\d+/g, " ");
+  collapsed = collapsed.replace(/\s+/g, " ").trim();
   const head = collapsed.slice(0, FINGERPRINT_CHARS);
   const tail = collapsed.slice(-FINGERPRINT_CHARS);
   return [
@@ -620,6 +641,18 @@ export function fingerprint(p: Pick<BasePage, "width" | "height" | "text" | "ite
     hash(head),
     hash(tail),
   ].join(":");
+}
+
+/** The fingerprint as builds before `v2:` wrote it, digits included. Only for
+ *  matching prints already stored in a deck; never written. Exported for tests. */
+export function legacyFingerprint(p: Pick<BasePage, "width" | "height" | "text" | "items">): string {
+  return printBody(p, false);
+}
+
+/** Does a stored print name this page? `print` and `legacy` are the page's
+ *  current and pre-`v2:` fingerprints. */
+function printMatches(stored: string, print: string, legacy: string): boolean {
+  return stored.startsWith(PRINT_V2) ? stored === print : stored === legacy;
 }
 
 /** FNV-1a, 32-bit, hex. Not cryptographic — it only has to be stable and cheap. */
@@ -643,8 +676,9 @@ export interface ReconcileResult {
   /** True when nothing had to change — the overwhelmingly common case. */
   unchanged: boolean;
   /**
-   * More than one slide **carrying content** was placed by the order fallback
-   * alone — i.e. with no line and no unique fingerprint to go on.
+   * More than one slide **carrying content** was placed by order alone (step 4,
+   * or step 3b's source order) — i.e. with no line, no shared line shift and no
+   * unique fingerprint to go on.
    *
    * The order fallback hands out uncovered pages in *deck* order, so on a deck
    * the author has manually reordered it can re-anchor layers onto the wrong
@@ -670,7 +704,10 @@ function hasContent(s: Slide): boolean {
  *  2. **SyncTeX line** — a slide anchored to source line *L* claims the page
  *     whose `lines` contain *L*. Survives insertion/deletion/reordering of other
  *     slides, because it is anchored to the author's own source.
+ *  2b. **Shifted line** — an edit above a frame moves its line; lines that
+ *     moved together are matched by their shared shift (see {@link alignLines}).
  *  3. **Fingerprint** — for an imported PDF with no source.
+ *  3b. **Source order** — 2b's matches with no shared shift behind them.
  *  4. **Order** — remaining slides fill remaining pages front to back.
  *
  * Slides with content that still find no page go to `deck.detached`; empty ones
@@ -687,6 +724,7 @@ export function reconcile(deck: Deck, pages: BasePage[]): ReconcileResult {
   }
 
   const prints = pages.map((p) => fingerprint(p));
+  const legacyPrints = pages.map((p) => legacyFingerprint(p));
 
   /**
    * Record a page's own box on a slide, but **only when it differs from the
@@ -705,7 +743,7 @@ export function reconcile(deck: Deck, pages: BasePage[]): ReconcileResult {
     sameCount &&
     deck.slides.every((s, i) => {
       if (s.anchor.page !== i + 1) return false;
-      return s.anchor.print == null || s.anchor.print === prints[i];
+      return s.anchor.print == null || printMatches(s.anchor.print, prints[i], legacyPrints[i]);
     });
   if (allMatch) {
     return {
@@ -773,20 +811,93 @@ export function reconcile(deck: Deck, pages: BasePage[]): ReconcileResult {
     place(s, list[k]);
   }
 
+  // 2b — shifted lines. Adding or removing source lines above a frame moves its
+  // `\begin{frame}` line, so step 2 misses every frame below the edit. Lines
+  // that still matched split the source into gaps; within a gap, the old lines
+  // left over are aligned with the new lines no slide claimed. A match backed
+  // only by its position waits for the fingerprint (step 3) in `byOrder`.
+  let guessed = 0;
+  const byOrder: LinePair[] = [];
+  /** Put the slides anchored to `pair.from` on the pages of `pair.to`, the k-th
+   *  slide on the k-th page as in step 2. */
+  const placePair = (pair: LinePair, guess: boolean): void => {
+    const list = pagesOfLine.get(pair.to) ?? [];
+    let k = 0;
+    for (const s of deck.slides) {
+      if (k >= list.length) break;
+      if (s.anchor.line !== pair.from) continue;
+      if (!placed.has(s.id) && !(guess && covered.has(list[k]))) {
+        if (guess && hasContent(s)) guessed += 1;
+        place(s, list[k]);
+      }
+      k += 1;
+    }
+  };
+  {
+    const fixed = [...takenOfLine.keys()].sort((a, b) => a - b);
+    const gapOf = (l: number): number => {
+      let g = 0;
+      while (g < fixed.length && fixed[g] < l) g += 1;
+      return g;
+    };
+    const oldByGap = new Map<number, Set<number>>();
+    for (const s of deck.slides) {
+      const l = s.anchor.line;
+      if (placed.has(s.id) || l == null || pagesOfLine.has(l)) continue;
+      const g = gapOf(l);
+      const set = oldByGap.get(g) ?? new Set<number>();
+      set.add(l);
+      oldByGap.set(g, set);
+    }
+    const newByGap = new Map<number, number[]>();
+    for (const l of pagesOfLine.keys()) {
+      if (takenOfLine.has(l)) continue;
+      const g = gapOf(l);
+      const list = newByGap.get(g) ?? [];
+      list.push(l);
+      newByGap.set(g, list);
+    }
+    const pairs: LinePair[] = [];
+    for (const [g, olds] of oldByGap) {
+      const news = newByGap.get(g);
+      if (!news) continue;
+      alignLines(
+        [...olds].sort((a, b) => a - b),
+        news.sort((a, b) => a - b),
+        pairs,
+      );
+    }
+    for (const pair of pairs) {
+      if (pair.byOrder) byOrder.push(pair);
+      else placePair(pair, false);
+    }
+  }
+
   // 3 — fingerprint. Only unique fingerprints are trusted: two identical pages
   // (a repeated section divider, say) carry no information about which slide is
   // which, and guessing there would shuffle layers between them.
-  const printIdx = new Map<string, number[]>();
-  prints.forEach((p, i) => {
-    const list = printIdx.get(p);
-    if (list) list.push(i);
-    else printIdx.set(p, [i]);
-  });
+  const indexOf = (list: string[]): Map<string, number[]> => {
+    const idx = new Map<string, number[]>();
+    list.forEach((p, i) => {
+      const at = idx.get(p);
+      if (at) at.push(i);
+      else idx.set(p, [i]);
+    });
+    return idx;
+  };
+  const printIdx = indexOf(prints);
+  const legacyIdx = indexOf(legacyPrints);
   for (const s of deck.slides) {
     if (placed.has(s.id) || s.anchor.print == null) continue;
-    const hits = printIdx.get(s.anchor.print);
+    const stored = s.anchor.print;
+    const hits = (stored.startsWith(PRINT_V2) ? printIdx : legacyIdx).get(stored);
     if (hits?.length === 1) place(s, hits[0]);
   }
+
+  // 3b — the source-order matches of step 2b that the fingerprint did not
+  // settle. Still a guess, but bounded by matched frames on both sides, so a
+  // better one than step 4's deck order.
+  for (const pair of byOrder) placePair(pair, true);
 
   // 4 — order. Remaining slides take remaining UNCOVERED pages, front to back,
   // preserving their relative order so a deck that merely gained a page at the end
@@ -798,14 +909,22 @@ export function reconcile(deck: Deck, pages: BasePage[]): ReconcileResult {
   // content-bearing ones at once means the base changed in a way nothing above
   // could match, and that is reported as `ambiguous` so the caller can hold the
   // autosave instead of persisting a guess.
+  //
+  // A slide that lands back on its recorded page, whose fingerprint still
+  // matches, is no guess: that is a page whose print is shared (an overlay
+  // step, a repeated divider) on a deck whose page count changed, and counting
+  // it held the autosave on every load after the author had already saved.
   let cursor = 0;
   const orphans: Slide[] = [];
-  let guessed = 0;
+  const confirms = (s: Slide, idx: number): boolean =>
+    s.anchor.page === idx + 1 &&
+    s.anchor.print != null &&
+    printMatches(s.anchor.print, prints[idx], legacyPrints[idx]);
   for (const s of deck.slides) {
     if (placed.has(s.id)) continue;
     while (cursor < pages.length && covered.has(cursor)) cursor += 1;
     if (cursor < pages.length) {
-      if (hasContent(s)) guessed += 1;
+      if (hasContent(s) && !confirms(s, cursor)) guessed += 1;
       place(s, cursor);
     } else orphans.push(s);
   }
@@ -849,7 +968,7 @@ export function reconcile(deck: Deck, pages: BasePage[]): ReconcileResult {
   const skipped = new Set(deck.skippedPrints ?? []);
   for (let i = 0; i < pages.length; i += 1) {
     if (covered.has(i)) continue;
-    if (skipped.has(prints[i])) continue;
+    if (skipped.has(prints[i]) || skipped.has(legacyPrints[i])) continue;
     added += 1;
     let at = slides.length;
     for (let j = 0; j < slides.length; j += 1) {
@@ -883,6 +1002,97 @@ export function reconcile(deck: Deck, pages: BasePage[]): ReconcileResult {
     unchanged: false,
     ambiguous: guessed > 1,
   };
+}
+
+/** An old anchor line matched to a line of the new build. */
+interface LinePair {
+  from: number;
+  to: number;
+  /** No neighbouring match moved by the same amount: placed by position in its
+   *  gap alone, so it waits for the fingerprint step and counts as a guess. */
+  byOrder: boolean;
+}
+
+/**
+ * Align a gap's old anchor lines with its unclaimed new lines (both sorted,
+ * distinct), appending the matches to `out` in source order.
+ *
+ * An edit adds or removes lines, so every frame below it moves by the same
+ * amount until the next edit. The alignment kept is the order-preserving one
+ * with the most matches **plus** the most neighbouring matches that share a
+ * shift — so a run of frames that moved together wins over pairs whose shifts
+ * agree only by chance, and an inserted or deleted frame is skipped where the
+ * runs on either side say it should be.
+ *
+ * A match whose shift no neighbour shares has nothing but its position behind
+ * it (a frame whose own first line moved, or a deleted frame paired with an
+ * inserted one) and is marked `byOrder`.
+ *
+ * Quadratic in the gap: a deck has tens to hundreds of frames.
+ */
+function alignLines(olds: number[], news: number[], out: LinePair[]): void {
+  const a = olds.length;
+  const b = news.length;
+  if (a === 0 || b === 0) return;
+  // score[i*b+j]: the best alignment whose last match is olds[i] → news[j];
+  // from[]: that match's predecessor (-1 for none). best[] / bestAt[]: prefix
+  // maximum of score over i' <= i, j' <= j.
+  const score = new Float64Array(a * b);
+  const from = new Int32Array(a * b).fill(-1);
+  const best = new Float64Array(a * b);
+  const bestAt = new Int32Array(a * b).fill(-1);
+  // Best match so far per shift, from rows already finished. Lines strictly
+  // increase on both sides, so an earlier row's match with the same shift also
+  // sits in an earlier column: always a valid predecessor.
+  const byShift = new Map<number, { score: number; at: number }>();
+  for (let i = 0; i < a; i += 1) {
+    for (let j = 0; j < b; j += 1) {
+      const at = i * b + j;
+      let s = 1;
+      let f = -1;
+      if (i > 0 && j > 0) {
+        const k = (i - 1) * b + (j - 1);
+        if (bestAt[k] >= 0 && best[k] + 1 > s) {
+          s = best[k] + 1;
+          f = bestAt[k];
+        }
+      }
+      const same = byShift.get(news[j] - olds[i]);
+      if (same && same.score + 2 > s) {
+        s = same.score + 2;
+        f = same.at;
+      }
+      score[at] = s;
+      from[at] = f;
+      best[at] = s;
+      bestAt[at] = at;
+      if (i > 0 && best[at - b] > best[at]) {
+        best[at] = best[at - b];
+        bestAt[at] = bestAt[at - b];
+      }
+      if (j > 0 && best[at - 1] > best[at]) {
+        best[at] = best[at - 1];
+        bestAt[at] = bestAt[at - 1];
+      }
+    }
+    for (let j = 0; j < b; j += 1) {
+      const at = i * b + j;
+      const d = news[j] - olds[i];
+      const cur = byShift.get(d);
+      if (!cur || score[at] > cur.score) byShift.set(d, { score: score[at], at });
+    }
+  }
+  const chain: number[] = [];
+  for (let at = bestAt[a * b - 1]; at >= 0; at = from[at]) chain.push(at);
+  chain.reverse();
+  const shiftOf = (at: number) => news[at % b] - olds[Math.floor(at / b)];
+  chain.forEach((at, n) => {
+    const d = shiftOf(at);
+    const shared =
+      (n > 0 && shiftOf(chain[n - 1]) === d) ||
+      (n + 1 < chain.length && shiftOf(chain[n + 1]) === d);
+    out.push({ from: olds[Math.floor(at / b)], to: news[at % b], byOrder: !shared });
+  });
 }
 
 /**

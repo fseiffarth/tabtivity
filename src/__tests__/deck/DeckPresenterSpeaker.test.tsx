@@ -304,10 +304,19 @@ describe("DeckPresenter speaker view", () => {
     expect(notes?.style.getPropertyValue("--deck-notes-size")).toBe("22px");
   });
 
+  it("opens the audience window as the talk starts, and D closes it", async () => {
+    await present();
+    expect(calls.filter((c) => c.cmd === "open_presenter_window")).toHaveLength(1);
+    // The speaker's window shows the notes while the audience has the slides.
+    expect(document.querySelector(".deck-presenter-notes")).not.toBeNull();
+    await key("d");
+    await settle();
+    expect(calls.some((c) => c.cmd === "close_presenter_window")).toBe(true);
+    expect(calls.filter((c) => c.cmd === "open_presenter_window")).toHaveLength(1);
+  });
+
   it("lets an audience clicker wake a blanked screen without moving the talk", async () => {
     await present();
-    await click(document.querySelector('button[aria-label="Second display"]'));
-    await settle();
     const label = String(calls.find((c) => c.cmd === "open_presenter_window")?.args.label);
     const lastState = () =>
       emitted.filter((e) => e.event === presentStateEvent(label)).slice(-1)[0]?.payload as { index: number; blank: unknown };

@@ -11,6 +11,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   EMPTY_PICTURE,
   applyInk,
+  applyLaserLine,
   createInkBatcher,
   frameRectIn,
   fromFrame,
@@ -231,5 +232,47 @@ describe("applyInk", () => {
     const pic = applyInk(EMPTY_PICTURE, part(1, 0, [[0, 0]]));
     expect(applyInk(pic, { kind: "laser", color: "#f00", pts: [], head: null })).toBe(pic);
     expect(applyInk(pic, { kind: "off" })).toEqual(EMPTY_PICTURE);
+  });
+});
+
+describe("laser lines on the wire", () => {
+  it("streams a line in parts, then its end, and sends a pending end before the next line", () => {
+    const c = clock();
+    const sent: PresentInk[] = [];
+    const b = createInkBatcher((m) => sent.push(m), c.schedule, c.cancel);
+    const pts: Array<[number, number]> = [[0, 0], [0.1, 0.1]];
+    b.line(1, pts, false);
+    c.frame();
+    pts.push([0.2, 0.2]);
+    b.line(1, pts, true);
+    // The next line arrives before the frame: line 1's end goes out first.
+    b.line(2, [[0.5, 0.5]], false);
+    c.frame();
+    expect(sent).toEqual([
+      { kind: "laserLine", id: 1, start: 0, pts: [[0, 0], [0.1, 0.1]], done: false },
+      { kind: "laserLine", id: 1, start: 2, pts: [[0.2, 0.2]], done: true },
+      { kind: "laserLine", id: 2, start: 0, pts: [[0.5, 0.5]], done: false },
+    ]);
+  });
+
+  it("builds lines on the receiver, ends them on its own clock, and drops them on clear", () => {
+    const line = (id: number, start: number, pts: Array<[number, number]>, done = false): PresentInk => ({
+      kind: "laserLine",
+      id,
+      start,
+      pts,
+      done,
+    });
+    let lines = applyLaserLine([], line(1, 0, [[0, 0]]), 10);
+    lines = applyLaserLine(lines, line(1, 1, [[0.1, 0.1]]), 20);
+    // A part that does not join up adds nothing, but its end still counts.
+    lines = applyLaserLine(lines, line(1, 9, [[0.9, 0.9]], true), 30);
+    expect(lines).toEqual([{ id: 1, pts: [[0, 0], [0.1, 0.1]], end: 30 }]);
+    // A line is only started from its first point.
+    expect(applyLaserLine(lines, line(2, 3, [[0.5, 0.5]]), 40)).toBe(lines);
+    // The laser dot's messages leave lines alone; clear and off drop them.
+    expect(applyLaserLine(lines, { kind: "laser", color: "#f00", pts: [], head: null }, 40)).toBe(lines);
+    expect(applyLaserLine(lines, { kind: "laserClear" }, 40)).toEqual([]);
+    expect(applyLaserLine(lines, { kind: "off" }, 40)).toEqual([]);
   });
 });

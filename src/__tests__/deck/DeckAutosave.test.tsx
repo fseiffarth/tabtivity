@@ -29,6 +29,8 @@ import { BRAND, NAMES } from "../../lib/brand";
 const files = new Map<string, string>();
 /** Every `write_file_bytes` this test run saw, in order. */
 const writes: Array<{ path: string; text: string }> = [];
+/** What `file_mtime` reports; a test bumps it to stand in for a write on disk. */
+let mtime = 1;
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(
@@ -58,7 +60,7 @@ vi.mock("@tauri-apps/api/core", () => ({
       case "read_file_bytes":
         throw new Error("No such file or directory"); // no base plate in these tests
       case "file_mtime":
-        return 1;
+        return mtime;
       case "synctex_page_lines":
         return [];
       case "tex_capability":
@@ -125,6 +127,7 @@ async function mountDeck() {
 beforeEach(() => {
   files.clear();
   writes.length = 0;
+  mtime = 1;
   vi.useFakeTimers({ shouldAdvanceTime: true });
 });
 
@@ -213,6 +216,31 @@ describe("the deck autosave (V #93 / #94)", () => {
     });
     // The banner is gone and the label is back to the ordinary state — the write
     // is now the author's decision rather than Tabtivity's.
+    expect(screen.queryByText("Not saving")).toBeNull();
+  });
+
+  it("keeps the override across a reload that meets the same hold", async () => {
+    // A reload (the disk poll, a rebuild) re-reads the file and meets the same
+    // blockers; re-raising them undid "Edit anyway" moments after the click.
+    files.set(DECK_PATH, seedDeck({ version: 99 }));
+    await mountDeck();
+    const override = [...document.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Edit anyway"),
+    );
+    await act(async () => {
+      override!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await Promise.resolve();
+    });
+    mtime = 2; // the poll's next stat sees the file moved, and reloads it
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(screen.queryByText("Not saving")).toBeNull();
   });
 

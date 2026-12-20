@@ -121,6 +121,28 @@ describe("PresentationOverlay — deck mode", () => {
     expect(lastInk()).toEqual({ kind: "off" });
   });
 
+  it("mirrors a laser line drawn with the left button, ends it, and clears lines on reset", () => {
+    const { container, rerender, getByTitle } = setup({ resetKey: 0, mirrorTo: LABEL });
+    fireEvent.click(getByTitle("Laser pointer"));
+    const cap = container.querySelector<HTMLElement>(".presentation-capture")!;
+    emit.mockClear();
+    fireEvent.pointerDown(cap, { pointerId: 1, button: 0, clientX: 100, clientY: 50 });
+    fireEvent.pointerMove(cap, { pointerId: 1, clientX: 300, clientY: 162.5 });
+    fireEvent.pointerUp(cap, { pointerId: 1 });
+    // A frame passes: the batcher sends what it holds.
+    rerender(<Stage resetKey={1} mirrorTo={LABEL} />);
+    const msgs = inkCalls().map((c) => (c as unknown[])[1] as { kind: string });
+    const line = msgs.filter((m) => m.kind === "laserLine");
+    expect(line[line.length - 1]).toEqual({
+      kind: "laserLine",
+      id: 1,
+      start: 0,
+      pts: [[0, 0], [0.5, 0.5]],
+      done: true,
+    });
+    expect(msgs[msgs.length - 1]).toEqual({ kind: "laserClear" });
+  });
+
   it("tells the old audience to clear when the link closes", () => {
     const { rerender } = setup({ resetKey: 0, mirrorTo: LABEL });
     emit.mockClear();

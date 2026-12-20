@@ -18,6 +18,7 @@ import {
   deckPathForPdf,
   resolveDeckPathForPdf,
   fingerprint,
+  legacyFingerprint,
   normalizeDeck,
   parseDeck,
   pdfPathForDeck,
@@ -358,6 +359,14 @@ describe("fingerprint", () => {
     expect(new Set(prints).size).toBe(3);
   });
 
+  it("ignores page numbers, so a footline's \"5 / 42\" survives a recompile", () => {
+    // One inserted frame renumbers every later page, and a total in the
+    // footline changes every page: digits made every fingerprint go stale.
+    expect(fingerprint({ width: 364, height: 205, items: 4, text: "Method Our approach 5 / 42" })).toBe(
+      fingerprint({ width: 364, height: 205, items: 4, text: "Method Our approach 6 / 43" }),
+    );
+  });
+
   it("ignores whitespace and case, which the extractor varies", () => {
     expect(fingerprint({ width: 1, height: 1, text: "  A   B \n C " })).toBe(
       fingerprint({ width: 1, height: 1, text: "a b c" }),
@@ -585,6 +594,27 @@ describe("reconcile", () => {
     expect(r.detached).toBe(0); // still never loses anything
   });
 
+  it("does NOT cry ambiguous for slides still on their recorded, matching pages", () => {
+    // Overlay steps share one print, so none is unique, and a deleted page keeps
+    // the deck off the fast path. Each slide still sits on the page it recorded
+    // with a matching print: nothing was guessed, and the saved deck must not be
+    // held again on every load after the author chose "Edit anyway".
+    const pages = ["Step", "Step", "Step", "Backup"].map((t, i) => page(i + 1, t));
+    const deck: Deck = {
+      ...emptyDeck("talk.pdf"),
+      slides: ["a", "b", "c"].map((id, i) => ({
+        ...blankSlide(i + 1),
+        id,
+        anchor: { page: i + 1, print: fingerprint(pages[i]) },
+        objects: [textObj(`o${id}`)],
+      })),
+      skippedPrints: [fingerprint(pages[3])],
+    };
+    const r = reconcile(deck, pages);
+    expect(r.ambiguous).toBe(false);
+    expect(r.deck.slides.map((s) => s.anchor.page)).toEqual([1, 2, 3]);
+  });
+
   it("does NOT cry ambiguous for a single edited slide", () => {
     // The ordinary case — one slide's text changed, so only its own fingerprint
     // went stale. One order placement is evidence-free but unambiguous.
@@ -633,6 +663,107 @@ describe("reconcile", () => {
     expect(r.deck.slides.filter((s) => s.objects.length > 0).map((s) => s.anchor.page)).toEqual([
       3, 4, 5,
     ]);
+  });
+
+  it("still matches a print stored before digits were left out", () => {
+    // Prints without the `v2:` prefix were hashed with digits in. A deck saved
+    // then must not lose every anchor on its first load in this build.
+    const texts = ["Intro", "Method 2", "Results 3"];
+    const pages = texts.map((t, i) => ({ ...page(i + 1, t), items: 2 }));
+    const deck: Deck = {
+      ...emptyDeck("talk.pdf"),
+      slides: pages.map((p, i) => ({
+        ...blankSlide(i + 1),
+        id: `s${i + 1}`,
+        anchor: { page: i + 1, print: legacyFingerprint(p) },
+      })),
+    };
+    expect(reconcile(deck, pages).unchanged).toBe(true);
+    // Reordered: the legacy prints are what places the slides.
+    const shuffled = { ...deck, slides: [deck.slides[2], deck.slides[0], deck.slides[1]] };
+    const r = reconcile(shuffled, pages);
+    expect(r.ambiguous).toBe(false);
+    expect(r.deck.slides.map((s) => s.anchor.page)).toEqual([3, 1, 2]);
+  });
+
+  /** Slides with a layer each, anchored to `lines` with stale prints: only the
+   *  source lines can place them. */
+  function lineDeck(lines: number[]): Deck {
+    return {
+      ...emptyDeck("talk.pdf", "talk.tex"),
+      slides: lines.map((line, i) => ({
+        ...blankSlide(i + 1),
+        id: lines.indexOf(line) === i ? `L${line}` : `L${line}#${i}`,
+        anchor: { page: i + 1, line, print: "stale" },
+        objects: [textObj(`o${line}`)],
+      })),
+    };
+  }
+  const pageOf = (s: Slide) => s.anchor.page;
+
+  it("follows frames whose lines shifted because lines were added above them", () => {
+    // Three lines added inside the first frame: every later `\begin{frame}`
+    // moved down by three, so no line below it matches exactly any more.
+    const deck = lineDeck([10, 20, 30, 40]);
+    const pages = [10, 23, 33, 43].map((l, i) => page(i + 1, `P${i}`, [l, l + 2]));
+    const r = reconcile(deck, pages);
+    expect(r.ambiguous).toBe(false);
+    expect(r.detached).toBe(0);
+    expect(r.added).toBe(0);
+    expect(r.deck.slides.map((s) => [s.id, pageOf(s)])).toEqual([
+      ["L10", 1],
+      ["L20", 2],
+      ["L30", 3],
+      ["L40", 4],
+    ]);
+  });
+
+  it("finds each edit's own shift, around an inserted frame", () => {
+    // A new frame (lines 26–33) went in after line 25, shifting what follows by
+    // 8; three more lines after 45 shift the rest by 11 in all. The page order
+    // is NOT the deck order any more (a blank slide comes in), and the deck
+    // order is reversed to prove placement does not lean on it.
+    const deck = lineDeck([10, 20, 30, 40, 50, 60]);
+    deck.slides.reverse();
+    const newLines = [10, 20, 26, 38, 48, 61, 71];
+    const pages = newLines.map((l, i) => page(i + 1, `P${i}`, [l]));
+    const r = reconcile(deck, pages);
+    expect(r.ambiguous).toBe(false);
+    expect(r.detached).toBe(0);
+    expect(r.added).toBe(1);
+    const at = (id: string) => pageOf(r.deck.slides.find((s) => s.id === id)!);
+    expect([at("L10"), at("L20"), at("L30"), at("L40"), at("L50"), at("L60")]).toEqual([
+      1, 2, 4, 5, 6, 7,
+    ]);
+  });
+
+  it("keeps overlay pages together when their frame shifted", () => {
+    const deck = lineDeck([5, 12, 12, 12, 30]);
+    const pages = [
+      page(1, "Title", [5]),
+      page(2, "C", [16]),
+      page(3, "C more", [16]),
+      page(4, "C most", [16]),
+      page(5, "End", [34]),
+    ];
+    const r = reconcile(deck, pages);
+    expect(r.ambiguous).toBe(false);
+    expect(r.deck.slides.map(pageOf)).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it("pairs a gap by order when no shift is shared, and says so when it is a guess", () => {
+    // Lines 20 and 30 moved by different amounts between two matched frames:
+    // no shared shift, so the gap is paired in source order — a guess for two
+    // content slides, which must still hold the autosave.
+    const deck = lineDeck([10, 20, 30, 40]);
+    const pages = [10, 22, 35, 40].map((l, i) => page(i + 1, `P${i}`, [l]));
+    const r = reconcile(deck, pages);
+    expect(r.deck.slides.map(pageOf)).toEqual([1, 2, 3, 4]);
+    expect(r.ambiguous).toBe(true);
+    // One frame alone between matched neighbours is no guess.
+    const one = reconcile(lineDeck([10, 20, 30]), [10, 22, 30].map((l, i) => page(i + 1, `P${i}`, [l])));
+    expect(one.ambiguous).toBe(false);
+    expect(one.deck.slides.map(pageOf)).toEqual([1, 2, 3]);
   });
 
   it("writes the source line back, so the anchor exists on the NEXT load too", () => {

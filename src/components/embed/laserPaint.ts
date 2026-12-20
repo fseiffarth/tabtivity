@@ -1,6 +1,7 @@
 /**
- * One frame of the presentation laser: a fading trail of recent pointer samples
- * and a glowing head. Shared by `PresentationOverlay` (over every viewer pane),
+ * One frame of the presentation laser: a fading trail of recent pointer samples,
+ * a glowing head, and the lines drawn with it (left button held), which fade out
+ * slowly after the button comes up. Shared by `PresentationOverlay` (over every viewer pane),
  * the PDF present window and the deck's projector mirror (`AudienceInk`), so the
  * lasers a room might see are the same dot. The marker's strokes are painted by
  * `paintStrokes`, shared the same way between the speaker and the projector.
@@ -8,6 +9,36 @@
 
 /** How long a laser trail point lives, in ms. */
 export const LASER_LIFETIME = 420;
+
+/** A laser line stays fully lit this long after the button is let go, in ms… */
+export const LASER_LINE_HOLD = 700;
+/** …then fades out over this long. */
+export const LASER_LINE_FADE = 1600;
+
+/**
+ * A line drawn with the laser by holding the left button: it stays lit while
+ * the button is down, then fades out (`laserLineAlpha`). Points are CSS px
+ * relative to the canvas, as the trail's are.
+ */
+export interface LaserLine {
+  pts: Array<{ x: number; y: number }>;
+  /** `performance.now()` when the button came up; null while still drawing. */
+  end: number | null;
+}
+
+/** How lit a laser line is at `now`: 1 while drawing and through the hold, then
+ *  down to 0 over the fade. */
+export function laserLineAlpha(line: Pick<LaserLine, "end">, now: number): number {
+  if (line.end == null) return 1;
+  const since = now - line.end - LASER_LINE_HOLD;
+  if (since <= 0) return 1;
+  return Math.max(0, 1 - since / LASER_LINE_FADE);
+}
+
+/** The lines still showing at `now`. */
+export function liveLaserLines<L extends Pick<LaserLine, "end">>(lines: readonly L[], now: number): L[] {
+  return lines.filter((l) => laserLineAlpha(l, now) > 0);
+}
 
 export interface LaserPoint {
   x: number;
@@ -21,6 +52,8 @@ export interface LaserPoint {
  * canvas; it is returned with the expired ones dropped. `head` is where the dot
  * rests (null = use the newest sample, if any). `scale` grows the dot and
  * trail (the projector's mirrored laser, `AudienceInk`); 1 everywhere else.
+ * `lines` are the laser lines to draw under the dot, faded by their age (drop
+ * the dead ones with `liveLaserLines`).
  */
 export function paintLaserFrame(
   c: HTMLCanvasElement,
@@ -29,6 +62,7 @@ export function paintLaserFrame(
   color: string,
   now: number,
   scale = 1,
+  lines: readonly LaserLine[] = [],
 ): LaserPoint[] {
   const ctx = c.getContext("2d");
   const live = trail.filter((p) => now - p.t < LASER_LIFETIME);
@@ -38,6 +72,7 @@ export function paintLaserFrame(
   const size = dpr * scale;
   ctx.clearRect(0, 0, c.width, c.height);
   ctx.save();
+  if (lines.length) paintLaserLines(ctx, lines, color, now, dpr, size);
   for (const p of live) {
     const age = (now - p.t) / LASER_LIFETIME; // 0 fresh → 1 gone
     const a = 1 - age;
@@ -79,6 +114,41 @@ export function paintLaserFrame(
   }
   ctx.restore();
   return live;
+}
+
+/**
+ * The laser lines: a wide faint stroke under a narrow bright one, the same
+ * plain-fill glow as the dot (no `shadowBlur`, see below in `paintLaserFrame`).
+ */
+function paintLaserLines(
+  ctx: CanvasRenderingContext2D,
+  lines: readonly LaserLine[],
+  color: string,
+  now: number,
+  dpr: number,
+  size: number,
+): void {
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = color;
+  for (const line of lines) {
+    const fade = laserLineAlpha(line, now);
+    if (fade <= 0 || line.pts.length === 0) continue;
+    const [first, ...rest] = line.pts;
+    ctx.beginPath();
+    ctx.moveTo(first.x * dpr, first.y * dpr);
+    // A tap: a dot, so a single press still marks something.
+    if (rest.length === 0) ctx.lineTo(first.x * dpr + 0.01, first.y * dpr);
+    for (const p of rest) ctx.lineTo(p.x * dpr, p.y * dpr);
+    for (const [w, a] of [
+      [12, 0.18],
+      [4, 0.95],
+    ] as const) {
+      ctx.globalAlpha = a * fade;
+      ctx.lineWidth = w * size;
+      ctx.stroke();
+    }
+  }
 }
 
 /** One marker stroke ready to paint: points as fractions of `frame`. */

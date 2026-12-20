@@ -43,6 +43,8 @@ export interface AudienceLinkOptions {
   blank: Blank;
   /** A key pressed over there; this window decides what it means. */
   onNav: (action: NavAction) => void;
+  /** Open the window as the talk starts, as if `D` had been pressed. Read once. */
+  openOnStart?: boolean;
 }
 
 export interface AudienceLink {
@@ -72,7 +74,15 @@ const closeWindow = (label: string) =>
     // A window already gone is the state we wanted.
   });
 
-export function useAudienceLink({ deck, path, scope, index, blank, onNav }: AudienceLinkOptions): AudienceLink {
+export function useAudienceLink({
+  deck,
+  path,
+  scope,
+  index,
+  blank,
+  onNav,
+  openOnStart = false,
+}: AudienceLinkOptions): AudienceLink {
   const t = useT();
   const [audience, setAudience] = useState<string | null>(null);
   const [linkError, setLinkError] = useState<string | null>(null);
@@ -207,6 +217,15 @@ export function useAudienceLink({ deck, path, scope, index, blank, onNav }: Audi
       if (audienceRef.current) closeWindow(audienceRef.current);
     };
   }, []);
+
+  // Once per talk, so D closing the window is not undone by a re-render. An open
+  // that lands after a StrictMode remount still shows: `mountedRef` is true again.
+  const startedRef = useRef(!openOnStart);
+  useEffect(() => {
+    if (startedRef.current) return;
+    startedRef.current = true;
+    void open();
+  }, [open]);
 
   return { audience, linkError, close, toggle, screens, swapScreens };
 }

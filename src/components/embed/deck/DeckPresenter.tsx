@@ -5,10 +5,11 @@
  * slide at a build step, or an interstitial — so `←` steps a build back instead
  * of losing the slide, and a GIF between two slides is one more stop.
  *
- * One presenter, one or two screens. Alone it is the fullscreen talk with an
- * optional notes column (`N`). `D` opens the audience window on another screen
- * (`presenter/useAudienceLink`) and this window becomes the speaker's console;
- * it keeps owning the stop either way.
+ * One presenter, one or two screens. The talk starts with the audience window
+ * open on another screen (`presenter/useAudienceLink`), which makes this window
+ * the speaker's console with the notes; `D` closes or reopens it. Alone it is
+ * the fullscreen talk with an optional notes column (`N`). It keeps owning the
+ * stop either way.
  *
  * The marker and laser are `PresentationOverlay`, mirrored to the audience
  * window while one is open. Portaled into `#root`, not `document.body`: a
@@ -56,6 +57,9 @@ export interface DeckPresenterProps {
   /** Fullscreen the window for the talk (the in-tab presenter). The speaker
    *  window leaves its own size to the speaker. Read once. */
   holdFullscreen?: boolean;
+  /** Open the audience window as the talk starts (default), so Present gives
+   *  the speaker's notes window and the slides window together. Read once. */
+  openAudience?: boolean;
   onClose: () => void;
 }
 
@@ -79,6 +83,7 @@ export function DeckPresenter({
   scope,
   startAt = 0,
   holdFullscreen = true,
+  openAudience = true,
   onClose,
 }: DeckPresenterProps) {
   const t = useT();
@@ -120,7 +125,7 @@ export function DeckPresenter({
   // does not hold these; a blank screen does, same as here.
   const onNav = useCallback((action: NavAction) => runRef.current(navCommand(action, blankRef.current)), []);
 
-  const link = useAudienceLink({ deck, path, scope, index: at, blank, onNav });
+  const link = useAudienceLink({ deck, path, scope, index: at, blank, onNav, openOnStart: openAudience });
   // The phone's clicker: publishes the talk and takes presses through `onNav`.
   useRemoteLink({ deck, stops, at, path, scope, blank, clock: timer.clock, onNav });
 

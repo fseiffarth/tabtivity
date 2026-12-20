@@ -1020,6 +1020,26 @@ export function overlayLeads(deck: Pick<Deck, "slides">): number[] {
 }
 
 /**
+ * For every slide, its step within its Beamer frame's overlay run — `{ step,
+ * steps }`, 1-based — or null when it is a frame of its own or kept out of the
+ * talk. What the editor's rail brackets and badges.
+ */
+export function overlaySteps(deck: Pick<Deck, "slides">): Array<{ step: number; steps: number } | null> {
+  const leads = overlayLeads(deck);
+  const count = new Map<number, number>();
+  const step = deck.slides.map((s, i) => {
+    if (s.skip) return 0;
+    const n = (count.get(leads[i]) ?? 0) + 1;
+    count.set(leads[i], n);
+    return n;
+  });
+  return deck.slides.map((s, i) => {
+    const steps = count.get(leads[i]) ?? 0;
+    return s.skip || steps < 2 ? null : { step: step[i], steps };
+  });
+}
+
+/**
  * Where slide `slideIndex` sits in the talk, counted the way the speaker paces
  * it: in **frames**, so a Beamer frame's overlay pages are one slide, and the
  * page's place within its frame as `step` of `steps` (1-based; `steps` 1 for a

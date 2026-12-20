@@ -277,6 +277,13 @@ export type PresentInk =
   /** Every committed stroke on screen, replacing what the receiver shows; ends
    *  any draft. Sent on commit, undo, clear, a slide change and a resync. */
   | { kind: "strokes"; strokes: InkStroke[] }
+  /** A laser line (left button held with the laser), streamed like `draft`:
+   *  `pts` continue line `id` from point `start`; `done` = the button came up,
+   *  so the receiver starts fading it on its own clock. Drawn in the laser's
+   *  colour. */
+  | { kind: "laserLine"; id: number; start: number; pts: InkPoint[]; done: boolean }
+  /** Drop every laser line at once (the talk moved to another slide). */
+  | { kind: "laserClear" }
   /** The presenter closed the link (audience dropped, talk ended): wipe all. */
   | { kind: "off" };
 

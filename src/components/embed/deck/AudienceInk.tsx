@@ -12,7 +12,8 @@
  * .deck-presenter-stage`, after the slide (and before a blank layer, so blanking
  * the screen hides the ink too). It never takes the pointer. With no slide on
  * screen (an interstitial) it paints nothing. Its rAF loop runs only while a
- * laser dot or trail is live — the speaker's pointer is the work in progress.
+ * laser dot, trail or fading laser line is live — the speaker's pointer is the
+ * work in progress.
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
@@ -27,15 +28,17 @@ import {
 import {
   EMPTY_PICTURE,
   type InkPicture,
+  type ReceivedLaserLine,
   type Rect,
   applyInk,
+  applyLaserLine,
   findInkFrame,
   frameRectIn,
   fromFrame,
   laserScale,
   widthPx,
 } from "../../../lib/viewers/deck/ink";
-import { LASER_LIFETIME, paintLaserFrame, paintStrokes } from "../laserPaint";
+import { LASER_LIFETIME, liveLaserLines, paintLaserFrame, paintStrokes } from "../laserPaint";
 
 /** A received laser sample: slide fractions + arrival time. */
 interface TrailPoint {
@@ -54,6 +57,7 @@ export function AudienceInk({ label }: { label: string }) {
   const picture = useRef<InkPicture>(EMPTY_PICTURE);
   const trail = useRef<TrailPoint[]>([]);
   const head = useRef<InkPoint | null>(null);
+  const lines = useRef<ReceivedLaserLine[]>([]);
   const laserColor = useRef("#ff3b3b");
   const rafRef = useRef<number | null>(null);
 
@@ -109,8 +113,9 @@ export function AudienceInk({ label }: { label: string }) {
     const c = laserRef.current;
     const now = performance.now();
     trail.current = trail.current.filter((s) => now - s.t < LASER_LIFETIME);
+    lines.current = liveLaserLines(lines.current, now);
     const r = slideRect();
-    if (!c || !r || (!head.current && trail.current.length === 0)) {
+    if (!c || !r || (!head.current && trail.current.length === 0 && lines.current.length === 0)) {
       stopLaser();
       return;
     }
@@ -122,9 +127,13 @@ export function AudienceInk({ label }: { label: string }) {
       laserColor.current,
       now,
       laserScale(r.height),
+      lines.current.map((l) => ({ pts: l.pts.map((p) => fromFrame(p, r)), end: l.end })),
     );
-    // A resting dot with no trail is a still picture: stop until the next sample.
-    if (trail.current.length > 0) rafRef.current = requestAnimationFrame(tick);
+    // A resting dot with no trail and no line fading is a still picture: stop
+    // until the next sample. A line still being drawn (no end yet) is still too.
+    if (trail.current.length > 0 || lines.current.some((l) => l.end != null)) {
+      rafRef.current = requestAnimationFrame(tick);
+    }
   }, [slideRect, stopLaser]);
 
   const wakeLaser = useCallback(() => {
@@ -142,9 +151,15 @@ export function AudienceInk({ label }: { label: string }) {
         wakeLaser();
         return;
       }
+      if (msg.kind === "laserLine" || msg.kind === "laserClear") {
+        lines.current = applyLaserLine(lines.current, msg, performance.now());
+        wakeLaser();
+        return;
+      }
       if (msg.kind === "off") {
         trail.current = [];
         head.current = null;
+        lines.current = [];
         stopLaser();
       }
       picture.current = applyInk(picture.current, msg);
@@ -175,7 +190,7 @@ export function AudienceInk({ label }: { label: string }) {
     const redraw = () => {
       sizeCanvases();
       drawInk();
-      if (head.current) wakeLaser();
+      if (head.current || lines.current.length) wakeLaser();
     };
     redraw();
     const root = rootRef.current;
@@ -199,13 +214,13 @@ export function AudienceInk({ label }: { label: string }) {
     if (frame && typeof ResizeObserver !== "undefined") {
       frameRo.current = new ResizeObserver(() => {
         drawInk();
-        if (head.current) wakeLaser();
+        if (head.current || lines.current.length) wakeLaser();
       });
       frameRo.current.observe(frame);
     }
     drawInk();
     // Onto a slide or off it: repaint (or clear) the resting dot.
-    if (head.current) wakeLaser();
+    if (head.current || lines.current.length) wakeLaser();
     else if (!frame) stopLaser();
   });
   useEffect(
