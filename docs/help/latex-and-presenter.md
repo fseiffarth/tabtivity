@@ -197,7 +197,13 @@ Clicker. The phone shows no slides,
 needs the project's phone switches (project files) and the Deck presenter
 experiment, and cannot end the talk.
 
-### Writing speaker notes into the deck file
+## Writing speaker notes into the deck file
+
+While **Deck presenter** is on, every agent tab gets the `tabtivity-deck`
+skill (in Claude also the `/tabtivity-deck` command): it walks the agent
+through this section and the next, so asking it to add notes, builds or an
+arrow to a deck is enough. Switching the experiment off takes the skill away
+again from the next agent tab you start.
 
 An agent (or you, in a text tab) can write or change a deck's speaker notes
 directly in `<name>.tabdeck.json`. The file is plain JSON, two-space indented:
@@ -233,7 +239,7 @@ directly in `<name>.tabdeck.json`. The file is plain JSON, two-space indented:
   and asks whether to reload instead. A talk in its own window picks the
   change up too.
 
-### Animations in the deck file
+## Animations in the deck file
 
 There are two ways to animate, and they combine. Pick by where the thing to
 animate lives.
@@ -310,8 +316,10 @@ on the first press and draws an arrow on the second:
   its bottom-right corner (`h: 0` makes it horizontal); `head` and `tail` put
   a marker (`arrow`, `dot` or `bar`) on the bottom-right and top-left end. An
   `arrow` shows no arrowhead unless `head` is `"arrow"`.
-- **Image:** `src` (project-relative path), `fit` (`contain`, `cover` or
-  `stretch`). **Icon:** `icon` (a key from the icon picker, such as `check`,
+- **Image:** `src` (a path relative to the deck file's folder, no `..`),
+  `fit` (`contain`, `cover` or `stretch`). An image whose `src` is a `.gif`
+  plays as an animation on the slide, in the editor and in the talk, and the
+  speaker view marks the slide; give it a `build` to start it on a press. **Icon:** `icon` (a key from the icon picker, such as `check`,
   `arrow`, `star`, `warning`), `color`, `strokeWidth`.
 - **Ids** must be unique across all slides and objects of the file. A missing
   id is made up on load; a repeated one is replaced by a new one and the deck
@@ -327,6 +335,28 @@ on the first press and draws an arrow on the second:
   slide in the deck but out of the talk.
 - Keep the slides in order, leave `anchor` alone, and keep the file valid
   two-space JSON; an open deck reloads it within seconds, as described above.
+
+**Adding GIFs (for an agent).** Put each GIF inside the project folder,
+beside the deck or in a subfolder of it (for example `<deck name>.media/`),
+then add an `image` object for a GIF that sits on a slide, or `after` for a
+clip that plays full screen between two slides. Do it yourself; do not ask
+the user to copy files you can reach. Only a GIF outside the project folder
+(a download, another project) has to be copied in by the user first.
+
+GIFs from a PowerPoint the deck's PDF was exported from: the `.pptx` is a ZIP
+file. Read it with a script, never by hand:
+
+- `ppt/presentation.xml` → `<p:sldSz cx cy>`, the slide size in EMU.
+- `ppt/slides/slideN.xml` → each `<p:pic>` with `<a:blip r:embed="rIdK">`
+  and its box `<a:off x y>` / `<a:ext cx cy>` (EMU; inside a `<p:grpSp>`
+  apply the group's `<a:chOff>`/`<a:chExt>` mapping first).
+- `ppt/slides/_rels/slideN.xml.rels` → `rIdK` → `../media/imageM.gif`.
+- Slide N of the `.pptx` is page N of the exported PDF unless the
+  presentation has hidden slides (`show="0"` on `<p:sld>`), which the export
+  leaves out. Put the object on the deck slide whose `anchor.page` is that
+  page, with `x = off.x / sldSz.cx`, `y = off.y / sldSz.cy`,
+  `w = ext.cx / sldSz.cx`, `h = ext.cy / sldSz.cy`. The PDF already shows the
+  GIF's first frame there, so the animation covers it exactly.
 
 For a plain PDF without editing, **Fullscreen** in the PDF toolbar is enough
 (see `pdf-and-markup`).

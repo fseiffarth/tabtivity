@@ -30,6 +30,8 @@ pub mod agent_features;
 pub mod agent_fence;
 pub mod agent_global;
 pub mod agent_hint;
+// The deck skill, beside the send skill while the deck experiment is on.
+pub mod deck_skill;
 // Where each CLI keeps its conversations in an agent home, for export/import.
 pub mod agent_history;
 pub mod agent_home;

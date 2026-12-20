@@ -1004,6 +1004,24 @@ annotation plus animation (already built, and unique), and then #133–#138.*
      within one object are likewise declined by §8 (reasonable). Revisit as a
      decision, not as a bug.
 
+142. **Agents working on a deck.** The `tabtivity-deck` skill landed
+     (`services/agent/deck_skill.rs`, written while the experiment is on); the
+     MCP lane for checking and rendering a deck is planned in
+     `docs/tabdeck_agent_mcp_plan.md` (open decisions D1–D4).
+     - [ ] 🖐️ Manual test — experiment on: a new Claude tab lists
+       `/tabtivity-deck`; asked to add speaker notes and an arrow with a build
+       step, the agent reads the help sections, edits the deck, runs the check,
+       and the open deck reloads with both. Experiment off: a new tab has no
+       such skill.
+       - [ ] ✅ Works on Linux (X11)
+       - [ ] ❌ Doesn't work on Linux (X11)
+       - [ ] ✅ Works on Linux (Wayland)
+       - [ ] ❌ Doesn't work on Linux (Wayland)
+       - [ ] ✅ Works on Windows
+       - [ ] ❌ Doesn't work on Windows
+       - [ ] ✅ Works on macOS
+       - [ ] ❌ Doesn't work on macOS
+
 > **Also tracked in Group M #90, not duplicated here:** `compile_tex` is
 > local-only (no remote dispatch), so a remote project must compile on its local
 > mirror — which means the HPC story and the deck story do not currently meet.

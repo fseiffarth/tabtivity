@@ -487,6 +487,10 @@ fn prepare_home_with(
     // runs no shell.
     if !matches!(seed, Seed::Assistant | Seed::Probe) {
         crate::services::agent_hint::write_skill_in_home(home);
+        // The deck skill follows the experiment: written while it is on,
+        // taken out once it is off.
+        let decks = storage::load_settings().is_some_and(|s| s.deck_presenter());
+        crate::services::agent::deck_skill::sync_in_home(home, decks);
         // The send command where a CLI's own Windows sandbox can read it
         // (`agent_bin::HOME_HELPER_DIR`); the spawn puts it on PATH.
         #[cfg(windows)]

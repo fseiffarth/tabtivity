@@ -582,7 +582,7 @@ fn merge_aider_read(file: &HomeFile, name: &str) -> io::Result<()> {
     file.write(out.as_bytes())
 }
 
-fn write_if_changed(file: &HomeFile, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn write_if_changed(file: &HomeFile, bytes: &[u8]) -> io::Result<()> {
     if file.read().as_deref() == Some(bytes) {
         return Ok(());
     }
