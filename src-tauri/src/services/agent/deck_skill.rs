@@ -14,8 +14,8 @@
 
 use std::path::Path;
 
-use crate::services::agent_hint::{write_if_changed, SKILL_DIRS};
-use crate::services::home_io::{HomeDir, HomeFile};
+use crate::services::agent_hint::{write_skill_files, SKILL_DIRS};
+use crate::services::home_io::HomeDir;
 
 /// The skill's folder and `name`, which is also Claude's slash command.
 pub const SKILL_NAME: &str = concat!(crate::app_slug!(), "-deck");
@@ -130,18 +130,7 @@ pub fn sync_in_home(home: &Path, on: bool) {
         }
         return;
     }
-    let body = skill_md();
-    for dir in SKILL_DIRS {
-        let rel = format!("{dir}/{SKILL_NAME}/SKILL.md");
-        match HomeFile::open(home, &rel) {
-            Some(file) => {
-                if let Err(e) = write_if_changed(&file, body.as_bytes()) {
-                    eprintln!("deck_skill: {rel} in {}: {e}", home.display());
-                }
-            }
-            None => eprintln!("deck_skill: {rel} in {} is not a plain path; skipped", home.display()),
-        }
-    }
+    write_skill_files(home, SKILL_NAME, &skill_md(), "deck_skill");
 }
 
 #[cfg(test)]

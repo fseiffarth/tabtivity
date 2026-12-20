@@ -12,6 +12,11 @@ Code: `services::tabs_mcp` (`mcp/tabs_mcp.rs` and `mcp/tabs_mcp/*`),
 `services::tab_helpers` (`mcp/tab_helpers.rs` and its folder), window half
 `commands/tabs_mcp.rs`, phone route `mobile_control/host/board.rs`.
 
+**Instructions vs skill.** The server's `instructions` hold only the rules that
+must hold without a skill; the routine, limits and budgets are the
+`<slug>-tabs` skill (`agent::lane_skills`, tests pin them to the lane's
+constants). `docs/mcp_skill_split_plan.md` says why.
+
 ## Tools
 
 Server `<slug>-tabs` on `/mcp/tabs` (`Caller::Tabs`); a CLI without a wired

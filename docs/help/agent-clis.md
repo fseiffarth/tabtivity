@@ -93,6 +93,11 @@ see which files each tab has changed and not yet committed (`tabs_files`).
 A claim is a courtesy: nothing is locked, and an overlap only tells the
 earlier tab.
 
+Each local agent tab also holds three skills that walk the agent through
+these tools when it needs them: `tabtivity-tabs` (claims, messages, helpers),
+`tabtivity-markup` (handling your markup rounds) and `tabtivity-git` (push,
+CI, release). In Claude they are also slash commands, such as `/tabtivity-tabs`.
+
 A message reaches the other agent as written by another agent tab, never as
 your prompt. The other agent learns of it when it reads its inbox. A Claude,
 Codex or Copilot tab also gets one short fixed hint ("read your inbox") beside

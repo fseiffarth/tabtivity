@@ -491,6 +491,8 @@ fn prepare_home_with(
         // taken out once it is off.
         let decks = storage::load_settings().is_some_and(|s| s.deck_presenter());
         crate::services::agent::deck_skill::sync_in_home(home, decks);
+        // The tabs, markup and git routine their servers' instructions point to.
+        crate::services::agent::lane_skills::write_in_home(home);
         // The send command where a CLI's own Windows sandbox can read it
         // (`agent_bin::HOME_HELPER_DIR`); the spawn puts it on PATH.
         #[cfg(windows)]

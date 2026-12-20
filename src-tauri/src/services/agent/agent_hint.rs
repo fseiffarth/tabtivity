@@ -170,16 +170,23 @@ Invoked with arguments (`/{cmd} report.pdf`), send those files.
 /// effort per file, logged; a linked config dir is skipped, as for the hooks.
 /// A copy the agent edited in its scope's home is put back here.
 pub fn write_skill_in_home(home: &std::path::Path) {
-    let body = skill_md();
+    write_skill_files(home, SKILL_NAME, &skill_md(), "agent_hint");
+}
+
+/// Write one skill's `SKILL.md` (`name`'s folder) into each of [`SKILL_DIRS`]
+/// in one agent home, a copy the agent edited put back. Best effort per file,
+/// logged under `who`; a linked config dir is skipped. Shared by the send,
+/// deck and lane skills.
+pub(crate) fn write_skill_files(home: &std::path::Path, name: &str, body: &str, who: &str) {
     for dir in SKILL_DIRS {
-        let rel = format!("{dir}/{SKILL_NAME}/SKILL.md");
+        let rel = format!("{dir}/{name}/SKILL.md");
         match HomeFile::open(home, &rel) {
             Some(file) => {
                 if let Err(e) = write_if_changed(&file, body.as_bytes()) {
-                    eprintln!("agent_hint: {rel} in {}: {e}", home.display());
+                    eprintln!("{who}: {rel} in {}: {e}", home.display());
                 }
             }
-            None => eprintln!("agent_hint: {rel} in {} is not a plain path; skipped", home.display()),
+            None => eprintln!("{who}: {rel} in {} is not a plain path; skipped", home.display()),
         }
     }
 }

@@ -3541,6 +3541,30 @@ unchanged; the new agents are additive.
   CodeBuddy, Droid, Cursor, Vibe, Pi, Kimi, Crush, Amp, Goose, Kiro): check
   with `verify-cli` whether each reads user skills from its home, and from
   which folder; add the ones that do to `agent_hint::SKILL_DIRS`.
+
+### Lane skills — `docs/mcp_skill_split_plan.md`
+
+- [x] Built 2026-12-21: the tabs, markup and git servers' `instructions`
+  trimmed to the rules that hold without a skill; the routine, limits and
+  budgets moved into `tabtivity-tabs`, `tabtivity-markup`, `tabtivity-git`
+  (`agent/lane_skills.rs`), written beside the send skill. Cockpit text
+  shortened (per-tool list dropped, rename rule kept). Gates only, not live.
+- [ ] 🖐️ Manual test — in a new Claude, Codex, Copilot and OpenCode tab the
+  skill list shows `tabtivity-tabs`, `tabtivity-markup` and `tabtivity-git`
+  **once** each. Ask "tell the other tabs I'm about to commit": the agent
+  posts with `tabs_send` to all. Ask for a push: it uses `git_push`, never a
+  shell `git push`. Send a markup round: it ticks with `markup_done`. A new
+  tab still renames itself on the first prompt (Codex too).
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Linux (Wayland)
+    - [ ] ❌ Doesn't work on Linux (Wayland)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS
+- [ ] verify-cli: whether Codex and Copilot hand an MCP server's
+  `instructions` to the model at all.
 - [ ] Question mark, Claude: decision from `PermissionRequest` at once, and
   kept while the pane still shows a dialog after an answer (2026-11-10).
   Claude 2.1.322 sent its `permission_prompt` notice 6 s after the dialog

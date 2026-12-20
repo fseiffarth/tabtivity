@@ -32,6 +32,8 @@ pub mod agent_global;
 pub mod agent_hint;
 // The deck skill, beside the send skill while the deck experiment is on.
 pub mod deck_skill;
+// The tabs, markup and git lanes' routine, out of their servers' instructions.
+pub mod lane_skills;
 // Where each CLI keeps its conversations in an agent home, for export/import.
 pub mod agent_history;
 pub mod agent_home;

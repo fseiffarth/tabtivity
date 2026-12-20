@@ -25,6 +25,11 @@ remote, URL, refspec or force selector
 exists. Every failure is a normal tool result with a fixed `category`, one
 `message` saying what to do next, capped and redacted `output`, and `state`.
 
+**Instructions vs skill.** The server's `instructions` hold only the rules that
+must hold without a skill; the routine, limits and budgets are the
+`<slug>-git` skill (`agent::lane_skills`, tests pin them to the lane's
+constants). `docs/mcp_skill_split_plan.md` says why.
+
 ## Why two phases
 
 `commands::git::git_push` runs the repo's `pre-push` on the host with

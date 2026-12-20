@@ -603,16 +603,13 @@ fn the_server_text_names_every_tool_kind_and_rule() {
     for tool in TOOLS {
         assert!(INSTRUCTIONS.contains(tool), "{tool}");
     }
-    for word in ["from.kind", "user", "host", "claim_conflict", "to=all", "end your turn", "six hops", "four hours", "restart"] {
+    // The rules that hold without the skill; the routine, limits and budgets
+    // are pinned in `agent::lane_skills`.
+    for word in ["from.kind", "user", "host", "untrusted", "to=all", "end your turn", "never poll", "tabs_claim"] {
         assert!(INSTRUCTIONS.contains(word), "{word}");
     }
-    // The budgets it states are the ones the lane enforces.
-    let budgets = [(SENDS_PER_HOUR, "thirty sends"), (BOARD_POSTS_PER_HOUR, "ten board posts"), (CLAIMS_PER_HOUR, "sixty claims"),
-        (FILES_PER_HOUR, "thirty file reads"), (READS_PER_HOUR, "120 list or inbox calls")];
-    assert_eq!(budgets.map(|(n, _)| n), [30, 10, 60, 30, 120]);
-    for (_, words) in budgets { assert!(INSTRUCTIONS.contains(words), "{words}"); }
-    assert_eq!(MAX_ROUNDS, 6);
-    assert_eq!(persist::CLAIM_LIFE, Duration::from_secs(4 * 3600));
+    assert_eq!(persist::CLAIM_LIFE, Duration::from_secs(CLAIM_LIFE_HOURS * 3600));
+    assert_eq!(CLAIM_LIFE_HOURS, 4);
     assert!(crate::services::agent_hint::HOOK_HINT.contains("file claims"));
 }
 
@@ -2104,9 +2101,11 @@ fn tabs_helper_with_the_projects_switch_starts_inside_the_limits_and_tells_the_a
 }
 
 #[test]
-fn the_instructions_name_tabs_helper_and_its_limits() {
+fn the_tabs_skill_names_tabs_helper_and_its_limits() {
+    assert!(INSTRUCTIONS.contains("tabs_helper"));
+    let md = crate::services::agent::lane_skills::tabs_md();
     for word in ["tabs_helper", "four waiting and four running", "six running per project", "eight helper requests"] {
-        assert!(INSTRUCTIONS.contains(word), "{word}");
+        assert!(md.contains(word), "{word}");
     }
 }
 
