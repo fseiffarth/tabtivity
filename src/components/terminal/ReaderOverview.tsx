@@ -8,16 +8,61 @@ import { withoutInboxReferences } from "../../../mobile-web/src/terminal/inboxRe
 import { UntestedTag } from "../common/UntestedTag";
 import { FileIcon } from "../common/icons/FileIcon";
 import { AssistantIcon, CheckIcon, ChevronRightIcon } from "../common/icons/Icon";
-import type { ReaderFile } from "./TerminalReaderFiles";
+import type { ReaderFile, ReaderFileUse } from "./TerminalReaderFiles";
 
 /** The narrowest Reader that has room for the overview beside its chat. */
 export const READER_OVERVIEW_MIN_WIDTH = 1360;
 
 /** How many of each list show before its Show all. */
 const PROMPTS_SHOWN = 10;
-const FILES_SHOWN = 8;
-const DIFFS_SHOWN = 8;
+const FILES_SHOWN: Record<ReaderFileUse, number> = { changed: 8, read: 5, mentioned: 5 };
 const FINISHED_SHOWN = 4;
+
+/** The Files groups in drawing order, the strongest first: a file shows once,
+ *  in the group of the most the chat did with it. */
+const FILE_GROUPS = [
+  ["changed", "terminal.reader.overviewChanged"],
+  ["read", "terminal.reader.overviewRead"],
+  ["mentioned", "terminal.reader.overviewMentioned"],
+] as const;
+
+/** A file the chat's edits changed, as the overview gets it: `full` is the
+ *  path its row in `files` has, where it has one. */
+export interface OverviewDiff extends EditedFile {
+  full?: string;
+}
+
+/** One row of a Files group: a file of the list, a diff, or both. */
+interface FileRow {
+  key: string;
+  name: string;
+  ext: string | null;
+  title: string;
+  file?: ReaderFile;
+  diff?: OverviewDiff;
+}
+
+/** The Files list cut into its groups. Every diff is a Changed row, the list's
+ *  own file joined to it; the list's other files go to the group of their
+ *  `use`, mentioned where it says nothing. Each group keeps its own order:
+ *  the diffs the last edited first, then the list's newest first. */
+export function overviewFileGroups(files: readonly ReaderFile[], diffs: readonly OverviewDiff[]): Record<ReaderFileUse, FileRow[]> {
+  const byPath = new Map(files.map((file) => [file.entry.path, file]));
+  const groups: Record<ReaderFileUse, FileRow[]> = { changed: [], read: [], mentioned: [] };
+  const taken = new Set<string>();
+  for (const diff of diffs) {
+    const full = diff.full ?? diff.path;
+    const file = byPath.get(full);
+    const name = file?.entry.name ?? basename(diff.path);
+    taken.add(full);
+    groups.changed.push({ key: full, name, ext: /\.[^./\\]+$/u.exec(name)?.[0].toLowerCase() ?? null, title: file?.label ?? diff.path, file, diff });
+  }
+  for (const file of files) {
+    if (taken.has(file.entry.path)) continue;
+    groups[file.use ?? "mentioned"].push({ key: file.entry.path, name: file.entry.name, ext: file.entry.extension, title: file.label, file });
+  }
+  return groups;
+}
 
 /** A prompt bubble, or a slash command that ran as one; and an answer's
  *  headings, which belong to the prompt before them. */
@@ -71,8 +116,8 @@ function readingAt(list: HTMLElement, prompts: readonly OutlinePrompt[]): { prom
 /**
  * The session beside its chat, where the pane is wide enough: the prompts on
  * one line through time, the one being read opened onto its answer's headings,
- * then the files the conversation names, the files its edits changed (each
- * opening Diffs there) and its subagents, each a way there. The desktop's twin of the iPad chat's overview
+ * then its files in coloured groups — changed (with the lines, each opening
+ * Diffs there), read, only mentioned — and its subagents, each a way there. The desktop's twin of the iPad chat's overview
  * (`ChatOverview`). It follows the chat's scroll itself, so a scroll never
  * re-renders the Reader.
  */
@@ -88,7 +133,7 @@ export function ReaderOverview({ listRef, turns, pending, agents, onAgent, files
   onFile: (entry: FileEntry) => void;
   /** The files the chat's edits changed, the last edited first; empty where
    *  the pane has no Diffs tab to open. */
-  diffs: readonly EditedFile[];
+  diffs: readonly OverviewDiff[];
   onDiff: (path: string) => void;
   onHide: () => void;
 }) {
@@ -138,8 +183,8 @@ export function ReaderOverview({ listRef, turns, pending, agents, onAgent, files
   // The newest prompts, and the one being read even when it is an older one.
   const from = all.has("prompts") ? 0 : Math.max(0, Math.min(prompts.length - PROMPTS_SHOWN, active));
   const headings = prompts[active]?.headings ?? [];
-  const shownFiles = all.has("files") ? files : files.slice(0, FILES_SHOWN);
-  const shownDiffs = all.has("diffs") ? diffs : diffs.slice(0, DIFFS_SHOWN);
+  const fileGroups = overviewFileGroups(files, diffs);
+  const fileCount = fileGroups.changed.length + fileGroups.read.length + fileGroups.mentioned.length;
   const running = agents?.filter((agent) => agent.atWork) ?? [];
   const done = agents?.filter((agent) => !agent.atWork).reverse() ?? [];
   const shownAgents = [...running, ...(all.has("agents") ? done : done.slice(0, FINISHED_SHOWN))];
@@ -179,22 +224,33 @@ export function ReaderOverview({ listRef, turns, pending, agents, onAgent, files
           })}
         </div>
       )}
-      {files.length > 0 && section("files", t("mobile.sentIndex.toggle", { count: files.length }), shownFiles.map((file) => (
-        <button type="button" key={file.entry.path} className="reader-overview-row" title={file.label} onClick={() => onFile(file.entry)}>
-          <FileIcon ext={file.entry.extension} size={15} />
-          <span className="reader-overview-text">{file.entry.name}</span>
-        </button>
-      )), files.length - shownFiles.length, files.length)}
-      {diffs.length > 0 && section("diffs", t("terminal.reader.overviewDiffs", { count: diffs.length }), shownDiffs.map((diff) => {
-        const name = basename(diff.path);
-        return (
-          <button type="button" key={diff.path} className="reader-overview-row" title={diff.path} onClick={() => onDiff(diff.path)}>
-            <FileIcon ext={/\.[^./\\]+$/u.exec(name)?.[0].toLowerCase() ?? null} size={15} />
-            <span className="reader-overview-text">{name}</span>
-            <small className="reader-overview-lines"><span className="added">+{diff.added}</span> <span className="removed">−{diff.removed}</span></small>
-          </button>
-        );
-      }), diffs.length - shownDiffs.length, diffs.length)}
+      {fileCount > 0 && (
+        <section className="reader-overview-files" aria-label={t("mobile.sentIndex.toggle", { count: fileCount })}>
+          <h3>{t("mobile.sentIndex.toggle", { count: fileCount })}<UntestedTag id="terminal.reader.overviewFileKinds" /></h3>
+          {FILE_GROUPS.map(([use, title]) => {
+            const group = fileGroups[use];
+            if (!group.length) return null;
+            const shown = all.has(use) ? group : group.slice(0, FILES_SHOWN[use]);
+            return (
+              <div key={use} className={`reader-overview-group ${use}`} role="group" aria-label={t(title)}>
+                <h4><i aria-hidden="true" />{t(title)}<small>{group.length}</small></h4>
+                {shown.map((row) => (
+                  <button type="button" key={row.key} className="reader-overview-row" title={row.title}
+                    onClick={() => {
+                      if (row.diff) onDiff(row.diff.path);
+                      else if (row.file) onFile(row.file.entry);
+                    }}>
+                    <FileIcon ext={row.ext} size={15} />
+                    <span className="reader-overview-text">{row.name}</span>
+                    {row.diff && <small className="reader-overview-lines"><span className="added">+{row.diff.added}</span> <span className="removed">−{row.diff.removed}</span></small>}
+                  </button>
+                ))}
+                {more(use, group.length - shown.length, group.length)}
+              </div>
+            );
+          })}
+        </section>
+      )}
       {agentCount > 0 && section("agents", t("mobile.subagent.index", { count: agentCount }), shownAgents.map((agent) => (
         <button type="button" key={agent.key} className={`reader-overview-row${agent.selected ? " active" : ""}`} aria-current={agent.selected || undefined} disabled={!agent.token} title={agent.task} onClick={() => onAgent(agent)}>
           {agent.atWork ? <AssistantIcon size={15} /> : <CheckIcon size={15} />}
@@ -204,7 +260,7 @@ export function ReaderOverview({ listRef, turns, pending, agents, onAgent, files
             : agent.role && <small>{agent.role}</small>}
         </button>
       )), agentCount - shownAgents.length, agentCount)}
-      {prompts.length + files.length + diffs.length + agentCount === 0 && <p className="sp-note">{t("terminal.reader.overviewEmpty")}</p>}
+      {prompts.length + fileCount + agentCount === 0 && <p className="sp-note">{t("terminal.reader.overviewEmpty")}</p>}
     </aside>
   );
 }

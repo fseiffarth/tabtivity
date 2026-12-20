@@ -21,7 +21,8 @@ import { PLATFORM } from "../../lib/window/dragPlatform";
 import { FileDropContext } from "../files/fileDropContext";
 import { setLinkDragData } from "../../lib/terminal/linkDrag";
 import type { ChatLink } from "../../../mobile-web/src/terminal/chatLinks";
-import type { RunningShell } from "../../../mobile-web/src/api";
+import type { RunningShell, TranscriptEntry } from "../../../mobile-web/src/api";
+import { stepKind } from "../../../mobile-web/src/terminal/workSteps";
 import { chatMoment, chatTime } from "../../../mobile-web/src/terminal/chatTimes";
 import { shellRowsOf } from "../../../mobile-web/src/terminal/shellGroups";
 import { filterShellActGroups, shellActGroupsOf, shellActsOf, type ShellAct, type ShellActGroup, type ShellActKind, type ShellActRow } from "../../../mobile-web/src/terminal/shellTrace";
@@ -33,6 +34,21 @@ import { filterShellActGroups, shellActGroupsOf, shellActsOf, type ShellAct, typ
  * yours carried it (an inbox attachment or a path you named). */
 export type ReaderFileFrom = "agent" | "named" | "you";
 
+/** The most the conversation did with a file, for the overview's coloured
+ * groups: a finished edit changed it, a finished read read it; anything else
+ * (a prompt, an answer, a shell line naming it) only mentions it. */
+export type ReaderFileUse = "changed" | "read" | "mentioned";
+
+/** What a transcript entry does to the files it names: a finished edit step
+ * changes them, a finished read step reads them; null for anything else (a
+ * prompt, an answer, a shell or search step, a call still running or failed),
+ * which only mentions them. */
+export function entryFileUse(entry: Pick<TranscriptEntry, "kind" | "role" | "error" | "running">): Exclude<ReaderFileUse, "mentioned"> | null {
+  if (entry.kind !== "step" || entry.error || entry.running) return null;
+  const kind = stepKind(entry.role ?? "");
+  return kind === "edit" ? "changed" : kind === "read" ? "read" : null;
+}
+
 /** A file the conversation on screen names: a resolved path link, a picture
  * or PDF an answer shows, a file the phone sent into the inbox. */
 export interface ReaderFile {
@@ -40,6 +56,8 @@ export interface ReaderFile {
   /** Its path as the list shows it (relative to the tab's folder). */
   label: string;
   from: ReaderFileFrom;
+  /** Absent: mentioned. */
+  use?: ReaderFileUse;
 }
 
 /** The list's groups in drawing order, the agent's own work first (the

@@ -138,11 +138,14 @@ and a status line of your own can show that nearer mark. Under each answer, the 
 button copies it and **→** continues from it in a new chat.
 
 On a wide pane, **In this chat** stands at the right: your prompts in order,
-the one you are reading opened onto the headings of its answer, then the files
-the conversation names, **Diffs** (the files its edits changed, the last edited
-first, with the lines added and removed) and its subagents. Click a prompt or a
-heading to scroll there, a file to open it in **Data**, a diff to open the
-**Diffs** tab at that file, a subagent to open its conversation. **›**
+the one you are reading opened onto the headings of its answer, then its
+**Files** and its subagents. Files come in three coloured groups, each file
+once: **Changed** (the agent edited it; the last edited first, with the lines
+added and removed), **Read** (it read the file but did not change it) and
+**Mentioned** (only named in a prompt, an answer or a shell command). Each
+theme has its own three colours. Click a prompt or a heading to scroll there,
+a changed file to open the **Diffs** tab at that file, any other file to open
+it in **Data**, a subagent to open its conversation. **›**
 hides it and the **Overview** button at the top right brings it back; the choice
 is remembered. On a narrower pane only the chat shows.
 

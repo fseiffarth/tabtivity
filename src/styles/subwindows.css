@@ -2725,6 +2725,28 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
 .reader-overview-row.more { color: var(--text-muted); }
 .reader-overview-lines > .added { color: var(--success); }
 .reader-overview-lines > .removed { color: var(--danger); }
+/* The Files groups: changed, read, mentioned, each in its theme colour
+   (`--chat-file-*`, themes.css) on its heading's dot and its rows' edge. */
+.reader-overview-group { --chat-file: var(--chat-file-mentioned); margin-top: var(--space-2); }
+.reader-overview-group.changed { --chat-file: var(--chat-file-changed); }
+.reader-overview-group.read { --chat-file: var(--chat-file-read); }
+.reader-overview-files > h3 { display: flex; align-items: center; gap: var(--space-2); }
+.reader-overview-group > h4 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 2px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--chat-file);
+}
+.reader-overview-group > h4 > i { width: 7px; height: 7px; border-radius: 50%; background: var(--chat-file); }
+.reader-overview-group > h4 > small { font-weight: 500; font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.reader-overview-group > .reader-overview-row {
+  border-left: 2px solid var(--chat-file);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+.reader-overview-group > .reader-overview-row.more { border-left-color: transparent; }
 /* The prompts on one line through time; the one being read opens onto the
    headings of its answer. */
 .reader-overview-line { position: relative; }

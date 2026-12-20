@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { createRef } from "react";
-import { ReaderOverview, readerOutline } from "../../components/terminal/ReaderOverview";
+import { ReaderOverview, overviewFileGroups, readerOutline } from "../../components/terminal/ReaderOverview";
 import type { DockAgent } from "../../lib/agents/subagentDock";
-import type { ReaderFile } from "../../components/terminal/TerminalReaderFiles";
+import { entryFileUse, type ReaderFile } from "../../components/terminal/TerminalReaderFiles";
 
 afterEach(cleanup);
 
@@ -29,7 +29,7 @@ function overview(props: Partial<Parameters<typeof ReaderOverview>[0]> = {}, lis
 }
 
 const texts = (root: HTMLElement) => within(root).getAllByRole("button").map((row) => row.querySelector(".reader-overview-text")?.textContent ?? row.textContent);
-const rows = (name: string) => texts(screen.getByRole("region", { name }));
+const rows = (name: string) => texts(screen.queryByRole("region", { name }) ?? screen.getByRole("group", { name }));
 const line = () => texts(screen.getByRole("group", { name: "In this chat" }));
 const headings = () => texts(screen.getByRole("group", { name: "In this answer" }));
 
@@ -68,14 +68,43 @@ describe("the Chat's session overview", () => {
     expect(screen.getByRole("button", { name: "Old heading" }).getAttribute("aria-current")).toBeNull();
   });
 
-  it("lists the edited files under Diffs with their lines and opens Diffs at one", () => {
+  it("lists the edited files under Changed with their lines and opens Diffs at one", () => {
     const onDiff = vi.fn();
     const diffs = Array.from({ length: 9 }, (_, i) => ({ path: `src/d${i}.ts`, edits: 1, added: i, removed: 1 }));
     overview({ diffs, onDiff });
-    expect(rows("Diffs (9)")).toEqual(["d0.ts", "d1.ts", "d2.ts", "d3.ts", "d4.ts", "d5.ts", "d6.ts", "d7.ts", "Show all (9)"]);
+    expect(rows("Changed")).toEqual(["d0.ts", "d1.ts", "d2.ts", "d3.ts", "d4.ts", "d5.ts", "d6.ts", "d7.ts", "Show all (9)"]);
+    expect(screen.getByRole("region", { name: "Files (9)" })).toBeTruthy();
     expect(screen.getByRole("button", { name: /d2\.ts/ }).textContent).toContain("+2 −1");
     fireEvent.click(screen.getByRole("button", { name: /d2\.ts/ }));
     expect(onDiff).toHaveBeenCalledWith("src/d2.ts");
+  });
+
+  it("groups the files by what the chat did with them, each file once", () => {
+    const onFile = vi.fn();
+    const onDiff = vi.fn();
+    const file = (name: string, use?: ReaderFile["use"]) => ({ entry: { name, path: `/p/${name}`, extension: ".ts" }, label: name, from: "named", use }) as unknown as ReaderFile;
+    const files = [file("edited.ts", "changed"), file("seen.ts", "read"), file("named.ts", "mentioned"), file("plain.ts"), file("both.ts", "read")];
+    // Read first, then edited: its diff takes it to Changed.
+    const diffs = [{ path: "both.ts", full: "/p/both.ts", edits: 1, added: 3, removed: 0 }];
+    overview({ files, diffs, onFile, onDiff });
+    expect(rows("Files (5)")).toEqual(["both.ts", "edited.ts", "seen.ts", "named.ts", "plain.ts"]);
+    expect(rows("Changed")).toEqual(["both.ts", "edited.ts"]);
+    expect(rows("Read")).toEqual(["seen.ts"]);
+    expect(rows("Mentioned")).toEqual(["named.ts", "plain.ts"]);
+    expect(document.querySelector(".reader-overview-group.read")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /both\.ts/ }));
+    expect(onDiff).toHaveBeenCalledWith("both.ts");
+    // A changed file with no diff to open (no Diffs tab) opens in Data.
+    fireEvent.click(screen.getByRole("button", { name: "edited.ts" }));
+    expect(onFile).toHaveBeenCalledWith(files[0].entry);
+  });
+
+  it("joins a diff to its file by full path and names it by the file", () => {
+    const files = [{ entry: { name: "a.ts", path: "/p/src/a.ts", extension: ".ts" }, label: "src/a.ts", from: "named", use: "changed" } as unknown as ReaderFile];
+    const groups = overviewFileGroups(files, [{ path: "src/a.ts", full: "/p/src/a.ts", edits: 2, added: 1, removed: 1 }, { path: "gone.md", edits: 1, added: 0, removed: 4 }]);
+    expect(groups.changed.map((row) => [row.name, row.title, !!row.file, !!row.diff])).toEqual([["a.ts", "src/a.ts", true, true], ["gone.md", "gone.md", false, true]]);
+    expect(groups.read).toEqual([]);
+    expect(groups.mentioned).toEqual([]);
   });
 
   it("opens files and subagents, those at work first, and folds the rest", () => {
@@ -87,9 +116,9 @@ describe("the Chat's session overview", () => {
       { key: "b", token: "b", task: "At work", atWork: true },
     ];
     overview({ files, agents, onFile, onAgent });
-    expect(rows("Files (10)")).toHaveLength(9);
+    expect(rows("Mentioned")).toHaveLength(6);
     fireEvent.click(screen.getByRole("button", { name: "Show all (10)" }));
-    expect(rows("Files (10)")).toHaveLength(10);
+    expect(rows("Mentioned")).toHaveLength(10);
     fireEvent.click(screen.getByRole("button", { name: "f3.ts" }));
     expect(onFile).toHaveBeenCalledWith(files[3].entry);
     expect(rows("Subagents (2)")).toEqual(["At work", "Done one"]);
@@ -100,5 +129,18 @@ describe("the Chat's session overview", () => {
   it("says what will stand there while the chat is empty", () => {
     overview({}, document.createElement("div"));
     expect(screen.getByText(/show up here/)).toBeTruthy();
+  });
+});
+
+describe("what a transcript entry does to the files it names", () => {
+  it("changes them on a finished edit, reads them on a finished read, else mentions them", () => {
+    expect(entryFileUse({ kind: "step", role: "edit" })).toBe("changed");
+    expect(entryFileUse({ kind: "step", role: "Write" })).toBe("changed");
+    expect(entryFileUse({ kind: "step", role: "read" })).toBe("read");
+    expect(entryFileUse({ kind: "step", role: "edit", error: true })).toBeNull();
+    expect(entryFileUse({ kind: "step", role: "edit", running: true })).toBeNull();
+    expect(entryFileUse({ kind: "step", role: "bash" })).toBeNull();
+    expect(entryFileUse({ kind: "answer", role: "read" })).toBeNull();
+    expect(entryFileUse({ kind: "prompt" })).toBeNull();
   });
 });

@@ -816,3 +816,44 @@
    Profiled 2026-10-14 under load: 40% of the renderer main thread was that
    gradient alone, against a solid fill's memset, and typing waited behind it.
    Keep big surfaces flat colours; a gradient belongs on small elements only. */
+
+/* What a chat did with a file, the chat overview's Files groups
+   (`ReaderOverview`): changed, read, only mentioned. Each theme picks its own
+   three so they part from one another and from its accent: changed takes the
+   theme's amber (Git's "modified"), read a hue the accent does not use (the
+   monochrome themes' --info is grey), mentioned its muted grey. */
+:root {
+  --chat-file-changed: var(--warning);
+  --chat-file-read: var(--info);
+  --chat-file-mentioned: var(--text-muted);
+}
+[data-theme="fancy_dark"] {
+  --chat-file-changed: #ffd166;
+  --chat-file-read: #a79bff;
+  --chat-file-mentioned: #969fae;
+}
+[data-theme="dark"] {
+  --chat-file-changed: #e3b341;
+  --chat-file-read: #79c0ff;
+  --chat-file-mentioned: #8a8a8a;
+}
+[data-theme="light"] {
+  --chat-file-changed: #9a6700;
+  --chat-file-read: #0969da;
+  --chat-file-mentioned: #767676;
+}
+[data-theme="fancy_light"] {
+  --chat-file-changed: #9a6700;
+  --chat-file-read: #7a4fd0;
+  --chat-file-mentioned: #6e7781;
+}
+[data-theme="light_lavender"] {
+  --chat-file-changed: #9a6700;
+  --chat-file-read: #1d7396;
+  --chat-file-mentioned: #7d7896;
+}
+[data-theme="soft_dark"] {
+  --chat-file-changed: #e8c06a;
+  --chat-file-read: #b49cf6;
+  --chat-file-mentioned: #989ba3;
+}

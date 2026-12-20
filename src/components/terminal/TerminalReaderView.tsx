@@ -78,7 +78,7 @@ import { STATUS_AGENTS, type ReaderPanel } from "./TerminalReaderStatus";
 import { CONTEXT_AGENTS } from "./TerminalReaderContext";
 import { TerminalReaderChanges } from "./TerminalReaderChanges";
 import { useCheckpointNow, useReaderCheckpoints } from "./ReaderCheckpoints";
-import { TerminalReaderFiles, type ReaderFile } from "./TerminalReaderFiles";
+import { TerminalReaderFiles, entryFileUse, type ReaderFile, type ReaderFileUse } from "./TerminalReaderFiles";
 import { MarkupHostTabContext } from "../embed/pdf/markupHostTab";
 import { startFilePointerDrag } from "../files/fileTreeDrag";
 import { FileDropContext } from "../files/fileDropContext";
@@ -2962,7 +2962,11 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   };
   /** The overview's Diffs: where a work block's Diff would open them. */
   const diffsOffered = !!onShowChanges && !openStep;
-  const overviewDiffs = useMemo(() => (diffsOffered ? editedFiles(turns) : []), [diffsOffered, turns]);
+  // Each with the full path its file has in the overview's Files list, which
+  // shows it once, under Changed.
+  const overviewDiffs = useMemo(() => (diffsOffered
+    ? editedFiles(turns).map((diff) => ({ ...diff, full: pathLinks.get(diff.path)?.path ?? (tabDir ? resolvePath(tabDir, diff.path) : diff.path) }))
+    : []), [diffsOffered, turns, pathLinks, tabDir]);
   // Each prompt's sender, off the project's prompt history (which the phone's
   // sends, the composer's and adopted terminal prompts all reach). Not on a
   // subagent's conversation: its brief was the agent's, not a screen's.
@@ -3683,6 +3687,9 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     // answers' when one names it, else your prompt's.
     const attached = new Set<string>();
     const answered = new Set<string>();
+    // The most the conversation did with each file (`ReaderFileUse`): a
+    // finished edit step changed it, a finished read step read it.
+    const used = new Map<string, ReaderFileUse>();
     const outbox = pathContext.projectDir ? resolvePath(pathContext.projectDir, NAMES.outboxDir) : null;
     for (let index = levelEntries.length - 1; index >= 0; index -= 1) {
       const { text, kind } = levelEntries[index];
@@ -3692,6 +3699,8 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
         if (file && !file.is_dir) named.push(file);
       }
       if (kind !== "prompt") for (const entry of named) answered.add(entry.path);
+      const use = entryFileUse(levelEntries[index]);
+      if (use) for (const entry of named) if (used.get(entry.path) !== "changed") used.set(entry.path, use);
       if (readerInbox) for (const leaf of inboxLeaves(text)) {
         const file = readerInbox.files.get(leaf);
         if (!file) continue;
@@ -3708,6 +3717,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       from: outbox && isPathWithin(entry.path, outbox) ? "agent"
         : attached.has(entry.path) ? "you"
           : answered.has(entry.path) ? "named" : "you",
+      use: used.get(entry.path) ?? "mentioned",
     }));
   }, [filesOffered, levelEntries, pathLinks, tabDir, readerInbox, pathContext.projectDir]);
   const onFilesKnownRef = useRef(onFilesKnown);
