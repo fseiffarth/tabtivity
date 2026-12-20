@@ -10,6 +10,7 @@ import { FileViewerPane } from "../embed/FileViewerPane";
 import { TexPdfHostContext, type TexPdfHost } from "../embed/fileViewer/texPdfHost";
 import { useEditorJumpStore } from "../../stores/viewers/editorJump";
 import { SIGN_IN_CARD_CLASS } from "./TerminalSignInCard";
+import { ReaderFileGroups, groupedFiles, overviewFileGroups, useFoldedFileGroups, type OverviewDiff } from "./ReaderFileGroups";
 import { UntestedTag } from "../common/UntestedTag";
 import { registerReaderInside, useSteeringInside } from "../../lib/agents/readerSteering";
 import { largestScroller, scrollBox } from "../../lib/shortcuts/documentScroll";
@@ -78,20 +79,6 @@ export interface ReaderFile {
   use?: ReaderFileUse;
 }
 
-/** The list's groups in drawing order, the agent's own work first (the
- * phone's order): heading and hint keys are the phone's. */
-export const READER_FILE_GROUPS = [
-  ["agent", "mobile.sentIndex.out", "mobile.sentIndex.outHint"],
-  ["named", "mobile.sentIndex.named", "mobile.sentIndex.namedHint"],
-  ["you", "mobile.sentIndex.in", "mobile.sentIndex.inHint"],
-] as const;
-
-/** `files` in group order, each group keeping its own order (newest first):
- *  the order the view draws and steering walks. */
-export function groupReaderFiles(files: readonly ReaderFile[]): ReaderFile[] {
-  return READER_FILE_GROUPS.flatMap(([from]) => files.filter((file) => file.from === from));
-}
-
 /** The list's entry for `path`, or one made from the path alone (a PDF a
  *  build just wrote, a source the conversation never named). */
 function entryFor(files: readonly ReaderFile[], path: string): FileEntry {
@@ -102,6 +89,7 @@ function entryFor(files: readonly ReaderFile[], path: string): FileEntry {
 }
 
 const NO_LINKS: readonly ChatLink[] = [];
+const NO_DIFFS: readonly OverviewDiff[] = [];
 const NO_SHELLS: readonly RunningShell[] = [];
 
 export { shellGroupsOf, shellProgramOf, shellRowsOf, type ShellGroup, type ShellRow } from "../../../mobile-web/src/terminal/shellGroups";
@@ -192,13 +180,17 @@ function middle(text: string, max: number): string {
  * under the cursor. Never moved. A link row drags its address (a browser,
  * a mail, a text box take it); nothing opens it but the click's ask.
  */
-export function TerminalReaderFiles({ tabKey, files, links = NO_LINKS, shells = NO_SHELLS, picked, projectId, projectDir = "", hostFiles = false, disabled, visible, scopeNote, use24h, onPick, onOpenTab, onOpenLink, steerId, onClose }: {
+export function TerminalReaderFiles({ tabKey, files, diffs = NO_DIFFS, onDiff, links = NO_LINKS, shells = NO_SHELLS, picked, projectId, projectDir = "", hostFiles = false, disabled, visible, scopeNote, use24h, onPick, onOpenTab, onOpenLink, steerId, onClose }: {
   /** The agent tab hosting this Reader. Each picked file keeps its scroll/zoom
    *  under `<tab>#<path>` (the tab's `texPanes`, the TeX workspace's sub-pane
    *  slot), so leaving to Chat or another tab and coming back reopens the
    *  PDF where the reader left it instead of at page 1. */
   tabKey?: string;
   files: readonly ReaderFile[];
+  /** The files the chat's edits changed, the last edited first (the
+   *  overview's), drawn only with `onDiff`: their lines open Diffs at them. */
+  diffs?: readonly OverviewDiff[];
+  onDiff?: (path: string) => void;
   /** The links the conversation names; drawn only with `onOpenLink`. */
   links?: readonly ChatLink[];
   /** The shell commands the conversation ran, newest first. */
@@ -283,9 +275,13 @@ export function TerminalReaderFiles({ tabKey, files, links = NO_LINKS, shells = 
   useEffect(() => {
     if (PLATFORM !== "linux" && !hostFiles) void warmDragIcon();
   }, [hostFiles]);
-  // Grouped here so the drawn order and the steering walk are one order.
-  const grouped = groupReaderFiles(files);
-  const rows = rowsOf(grouped, linkRows, visibleShellKeys(shellGroups, openShown));
+  // Grouped here so the drawn order, the ‹ › steps and the steering walk are
+  // one order: the Chat overview's groups (`ReaderFileGroups`).
+  const fileGroups = useMemo(() => overviewFileGroups(files, onDiff ? diffs : NO_DIFFS), [files, diffs, onDiff]);
+  const [folded, fold] = useFoldedFileGroups();
+  const grouped = useMemo(() => groupedFiles(fileGroups), [fileGroups]);
+  const fileCount = fileGroups.created.length + fileGroups.changed.length + fileGroups.read.length + fileGroups.mentioned.length;
+  const rows = rowsOf(groupedFiles(fileGroups, folded), linkRows, visibleShellKeys(shellGroups, openShown));
   // The shown file's place in the list, for the header's ‹ n / N › steps
   // (-1: a file another chat's list lacks, or a command shown).
   const fileAt = file ? grouped.findIndex((row) => row.entry.path === file.path) : -1;
@@ -397,37 +393,22 @@ export function TerminalReaderFiles({ tabKey, files, links = NO_LINKS, shells = 
       <div className="terminal-changes-body" ref={bodyRef}>
         {(files.length > 0 || linkRows.length > 0 || shellRows.length > 0) && (
           <div className="terminal-changes-files">
-            {READER_FILE_GROUPS.map(([from, heading, hint]) => {
-              const group = grouped.filter((file) => file.from === from);
-              if (group.length === 0) return null;
-              const title = t(heading, { count: group.length });
-              return <Fragment key={from}>
-              <div className="terminal-files-heading" title={t(hint)}>
-                {title}
-                {from === grouped[0]?.from && <UntestedTag id="terminal.reader.fileGroups" />}
+            {fileCount > 0 && <>
+              <div className="terminal-files-heading">
+                {t("mobile.sentIndex.toggle", { count: fileCount })}
+                <UntestedTag id="terminal.reader.fileGroups" />
               </div>
-              <div className="terminal-files-group" role="listbox" aria-label={title}>
-                {group.map((row) => {
-                  const active = file?.path === row.entry.path;
-                  const here = steering && cursor === row.entry.path;
-                  return (
-                    <button type="button" role="option" key={row.entry.path} aria-selected={active}
-                      className={[active && "active", here && "steer-cursor"].filter(Boolean).join(" ") || undefined}
-                      aria-current={here || undefined} data-steer-row={row.entry.path}
-                      title={`${row.entry.path}\n${t("terminal.readerFiles.dragHint")}`}
-                      onPointerDown={(event) => startFilePointerDrag(event, row.entry, { projectId, projectDir, disabled, host: hostFiles, fileDrop, dragClickGuard })}
-                      onClick={(event) => {
-                        if (Date.now() - dragClickGuard.current < 400) return;
-                        if (event.ctrlKey || event.metaKey) onOpenTab(row.entry, true);
-                        else pick(row.entry);
-                      }}>
-                      <span className="terminal-changes-path"><strong>{row.label}</strong></span>
-                    </button>
-                  );
-                })}
-              </div>
-              </Fragment>;
-            })}
+              <ReaderFileGroups groups={fileGroups} folded={folded} onFold={fold}
+                activePath={file?.path} cursor={steering ? cursor : null}
+                fileTitle={(row) => `${row.entry.path}\n${t("terminal.readerFiles.dragHint")}`}
+                onFilePointerDown={(event, row) => startFilePointerDrag(event, row.entry, { projectId, projectDir, disabled, host: hostFiles, fileDrop, dragClickGuard })}
+                onFile={(row, event) => {
+                  if (Date.now() - dragClickGuard.current < 400) return;
+                  if (event.ctrlKey || event.metaKey) onOpenTab(row.entry, true);
+                  else pick(row.entry);
+                }}
+                onDiff={(path) => onDiff?.(path)} />
+            </>}
             {linkRows.length > 0 && onOpenLink && <>
               <div className="terminal-files-heading">
                 {t("terminal.readerFiles.linksHeading")}
@@ -512,20 +493,17 @@ export function TerminalReaderFiles({ tabKey, files, links = NO_LINKS, shells = 
         )}
         <div className="terminal-files-viewer" ref={viewerRef}>
           {fileAt >= 0 && grouped.length > 1 && <>
-            {fileAt > 0 && (
-              <button type="button" className="terminal-files-step terminal-files-step-prev"
-                onClick={() => pick(grouped[fileAt - 1].entry)}
-                title={t("terminal.readerFiles.prevFile")} aria-label={t("terminal.readerFiles.prevFile")}>
-                <ChevronLeftIcon />
-              </button>
-            )}
-            {fileAt < grouped.length - 1 && (
-              <button type="button" className="terminal-files-step terminal-files-step-next"
-                onClick={() => pick(grouped[fileAt + 1].entry)}
-                title={t("terminal.readerFiles.nextFile")} aria-label={t("terminal.readerFiles.nextFile")}>
-                <ChevronRightIcon />
-              </button>
-            )}
+            {/* The steps wrap: ‹ on the first file goes to the last, › on the last to the first. */}
+            <button type="button" className="terminal-files-step terminal-files-step-prev"
+              onClick={() => pick(grouped[(fileAt - 1 + grouped.length) % grouped.length].entry)}
+              title={t("terminal.readerFiles.prevFile")} aria-label={t("terminal.readerFiles.prevFile")}>
+              <ChevronLeftIcon />
+            </button>
+            <button type="button" className="terminal-files-step terminal-files-step-next"
+              onClick={() => pick(grouped[(fileAt + 1) % grouped.length].entry)}
+              title={t("terminal.readerFiles.nextFile")} aria-label={t("terminal.readerFiles.nextFile")}>
+              <ChevronRightIcon />
+            </button>
             <small className="terminal-files-step-count">
               {t("terminal.readerFiles.fileStep", { at: fileAt + 1, count: grouped.length })}
               <UntestedTag id="terminal.reader.fileStep" />

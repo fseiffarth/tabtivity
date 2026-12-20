@@ -4216,6 +4216,8 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
         <TerminalReaderFiles
           tabKey={tabKey}
           files={readerFiles}
+          diffs={overviewDiffs}
+          onDiff={diffsOffered ? (path) => showChangesOf?.(path) : undefined}
           links={readerLinks}
           shells={readerShells}
           onOpenLink={onOpenUrl}

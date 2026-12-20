@@ -20,7 +20,7 @@ import { setLinkDragData } from "../../lib/terminal/linkDrag";
 const entry: FileEntry = { name: "plot.png", path: "/proj/out/plot.png", is_dir: false, size: 10, extension: ".png", mime: "image/png" };
 const file: ReaderFile = { entry, label: "out/plot.png", from: "agent" };
 const base = { picked: null, projectId: "p", visible: true, onPick: () => {}, onOpenTab: () => {}, onClose: () => {} };
-const row = () => within(screen.getByRole("listbox", { name: "Sent by the agent (1)" })).getByRole("option");
+const row = () => within(screen.getByRole("group", { name: "Mentioned" })).getByRole("button", { name: "plot.png" });
 
 describe("Reader Data: dragging a file row", () => {
   it("starts the file tree's drag with the row's file, the project folder and the host flag", () => {

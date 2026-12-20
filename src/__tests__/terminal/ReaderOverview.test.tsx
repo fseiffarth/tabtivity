@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { createRef } from "react";
-import { ReaderOverview, overviewFileGroups, readerOutline } from "../../components/terminal/ReaderOverview";
+import { ReaderOverview, readerOutline } from "../../components/terminal/ReaderOverview";
+import { overviewFileGroups } from "../../components/terminal/ReaderFileGroups";
 import type { DockAgent } from "../../lib/agents/subagentDock";
 import { entryFileUse, type ReaderFile } from "../../components/terminal/TerminalReaderFiles";
 import type { ToolAction } from "../../../mobile-web/src/terminal/workSteps";

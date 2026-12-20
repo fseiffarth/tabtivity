@@ -153,9 +153,9 @@ describe("desktop conversation toolbar", () => {
     const filesTab = screen.getByRole("tab", { name: /^Data/ }) as HTMLButtonElement;
     await waitFor(() => expect(filesTab.disabled).toBe(false));
     fireEvent.click(filesTab);
-    const option = within(screen.getByRole("listbox", { name: "Mentioned in its answers (1)" })).getByRole("option", { name: "src/result.ts" });
+    const row = within(screen.getByRole("group", { name: "Mentioned" })).getByRole("button", { name: "result.ts" });
     // Nothing picked yet: the newest file is shown.
-    expect(option.getAttribute("aria-selected")).toBe("true");
+    expect(row.getAttribute("aria-current")).toBe("true");
     expect(screen.getByTestId("file-viewer").textContent).toBe("/project/src/result.ts");
     expect(host.querySelector(".terminal-reader")?.classList.contains("panel-open")).toBe(true);
     expect(host.querySelector(".terminal-reader")?.contains(host.querySelector(".terminal-files"))).toBe(true);
@@ -167,7 +167,7 @@ describe("desktop conversation toolbar", () => {
     expect(host.querySelector(".terminal-files")).toBeNull();
   });
 
-  it("groups the Data tab's files by who brought them, as the phone does", async () => {
+  it("groups the Data tab's files as the Chat's overview does", async () => {
     entries.push(
       { kind: "prompt", text: "Read src/input.ts and src/result.ts", at: "2026-10-25T09:01:00Z" },
       { kind: "answer", text: "Updated src/result.ts", at: "2026-10-25T09:02:00Z" },
@@ -176,11 +176,9 @@ describe("desktop conversation toolbar", () => {
     const filesTab = screen.getByRole("tab", { name: /^Data/ }) as HTMLButtonElement;
     await waitFor(() => expect(filesTab.disabled).toBe(false));
     fireEvent.click(filesTab);
-    // Your prompt names both; an answer names result.ts too, so it is the answers'.
-    const named = await screen.findByRole("listbox", { name: "Mentioned in its answers (1)" });
-    expect(within(named).getAllByRole("option").map((el) => el.textContent)).toEqual(["src/result.ts"]);
-    const yours = screen.getByRole("listbox", { name: "Sent by you (1)" });
-    expect(within(yours).getAllByRole("option").map((el) => el.textContent)).toEqual(["src/input.ts"]);
+    // No step read or edited either, so both are only mentioned, newest first.
+    const named = await screen.findByRole("group", { name: "Mentioned" });
+    expect(within(named).getAllByRole("button").map((el) => el.querySelector(".reader-overview-text")?.textContent).filter(Boolean)).toEqual(["result.ts", "input.ts"]);
   });
 
   it("enables the Files tab on a link alone and lists it, opening only through onOpenUrl", async () => {

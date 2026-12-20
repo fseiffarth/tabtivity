@@ -2723,6 +2723,8 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
 .reader-overview-row:hover:not(:disabled) { color: var(--text-primary); background: var(--bg-hover); }
 .reader-overview-row:disabled { opacity: 0.7; cursor: var(--cur-default, default); }
 .reader-overview-row.more { color: var(--text-muted); }
+/* The file the Data tab's viewer shows: the file tree's soft accent fill. */
+.reader-overview-row.active, .reader-overview-row.active:hover { color: var(--text-primary); background: var(--accent-soft); }
 .reader-overview-lines > .added { color: var(--success); }
 .reader-overview-lines > .removed { color: var(--danger); }
 /* The Files groups: changed, read, mentioned, each in its theme colour
@@ -4420,7 +4422,10 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
   background: var(--bg-subtle);
 }
 .terminal-changes-body > .terminal-changes-list { min-width: 0; }
-/* The Files tab: the picked file's viewer beside the list. */
+/* The Data tab: the picked file's viewer, its list on the right like the
+   Chat's overview (the Diffs tab keeps its list on the left). */
+.terminal-files > .terminal-changes-body { flex-direction: row-reverse; }
+.terminal-files > .terminal-changes-body > .terminal-changes-files { border-right: none; border-left: 1px solid var(--border-subtle); }
 .terminal-files-viewer { position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .terminal-files-viewer > .file-viewer { flex: 1 1 auto; min-height: 0; }
 /* ‹ › on the viewer's edges step through the file list; n / N under them.
@@ -4536,6 +4541,8 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
 @media (max-width: 600px) {
   .terminal-changes-body { flex-direction: column; }
   .terminal-changes-body > .terminal-changes-files { width: auto; max-height: 25%; border-right: none; border-bottom: 1px solid var(--border-subtle); }
+  .terminal-files > .terminal-changes-body { flex-direction: column; }
+  .terminal-files > .terminal-changes-body > .terminal-changes-files { border-left: none; }
 }
 .terminal-changes-head {
   flex: none;
@@ -4577,7 +4584,9 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
   overflow-y: auto;
   border-bottom: 1px solid var(--border-subtle);
 }
-.terminal-changes-files button {
+/* Not the Files groups' rows (`ReaderFileGroups`): those keep the Chat
+   overview's look in the Data column too. */
+.terminal-changes-files button:not(.reader-file-groups button) {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -4592,9 +4601,9 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
 }
 /* Rows read as the side panel's file tree (.file-entry): a soft accent fill
    for the picked one, no edge bar (a bar on a rounded row bends). */
-.terminal-changes-files button:hover { background: var(--pill-hover-bg); }
-.terminal-changes-files button.active,
-.terminal-changes-files button.active:hover { background: var(--accent-soft); }
+.terminal-changes-files button:not(.reader-file-groups button):hover { background: var(--pill-hover-bg); }
+.terminal-changes-files button.active:not(.reader-file-groups button),
+.terminal-changes-files button.active:not(.reader-file-groups button):hover { background: var(--accent-soft); }
 .terminal-changes-files small { color: var(--text-muted); }
 /* The Files tab's column: a Files group and a Links group (headed only once both exist). */
 .terminal-files-group { display: flex; flex-direction: column; gap: 2px; }

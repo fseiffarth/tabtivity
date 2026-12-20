@@ -3,49 +3,22 @@ import { useT } from "../../lib/i18n";
 import { storageKey } from "../../lib/brand";
 import type { FileEntry } from "../../lib/viewers/fileUtils";
 import type { DockAgent } from "../../lib/agents/subagentDock";
-import { basename } from "../../lib/paths";
-import type { EditedFile, ToolAction } from "../../../mobile-web/src/terminal/workSteps";
+import type { ToolAction } from "../../../mobile-web/src/terminal/workSteps";
 import { stepText } from "../../../mobile-web/src/terminal/transcriptTurns";
 import { withoutInboxReferences } from "../../../mobile-web/src/terminal/inboxRefs";
 import { UntestedTag } from "../common/UntestedTag";
-import { FileIcon } from "../common/icons/FileIcon";
 import { AssistantIcon, BoltIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, OutboxIcon, PencilIcon, WarningIcon } from "../common/icons/Icon";
-import type { ReaderFile, ReaderFileUse } from "./TerminalReaderFiles";
+import type { ReaderFile } from "./TerminalReaderFiles";
+import { FILE_GROUPS, ReaderFileGroups, overviewFileGroups, useFoldedFileGroups, type FileGroup, type OverviewDiff } from "./ReaderFileGroups";
 
 /** The narrowest Reader that has room for the overview beside its chat. */
 export const READER_OVERVIEW_MIN_WIDTH = 1360;
 
 /** How many of each list show before its Show all. */
 const PROMPTS_SHOWN = 10;
-const FILES_SHOWN: Record<OverviewGroup, number> = { created: 8, changed: 8, read: 5, mentioned: 5 };
+const FILES_SHOWN: Record<FileGroup, number> = { created: 8, changed: 8, read: 5, mentioned: 5 };
 const FINISHED_SHOWN = 4;
 const ACTIONS_SHOWN = 8;
-
-/** A Files group: what the chat did with a file, Created for a file one of
- *  its edits made new. */
-type OverviewGroup = "created" | ReaderFileUse;
-
-/** The Files groups in drawing order, the strongest first: a file shows once,
- *  in the group of the most the chat did with it. */
-const FILE_GROUPS = [
-  ["created", "terminal.reader.overviewCreated"],
-  ["changed", "terminal.reader.overviewChanged"],
-  ["read", "terminal.reader.overviewRead"],
-  ["mentioned", "terminal.reader.overviewMentioned"],
-] as const;
-
-/** The Files groups folded shut: a click on a group's heading folds it or
- *  opens it, and the choice outlives the pane. */
-const FOLDED_GROUPS_KEY = storageKey("readerOverviewFolded");
-
-function readFoldedGroups(): ReadonlySet<OverviewGroup> {
-  try {
-    const saved: unknown = JSON.parse(localStorage.getItem(FOLDED_GROUPS_KEY) ?? "[]");
-    return new Set(Array.isArray(saved) ? FILE_GROUPS.map(([use]) => use).filter((use) => saved.includes(use)) : []);
-  } catch {
-    return new Set();
-  }
-}
 
 /** The Actions section opened: it starts folded, and the choice outlives
  *  the pane. */
@@ -57,45 +30,6 @@ function readActionsOpen(): boolean {
   } catch {
     return false;
   }
-}
-
-/** A file the chat's edits changed, as the overview gets it: `full` is the
- *  path its row in `files` has, where it has one. */
-export interface OverviewDiff extends EditedFile {
-  full?: string;
-}
-
-/** One row of a Files group: a file of the list, a diff, or both. */
-interface FileRow {
-  key: string;
-  name: string;
-  ext: string | null;
-  title: string;
-  file?: ReaderFile;
-  diff?: OverviewDiff;
-}
-
-/** The Files list cut into its groups. Every diff is a Created row where the
- *  chat made the file, else a Changed one, the list's own file joined to it;
- *  the list's other files go to the group of their `use`, mentioned where it
- *  says nothing. Each group keeps its own order: the diffs the last edited
- *  first, then the list's newest first. */
-export function overviewFileGroups(files: readonly ReaderFile[], diffs: readonly OverviewDiff[]): Record<OverviewGroup, FileRow[]> {
-  const byPath = new Map(files.map((file) => [file.entry.path, file]));
-  const groups: Record<OverviewGroup, FileRow[]> = { created: [], changed: [], read: [], mentioned: [] };
-  const taken = new Set<string>();
-  for (const diff of diffs) {
-    const full = diff.full ?? diff.path;
-    const file = byPath.get(full);
-    const name = file?.entry.name ?? basename(diff.path);
-    taken.add(full);
-    groups[diff.created ? "created" : "changed"].push({ key: full, name, ext: /\.[^./\\]+$/u.exec(name)?.[0].toLowerCase() ?? null, title: file?.label ?? diff.path, file, diff });
-  }
-  for (const file of files) {
-    if (taken.has(file.entry.path)) continue;
-    groups[file.use ?? "mentioned"].push({ key: file.entry.path, name: file.entry.name, ext: file.entry.extension, title: file.label, file });
-  }
-  return groups;
 }
 
 /** A prompt bubble, or a slash command that ran as one; and an answer's
@@ -181,17 +115,7 @@ export function ReaderOverview({ listRef, turns, pending, agents, onAgent, files
   const [active, setActive] = useState(0);
   const [activeHeading, setActiveHeading] = useState(-1);
   const [all, setAll] = useState<ReadonlySet<string>>(() => new Set());
-  const [folded, setFolded] = useState(readFoldedGroups);
-  const fold = (use: OverviewGroup) => setFolded((was) => {
-    const next = new Set(was);
-    if (!next.delete(use)) next.add(use);
-    try {
-      localStorage.setItem(FOLDED_GROUPS_KEY, JSON.stringify([...next]));
-    } catch {
-      // Unsaved, it still folds for this pane.
-    }
-    return next;
-  });
+  const [folded, fold] = useFoldedFileGroups();
   const [actionsOpen, setActionsOpen] = useState(readActionsOpen);
   const toggleActions = () => setActionsOpen((was) => {
     try {
@@ -313,50 +237,8 @@ export function ReaderOverview({ listRef, turns, pending, agents, onAgent, files
       {fileCount > 0 && (
         <section className="reader-overview-files" aria-label={t("mobile.sentIndex.toggle", { count: fileCount })}>
           <h3>{t("mobile.sentIndex.toggle", { count: fileCount })}<UntestedTag id="terminal.reader.overviewFileKinds" /></h3>
-          {FILE_GROUPS.map(([use, title]) => {
-            const group = fileGroups[use];
-            if (!group.length) return null;
-            const open = !folded.has(use);
-            const shown = !open ? [] : all.has(use) ? group : group.slice(0, FILES_SHOWN[use]);
-            return (
-              <div key={use} className={`reader-overview-group ${use}`} role="group" aria-label={t(title)}>
-                <h4>
-                  <button type="button" aria-expanded={open} title={t(open ? "terminal.reader.overviewFold" : "terminal.reader.overviewUnfold")} onClick={() => fold(use)}>
-                    {open ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
-                    <i aria-hidden="true" />{t(title)}<small>{group.length}</small>
-                  </button>
-                </h4>
-                {shown.map((row) => {
-                  const { diff, file } = row;
-                  const lines = diff && <><span className="added">+{diff.added}</span> <span className="removed">−{diff.removed}</span></>;
-                  // The name opens the file; its lines open Diffs at it. A
-                  // diff whose file the list lacks (gone, outside) opens Diffs.
-                  const open = (
-                    <button type="button" className="reader-overview-row" title={row.title}
-                      onClick={() => {
-                        if (file) onFile(file.entry);
-                        else if (diff) onDiff(diff.path);
-                      }}>
-                      <FileIcon ext={row.ext} size={15} />
-                      <span className="reader-overview-text">{row.name}</span>
-                      {diff && !file && <small className="reader-overview-lines">{lines}</small>}
-                    </button>
-                  );
-                  if (!diff || !file) return <Fragment key={row.key}>{open}</Fragment>;
-                  return (
-                    <div key={row.key} className="reader-overview-split">
-                      {open}
-                      <button type="button" className="reader-overview-lines" title={t("terminal.reader.overviewDiff")}
-                        aria-label={`${t("terminal.reader.overviewDiff")} · ${row.name}`} onClick={() => onDiff(diff.path)}>
-                        {lines}
-                      </button>
-                    </div>
-                  );
-                })}
-                {open && more(use, group.length - shown.length, group.length)}
-              </div>
-            );
-          })}
+          <ReaderFileGroups groups={fileGroups} folded={folded} onFold={fold} limits={FILES_SHOWN}
+            onFile={(file) => onFile(file.entry)} onDiff={onDiff} />
         </section>
       )}
       {agentCount > 0 && section("agents", t("mobile.subagent.index", { count: agentCount }), shownAgents.map((agent) => (

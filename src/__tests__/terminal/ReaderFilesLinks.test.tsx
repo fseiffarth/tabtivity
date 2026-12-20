@@ -25,27 +25,32 @@ describe("Reader Data: Files and Links sections", () => {
     const { container } = render(<TerminalReaderFiles {...base} files={[file]} links={[pr, doc]} onOpenLink={() => {}} />);
     expect(screen.getByRole("complementary", { name: "Data" })).toBeTruthy();
     const headings = [...container.querySelectorAll(".terminal-files-heading")].map((el) => el.textContent);
-    expect(headings.map((text) => text?.replace(/untested$/, ""))).toEqual(["Mentioned in its answers (1)", "Links"]);
+    expect(headings.map((text) => text?.replace(/untested$/, ""))).toEqual(["Files (1)", "Links"]);
     expect(within(screen.getByRole("listbox", { name: "Links this conversation names" })).getAllByRole("option")).toHaveLength(2);
-    expect(within(screen.getByRole("listbox", { name: "Mentioned in its answers (1)" })).getAllByRole("option")).toHaveLength(1);
+    expect(within(screen.getByRole("group", { name: "Mentioned" })).getByRole("button", { name: "a.md" })).toBeTruthy();
   });
 
-  it("groups the files as the phone does, agent's sends first, yours last, each group in its own order", () => {
-    const at = (name: string, from: ReaderFile["from"]): ReaderFile => ({ entry: { ...entry, name, path: `/proj/${name}` }, label: name, from });
-    const files = [at("mine.png", "you"), at("named.md", "named"), at("sent.pdf", "agent"), at("mine2.txt", "you"), at("named2.md", "named")];
-    const { container } = render(<TerminalReaderFiles {...base} files={files} links={[]} />);
-    const headings = [...container.querySelectorAll(".terminal-files-heading")].map((el) => el.textContent?.replace(/untested$/, ""));
-    expect(headings).toEqual(["Sent by the agent (1)", "Mentioned in its answers (2)", "Sent by you (2)"]);
-    expect(container.querySelector(".terminal-files-heading")?.getAttribute("title")).toBe("Sent to you from this chat");
-    const names = (group: string) => within(screen.getByRole("listbox", { name: group })).getAllByRole("option").map((el) => el.textContent);
-    expect(names("Sent by the agent (1)")).toEqual(["sent.pdf"]);
-    expect(names("Mentioned in its answers (2)")).toEqual(["named.md", "named2.md"]);
-    expect(names("Sent by you (2)")).toEqual(["mine.png", "mine2.txt"]);
+  it("groups the files as the Chat's overview does, by the most the chat did with each", () => {
+    const at = (name: string, use?: ReaderFile["use"]): ReaderFile => ({ entry: { ...entry, name, path: `/proj/${name}` }, label: name, from: "named", use });
+    const files = [at("read.md", "read"), at("named.md"), at("edited.ts", "changed"), at("named2.md")];
+    const onDiff = vi.fn();
+    render(<TerminalReaderFiles {...base} files={files} links={[]} onDiff={onDiff}
+      diffs={[{ path: "new.json", full: "/proj/new.json", edits: 1, added: 3, removed: 0, created: true }]} />);
+    const names = (group: string) => within(screen.getByRole("group", { name: group })).getAllByRole("button")
+      .map((el) => el.querySelector(".reader-overview-text")?.textContent).filter(Boolean);
+    expect(screen.getAllByRole("group").map((el) => el.getAttribute("aria-label"))).toEqual(["Created", "Changed", "Read", "Mentioned"]);
+    expect(names("Created")).toEqual(["new.json"]);
+    expect(names("Changed")).toEqual(["edited.ts"]);
+    expect(names("Read")).toEqual(["read.md"]);
+    expect(names("Mentioned")).toEqual(["named.md", "named2.md"]);
+    // A diff the list has no file for opens Diffs.
+    fireEvent.click(within(screen.getByRole("group", { name: "Created" })).getByRole("button", { name: /new\.json/ }));
+    expect(onDiff).toHaveBeenCalledWith("new.json");
   });
 
   it("heads the one group when files are the only section", () => {
     const { container } = render(<TerminalReaderFiles {...base} files={[file]} links={[]} onOpenLink={() => {}} />);
-    expect(container.querySelector(".terminal-files-heading")?.textContent?.replace(/untested$/, "")).toBe("Mentioned in its answers (1)");
+    expect(container.querySelector(".terminal-files-heading")?.textContent?.replace(/untested$/, "")).toBe("Files (1)");
     expect(screen.queryByRole("listbox", { name: "Links this conversation names" })).toBeNull();
   });
 

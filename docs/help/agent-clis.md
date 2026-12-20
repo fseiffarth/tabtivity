@@ -585,8 +585,10 @@ checkpoints on, you can also put the files back to before one of your prompts
 
 Beside Chat and Terminal, **Data** lists the files the conversation names
 (files its answers mention, pictures and PDFs it shows, files your phone
-sent), newest first within three groups (**Sent by the agent**, **Mentioned in
-its answers**, **Sent by you**), and shows the one you pick in its viewer. Clicking a
+sent) in a column on the right, in the same groups as the Chat's overview
+(**Created**, **Changed**, **Read**, **Mentioned**; each folds from its
+heading, and an edited file's +/− counts open Diffs at it), newest first
+within a group, and shows the one you pick in its viewer. Clicking a
 file in the chat opens it there instead of in a new tab. To open it as a tab
 anyway, click ↗ above the viewer, or Ctrl+click the file.
 
@@ -600,7 +602,7 @@ by kind (files opened, searches, scripts and tools run, files changed, git,
 other), with a search box; pick one to read it whole, copy it, or open a file
 it named. A file no viewer shows (a `.blend` or a `.docx`, say) offers **Open with its
 app…** and **Show in folder**. The previous / next arrows above the viewer
-step through the list's files. Drag a file row or link onto a tab bar or pane
+step through the list's files, wrapping from the last back to the first. Drag a file row or link onto a tab bar or pane
 to open it, or out of the window to copy it into another app. When you follow
 an agent's file link to a tab of its own, that tab has a **Back to <agent>**
 button; it returns to the agent and closes the file tab if the link opened it
