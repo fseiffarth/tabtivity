@@ -11,7 +11,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
-import { type DeckObject, type Slide, visibleAt } from "../../../lib/viewers/deck/model";
+import { type DeckObject, type Slide, rotatedCorners, visibleAt } from "../../../lib/viewers/deck/model";
 import type { TextMetrics } from "../../../lib/viewers/deck/fonts";
 import { DeckObjectView } from "./DeckObjectView";
 import { renderPage } from "./deckBase";
@@ -103,17 +103,8 @@ export function PresentedSlide({
             selected={false}
           />
         )}
-        {slide.objects.filter((o) => visibleAt(o, step)).map((o) => (
-          <div
-            key={o.id}
-            // Re-keying on the step is what makes the entrance animation replay
-            // when an object is revealed, rather than only on first mount.
-            className={
-              !still && o.build && o.build.step === step && o.build.effect !== "none"
-                ? `deck-build deck-build-${o.build.effect}`
-                : undefined
-            }
-          >
+        {slide.objects.filter((o) => visibleAt(o, step)).map((o) => {
+          const view = (
             <DeckObjectView
               obj={o}
               pageW={size.w}
@@ -123,8 +114,26 @@ export function PresentedSlide({
               metrics={metrics}
               selected={false}
             />
-          </div>
-        ))}
+          );
+          const entering = !still && o.build && o.build.step === step && o.build.effect !== "none";
+          if (!entering || !o.build) return <div key={o.id}>{view}</div>;
+          const box = buildBox(o, size.w, size.h);
+          return (
+            <div
+              key={o.id}
+              className={`deck-build deck-build-${o.build.effect}${
+                o.build.effect === "draw" && box.height > box.width ? " is-tall" : ""
+              }`}
+              style={{ left: box.left, top: box.top, width: box.width, height: box.height }}
+            >
+              {/* The object positions itself on the page; this puts the page's
+                  origin back under it inside the object-sized box. */}
+              <div className="deck-build-page" style={{ left: -box.left, top: -box.top, width: size.w, height: size.h }}>
+                {view}
+              </div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -167,6 +176,33 @@ export function InterstitialView({
   endedRef.current = onEnded;
   const drivesRef = useRef(drivesAdvance);
   drivesRef.current = drivesAdvance;
+
+/**
+ * The box a build entrance plays in: the object's rotated bounding box on the
+ * page, in CSS pixels, with slack for strokes, arrowheads and text that sits
+ * on the box edge.
+ *
+ * The entrance used to run on a wrapper with no box of its own (every object
+ * is absolutely positioned), so `wipe`'s and `draw`'s `clip-path` clipped to a
+ * zero-height strip and the object never showed — before, during or after the
+ * entrance — and `scale` grew from the page's top edge rather than from the
+ * object. Sized to the object, the clip reveals the object itself and the
+ * scale is about its centre.
+ */
+function buildBox(o: DeckObject, pageW: number, pageH: number) {
+  const corners = rotatedCorners(o, pageH > 0 ? pageW / pageH : 1);
+  const xs = corners.map(([x]) => x * pageW);
+  const ys = corners.map(([, y]) => y * pageH);
+  const slack = Math.max(8, pageW * 0.02);
+  const left = Math.min(...xs) - slack;
+  const top = Math.min(...ys) - slack;
+  return {
+    left,
+    top,
+    width: Math.max(...xs) + slack - left,
+    height: Math.max(...ys) + slack - top,
+  };
+}
 
   useEffect(() => {
     const canvas = canvasRef.current;

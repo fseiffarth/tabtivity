@@ -1452,13 +1452,27 @@
    software rendering that is a paint killer, and a stutter mid-talk is the one
    place it would actually be noticed. */
 
-.deck-build { will-change: transform, opacity; }
+/* The entrance plays on a box the size of the object (`buildBox` in
+   `DeckSlideView`), so a clip reveals the object and a scale grows from its
+   centre; `.deck-build-page` puts the page origin back under the object. */
+.deck-build {
+  position: absolute;
+  will-change: transform, opacity;
+}
+
+.deck-build-page {
+  position: absolute;
+}
 
 .deck-build-fade  { animation: deck-fade 260ms ease both; }
 .deck-build-rise  { animation: deck-rise 300ms ease both; }
 .deck-build-scale { animation: deck-scale 260ms ease both; }
-.deck-build-wipe  { animation: deck-wipe 320ms ease both; }
-.deck-build-draw  { animation: deck-draw 420ms ease both; }
+/* The clip entrances keep their start state only (`backwards`): once in, the
+   object is not clipped at all, so a stroke or arrowhead past the slack of the
+   box still shows. */
+.deck-build-wipe  { animation: deck-wipe 320ms ease backwards; }
+.deck-build-draw  { animation: deck-wipe 420ms ease backwards; }
+.deck-build-draw.is-tall { animation-name: deck-draw; }
 
 @keyframes deck-fade {
   from { opacity: 0; }
