@@ -119,6 +119,8 @@ import { initMachineSync } from "../../lib/remote/machineSync";
 import { installWindowsEvents } from "../../stores/windows";
 import { listenSourceJump, listenTexPdfChannels } from "../embed/fileViewer/sourceJump";
 import { BOX_SCOPE_PREFIX, useBoxesStore } from "../../stores/boxes";
+import { useGitDirtyStore } from "../../stores/gitDirty";
+import { dotFlagColor } from "../../lib/theme/gitColors";
 import { listenSettingsChanged, useSettingsStore } from "../../stores/settings";
 import { ROOT_SCOPE, activeLayoutPersistTarget, useTabsStore } from "../../stores/tabs";
 import { PaneWorkspace, useWorkspaceLayout } from "./paneWorkspace";
@@ -389,6 +391,15 @@ export function AppShell() {
     remarks: remarksEnabled,
     todo: devTodo,
   });
+  // The Git button's marker on the rail: the colour of the project's next git
+  // step (add, commit, push), from the same reading as the project pill's dot —
+  // kept current by the `.git` watcher, so it shows with the panel closed. A
+  // box or a remote project has no such reading.
+  const railGitFlag = useGitDirtyStore((s) =>
+    activeId && !activeRemote && !scope.startsWith(BOX_SCOPE_PREFIX)
+      ? dotFlagColor(s.byId[activeId]) ?? null
+      : null,
+  );
   const panelTarget =
     activeId !== null || scope.startsWith(BOX_SCOPE_PREFIX) || (scope === ROOT_SCOPE && !!rootDir);
   const connToast = useProjectsStore((s) => s.connToast);
@@ -1429,6 +1440,13 @@ export function AppShell() {
                   >
                     <Icon />
                     <SideViewKey n={index} />
+                    {view === "git" && railGitFlag && (
+                      <span
+                        className="side-panel-rail-flag"
+                        style={{ backgroundColor: railGitFlag }}
+                        aria-hidden="true"
+                      />
+                    )}
                   </button>
                 );
               })}

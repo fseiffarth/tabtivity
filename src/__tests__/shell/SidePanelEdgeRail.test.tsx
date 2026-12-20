@@ -141,6 +141,7 @@ vi.mock("../../hooks/useKeyboard", () => ({
 
 import { AppShell } from "../../components/layout/AppShell";
 import { useHpcJobsStore } from "../../stores/remote/hpc/hpcJobs";
+import { useGitDirtyStore } from "../../stores/gitDirty";
 
 async function mount() {
   await act(async () => {
@@ -154,6 +155,7 @@ const reset = (settings: Record<string, unknown> = {}) => {
   shared.store.settings = { side_panel_view_by_project: { other: "git" }, ...settings };
   shared.store.projects = [];
   useHpcJobsStore.setState({ slurmByProject: {} });
+  useGitDirtyStore.setState({ byId: {} });
 };
 const viewPatches = () =>
   shared.updateSettings.mock.calls.filter(
@@ -166,6 +168,22 @@ const click = (title: string) =>
 
 describe("side panel rail — docked (default)", () => {
   beforeEach(() => reset());
+
+  it("marks the Git button with the project's next git step, and nothing when clean", async () => {
+    useGitDirtyStore.setState({ byId: { "proj-1": "dirty" } });
+    await mount();
+    const flag = () => screen.getByTitle("Show the Git panel").querySelector(".side-panel-rail-flag");
+    expect((flag() as HTMLElement).style.backgroundColor).toBe("var(--warning)");
+    await act(async () => {
+      useGitDirtyStore.setState({ byId: { "proj-1": "unpushed" } });
+    });
+    expect((flag() as HTMLElement).style.backgroundColor).toBe("var(--success)");
+    await act(async () => {
+      useGitDirtyStore.setState({ byId: { "proj-1": "clean" } });
+    });
+    expect(flag()).toBeNull();
+    expect(screen.getByTitle("Show the Files panel").querySelector(".side-panel-rail-flag")).toBeNull();
+  });
 
   it("offers the chevron, one tab per panel view and the side switch, panel closed", async () => {
     await mount();

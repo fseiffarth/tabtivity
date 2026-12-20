@@ -19,7 +19,7 @@ import { ProjectFilesSettingsDialog, useProjectFileFilters } from "./ProjectFile
 import { useImportDrop } from "./importDrop";
 import { logoutRemote, useProjectsStore } from "../../stores/projects";
 import { usePillMenuRequestStore } from "../../stores/pillMenuRequest";
-import { GIT_STATE_COLOR } from "../../lib/theme/gitColors";
+import { GIT_STATE_COLOR, dotFlagColor } from "../../lib/theme/gitColors";
 import { ContextMenuPortal } from "../common/ContextMenuPortal";
 import {
   useSyncStore,
@@ -41,7 +41,7 @@ import { openLinkedFile, viewerForPath } from "../embed/fileViewer/openLinked";
 import { useWindowsStore } from "../../stores/windows";
 import { rowStaysVisible, useWorkspaceCaps } from "../../lib/workspaceCaps";
 import { IS_LINUX } from "../../lib/platform";
-import { useGitDirtyStore, gitDirtyState, GIT_WATCH_COALESCE_MS, type GitDirtyState } from "../../stores/gitDirty";
+import { useGitDirtyStore, gitDirtyState, GIT_WATCH_COALESCE_MS } from "../../stores/gitDirty";
 import { coalescedRun, type CoalescedRun } from "../../lib/coalescedRun";
 import { usePoll, type PollRun } from "../../lib/usePoll";
 import { SyncHandoffButton } from "../embed/SyncHandoffButton";
@@ -138,23 +138,6 @@ import { TabArchiveList } from "../tabs/TabArchiveList";
 const TOOLTIP_DWELL_MS = 400;
 /** Git view re-read cadence: nothing watches the repo while that view shows. */
 const GIT_VIEW_POLL_MS = 5_000;
-
-/** The Git button's flag colour for a pill-dot level; `undefined` for a level
- *  that says nothing about the counts (no reading, an errored or broken one). */
-function dotFlagColor(level: GitDirtyState | undefined): string | null | undefined {
-  switch (level) {
-    case "dirty":
-      return GIT_STATE_COLOR.modified;
-    case "staged":
-      return GIT_STATE_COLOR.staged;
-    case "unpushed":
-      return GIT_STATE_COLOR.unpushed;
-    case "clean":
-      return null;
-    default:
-      return undefined;
-  }
-}
 
 /** Whether an `fs-change` payload (the watched folder, as `FileTree` asked
  *  for it) lies in `dir`. A payload that is not a string is not filtered. */

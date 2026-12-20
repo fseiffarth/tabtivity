@@ -64,6 +64,18 @@
   right: 0;
 }
 
+/* A rail button's marker (the Git button's next step: add, commit, push),
+   a static dot in the button's lower corner. */
+:root .app-shell .side-panel-reveal-rail .side-panel-rail-flag {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
 /* Keep the closed dock's controls out of the window's tab order. */
 :root .app-shell .side-panel:not(.open) {
   visibility: hidden;
