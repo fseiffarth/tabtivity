@@ -129,7 +129,44 @@ the "Present fullscreen" button): all the deck work, not this step.
 
 ## B — rail, strip, counts, Files title row, four views
 
-_(implementer B)_
+Branch `worktree-agent-ab51865dac485a53e`, commit `6078d96f0` (+ the handoff commit after it).
+
+**Done (plan step B, all ten points).**
+- `sidePanelViews.ts`: `group` and the new order (files, git, remarks, todo, orange | agents, windows, sessions, jobs | clis, archive). Steering needed no change: it walks the Nth available view; slot keys 1-9 follow the order (Jobs is 9th, CLIs/Archive have none).
+- Badge rule in one place, `files/SidePanelViewBadge.tsx` (`sidePanelBadgeOf`, `withBadgeWord`, `SidePanelViewBadge`); used by the rail (`AppShell.tsx`) and the strip (`ProjectFilesView.tsx`). Count chip `.sp-view-badge` and rail group gap `.srr-gap` (hairline `role="separator"`) are in `side-dock.css` (rail rules) with a Lantern hairline in `lantern-chrome.css`; the strip gap `.sp-strip-gap` is in `files-panel.css`.
+- `stores/sidePanelCounts.ts` (`byScope`, `setCounts`, `useSidePanelCounts`). `ProjectFilesView` writes it in one effect next to `viewCount`; a field not yet known is `undefined` and the store keeps the last value. Diverged is known only for a remote project with a sync map; Sessions only while active with a store reading; Jobs only after a queue poll returned (new `jobsKnown` state set in `pollJobs`).
+- Agents dot: `useActivityStore(s => s.attentionByScope[scope] === "decision")`, amber `var(--warning)`; same in the strip.
+- Files title row: new `FileTree` prop `rootTitle` (ProjectFilesPane passes `docked` from `SidePanelDockContext`, so no change in ProjectFilesView). The root crumb is a button inside `SidePanelViewTitle view="files"`. The folder total and the narrow sort dropdown left the toolbar: the `.file-cols` header is now always drawn (narrow: Name + Size + the active sort column + the total; wide: unchanged grid, the total shares the Share track). A host without `onSortChange` (compact viewer) keeps the total in the toolbar. Box / remote-blocked `files-actions-row` also starts with the title when docked.
+- Remarks, To-do, CLIs, Archive per plan points 6-9 (see tests). CLIs: `CliOverviewBody` gets `panelTitle` (the Agents Usage section keeps its own heading). Archive: `TabArchiveList` gets `titled` (default true; the + menu dialog passes false and keeps its always-open filter and text Delete button); groups Today / This week (last 7 days) / Older.
+- Untested pill `sidePanel.railBadges` + register row. It sits in the rail's right-click menu (a disabled hint row, key `appShell.railBadgesHint`) since the rail buttons are too small for a pill.
+
+**Choices where the plan left room.**
+- Title tooltips carry the badge word: "Show the Git panel (changes to commit)". The existing rail test that looked up the exact Git title now matches `/^Show the Git panel/`.
+- Older starts folded unless it is the only non-empty group or a filter is typed.
+- `--bg-panel-raised` does not exist: the CLI card uses `--bg-subtle`.
+- Strip Archive title keeps its count (tooltip only); the visible Archive badge is gone.
+- Removed the narrow sort dropdown and its CSS (`.file-tree-sort*`).
+
+**Gotchas.**
+- Narrow header shows only Name, Size and the currently active sort column, as the plan says, so Type / Created / Modified / Git sorting cannot be picked in the narrow layout any more (Type and Created were never in the wide header either). Flagged below.
+- The count chip and the steering key cap share the rail button's top-right corner; the cap is z-indexed above the chip while steering.
+- Until A lands its `SidePanelDockContext` provider, the dock still shows A's old `.side-dock-view` heading above my title row (and `rootTitle` stays off, since the context is false).
+- `src/__tests__/shell/i18n.test.ts` fails on develop independent of this work (5 deck keys missing in de/es/fr/it: `deckSpeakerApp.noEditor`, `deckPresenter.swap*`, `help Swap*`).
+- `ProjectFilesPane.tsx` and `viewers.css` / `projects-tabs.css` / `side-panel-kit.css` (`.sp-bar--progress`) were touched beyond the listed files, minimally.
+
+**Gates: skipped on the user's word.** Before that word arrived a partial run showed lint PASS, `npm run build` PASS, brand-check PASS, whitespace PASS; the vitest gate (`--changed`, whole suite because `en.ts` changed) timed out at 1800 s under load, no failure named. After the word: touched and added test files only, 11 files, 116 tests, all passed (SidePanelEdgeRail 35 incl. 4 new rail tests, SteeringSidePanel, FileTreeRootTitle 3 new, SidePanelBadges 9 new, SidePanelViews 6, DevTodoView, RemarksPane, FileTreeDirSize, FileTreeRowGrid, TabArchiveList 6, CliOverviewView 6).
+
+**Filemap rows to change (`docs/filemap_frontend.md`).**
+- `files/sidePanelViews.ts`: add "`group` (project/running/app) and the rail/strip order".
+- New: `files/SidePanelViewBadge.tsx` (the one badge rule for rail and strip), `stores/sidePanelCounts.ts` (per-scope diverged/sessions/jobs the panel writes, the rail reads).
+- `files/FileTree.tsx`: "`rootTitle` root crumb; column header carries folder total and sort".
+- `tabs/TabArchiveList.tsx`: day groups, `titled`.
+
+**Flagged for user.**
+- Narrow-layout sort loses Modified/Git/Type/Created choice (see gotchas); say if the narrow header should keep Modified.
+- Rail pill is in the right-click menu, not on a button.
+- Not live-verified: the rail separators, chip position, Lantern hairline, container-query narrow header.
+
 
 ## C — Git, Diverged, Sessions, Jobs, Apps, Agents
 
