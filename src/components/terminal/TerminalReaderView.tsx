@@ -3792,6 +3792,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       kind="working"
       line={workingLine}
       facts={[live.working.elapsed, live.working.tokens && t("terminal.reader.workingTokens", { count: live.working.tokens })].filter(Boolean).join(" · ")}
+      hover={workingHover}
       queued={queuedPrompts.length}
       onStop={sessionStop}
     />

@@ -465,8 +465,8 @@ agent asks something — a permission prompt ("Do you want to make this
 edit?") or a question with choices — the choices show as buttons under the
 chat; click one to answer. While the agent works, a **working** row shows
 how long it has been busy, and its **Stop** button interrupts it (in a Cursor
-tab that is Ctrl+C, the one key Cursor stops a turn on). Hover the row for
-more: the full model name, the effort, when the turn started, its time and
+tab that is Ctrl+C, the one key Cursor stops a turn on). Hover the row (or,
+with the chat in the side panel, the working line over the box) for more: the full model name, the effort, when the turn started, its time and
 tokens so far, shells running in the background, subagents at work and
 prompts waiting. Press Esc in
 that box, or click **Terminal**, to go back. The terminal keeps running
