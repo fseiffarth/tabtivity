@@ -30,7 +30,7 @@ const tab = (key: string, label: string) => ({ key, label, cmd: "claude", cwd: "
 beforeEach(() => {
   useProjectsStore.setState({
     activeId: "p1",
-    projects: [{ id: "p1", name: "ProjectEldrun", directory: "/p", local_file: "/p/project.json" }] as never,
+    projects: [{ id: "p1", name: "Project One", directory: "/p", local_file: "/p/project.json" }] as never,
   });
   useTabsStore.setState({
     tabsByScope: { p1: [tab("a", "Split deck commits"), tab("b", "Tabdeck algorithm"), tab("c", "shell")] },
@@ -57,7 +57,7 @@ afterEach(() => {
 describe("status bar project chip", () => {
   it("shows the name, the branch ahead of its upstream and the agent counts (no shells)", async () => {
     render(<StatusBarContext />);
-    expect(screen.getByText("ProjectEldrun")).toBeTruthy();
+    expect(screen.getByText("Project One")).toBeTruthy();
     expect(await screen.findByText("develop")).toBeTruthy();
     expect(screen.getByText("↑18")).toBeTruthy();
     expect(document.querySelector(".statusbar-context-count.is-working")?.textContent).toMatch(/^1 /);
