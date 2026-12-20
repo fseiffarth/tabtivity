@@ -61,3 +61,34 @@ Only a live run can confirm (the plan's checklist, Linux X11/Wayland, Windows, m
 6. **Notes column** rerenders the presenter about once a second while a clip plays (seconds left); not measured.
 7. Nothing was done for the phone (the plan's out-of-scope). The new fields round-trip through its deck editor via `parseDeck`/`serializeDeck`.
 8. The `UntestedTag` pill (`deckPresenter.videoInterstitial`) sits on Add a GIF or video, the clip's file name in Animate and the bar's sound button.
+
+## Review
+
+Reviewer worktree branch `worktree-agent-a87be61f87cffc5aa`, range `1f9c8a12d..` the implementer's tip.
+
+### Checked, found sound
+
+- **Talk flow** (`VideoInterstitialView`): `end`/`end-after` ends once (`done`), only `drivesAdvance` advances, the mirroring copy loops; trim `end` is tested every pass in the rAF watch; loops count `seen < loops`; re-entering a stop remounts and seeks to `start`; a failed clip advances after 3 s only in the owning window; stale `onEnded` is avoided through refs.
+- **Sound**: muted by default, `sound`/toggle unmute, the speaker copy is silent while an audience window is open and plays when there is none, the flip resets when the stop changes and never touches the deck.
+- **Loading** (`useDeckVideos`): keyed by `gifKey` (a replaced src loads afresh), URLs revoked when leaving the window, at unmount and when a read lands late; failures not retried while wanted; no re-read per render (`wantedKey`).
+- **Untrusted input**: every read goes through `readFileBytes`/`resolveRel`; `posterTarget` goes through `figureFile` (an id with `/`, `\`, `..` segments, `:`, `~` or a control character gets no target), and the write needs the target.
+- **Round trip**: a GIF entry never gains the new fields; the phone editor shares `parseDeck`/`serializeDeck`.
+- **AGENTS.md**: no new `any`, no hardcoded display text found, `UntestedTag` row present, brand check passes.
+
+### Fixed
+
+- `04ef1d829` fix(deck): the audience window's seed (sent when it opens, asks again, or the deck is re-seeded) carried only index and blank, so a window opened or reloaded mid-clip dropped the speaker's live sound state (its first state message went out before it listened) and played the clip's own setting while the bar showed the toggle. `PresentSeed.sound` added, filled from the live sound, applied by `DeckAudienceApp`. Regression test in `DeckPresenterSpeaker.test.tsx` (fails without the fix).
+
+### Gates (run directly)
+
+- `npm run build`: passes. `scripts/brand-check.sh`: passes. `git diff --check 1f9c8a12d..HEAD`: clean.
+- `npm run lint`: 0 errors, 32 warnings (same as the implementer's count, none new).
+- `npm test`: 1520 files, 16362 tests. One failure in the full run (`MobileDeckView` "falls back to the text…", a timing flake while the machine was loaded by the queued dev build); the file passes alone (7/7).
+- Rust gates not run (`src-tauri/` untouched).
+
+### Flagged for user (not changed)
+
+1. `useDeckVideos` removes a stale key from `urlsRef` only at the next render, so a read landing in between could re-add a revoked URL to state. Needs a very tight race; left alone, a one-line hardening (write `urlsRef.current` in the effect) if wanted.
+2. "Use this frame" in the poster picker draws the element's current frame: pressing it the instant after a scrub may draw the previous frame while `poster` records the new time (no wait for `seeked`).
+3. A deck entry without an `id` gets a random one at every load (`normalizeInterstitial`), so a saved poster PNG named after it is never found again until the deck is saved once.
+4. The audience window falls back to a silent picture if the webview refuses unmuted `play()` without a gesture (already item 2 above); only a live run shows whether a relayed M ever hits it.
