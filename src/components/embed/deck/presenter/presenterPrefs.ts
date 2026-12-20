@@ -12,7 +12,7 @@ import { TALK_TARGETS } from "../../../../lib/viewers/talkClock";
 export const PRESENTER_PREFS_KEY = storageKey("deckPresenter.prefs");
 
 /** Notes text sizes (px) the size button cycles through. */
-export const NOTES_SIZES = [11, 13, 15, 17, 19, 21] as const;
+export const NOTES_SIZES = [13, 15, 17, 19, 22, 26, 30, 36] as const;
 
 export interface PresenterPrefs {
   /** Target talk length in minutes; 0 = none (no amber/red). */
@@ -20,7 +20,7 @@ export interface PresenterPrefs {
   notesSize: number;
 }
 
-export const DEFAULT_PRESENTER_PREFS: PresenterPrefs = { target: 0, notesSize: 13 };
+export const DEFAULT_PRESENTER_PREFS: PresenterPrefs = { target: 0, notesSize: 19 };
 
 export function nextNotesSize(current: number): number {
   const i = NOTES_SIZES.indexOf(current as (typeof NOTES_SIZES)[number]);

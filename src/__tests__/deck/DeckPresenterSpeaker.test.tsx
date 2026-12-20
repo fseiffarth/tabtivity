@@ -289,13 +289,13 @@ describe("DeckPresenter speaker view", () => {
     await click(document.querySelector('button[aria-label="Target duration"]'));
     await click(document.querySelector('button[aria-label="Notes text size"]'));
     first.unmount();
-    expect(JSON.parse(localStorage.getItem(PRESENTER_PREFS_KEY) ?? "{}")).toEqual({ target: 5, notesSize: 15 });
+    expect(JSON.parse(localStorage.getItem(PRESENTER_PREFS_KEY) ?? "{}")).toEqual({ target: 5, notesSize: 22 });
 
     await present();
     await key("n");
     expect(text('button[aria-label="Target duration"]')).toBe("5 min");
     const notes = document.querySelector<HTMLElement>(".deck-presenter-notes");
-    expect(notes?.style.getPropertyValue("--deck-notes-size")).toBe("15px");
+    expect(notes?.style.getPropertyValue("--deck-notes-size")).toBe("22px");
   });
 
   it("lets an audience clicker wake a blanked screen without moving the talk", async () => {

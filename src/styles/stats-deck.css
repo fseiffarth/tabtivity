@@ -1182,11 +1182,15 @@
 
 .deck-presenter-notes {
   flex: 0 0 auto;
-  width: 300px;
+  /* Grows with the window: a fixed 300px column read as a strip of 11px text
+     and a postage-stamp preview on a 1080p+ speaker screen. */
+  width: clamp(300px, 30vw, 560px);
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px;
+  gap: 12px;
+  padding: 16px;
+  font-size: var(--text-base);
   color: var(--text-primary);
   background: var(--bg-panel);
   border-left: 1px solid var(--border-color);
@@ -1197,7 +1201,7 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  font-size: var(--text-sm);
+  font-size: var(--text-lg);
   color: var(--text-secondary);
   padding-bottom: var(--space-2);
   border-bottom: 1px solid var(--border-subtle);
@@ -1205,7 +1209,7 @@
 
 .deck-presenter-timer {
   font-family: var(--font-mono);
-  font-size: var(--text-lg);
+  font-size: 26px;
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
 }
@@ -1239,12 +1243,13 @@
 
 .deck-presenter-notes-body {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   /* Stepper-driven (`--deck-notes-size`), not a fixed 13px: notes read from
      across a lectern in a fixed-width column need to be legible to the person
      reading them, and nobody's eyes are the developer's (TODO V #126). */
-  font-size: var(--deck-notes-size, 13px);
-  line-height: 1.55;
+  font-size: var(--deck-notes-size, 19px);
+  line-height: 1.5;
   white-space: pre-wrap;
   color: var(--text-primary);
 }
@@ -1254,8 +1259,8 @@
 .deck-presenter-next {
   padding-top: var(--space-2);
   border-top: 1px solid var(--border-subtle);
-  font-size: var(--text-sm);
-  color: var(--text-muted);
+  font-size: var(--text-lg);
+  color: var(--text-secondary);
 }
 
 /* --- presenter: control bar ---
@@ -1490,8 +1495,10 @@
   cursor: none;
 }
 
+/* The speaker does not need their own copy of the slide at full width (the
+   room has it): the console gives the next slide and the notes the room. */
 .deck-presenter.is-dual .deck-presenter-notes {
-  width: 340px;
+  width: clamp(340px, 40vw, 820px);
 }
 
 .deck-presenter-audience-note {
@@ -1519,23 +1526,26 @@
 }
 
 .deck-presenter-next-preview {
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
 .deck-presenter-next-label {
-  font-size: var(--text-sm);
+  font-size: var(--text-md);
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--text-muted);
 }
 
-/* A fixed-height frame: the preview must not resize as slides of different
-   aspect go by, or the notes below it would jump on every advance. */
+/* A fixed-aspect frame, scaled with the column: the preview must not resize as
+   slides of different aspect go by, or the notes below it would jump on every
+   advance. The cap keeps room for the notes on a short screen. */
 .deck-presenter-next-frame {
   position: relative;
-  height: 150px;
+  aspect-ratio: 16 / 9;
+  max-height: 42vh;
   display: flex;
   background: #000;
   border: 1px solid var(--border-subtle);
