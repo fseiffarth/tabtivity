@@ -877,6 +877,11 @@ button.category-chip.has-count .tag-chip-count {
    by eye across the row. Hexagons (the box icon's shape), where the category
    marks are round dots. */
 .project-pill-boxdot {
+/* A done tick keeps the row's 34px budget: six marks at the dots' 4px floor. */
+.pill-status-bars.inline .pill-status-bar.finished {
+  min-width: 4px;
+}
+
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -2748,8 +2753,25 @@ button.category-chip.has-count .tag-chip-count {
 :root[data-blurred] *::before,
 :root[data-blurred] *::after {
   animation-play-state: paused !important;
+/* Done: a check mark in place of the dot, so a finished tab no longer tells
+   itself from "waiting on you" / "interrupted" by colour alone. The glyph is
+   `::before` painted through a mask (`::after` is the hit area), so it takes
+   the colour of `--status-done` in every theme and needs no asset. A little
+   wider than the dots (never narrower than 7px) as a tick thinner than that
+   would blur away. */
 }
+  background: none;
+  flex-basis: calc(var(--pill-dot-size, 6px) + 3px);
+  min-width: 7px;
+  border-radius: 0;
+}
+.pill-status-bar.finished::before {
+  content: "";
+  position: absolute;
+  inset: 0;
 
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M1.5 6.5l3 3 6-7' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M1.5 6.5l3 3 6-7' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
 /* …with ONE exemption, and it is the case the rule above cannot see: a
    CROSS-WINDOW tab drop. Dragging a tab out of a popout and into the main
    window (#42) ends with the pointer over a window that does NOT have focus —

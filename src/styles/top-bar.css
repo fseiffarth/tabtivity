@@ -107,6 +107,13 @@
   padding: 0 8px 0 9px;
 }
 
+/* The tab-state dots run under the name, not under the folder: started at the
+   pill's edge they sat on the folder's corner, where the git dot (a hollow
+   ring too, when unread) already is. 9px padding + 16px folder + 6px gap. */
+:root .app-shell .app-header .project-switcher .project-pill .pill-status-bars {
+  left: 31px;
+}
+
 /* The name: a steady width, faded out when it is longer, never "…". */
 :root .app-shell .app-header .project-switcher .project-pill-label {
   max-width: var(--tb-label-max);
