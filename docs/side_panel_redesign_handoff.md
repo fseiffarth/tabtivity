@@ -86,12 +86,22 @@ second commit holds this section).
   "One row per hidden subwindow. Click a row…": for the next onboarding sweep ("click
   the bar to list them, then a row to restore it").
 
-**Gates:** see the result line at the end of this section.
+**Gates** (run from the worktree, base `40f09a6a6`): brand-check PASS, `git diff --check`
+PASS, `npm run lint` PASS (0 errors; only the two old exhaustive-deps warnings in
+`ProjectFilesView`), `npm run build` PASS, `cargo clippy -p tabtivity -p app-serverd`
+PASS. The other Rust gates (clippy-dlib, clippy-dmn, cargo tests) were still queued when
+this was written: nothing in Rust changed. `gates.sh`'s own vitest step ran no tests
+(`--changed` against an already-committed HEAD), so vitest was run by hand with
+`npx vitest run --changed 40f09a6a6`: 1125 files, 11526 tests, 11512 passed; the 14
+failures were 9 in `MobileProjectAccess` (fixed afterwards, 9/9 pass) and 5 not from this
+step (below). Earlier whole-directory runs of shell/files/projects/tabs/theme/editor:
+3239 tests, only the pre-existing ones failing.
 
 **Pre-existing failures on `develop` (not A's):** `TypeScale` (`font-size: 26px` in
 `stats-deck.css`), `UntestedRegistry` (`deckSpeakerApp.window` has no pill), `i18n`
 (`deckSpeakerApp.noEditor`, `deckPresenter.swapScreens*`, `deckPresenter.helpSwap*`
-missing in de/es/fr/it): the deck work, not this step.
+missing in de/es/fr/it), `DeckAudienceUnmount` and `DeckPresentingSleepHold` (cannot find
+the "Present fullscreen" button): all the deck work, not this step.
 
 **Filemap rows to change (`docs/filemap_frontend.md`)**
 - Add `files/ProjectMenu.tsx`: the side panel header's ⋯ menu (IDE rows, Phone
