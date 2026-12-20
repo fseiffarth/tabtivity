@@ -3553,6 +3553,26 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
    * or not. One it waits on is the live work block's running row already
    * (`shownShells`). */
   const runningShells = shownTranscript?.available && !browsed ? shownShells(shownTranscript.shells) : [];
+  /** The session's working row's hover: what the row's one line leaves out —
+   * the model's whole name, the effort, when the turn began, the row's facts
+   * spelled out, the shells running beside it and the prompts waiting. */
+  const workingHover = (() => {
+    if (!live.working) return undefined;
+    const prompt = [...entries].reverse().find((entry) => entry.kind === "prompt");
+    const moment = chatMoment(prompt?.at);
+    const model = (live.status?.model ?? modelTag)?.trim();
+    const lines = [
+      model && t("terminal.reader.workingHover.model", { model }),
+      seenEffort && t("terminal.reader.workingHover.effort", { effort: seenEffort }),
+      moment && t("terminal.reader.workingHover.started", { time: chatTime(moment, use24h) }),
+      live.working.elapsed && t("terminal.reader.workingHover.elapsed", { time: live.working.elapsed }),
+      live.working.tokens && t("terminal.reader.workingHover.tokens", { count: live.working.tokens }),
+      ...runningShells.slice(0, 3).map((shell) => t("terminal.reader.workingHover.background", { command: shell.command.length > 80 ? `${shell.command.slice(0, 79)}…` : shell.command })),
+      subagentsAtWork.length > 0 && t("terminal.reader.subagentsAtWork", { count: subagentsAtWork.length }),
+      queuedPrompts.length > 0 && t("terminal.reader.workingHover.queued", { count: queuedPrompts.length }),
+    ].filter(Boolean);
+    return lines.length ? lines.join("\n") : undefined;
+  })();
 
   /** Where the earlier chat shown stands among the menu's, and the ways
    * along them, back to the session and onto it in the tab. */
@@ -4094,9 +4114,10 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
                 {subagentStopNote}
               </div>
             ) : !browsed && live.working && (
-              <div className="terminal-reader-working terminal-reader-agent-dock-working" role="status">
+              <div className="terminal-reader-working terminal-reader-agent-dock-working" role="status" title={workingHover}>
                 <span className="terminal-reader-working-dots" aria-hidden="true"><i /><i /><i /></span>
                 <span>{workingLine}</span>
+                {workingHover && <UntestedTag id="terminal.reader.workingHover" />}
                 {(live.working.elapsed || live.working.tokens) && (
                   <small>{[live.working.elapsed, live.working.tokens && t("terminal.reader.workingTokens", { count: live.working.tokens })].filter(Boolean).join(" · ")}</small>
                 )}

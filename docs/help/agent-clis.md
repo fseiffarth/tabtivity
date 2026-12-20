@@ -465,7 +465,10 @@ agent asks something — a permission prompt ("Do you want to make this
 edit?") or a question with choices — the choices show as buttons under the
 chat; click one to answer. While the agent works, a **working** row shows
 how long it has been busy, and its **Stop** button interrupts it (in a Cursor
-tab that is Ctrl+C, the one key Cursor stops a turn on). Press Esc in
+tab that is Ctrl+C, the one key Cursor stops a turn on). Hover the row for
+more: the full model name, the effort, when the turn started, its time and
+tokens so far, shells running in the background, subagents at work and
+prompts waiting. Press Esc in
 that box, or click **Terminal**, to go back. The terminal keeps running
 underneath, so nothing is lost by switching. The chat is optional: tabs
 open on their terminal until you pick Chat. The choice is kept per agent
