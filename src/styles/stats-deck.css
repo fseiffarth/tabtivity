@@ -769,6 +769,15 @@
   padding: 3px 6px;
 }
 
+/* The toolbar's slide position between ‹ and ›. */
+.deck-slide-counter {
+  min-width: 4.5em;
+  text-align: center;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
 /* A text box shorter than its text. A hairline, not a banner: it is an
    authoring nudge, and the author is looking at the box already. */
 .deck-text-overflow {

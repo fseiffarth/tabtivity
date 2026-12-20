@@ -132,7 +132,7 @@ import { basename } from "../../../lib/paths";
 import { useUnsavedWork } from "../../../lib/window/unsavedWork";
 import { usePaneSleepHold } from "../../../lib/sleepWhenHidden";
 import { useDiskReloadPoll } from "../../../lib/useDiskReloadPoll";
-import { ArrowUpRightIcon, PlayIcon, WindowIcon } from "../../common/icons/Icon";
+import { ArrowUpRightIcon, ChevronLeftIcon, ChevronRightIcon, PlayIcon, WindowIcon } from "../../common/icons/Icon";
 import { useDialogs } from "../../common/PromptDialogs";
 import { FloatingBanners } from "../../common/FloatingBanners";
 import { useNearView } from "./useNearView";
@@ -248,6 +248,7 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
   const projectRoot = useProjectsStore(
     (s) => s.projects.find((p) => p.id === scope)?.directory ?? null,
   );
+  const railRef = useRef<HTMLDivElement>(null);
 
   const [deck, setDeck] = useState<Deck | null>(null);
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
@@ -984,6 +985,22 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
     path,
   ]);
 
+  // Keep the current slide's thumbnail in view when ‹ › or the keys move on.
+  useEffect(() => {
+    railRef.current
+      ?.querySelector<HTMLElement>(".deck-rail-item.active")
+      ?.scrollIntoView?.({ block: "nearest" });
+  }, [slideIndex]);
+
+  /** Step to the slide `delta` away (clamped), dropping the selection — the
+   *  toolbar's ‹ › and PageUp/PageDown. */
+  const stepSlide = useCallback((delta: number) => {
+    const n = deckRef.current?.slides.length ?? 0;
+    if (n === 0) return;
+    setSlideIndex((i) => Math.min(n - 1, Math.max(0, i + delta)));
+    setSelection(new Set());
+  }, []);
+
   const patchSlide = useCallback(
     (patch: (s: import("../../../lib/viewers/deck/model").Slide) => import("../../../lib/viewers/deck/model").Slide) => {
       commit((d) => ({ ...d, slides: updateSlide(d.slides, slideIndex, patch) }));
@@ -1487,6 +1504,17 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
         setSelection(new Set());
         return;
       }
+      // Slide navigation: PageUp/PageDown and Home/End always; the arrows only
+      // while nothing is selected, since with a selection they nudge it.
+      const nav: Record<string, number> = { PageUp: -1, PageDown: 1, Home: -Infinity, End: Infinity };
+      if (!mod && selection.size === 0) Object.assign(nav, { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 });
+      const by = mod ? undefined : nav[e.key];
+      if (by !== undefined) {
+        e.preventDefault();
+        const n = deck?.slides.length ?? 0;
+        stepSlide(Number.isFinite(by) ? by : by < 0 ? -n : n);
+        return;
+      }
       const step = e.shiftKey ? NUDGE * 10 : NUDGE;
       const nudge: Record<string, [number, number]> = {
         ArrowLeft: [-step, 0],
@@ -1510,6 +1538,7 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
       copySelection,
       pasteClipboard,
       duplicateSelection,
+      stepSlide,
     ],
   );
 
@@ -1578,6 +1607,29 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
         <span className="deck-toolbar-title">
           {t("deckView.presentationTitle")} <UntestedTag id="deckView.presentationTitle" />
         </span>
+        <span className="file-viewer-pdf-toolbar-sep" />
+        <button
+          className="file-viewer-zoom-btn"
+          disabled={slideIndex <= 0}
+          onClick={() => stepSlide(-1)}
+          title={t("deckView.prevSlideTitle")}
+          aria-label={t("deckView.prevSlideTitle")}
+        >
+          <ChevronLeftIcon />
+        </button>
+        <span className="deck-slide-counter" aria-live="polite">
+          {deck.slides.length ? `${slideIndex + 1} / ${deck.slides.length}` : "0 / 0"}
+        </span>
+        <button
+          className="file-viewer-zoom-btn"
+          disabled={slideIndex >= deck.slides.length - 1}
+          onClick={() => stepSlide(1)}
+          title={t("deckView.nextSlideTitle")}
+          aria-label={t("deckView.nextSlideTitle")}
+        >
+          <ChevronRightIcon />
+        </button>
+        <UntestedTag id="deckView.slideNav" />
         <span className="file-viewer-pdf-toolbar-sep" />
         <button className="file-viewer-zoom-btn" onClick={addText} title={t("deckView.addTextBoxTitle")}>
           T
@@ -1826,6 +1878,7 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
 
       <div className="deck-body">
         <div
+          ref={railRef}
           className="deck-rail"
           role="listbox"
           aria-label={t("deckView.slidesAria")}

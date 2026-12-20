@@ -11498,6 +11498,8 @@ export const dict: Dict = {
   "deckView.notesModeTitle": "Notas del orador para la diapositiva actual (se muestran solo en la vista de presentador)",
   "deckView.notesModeBtn": "Notas",
   "deckView.texModeTitle": "Todas las figuras TeX de esta presentación, en todas las diapositivas",
+  "deckView.prevSlideTitle": "Diapositiva anterior (Re Pág)",
+  "deckView.nextSlideTitle": "Diapositiva siguiente (Av Pág)",
   "deckView.deckModeTitle": "Valores predeterminados de toda la presentación: tipo, colores, margen de seguridad, pie de página, exportación",
   "deckView.deckModeBtn": "Presentación",
   "deckView.presentTitle": "Presentar a pantalla completa desde esta diapositiva — mayús+clic para empezar desde el principio (Esc para salir)",

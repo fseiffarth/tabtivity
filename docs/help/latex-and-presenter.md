@@ -103,6 +103,9 @@ Switch on **Deck presenter** in **Settings → System → Experimental**. Then:
   recompile first if you changed the source; frames in an `\input` file are
   not matched. Replacing notes you typed asks first, and Ctrl+Z undoes the
   import.
+- Step through the slides with **‹ ›** in the deck's toolbar (it shows the
+  slide number), Page Up / Page Down, Home / End, or the arrow keys while
+  nothing on the slide is selected.
 - Present in the tab, or across two displays or windows: the audience sees
   the slides fullscreen, you keep the speaker notes and a timer. The finished
   deck exports to PDF.

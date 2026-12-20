@@ -11504,6 +11504,8 @@ export const dict: Dict = {
   "deckView.notesModeTitle": "Sprechernotizen für die aktuelle Folie (nur in der Presenter-Ansicht angezeigt)",
   "deckView.notesModeBtn": "Notizen",
   "deckView.texModeTitle": "Alle TeX-Abbildungen in dieser Präsentation, über alle Folien",
+  "deckView.prevSlideTitle": "Vorherige Folie (Bild auf)",
+  "deckView.nextSlideTitle": "Nächste Folie (Bild ab)",
   "deckView.deckModeTitle": "Präsentationsweite Standards: Schrift, Farben, sicherer Rand, Fußzeile, Export",
   "deckView.deckModeBtn": "Präsentation",
   "deckView.presentTitle": "Vollbildpräsentation ab dieser Folie starten — Umschalt+Klick startet von Anfang an (Esc zum Beenden)",

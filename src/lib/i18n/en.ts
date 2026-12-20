@@ -11946,6 +11946,8 @@ export const enSource = {
   "deckView.notesModeTitle": "Speaker notes for the current slide (shown only in the presenter view)",
   "deckView.notesModeBtn": "Notes",
   "deckView.texModeTitle": "Every TeX figure in this deck, across all slides",
+  "deckView.prevSlideTitle": "Previous slide (Page Up)",
+  "deckView.nextSlideTitle": "Next slide (Page Down)",
   "deckView.deckModeTitle": "Deck-wide defaults: type, colours, safe margin, footer, export",
   "deckView.deckModeBtn": "Deck",
   "deckView.presentTitle": "Present fullscreen from this slide — shift-click to start at the beginning (Esc to exit)",
