@@ -76,7 +76,7 @@ export type InternalViewer =
   | "gitmerge"
   | "odt"
   | "media"
-  // A 3D model (`.stl` `.obj` `.ply` `.glb`) in the native orbit viewer (shared
+  // A 3D model (`.stl` `.obj` `.ply` `.glb` `.3mf`) in the native orbit viewer (shared
   // core `shared/model3d`). No fallback when opted out — the bytes are binary —
   // so the file goes back to the external app.
   | "model"

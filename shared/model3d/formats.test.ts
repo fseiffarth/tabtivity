@@ -8,18 +8,19 @@ describe("modelFormatOf", () => {
     expect(modelFormatOf("a.b.Obj")).toBe("obj");
     expect(modelFormatOf("scan.ply")).toBe("ply");
     expect(modelFormatOf("scene.GLB")).toBe("glb");
+    expect(modelFormatOf("plate.3MF")).toBe("3mf");
   });
 
   it("refuses everything else, gltf included", () => {
     expect(modelFormatOf("scene.gltf")).toBeNull();
-    expect(modelFormatOf("part.3mf")).toBeNull();
+    expect(modelFormatOf("part.amf")).toBeNull();
     expect(modelFormatOf("stl")).toBeNull();
     expect(modelFormatOf("notes.txt")).toBeNull();
     expect(modelFormatOf("")).toBeNull();
   });
 
   it("agrees with MODEL_EXTENSIONS", () => {
-    expect(MODEL_EXTENSIONS).toEqual([".stl", ".obj", ".ply", ".glb"]);
+    expect(MODEL_EXTENSIONS).toEqual([".stl", ".obj", ".ply", ".glb", ".3mf"]);
     for (const ext of MODEL_EXTENSIONS) expect(modelFormatOf(`x${ext}`)).not.toBeNull();
   });
 });

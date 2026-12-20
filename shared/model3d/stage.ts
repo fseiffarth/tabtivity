@@ -180,7 +180,7 @@ export class ModelStage {
   /** The default up axis for a format: STL and PLY are Z-up (printing and scan
    *  convention), OBJ and GLB are Y-up. */
   defaultUpAxis(format: ModelFormat): "y" | "z" {
-    return format === "stl" || format === "ply" ? "z" : "y";
+    return format === "stl" || format === "ply" || format === "3mf" ? "z" : "y";
   }
 
   get upAxis(): "y" | "z" {

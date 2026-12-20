@@ -27,6 +27,12 @@ export function modelByteCap(format: ModelFormat, host: ModelHost, ascii?: boole
   return text ? 64 * MIB : 256 * MIB;
 }
 
+/** The most bytes a 3MF's model parts may unpack to (its XML): 512 MiB on the
+ *  desktop, 128 MiB on the phone. The file itself gets the binary cap. */
+export function modelUnpackedCap(host: ModelHost): number {
+  return host === "phone" ? 128 * MIB : 512 * MIB;
+}
+
 /** Whether these bytes are one of the text encodings: OBJ always, an STL that
  *  is not the binary layout, a PLY whose header says `format ascii`. */
 export function isAsciiModel(format: ModelFormat, bytes: ArrayBuffer): boolean {
@@ -34,6 +40,8 @@ export function isAsciiModel(format: ModelFormat, bytes: ArrayBuffer): boolean {
     case "obj":
       return true;
     case "glb":
+    case "3mf":
+      // 3MF is a ZIP: its XML has its own budget (`modelUnpackedCap`).
       return false;
     case "stl":
       // The loader's own rule (`isBinaryStl`), so the cap and the parser agree.

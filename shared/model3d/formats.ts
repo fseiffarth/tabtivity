@@ -3,10 +3,10 @@
 // in the startup chunks and import THIS file, never `index.ts` (which pulls the
 // loaders and the renderer in).
 
-export type ModelFormat = "stl" | "obj" | "ply" | "glb";
+export type ModelFormat = "stl" | "obj" | "ply" | "glb" | "3mf";
 
 /** Lower-case, with the dot — the shape `FileEntry.extension` has. */
-export const MODEL_EXTENSIONS: readonly string[] = [".stl", ".obj", ".ply", ".glb"];
+export const MODEL_EXTENSIONS: readonly string[] = [".stl", ".obj", ".ply", ".glb", ".3mf"];
 
 /** The format a file name says it is (extension, case-insensitive), or null.
  *  `.gltf` is deliberately not one: it points at separate buffers. */
@@ -19,6 +19,7 @@ export function modelFormatOf(name: string): ModelFormat | null {
     case "obj":
     case "ply":
     case "glb":
+    case "3mf":
       return ext;
     default:
       return null;

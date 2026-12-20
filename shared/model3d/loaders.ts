@@ -1,7 +1,9 @@
-// Bytes → a three.js scene graph, for STL, OBJ, PLY and GLB. The loaders are
+// Bytes → a three.js scene graph, for STL, OBJ, PLY, GLB and 3MF. The loaders are
 // the stock ones from `three/addons`; this file adds what they leave out: a
 // neutral material for formats that carry none, normals where a file has none,
 // the triangle and vertex counts, and the GLB extensions we cannot decode.
+// 3MF is the exception: three's loader needs `DOMParser`, so `threemf.ts`
+// reads it.
 //
 // This is the half of the parse that runs in the Worker (`parseWorker.ts`,
 // through `parseHandler.ts`); only the no-Worker fallback of `parse.ts` ever
@@ -11,11 +13,13 @@
 
 import {
   BufferGeometry,
+  Color,
   Float32BufferAttribute,
   Group,
   Mesh,
   MeshStandardMaterial,
   Object3D,
+  SRGBColorSpace,
   Texture,
 } from "three";
 import { GLTFLoader, type GLTF } from "three/addons/loaders/GLTFLoader.js";
@@ -25,7 +29,7 @@ import { STLLoader } from "three/addons/loaders/STLLoader.js";
 import { toCreasedNormals } from "three/addons/utils/BufferGeometryUtils.js";
 import { ModelError } from "./errors";
 import type { ModelFormat } from "./formats";
-import { isAsciiModel, modelByteCap, type ModelHost } from "./limits";
+import { isAsciiModel, modelByteCap, modelUnpackedCap, type ModelHost } from "./limits";
 import {
   checkGlbBounds,
   checkGlbSelfContained,
@@ -45,6 +49,7 @@ import {
   triangleCount,
   type ParsedModel,
 } from "./scene";
+import { readThreeMf } from "./threemf";
 
 /** Creased normals cost a hash of every vertex; past this many triangles a
  *  mesh keeps its face normals instead. */
@@ -225,6 +230,25 @@ function parsePly(bytes: ArrayBuffer, maxTriangles: number): Object3D {
   return new Group().add(new Mesh(geometry, material));
 }
 
+/** A 3MF: one mesh per colour, its triangles already placed by the build.
+ *  Faces only, so normals are creased like an STL's. */
+function parseThreeMf(bytes: ArrayBuffer, maxTriangles: number, host: ModelHost): Object3D {
+  const buckets = readThreeMf(bytes, { maxTriangles, maxUnpacked: modelUnpackedCap(host) });
+  const total = buckets.reduce((n, b) => n + b.positions.length / 9, 0);
+  const group = new Group();
+  for (const b of buckets) {
+    const raw = new BufferGeometry();
+    raw.setAttribute("position", new Float32BufferAttribute(b.positions, 3));
+    const g = total <= CREASE_MAX_TRIANGLES ? creasedOf(raw) : raw;
+    if (!g.getAttribute("normal")) g.computeVertexNormals();
+    const material = b.color
+      ? new MeshStandardMaterial({ color: new Color().setRGB(b.color[0], b.color[1], b.color[2], SRGBColorSpace), roughness: 0.6, metalness: 0 })
+      : neutralMaterial();
+    group.add(new Mesh(g, material));
+  }
+  return group;
+}
+
 /** An embedded image as the file carries it: encoded, never decoded here. */
 export interface CapturedImage {
   mime: string;
@@ -399,6 +423,9 @@ export async function parseObject(
         break;
       case "glb":
         object = await parseGlb(bytes, maxTriangles, host, images);
+        break;
+      case "3mf":
+        object = parseThreeMf(bytes, maxTriangles, host);
         break;
     }
   } catch (e) {

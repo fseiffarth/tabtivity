@@ -13,7 +13,7 @@ export interface HandlerResult {
   transfer: ArrayBuffer[];
 }
 
-const FORMATS = new Set(["stl", "obj", "ply", "glb"]);
+const FORMATS = new Set(["stl", "obj", "ply", "glb", "3mf"]);
 
 /** Parse one request. Never throws: a `ModelError` (or anything a loader threw)
  *  comes back as an error reply with its code, so the page decides what to

@@ -155,7 +155,7 @@ const WRAPS = new Set([1000, 1001, 1002]);
 const MAG_FILTERS = new Set([1003, 1006]);
 const MIN_FILTERS = new Set([1003, 1004, 1005, 1006, 1007, 1008]);
 const REPLY_ERROR_CODES = new Set<ModelErrorCode>(["too_large", "parse_failed", "compressed_glb", "empty"]);
-const FORMATS = new Set<string>(["stl", "obj", "ply", "glb"]);
+const FORMATS = new Set<string>(["stl", "obj", "ply", "glb", "3mf"]);
 const MATERIAL_KINDS = new Set<string>(["neutral", "standard", "basic"]);
 
 // -- The check ------------------------------------------------------------------

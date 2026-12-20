@@ -76,7 +76,7 @@ describe("internalViewerFor", () => {
   });
 
   it("maps 3D model files to the model viewer, and falls back to the external app when it is off", () => {
-    for (const ext of [".stl", ".obj", ".ply", ".glb"]) {
+    for (const ext of [".stl", ".obj", ".ply", ".glb", ".3mf"]) {
       expect(internalViewerFor(file(`part${ext}`, ext))).toBe("model");
     }
     expect(internalViewerFor(file("PART.STL", ".STL"))).toBe("model");

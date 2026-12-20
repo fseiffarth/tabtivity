@@ -603,7 +603,7 @@ load; **Open without internet**, or closing the message, opens the page with
 nothing loaded from outside. The button is missing in the iPhone and iPad Home
 Screen app, which could not be got back to from a browser tab.
 
-**3D models.** An `.stl`, `.obj`, `.ply` or `.glb` (from the files, the chat or
+**3D models.** An `.stl`, `.obj`, `.ply`, `.glb` or `.3mf` (from the files, the chat or
 the agent's outbox) opens in a 3D viewer: one finger turns it, two fingers pinch
 to zoom and pan, and its size and triangle count show at the top. The bar below
 has **Fit**; a button that steps through Smooth, Flat and Wireframe; **Up** (Z or
