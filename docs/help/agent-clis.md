@@ -512,7 +512,7 @@ Chat when OpenCode or Claude Code drives it.
   command's output, a search's hits or the error. Click (or tap) the red
   **N failed** in the header to see only the failed calls with their
   errors, or **N edited** to see only the edits; **Show all** brings
-  back the rest. Edits have a **Diff**
+  back the rest, and pressing the same count again folds the block. Edits have a **Diff**
   button. A Claude or Codex command's output is cut to its last lines; on
   the desktop, **Show full output** under it reads the whole output (up to
   the last 512 KB) from the conversation, and **Show less** goes back.

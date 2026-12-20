@@ -90,10 +90,12 @@ describe("WorkBlockCard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show all calls" }));
     expect(document.querySelectorAll(".work-block-item")).toHaveLength(3);
     expect(screen.queryByText("pill")).toBeNull();
-    // Pressed again it toggles back; folding the block clears it.
+    // The filter re-arms from "Show all calls"; pressing a chip again folds the block.
     fireEvent.click(screen.getByRole("button", { name: "1 failed" }));
     expect(document.querySelectorAll(".work-block-item")).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: /Worked/u }));
+    // Pressed a second time the filtered block folds, not opens to every call.
+    fireEvent.click(screen.getByRole("button", { name: "1 failed" }));
+    expect(document.querySelector(".work-block-items")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Worked/u }));
     expect(document.querySelectorAll(".work-block-item")).toHaveLength(3);
   });
@@ -117,7 +119,7 @@ describe("WorkBlockCard", () => {
     expect(rows).toHaveLength(1);
     expect(screen.getByRole("button", { name: /2 edited/u }).getAttribute("aria-pressed")).toBe("false");
     fireEvent.click(screen.getByRole("button", { name: "1 failed" }));
-    expect(document.querySelectorAll(".work-block-item")).toHaveLength(4);
+    expect(document.querySelector(".work-block-items")).toBeNull();
   });
 
   it("opens on a jump, a fold chosen by hand outlasting the turn", () => {

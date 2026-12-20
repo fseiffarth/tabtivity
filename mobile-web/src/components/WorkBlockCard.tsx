@@ -153,7 +153,13 @@ export function WorkBlockCard({ block, live, renderText, renderSubject, onDiff, 
   const filter = open && onlyKeys.length > 0 ? only : null;
   const filtered = filter !== null;
   const showOnly = (which: "failed" | "edited") => {
-    if (filter === which) return setOnly(null);
+    if (filter === which) {
+      // Pressed again: fold the block back, not open it to every call.
+      if (live) liveFolded = true;
+      setOnly(null);
+      setChosen(false);
+      return;
+    }
     if (live && !open) liveFolded = false;
     setChosen(true);
     setOnly(which);
