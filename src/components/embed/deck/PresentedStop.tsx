@@ -68,6 +68,8 @@ export interface PresentedStopProps {
   /** This window must not play the sound (the speaker window while an audience
    *  window is open: two copies would echo). */
   silent?: boolean;
+  /** Whole seconds left of the video playing, as it changes (the owner's copy). */
+  onClipProgress?: (leftS: number) => void;
   /** True in the one window that steps the talk when a clip ends. */
   drivesAdvance?: boolean;
   onEnded?: () => void;
@@ -97,6 +99,7 @@ export function PresentedStop({
   scope = null,
   soundOn,
   silent = false,
+  onClipProgress,
   drivesAdvance = false,
   onEnded = noop,
 }: PresentedStopProps) {
@@ -214,6 +217,7 @@ export function PresentedStop({
           sound={!silent && (soundOn ?? slide.after.sound === true)}
           drivesAdvance={drivesAdvance}
           onEnded={onEnded}
+          onProgress={onClipProgress}
         />
       );
     }

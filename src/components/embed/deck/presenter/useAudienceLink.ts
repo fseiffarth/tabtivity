@@ -41,6 +41,9 @@ export interface AudienceLinkOptions {
   /** Where the talk is, streamed to the window and carried by each seed. */
   index: number;
   blank: Blank;
+  /** Whether the video on screen plays its sound, given only on a video stop:
+   *  the audience window plays it, so it rides the state message. */
+  sound?: boolean;
   /** A key pressed over there; this window decides what it means. */
   onNav: (action: NavAction) => void;
   /** Open the window as the talk starts, as if `D` had been pressed. Read once. */
@@ -80,6 +83,7 @@ export function useAudienceLink({
   scope,
   index,
   blank,
+  sound,
   onNav,
   openOnStart = false,
 }: AudienceLinkOptions): AudienceLink {
@@ -186,8 +190,9 @@ export function useAudienceLink({
   // Where we are: small and frequent, while the seed carries the deck.
   useEffect(() => {
     if (!audience) return;
-    void emit(presentStateEvent(audience), { index, blank });
-  }, [audience, index, blank]);
+    // `sound` rides along only on a video stop, so the message is the old one elsewhere.
+    void emit(presentStateEvent(audience), sound === undefined ? { index, blank } : { index, blank, sound });
+  }, [audience, index, blank, sound]);
 
   useEffect(() => {
     if (!audience) return;

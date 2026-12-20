@@ -31,7 +31,14 @@ import { PresentedStop } from "./PresentedStop";
 import { useDeckVideos } from "./deckAssets";
 import { useScreenAwake } from "../present/useScreenAwake";
 import { useT } from "../../../lib/i18n";
-import { type PresenterCommand, navCommand, nextTalkSlide, presenterKey } from "./presenter/presenterLogic";
+import {
+  type PresenterCommand,
+  clipSoundOn,
+  navCommand,
+  nextTalkSlide,
+  presenterKey,
+  videoClipAt,
+} from "./presenter/presenterLogic";
 import { nextNotesSize, usePresenterPrefs } from "./presenter/presenterPrefs";
 import { useAudienceLink } from "./presenter/useAudienceLink";
 import { useFullscreenHold } from "./presenter/useFullscreenHold";
@@ -99,6 +106,11 @@ export function DeckPresenter({
   const [notesOpen, setNotesOpen] = useState(false);
   const [help, setHelp] = useState(false);
   const [goto, setGoto] = useState("");
+  // The speaker's live sound toggle for the video on screen: per stop, so
+  // leaving the clip forgets it, and never written to the deck.
+  const [soundFlip, setSoundFlip] = useState<{ at: number; on: boolean }>({ at: -1, on: false });
+  // Seconds left of the clip playing (the speaker's own copy), for the notes.
+  const [clipLeft, setClipLeft] = useState<{ at: number; s: number } | null>(null);
   const { prefs, update: updatePrefs } = usePresenterPrefs();
   const timer = usePresenterClock();
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -111,6 +123,8 @@ export function DeckPresenter({
   // the index past the end, which rendered nothing under a live talk.
   const at = clampStop(stops, index);
   const stop = stops[at];
+  // Leaving the stop drops its toggle: coming back to the clip starts afresh.
+  useEffect(() => setSoundFlip((f) => (f.at === at ? f : { at: -1, on: false })), [at]);
   const stopsRef = useRef(stops);
   stopsRef.current = stops;
   // The video clips near this stop, in memory; the rest are freed.
@@ -132,7 +146,18 @@ export function DeckPresenter({
   // does not hold these; a blank screen does, same as here.
   const onNav = useCallback((action: NavAction) => runRef.current(navCommand(action, blankRef.current)), []);
 
-  const link = useAudienceLink({ deck, path, scope, index: at, blank, onNav, openOnStart: openAudience });
+  const videoClip = videoClipAt(deck, stop);
+  const soundOn = videoClip ? clipSoundOn(videoClip, soundFlip.at === at && soundFlip.on) : undefined;
+  const link = useAudienceLink({
+    deck,
+    path,
+    scope,
+    index: at,
+    blank,
+    sound: soundOn,
+    onNav,
+    openOnStart: openAudience,
+  });
   // The phone's clicker: publishes the talk and takes presses through `onNav`.
   useRemoteLink({ deck, stops, at, path, scope, blank, clock: timer.clock, onNav });
 
@@ -152,7 +177,10 @@ export function DeckPresenter({
           setGrid(!grid);
         } else if (cmd.what === "notes") setNotesOpen((v) => !v);
         else if (cmd.what === "help") setHelp((v) => !v);
-        else link.toggle();
+        else if (cmd.what === "sound") {
+          // M does nothing off a video stop.
+          if (videoClip) setSoundFlip((f) => ({ at, on: f.at === at ? !f.on : true }));
+        } else link.toggle();
         return;
       case "swapScreens":
         link.swapScreens();
@@ -247,6 +275,8 @@ export function DeckPresenter({
             scope={scope}
             // With an audience window open it plays the sound; two copies would echo.
             silent={audience !== null}
+            soundOn={soundOn}
+            onClipProgress={(s) => setClipLeft((c) => (c && c.at === at && c.s === s ? c : { at, s }))}
             drivesAdvance
             onEnded={next}
           />
@@ -287,6 +317,11 @@ export function DeckPresenter({
           assets={assets}
           notesSize={prefs.notesSize}
           audienceOpen={audience !== null}
+          clip={
+            videoClip
+              ? { soundOn: soundOn === true, leftS: clipLeft && clipLeft.at === at ? clipLeft.s : null }
+              : undefined
+          }
           linkError={link.linkError}
           timer={
             <TalkTimer
@@ -316,6 +351,8 @@ export function DeckPresenter({
         onGrid={() => run({ kind: "toggle", what: "grid" })}
         onAudience={() => run({ kind: "toggle", what: "audience" })}
         onSwapScreens={audience !== null && link.screens > 1 ? () => run({ kind: "swapScreens" }) : undefined}
+        sound={videoClip ? { on: soundOn === true } : undefined}
+        onSound={() => run({ kind: "toggle", what: "sound" })}
         onHelp={() => run({ kind: "toggle", what: "help" })}
         onExit={end}
       />

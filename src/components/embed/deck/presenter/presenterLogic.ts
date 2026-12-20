@@ -8,7 +8,15 @@
  * the two displays (S), the shortcut list (?), typed goto numbers, and Escape peeling one layer at a time.
  */
 
-import { type Deck, type Slide, type Stop, maxBuildStep, talkFrame } from "../../../../lib/viewers/deck/model";
+import {
+  type Deck,
+  type Interstitial,
+  type Slide,
+  type Stop,
+  isVideoInterstitial,
+  maxBuildStep,
+  talkFrame,
+} from "../../../../lib/viewers/deck/model";
 import {
   type Blank,
   type NavAction,
@@ -24,7 +32,7 @@ import { type TalkClock, clockElapsed } from "../../../../lib/viewers/talkClock"
 export type Layer = "help" | "goto" | "grid" | "blank";
 
 export type PresenterCommand =
-  | { kind: "toggle"; what: "grid" | "notes" | "audience" | "help" }
+  | { kind: "toggle"; what: "grid" | "notes" | "audience" | "help" | "sound" }
   /** Trade the audience window's screen for the speaker's. */
   | { kind: "swapScreens" }
   | { kind: "peel"; layer: Layer }
@@ -63,6 +71,7 @@ const MODIFIERS = new Set(["Shift", "Control", "Alt", "AltGraph", "Meta", "CapsL
 export function navCommand(action: NavAction, blank: Blank): PresenterCommand {
   if (action.kind === "close") return { kind: "end" };
   if (action.kind === "blank") return { kind: "blank", mode: action.mode };
+  if (action.kind === "sound") return { kind: "toggle", what: "sound" };
   if (blank && (action.kind === "next" || action.kind === "prev")) return { kind: "wake" };
   return { kind: "move", action };
 }
@@ -116,6 +125,10 @@ export function presenterKey(key: string, ctx: KeyContext): PresenterCommand | n
     case "d":
     case "D":
       return { kind: "toggle", what: "audience" };
+    case "m":
+    case "M":
+      // Sound of the video now playing; the presenter ignores it elsewhere.
+      return { kind: "toggle", what: "sound" };
     case "s":
     case "S":
       return { kind: "swapScreens" };
@@ -135,6 +148,22 @@ export function presenterKey(key: string, ctx: KeyContext): PresenterCommand | n
     return pick === null ? null : { kind: "pick", slide: pick };
   }
   return navCommand(action, ctx.blank);
+}
+
+/** The video interstitial the talk is on at `stop`, or null on any other stop. */
+export function videoClipAt(deck: Deck, stop: Stop | undefined): Interstitial | null {
+  if (!stop || stop.kind !== "interstitial") return null;
+  const clip = deck.slides[stop.slide]?.after;
+  return clip && isVideoInterstitial(clip) ? clip : null;
+}
+
+/**
+ * Whether the clip plays its sound for the room: its own setting, flipped by
+ * the speaker's live toggle on this stop (`flipped`). The toggle is per stop
+ * and never edits the deck.
+ */
+export function clipSoundOn(clip: Interstitial, flipped: boolean): boolean {
+  return (clip.sound === true) !== flipped;
 }
 
 /**

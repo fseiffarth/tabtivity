@@ -206,6 +206,8 @@ export function DeckAudienceApp({ label }: DeckAudienceAppProps) {
               failedVideos={failedVideos}
               deckPath={seed?.path ?? ""}
               scope={seed?.scope ?? null}
+              // The speaker's window decides, this one plays it.
+              soundOn={state.sound}
             />
             <AudienceInk label={label} />
           </div>

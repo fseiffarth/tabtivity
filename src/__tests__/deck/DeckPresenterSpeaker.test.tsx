@@ -7,7 +7,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, cleanup, render } from "@testing-library/react";
 import { type Deck, blankSlide, emptyDeck, sequence } from "../../lib/viewers/deck/model";
-import { PRESENT_NAV, presentStateEvent } from "../../lib/viewers/deck/present";
+import { PRESENT_NAV, keyToAction, presentStateEvent } from "../../lib/viewers/deck/present";
+import { fake, install } from "../helpers/fakeMedia";
 import {
   type KeyContext,
   gridPickAfter,
@@ -30,6 +31,8 @@ const listeners = new Map<string, (e: { payload: unknown }) => void>();
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async (cmd: string, args: Record<string, unknown> = {}) => {
     calls.push({ cmd, args });
+    // A clip's bytes: any non-empty buffer, the fake media element plays it.
+    if (cmd === "read_file_bytes") return new ArrayBuffer(8);
     return null;
   }),
 }));
@@ -102,6 +105,15 @@ describe("presenterKey", () => {
     expect(presenterKey("g", ctx())).toEqual({ kind: "toggle", what: "grid" });
     expect(presenterKey("N", ctx())).toEqual({ kind: "toggle", what: "notes" });
     expect(presenterKey("D", ctx())).toEqual({ kind: "toggle", what: "audience" });
+  });
+
+  it("toggles the video sound on M, in both windows' key maps", () => {
+    expect(presenterKey("m", ctx())).toEqual({ kind: "toggle", what: "sound" });
+    expect(presenterKey("M", ctx({ grid: true }))).toEqual({ kind: "toggle", what: "sound" });
+    // The audience window forwards it as a request; the presenter maps it the same way.
+    expect(keyToAction("m")).toEqual({ kind: "sound" });
+    expect(navCommand({ kind: "sound" }, null)).toEqual({ kind: "toggle", what: "sound" });
+    expect(navCommand({ kind: "sound" }, "black")).toEqual({ kind: "toggle", what: "sound" });
   });
 
   it("swaps the two screens on S", () => {
@@ -225,11 +237,11 @@ async function click(el: Element | null) {
   });
 }
 
-async function present(onClose = () => {}) {
+async function present(onClose = () => {}, deck: Deck = deckFixture()) {
   const { DeckPresenter } = await import("../../components/embed/deck/DeckPresenter");
   const view = render(
     <DeckPresenter
-      deck={deckFixture()}
+      deck={deck}
       doc={null}
       metrics={null}
       assets={new Map()}
@@ -335,5 +347,100 @@ describe("DeckPresenter speaker view", () => {
       await Promise.resolve();
     });
     expect(lastState()).toEqual({ index: 1, blank: null });
+  });
+});
+
+// --- a video between two slides --------------------------------------------
+
+/** Slide 0, then a video, then slide 1 (`sound` is the clip's own setting). */
+function videoDeck(sound = false): Deck {
+  const d = emptyDeck("talk.pdf");
+  d.slides = [0, 1].map((i) => ({ ...blankSlide(i + 1), id: `s${i}`, objects: [] }));
+  d.slides[0].after = {
+    id: "v1",
+    src: "clip.mp4",
+    fit: "contain",
+    background: "#000000",
+    advance: { on: "manual" },
+    poster: 0,
+    ...(sound ? { sound: true } : {}),
+  };
+  return d;
+}
+
+describe("DeckPresenter video sound", () => {
+  beforeEach(() => install());
+
+  const audienceLabel = () => String(calls.find((c) => c.cmd === "open_presenter_window")?.args.label);
+  const lastState = () =>
+    emitted.filter((e) => e.event === presentStateEvent(audienceLabel())).slice(-1)[0]?.payload as {
+      index: number;
+      sound?: boolean;
+    };
+  const bar = () => document.querySelector('button[aria-label="Video sound"]');
+
+  it("M on a video stop turns the sound on for the audience window only; elsewhere it does nothing", async () => {
+    await present(() => {}, videoDeck());
+    // On the first slide M has nothing to act on, and no sound button shows.
+    await key("m");
+    expect(lastState()).toEqual({ index: 0, blank: null });
+    expect(bar()).toBeNull();
+
+    await key(" ");
+    expect(lastState()).toMatchObject({ index: 1, sound: false });
+    expect(bar()).not.toBeNull();
+    await settle();
+    // Silent to begin with, in the speaker window as well.
+    expect(fake(document.querySelector("video")).muted).toBe(true);
+
+    await key("m");
+    expect(lastState()).toMatchObject({ index: 1, sound: true });
+    // The audience window plays it: the speaker's own copy stays muted.
+    expect(fake(document.querySelector("video")).muted).toBe(true);
+    expect(text(".deck-presenter-notes-head")).toContain("sound on");
+
+    await key("m");
+    expect(lastState()).toMatchObject({ sound: false });
+  });
+
+  it("forgets the live toggle once the talk leaves the clip", async () => {
+    await present(() => {}, videoDeck());
+    await key(" ");
+    await key("m");
+    expect(lastState()).toMatchObject({ sound: true });
+    await key(" ");
+    await key("ArrowLeft");
+    expect(lastState()).toMatchObject({ index: 1, sound: false });
+  });
+
+  it("starts with sound when the clip says so, and M turns it off for this stop", async () => {
+    await present(() => {}, videoDeck(true));
+    await key(" ");
+    expect(lastState()).toMatchObject({ sound: true });
+    await key("m");
+    expect(lastState()).toMatchObject({ sound: false });
+  });
+
+  it("takes an M forwarded from the audience window", async () => {
+    await present(() => {}, videoDeck());
+    await key(" ");
+    const label = audienceLabel();
+    await act(async () => {
+      listeners.get(PRESENT_NAV)!({ payload: { label, action: { kind: "sound" } } });
+      await Promise.resolve();
+    });
+    expect(lastState()).toMatchObject({ sound: true });
+  });
+
+  it("plays the sound in the speaker window when there is no audience window", async () => {
+    await present(() => {}, videoDeck());
+    await key("d"); // close the audience window
+    await settle();
+    await key(" ");
+    await settle();
+    expect(fake(document.querySelector("video")).muted).toBe(true);
+    await key("m");
+    await settle();
+    expect(fake(document.querySelector("video")).muted).toBe(false);
   });
 });

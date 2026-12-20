@@ -537,6 +537,28 @@ export function NextScreenIcon(p: IconProps) {
   );
 }
 
+/** A loudspeaker with sound waves — "the video's sound is on". */
+export function VolumeIcon(p: IconProps) {
+  return (
+    <Frame {...p}>
+      <path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" />
+      <path d="M15.5 9a4 4 0 010 6" />
+      <path d="M18 6.5a7.5 7.5 0 010 11" />
+    </Frame>
+  );
+}
+
+/** A loudspeaker crossed out — "the video is silent". */
+export function VolumeOffIcon(p: IconProps) {
+  return (
+    <Frame {...p}>
+      <path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" />
+      <path d="M16 9.5l5 5" />
+      <path d="M21 9.5l-5 5" />
+    </Frame>
+  );
+}
+
 /** Two screens with arrows between them — "swap the two displays". */
 export function SwapScreensIcon(p: IconProps) {
   return (

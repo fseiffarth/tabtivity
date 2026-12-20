@@ -13,6 +13,8 @@ import {
   KeyboardIcon,
   NextScreenIcon,
   SwapScreensIcon,
+  VolumeIcon,
+  VolumeOffIcon,
 } from "../../../common/icons/Icon";
 import { UntestedTag } from "../../../common/UntestedTag";
 
@@ -30,6 +32,9 @@ export interface PresenterBarProps {
   onAudience: () => void;
   /** Given only while the audience window is open on a desk with 2+ screens. */
   onSwapScreens?: () => void;
+  /** Given only on a video stop: whether its sound is on for the room. */
+  sound?: { on: boolean };
+  onSound?: () => void;
   onHelp: () => void;
   onExit: () => void;
 }
@@ -84,6 +89,18 @@ export function PresenterBar(p: PresenterBarProps) {
         >
           <SwapScreensIcon />
           <UntestedTag id="deckPresenter.swapScreens" />
+        </button>
+      )}
+      {p.sound && (
+        <button
+          className={p.sound.on ? "active" : ""}
+          onClick={p.onSound}
+          title={t(p.sound.on ? "deckPresenter.soundOnTitle" : "deckPresenter.soundOffTitle")}
+          aria-label={t("deckPresenter.soundAria")}
+          aria-pressed={p.sound.on}
+        >
+          {p.sound.on ? <VolumeIcon /> : <VolumeOffIcon />}
+          <UntestedTag id="deckPresenter.videoInterstitial" />
         </button>
       )}
       <button

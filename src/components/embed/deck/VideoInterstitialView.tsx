@@ -45,6 +45,8 @@ export interface VideoInterstitialViewProps {
   /** True in the one window that steps the talk when the clip ends. */
   drivesAdvance?: boolean;
   onEnded: () => void;
+  /** Whole seconds left of the clip (to its trim end), when that changes. */
+  onProgress?: (leftS: number) => void;
 }
 
 export function VideoInterstitialView({
@@ -56,6 +58,7 @@ export function VideoInterstitialView({
   sound,
   drivesAdvance = true,
   onEnded,
+  onProgress,
 }: VideoInterstitialViewProps) {
   const t = useT();
   const ref = useRef<HTMLVideoElement | null>(null);
@@ -64,6 +67,8 @@ export function VideoInterstitialView({
   endedRef.current = onEnded;
   const drivesRef = useRef(drivesAdvance);
   drivesRef.current = drivesAdvance;
+  const progressRef = useRef(onProgress);
+  progressRef.current = onProgress;
   const soundRef = useRef(sound);
   soundRef.current = sound;
   const cannotPlay = failed || broken;
@@ -83,6 +88,7 @@ export function VideoInterstitialView({
     let seen = 0;
     let done = false;
     let raf = 0;
+    let lastLeft = -1;
     let startAt = (clip.start ?? 0) / 1000;
     const endAt = clip.end != null ? clip.end / 1000 : null;
 
@@ -121,6 +127,14 @@ export function VideoInterstitialView({
       raf = requestAnimationFrame(watch);
       // A clip that reached its end reports paused too, so `ended` is asked first.
       if (done || (v.paused && !v.ended)) return;
+      if (progressRef.current) {
+        const total = endAt ?? (Number.isFinite(v.duration) ? v.duration : 0);
+        const left = Math.max(0, Math.ceil(total - v.currentTime));
+        if (left !== lastLeft) {
+          lastLeft = left;
+          progressRef.current(left);
+        }
+      }
       if (v.ended || (endAt != null && v.currentTime >= endAt)) finishedPass();
     };
     const onMeta = () => {

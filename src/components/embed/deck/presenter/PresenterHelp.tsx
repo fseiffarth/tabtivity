@@ -19,6 +19,7 @@ const ROWS: ReadonlyArray<readonly [TranslationKey, TranslationKey]> = [
   ["deckPresenter.helpNotesKeys", "deckPresenter.helpNotes"],
   ["deckPresenter.helpAudienceKeys", "deckPresenter.helpAudience"],
   ["deckPresenter.helpSwapKeys", "deckPresenter.helpSwap"],
+  ["deckPresenter.helpSoundKeys", "deckPresenter.helpSound"],
   ["deckPresenter.helpHelpKeys", "deckPresenter.helpHelp"],
   ["deckPresenter.helpEscapeKeys", "deckPresenter.helpEscape"],
 ];

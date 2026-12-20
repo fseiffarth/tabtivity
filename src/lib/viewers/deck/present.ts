@@ -106,6 +106,13 @@ export interface PresentSeed {
 export interface PresentState {
   index: number;
   blank: Blank;
+  /**
+   * Whether the video on screen plays its sound for the room, sent only while
+   * the stop is a video clip. The speaker's window owns it (the clip's own
+   * `sound`, flipped by the live toggle) and the audience window plays it;
+   * absent = the clip's own setting.
+   */
+  sound?: boolean;
 }
 
 /**
@@ -130,6 +137,8 @@ export type NavAction =
   | { kind: "slide"; delta: number; from?: number }
   | { kind: "goto"; slide: number; from?: number }
   | { kind: "blank"; mode: Exclude<Blank, null> }
+  /** Turn the sound of the video now playing on or off (M). */
+  | { kind: "sound" }
   | { kind: "close" };
 
 export interface PresentNav {
@@ -461,6 +470,9 @@ export function keyToAction(key: string): NavAction | { kind: "digit"; digit: st
     case "w":
     case "W":
       return { kind: "blank", mode: "white" };
+    case "m":
+    case "M":
+      return { kind: "sound" };
     case "Escape":
       return { kind: "close" };
     default:

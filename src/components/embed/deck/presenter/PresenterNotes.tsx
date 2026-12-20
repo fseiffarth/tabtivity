@@ -34,6 +34,9 @@ export interface PresenterNotesProps {
   assets: ReadonlyMap<string, string>;
   notesSize: number;
   audienceOpen: boolean;
+  /** On a video stop: whether its sound is on for the room, and the whole
+   *  seconds left (null until the clip reports). */
+  clip?: { soundOn: boolean; leftS: number | null };
   linkError: string | null;
   /** The talk timer and its buttons (`TalkTimer`). */
   timer: ReactNode;
@@ -56,6 +59,7 @@ export function PresenterNotes({
   assets,
   notesSize,
   audienceOpen,
+  clip,
   linkError,
   timer,
   wall,
@@ -82,6 +86,7 @@ export function PresenterNotes({
           {frameSteps > 1 && ` · ${t("deckPresenter.overlaySuffix", { n: frameStep, total: frameSteps })}`}
           {stop.kind === "slide" && stop.step > 0 && ` · ${t("deckPresenter.buildSuffix", { n: stop.step })}`}
           {stop.kind === "interstitial" && ` · ${t("deckPresenter.animationSuffix")}`}
+          {clip && ` · ${clip.leftS != null ? `${t("deckPresenter.clipLeft", { s: clip.leftS })} · ` : ""}${t(clip.soundOn ? "deckPresenter.clipSoundOn" : "deckPresenter.clipSoundOff")}`}
         </span>
         {timer}
       </div>
