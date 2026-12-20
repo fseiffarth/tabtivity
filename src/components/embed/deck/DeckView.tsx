@@ -103,6 +103,7 @@ import {
   titleFromPath,
 } from "../../../lib/viewers/deck/template";
 import { getTexCapability, type TexCompileResult } from "../../../lib/viewers/tex/tex";
+import { firstTexErrorLine } from "../../../lib/viewers/tex/texPreview";
 import { loadBase, renderPage, renderPdfPageToPng } from "./deckBase";
 import {
   dirOf,
@@ -1048,7 +1049,7 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
       const res = await invokeTrusted<TexCompileResult>("compile_tex", { path: texPath });
       if (!res.success) {
         setNotice(
-          t("deckView.starterTexFailed", { log: res.log.trim().split("\n").slice(-3).join(" ") }),
+          t("deckView.starterTexFailed", { log: firstTexErrorLine(res.log) }),
         );
         return;
       }
@@ -1271,7 +1272,7 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
       const res = await invokeTrusted<TexCompileResult>("compile_tex", { path: texAbs, ownFolderUnlinked: true });
       if (!res.success || !res.pdf_path) {
         setNotice(
-          t("deckView.texFigureFailed", { log: res.log.trim().split("\n").slice(-3).join(" ") }),
+          t("deckView.texFigureFailed", { log: firstTexErrorLine(res.log) }),
         );
         return;
       }
@@ -1341,7 +1342,7 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
       try {
         const res = await invokeTrusted<TexCompileResult>("compile_tex", { path: texAbs, ownFolderUnlinked: true });
         if (!res.success || !res.pdf_path) {
-          setNotice(t("deckView.recompileFailed", { log: res.log.trim().split("\n").slice(-3).join(" ") }));
+          setNotice(t("deckView.recompileFailed", { log: firstTexErrorLine(res.log) }));
           return;
         }
         const rendered = await rasterizeInto(res.pdf_path, obj.src);

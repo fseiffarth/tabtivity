@@ -94,6 +94,18 @@ describe("starterTexFigure", () => {
   it(`says ${BRAND.display} will keep the slide's raster in sync on recompile`, () => {
     expect(starterTexFigure()).toMatch(/updates it/i);
   });
+
+  // standalone (without varwidth) sets the body in one hbox, where display
+  // math is "Missing $ inserted": the starter figure failed its first compile.
+  it("uses no display math in its body, which standalone cannot set", () => {
+    const body = starterTexFigure()
+      .split("\\begin{document}")[1]
+      .split("\n")
+      .filter((l) => !l.trimStart().startsWith("%"))
+      .join("\n");
+    expect(body).not.toMatch(/\$\$|\\\[|\\begin\{(equation|align|displaymath)/);
+    expect(body).toContain("$\\displaystyle E = mc^2$");
+  });
 });
 
 describe("titleFromPath", () => {

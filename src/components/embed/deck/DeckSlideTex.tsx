@@ -21,6 +21,7 @@ import { basename } from "../../../lib/paths";
 import { useT } from "../../../lib/i18n";
 import { useChordHint } from "../../../lib/shortcuts/shortcutHint";
 import { synctexEdit, type TexCompileResult } from "../../../lib/viewers/tex/tex";
+import { firstTexErrorLine } from "../../../lib/viewers/tex/texPreview";
 import {
   PROBE_POINTS,
   frameAt,
@@ -191,7 +192,7 @@ export function DeckSlideTex({
       if (!res.success) {
         setMessage({
           tone: "error",
-          text: t("deckSlideTex.compileFailed", { log: res.log.trim().split("\n").slice(-3).join(" ") }),
+          text: t("deckSlideTex.compileFailed", { log: firstTexErrorLine(res.log) }),
         });
         return;
       }

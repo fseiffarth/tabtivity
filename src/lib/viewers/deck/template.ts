@@ -117,8 +117,9 @@ export function starterTexFigure(): string {
 \\begin{document}
 
 % Replace this with a formula, a TikZ picture, a table — anything standalone
-% can crop to its own size.
-$$E = mc^2$$
+% can crop to its own size. Keep math inline (\\displaystyle for display size):
+% standalone sets its content in one box, where $$…$$ or \\[…\\] is an error.
+$\\displaystyle E = mc^2$
 
 \\end{document}
 `;
