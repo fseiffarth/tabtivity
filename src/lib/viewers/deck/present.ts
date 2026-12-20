@@ -19,7 +19,7 @@
  * Everything here is pure so both windows and the tests can share it.
  */
 
-import { type Stop, stopGroup } from "./model";
+import { type Deck, type Interstitial, type Stop, isVideoInterstitial, stopGroup } from "./model";
 
 /** Blank-screen modes; `null` = showing the slide. */
 export type Blank = null | "black" | "white";
@@ -374,6 +374,29 @@ export function nextSlideOf(stops: readonly Stop[], index: number): number {
     if (s.kind === "slide" && stopGroup(s) !== group) return s.slide;
   }
   return -1;
+}
+
+/**
+ * The video clips a window should hold in memory while the talk is at stop
+ * `index`: the clip whose stop is the next one, the clip being played, and the
+ * clip just left (one step back). Everything else is freed.
+ *
+ * "One stop away" counts the slide before a clip as one: a slide with several
+ * build steps keeps its clip loaded from its first step on, because a clip of
+ * up to 256 MiB takes a moment to read and the speaker steps through the builds
+ * fast. So a clip is wanted from the first stop of its slide up to the stop
+ * after it (the way back), which keeps at most two loaded per window.
+ */
+export function videoWindow(deck: Deck, stops: readonly Stop[], index: number): Interstitial[] {
+  const out: Interstitial[] = [];
+  stops.forEach((s, p) => {
+    if (s.kind !== "interstitial") return;
+    const clip = deck.slides[s.slide]?.after;
+    if (!clip || !isVideoInterstitial(clip)) return;
+    const first = stops.findIndex((o) => o.slide === s.slide);
+    if (index >= first && index <= p + 1) out.push(clip);
+  });
+  return out;
 }
 
 /**

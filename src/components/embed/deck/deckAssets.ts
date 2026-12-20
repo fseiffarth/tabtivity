@@ -15,7 +15,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readFileBytes } from "../../../lib/files/fileAccess";
 import { normalizePath } from "../../../lib/paths";
 import { stripDeckSuffix } from "../../../lib/viewers/fileUtils";
-import type { Deck, Interstitial } from "../../../lib/viewers/deck/model";
+import { type Deck, type Interstitial, isVideoInterstitial } from "../../../lib/viewers/deck/model";
+import { VIDEO_MIME_BY_EXT, extOfPath } from "../../../lib/viewers/mediaKinds";
 import { type DecodedGif, decodeInterstitial, disposeGif } from "./gifPlayback";
 
 /** The directory part of a path, `""` for a bare filename. */
@@ -223,7 +224,7 @@ export function useDeckGifs(
     let live = true;
     const dir = dirOf(path);
     const missing = interstitials.filter(
-      (a) => !gifs.has(gifKey(a)) && !failed.current.has(gifKey(a)),
+      (a) => !isVideoInterstitial(a) && !gifs.has(gifKey(a)) && !failed.current.has(gifKey(a)),
     );
     if (missing.length === 0) return;
     void (async () => {
@@ -277,6 +278,91 @@ export function useDeckGifs(
   );
 
   return { gifs, refresh };
+}
+
+/**
+ * Blob URLs of the video interstitials a window currently holds, keyed like
+ * `useDeckGifs` (`gifKey`: id AND source, so a replaced clip loads afresh).
+ *
+ * `wanted` is the clips to hold NOW (`present.videoWindow`: the one being
+ * played and its neighbours), not every clip in the deck: a video is its whole
+ * file in memory (the media viewer's way, up to the 256 MiB read cap), and each
+ * window holds its own copy, so a clip is loaded when its stop is one away and
+ * freed when it is further. The editor passes only what it is showing.
+ *
+ * A read that fails is remembered in `failed` (the view then shows the poster
+ * card) and not retried while the clip stays wanted; leaving the window forgets
+ * it, so coming back to the clip is another try (a file restored mid-talk).
+ */
+export function useDeckVideos(wanted: readonly Interstitial[], path: string, scope: string | null) {
+  const [urls, setUrls] = useState<ReadonlyMap<string, string>>(new Map());
+  const [failed, setFailed] = useState<ReadonlySet<string>>(new Set());
+  /** Reads under way, so an effect re-run does not start a second one. */
+  const loading = useRef<Set<string>>(new Set());
+  const urlsRef = useRef(urls);
+  urlsRef.current = urls;
+  /** Bumped at unmount: a read that lands after it revokes its own URL. */
+  const alive = useRef(true);
+
+  /** The keys wanted by the latest render, for reads still in flight. */
+  const latestKeys = useRef<Set<string>>(new Set());
+  latestKeys.current = new Set(wanted.map(gifKey));
+
+  const wantedKey = wanted.map(gifKey).join("\n");
+  useEffect(() => {
+    const keys = new Set(wanted.map(gifKey));
+    // Free what left the window; forget failures along with it.
+    const stale = [...urlsRef.current.keys()].filter((k) => !keys.has(k));
+    if (stale.length > 0) {
+      for (const k of stale) URL.revokeObjectURL(urlsRef.current.get(k)!);
+      setUrls((cur) => {
+        const next = new Map(cur);
+        for (const k of stale) next.delete(k);
+        return next;
+      });
+    }
+    setFailed((cur) => {
+      const kept = [...cur].filter((k) => keys.has(k));
+      return kept.length === cur.size ? cur : new Set(kept);
+    });
+
+    const dir = dirOf(path);
+    for (const a of wanted) {
+      const key = gifKey(a);
+      if (urlsRef.current.has(key) || loading.current.has(key)) continue;
+      loading.current.add(key);
+      void (async () => {
+        try {
+          const bytes = await readFileBytes(resolveRel(dir, a.src), scope);
+          const type = VIDEO_MIME_BY_EXT[extOfPath(a.src)] ?? "";
+          const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], type ? { type } : undefined));
+          // Left the window (or the window is gone) while the read ran.
+          if (!alive.current || !latestKeys.current.has(key)) {
+            URL.revokeObjectURL(url);
+            return;
+          }
+          urlsRef.current = new Map(urlsRef.current).set(key, url);
+          setUrls(urlsRef.current);
+        } catch {
+          if (alive.current && latestKeys.current.has(key)) setFailed((cur) => new Set(cur).add(key));
+        } finally {
+          loading.current.delete(key);
+        }
+      })();
+    }
+    // `wantedKey` stands for `wanted`: its identity changes every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantedKey, path, scope]);
+
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      urlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, []);
+
+  return { videos: urls, failed };
 }
 
 /** The `useDeckGifs` cache key for an interstitial — see the hook's own note on
