@@ -171,6 +171,9 @@ export interface RemoteTalkState {
   scope: string;
   /** The deck's leaf name. */
   name: string;
+  /** The deck file's path. Desktop-side only: the sidecar matches it against the
+   *  phone's deck token and drops it; it never reaches the phone. */
+  path?: string;
   /** 1-based frame number, and how many frames the talk has. */
   slide: number;
   total: number;
@@ -204,7 +207,7 @@ export interface RemoteCommand {
  * one path (`navCommand` → `applyNav`) decides builds, a blanked screen's
  * swallowed first press and the stale-`from` refusal.
  */
-export function remoteNav(action: RemoteAction, from?: number): NavAction {
+export function remoteNav(action: RemoteAction, from?: number, blank: Blank = null): NavAction {
   const stamp = (a: NavAction): NavAction => (typeof from === "number" && Number.isInteger(from) && from >= 0 ? withFrom(a, from) : a);
   switch (action) {
     case "next":
@@ -216,7 +219,9 @@ export function remoteNav(action: RemoteAction, from?: number): NavAction {
     case "prev_slide":
       return stamp({ kind: "slide", delta: -1 });
     case "black":
-      return { kind: "blank", mode: "black" };
+      // The phone has one blank button: it clears whichever blank is up (a
+      // white one too), else blacks the screen.
+      return { kind: "blank", mode: blank ?? "black" };
   }
 }
 

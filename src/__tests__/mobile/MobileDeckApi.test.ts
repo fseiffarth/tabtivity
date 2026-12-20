@@ -91,6 +91,9 @@ describe("the clicker calls", () => {
     expect(await listPresenting("p1")).toEqual({ talks: [], desktop_available: false });
     answer = () => ({ body: {} });
     expect((await listPresenting("p1")).talks).toEqual([]);
+    // The open deck's token narrows the answer to that very file.
+    await listPresenting("p1", undefined, "tok/1");
+    expect(seen[seen.length - 1]).toMatchObject({ method: "GET", url: "/api/v1/projects/p1/presenting?f=tok%2F1" });
   });
 
   it("presses one of the five actions, echoing the stop the phone saw", async () => {

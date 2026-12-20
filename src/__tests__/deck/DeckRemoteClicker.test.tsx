@@ -117,12 +117,14 @@ const press = async (payload: Record<string, unknown>) => {
 };
 
 describe("the presenter publishes its talk", () => {
-  it("publishes place, notes and clock under an opaque talk id, with the leaf name only", async () => {
+  it("publishes place, notes and clock under an opaque talk id, with the leaf name as its name", async () => {
     await present();
     const row = last();
     expect(row).toMatchObject({ scope: "p1", name: "talk.tabdeck.json", slide: 1, total: 3, step: 1, steps: 1, stop: 0, notes: "Greet the room.", black: false, paused: false });
     expect(row.talk).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
-    expect(JSON.stringify(row)).not.toContain("/p/talks");
+    // The path rides the window-to-window event for the sidecar's file match
+    // only; the bridge row and the phone never see it (MobileBridgePresent, deck.rs).
+    expect(row.path).toBe("/p/talks/talk.tabdeck.json");
     await key(" ");
     expect(last()).toMatchObject({ slide: 2, stop: 1, notes: "" });
     expect(last().talk).toBe(row.talk);
@@ -205,6 +207,9 @@ describe("the wire helpers", () => {
     expect(remoteNav("next")).toEqual({ kind: "next" });
     expect(remoteNav("next", -1)).toEqual({ kind: "next" });
     expect(remoteNav("black", 9)).toEqual({ kind: "blank", mode: "black" });
+    // One blank button: it clears whichever blank is up, a white one too.
+    expect(remoteNav("black", 9, "white")).toEqual({ kind: "blank", mode: "white" });
+    expect(remoteNav("black", 9, "black")).toEqual({ kind: "blank", mode: "black" });
     const stops = sequence(deckFixture());
     expect(applyNav(stops, 1, remoteNav("next", 0))).toBe(1);
     expect(applyNav(stops, 0, remoteNav("next", 0))).toBe(1);

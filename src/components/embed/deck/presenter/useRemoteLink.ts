@@ -98,7 +98,7 @@ export function useRemoteLink(options: RemoteLinkOptions): void {
         ? listen<unknown>(DECK_REMOTE_CMD, (event) => {
             const cmd = parseRemoteCommand(event.payload);
             if (!cmd || cmd.talk !== talkRef.current) return;
-            onNavRef.current(remoteNav(cmd.action, cmd.from));
+            onNavRef.current(remoteNav(cmd.action, cmd.from, latest.current.blank));
           })
         : Promise.resolve(() => {}),
     [on],

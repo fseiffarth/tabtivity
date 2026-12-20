@@ -199,6 +199,19 @@ describe("the project screen's card and a deck viewer's entry", () => {
     expect(await screen.findByRole("dialog", { name: "Clicker" })).toBeTruthy();
   });
 
+  it("names the folder of talks that share a deck name", async () => {
+    talks = [{ ...TALK, id: "t-a", folder: "talks" }, { ...TALK, id: "t-b", folder: "spring" }];
+    render(<PresentingCard projectId="p1" />);
+    expect(await screen.findByText("Presenting a.tabdeck.json in talks")).toBeTruthy();
+    expect(screen.getByText("Presenting a.tabdeck.json in spring")).toBeTruthy();
+  });
+
+  it("asks only for the open deck's own talk when it has a token", async () => {
+    render(<DeckClickerEntry projectId="p1" deckName="a.tabdeck.json" deckToken="tok-a" />);
+    await waitFor(() => expect(gets()).toHaveLength(1));
+    expect(gets()[0].url).toBe("/api/v1/projects/p1/presenting?f=tok-a");
+  });
+
   it("does not poll while the screen is covered", async () => {
     render(<PresentingCard projectId="p1" enabled={false} />);
     await Promise.resolve();

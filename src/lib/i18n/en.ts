@@ -14863,6 +14863,7 @@ export const enSource = {
   // modelView end
   // mobile.clicker start (phone clicker for a presenting deck)
   "mobile.clicker.card": "Presenting {name}",
+  "mobile.clicker.cardIn": "Presenting {name} in {folder}",
   "mobile.clicker.cardHint": "Clicker · slide {slide} of {total}",
   "mobile.clicker.entry": "Clicker",
   "mobile.clicker.open": "Open the clicker for {name}",

@@ -9592,7 +9592,7 @@ async fn the_clicker_relays_one_of_five_presses_and_shows_talks_cleaned_and_unpa
         name: "/home/me/aurora/talks/talk.tabdeck.json".into(),
         slide: 3, total: 12, step: 1, steps: 2, overlay: Some(2), overlays: Some(3), stop: 7,
         notes: format!("first\nsecond\u{1b}[31m{}", "n".repeat(20_000)),
-        black: true, elapsed_ms: 61_000, paused: false,
+        black: true, elapsed_ms: 61_000, paused: false, path: Some("/home/me/aurora/talks/talk.tabdeck.json".into()), folder: None,
     };
     let mut hostile = dirty.clone();
     hostile.id = "../../etc".into();

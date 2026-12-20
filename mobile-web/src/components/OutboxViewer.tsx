@@ -541,7 +541,7 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
   // A deck is edited by the touch editor, which takes Back itself.
   if (deckView && deck && "files" in scope) {
     return <Suspense fallback={<div className="outbox-viewer" role="dialog" aria-modal="true" aria-label={file.name}><p className="outbox-viewer-status" role="status">{t("mobile.outbox.loading")}</p></div>}>
-      <DeckPhoneView projectId={scope.files} file={file} editable={deck.editable} onClose={onClose} onFallback={showText} headExtra={<DeckClickerEntry projectId={scope.files} deckName={file.name} />} />
+      <DeckPhoneView projectId={scope.files} file={file} editable={deck.editable} onClose={onClose} onFallback={showText} headExtra={<DeckClickerEntry projectId={scope.files} deckName={file.name} deckToken={file.ref} />} />
     </Suspense>;
   }
   // A model's Mark up is drawn over the viewer (below), not in place of it.

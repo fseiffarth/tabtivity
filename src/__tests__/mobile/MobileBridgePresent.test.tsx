@@ -3,7 +3,8 @@
  * sidecar asks `present_state` / `present_step` with the raw project id; the
  * window answers from the registry of running talks behind the project's own
  * Mobile switch. A talk of another project, an ended one or an unknown id is
- * `not_presenting`; nothing path-shaped or project-shaped is in an answer.
+ * `not_presenting`; nothing project-shaped is in an answer, and the deck's
+ * path goes to the sidecar only (which matches the phone's token and drops it).
  */
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -72,6 +73,12 @@ describe("Mobile bridge — present_state / present_step", () => {
       talks: [{ id: "talk-1", name: "a.tabdeck.json", slide: 2, total: 5, step: 1, steps: 3, overlay: 2, overlays: 4, stop: 7, notes: "Say hello", black: false, elapsedMs: 5000, paused: true }],
     });
     expect(JSON.stringify(response)).not.toContain("p1");
+  });
+
+  it("hands the sidecar the deck's path, for its file match", async () => {
+    useDeckRemoteStore.getState().ingest(talk({ path: "/home/me/p1/talks/a.tabdeck.json" }));
+    const response = await state("p1");
+    expect(response).toMatchObject({ talks: [{ id: "talk-1", path: "/home/me/p1/talks/a.tabdeck.json" }] });
   });
 
   it("lists nothing for a project the phone may not reach, or after the talk ended", async () => {

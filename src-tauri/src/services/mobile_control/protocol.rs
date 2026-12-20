@@ -1298,6 +1298,15 @@ pub struct MobilePresentTalk {
     pub id: String,
     #[serde(default)]
     pub name: String,
+    /// The deck file, as the window knows it. Window → sidecar only: the
+    /// sidecar matches it against the phone's deck token
+    /// (`deck::place_talks`) and never serializes it on.
+    #[serde(default, skip_serializing)]
+    pub path: Option<String>,
+    /// The deck's folder leaf, set by the sidecar only when two running talks
+    /// share a name, so the phone can tell them apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
     #[serde(default)]
     pub slide: u32,
     #[serde(default)]

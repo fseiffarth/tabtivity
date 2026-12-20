@@ -22,7 +22,7 @@ export function PresentingCard({ projectId, enabled = true }: { projectId: strin
         <span className="tab-card-tile file" aria-hidden="true"><span className="presenting-glyph">▶</span></span>
         <div className="card tab-card-main">
           <span>
-            <span className="tab-card-title"><strong>{t("mobile.clicker.card", { name: talk.name })}</strong>{isUntested("mobile.deck.clicker") && <span className="untested">{t("mobile.outbox.untested")}</span>}</span>
+            <span className="tab-card-title"><strong>{talk.folder ? t("mobile.clicker.cardIn", { name: talk.name, folder: talk.folder }) : t("mobile.clicker.card", { name: talk.name })}</strong>{isUntested("mobile.deck.clicker") && <span className="untested">{t("mobile.outbox.untested")}</span>}</span>
             <small className="file-tab-place">{t("mobile.clicker.cardHint", { slide: talk.slide, total: talk.total })}</small>
           </span>
         </div>
@@ -35,9 +35,9 @@ export function PresentingCard({ projectId, enabled = true }: { projectId: strin
 
 /** A deck viewer's Clicker button: shown while a talk of this deck is running.
  *  Meant for `DeckPhoneView`'s head (`headExtra`). */
-export function DeckClickerEntry({ projectId, deckName }: { projectId: string; deckName: string }) {
+export function DeckClickerEntry({ projectId, deckName, deckToken }: { projectId: string; deckName: string; deckToken?: string }) {
   const t = useT();
-  const talk = useDeckPresenting(projectId, deckName, PROJECT_DETAIL_POLL);
+  const talk = useDeckPresenting(projectId, deckName, deckToken, PROJECT_DETAIL_POLL);
   const [open, setOpen] = useState(false);
   return <>
     {talk && <button className="deck-clicker-entry" onClick={() => setOpen(true)}>{t("mobile.clicker.entry")}{isUntested("mobile.deck.clicker") && <span className="untested">{t("mobile.outbox.untested")}</span>}</button>}

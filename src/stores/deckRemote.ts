@@ -42,6 +42,7 @@ export function parseRemoteEvent(raw: unknown): RemoteStateEvent | null {
     talk: r.talk,
     scope: r.scope,
     name: r.name,
+    ...(typeof r.path === "string" && r.path !== "" ? { path: r.path } : {}),
     slide: r.slide as number,
     total: r.total as number,
     step: r.step as number,

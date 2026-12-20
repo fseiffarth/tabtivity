@@ -423,10 +423,13 @@ export type PresentRemoteAction = "next" | "prev" | "next_slide" | "prev_slide" 
 /** One talk a deck presenter runs, as the phone's clicker reads it
  * (`protocol::MobilePresentTalk`, camelCase on every hop): an opaque talk id
  * and the deck's leaf name — never a path or a project id. `stop` is the stop
- * index the phone echoes back as `from`. The sidecar re-checks every field. */
+ * index the phone echoes back as `from`. The sidecar re-checks every field.
+ * `path` (the deck file) goes to the sidecar only, which matches it against
+ * the phone's deck token and never sends it on. */
 export interface MobilePresentTalk {
   id: string;
   name: string;
+  path?: string;
   slide: number;
   total: number;
   step: number;
@@ -3304,6 +3307,8 @@ function presentStateFor(projectId: string): DesktopResponse {
   const talks = liveTalks(projectId).map((row): MobilePresentTalk => ({
     id: row.talk,
     name: row.name,
+    // For the sidecar only: it matches the phone's deck token and drops it.
+    ...(row.path ? { path: row.path } : {}),
     slide: row.slide,
     total: row.total,
     step: row.step,

@@ -26,12 +26,12 @@ export interface Presenting {
   reload: () => void;
 }
 
-export function usePresenting(projectId: string, intervalMs: number, enabled = true): Presenting {
+export function usePresenting(projectId: string, intervalMs: number, enabled = true, deckToken?: string): Presenting {
   const [state, setState] = useState<Omit<Presenting, "reload">>({ talks: null, receivedAt: 0, desktopAvailable: true, failed: false });
   const dead = useRef<string | null>(null);
   const run = useCallback((signal: AbortSignal) => {
     if (dead.current === projectId) return undefined;
-    return listPresenting(projectId, signal).then((answer) => {
+    return listPresenting(projectId, signal, deckToken).then((answer) => {
       if (signal.aborted) return;
       setState({ talks: answer.talks, receivedAt: Date.now(), desktopAvailable: answer.desktop_available !== false, failed: false });
     }, (error: unknown) => {
@@ -43,15 +43,16 @@ export function usePresenting(projectId: string, intervalMs: number, enabled = t
       }
       setState((prev) => (prev.failed ? prev : { ...prev, failed: true }));
     });
-  }, [projectId]);
-  const now = useVisiblePoll(run, intervalMs, { enabled }, [projectId]);
+  }, [projectId, deckToken]);
+  const now = useVisiblePoll(run, intervalMs, { enabled }, [projectId, deckToken]);
   return { ...state, reload: now };
 }
 
 /** The talk of this project showing the open deck, polled at the project
  *  screen's cadence: what a deck viewer's head needs to offer its Clicker.
- *  `deckName` is the deck's leaf name, as the presenter publishes it. */
-export function useDeckPresenting(projectId: string, deckName: string, intervalMs = 5_000): PresentingTalk | null {
-  const { talks } = usePresenting(projectId, intervalMs);
+ *  `deckToken` (the deck's files token) has the sidecar answer only that very
+ *  file's talks; `deckName`, the leaf the presenter publishes, is checked too. */
+export function useDeckPresenting(projectId: string, deckName: string, deckToken?: string, intervalMs = 5_000): PresentingTalk | null {
+  const { talks } = usePresenting(projectId, intervalMs, true, deckToken);
   return talks?.find((talk) => talk.name === deckName) ?? null;
 }

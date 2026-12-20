@@ -167,7 +167,10 @@ build steps, the slide's speaker notes (**A−**/**A+** to resize), the talk
 timer, **Black** and next/previous slide. A Bluetooth clicker's keys work too
 (→ / Page Down / Space forward, ← / Page Up back, **B** black). Each press names
 the stop the phone saw, so a double tap moves the talk one stop, not two; a
-blanked screen is woken first, as with the keyboard. The phone shows no slides,
+blanked screen is woken first, as with the keyboard. **Black** also clears a
+white screen you blanked with **W**. Two decks with the same name show their
+folder on the card, and a deck open on the phone offers only its own talk's
+Clicker. The phone shows no slides,
 needs the project's phone switches (project files) and the Deck presenter
 experiment, and cannot end the talk.
 

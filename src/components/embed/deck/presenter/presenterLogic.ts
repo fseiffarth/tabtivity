@@ -176,6 +176,7 @@ export function remoteTalkState(
     talk,
     scope,
     name: basename(path),
+    path,
     slide: frame.pos + 1,
     total: frame.total,
     step: stop.kind === "slide" ? stop.step + 1 : builds,

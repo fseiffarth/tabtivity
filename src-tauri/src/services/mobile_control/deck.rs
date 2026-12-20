@@ -396,6 +396,69 @@ pub fn clean_talks(talks: Vec<MobilePresentTalk>) -> Vec<MobilePresentTalk> {
     talks.into_iter().filter_map(clean_talk).take(MAX_TALKS).collect()
 }
 
+/// A talk's deck as project-relative components, when its path lies inside
+/// `root` (both resolved, so a link or a `..` cannot pass for another file).
+fn talk_rel(root: &Path, path: &str) -> Option<Vec<String>> {
+    let root = root.canonicalize().ok()?;
+    let file = Path::new(path).canonicalize().ok()?;
+    let rel = file.strip_prefix(&root).ok()?;
+    let parts: Vec<String> = rel
+        .components()
+        .map(|part| match part {
+            std::path::Component::Normal(name) => name.to_str().map(str::to_owned),
+            _ => None,
+        })
+        .collect::<Option<_>>()?;
+    (!parts.is_empty()).then_some(parts)
+}
+
+/// Which talks the phone sees, told apart. `open` is the project-relative
+/// path of the deck the phone has open (from its files token): only talks of
+/// that very file are kept, so two `talk.tabdeck.json` in different folders
+/// are never confused (a window that sends no path is matched by leaf name).
+/// Without `open` (the project screen's card) every talk stays, and talks
+/// sharing a name get their folder's leaf as `folder`. The path itself is
+/// dropped from every row: it never reaches the phone.
+pub fn place_talks(root: &Path, talks: Vec<MobilePresentTalk>, open: Option<&str>) -> Vec<MobilePresentTalk> {
+    let want: Option<Vec<&str>> = open.map(|rel| rel.split(['/', '\\']).filter(|part| !part.is_empty()).collect());
+    // `rel`: `None` = the window sent no path (an older one); `Some(None)` = a
+    // path outside the project, which matches no file of it.
+    let placed: Vec<(MobilePresentTalk, Option<Vec<String>>)> = talks
+        .into_iter()
+        .filter_map(|mut talk| {
+            let rel = talk.path.take().map(|path| talk_rel(root, &path));
+            talk.folder = None;
+            let keep = match (&want, &rel) {
+                (None, _) => true,
+                (Some(want), Some(Some(rel))) => rel.iter().map(String::as_str).eq(want.iter().copied()),
+                (Some(_), Some(None)) => false,
+                (Some(want), None) => want.last().is_some_and(|leaf| *leaf == talk.name),
+            };
+            keep.then(|| (talk, rel.flatten()))
+        })
+        .collect();
+    let shared = |name: &str| placed.iter().filter(|(talk, _)| talk.name == name).count() > 1;
+    let folders: Vec<Option<String>> = placed
+        .iter()
+        .map(|(talk, rel)| {
+            if !shared(&talk.name) {
+                return None;
+            }
+            let rel = rel.as_ref()?;
+            let parent = rel.len().checked_sub(2).map_or("", |at| rel[at].as_str());
+            Some(parent.chars().filter(|c| !c.is_control()).take(MAX_TALK_NAME).collect())
+        })
+        .collect();
+    placed
+        .into_iter()
+        .zip(folders)
+        .map(|((mut talk, _), folder)| {
+            talk.folder = folder;
+            talk
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -780,8 +843,47 @@ mod tests {
     fn talk(id: &str) -> MobilePresentTalk {
         MobilePresentTalk {
             id: id.into(), name: "talk.tabdeck.json".into(), slide: 2, total: 9, step: 1, steps: 3, overlay: Some(1), overlays: Some(2),
-            stop: 4, notes: "say hi".into(), black: false, elapsed_ms: 5, paused: false,
+            stop: 4, notes: "say hi".into(), black: false, elapsed_ms: 5, paused: false, path: None, folder: None,
         }
+    }
+
+    #[test]
+    fn same_named_decks_are_told_apart_and_matched_by_file() {
+        let (_dir, root) = project();
+        fs::create_dir_all(root.join("spring")).unwrap();
+        let a = root.join("talks").join("talk.tabdeck.json");
+        let b = root.join("spring").join("talk.tabdeck.json");
+        fs::write(&a, deck_json(1)).unwrap();
+        fs::write(&b, deck_json(1)).unwrap();
+        let row = |id: &str, path: &Path| {
+            let mut t = talk(id);
+            t.path = Some(path.to_string_lossy().into_owned());
+            t
+        };
+        let rows = || vec![row("ta", &a), row("tb", &b)];
+
+        // The card: both, each with its folder, and no path on either.
+        let card = place_talks(&root, rows(), None);
+        assert_eq!(card.iter().map(|t| t.folder.clone()).collect::<Vec<_>>(), vec![Some("talks".into()), Some("spring".into())]);
+        assert!(card.iter().all(|t| t.path.is_none()));
+        let wire = serde_json::to_string(&card).unwrap();
+        assert!(!wire.contains(root.to_string_lossy().as_ref()) && !wire.contains("\"path\""), "{wire}");
+
+        // The deck view: only the open file's talk.
+        let open = place_talks(&root, rows(), Some("spring/talk.tabdeck.json"));
+        assert_eq!(open.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), vec!["tb"]);
+
+        // A lone name gets no folder; a path outside the project matches nothing.
+        let alone = place_talks(&root, vec![row("ta", &a)], None);
+        assert_eq!(alone[0].folder, None);
+        let outside = tempfile::tempdir().unwrap();
+        let stray = outside.path().join("talk.tabdeck.json");
+        fs::write(&stray, deck_json(1)).unwrap();
+        assert!(place_talks(&root, vec![row("tx", &stray)], Some("talks/talk.tabdeck.json")).is_empty());
+
+        // A window that sends no path is matched by leaf name.
+        let old = place_talks(&root, vec![talk("t0")], Some("talks/talk.tabdeck.json"));
+        assert_eq!(old.len(), 1);
     }
 
     #[test]

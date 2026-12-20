@@ -14765,6 +14765,7 @@ export const dict: Dict = {
   // modelView end
   // mobile.clicker start (phone clicker for a presenting deck)
   "mobile.clicker.card": "Présentation de {name}",
+  "mobile.clicker.cardIn": "Présentation de {name} dans {folder}",
   "mobile.clicker.cardHint": "Télécommande · diapositive {slide} sur {total}",
   "mobile.clicker.entry": "Télécommande",
   "mobile.clicker.open": "Ouvrir la télécommande de {name}",

@@ -2141,7 +2141,8 @@ export type PresentAction = "next" | "prev" | "next_slide" | "prev_slide" | "bla
  * kept). `black`: the screen is blanked. `elapsedMs` / `paused`: the talk's
  * clock as of the answer — tick it locally between polls. */
 export interface PresentingTalk {
-  id: string; name: string; slide: number; total: number; step: number; steps: number
+  /** `folder`: the deck's folder name, only when two running talks share `name`. */
+  id: string; name: string; folder?: string; slide: number; total: number; step: number; steps: number
   overlay?: number; overlays?: number; stop: number; notes: string; black: boolean; elapsedMs: number; paused: boolean
 }
 
@@ -2151,10 +2152,13 @@ export interface PresentingTalk {
  * window whenever the deck experiment is off. `desktop_available: false`: no
  * desktop window is open. Errors: `project_not_found`, `files_off`,
  * `files_unavailable` (a box or the root console), `desktop_unavailable`
- * (503). A caller that only decorates a screen treats any error as no talks. */
-export async function listPresenting(projectId: string, signal?: AbortSignal): Promise<{ talks: PresentingTalk[]; desktop_available?: boolean }> {
+ * (503). A caller that only decorates a screen treats any error as no talks.
+ * `deckToken` (the open deck's files token) narrows the answer to that very
+ * file's talks, so same-named decks in other folders never match. */
+export async function listPresenting(projectId: string, signal?: AbortSignal, deckToken?: string): Promise<{ talks: PresentingTalk[]; desktop_available?: boolean }> {
+  const only = deckToken ? `?f=${encodeURIComponent(deckToken)}` : "";
   const answer = await api<{ talks?: PresentingTalk[]; desktop_available?: boolean }>(
-    `/api/v1/projects/${encodeURIComponent(projectId)}/presenting`,
+    `/api/v1/projects/${encodeURIComponent(projectId)}/presenting${only}`,
     { signal },
   );
   return { talks: Array.isArray(answer.talks) ? answer.talks : [], desktop_available: answer.desktop_available };

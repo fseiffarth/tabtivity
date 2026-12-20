@@ -153,11 +153,14 @@ fn present_error(code: &str) -> (StatusCode, Json<serde_json::Value>) {
 /// screen polls this, so it answers `{ talks: [] }` **without** a desktop round
 /// trip while the deck experiment (or the browser) is off, and with
 /// `desktop_available: false` when no window is open. Only a phone that may
-/// reach the project's files (`files_scope`) sees a talk.
+/// reach the project's files (`files_scope`) sees a talk. `?f=<deck token>`
+/// answers only the talks of that deck file; without it, talks sharing a name
+/// carry their folder's leaf (`deck::place_talks`).
 pub(super) async fn presenting(
     State(state): State<HostState>,
     headers: HeaderMap,
     Path(project_id): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
 ) -> impl IntoResponse {
     let phone = match authenticate(&headers, &state) {
         Ok(phone) => phone,
@@ -166,9 +169,17 @@ pub(super) async fn presenting(
     if !deck::decks_open(&state.config.state_dir) {
         return (StatusCode::OK, Json(json!({ "talks": [] })));
     }
-    let (_, raw_id) = match files_scope(&state, &phone, &project_id) {
+    let (root, raw_id) = match files_scope(&state, &phone, &project_id) {
         Ok(scope) => scope,
         Err(error) => return error,
+    };
+    // `f`: the deck the phone has open — only its own talk is answered.
+    let open = match query.get("f") {
+        Some(token) => match files_rel(&state, &raw_id, Some(token)) {
+            Ok(rel) => Some(rel),
+            Err(error) => return error,
+        },
+        None => None,
     };
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
     let response = admin::desktop_call(&desktop_socket, &DesktopRequest::PresentState { request_id: new_request_id(), project_id: raw_id }).await;
@@ -177,7 +188,7 @@ pub(super) async fn presenting(
     }
     match response {
         Ok(DesktopResponse::PresentState { talks }) => {
-            let talks: Vec<MobilePresentTalk> = deck::clean_talks(talks);
+            let talks: Vec<MobilePresentTalk> = deck::place_talks(&root, deck::clean_talks(talks), open.as_deref());
             (StatusCode::OK, Json(json!({ "talks": talks })))
         }
         // A window that predates the clicker has no talks to show.
