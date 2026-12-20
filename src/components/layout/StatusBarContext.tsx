@@ -135,7 +135,9 @@ function ChipMenu({
       <button
         type="button"
         className={"statusbar-chip-part" + (className ? ` ${className}` : "")}
-        title={title}
+        // No hint while the menu is open: the tooltip would sit on the menu's
+        // first row and hide it.
+        title={open ? undefined : title}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => {
