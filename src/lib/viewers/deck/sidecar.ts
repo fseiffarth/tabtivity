@@ -701,6 +701,9 @@ function hasContent(s: Slide): boolean {
  *
  *  1. **Nothing moved** — same page count and every recorded fingerprint still
  *     matches its page. Returns untouched (bar refreshed fingerprints).
+ *  1b. **Still in place** — a slide whose recorded page still carries its
+ *     print (and line) keeps it, so a deck with a deleted or duplicated slide
+ *     reloads unchanged.
  *  2. **SyncTeX line** — a slide anchored to source line *L* claims the page
  *     whose `lines` contain *L*. Survives insertion/deletion/reordering of other
  *     slides, because it is anchored to the author's own source.
@@ -784,14 +787,6 @@ export function reconcile(deck: Deck, pages: BasePage[]): ReconcileResult {
     covered.add(idx);
   };
 
-  // 2 — SyncTeX line.
-  //
-  // A line is not a unique key: a Beamer frame with `\pause`/overlays emits
-  // SEVERAL pages from the same source lines, so a line names a *frame*, not a
-  // page. Matching therefore happens **within the group** — the k-th slide
-  // anchored to line L claims the k-th page L produced. That is exactly the
-  // author's own mental model, and it survives inserting a frame above (every
-  // other frame keeps its own lines) in a way no content heuristic can.
   const pagesOfLine = new Map<number, number[]>();
   pages.forEach((p, i) => {
     const l = firstLine(p);
@@ -801,11 +796,41 @@ export function reconcile(deck: Deck, pages: BasePage[]): ReconcileResult {
     else pagesOfLine.set(l, [i]);
   });
   const takenOfLine = new Map<number, number>();
+
+  // 1b — still in place. A slide whose recorded page still carries its print
+  // (and its line, when both sides have one) keeps that page. A deck with a
+  // deleted or duplicated slide never takes the fast path again, and without
+  // this every reload re-derived each page: a deleted page was handed to the
+  // next slide by order, and within a frame the k-th slide took the k-th page,
+  // so every later layer shifted by one and the autosave was held on a PDF
+  // that had not changed. A matching print on a page whose line moved is a
+  // different frame, so that case is left to the line steps.
   for (const s of deck.slides) {
-    if (s.anchor.line == null) continue;
+    const idx = s.anchor.page - 1;
+    if (idx < 0 || idx >= pages.length || s.anchor.print == null) continue;
+    if (!printMatches(s.anchor.print, prints[idx], legacyPrints[idx])) continue;
+    const pageLine = firstLine(pages[idx]);
+    if (s.anchor.line != null && pageLine != null && s.anchor.line !== pageLine) continue;
+    place(s, idx);
+    // The line matched: it splits the source for step 2b like a step-2 match.
+    if (pageLine != null && !takenOfLine.has(pageLine)) takenOfLine.set(pageLine, 0);
+  }
+
+  // 2 — SyncTeX line.
+  //
+  // A line is not a unique key: a Beamer frame with `\pause`/overlays emits
+  // SEVERAL pages from the same source lines, so a line names a *frame*, not a
+  // page. Matching therefore happens **within the group** — the k-th slide
+  // anchored to line L claims the k-th page L produced that step 1b left free.
+  // That is exactly the author's own mental model, and it survives inserting a
+  // frame above (every other frame keeps its own lines) in a way no content
+  // heuristic can.
+  for (const s of deck.slides) {
+    if (placed.has(s.id) || s.anchor.line == null) continue;
     const list = pagesOfLine.get(s.anchor.line);
     if (!list) continue;
-    const k = takenOfLine.get(s.anchor.line) ?? 0;
+    let k = takenOfLine.get(s.anchor.line) ?? 0;
+    while (k < list.length && covered.has(list[k])) k += 1;
     if (k >= list.length) continue;
     takenOfLine.set(s.anchor.line, k + 1);
     place(s, list[k]);

@@ -615,6 +615,73 @@ describe("reconcile", () => {
     expect(r.deck.slides.map((s) => s.anchor.page)).toEqual([1, 2, 3]);
   });
 
+  it("reloads a deck with a deleted page BEFORE shared-print slides unchanged", () => {
+    // Deleting a slide takes the deck off the fast path for good. The order
+    // fallback then handed the deleted page to the next slide, shifting every
+    // later one by a page and holding the autosave on every reload of a PDF
+    // that never changed.
+    const pages = ["Step", "Backup", "Step", "Step"].map((t, i) => page(i + 1, t));
+    const deck: Deck = {
+      ...emptyDeck("talk.pdf"),
+      slides: [1, 3, 4].map((n) => ({
+        ...blankSlide(n),
+        id: `s${n}`,
+        anchor: { page: n, print: fingerprint(pages[n - 1]) },
+        objects: [textObj(`o${n}`)],
+      })),
+      skippedPrints: [fingerprint(pages[1])],
+    };
+    const r = reconcile(deck, pages);
+    expect(r.ambiguous).toBe(false);
+    expect(r.moved).toBe(0);
+    expect(r.added).toBe(0);
+    expect(r.deck.slides.map((s) => s.anchor.page)).toEqual([1, 3, 4]);
+  });
+
+  it("reloads an overlay frame with a deleted step unchanged (SyncTeX lines)", () => {
+    // The k-th slide of a line took the k-th page of that line, so deleting step
+    // 2 moved step 3's layer onto step 2 and resurrected step 4 as a blank.
+    const pages = [
+      page(1, "Frame a", [12]),
+      page(2, "Frame a b", [12]),
+      page(3, "Frame a b c", [12]),
+      page(4, "Frame a b c d", [12]),
+    ];
+    const deck: Deck = {
+      ...emptyDeck("talk.pdf", "talk.tex"),
+      slides: [1, 3, 4].map((n) => ({
+        ...blankSlide(n),
+        id: `s${n}`,
+        anchor: { page: n, line: 12, print: fingerprint(pages[n - 1]) },
+        objects: [textObj(`o${n}`)],
+      })),
+      skippedPrints: [fingerprint(pages[1])],
+    };
+    const r = reconcile(deck, pages);
+    expect(r.moved).toBe(0);
+    expect(r.added).toBe(0);
+    expect(r.ambiguous).toBe(false);
+    expect(r.deck.slides.map((s) => s.anchor.page)).toEqual([1, 3, 4]);
+  });
+
+  it("reloads a duplicated overlay step unchanged (SyncTeX lines)", () => {
+    const pages = [page(1, "Frame a", [12]), page(2, "Frame a b", [12]), page(3, "Frame a b c", [12])];
+    const at = (id: string, n: number): Slide => ({
+      ...blankSlide(n),
+      id,
+      anchor: { page: n, line: 12, print: fingerprint(pages[n - 1]) },
+      objects: [textObj(`o${id}`)],
+    });
+    const deck: Deck = {
+      ...emptyDeck("talk.pdf", "talk.tex"),
+      slides: [at("s1", 1), at("s1copy", 1), at("s2", 2), at("s3", 3)],
+    };
+    const r = reconcile(deck, pages);
+    expect(r.moved).toBe(0);
+    expect(r.detached).toBe(0);
+    expect(r.deck.slides.map((s) => s.anchor.page)).toEqual([1, 1, 2, 3]);
+  });
+
   it("does NOT cry ambiguous for a single edited slide", () => {
     // The ordinary case — one slide's text changed, so only its own fingerprint
     // went stale. One order placement is evidence-free but unambiguous.
