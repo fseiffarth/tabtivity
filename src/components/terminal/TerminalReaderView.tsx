@@ -78,7 +78,7 @@ import { STATUS_AGENTS, type ReaderPanel } from "./TerminalReaderStatus";
 import { CONTEXT_AGENTS } from "./TerminalReaderContext";
 import { TerminalReaderChanges } from "./TerminalReaderChanges";
 import { useCheckpointNow, useReaderCheckpoints } from "./ReaderCheckpoints";
-import { TerminalReaderFiles, entryFileUse, type ReaderFile, type ReaderFileUse } from "./TerminalReaderFiles";
+import { TerminalReaderFiles, entryFileUse, shellFileUses, type ReaderFile, type ReaderFileUse } from "./TerminalReaderFiles";
 import { MarkupHostTabContext } from "../embed/pdf/markupHostTab";
 import { startFilePointerDrag } from "../files/fileTreeDrag";
 import { FileDropContext } from "../files/fileDropContext";
@@ -2574,11 +2574,17 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   };
   const filesTabRef = useRef(!!onShowFiles);
   filesTabRef.current = !!onShowFiles;
-  const learnPaths = useCallback(async (entries: readonly { text: string }[]) => {
-    const ask = unknownPaths(entries.map((entry) => entry.text), pathLinksRef.current);
-    if (!ask.length) return;
+  const shellBaseRef = useRef("");
+  shellBaseRef.current = tabDir || pathContext.projectDir;
+  // The files the shell commands wrote or printed are learnt too, by full
+  // path: the Files list counts them though no message names them.
+  const learnPaths = useCallback(async (entries: readonly { text: string }[], shells: readonly RunningShell[] = NO_SHELLS) => {
+    const known = pathLinksRef.current;
+    const ask = new Set(unknownPaths(entries.map((entry) => entry.text), known));
+    for (const path of shellFileUses(shells, shellBaseRef.current).keys()) if (!known.has(path)) ask.add(path);
+    if (!ask.size) return;
     const ctx = pathContextRef.current;
-    const found = ctx.bases.length ? await resolvePathCandidates(ctx.bases, ask) : new Map<string, FileEntry>();
+    const found = ctx.bases.length ? await resolvePathCandidates(ctx.bases, [...ask]) : new Map<string, FileEntry>();
     const next = new Map(pathLinksRef.current);
     for (const path of ask) {
       const entry = found.get(path);
@@ -2761,7 +2767,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       // chat (`thinking`), here and on the phone, as one work block per turn.
       const next = await invoke<SessionTranscript>("agent_tab_transcript", { ...args, watch, thinking: true })
         .catch((): SessionTranscript => ({ available: false, reason: "read_failed", entries: [], truncated: false }));
-      await learnPaths(next.entries);
+      await learnPaths(next.entries, next.shellsRun);
       if (cancelled) return next.watched === true;
       if (!next.unchanged) version.current = next.version;
       setTranscript((previous) => mergeTranscript(previous, next));
@@ -2787,7 +2793,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       if (!args) return false;
       const next = await invoke<SessionTranscript>("agent_tab_transcript", { ...args, watch, thinking: true })
         .catch((): SessionTranscript => ({ available: false, reason: "read_failed", entries: [], truncated: false }));
-      await learnPaths(next.entries);
+      await learnPaths(next.entries, next.shellsRun);
       if (cancelled) return next.watched === true;
       if (!next.unchanged) subVersion = next.version;
       setSubRead((previous) => ({
@@ -3679,6 +3685,15 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   // or link change, not on every live-screen render (each settled write of
   // the pane re-renders the Reader).
   const filesOffered = !!onShowFiles;
+  // Every shell command the conversation on screen ran (`shellsRun`, oldest
+  // first). A cleared conversation still being read keeps only the new chat's.
+  const levelShells = useMemo(() => {
+    if (!filesOffered || !shownTranscript?.available) return NO_SHELLS;
+    const ran = shownTranscript.shellsRun ?? NO_SHELLS;
+    if (!sinceClear || openStep) return ran;
+    const from = sinceClear[0]?.at;
+    return from ? ran.filter((shell) => !!shell.at && shell.at >= from) : NO_SHELLS;
+  }, [filesOffered, shownTranscript, sinceClear, openStep]);
   const readerFiles = useMemo(() => {
     if (!filesOffered) return [];
     const found = new Map<string, FileEntry>();
@@ -3711,6 +3726,17 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       // Within one message, first mention first.
       for (const entry of named) if (!found.has(entry.path)) found.set(entry.path, entry);
     }
+    // A file a shell command wrote is changed, one it printed read, as an
+    // edit or read step's is; one no message names is listed as the agent's.
+    for (const [path, use] of shellFileUses(levelShells, tabDir || pathContext.projectDir)) {
+      const entry = pathLinks.get(path);
+      if (!entry || entry.is_dir) continue;
+      if (use === "changed" || !used.has(entry.path)) used.set(entry.path, use);
+      if (!found.has(entry.path)) {
+        found.set(entry.path, entry);
+        answered.add(entry.path);
+      }
+    }
     return [...found.values()].map((entry): ReaderFile => ({
       entry,
       label: relativePathWithin(tabDir, entry.path) || entry.path,
@@ -3719,25 +3745,15 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
           : answered.has(entry.path) ? "named" : "you",
       use: used.get(entry.path) ?? "mentioned",
     }));
-  }, [filesOffered, levelEntries, pathLinks, tabDir, readerInbox, pathContext.projectDir]);
+  }, [filesOffered, levelEntries, levelShells, pathLinks, tabDir, readerInbox, pathContext.projectDir]);
   const onFilesKnownRef = useRef(onFilesKnown);
   onFilesKnownRef.current = onFilesKnown;
   // The web links the Chat makes clickable, listed under the files; they open
   // through `onOpenUrl` (the Chat's own ask-then-open), so no handler, no list.
   const linksOffered = !!onOpenUrl;
   const readerLinks = useMemo(() => (linksOffered ? chatLinksOf(turns) : NO_LINKS), [turns, linksOffered]);
-  // Every shell command the conversation on screen ran (`shellsRun`, oldest
-  // first), listed under the links newest first. A cleared conversation still
-  // being read keeps only the new chat's.
-  const readerShells = useMemo(() => {
-    if (!filesOffered || !shownTranscript?.available) return NO_SHELLS;
-    let ran = shownTranscript.shellsRun ?? NO_SHELLS;
-    if (sinceClear && !openStep) {
-      const from = sinceClear[0]?.at;
-      ran = from ? ran.filter((shell) => !!shell.at && shell.at >= from) : NO_SHELLS;
-    }
-    return ran.length ? [...ran].reverse() : NO_SHELLS;
-  }, [filesOffered, shownTranscript, sinceClear, openStep]);
+  // The shell commands, listed under the links newest first.
+  const readerShells = useMemo(() => (levelShells.length ? [...levelShells].reverse() : NO_SHELLS), [levelShells]);
   const hasItems = readerFiles.length > 0 || readerLinks.length > 0 || readerShells.length > 0;
   useEffect(() => { onFilesKnownRef.current?.(hasItems); }, [hasItems]);
   const shownFile = filePicked ?? readerFiles[0]?.entry ?? null;

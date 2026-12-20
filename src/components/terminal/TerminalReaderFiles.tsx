@@ -49,6 +49,24 @@ export function entryFileUse(entry: Pick<TranscriptEntry, "kind" | "role" | "err
   return kind === "edit" ? "changed" : kind === "read" ? "read" : null;
 }
 
+/** What the shell commands did to the files they name, by full path: one a
+ *  command wrote (`sed -i`, `>`, `cp` onto it, …) changed, one it printed
+ *  (`cat`, `sed -n`, `head`) read — an agent that edits through its shell
+ *  changes files no edit step names. Folders are left out. */
+export function shellFileUses(shells: readonly Pick<RunningShell, "command">[], projectDir: string): Map<string, Exclude<ReaderFileUse, "mentioned">> {
+  const uses = new Map<string, Exclude<ReaderFileUse, "mentioned">>();
+  for (const shell of shells) {
+    for (const act of shellActsOf(shell.command)) {
+      if ((act.kind !== "edit" && act.kind !== "read") || act.dir) continue;
+      const path = shellActPath(act, projectDir);
+      if (!path) continue;
+      if (act.kind === "edit") uses.set(path, "changed");
+      else if (!uses.has(path)) uses.set(path, "read");
+    }
+  }
+  return uses;
+}
+
 /** A file the conversation on screen names: a resolved path link, a picture
  * or PDF an answer shows, a file the phone sent into the inbox. */
 export interface ReaderFile {
