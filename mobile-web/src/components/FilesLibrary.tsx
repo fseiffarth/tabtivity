@@ -1068,7 +1068,8 @@ export function FilesLibrary({ projectId, label, onClose, markup: markupOffer, s
   const place = placeOf(trail);
   const viewer = fileOpen && <OutboxViewer key={fileOpen.ref} scope={scope} file={fileOpen} pictures={pictures} startMarking={markOnOpen} paned={paned}
     onStep={(next) => { setMarkOnOpen(false); setFileOpen(next); }} onClose={() => setFileOpen(null)}
-    markup={markup && { ...markup, projectId, place, folder: here.token, refresh }} newTab={showTab && { projectId, place, folder: here.token, refresh, show: showTab, linked }} />;
+    markup={markup && { ...markup, projectId, place, folder: here.token, refresh }} newTab={showTab && { projectId, place, folder: here.token, refresh, show: showTab, linked }}
+    deck={!onHost && !searching && !showRecents && listing?.decks ? { editable: listing.uploads === true } : undefined} />;
 
   const openLabel = (entry: ProjectFileEntry) =>
     entry.kind === "dir" ? t("mobile.files.openFolder", { name: entry.name }) : t("mobile.files.openFile", { name: entry.name });

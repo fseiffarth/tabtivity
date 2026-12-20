@@ -70,15 +70,16 @@ import {
   moveObjects,
   moveSlides,
   sequence,
-  newInterstitialId,
   newObjectId,
-  newSlideId,
   raiseObjects,
   removeObjects,
-  removeSlides,
   blankSlide,
   distributeObjects,
+  duplicateSlideOf,
+  removeSlideDurably,
+  shapeObjectAt,
   slidePageBox,
+  textObjectAt,
   toBack,
   toFront,
   updateObjects,
@@ -720,12 +721,7 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
       commit((d) => {
         const src = d.slides[index];
         if (!src) return d;
-        const copy: Slide = {
-          ...src,
-          id: newSlideId(),
-          objects: src.objects.map((o) => ({ ...o, id: newObjectId() })),
-          ...(src.after ? { after: { ...src.after, id: newInterstitialId() } } : {}),
-        };
+        const copy = duplicateSlideOf(src);
         return { ...d, slides: insertSlide(d.slides, copy, index + 1) };
       });
       setSlideIndex(index + 1);
@@ -767,16 +763,7 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
       // is gone by now is not "the slide at that index" by accident.
       const cur = deckRef.current;
       if (!cur?.slides.some((s) => s.id === victim.id)) return;
-      commit((d) => ({
-        ...d,
-        slides: removeSlides(d.slides, [victim.id]),
-        detached: hasContent
-          ? [...d.detached, { from: victim.anchor, objects: victim.objects, notes: victim.notes }]
-          : d.detached,
-        ...(victim.anchor.print
-          ? { skippedPrints: [...(d.skippedPrints ?? []), victim.anchor.print] }
-          : {}),
-      }));
+      commit((d) => removeSlideDurably(d, victim.id));
       setSlideIndex((i) => Math.max(0, Math.min(i, cur.slides.length - 2)));
       setSelection(new Set());
     },
@@ -813,45 +800,14 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
   const addRect = useCallback(() => {
     if (!deck) return;
     const id = newObjectId();
-    withObjects((list) => [
-      ...list,
-      {
-        id,
-        kind: "shape",
-        shape: "rect",
-        fill: deck.theme.shapeFill,
-        stroke: deck.theme.shapeStroke,
-        strokeWidth: deck.theme.shapeStrokeWidth,
-        x: 0.35,
-        y: 0.4,
-        w: 0.3,
-        h: 0.2,
-        rot: 0,
-        opacity: 1,
-      },
-    ]);
+    withObjects((list) => [...list, shapeObjectAt(deck.theme, id)]);
     setSelection(new Set([id]));
   }, [deck, withObjects]);
 
   const addText = useCallback(() => {
     if (!deck) return;
     const id = newObjectId();
-    withObjects((list) => [
-      ...list,
-      {
-        id,
-        kind: "text",
-        text: "Text",
-        style: { ...deck.theme.text },
-        padding: 2,
-        x: 0.3,
-        y: 0.45,
-        w: 0.4,
-        h: 0.1,
-        rot: 0,
-        opacity: 1,
-      },
-    ]);
+    withObjects((list) => [...list, textObjectAt(deck.theme, id)]);
     setSelection(new Set([id]));
   }, [deck, withObjects]);
 

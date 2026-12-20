@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState, type ComponentType, type PointerEvent } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type PointerEvent } from "react";
 import type { MarkupOpen } from "../markup/openTarget";
 import { CloseIcon } from "../glyphs";
 import { useT } from "../../../src/lib/i18n";
@@ -6,6 +6,7 @@ import { isMedia, markablePicture, openOutside, refreshProjectFile, sentName, vi
 import { shareAs, shareSize, useOutboxShare } from "../outboxShare";
 import { ShareSizeSheet } from "./ShareSizeSheet";
 import { formatBytes } from "../../../src/lib/formatBytes";
+import { isDeckFile } from "../../../src/lib/viewers/fileUtils";
 import { isUntested } from "../../../src/lib/untested";
 import { MarkupView } from "./MarkupView";
 import type { AgentSignal } from "../markup/submitState";
@@ -57,6 +58,24 @@ function modelViewer(): ComponentType<ModelViewerProps> {
   }));
   return loadedModelViewer;
 }
+
+/** What stands in for the deck editor when its chunk did not arrive: the file
+ * is shown as the text it is. */
+function DeckUnavailable({ onFallback }: { onFallback: () => void }) {
+  const report = useRef(onFallback);
+  report.current = onFallback;
+  useEffect(() => { report.current(); }, []);
+  return null;
+}
+
+/** The deck editor (`deck/DeckPhoneView`) and the desktop's deck renderer it
+ * draws with: its own chunk, fetched when a deck is opened. */
+const DeckPhoneView = lazy(() => import("./deck/DeckPhoneView").catch(() => ({ default: DeckUnavailable as unknown as typeof import("./deck/DeckPhoneView").default })));
+
+/** A deck the touch editor opens (`deck/DeckPhoneView`): offered by a host that
+ * knows the folder lists decks (`listing.decks`); `editable` is the folder's
+ * `listing.uploads`, so without it the deck opens read-only. */
+export type DeckTarget = { editable: boolean };
 
 /** How a markup prompt left: into the agent's queue (it was working), typed
  * straight in, or not at all. */
@@ -203,7 +222,7 @@ const UNSURE_PICTURES = new Set(["image/heic", "image/heif", "image/avif"]);
  * zooms the whole page and then cannot pan it. A swipe steps only while the
  * picture is at its fitted size; zoomed in, a drag moves the picture.
  */
-export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, newTab, startMarking = false, paned = false, offline, onSwitch }: {
+export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, newTab, startMarking = false, paned = false, offline, onSwitch, deck }: {
   /** Where the bytes come from: the outbox, or the project's own tree (the
    * read-only file browser, `ProjectFiles`) — the same viewer for both. */
   scope: ViewerScope;
@@ -235,9 +254,16 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
    * nothing asked of the host. Its marks are kept under the project and
    * folder the online view keys them by, and sent from there. */
   offline?: OfflineSource;
+  /** Given, a deck sidecar of the project (`*.tabdeck.json`) opens as the
+   * touch editor instead of its JSON text. */
+  deck?: DeckTarget;
 }) {
   const t = useT();
   const [marking, setMarking] = useState(startMarking);
+  /** A deck the editor handed back: it could not be shown as one, so it is the text. */
+  const [deckFallback, setDeckFallback] = useState(false);
+  const showText = useCallback(() => setDeckFallback(true), []);
+  const deckView = !!deck && !deckFallback && !offline && "files" in scope && scope.on !== "host" && isDeckFile(file.name);
   /** The offline bytes as a `blob:` URL, for a picture, Save and the reader. */
   const offlineUrl = useMemo(() => offline ? URL.createObjectURL(new Blob([offline.bytes], { type: file.kind })) : null, [offline, file.kind]);
   useEffect(() => () => { if (offlineUrl) URL.revokeObjectURL(offlineUrl); }, [offlineUrl]);
@@ -271,7 +297,7 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
   /** A 3D model, picked by its name: the host's MIME guesses for these are
    * inconsistent, and an `.obj` may even come as `text/*`. */
   const modelFormat = modelFormatOf(file.name);
-  const isText = file.kind.startsWith("text/") && !modelFormat;
+  const isText = !deckView && file.kind.startsWith("text/") && !modelFormat;
   /** An HTML file: drawn in the viewer with its scripts off (Source shows
    * its text), and opened in the browser's tab as a sandboxed page. */
   const html = isText && isHtmlPage(file);
@@ -341,7 +367,7 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
   useEffect(() => clearPrint, []);
   // Fetch the bytes on opening, so a tap on Share shares at once rather than
   // after the radio — the button itself does not wait for them.
-  useEffect(() => { if (settled && shareable) prepare(file); }, [prepare, file, settled, shareable]);
+  useEffect(() => { if (settled && shareable && !deckView) prepare(file); }, [prepare, file, settled, shareable, deckView]);
   useEffect(() => {
     // Marking up, the arrow keys belong to the note being typed.
     if (!onStep || marking || (!previous && !next)) return;
@@ -494,12 +520,12 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
   /** What Mark up (and a PDF's reader) shows: the project file, or the file. */
   const marked = shared ?? { scope, file, place: markup?.place ?? fresh?.place ?? offline?.place, folder: markup?.folder ?? fresh?.folder ?? offline?.folder, refresh: markup?.refresh ?? fresh?.refresh, legacyCopy: undefined };
   // Mark up and a PDF's reader are a `MarkupView`, which takes Back itself.
-  useBackLayer(onClose, !(marking && canMarkHere) && !isPdf);
+  useBackLayer(onClose, !(marking && canMarkHere) && !isPdf && !deckView);
   // Everything opened is kept for offline (`offline/keep.ts`): a picture or
   // text once on screen; a PDF from its reader's own fetch.
   const keepContext = { layerProject: target, place: marked.place, folder: marked.folder };
   // A model drawn here hands its own bytes over (`onBytes`): not read twice.
-  useKeepOpened(scope, file, !offline && !isPdf && !drawsModel && settled && limits.save, keepContext);
+  useKeepOpened(scope, file, !offline && !isPdf && !drawsModel && !deckView && settled && limits.save, keepContext);
   const keepPdf = offline ? undefined : (bytes: ArrayBuffer) => keepOpened(marked.scope, marked.file, bytes, keepContext);
   const keepModel = offline ? undefined : (bytes: ArrayBuffer) => keepOpened(scope, file, bytes, keepContext);
   const offlineSource = offline && offlineUrl ? { bytes: offline.bytes, url: offlineUrl } : undefined;
@@ -511,6 +537,12 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
     ready: sharing.ready === file.name,
     failed: sharing.failed === file.name,
   } : undefined;
+  // A deck is edited by the touch editor, which takes Back itself.
+  if (deckView && deck && "files" in scope) {
+    return <Suspense fallback={<div className="outbox-viewer" role="dialog" aria-modal="true" aria-label={file.name}><p className="outbox-viewer-status" role="status">{t("mobile.outbox.loading")}</p></div>}>
+      <DeckPhoneView projectId={scope.files} file={file} editable={deck.editable} onClose={onClose} onFallback={showText} />
+    </Suspense>;
+  }
   // A model's Mark up is drawn over the viewer (below), not in place of it.
   if (marking && canMarkHere && !modelFormat) {
     return <><MarkupView tabId={markup?.tabId} projectId={target} scope={marked.scope} file={marked.file} place={marked.place} folder={marked.folder}

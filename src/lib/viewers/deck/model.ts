@@ -688,6 +688,45 @@ export function lowerObjects(list: ObjectList, ids: readonly string[]): ObjectLi
   return out;
 }
 
+/**
+ * A new text box with the deck theme's type, in the middle of the page — what
+ * the desktop's Add text and the phone's ＋ Text both place. `id` is passed in
+ * so the caller can select the object it just added.
+ */
+export function textObjectAt(theme: DeckTheme, id: string): TextObject {
+  return {
+    id,
+    kind: "text",
+    text: "Text",
+    style: { ...theme.text },
+    padding: 2,
+    x: 0.3,
+    y: 0.45,
+    w: 0.4,
+    h: 0.1,
+    rot: 0,
+    opacity: 1,
+  };
+}
+
+/** A new rectangle in the theme's shape colours, as {@link textObjectAt}. */
+export function shapeObjectAt(theme: DeckTheme, id: string): ShapeObject {
+  return {
+    id,
+    kind: "shape",
+    shape: "rect",
+    fill: theme.shapeFill,
+    stroke: theme.shapeStroke,
+    strokeWidth: theme.shapeStrokeWidth,
+    x: 0.35,
+    y: 0.4,
+    w: 0.3,
+    h: 0.2,
+    rot: 0,
+    opacity: 1,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Align & distribute
 // ---------------------------------------------------------------------------
@@ -884,6 +923,43 @@ export function moveSlides(
   const rest = slides.filter((s) => !moving.has(s.id));
   const at = Math.min(Math.max(toIndex, 0), rest.length);
   return [...rest.slice(0, at), ...selected, ...rest.slice(at)];
+}
+
+/**
+ * A fresh-ided copy of `src` that backs the SAME base page: its own objects and
+ * its own interstitial. The caller inserts it right after the original.
+ */
+export function duplicateSlideOf(src: Slide): Slide {
+  return {
+    ...src,
+    id: newSlideId(),
+    objects: src.objects.map((o) => ({ ...o, id: newObjectId() })),
+    ...(src.after ? { after: { ...src.after, id: newInterstitialId() } } : {}),
+  };
+}
+
+/**
+ * Remove a slide from the deck the way the module's non-destructive contract
+ * wants ({@link DetachedLayer}): a slide with any content goes to
+ * `deck.detached` rather than into the bin, and its base page's fingerprint is
+ * pushed on `skippedPrints`, or `reconcile`'s "cover every base page" pass
+ * re-adds a blank slide for it on the next load. An unknown id is a no-op.
+ */
+export function removeSlideDurably(deck: Deck, slideId: string): Deck {
+  const victim = deck.slides.find((s) => s.id === slideId);
+  if (!victim) return deck;
+  const hasContent =
+    victim.objects.length > 0 || victim.notes.trim() !== "" || victim.after != null;
+  return {
+    ...deck,
+    slides: removeSlides(deck.slides, [victim.id]),
+    detached: hasContent
+      ? [...deck.detached, { from: victim.anchor, objects: victim.objects, notes: victim.notes }]
+      : deck.detached,
+    ...(victim.anchor.print
+      ? { skippedPrints: [...(deck.skippedPrints ?? []), victim.anchor.print] }
+      : {}),
+  };
 }
 
 // ---------------------------------------------------------------------------
