@@ -121,6 +121,8 @@ import { DeckInspector } from "./DeckInspector";
 import { DeckAnimate } from "./DeckAnimate";
 import { DeckNotes } from "./DeckNotes";
 import { DeckTexPanel } from "./DeckTexPanel";
+import { DeckSlideTex, type SlideTexDraft } from "./DeckSlideTex";
+import { useRemoteStatusStore } from "../../../stores/remote/remoteStatus";
 import { DeckPresenter } from "./DeckPresenter";
 import { DeckThemePanel } from "./DeckThemePanel";
 import { IconPicker } from "./IconPicker";
@@ -248,6 +250,11 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
   const projectRoot = useProjectsStore(
     (s) => s.projects.find((p) => p.id === scope)?.directory ?? null,
   );
+  /** A remote project's host is down: the TeX mode asks SyncTeX nothing. */
+  const isRemote = useProjectsStore((s) => !!s.projects.find((p) => p.id === scope)?.remote);
+  const hostConnected = useRemoteStatusStore((s) => !!scope && s.byProject[scope]?.ssh === "connected");
+  /** Unsaved slide-source drafts (`DeckSlideTex`), kept across slides and modes. */
+  const slideTexDrafts = useRef(new Map<string, SlideTexDraft>()).current;
   const railRef = useRef<HTMLDivElement>(null);
 
   const [deck, setDeck] = useState<Deck | null>(null);
@@ -2085,6 +2092,33 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
         ) : mode === "tex" ? (
           <DeckTexPanel
             deck={deck}
+            slideSource={
+              slide && paneVisible ? (
+                <DeckSlideTex
+                  pdfPath={doc && slide.anchor.page >= 1 ? resolveRel(dirOf(path), deck.base ?? pdfPathForDeck(path)) : null}
+                  page={slide.anchor.page}
+                  pageWidth={pageBox.width}
+                  pageHeight={pageBox.height}
+                  scope={scope}
+                  mainTex={
+                    deck.source
+                      ? resolveRel(dirOf(path), deck.source)
+                      : resolveRel(dirOf(path), deck.base ?? pdfPathForDeck(path)).replace(/\.pdf$/i, ".tex")
+                  }
+                  reloadKey={doc}
+                  reachable={!isRemote || hostConnected}
+                  canCompile={texAvailable}
+                  drafts={slideTexDrafts}
+                  beforeRebuild={() => flushRef.current()}
+                  onRebuilt={() => {
+                    // A reload re-reads the sidecar: never over layer edits the
+                    // flush could not write (a held deck).
+                    if (dirtyRef.current) setNotice(t("deckSlideTex.reloadHeld"));
+                    else setReloadNonce((n) => n + 1);
+                  }}
+                />
+              ) : null
+            }
             onJump={jumpToTexFigure}
             onEditTex={editTexObject}
             onRecompileTex={(obj) => void recompileTexObject(obj)}

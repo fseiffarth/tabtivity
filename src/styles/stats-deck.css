@@ -769,6 +769,68 @@
   padding: 3px 6px;
 }
 
+/* This slide's LaTeX, above the figure index. The panel widens while it holds
+   a frame: code wants columns that a 260 px inspector does not have. */
+.deck-tex-panel.with-slide-source {
+  width: min(460px, 42%);
+  min-width: 260px;
+}
+
+.deck-slide-tex {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.deck-slide-tex.has-source {
+  flex: 1 0 auto;
+  min-height: 0;
+}
+
+.deck-slide-tex-where {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.deck-slide-tex-dirty {
+  color: var(--warning);
+  font-style: italic;
+}
+
+.deck-slide-tex-editor {
+  height: clamp(220px, 46vh, 640px);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.deck-slide-tex-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.deck-slide-tex-actions .deck-inspector-btn {
+  font-size: var(--text-sm);
+  padding: 3px 6px;
+}
+
+.deck-slide-tex-msg {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.deck-slide-tex-msg.error {
+  color: var(--danger);
+}
+
 /* The toolbar's slide position between ‹ and ›. */
 .deck-slide-counter {
   min-width: 4.5em;

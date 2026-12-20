@@ -106,6 +106,15 @@ Switch on **Deck presenter** in **Settings → System → Experimental**. Then:
 - Step through the slides with **‹ ›** in the deck's toolbar (it shows the
   slide number), Page Up / Page Down, Home / End, or the arrow keys while
   nothing on the slide is selected.
+- **Edit a slide's LaTeX beside it**: in the deck's **TeX** mode, a slide
+  whose PDF was compiled from a `.tex` shows its `\begin{frame} … \end{frame}`
+  on top of the panel, with the file and lines it comes from — also when the
+  frame sits in an `\input` file. **Save & rebuild** (Ctrl+S) writes the frame
+  back and recompiles the presentation; the slide reloads and keeps its
+  layers. If the file changed in another tab meanwhile, nothing is written and
+  your edit stays. **Open in editor** opens the file at that frame in the full
+  TeX editor. A slide is found through the last build's SyncTeX map, so a PDF
+  imported without one shows no source.
 - Present in the tab, or across two displays or windows: the audience sees
   the slides fullscreen, you keep the speaker notes and a timer. The finished
   deck exports to PDF.
