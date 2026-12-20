@@ -9,7 +9,7 @@
  * leaked worker per reload, which only shows up after an hour of editing.
  */
 
-import type { PDFDocumentProxy } from "pdfjs-dist";
+import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import { invoke } from "@tauri-apps/api/core";
 import { readFileBytes } from "../../../lib/files/fileAccess";
 import type { BasePage } from "../../../lib/viewers/deck/sidecar";
@@ -105,6 +105,13 @@ async function pageLines(pdfPath: string, projectId: string | null): Promise<Map
  *
  * Returns a cancel function; pdf.js render tasks must be cancelled when the
  * component re-renders under them, or two tasks race for one canvas.
+ *
+ * `release` (thumbnails): hand the page's decoded images back once drawn, on
+ * every path. pdf.js caches them on the page object until asked, so a rail that
+ * paints every slide once otherwise holds every slide's images for the
+ * document's life (the PDF rail's `PdfThumb` measured ~660 MB for a 57-page
+ * talk). A page the stage is rendering right now refuses the cleanup and
+ * retries after that render.
  */
 export function renderPage(
   doc: PDFDocumentProxy,
@@ -112,13 +119,15 @@ export function renderPage(
   canvas: HTMLCanvasElement,
   cssW: number,
   cssH: number,
+  opts: { release?: boolean } = {},
 ): () => void {
   let cancelled = false;
   let task: { cancel: () => void } | null = null;
 
   void (async () => {
+    let page: PDFPageProxy | null = null;
     try {
-      const page = await doc.getPage(pageNumber);
+      page = await doc.getPage(pageNumber);
       if (cancelled) return;
       const dpr = window.devicePixelRatio || 1;
       const base = page.getViewport({ scale: 1 });
@@ -138,6 +147,7 @@ export function renderPage(
       // A cancelled render rejects; so does a page that disappeared under a
       // reload. Neither is worth surfacing — the next render replaces it.
     }
+    if (opts.release) page?.cleanup();
   })();
 
   return () => {

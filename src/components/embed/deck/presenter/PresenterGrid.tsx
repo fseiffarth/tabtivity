@@ -10,9 +10,11 @@ import type { PDFDocumentProxy } from "pdfjs-dist";
 import { useT } from "../../../../lib/i18n";
 import type { Deck } from "../../../../lib/viewers/deck/model";
 import { renderPage } from "../deckBase";
+import { useNearView } from "../useNearView";
 import { SkipForwardIcon } from "../../../common/icons/Icon";
 
-/** One tile's page, rendered the way the editor rail's `DeckRailThumb` does. */
+/** One tile's page, rendered the way the editor rail's `DeckRailThumb` does:
+ *  lazily, once the tile nears the grid's visible part. */
 function GridThumb({ doc, page }: { doc: PDFDocumentProxy | null; page: number }) {
   const ref = useRef<HTMLCanvasElement | null>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
@@ -25,11 +27,12 @@ function GridThumb({ doc, page }: { doc: PDFDocumentProxy | null; page: number }
     ro.observe(host);
     return () => ro.disconnect();
   }, []);
+  const near = useNearView(ref, ".deck-presenter-grid");
   useEffect(() => {
     const canvas = ref.current;
-    if (!canvas || !doc || box.w <= 0 || box.h <= 0) return;
-    return renderPage(doc, page, canvas, box.w, box.h);
-  }, [doc, page, box.w, box.h]);
+    if (!near || !canvas || !doc || box.w <= 0 || box.h <= 0) return;
+    return renderPage(doc, page, canvas, box.w, box.h, { release: true });
+  }, [near, doc, page, box.w, box.h]);
   return <canvas className="deck-presenter-grid-thumb" ref={ref} />;
 }
 

@@ -135,6 +135,7 @@ import { useDiskReloadPoll } from "../../../lib/useDiskReloadPoll";
 import { ArrowUpRightIcon, PlayIcon, WindowIcon } from "../../common/icons/Icon";
 import { useDialogs } from "../../common/PromptDialogs";
 import { FloatingBanners } from "../../common/FloatingBanners";
+import { useNearView } from "./useNearView";
 
 /** Bounds for the rail's user-resizable width (px). Wide enough at the max that
  *  a thumbnail is actually legible, narrow enough at the min to stay a rail. */
@@ -198,7 +199,8 @@ export function withinProject(projectRoot: string | null, absolute: string): boo
 /** One slide's thumbnail in the rail — its own small component so each row
  *  renders its canvas independently as `doc`/page/size change, the same
  *  "render into a ref'd canvas via an effect" shape `DeckStage` uses for the
- *  full-size page. */
+ *  full-size page. Lazy: painted only once the row nears the rail's visible part
+ *  (`useNearView`), so a long deck opens without rasterising every page. */
 function DeckRailThumb({
   doc,
   page,
@@ -211,11 +213,12 @@ function DeckRailThumb({
   height: number;
 }) {
   const ref = useRef<HTMLCanvasElement | null>(null);
+  const near = useNearView(ref, ".deck-rail");
   useEffect(() => {
     const canvas = ref.current;
-    if (!canvas || !doc || width <= 0 || height <= 0) return;
-    return renderPage(doc, page, canvas, width, height);
-  }, [doc, page, width, height]);
+    if (!near || !canvas || !doc || width <= 0 || height <= 0) return;
+    return renderPage(doc, page, canvas, width, height, { release: true });
+  }, [near, doc, page, width, height]);
   return <canvas className="deck-rail-thumb" ref={ref} />;
 }
 
