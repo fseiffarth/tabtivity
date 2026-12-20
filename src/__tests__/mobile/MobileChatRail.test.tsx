@@ -276,7 +276,7 @@ describe(`${BRAND.display} Mobile tabs rail beside the chat`, () => {
     same();
   });
 
-  it("keeps the other tabs' states current at the project screen's cadence while the rail shows, and reads nothing more on a phone", async () => {
+  it("keeps the other tabs' states current at the project screen's cadence while the rail shows, and only a third as often on a phone", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const window_ = stubWindow("split");
     await openChat();
@@ -287,8 +287,22 @@ describe(`${BRAND.display} Mobile tabs rail beside the chat`, () => {
     expect(within(rail() as HTMLElement).getByText("Docs pass").closest("button")?.querySelector(".chat-rail-sub .agent-status.question")).toBeTruthy();
 
     window_.set("phone");
-    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(14_000); });
     expect(detailReads).toBe(reads + 1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(detailReads).toBe(reads + 2);
+  });
+
+  it("takes a rename since opening into the header: on the opening read and on the phone's slower poll", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    stubWindow("phone");
+    detailTabs = TABS.map((tab) => tab.id === "tab" ? { ...tab, label: "Fix login" } : tab);
+    await openChat();
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Fix login");
+
+    detailTabs = TABS.map((tab) => tab.id === "tab" ? { ...tab, label: "Fix login flow" } : tab);
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Fix login flow");
   });
 });
 

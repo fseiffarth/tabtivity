@@ -28,6 +28,7 @@ import { useInboxFiles } from "../../terminal/inboxRefs";
 import { answerTextsOf, promptLeavesOf, useChangedFiles, useNamedFiles } from "../../terminal/chatFiles";
 import { afterClear, type ClearMark } from "../../terminal/clearedSession";
 import { startVisiblePoll, type VisiblePoll } from "../../visiblePoll";
+import { forgetTranscript, rememberTranscript } from "../../screenCache";
 import { limitMeters, parseUsageReport, type LimitMeters } from "../../../../shared/usageReport";
 import { feedReading, leaveReading, MAX_SPOKEN_AT_ONCE, readAnswers, readingHeld, stopSpeaking } from "../../speechOutput";
 import { TRANSCRIPT_STEP, CODEX_AGENT, type InboxUpload, leafOfReference } from "./terminalShared";
@@ -142,9 +143,11 @@ export function useSessionTranscript({
   const staleHold = useRef<{ version: string; until: number } | null>(null);
   useEffect(() => { staleHold.current = null; }, [tab.id]);
   const holdStaleTranscript = useCallback(() => {
+    // The chat being left is not the one to open the tab with next time.
+    forgetTranscript(tab.id);
     const version = transcriptVersion.current;
     staleHold.current = version ? { version, until: Date.now() + STALE_HOLD_MS } : null;
-  }, []);
+  }, [tab.id]);
   /** What this chat changed and has not committed: the Commit chip's count
    * and its sheet's list, read again each time the sheet opens. */
   const [commitRefresh, setCommitRefresh] = useState(0);
@@ -177,6 +180,9 @@ export function useSessionTranscript({
         versionLimit.current = transcriptLimit;
         transcriptVersion.current = next.version;
         showTranscript(next);
+        // Kept for the next open of this tab at the limit it opens with; a
+        // longer read ("Show earlier turns") would leave the limit behind.
+        if (transcriptLimit === TRANSCRIPT_STEP) rememberTranscript(tab.id, next);
       },
       () => {},
     ), TRANSCRIPT_POLL);

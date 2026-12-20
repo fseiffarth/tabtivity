@@ -1,10 +1,11 @@
-import { vi } from "vitest";
+import { beforeEach, vi } from "vitest";
 import { configure } from "@testing-library/react";
 import {
   installTestGuards,
   unmockedFetch,
   unmockedInvoke,
 } from "./__tests__/helpers/testGuards";
+import { forgetScreenCache } from "../mobile-web/src/screenCache";
 
 // The heavy in-app viewer tests (FileViewerPane pulls in pdfjs/katex/mermaid/
 // xlsx) render and resolve async load chains that, under the full suite's
@@ -82,3 +83,8 @@ vi.mock("./lib/projects/downloadsShown", () => ({
   readDownloadsShown: () => false,
   writeDownloadsShown: () => {},
 }));
+
+// The phone keeps its last project detail and agent session for the page's
+// life (`mobile-web/src/screenCache.ts`), so a screen mounted again draws them
+// at once. Each test mounts its screens as a first open.
+beforeEach(() => forgetScreenCache());

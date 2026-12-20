@@ -39,6 +39,7 @@ import { ChatTabsRail } from "../components/ChatTabsRail";
 import { ChatOverview, type OverviewMode } from "../components/ChatOverview";
 import { SubagentIndexGroups } from "../components/SubagentIndexGroups";
 import { RAIL_WIDE_QUERY, railLayout, railOffered, rememberRailTabs, rememberedRailTabs, sameRailTabs } from "../chatRail";
+import { rememberedTranscript } from "../screenCache";
 import { useVisiblePoll } from "../visiblePoll";
 import { Fragment, memo, useContext, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import "@xterm/xterm/css/xterm.css";
@@ -206,6 +207,9 @@ const MODE_SETTLE = 340;
  * so a mode that is genuinely offered is always reached — and a mode that is
  * not ends the walk where it started. */
 const MODE_CYCLE_LIMIT = 6;
+/** How often a chat without the tablet's tabs rail rereads the project detail,
+ * for its own tab's label: a rename since opening reaches the header. */
+const TAB_LABEL_POLL = 15_000;
 /** A model tag's trailing ` · <level>`, one of Claude's `/effort` levels. */
 const CLAUDE_EFFORT_SUFFIX = new RegExp(` · (${CLAUDE_EFFORTS.join("|")})$`, "u");
 
@@ -1298,9 +1302,10 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     else if (markupReturn && !awayMarkups.has(tab.id)) awayMarkups.set(tab.id, markupReturn);
   }, [markupAway, markupReturn, tab.id]);
   /** The stored session behind an agent tab (`getTranscript`): `null` until
-   * the first read answers. Focus reads from it whenever it is available and
+   * the first read answers, unless the tab was open earlier on this page
+   * (`screenCache.ts`). Focus reads from it whenever it is available and
    * the reader has not switched the view to the screen. */
-  const [transcript, setTranscript] = useState<SessionTranscript | null>(null);
+  const [transcript, setTranscript] = useState<SessionTranscript | null>(() => rememberedTranscript(tab.id));
   /** Prompts the composer sent that the stored session does not hold yet,
    * shown as the reader's bubbles at the end of the session chat. Those the
    * desktop still holds come back with the tab (`heldPrompts.ts`). */
@@ -1471,11 +1476,18 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
    * project's detail below, and while the rail is on screen at the project
    * screen's cadence. The last list of the project stands in until then. */
   const [railTabs, setRailTabs] = useState<readonly TabRow[] | null>(() => rememberedRailTabs(project));
+  /** The tab's label as the desktop names it now. `tab` is the row this
+   *  screen opened with, so a rename since — the agent's own `tab_rename`, the
+   *  desktop's, the phone's — showed only after leaving and coming back. Taken
+   *  from fresh reads alone: the remembered rail list can be older than `tab`. */
+  const [tabLabel, setTabLabel] = useState(tab.label);
   const takeRailTabs = useCallback((tabs: readonly TabRow[] | undefined) => {
     if (!project || !Array.isArray(tabs)) return;
+    const label = tabs.find((row) => row.id === tab.id)?.label?.trim();
+    if (label) setTabLabel(label);
     rememberRailTabs(project, tabs);
     setRailTabs((current) => sameRailTabs(current, tabs) ? current : tabs);
-  }, [project]);
+  }, [project, tab.id]);
   /** The rail folded to its tiles: the stored preference (`chatRailFolded`),
    * and under 1120 px always, without writing the preference. */
   const [railFoldPref, setRailFoldPref] = useState(() => readFlag("chatRailFolded"));
@@ -1562,7 +1574,10 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     // message, which is nothing at all for most of them (`drafts.ts`).
     const lifted = liftedDraft(readDraft(tab.id));
     setDraft(lifted.text);
-    setTranscript(null);
+    // The session as this tab last showed it, until the first read (asked by
+    // its version) answers: going back and forth with the project screen drew
+    // the loading row for a whole desktop round trip each time.
+    setTranscript(rememberedTranscript(tab.id));
     // What the desktop still holds for this tab is still the reader's.
     const held = readHeld(tab.id);
     pendingId.current = held.reduce((last, prompt) => Math.max(last, prompt.id), pendingId.current);
@@ -2332,11 +2347,12 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     };
   }, [project, takeRailTabs]);
   // The other tabs' states, kept current while the rail is on screen: the
-  // project screen's poll at its cadence. Opening the chat and coming back to
-  // the page are the read above.
+  // project screen's poll at its cadence. Without the rail only this tab's own
+  // label is wanted (an agent names its tab after the first prompt), at a third
+  // of it. Opening the chat and coming back to the page are the read above.
   useVisiblePoll((signal) => project && getProjectDetail(project, signal).then((detail) => {
     if (!signal.aborted) takeRailTabs(detail.tabs);
-  }), PROJECT_DETAIL_POLL, { enabled: railShown, immediate: false, catchUp: false }, [project]);
+  }), railShown ? PROJECT_DETAIL_POLL : TAB_LABEL_POLL, { enabled: !!project, immediate: false, catchUp: false }, [project]);
   const filesSwipe = filesLabel !== null && view === "focus";
   /** The drawer is on screen (what `filesOpen` asks, once the project allows it). */
   const filesShown = filesOpen && !!project && filesLabel !== null;
@@ -2658,7 +2674,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const [headerBloom, setHeaderBloom] = useState(false);
   const headerLook = tabLook(tab, liveQuestion ? "question" : liveBusy ? "working" : lamp);
   const headerActions = bloomActions({ place: "chat", asking: !!liveQuestion && view === "focus", busy: sessionBusy, connected });
-  const headerLampLabel = lampLabel(t, tab, headerLook);
+  const headerLampLabel = lampLabel(t, { ...tab, label: tabLabel }, headerLook);
   const headerBloomAct = (action: BloomAction) => {
     setHeaderBloom(false);
     if (action === "stop") stopTurn();
@@ -3108,11 +3124,11 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
           expanded: assistantSheet,
         }} />
         : switchProject && headProject
-        ? <div className="terminal-title can-switch"><h1>{tab.label}</h1><small className="project-switch-line">
+        ? <div className="terminal-title can-switch"><h1>{tabLabel}</h1><small className="project-switch-line">
           <button type="button" className="project-switch" onClick={switchProject} aria-haspopup="dialog" aria-label={t("mobile.wheel.openFrom", { project: headProject })} title={t("mobile.wheel.title")}><span>{headProject}</span><span className="view-caret" aria-hidden="true" /></button>
           {worktreeCaption.length > 0 && <span className="project-switch-rest">{["", ...worktreeCaption].join(" · ")}</span>}
         </small></div>
-        : <div className="terminal-title"><h1>{tab.label}</h1><small>{tablet && projectName ? [projectName, ...worktreeCaption].join(" · ") : [t(tab.kind === "agent" ? "mobile.focus.agentSession" : "mobile.focus.shellSession"), ...worktreeCaption].join(" · ")}</small></div>}
+        : <div className="terminal-title"><h1>{tabLabel}</h1><small>{tablet && projectName ? [projectName, ...worktreeCaption].join(" · ") : [t(tab.kind === "agent" ? "mobile.focus.agentSession" : "mobile.focus.shellSession"), ...worktreeCaption].join(" · ")}</small></div>}
       {/* A tablet has the width to keep the model and the queue in the header
           (a phone has them in the facts row and under the queued bubbles). */}
       {tablet && isUntested("mobile.tablet") && <span className="untested">{t("mobile.newTab.untested")}</span>}
@@ -3764,7 +3780,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       look={headerLook}
       glyph={<TabRowGlyph tab={tab} />}
       label={headerLampLabel}
-      title={tab.label}
+      title={tabLabel}
       tabId={tab.id}
       agent={tab.kind === "agent"}
       chatCard={false}

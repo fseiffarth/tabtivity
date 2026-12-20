@@ -49,6 +49,7 @@ import { describeFailure } from "../connection";
 import { installFocusSwipe } from "../terminal/focusSwipe";
 import type { SubagentStep } from "../terminal/subagents";
 import { startVisiblePoll } from "../visiblePoll";
+import { rememberDetail, rememberedDetail } from "../screenCache";
 import { useTier } from "../useTier";
 
 /** The orders this list offers, in the words this screen can use for them. The
@@ -173,7 +174,11 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
   const split = tier === "split";
   const splitRef = useRef(split);
   splitRef.current = split;
-  const [detail, setDetail] = useState<ProjectDetail | null>(null);
+  /** What the screen shows, starting from what it showed when the reader
+   *  last left it (`screenCache.ts`): coming back from a tab drew the skeleton
+   *  for a whole desktop round trip. The poll's first read follows at once. */
+  const [detail, setDetail] = useState<ProjectDetail | null>(() => rememberedDetail(id));
+  useEffect(() => { if (detail) rememberDetail(id, detail); }, [id, detail]);
   useRestoreListScroll(listScrollKey(id), detail !== null);
   const [creating, setCreating] = useState(false);
   const [activating, setActivating] = useState(false);
@@ -1148,7 +1153,14 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
           : prev);
       }}
     />}
-    {renameTab && <RenameSheet tab={renameTab} onClose={() => setRenameTab(null)} onRenamed={() => { setRenameTab(null); void load(); }} />}
+    {renameTab && <RenameSheet tab={renameTab} onClose={() => setRenameTab(null)} onRenamed={(label) => {
+      // Shown at once: the reload is skipped while a poll is in flight, and
+      // that poll's answer can predate the rename.
+      const id = renameTab.id;
+      setDetail((prev) => prev ? { ...prev, tabs: prev.tabs.map((row) => row.id === id ? { ...row, label } : row) } : prev);
+      setRenameTab(null);
+      void load();
+    }} />}
     {scheduleTab && <ScheduleSheet tabId={scheduleTab.tab.id} label={scheduleTab.tab.label} initialMessage={scheduleTab.initialMessage} onClose={() => setScheduleTab(null)} />}
     {/* The viewer covers the phone; the gallery stays open behind it, so
         closing the file comes back to the list it was opened from. */}

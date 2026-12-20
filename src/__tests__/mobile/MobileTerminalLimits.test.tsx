@@ -172,7 +172,9 @@ describe(`${BRAND.display} Mobile facts row shows the account's 5h, weekly and F
         report: { state: "idle", label: "Claude Code", project: "p", today: { prompts: 0, worked_s: 0, decisions: 0, done: 0 }, usage: { label: "Claude Code", supported: false, cached: false } },
       }))
       : url.includes("/transcript")
-        ? Promise.resolve(jsonResponse(200, { transcript: { available: true, version: "1:1", entries: [], truncated: false, ...(usage ? { usage } : {}) } }))
+        // A session whose figures changed is a new version of it: a mount of
+        // the same tab draws the one it read last (`screenCache.ts`) until then.
+        ? Promise.resolve(jsonResponse(200, { transcript: { available: true, version: `1:${JSON.stringify(usage ?? null)}`, entries: [], truncated: false, ...(usage ? { usage } : {}) } }))
         : Promise.resolve(jsonResponse(404, { error: "not_found" })));
     vi.stubGlobal("fetch", storedFetch({ contextLeft: 91 }));
     const first = render(<Terminal tab={TAB} back={() => {}} />);
