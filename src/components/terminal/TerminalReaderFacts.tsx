@@ -766,10 +766,7 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
             {limitBars ? <>
               {t("terminal.reader.contextLabel")}
               <span className="terminal-reader-limit-bar" aria-hidden="true"><span style={{ width: `${contextMeter}%` }} /></span>
-            </> : <>
-              <span className="terminal-reader-limit-bar" aria-hidden="true"><span style={{ width: `${contextMeter}%` }} /></span>
-              {t("terminal.reader.contextLeft", { percent: contextLeft })}
-            </>}
+            </> : t("terminal.reader.contextLeft", { percent: contextLeft })}
             <UntestedTag id="terminal.reader.contextMeter" />
           </button>)}
         {resumeCost && (
