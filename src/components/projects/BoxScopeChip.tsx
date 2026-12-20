@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import type { ProjectBox } from "../../types";
 import { BOX_SCOPE_PREFIX, useBoxesStore } from "../../stores/boxes";
@@ -22,7 +22,7 @@ import { useRootOverlayStore } from "../../stores/rootOverlay";
 import { BoxColorPicker } from "./BoxColorPicker";
 import { BoxMemberChecklist } from "./BoxMemberChecklist";
 import { useBoxNameCheck, useQuickCreateBox } from "./useQuickCreateBox";
-import { BoxSwatch, CheckboxIcon, CheckIcon, ChevronLeftIcon, CloseIcon, EyeIcon, MoreIcon, PlusIcon, SquareIcon } from "../common/icons/Icon";
+import { BoxStackIcon, BoxSwatch, CheckboxIcon, CheckIcon, ChevronLeftIcon, CloseIcon, EyeIcon, MoreIcon, PlusIcon, SquareIcon } from "../common/icons/Icon";
 import { setBarSolo, setBoxBarHidden, useBarHidden } from "../../lib/projects/barHidden";
 import { BarHiddenSection, BarSoloToggle, type BarHiddenSet } from "./BarHiddenList";
 
@@ -51,6 +51,32 @@ export function BoxStatusBars({
     [box.id, memberKey],
   );
   return <ScopeSetStatusBars scopes={scopes} interactive={interactive} className={className} />;
+}
+
+/**
+ * A box pill's name: capped in CSS, and faded at the end instead of an
+ * ellipsis — but only when it is really cut, so a short name keeps its last
+ * letter crisp. `data-clipped` is set from the span's own overflow, re-read on
+ * a rename and whenever the cap changes (width tier) through ResizeObserver.
+ */
+function FadingLabel({ text }: { text: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [clipped, setClipped] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const read = () => setClipped(el.scrollWidth > el.clientWidth + 1);
+    read();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [text]);
+  return (
+    <span ref={ref} className="box-chip-label" data-clipped={clipped || undefined}>
+      {text}
+    </span>
+  );
 }
 
 /**
@@ -606,11 +632,15 @@ export function BoxScopeChip({
                       else (onEnter ?? onSelect)(b.id);
                     }}
                   >
-                    {/* The members' filled swatch, not the chip's outline
-                        hexagon: the pill and its members' project pills wear
-                        the same mark. */}
-                    <BoxSwatch className="project-pill-box-swatch" />
-                    <span className="box-chip-label">{b.name}</span>
+                    {/* The box colour rides on the pill's left edge (CSS
+                        ::before), the same colour as its members' swatches;
+                        the glyph says "holds projects" and the badge how many
+                        (the title names the count in words). */}
+                    <BoxStackIcon className="box-pill-glyph" />
+                    <FadingLabel text={b.name} />
+                    <span className="box-pill-count" aria-hidden="true">
+                      {b.member_ids.length}
+                    </span>
                   </button>
                 )}
                 {!isSelected && renamingId !== b.id && <UntestedTag id="boxChip.landOnMember" />}

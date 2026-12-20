@@ -758,6 +758,17 @@ export function BoxSwatch({
   );
 }
 
+/** A card with two behind it — a box pill's "holds projects" mark. */
+export function BoxStackIcon(p: IconProps) {
+  return (
+    <Frame {...p}>
+      <rect x="3.5" y="10" width="17" height="10.5" rx="2.6" />
+      <path d="M6 6.6h12" />
+      <path d="M8.5 3.3h7" />
+    </Frame>
+  );
+}
+
 export function PencilIcon(p: IconProps) {
   return (
     <Frame {...p}>

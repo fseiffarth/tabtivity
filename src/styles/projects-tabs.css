@@ -597,18 +597,52 @@ button.category-chip.has-count .tag-chip-count {
 }
 
 .box-scope-pill {
-  /* The project pill's own inset (`.pill-main`: 12px lead, 8px trail), so a
-     box pill and a project pill sit on the same rhythm. */
-  padding: 0 var(--space-2) 0 var(--space-3);
+  /* The project pill's trail (8px); the lead is 15px so the colour edge
+     (::before, top-bar.css) has its own lane before the glyph. */
+  padding: 0 var(--space-2) 0 15px;
 }
 
+/* The cap sits on the name, not the button: the glyph and the count always
+   show, and a long name fades out (FadingLabel's `data-clipped`). */
 .box-scope-pill .box-chip-main {
   gap: 6px;
+  max-width: none;
+}
+.box-scope-pill .box-chip-label {
   max-width: 140px;
+  text-overflow: clip;
+}
+.box-scope-pill .box-chip-label[data-clipped] {
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent);
 }
 
-.box-scope-pill .project-pill-box-swatch {
-  color: var(--box-color, var(--accent));
+/* The "holds projects" glyph, in the box colour's ink: mixed toward the
+   text colour so it reads on light and dark bars alike (a raw box colour is
+   too pale on a light one). */
+.box-pill-glyph {
+  width: 14px;
+  height: 14px;
+  color: color-mix(in srgb, var(--box-color, var(--accent)) 62%, var(--text-primary));
+}
+
+/* The member count: a small tabular badge tinted with the box colour. */
+.box-pill-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 18px;
+  height: 18px;
+  box-sizing: border-box;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--box-color, var(--accent)) 16%, transparent);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
 /* The box's slice is what the strip shows (its members), whether or not the
@@ -706,10 +740,10 @@ button.category-chip.has-count .tag-chip-count {
 
 /* Narrow header: the pills give up label width before they give up count
    (the budget itself is `boxPillBudget`, passed to BoxScopeChip). */
-.app-header[data-width-tier="2"] .box-scope-pill .box-chip-main {
+.app-header[data-width-tier="2"] .box-scope-pill .box-chip-label {
   max-width: 96px;
 }
-.app-header[data-width-tier="3"] .box-scope-pill .box-chip-main {
+.app-header[data-width-tier="3"] .box-scope-pill .box-chip-label {
   max-width: 80px;
 }
 /* Narrowest: "‹ All projects" keeps only its chevron (the tooltip names it). */
@@ -843,6 +877,11 @@ button.category-chip.has-count .tag-chip-count {
   gap: 2px;
 }
 
+/* A done tick keeps the row's 34px budget: six marks at the dots' 4px floor. */
+.pill-status-bars.inline .pill-status-bar.finished {
+  min-width: 4px;
+}
+
 .pill-status-bar.static {
   pointer-events: none;
   cursor: var(--cur-default, default);
@@ -877,11 +916,6 @@ button.category-chip.has-count .tag-chip-count {
    by eye across the row. Hexagons (the box icon's shape), where the category
    marks are round dots. */
 .project-pill-boxdot {
-/* A done tick keeps the row's 34px budget: six marks at the dots' 4px floor. */
-.pill-status-bars.inline .pill-status-bar.finished {
-  min-width: 4px;
-}
-
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -2719,8 +2753,25 @@ button.category-chip.has-count .tag-chip-count {
   background-color: var(--status-decision);
 }
 
+/* Done: a check mark in place of the dot, so a finished tab no longer tells
+   itself from "waiting on you" / "interrupted" by colour alone. The glyph is
+   `::before` painted through a mask (`::after` is the hit area), so it takes
+   the colour of `--status-done` in every theme and needs no asset. A little
+   wider than the dots (never narrower than 7px) as a tick thinner than that
+   would blur away. */
 .pill-status-bar.finished {
+  background: none;
+  flex-basis: calc(var(--pill-dot-size, 6px) + 3px);
+  min-width: 7px;
+  border-radius: 0;
+}
+.pill-status-bar.finished::before {
+  content: "";
+  position: absolute;
+  inset: 0;
   background-color: var(--status-done);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M1.5 6.5l3 3 6-7' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M1.5 6.5l3 3 6-7' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
 }
 
 .pill-status-bar.interrupted {
@@ -2753,25 +2804,8 @@ button.category-chip.has-count .tag-chip-count {
 :root[data-blurred] *::before,
 :root[data-blurred] *::after {
   animation-play-state: paused !important;
-/* Done: a check mark in place of the dot, so a finished tab no longer tells
-   itself from "waiting on you" / "interrupted" by colour alone. The glyph is
-   `::before` painted through a mask (`::after` is the hit area), so it takes
-   the colour of `--status-done` in every theme and needs no asset. A little
-   wider than the dots (never narrower than 7px) as a tick thinner than that
-   would blur away. */
 }
-  background: none;
-  flex-basis: calc(var(--pill-dot-size, 6px) + 3px);
-  min-width: 7px;
-  border-radius: 0;
-}
-.pill-status-bar.finished::before {
-  content: "";
-  position: absolute;
-  inset: 0;
 
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M1.5 6.5l3 3 6-7' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M1.5 6.5l3 3 6-7' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
 /* …with ONE exemption, and it is the case the rule above cannot see: a
    CROSS-WINDOW tab drop. Dragging a tab out of a popout and into the main
    window (#42) ends with the pointer over a window that does NOT have focus —

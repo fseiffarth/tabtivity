@@ -212,24 +212,51 @@
 }
 
 /* ── Box pills ──────────────────────────────────────────────────────── */
-/* A filled chip, so a box never reads as a project, on the project pills'
-   line (the row used to stretch them to the bar's full height). */
+/* The colour-edge tab (design 2026-12-20): a filled chip with the box's
+   colour as a 3px edge on its left, a stack glyph and the member count, so a
+   box reads neither as a project nor as the grey "+N" fold chip, and its
+   colour never as a status dot. On the project pills' line (the row used to
+   stretch them to the bar's full height). */
 :root .app-shell .app-header .project-switcher .box-pill-row {
   align-items: center;
-  gap: 2px;
+  gap: 4px;
 }
 :root .app-shell .app-header .project-switcher .box-scope-pill {
   height: 28px;
   border: 1px solid transparent;
   border-radius: var(--tb-radius);
 }
+:root .app-shell .app-header .project-switcher .box-scope-pill::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--box-color, var(--accent));
+  pointer-events: none;
+}
 :root .app-shell .app-header .project-switcher .box-scope-pill:not(.is-selected):not(.drag-over) {
   background: var(--tb-chip-bg);
 }
-/* The box the strip shows: its own colour, as a tint and an edge. */
+:root .app-shell .app-header .project-switcher .box-scope-pill:not(.is-selected):not(.drag-over):hover {
+  background: color-mix(in srgb, var(--text-primary) 6%, var(--tb-chip-bg));
+  color: var(--text-primary);
+}
+/* The box the strip shows: its own colour, as a tint and an edge — the same
+   colour the sliced strip is tinted with, so pill and members read as one
+   place. Deliberately NOT the current project pill's lifted surface. */
 :root .app-shell .app-header .project-switcher .box-scope-pill.is-selected:not(.drag-over) {
   background: color-mix(in srgb, var(--box-color, var(--accent)) 18%, transparent);
   border-color: color-mix(in srgb, var(--box-color, var(--accent)) 55%, transparent);
+  color: var(--text-primary);
+}
+:root .app-shell .app-header .project-switcher .box-scope-pill.is-selected .box-chip-label {
+  font-weight: 600;
+}
+:root .app-shell .app-header .project-switcher .box-scope-pill.is-selected .box-pill-count {
+  background: color-mix(in srgb, var(--box-color, var(--accent)) 26%, transparent);
   color: var(--text-primary);
 }
 
