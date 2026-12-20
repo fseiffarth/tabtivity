@@ -98,6 +98,15 @@ Switch on **Deck presenter** in **Settings → System → Experimental**. Then:
   (`\pause`, `\only<2>`, `\uncover<3->` …) count as steps of one slide while
   you present. Writing all of this by hand: see "Animations in the deck file"
   below.
+- **Play** in the deck's **Animate** mode plays the current slide's animation
+  where you edit it: its build steps one after another, the rest of its
+  Beamer frame, the GIF after it, and the transition into the next slide,
+  exactly as the talk shows them. Stop (or Esc) ends it early.
+- In the slide list, the pages of one Beamer frame are drawn together with a
+  colored edge and a step badge (`2/4`). On such a page, **Animate** says
+  which step it is and offers **Use for all steps of this frame**: the
+  transition you chose goes onto every page of the frame except the last,
+  whose transition is how the frame is left. One Ctrl+Z undoes it.
 - **Speaker notes** are shown only in the presenter view. Type them in the
   deck's **Notes** mode, or click **Import notes from LaTeX** there to copy
   the Beamer `\note{…}` lines of the deck's source onto the slides their
@@ -122,10 +131,13 @@ Switch on **Deck presenter** in **Settings → System → Experimental**. Then:
 - **Present** opens the talk in a window of its own beside the deck, so you
   can keep editing the project while it runs: an edit you make in the deck
   reaches the running talk, and the audience screen, within a moment. Press
-  **F11** in that window to make it fullscreen. Press **D** there to put the
-  slides fullscreen on a second display for the audience, while that window
-  keeps your speaker notes and a timer. Closing the window ends the talk and
-  closes the audience view. The finished deck exports to PDF.
+  **F11** in that window to make it fullscreen. Present also opens a second
+  window for the audience, the slides fullscreen on a second display when
+  there is one, while the first window keeps your speaker notes and a timer.
+  **D** closes the audience window and opens it again. Closing the window ends the talk and
+  closes the audience view. Switching to another project hides both windows
+  and the talk keeps running; coming back shows them again. The finished deck
+  exports to PDF.
 
 ### While presenting
 
@@ -146,6 +158,9 @@ Switch on **Deck presenter** in **Settings → System → Experimental**. Then:
   projector too, on the same spot of the slide, even though the two screens
   are shaped differently. A window opened mid-talk shows what is already
   drawn.
+- Hold the left button with the laser on to draw a laser line around
+  something: it stays while you hold, then fades out slowly. It shows on the
+  projector too and clears when you move to another slide.
 - Marker strokes belong to the slide: they clear when you move to another
   slide (build steps keep them), and Undo and Clear act on both screens. Over
   an animation between slides the laser shows only on your screen and the
@@ -233,7 +248,8 @@ page. Recompile, then:
   one fades in over it, so what both pages share stays perfectly still and
   only the new part appears. A slide's `transition` is how the talk **leaves**
   that slide, so the last page of a frame may keep its own (or `"none"`).
-  Set it in the deck's **Animate** mode, one slide at a time, or in the file.
+  Set it in the deck's **Animate** mode (**Use for all steps of this frame**
+  sets the whole frame at once), or in the file.
 - `anchor.frame` in the file is written by Tabtivity on every load. Do not
   write or change it, like `anchor.line` and `anchor.print`.
 

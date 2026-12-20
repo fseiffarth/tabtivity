@@ -38,6 +38,16 @@ dialog to get the same layout back. Switching projects or moving to a different
 pane also ends Focus. (To work in a shell beside a pane, open a shell tab and
 drag it onto the pane's edge.)
 
+- What a tab shows: a working agent, or a shell running a command, says so
+  only in its mark (the lamp in Lantern, ••• or ▶ in Classic). A tab that wants
+  you is outlined: amber while its agent asks, green when it finished and you
+  have not looked, red when its turn was interrupted. The tab you are on takes
+  the pane's own colour and opens into it, with a line across its top (amber
+  while its agent asks there). Long names fade out at a steady width; the hover
+  card shows the whole name.
+- When a bar holds more tabs than fit, it scrolls: the edges fade, and each
+  arrow shows how many tabs are hidden on its side. An arrow turns amber while
+  one of those hidden tabs is waiting for you.
 - Drag a tab left/right in its bar to reorder it.
 - Drag a tab onto a pane's top/bottom/left/right edge to split; drop it in the
   middle to move it into that pane.
@@ -139,14 +149,24 @@ button copies it and **→** continues from it in a new chat.
 
 On a wide pane, **In this chat** stands at the right: your prompts in order,
 the one you are reading opened onto the headings of its answer, then its
-**Files** and its subagents. Files come in three coloured groups, each file
-once: **Changed** (the agent edited it; the last edited first, with the lines
-added and removed), **Read** (it read the file but did not change it) and
-**Mentioned** (only named in a prompt, an answer or a shell command). Each
-theme has its own three colours. Click a group's name to fold it shut or open
+**Files** and its subagents. Files come in coloured groups, each file once:
+**Created** (the agent made the file new in this chat), **Changed** (it
+edited a file that was already there; both the last edited first, with the
+lines added and removed: click the name to open the file, the lines to see
+the changes in Diffs), **Read** (it read the file but did not change it)
+and **Mentioned** (only named in a prompt, an answer or a shell command).
+Created needs the CLI to record that a write made a new file (Claude, Codex,
+Gemini); with other CLIs a new file shows under Changed. Each theme has its
+own colours. Click a group's name to fold it shut or open
 it again; the folded groups are remembered. Click a prompt or a heading to scroll there,
-a changed file to open the **Diffs** tab at that file, any other file to open
-it in **Data**, a subagent to open its conversation. **›**
+a created or changed file to open the **Diffs** tab at that file, any other file to open
+it in **Data**, a subagent to open its conversation. Under them, **Actions**
+lists what the agent did through its tools, newest first: the tabs it
+messaged (**Messaged** a tab, or all tabs, with the message beside it), a new
+name it gave this tab, and any other tool that acts, such as a push. Look-ups
+and the reads, edits and commands the other lists show are left out. Actions
+starts folded: click its name to open it, and the choice is remembered. Click
+an action to scroll to it in the chat. **›**
 hides it and the **Overview** button at the top right brings it back; the choice
 is remembered. On a narrower pane only the chat shows.
 

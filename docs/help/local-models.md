@@ -346,7 +346,7 @@ through their own SSH login.
 ## Local models only projects
 
 A project can be set to **Local models only** (the project pill's menu →
-**Local models only…**; a lock then shows on the pill). Then no cloud model
+**Local models only…**; the pill's hover card then says so). Then no cloud model
 reads it: only agent tabs on an installed local Ollama model start in it, the
 **+** menu offers only the local-model rows, other projects' and boxes'
 agents see an empty folder where it is, and a file of the project cannot be

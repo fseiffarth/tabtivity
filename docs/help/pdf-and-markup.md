@@ -16,7 +16,13 @@ and Shift+Enter step through matches, with **Match case**) and **Contents**
 (the PDF's chapters, when it has them). **Fullscreen** shows the PDF in a
 window of its own: ← and → turn the page, Esc closes it. With two or more
 screens, **S** (or the bar's screen button) moves it to the next screen; the
-screen it ends on is remembered for the next time. **Open in external app**
+screen it ends on is remembered for the next time. Switching to another
+project closes it; coming back opens it again on the page you left.
+**L** (or the bar's laser button) turns on a laser pointer; hold the left
+button and move to draw a laser line, which fades out slowly once you let go.
+A plain click still turns the page. The laser in the pen button's tools over
+any viewer, and in the deck presenter, draws the same lines.
+**Open in external app**
 hands the file to your system's PDF reader.
 
 Drag over the page's text to select it, across lines, columns and the gaps
