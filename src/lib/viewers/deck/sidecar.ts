@@ -48,6 +48,7 @@ import {
 } from "./model";
 import { BRAND } from "../../brand";
 import { DECK_SUFFIX, DECK_SUFFIXES, stripDeckSuffix } from "../fileUtils";
+import { isVideoPath } from "../mediaKinds";
 
 // ---------------------------------------------------------------------------
 // Paths
@@ -364,6 +365,11 @@ function normalizeInterstitial(v: unknown): Interstitial | null {
   if (typeof o.src !== "string" || !o.src) return null;
   const adv = (o.advance ?? {}) as Record<string, unknown>;
   const on = oneOf(adv.on, ["manual", "end", "end-after"] as const, "manual");
+  // Trim and sound belong to a video only: a GIF entry never gains them. `end`
+  // must come after `start`, else the trim is dropped (the whole clip plays).
+  const video = isVideoPath(o.src);
+  const start = video ? Math.max(0, Math.round(num(o.start, 0))) : 0;
+  const end = video && typeof o.end === "number" ? Math.round(num(o.end, 0)) : 0;
   return {
     id: str(o.id, "") || `g${Math.random().toString(36).slice(2, 8)}`,
     src: o.src,
@@ -374,6 +380,9 @@ function normalizeInterstitial(v: unknown): Interstitial | null {
         ? { on, loops: Math.max(1, Math.round(num(adv.loops, 1))) }
         : { on },
     poster: Math.max(0, Math.round(num(o.poster, 0))),
+    ...(start > 0 ? { start } : {}),
+    ...(end > start ? { end } : {}),
+    ...(video && o.sound === true ? { sound: true } : {}),
   };
 }
 

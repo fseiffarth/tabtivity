@@ -29,6 +29,8 @@
  * page).
  */
 
+import { isVideoPath } from "../mediaKinds";
+
 /** Bumped only for a change old readers cannot survive. `sidecar.ts` migrates. */
 export const DECK_VERSION = 1;
 
@@ -269,8 +271,10 @@ export type InterstitialAdvance =
   | { on: "end-after"; loops: number };
 
 /**
- * A GIF that plays **between** the slide carrying it and the next one, as its own
- * step in the presentation sequence.
+ * A GIF or a video that plays **between** the slide carrying it and the next
+ * one, as its own step in the presentation sequence. The `src` extension decides
+ * which (`isVideoInterstitial`): there is no kind field, so an older build keeps
+ * the entry through a save.
  *
  * This exists because a TeX-generated PDF cannot carry animation at all: without
  * it the author has to alt-tab to a video player mid-talk. It hangs off a slide
@@ -279,7 +283,7 @@ export type InterstitialAdvance =
  */
 export interface Interstitial {
   id: string;
-  /** Project-relative path to the `.gif`. */
+  /** Project-relative path to the `.gif`, or to a video (see `isVideoInterstitial`). */
   src: string;
   /** `contain` letterboxes; `cover` fills and crops. */
   fit: "contain" | "cover";
@@ -287,12 +291,24 @@ export interface Interstitial {
   background: string;
   advance: InterstitialAdvance;
   /**
-   * 0-based frame used as the rail thumbnail, and written as a still page by the
+   * The still used as the rail thumbnail, and written as a still page by the
    * PDF export — a handout should show a placeholder where the animation was,
-   * not an unexplained jump.
+   * not an unexplained jump. For a GIF it is a 0-based frame index; for a video
+   * it is **milliseconds** into the clip. Always an integer, so an older build's
+   * `Math.round` keeps it.
    */
   poster: number;
+  /** Video only: trim start, ms into the file. Absent = 0. */
+  start?: number;
+  /** Video only: trim end, ms into the file (always after `start`). Absent = the file's end. */
+  end?: number;
+  /** Video only: play the clip's own sound. Absent = silent. */
+  sound?: boolean;
 }
+
+/** True when the interstitial is a video, by its file extension. */
+export const isVideoInterstitial = (a: Pick<Interstitial, "src">): boolean =>
+  isVideoPath(a.src);
 
 // ---------------------------------------------------------------------------
 // Slides

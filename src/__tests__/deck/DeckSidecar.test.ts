@@ -32,6 +32,7 @@ import {
   type Slide,
   blankSlide,
   emptyDeck,
+  isVideoInterstitial,
   resetIdCounter,
   setIdSuffixSource,
 } from "../../lib/viewers/deck/model";
@@ -863,5 +864,79 @@ describe("reattach", () => {
     };
     expect(reattach(deck, 0, 9)).toEqual(deck);
     expect(reattach(deck, 9, 0)).toEqual(deck);
+  });
+});
+
+describe("a video interstitial", () => {
+  const withAfter = (after: unknown): Deck =>
+    normalizeDeck({
+      slides: [{ id: "s1", anchor: { page: 1 }, objects: [], after }],
+    }).deck;
+
+  it("round-trips a video entry with its trim and sound", () => {
+    const after = {
+      id: "g1",
+      src: "clips/run.mp4",
+      fit: "cover" as const,
+      background: "#101010",
+      advance: { on: "end-after" as const, loops: 2 },
+      poster: 4200,
+      start: 1000,
+      end: 9000,
+      sound: true,
+    };
+    const deck = withAfter(after);
+    expect(deck.slides[0].after).toEqual(after);
+    expect(parseDeck(serializeDeck(deck)).deck.slides[0].after).toEqual(after);
+  });
+
+  it("keeps the old fields when the new ones are absent (what an older build wrote)", () => {
+    const deck = withAfter({
+      id: "g1",
+      src: "run.webm",
+      fit: "contain",
+      background: "#000000",
+      advance: { on: "manual" },
+      poster: 1500,
+    });
+    expect(deck.slides[0].after).toEqual({
+      id: "g1",
+      src: "run.webm",
+      fit: "contain",
+      background: "#000000",
+      advance: { on: "manual" },
+      poster: 1500,
+    });
+  });
+
+  it("repairs a bad trim: end must follow start, both >= 0, sound a boolean", () => {
+    const base = { id: "g1", src: "a.mov", advance: { on: "manual" } };
+    expect(withAfter({ ...base, start: 5000, end: 2000 }).slides[0].after).not.toHaveProperty("end");
+    expect(withAfter({ ...base, start: -5, end: 3000 }).slides[0].after).toMatchObject({ end: 3000 });
+    expect(withAfter({ ...base, start: -5 }).slides[0].after).not.toHaveProperty("start");
+    expect(withAfter({ ...base, sound: "yes" }).slides[0].after).not.toHaveProperty("sound");
+  });
+
+  it("never gives a GIF entry a trim or sound", () => {
+    const after = withAfter({
+      id: "g1",
+      src: "a.gif",
+      advance: { on: "manual" },
+      start: 100,
+      end: 900,
+      sound: true,
+    }).slides[0].after;
+    expect(after).not.toHaveProperty("start");
+    expect(after).not.toHaveProperty("end");
+    expect(after).not.toHaveProperty("sound");
+  });
+
+  it("tells a video from a GIF by extension, any case", () => {
+    for (const ext of ["mp4", "M4V", "webm", "mov", "mkv", "ogv"]) {
+      expect(isVideoInterstitial({ src: `x/clip.${ext}` })).toBe(true);
+    }
+    for (const src of ["a.gif", "a.GIF", "mp4", "dir.mp4/a.gif", "a.mp4.gif"]) {
+      expect(isVideoInterstitial({ src })).toBe(false);
+    }
   });
 });
