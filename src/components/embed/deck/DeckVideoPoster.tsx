@@ -66,6 +66,9 @@ export function DeckVideoPoster({ url, failed, posterMs, onLoad, onPick, onBroke
   const use = async () => {
     const v = ref.current;
     if (!v) return;
+    // Right after a scrub the element still shows the old frame: wait for
+    // the seek, or the still saved under the new time is the previous one.
+    if (v.seeking) await new Promise<void>((done) => v.addEventListener("seeked", () => done(), { once: true }));
     const png = await drawVideoFrame(v);
     onPick(Math.round(v.currentTime * 1000), png);
   };
