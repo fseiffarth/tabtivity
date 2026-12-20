@@ -15,7 +15,7 @@ vi.mock("../../lib/files/fileAccess", () => ({
   readFileBytes: (...a: unknown[]) => read(...a),
 }));
 
-import { gifKey, useDeckVideos } from "../../components/embed/deck/deckAssets";
+import { exportVideoPoster, gifKey, posterTarget, useDeckVideos } from "../../components/embed/deck/deckAssets";
 
 function clip(id: string, src: string): Interstitial {
   return { id, src, fit: "contain", background: "#000000", advance: { on: "manual" }, poster: 0 };
@@ -129,5 +129,59 @@ describe("useDeckVideos", () => {
     await act(async () => finish(new Uint8Array([1])));
     expect(result.current.videos.size).toBe(0);
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:fake-1");
+  });
+});
+
+describe("posterTarget and exportVideoPoster", () => {
+  beforeEach(() => {
+    read.mockReset();
+  });
+
+  it("keeps the saved still inside the deck's own figure folder", () => {
+    expect(posterTarget("decks/talk.tabdeck.json", "g1")).toBe("decks/talk.tex-figures/g1-poster.png");
+    // An id from untrusted JSON never reaches another folder or a stream/alias name.
+    for (const id of ["../x", "a/b", "a\\b", "x:y", "EVIL~1", ""]) {
+      expect(posterTarget("decks/talk.tabdeck.json", id)).toBeNull();
+    }
+  });
+
+  const v = clip("v1", "a.mp4");
+
+  it("takes the frame from the clip when the webview decodes it", async () => {
+    read.mockResolvedValue(new Uint8Array([1]));
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:x");
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const capture = vi.fn().mockResolvedValue(new Uint8Array([9, 9]));
+    const png = await exportVideoPoster({ ...v, poster: 4200 }, "decks/talk.tabdeck.json", null, undefined, capture);
+    expect(png).toEqual(new Uint8Array([9, 9]));
+    expect(capture).toHaveBeenCalledWith("blob:x", 4200);
+    expect(revoke).toHaveBeenCalledWith("blob:x");
+    vi.restoreAllMocks();
+  });
+
+  it("uses the editor's own copy when it holds one, without reading the file", async () => {
+    const capture = vi.fn().mockResolvedValue(new Uint8Array([7]));
+    await exportVideoPoster(v, "talk.tabdeck.json", null, "blob:held", capture);
+    expect(capture).toHaveBeenCalledWith("blob:held", 0);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the saved still when the clip cannot be decoded", async () => {
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:x");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    read.mockImplementation(async (path: string) => {
+      if (path.endsWith("-poster.png")) return new Uint8Array([137, 80]);
+      return new Uint8Array([1]);
+    });
+    const capture = vi.fn().mockResolvedValue(null);
+    const png = await exportVideoPoster(v, "decks/talk.tabdeck.json", "p", undefined, capture);
+    expect(png).toEqual(new Uint8Array([137, 80]));
+    expect(read).toHaveBeenLastCalledWith("decks/talk.tex-figures/v1-poster.png", "p");
+    vi.restoreAllMocks();
+  });
+
+  it("is null when neither the clip nor a saved still is there", async () => {
+    read.mockRejectedValue(new Error("gone"));
+    expect(await exportVideoPoster(v, "talk.tabdeck.json", null, undefined, vi.fn())).toBeNull();
   });
 });

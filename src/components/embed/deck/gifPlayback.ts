@@ -174,3 +174,83 @@ export async function posterPng(gif: DecodedGif, frame: number): Promise<Uint8Ar
   if (!blob) return null;
   return new Uint8Array(await blob.arrayBuffer());
 }
+
+/** The widest a saved video poster is drawn: a still for a rail, a handout page
+ *  and a failure card, not a screenshot to project. */
+export const VIDEO_POSTER_MAX_WIDTH = 1280;
+
+/** Draw the frame `video` is showing as PNG bytes, or null when it has no
+ *  picture (not decoded yet, or a tainted canvas). */
+export async function drawVideoFrame(video: HTMLVideoElement): Promise<Uint8Array | null> {
+  const w = video.videoWidth;
+  const h = video.videoHeight;
+  if (!w || !h) return null;
+  const scale = Math.min(1, VIDEO_POSTER_MAX_WIDTH / w);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(w * scale));
+  canvas.height = Math.max(1, Math.round(h * scale));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  try {
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+    return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The frame `ms` milliseconds into the video at `url`, as PNG bytes; null when
+ * the webview cannot decode it or nothing arrives within `timeoutMs` (a clip
+ * that cannot play must not hang the export). The element is never attached to
+ * the page and is released before this returns.
+ */
+export function captureVideoFrame(url: string, ms: number, timeoutMs = 8000): Promise<Uint8Array | null> {
+  return new Promise((resolve) => {
+    const v = document.createElement("video");
+    v.muted = true;
+    v.preload = "auto";
+    v.playsInline = true;
+    let settled = false;
+    const finish = (png: Uint8Array | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      v.removeAttribute("src");
+      v.load();
+      resolve(png);
+    };
+    const grab = () => void drawVideoFrame(v).then(finish, () => finish(null));
+    const timer = window.setTimeout(() => finish(null), timeoutMs);
+    v.addEventListener("error", () => finish(null), { once: true });
+    v.addEventListener(
+      "loadedmetadata",
+      () => {
+        if (!v.videoWidth) return finish(null);
+        const at = Math.min(Math.max(0, ms / 1000), Math.max(0, (Number.isFinite(v.duration) ? v.duration : 0) - 0.05));
+        if (at <= 0.001) {
+          // Already there: a seek to 0 may not report back, the first frame will.
+          if (v.readyState >= 2) grab();
+          else v.addEventListener("loadeddata", grab, { once: true });
+        } else {
+          v.addEventListener("seeked", grab, { once: true });
+          v.currentTime = at;
+        }
+      },
+      { once: true },
+    );
+    v.src = url;
+  });
+}
+
+/**
+ * The still that stands for an interstitial where it cannot play (the rail, the
+ * PDF export): a GIF's `poster` frame, or the video's frame at `poster` ms.
+ */
+export function posterOf(
+  clip: { poster: number },
+  from: { gif: DecodedGif } | { videoUrl: string },
+): Promise<Uint8Array | null> {
+  return "gif" in from ? posterPng(from.gif, clip.poster) : captureVideoFrame(from.videoUrl, clip.poster);
+}

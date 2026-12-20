@@ -17,7 +17,7 @@ import { normalizePath } from "../../../lib/paths";
 import { stripDeckSuffix } from "../../../lib/viewers/fileUtils";
 import { type Deck, type Interstitial, isVideoInterstitial } from "../../../lib/viewers/deck/model";
 import { VIDEO_MIME_BY_EXT, extOfPath } from "../../../lib/viewers/mediaKinds";
-import { type DecodedGif, decodeInterstitial, disposeGif } from "./gifPlayback";
+import { type DecodedGif, captureVideoFrame, decodeInterstitial, disposeGif } from "./gifPlayback";
 
 /** The directory part of a path, `""` for a bare filename. */
 export function dirOf(p: string): string {
@@ -88,6 +88,7 @@ export function figureTarget(deckPath: string, src: string): string | null {
  * a blank, and by the PDF export when it cannot decode the clip itself.
  */
 export function posterTarget(deckPath: string, id: string): string | null {
+  if (!id) return null;
   const dir = texFigureDir(deckPath);
   const own = dir.slice(Math.max(dir.lastIndexOf("/"), dir.lastIndexOf("\\")) + 1);
   return figureFile(deckPath, `${own}/${id}-poster.png`, ".png");
@@ -417,6 +418,45 @@ export function useVideoPosterStill(
     };
   }, [deckPath, scope, id]);
   return url;
+}
+
+/**
+ * The poster still of a video interstitial for the PDF export: the frame at
+ * `poster` ms decoded from the clip itself (the editor's copy when it holds
+ * one, else read for this call and released at once), and when the webview
+ * cannot decode it, the PNG saved in the deck's folder when the author picked
+ * the poster. Null when neither exists (the exporter then warns).
+ */
+export async function exportVideoPoster(
+  clip: Interstitial,
+  deckPath: string,
+  scope: string | null,
+  heldUrl?: string,
+  capture: typeof captureVideoFrame = captureVideoFrame,
+): Promise<Uint8Array | null> {
+  let made: string | null = null;
+  try {
+    let url = heldUrl;
+    if (!url) {
+      const bytes = await readFileBytes(resolveRel(dirOf(deckPath), clip.src), scope);
+      const type = VIDEO_MIME_BY_EXT[extOfPath(clip.src)] ?? "";
+      made = URL.createObjectURL(new Blob([new Uint8Array(bytes)], type ? { type } : undefined));
+      url = made;
+    }
+    const png = await capture(url, clip.poster);
+    if (png) return png;
+  } catch {
+    /* fall through to the saved still */
+  } finally {
+    if (made) URL.revokeObjectURL(made);
+  }
+  const saved = posterTarget(deckPath, clip.id);
+  if (!saved) return null;
+  try {
+    return new Uint8Array(await readFileBytes(saved, scope));
+  } catch {
+    return null;
+  }
 }
 
 /** The `useDeckGifs` cache key for an interstitial — see the hook's own note on

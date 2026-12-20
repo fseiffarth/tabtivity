@@ -112,6 +112,7 @@ import { firstTexErrorLine } from "../../../lib/viewers/tex/texPreview";
 import { loadBase, renderPage, renderPdfPageToPng } from "./deckBase";
 import {
   dirOf,
+  exportVideoPoster,
   figureSource,
   figureTarget,
   gifKey,
@@ -136,7 +137,7 @@ import { useSpeakerWindow } from "./presenter/useSpeakerWindow";
 import { DeckThemePanel } from "./DeckThemePanel";
 import { IconPicker } from "./IconPicker";
 import { slideStopIndex } from "../../../lib/viewers/deck/present";
-import { posterPng } from "./gifPlayback";
+import { posterOf } from "./gifPlayback";
 import { useT } from "../../../lib/i18n";
 import { useChordHint } from "../../../lib/shortcuts/shortcutHint";
 import { basename } from "../../../lib/paths";
@@ -957,9 +958,14 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
       // the (deliberately DOM-free, testable) exporter.
       const posters = new Map<string, Uint8Array>();
       for (const a of interstitials) {
-        const g = gifs.get(gifKey(a));
-        if (!g) continue;
-        const png = await posterPng(g, a.poster);
+        let png: Uint8Array | null = null;
+        if (isVideoInterstitial(a)) {
+          // One clip at a time: decoded from its file, or the saved still.
+          png = await exportVideoPoster(a, path, scope, videos.get(gifKey(a)));
+        } else {
+          const g = gifs.get(gifKey(a));
+          if (g) png = await posterOf(a, { gif: g });
+        }
         if (png) posters.set(a.id, png);
       }
 
@@ -986,7 +992,7 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
     } finally {
       setExporting(false);
     }
-  }, [deck, metrics, path, scope, interstitials, gifs, fonts.bytes, t]);
+  }, [deck, metrics, path, scope, interstitials, gifs, videos, fonts.bytes, t]);
 
   const toDeckRelative = useCallback((absolute: string) => deckRelative(dirOf(path), absolute), [
     path,
@@ -1987,7 +1993,10 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
                 </span>
               )}
               {s.after && (
-                <span className="deck-rail-gif" title={t("deckView.gifPlaysTitle")}>
+                <span
+                  className="deck-rail-gif"
+                  title={t(isVideoInterstitial(s.after) ? "deckView.videoPlaysTitle" : "deckView.gifPlaysTitle")}
+                >
                   <PlayIcon />
                 </span>
               )}

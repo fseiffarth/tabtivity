@@ -12135,6 +12135,8 @@ export const enSource = {
   "deckView.slidesHead": "Slides",
   "deckView.layerObjectsTitle": "{n} layer objects",
   "deckView.gifPlaysTitle": "A GIF plays after this slide",
+  "deckView.videoPlaysTitle": "A video plays after this slide",
+  "deckView.videoUnplayableTitle": "This video can't play on this computer: try MP4 with H.264",
   "deckView.frameStepBadge": "{n}/{total}",
   "deckView.frameStepTitle": "Step {n} of {total} of one Beamer frame",
   "deckView.moveEarlierTitle": "Move slide earlier",
