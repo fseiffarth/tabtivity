@@ -23,6 +23,12 @@ export interface PresentedSlideProps {
   slide: Slide;
   step: number;
   doc: PDFDocumentProxy | null;
+  /**
+   * The base PDF is still being read (`useSeededDeck`). Without it a missing
+   * `doc` reads as "no plate" and the slide shows at once — an empty white page,
+   * which in a speaker window looked like a broken talk until the PDF arrived.
+   */
+  plateLoading?: boolean;
   pageWidth: number;
   pageHeight: number;
   metrics: TextMetrics | null;
@@ -50,6 +56,7 @@ export function PresentedSlide({
   slide,
   step,
   doc,
+  plateLoading = false,
   pageWidth,
   pageHeight,
   metrics,
@@ -60,11 +67,13 @@ export function PresentedSlide({
   onReady,
   warm,
 }: PresentedSlideProps) {
+  const t = useT();
   const hostRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [painted, setPainted] = useState(false);
-  const ready = painted || !doc;
+  const loading = !doc && plateLoading;
+  const ready = painted || (!doc && !plateLoading);
   // Once shown, stay shown: a plate that arrives after the slide (the audience
   // window loads its own) must not hide it again and replay its entrance.
   const shownRef = useRef(false);
@@ -131,6 +140,7 @@ export function PresentedSlide({
         {...(still ? {} : { [INK_FRAME_ATTR]: "" })}
       >
         <canvas className="deck-stage-canvas" ref={canvasRef} />
+        {loading && !visible && <div className="deck-presenter-page-loading">{t("deckPresenter.loadingSlides")}</div>}
         {footer && (
           <DeckObjectView
             obj={footer}

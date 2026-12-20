@@ -1193,6 +1193,20 @@
   display: block;
 }
 
+/* The base PDF is still loading: said on the slide box itself, which stays
+   hidden (its children inherit that, so this one opts back in). */
+.deck-presenter-page-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  visibility: visible;
+  background: #111;
+  color: #bbb;
+  font-size: var(--text-base);
+}
+
 .deck-presenter-loading {
   align-items: center;
   justify-content: center;
@@ -1721,6 +1735,35 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+/* Animation marks: motion the PDF page cannot show, told to the speaker. */
+.deck-presenter-anim-marks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.deck-presenter-anim-mark {
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--accent, #4a90d9);
+  color: var(--text-primary);
+  font-size: var(--text-md);
+}
+
+.deck-presenter-next-badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--accent, #4a90d9);
+  color: var(--accent-contrast, #fff);
+  font-size: var(--text-sm);
+  font-weight: 600;
 }
 
 .deck-presenter-next-label {

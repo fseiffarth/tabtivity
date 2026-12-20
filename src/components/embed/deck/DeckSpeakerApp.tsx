@@ -53,7 +53,7 @@ export function DeckSpeakerApp({ label }: DeckSpeakerAppProps) {
     },
   });
 
-  const { deck, doc, metrics, assets, gifs } = useSeededDeck(seed);
+  const { deck, doc, plateLoading, metrics, assets, gifs } = useSeededDeck(seed);
 
   const ready = deck !== null && seed !== null && startAt !== null;
   const { close, toggleFullscreen } = win;
@@ -96,6 +96,7 @@ export function DeckSpeakerApp({ label }: DeckSpeakerAppProps) {
     <DeckPresenter
       deck={deck}
       doc={doc}
+      plateLoading={plateLoading}
       metrics={metrics}
       assets={assets}
       gifs={gifs}

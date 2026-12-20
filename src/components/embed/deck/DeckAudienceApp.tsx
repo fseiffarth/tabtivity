@@ -90,7 +90,7 @@ export function DeckAudienceApp({ label }: DeckAudienceAppProps) {
 
   // --- deck + base plate ---------------------------------------------------
 
-  const { deck, doc, metrics, assets, gifs } = useSeededDeck(seed);
+  const { deck, doc, plateLoading, metrics, assets, gifs } = useSeededDeck(seed);
 
   // --- keys ----------------------------------------------------------------
   //
@@ -189,7 +189,15 @@ export function DeckAudienceApp({ label }: DeckAudienceAppProps) {
       <div className="deck-presenter-main">
         {deck && stop ? (
           <div className="presentation-host deck-presenter-stage">
-            <PresentedStop deck={deck} stop={stop} doc={doc} metrics={metrics} assets={assets} gifs={gifs} />
+            <PresentedStop
+              deck={deck}
+              stop={stop}
+              doc={doc}
+              plateLoading={plateLoading}
+              metrics={metrics}
+              assets={assets}
+              gifs={gifs}
+            />
             <AudienceInk label={label} />
           </div>
         ) : (

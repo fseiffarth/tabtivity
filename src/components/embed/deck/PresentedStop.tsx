@@ -43,6 +43,8 @@ export interface PresentedStopProps {
   deck: Deck;
   stop: Stop;
   doc: PDFDocumentProxy | null;
+  /** The base PDF is still loading: the slide says so (`PresentedSlide`). */
+  plateLoading?: boolean;
   metrics: TextMetrics | null;
   assets: ReadonlyMap<string, string>;
   /** Interstitial id → decoded clip, or `undefined` while it loads. */
@@ -66,6 +68,7 @@ export function PresentedStop({
   deck,
   stop,
   doc,
+  plateLoading = false,
   metrics,
   assets,
   gifs,
@@ -225,6 +228,7 @@ export function PresentedStop({
         slide={slide}
         step={step}
         doc={doc}
+        plateLoading={plateLoading}
         pageWidth={box.width}
         pageHeight={box.height}
         metrics={metrics}

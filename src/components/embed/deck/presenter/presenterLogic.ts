@@ -8,7 +8,7 @@
  * the two displays (S), the shortcut list (?), typed goto numbers, and Escape peeling one layer at a time.
  */
 
-import { type Deck, type Stop, maxBuildStep, talkFrame } from "../../../../lib/viewers/deck/model";
+import { type Deck, type Slide, type Stop, maxBuildStep, talkFrame } from "../../../../lib/viewers/deck/model";
 import {
   type Blank,
   type NavAction,
@@ -144,6 +144,16 @@ export function presenterKey(key: string, ctx: KeyContext): PresenterCommand | n
  * Beamer frame with overlays the same frame's next step; its talk place (in
  * frames) read off that slide itself, not "this one + 1".
  */
+/**
+ * The motion a slide carries that its PDF page cannot show: how many GIF images
+ * sit on it, and the file name of the clip played after it (or null). The
+ * speaker view marks both, so a GIF is never a surprise on the projector.
+ */
+export function slideAnimations(slide: Slide): { gifs: number; after: string | null } {
+  const gifs = slide.objects.filter((o) => o.kind === "image" && !o.hidden && /\.gif$/i.test(o.src)).length;
+  return { gifs, after: slide.after ? basename(slide.after.src) : null };
+}
+
 export function nextTalkSlide(deck: Deck, stops: readonly Stop[], at: number): { slide: number; n: number } | null {
   const slide = nextSlideOf(stops, at);
   if (slide < 0) return null;

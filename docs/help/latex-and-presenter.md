@@ -1,7 +1,7 @@
 ---
 id: latex-and-presenter
 title: LaTeX workspaces and the deck presenter
-keywords: [latex, tex, compile, latexmk, synctex, bibtex, beamer, overlay, preview, structure, presenter, presentation, deck, slides, speaker notes, tabdeck, eldeck, second screen, move to other monitor, screen sharing, hide windows, curtain, animation, animate, build steps, transition, overlays, step by step, frame, slide objects, arrow]
+keywords: [latex, tex, compile, latexmk, synctex, bibtex, beamer, overlay, preview, structure, presenter, presentation, deck, slides, speaker notes, tabdeck, eldeck, second screen, move to other monitor, screen sharing, hide windows, curtain, animation, animate, build steps, transition, overlays, step by step, frame, slide objects, arrow, gif]
 related: [pdf-and-markup, files-and-viewers, keyboard]
 ---
 
@@ -107,6 +107,14 @@ Switch on **Deck presenter** in **Settings → System → Experimental**. Then:
   which step it is and offers **Use for all steps of this frame**: the
   transition you chose goes onto every page of the frame except the last,
   whose transition is how the frame is left. One Ctrl+Z undoes it.
+- **Animations in the speaker view.** A PDF page cannot move, so the speaker
+  view marks what will: "Animated GIF on this slide", "Animation after this
+  slide" with the clip's file name, "Next press plays the animation" once the
+  next press starts the clip, and "Playing animation" while it runs. The
+  next-slide preview then reads "animation, then slide n" and wears a GIF
+  badge, as does a next slide with a GIF on it. While the deck's PDF is still
+  loading, the slides say **Loading slides…**; a big PDF can take a few
+  seconds.
 - **Speaker notes** are shown only in the presenter view. Type them in the
   deck's **Notes** mode, or click **Import notes from LaTeX** there to copy
   the Beamer `\note{…}` lines of the deck's source onto the slides their

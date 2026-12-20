@@ -21,6 +21,9 @@ export function useSeededDeck(seed: PresentSeed | null) {
   const [deck, setDeck] = useState<Deck | null>(null);
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
   const [metrics, setMetrics] = useState<TextMetrics | null>(null);
+  /** The base PDF is being read and parsed: the slides say "Loading" rather
+   *  than standing as empty white pages (a big lecture PDF takes seconds). */
+  const [plateLoading, setPlateLoading] = useState(true);
 
   useEffect(() => {
     let live = true;
@@ -44,6 +47,7 @@ export function useSeededDeck(seed: PresentSeed | null) {
     let cancelled = false;
     let opened: PDFDocumentProxy | null = null;
     const basePath = resolveRel(dirOf(seed.path), deck.base ?? pdfPathForDeck(seed.path));
+    setPlateLoading(true);
     void (async () => {
       try {
         opened = (await loadBase(basePath, seed.scope)).doc;
@@ -51,10 +55,14 @@ export function useSeededDeck(seed: PresentSeed | null) {
         // No plate: the layers still present. The editor shows the same deck
         // and reports the problem there; a talk in progress should not gain an
         // error banner on the projector.
+        if (!cancelled) setPlateLoading(false);
         return;
       }
       if (cancelled) opened.loadingTask.destroy();
-      else setDoc(opened);
+      else {
+        setDoc(opened);
+        setPlateLoading(false);
+      }
     })();
     return () => {
       cancelled = true;
@@ -74,5 +82,5 @@ export function useSeededDeck(seed: PresentSeed | null) {
   // `deckAssets` exists (#120).
   useDeckFonts(deck, seed?.path ?? "", seed?.scope ?? null, metrics);
 
-  return { deck, doc, metrics, assets, gifs };
+  return { deck, doc, plateLoading: plateLoading && !doc, metrics, assets, gifs };
 }

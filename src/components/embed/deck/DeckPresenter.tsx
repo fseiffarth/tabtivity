@@ -44,6 +44,8 @@ import { PresenterHelp } from "./presenter/PresenterHelp";
 export interface DeckPresenterProps {
   deck: Deck;
   doc: PDFDocumentProxy | null;
+  /** The base PDF is still loading (`useSeededDeck`): slides say so. */
+  plateLoading?: boolean;
   metrics: TextMetrics | null;
   assets: ReadonlyMap<string, string>;
   /** Interstitial id → decoded clip, or `undefined` while it loads. */
@@ -76,6 +78,7 @@ function usePresentingFlag(): void {
 export function DeckPresenter({
   deck,
   doc,
+  plateLoading = false,
   metrics,
   assets,
   gifs,
@@ -230,6 +233,7 @@ export function DeckPresenter({
             deck={deck}
             stop={stop}
             doc={doc}
+            plateLoading={plateLoading}
             metrics={metrics}
             assets={assets}
             gifs={gifs}
@@ -266,7 +270,9 @@ export function DeckPresenter({
           frameStep={frameStep}
           frameSteps={frameSteps}
           next={nextSlide}
+          nextIsAnimation={stops[at + 1]?.kind === "interstitial"}
           doc={doc}
+          plateLoading={plateLoading}
           metrics={metrics}
           assets={assets}
           notesSize={prefs.notesSize}
