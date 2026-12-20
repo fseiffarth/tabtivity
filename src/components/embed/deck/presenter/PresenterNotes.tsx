@@ -7,7 +7,7 @@
 import type { ReactNode } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { useT } from "../../../../lib/i18n";
-import { type Deck, type Stop, slidePageBox } from "../../../../lib/viewers/deck/model";
+import { type Deck, type Stop, isVideoInterstitial, slidePageBox } from "../../../../lib/viewers/deck/model";
 import type { TextMetrics } from "../../../../lib/viewers/deck/fonts";
 import { ErrorNote } from "../../../common/ErrorNote";
 import { UntestedTag } from "../../../common/UntestedTag";
@@ -121,7 +121,9 @@ export function PresenterNotes({
           <div className="deck-presenter-next-frame">
             {(nextIsAnimation || ahead.gifs > 0) && (
               <span className="deck-presenter-next-badge">
-                {nextIsAnimation ? t("deckPresenter.badgeClip") : t("deckPresenter.badgeGif")}
+                {nextIsAnimation
+                  ? t(slide?.after && isVideoInterstitial(slide.after) ? "deckPresenter.badgeVideo" : "deckPresenter.badgeClip")
+                  : t("deckPresenter.badgeGif")}
               </span>
             )}
             <PresentedSlide

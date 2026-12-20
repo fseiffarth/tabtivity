@@ -60,6 +60,30 @@ describe("PresenterNotes animation marks", () => {
     expect(container.querySelector(".deck-presenter-next-badge")?.textContent).toBe("GIF plays first");
   });
 
+  it("badges a video clip as a video, not a GIF", () => {
+    const vdeck = { ...deck, slides: [{ ...deck.slides[0], after: { ...clip, src: "media/run.mp4" } }, deck.slides[1]] };
+    const vstops = sequence(vdeck);
+    const { container } = render(
+      <PresenterNotes
+        deck={vdeck}
+        stop={vstops[0]}
+        pos={1}
+        total={2}
+        next={{ slide: 1, n: 2 }}
+        nextIsAnimation
+        doc={null}
+        metrics={null}
+        assets={new Map()}
+        notesSize={16}
+        audienceOpen={false}
+        linkError={null}
+        timer={null}
+        wall={null}
+      />,
+    );
+    expect(container.querySelector(".deck-presenter-next-badge")?.textContent).toBe("Video plays first");
+  });
+
   it("says the clip is playing while it runs", () => {
     const { container } = notes(1);
     expect(container.querySelector(".deck-presenter-anim-marks")?.textContent).toContain("Playing animation: loop.gif");

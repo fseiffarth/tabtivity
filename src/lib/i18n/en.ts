@@ -11963,6 +11963,7 @@ export const enSource = {
   "deckPresenter.nextAnimationLabel": "Next · animation, then slide {n}",
   "deckPresenter.nextColonAnimation": "Next: animation, then slide {n}",
   "deckPresenter.badgeClip": "GIF plays first",
+  "deckPresenter.badgeVideo": "Video plays first",
   "deckPresenter.badgeGif": "GIF",
   "deckPresenter.markPlaying": "Playing animation: {name}",
   "deckPresenter.markGifsHere": "Animated GIF on this slide ({n})",

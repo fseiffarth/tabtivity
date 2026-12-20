@@ -11530,6 +11530,7 @@ export const dict: Dict = {
   "deckPresenter.nextAnimationLabel": "Suivant · animation, puis diapositive {n}",
   "deckPresenter.nextColonAnimation": "Suivant : animation, puis diapositive {n}",
   "deckPresenter.badgeClip": "GIF d'abord",
+  "deckPresenter.badgeVideo": "Vidéo d'abord",
   "deckPresenter.badgeGif": "GIF",
   "deckPresenter.markPlaying": "Animation en cours : {name}",
   "deckPresenter.markGifsHere": "GIF animé sur cette diapositive ({n})",
