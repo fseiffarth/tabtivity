@@ -12,7 +12,9 @@ import {
   GridIcon,
   KeyboardIcon,
   NextScreenIcon,
+  SwapScreensIcon,
 } from "../../../common/icons/Icon";
+import { UntestedTag } from "../../../common/UntestedTag";
 
 export interface PresenterBarProps {
   pos: number;
@@ -26,6 +28,8 @@ export interface PresenterBarProps {
   onNotes: () => void;
   onGrid: () => void;
   onAudience: () => void;
+  /** Given only while the audience window is open on a desk with 2+ screens. */
+  onSwapScreens?: () => void;
   onHelp: () => void;
   onExit: () => void;
 }
@@ -72,6 +76,16 @@ export function PresenterBar(p: PresenterBarProps) {
       >
         <NextScreenIcon />
       </button>
+      {p.onSwapScreens && (
+        <button
+          onClick={p.onSwapScreens}
+          title={t("deckPresenter.swapScreensTitle")}
+          aria-label={t("deckPresenter.swapScreensAria")}
+        >
+          <SwapScreensIcon />
+          <UntestedTag id="deckPresenter.swapScreens" />
+        </button>
+      )}
       <button
         className={p.help ? "active" : ""}
         onClick={p.onHelp}

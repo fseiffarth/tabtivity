@@ -525,6 +525,20 @@ export function NextScreenIcon(p: IconProps) {
   );
 }
 
+/** Two screens with arrows between them — "swap the two displays". */
+export function SwapScreensIcon(p: IconProps) {
+  return (
+    <Frame {...p}>
+      <rect x="2.5" y="4" width="8" height="6.5" rx="1" />
+      <rect x="13.5" y="13.5" width="8" height="6.5" rx="1" />
+      <path d="M13.5 6.5h5.5v4" />
+      <path d="M17.5 9l1.5 1.5 1.5-1.5" />
+      <path d="M10.5 17.5H5v-4" />
+      <path d="M6.5 15L5 13.5 3.5 15" />
+    </Frame>
+  );
+}
+
 // ── Glyphs that used to be typed ─────────────────────────────────────────────
 // Every icon below replaces a Unicode symbol with the Emoji property (↗ ⬆ ⬇ ⬅
 // ➡ ↔ ↩ ⚠ ⚙ ✉ ☑ ▶ ☁ ✔ ✏ ⏱): a font fallback could hand any of those to the

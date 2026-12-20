@@ -4,8 +4,8 @@
  *
  * The speaker's keys are the audience window's (`keyToAction`, shared so a
  * clicker means the same thing on either display) plus the ones this window
- * owns alone: the overview grid (G), notes (N), the second display (D), the
- * shortcut list (?), typed goto numbers, and Escape peeling one layer at a time.
+ * owns alone: the overview grid (G), notes (N), the second display (D), swapping
+ * the two displays (S), the shortcut list (?), typed goto numbers, and Escape peeling one layer at a time.
  */
 
 import { type Deck, type Stop, talkFrame } from "../../../../lib/viewers/deck/model";
@@ -16,6 +16,8 @@ export type Layer = "help" | "goto" | "grid" | "blank";
 
 export type PresenterCommand =
   | { kind: "toggle"; what: "grid" | "notes" | "audience" | "help" }
+  /** Trade the audience window's screen for the speaker's. */
+  | { kind: "swapScreens" }
   | { kind: "peel"; layer: Layer }
   /** End the talk (and close the audience window). */
   | { kind: "end" }
@@ -105,6 +107,9 @@ export function presenterKey(key: string, ctx: KeyContext): PresenterCommand | n
     case "d":
     case "D":
       return { kind: "toggle", what: "audience" };
+    case "s":
+    case "S":
+      return { kind: "swapScreens" };
     case "?":
       return { kind: "toggle", what: "help" };
     default:

@@ -867,6 +867,7 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("presenter_inhibit_sleep", Client),
     ("presenter_next_monitor", Client),
     ("presenter_release_sleep", Client),
+    ("presenter_swap_screens", Client),
     ("presenting_state", Client),
     ("privacy_curtain_set", Client),
     // commands/printing.rs

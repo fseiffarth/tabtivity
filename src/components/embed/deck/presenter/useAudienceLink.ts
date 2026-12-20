@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { availableMonitors, getCurrentWindow } from "@tauri-apps/api/window";
 import { subscribeTauri } from "../../../../hooks/useTauriListener";
 import { useT } from "../../../../lib/i18n";
 import type { Deck } from "../../../../lib/viewers/deck/model";
@@ -26,6 +26,12 @@ import {
   presentStateEvent,
   presenterLabel,
 } from "../../../../lib/viewers/deck/present";
+import {
+  DECK_SCREEN_KEY,
+  type MonitorPick,
+  readPresentScreen,
+  writePresentScreen,
+} from "../../../../lib/viewers/pdfPresent";
 
 export interface AudienceLinkOptions {
   deck: Deck;
@@ -45,6 +51,20 @@ export interface AudienceLink {
   linkError: string | null;
   close: () => void;
   toggle: () => void;
+  /** Connected monitors, counted when the window opens; 0 until then. */
+  screens: number;
+  /** Put the audience window on this window's screen and this window on the
+   *  one it left; the audience screen is remembered for the next talk. */
+  swapScreens: () => void;
+}
+
+/** Connected monitors; 0 when they cannot be counted (the swap stays hidden). */
+async function countScreens(): Promise<number> {
+  try {
+    return (await availableMonitors()).length;
+  } catch {
+    return 0;
+  }
 }
 
 const closeWindow = (label: string) =>
@@ -56,6 +76,7 @@ export function useAudienceLink({ deck, path, scope, index, blank, onNav }: Audi
   const t = useT();
   const [audience, setAudience] = useState<string | null>(null);
   const [linkError, setLinkError] = useState<string | null>(null);
+  const [screens, setScreens] = useState(0);
   const label = useMemo(() => presenterLabel(path), [path]);
 
   // Read through refs so the callbacks and subscriptions below depend on the
@@ -80,7 +101,7 @@ export function useAudienceLink({ deck, path, scope, index, blank, onNav }: Audi
     // if the deck is renamed meanwhile.
     const opening = labelRef.current;
     try {
-      await invoke("open_presenter_window", { label: opening });
+      await invoke("open_presenter_window", { label: opening, monitor: readPresentScreen(DECK_SCREEN_KEY) });
       // Torn down while the window was still coming up: the unmount close saw no
       // audience yet, so close the window that just landed.
       if (!mountedRef.current) {
@@ -88,6 +109,7 @@ export function useAudienceLink({ deck, path, scope, index, blank, onNav }: Audi
         return;
       }
       setAudience(opening);
+      void countScreens().then((n) => mountedRef.current && setScreens(n));
       // Take focus back: over there N, G, D and digit-goto are inert, so the
       // speaker's next keys would land on the projector and do nothing (TODO V
       // #103c). The audience window still forwards the keys it claims.
@@ -109,6 +131,18 @@ export function useAudienceLink({ deck, path, scope, index, blank, onNav }: Audi
     if (audienceRef.current) close();
     else void open();
   }, [close, open]);
+
+  const swapScreens = useCallback(() => {
+    const opened = audienceRef.current;
+    if (!opened) return;
+    void invoke<MonitorPick | null>("presenter_swap_screens", { label: opened })
+      .then((pick) => {
+        if (pick) writePresentScreen(pick, DECK_SCREEN_KEY);
+        // The moved console keeps the keys, as after opening (TODO V #103c).
+        return getCurrentWindow().setFocus();
+      })
+      .catch(() => {});
+  }, []);
 
   const seed = useCallback(() => {
     if (!audience) return;
@@ -174,5 +208,5 @@ export function useAudienceLink({ deck, path, scope, index, blank, onNav }: Audi
     };
   }, []);
 
-  return { audience, linkError, close, toggle };
+  return { audience, linkError, close, toggle, screens, swapScreens };
 }

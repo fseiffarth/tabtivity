@@ -71,6 +71,11 @@ pub fn presenting_kind<'a>(labels: impl IntoIterator<Item = &'a str>) -> Option<
         let Some(rest) = label.strip_prefix("present-") else {
             continue;
         };
+        // A deck's speaker window is the speaker's own console beside the
+        // editor: nothing is shown to a room until its audience window opens.
+        if rest.starts_with("spk-") {
+            continue;
+        }
         if rest.starts_with("pdf-") {
             kind.get_or_insert("pdf");
         } else {
@@ -323,6 +328,9 @@ mod tests {
         // A deck's speaker view must stay visible, so it outranks a PDF either way round.
         assert_eq!(presenting_kind(["present-pdf-1", "present-abc"]), Some("deck"));
         assert_eq!(presenting_kind(["present-abc", "present-pdf-1"]), Some("deck"));
+        // A speaker window alone presents nothing; its audience window does.
+        assert_eq!(presenting_kind(["main", "present-spk-abc"]), None);
+        assert_eq!(presenting_kind(["present-spk-abc", "present-abc"]), Some("deck"));
         // Only the exact prefix counts.
         assert_eq!(presenting_kind(["presenter", "xpresent-pdf-1"]), None);
     }

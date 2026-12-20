@@ -52,6 +52,9 @@ export interface DeckPresenterProps {
   scope: string | null;
   /** Stop to open on. */
   startAt?: number;
+  /** Fullscreen the window for the talk (the in-tab presenter). The speaker
+   *  window leaves its own size to the speaker. Read once. */
+  holdFullscreen?: boolean;
   onClose: () => void;
 }
 
@@ -74,6 +77,7 @@ export function DeckPresenter({
   path,
   scope,
   startAt = 0,
+  holdFullscreen = true,
   onClose,
 }: DeckPresenterProps) {
   const t = useT();
@@ -89,7 +93,7 @@ export function DeckPresenter({
   const timer = usePresenterClock();
   const rootRef = useRef<HTMLDivElement | null>(null);
 
-  useFullscreenHold();
+  useFullscreenHold(holdFullscreen);
   useScreenAwake("Presenting a deck");
   usePresentingFlag();
 
@@ -134,6 +138,9 @@ export function DeckPresenter({
         } else if (cmd.what === "notes") setNotesOpen((v) => !v);
         else if (cmd.what === "help") setHelp((v) => !v);
         else link.toggle();
+        return;
+      case "swapScreens":
+        link.swapScreens();
         return;
       case "peel":
         if (cmd.layer === "help") setHelp(false);
@@ -284,6 +291,7 @@ export function DeckPresenter({
         onNotes={() => run({ kind: "toggle", what: "notes" })}
         onGrid={() => run({ kind: "toggle", what: "grid" })}
         onAudience={() => run({ kind: "toggle", what: "audience" })}
+        onSwapScreens={audience !== null && link.screens > 1 ? () => run({ kind: "swapScreens" }) : undefined}
         onHelp={() => run({ kind: "toggle", what: "help" })}
         onExit={end}
       />

@@ -103,7 +103,10 @@ export function clampPage(page: number, count: number): number {
 // window's "next screen" (`S`) moves it on and the monitor it lands on is
 // remembered here — per machine, both windows share the origin — and handed back
 // to `open_presenter_window` on the next Present. A remembered screen that is
-// unplugged is simply not found, and the backend's default applies.
+// unplugged is simply not found, and the backend's default applies. The deck's
+// audience window keeps its own pick (`DECK_SCREEN_KEY`, written by its "swap
+// screens"): a PDF may be shown on the speaker's own screen, an audience view
+// next to a speaker console may not.
 
 /** The backend's `MonitorPick`: the output's name plus its desktop origin. */
 export interface MonitorPick {
@@ -113,10 +116,11 @@ export interface MonitorPick {
 }
 
 const SCREEN_KEY = storageKey("pdfPresent.screen");
+export const DECK_SCREEN_KEY = storageKey("deckPresenter.screen");
 
-export function readPresentScreen(): MonitorPick | null {
+export function readPresentScreen(key: string = SCREEN_KEY): MonitorPick | null {
   try {
-    const raw = localStorage.getItem(SCREEN_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) return null;
     const v: unknown = JSON.parse(raw);
     if (!v || typeof v !== "object") return null;
@@ -128,9 +132,9 @@ export function readPresentScreen(): MonitorPick | null {
   }
 }
 
-export function writePresentScreen(pick: MonitorPick): void {
+export function writePresentScreen(pick: MonitorPick, key: string = SCREEN_KEY): void {
   try {
-    localStorage.setItem(SCREEN_KEY, JSON.stringify(pick));
+    localStorage.setItem(key, JSON.stringify(pick));
   } catch {
     // A blocked store only costs the memory of the choice.
   }

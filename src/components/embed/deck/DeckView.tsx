@@ -125,6 +125,7 @@ import { DeckTexPanel } from "./DeckTexPanel";
 import { DeckSlideTex, type SlideTexDraft } from "./DeckSlideTex";
 import { useRemoteStatusStore } from "../../../stores/remote/remoteStatus";
 import { DeckPresenter } from "./DeckPresenter";
+import { useSpeakerWindow } from "./presenter/useSpeakerWindow";
 import { DeckThemePanel } from "./DeckThemePanel";
 import { IconPicker } from "./IconPicker";
 import { slideStopIndex } from "../../../lib/viewers/deck/present";
@@ -278,6 +279,10 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
   // the presenter (and its audience window) is portaled out of this view, so
   // the tab can be hidden under it — sleeping would end the talk mid-slide.
   usePaneSleepHold(presenting);
+  // Present opens the talk in a window of its own beside the editor
+  // (`DeckSpeakerApp`), so the project stays editable during it; the in-tab
+  // presenter above is the fallback where no window can open.
+  const speakerWin = useSpeakerWindow(deck, path, scope);
   const [exporting, setExporting] = useState(false);
   const [generating, setGenerating] = useState(false);
   /** Set when writing this deck back would lose something — see the module note.
@@ -1829,8 +1834,13 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
           // being edited, which is what "let me see how this looks" means — and
           // walking the whole deck to check one slide was the old cost (#114).
           onClick={(e) => {
-            setPresentFrom(e.shiftKey ? 0 : slideIndex);
-            setPresenting(true);
+            const from = e.shiftKey ? 0 : slideIndex;
+            const startAt = Math.max(0, slideStopIndex(sequence(deck), from));
+            void speakerWin.open(startAt).then((opened) => {
+              if (opened) return;
+              setPresentFrom(from);
+              setPresenting(true);
+            });
           }}
           disabled={deck.slides.length === 0}
           title={t("deckView.presentTitle")}

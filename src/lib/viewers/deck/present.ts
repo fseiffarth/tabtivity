@@ -54,6 +54,22 @@ export function presenterLabel(path: string): string {
 }
 
 /**
+ * The deck's **speaker window** label: the notes/timer console that opens
+ * beside the editor, so the project stays usable during a talk. It shares the
+ * audience window's hash, which is how the backend closes the audience window
+ * when the speaker window goes (`commands/presenter.rs`). The speaker window
+ * seeds from the editor over the same protocol the audience window seeds from
+ * it.
+ */
+export function speakerLabel(path: string): string {
+  return `present-spk-${hash32(path)}`;
+}
+
+export function isSpeakerLabel(label: string): boolean {
+  return label.startsWith("present-spk-");
+}
+
+/**
  * Parse the `?present=<label>` query that selects the audience-window render
  * branch in `App`. Returns null when absent (→ the normal shell).
  */

@@ -2602,6 +2602,7 @@ pub fn run() {
             commands::presenter::open_presenter_window,
             commands::presenter::close_presenter_window,
             commands::presenter::presenter_next_monitor,
+            commands::presenter::presenter_swap_screens,
             commands::presenter::presenter_inhibit_sleep,
             commands::presenter::presenter_release_sleep,
             // The privacy curtain (docs/done/privacy_curtain_plan.md)
@@ -2968,6 +2969,7 @@ pub fn run() {
                 // A presentation ending (or a deck's audience window closing
                 // under a PDF one) changes what the privacy curtains cover.
                 if label.starts_with("present-") {
+                    commands::presenter::on_presenter_destroyed(_app, label);
                     commands::presenter::announce_presenting(_app, Some(label));
                 }
                 if label.starts_with("detached-") {

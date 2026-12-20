@@ -1,7 +1,7 @@
 ---
 id: latex-and-presenter
 title: LaTeX workspaces and the deck presenter
-keywords: [latex, tex, compile, pdflatex, xelatex, lualatex, latexmk, synctex, input, include, bibtex, cite, ref, label, beamer, overlay, preview, structure, presenter, presentation, deck, slides, speaker notes, tabdeck, eldeck, second screen, screen sharing, privacy, hide windows, curtain]
+keywords: [latex, tex, compile, pdflatex, xelatex, lualatex, latexmk, synctex, input, include, bibtex, cite, ref, label, beamer, overlay, preview, structure, presenter, presentation, deck, slides, speaker notes, tabdeck, eldeck, second screen, swap screens, move to other monitor, screen sharing, privacy, hide windows, curtain, animation, animations, animate, build steps, builds, transition, transitions, crossfade, fade, wipe, push, pause, overlays, uncover, only, onslide, algorithm, step by step, frame, slide objects, arrow]
 related: [pdf-and-markup, files-and-viewers, keyboard]
 ---
 
@@ -119,9 +119,13 @@ Switch on **Deck presenter** in **Settings → System → Experimental**. Then:
   your edit stays. **Open in editor** opens the file at that frame in the full
   TeX editor. A slide is found through the last build's SyncTeX map, so a PDF
   imported without one shows no source.
-- Present in the tab, or across two displays or windows: the audience sees
-  the slides fullscreen, you keep the speaker notes and a timer. The finished
-  deck exports to PDF.
+- **Present** opens the talk in a window of its own beside the deck, so you
+  can keep editing the project while it runs: an edit you make in the deck
+  reaches the running talk, and the audience screen, within a moment. Press
+  **F11** in that window to make it fullscreen. Press **D** there to put the
+  slides fullscreen on a second display for the audience, while that window
+  keeps your speaker notes and a timer. Closing the window ends the talk and
+  closes the audience view. The finished deck exports to PDF.
 
 ### While presenting
 
@@ -130,6 +134,10 @@ Switch on **Deck presenter** in **Settings → System → Experimental**. Then:
 - **Esc** closes the topmost thing first: the laser or marker, the shortcut
   list, a slide number you were typing, the overview, a blank screen. It ends
   the talk only when nothing is open.
+- Slides came up on your screen and notes on the projector? Press **S** (or
+  the two-screens button in the bar, shown while the audience window is open
+  on a desk with two or more screens): the two views trade screens. The next
+  talk opens the audience window on that screen again.
 - After **B** or **W** blanks the screen, the next step (from either window or
   a clicker) only brings the slide back; it does not move on.
 - The timer's target length and the notes text size are remembered for your
@@ -289,8 +297,8 @@ While a PDF is shown fullscreen or a deck's audience window is open, every
 other Tabtivity window is covered by a plain panel, "Hidden while
 presenting". If you share the wrong window, or the wrong screen, in a video
 call, the call shows that panel instead of your mail or terminals. During a
-deck talk the main window keeps your presenter view (notes, timer, next
-slide), and the panel is only a small chip in its corner.
+deck talk your speaker window (notes, timer, next slide) stays uncovered;
+click **Show** in the main window to keep editing beside it.
 
 - Click **Show** in a covered window to see it again. Each window comes back
   on its own click. The panel stays when the presentation ends, because you

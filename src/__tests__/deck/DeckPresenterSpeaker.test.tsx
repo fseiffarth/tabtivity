@@ -45,6 +45,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 }));
 
 vi.mock("@tauri-apps/api/window", () => ({
+  availableMonitors: () => Promise.resolve([]),
   getCurrentWindow: () => ({
     isFullscreen: () => Promise.resolve(true),
     isMaximized: () => Promise.resolve(true),
@@ -101,6 +102,11 @@ describe("presenterKey", () => {
     expect(presenterKey("g", ctx())).toEqual({ kind: "toggle", what: "grid" });
     expect(presenterKey("N", ctx())).toEqual({ kind: "toggle", what: "notes" });
     expect(presenterKey("D", ctx())).toEqual({ kind: "toggle", what: "audience" });
+  });
+
+  it("swaps the two screens on S", () => {
+    expect(presenterKey("s", ctx())).toEqual({ kind: "swapScreens" });
+    expect(presenterKey("S", ctx())).toEqual({ kind: "swapScreens" });
   });
 
   it("types a goto number and commits it with Enter, ahead of the grid cursor", () => {
