@@ -15,6 +15,10 @@ Where each kind of agent-read material lives — one source of truth each:
   it. Always loaded, so it holds only rules an agent would otherwise get
   wrong — no overviews, no history. Never add a nested `AGENTS.md`/`CLAUDE.md`
   (agents auto-load them).
+- **`docs/context/invariants_backend.md` / `invariants_frontend.md`**: the
+  area rules `AGENTS.md` § Invariants points at, read whole before editing
+  that area. A new rule for one area goes there; `AGENTS.md` keeps what every
+  change needs (security / data loss) and stays near 200 lines.
 - **File maps** (`docs/filemap_frontend.md`, `docs/filemap_backend.md`): one
   row per load-bearing file, one line, grepped never read whole. The *why*
   goes to `docs/context/`, not the row.

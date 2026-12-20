@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The local mirror of .github/workflows/ci-cd.yml: before a push, run what its
-# Linux jobs run (privacy, brand, secrets, lint, test-ubuntu), fail-fast, plus the
+# The local mirror of .github/workflows/ci-cd.yml: for a full local check, run
+# what its Linux jobs run (privacy, brand, secrets, lint, test-ubuntu), fail-fast, plus the
 # Windows and macOS cross-checks AGENTS.md asks for — the jobs on those
 # runners cannot run here, but their compile errors can be caught.
 #

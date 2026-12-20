@@ -36,8 +36,9 @@
 # at its own first failure (GATES_SERIAL=1 runs them one after the other).
 # Both are on SCHED_IDLE, so they take idle cores only.
 #
-# Before a push: --all, then scripts/ci-local.sh (CI's own steps and the
-# Windows/macOS cross-checks, which this does not run).
+# The full local check (when the user asks, or for a Rust toolchain bump):
+# --all, then scripts/ci-local.sh (CI's own steps and the Windows/macOS
+# cross-checks, which this does not run). A push needs only privacy-check.sh.
 #
 # Progress: each gate's start and end line carry `[k/n lane]`, its result and
 # the run's time so far; <git dir>/gates.progress holds the gates running now.
