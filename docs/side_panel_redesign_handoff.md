@@ -133,7 +133,27 @@ _(implementer B)_
 
 ## C — Git, Diverged, Sessions, Jobs, Apps, Agents
 
-_(implementer C)_
+Branch `worktree-agent-ab06344db64a59457`; code commit `2183600e4`.
+
+**What changed**
+- Git: `GitHistory` toolbar is now the title row (`SidePanelViewTitle view="git"` with the `gitPendingColor` dot via new prop `titleFlag`, branch chip, `.git-history-count` ↑n ↓n, worktree, Fetch, Refresh). Prop `upstream` changed from a string to `{ destination, ahead, behind }` (the old sentence is its `title`). New props `titleFlag`, `cleanNote`. Footer: `git-step-dot` spans gone; `data-testid` `add-bar`/`commit-bar`/`push-bar` moved onto the buttons; one `settings-btn sm primary`, the rest `btn-quiet`. Commit textarea sits in a `.git-commit-card` with a "Commit message" label. Clean-state line `.git-clean-note` is computed in `ProjectFilesView` (`gitCleanNote`), only with a known status and a named upstream.
+- History rows: two lines (subject + refs, then hash · author · "not pushed"), `GRAPH_ROW_H` 26 to 40, hollow `--success` dot for unpushed. The unpushed set comes from new `src/lib/gitTimeline.ts` (`unpushedHashes`, walks parents from the upstream's tip in the loaded page; falls back to the newest `ahead`). `parseRefs` moved there.
+- Diverged: title row (name, "N files", Take newer for all, moved out of the group head); the "take newer automatically" checkbox is a plain `.orange-auto-row` line (not a second toolbar); direction chips are icons (↑ newer here, ↓ newer on host, + only here; B and D stay letters); the Host/Local bulk buttons in the head carry their word.
+- Sessions: title row ("N live on host" or "N live on M machines", count, all-host-sessions toggle at the end). The machine head shows only with several machines. Bulk kills moved to an `.sp-foot` ("End sessions without a tab", "End all…"), one row per machine (label only with several machines); aria labels and the confirm dialog unchanged.
+- Jobs: title row with queue count; workspace rows get a `.sp-bar` of remaining days (full at 30+ days, `WS_BAR_DAYS`), `warn`/`urgent` rows tinted `--warning-soft`, button reads "Extend…" (existing key `extendEllipsis`).
+- Apps: title row + "N open"; letter avatars replace the window icon (icon kept as fallback); close/remove icons were already distinct.
+- Agents: `SidePanelViewTitle` + `UntestedTag agents.stateGroups`; for the two computed sorts, `.agent-prompts-group` sections with `.sp-head` Needs you / Working / Finished / Idle (empty ones omitted); manual order stays one list. A decision row has `agent-prompts-tab--needs` (warning-soft) and an Open button (shown in both modes). No question text (no store holds it).
+
+**Choices where the plan left room**: Git history rows made two-line (plan's "sub line"); Sessions foot is per machine; Diverged's auto checkbox kept as a plain line; WS bar scale 30 days.
+
+**Gotchas**: `ProjectFilesView.tsx` edits are only from `view === "git"` down, plus one import line (`SidePanelViewTitle`, after the `TabArchiveList` import) and the `WS_BAR_DAYS` const after `SESSION_KIND_LABEL`; the merge may need both lines re-placed. `gitBtn`, `gitCleanNote` sit with the Git footer logic (inside the component, above the render). The file-tree.css `.orange-take-newer` rule is now unused by the Diverged view (left in place; file-tree.css is not mine). Agents CSS is in `projects-tabs.css`.
+
+**Gates: skipped on the user's word** (a run was started and stopped by me before finishing). What did run: lint-fe, build (tsc 7 + bundles), clippy, clippy-dlib, clippy-dmn PASS, brand and whitespace PASS; vitest's `--changed` run showed 4 failing files, none mine and all present at base 40f09a6a6: `UntestedRegistry` (row `deckSpeakerApp.window` unused), `i18n.test` (deck keys missing in de/es/fr/it), `DeckPresentingSleepHold`, `DeckAudienceUnmount`. Touched/new test files run directly and green: GitStatusColors, GitHistory, GitTimeline (new), GitViewTitleRow (new, 7), DivergedViewTitleRow (new, 2), SessionsKillAll, JobsViewLayout, AppsViewParking, AgentSchedulesView (+3 group tests); the dirs git/remote/agents/files ran 2633 tests with only the (since updated) AgentSchedulesView sort test failing.
+
+**Filemap rows to change** (`docs/filemap_frontend.md`): add `src/lib/gitTimeline.ts` (parseRefs, unpushedHashes: the history's "not pushed" set); `files/GitHistory.tsx` note the title row; `agents/AgentSchedulesView.tsx` note the state groups.
+
+**Flagged for user**: history rows are taller (40 px, two lines); the Sessions foot reads "End all…" while the confirm button still says "Kill all"; Needs-you Open button appears under manual order too; click-through: Git title row on a dirty/ahead repo, clean repo lines, an unpushed commit's hollow dot, Diverged chips, Sessions foot on a remote with two machines, an expiring workspace, Agents groups with one tab waiting.
+
 
 ## Merge and final review (main agent)
 
