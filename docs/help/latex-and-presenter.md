@@ -94,14 +94,27 @@ Switch on **Deck presenter** in **Settings → System → Experimental**. Then:
 - **Builds** give objects steps (appear, fade in, rise, scale, wipe, draw);
   **Transition** sets how a slide leaves (cut, fade, push or wipe) and plays
   the new page over the old one, so a fade is a crossfade; **Animation after
-  this slide** plays a GIF between slides. A Beamer frame's overlay pages
+  this slide** plays a GIF or a video between slides. A Beamer frame's overlay pages
   (`\pause`, `\only<2>`, `\uncover<3->` …) count as steps of one slide while
   you present. Writing all of this by hand: see "Animations in the deck file"
   below.
 - **Play** in the deck's **Animate** mode plays the current slide's animation
   where you edit it: its build steps one after another, the rest of its
-  Beamer frame, the GIF after it, and the transition into the next slide,
+  Beamer frame, the GIF or video after it, and the transition into the next slide,
   exactly as the talk shows them. Stop (or Esc) ends it early.
+- A **video** between two slides (MP4, M4V, WebM, MOV, MKV or OGV) is added the
+  same way as a GIF: **Add a GIF or video…**. MP4 with H.264 video and AAC
+  sound plays on Linux (it needs GStreamer's libav plugin), Windows and macOS;
+  WebM is the second choice. In Animate you choose the **poster frame** (the
+  still the PDF export and a video that cannot play show), an optional
+  **Start** and **End** to play only part of the clip, and **Play sound**. A
+  video plays silent unless Play sound is on. In the talk, press **M** (or the
+  speaker button in the bar, shown only on a video) to turn its sound on or
+  off for that stop; with an audience window open the sound plays there only.
+  The whole file is read into memory shortly before its slide (up to 256 MB), so
+  keep clips small. A video that cannot play never stops the talk: the room
+  sees the poster still (or the file's name), a clip that ends by itself moves
+  on after 3 seconds, and the slide list marks it.
 - In the slide list, the pages of one Beamer frame are drawn together with a
   colored edge and a step badge (`2/4`). On such a page, **Animate** says
   which step it is and offers **Use for all steps of this frame**: the
@@ -154,6 +167,9 @@ Switch on **Deck presenter** in **Settings → System → Experimental**. Then:
 - **Esc** closes the topmost thing first: the laser or marker, the shortcut
   list, a slide number you were typing, the overview, a blank screen. It ends
   the talk only when nothing is open.
+- On a video between slides, **M** turns its sound on or off for that stop
+  only (the deck is not changed); it does nothing on other slides. The notes
+  show the seconds left and whether sound is on.
 - Slides came up on your screen and notes on the projector? Press **S** (or
   the two-screens button in the bar, shown while the audience window is open
   on a desk with two or more screens): the two views trade screens. The next
@@ -327,12 +343,18 @@ on the first press and draws an arrow on the second:
 - An object of an unknown `kind`, an image without `src` or an icon without
   `icon` is dropped on load, and a deck that dropped something is not saved
   over automatically: fix the object instead.
-- **`after`** on a slide plays a GIF between it and the next slide:
+- **`after`** on a slide plays a GIF or a video between it and the next slide:
   `{ "id": "g1", "src": "figs/loop.gif", "fit": "contain",
   "background": "#000000", "advance": { "on": "manual" }, "poster": 0 }`.
   `advance.on` is `manual` (loops until you advance), `end` (plays once, then
-  moves on) or `end-after` (with `"loops": 3`). **`skip`: true** keeps a
-  slide in the deck but out of the talk.
+  moves on) or `end-after` (with `"loops": 3`). The `src` extension decides:
+  `.mp4`, `.m4v`, `.webm`, `.mov`, `.mkv` or `.ogv` is a video, anything else
+  a GIF. For a GIF `poster` is a frame number; for a video it is **milliseconds**
+  into the clip. A video also takes `"start"` and `"end"` (ms, play only that
+  part; `end` must be after `start`) and `"sound": true` (default: silent).
+  A build from before videos keeps `src`, `fit`, `background`, `advance` and
+  `poster` of such an entry when it saves, but drops `start`, `end` and
+  `sound`. **`skip`: true** keeps a slide in the deck but out of the talk.
 - Keep the slides in order, leave `anchor` alone, and keep the file valid
   two-space JSON; an open deck reloads it within seconds, as described above.
 

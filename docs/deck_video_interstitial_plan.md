@@ -1,7 +1,8 @@
 # Deck: a video between two slides
 
-Status: plan only (2026-12-20), decisions 4 (revised), 5 and 7 confirmed by
-the user the same day. Nothing implemented.
+Status: implemented in a worktree, not yet live-verified (2026-12-20; see
+`docs/deck_video_interstitial_handoff.md`). Decisions 4 (revised), 5 and 7 were confirmed by
+the user the same day.
 
 ## Why
 
