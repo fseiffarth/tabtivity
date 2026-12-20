@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
+import { useBarHidden } from "../../lib/projects/barHidden";
 import { subscribeTauri } from "../../hooks/useTauriListener";
 import {
   accountInboxUnread,
@@ -93,6 +94,9 @@ const MENU_ID = "mail";
  */
 export function MailIndicator() {
   const t = useT();
+  // Hide mode is also the presenting switch: no counts or titles on show, and
+  // no list opening on a hover or focus.
+  const hideMode = useBarHidden().solo;
   const mailClient = useExperimental("mail_client");
   // Shared across every header hover-menu (stores/headerHoverMenu) so switching
   // straight from another one closes it instantly instead of racing its own
@@ -269,7 +273,7 @@ export function MailIndicator() {
        of this element, so `mouseleave` holds off while the pointer is anywhere
        inside it — which is the whole reason a menu hanging below the button can
        be walked into at all. */
-    <div className="global-apps-menu mail-indicator no-drag" onMouseEnter={reveal} onMouseLeave={scheduleClose}>
+    <div className="global-apps-menu mail-indicator no-drag" onMouseEnter={hideMode ? undefined : reveal} onMouseLeave={scheduleClose}>
       <button
         type="button"
         className="global-apps-menu-btn mail-indicator-btn"
@@ -290,10 +294,10 @@ export function MailIndicator() {
         }}
         // Keyboard reach: tabbing to the button is the one way in that no
         // pointer will ever open, and Escape is its way back out.
-        onFocus={reveal}
+        onFocus={hideMode ? undefined : reveal}
       >
         <MailGlyph className="mail-indicator-icon" />
-        {unread > 0 && (
+        {unread > 0 && !hideMode && (
           <span
             /* `fresh` only *emphasises* — the number is the same either way.
                Something arriving while you work is worth catching the eye; it is

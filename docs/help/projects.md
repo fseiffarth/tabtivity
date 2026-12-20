@@ -90,7 +90,13 @@ guided SLURM wizard. See `remote-projects`.
   hide mode**. The box pills leave the row too (only the box you are in keeps
   its pill; the ▾ counts the rest). While it is on, an eye stands beside the
   logo's ▾: click it, untick the box, or pick **Show other projects** to bring
-  everything back. A box's own row ignores hide mode.
+  everything back. A box's own row ignores hide mode. Hide mode also keeps
+  private things off the screen while you present: the row of waiting cards
+  under the header shows only the current project's agents and no alerts,
+  and the mail, calendar, to-do and inbox buttons drop their counts (the
+  calendar also its next appointment). Their lists no longer open when the
+  pointer passes over them: the bell and the inbox open theirs on a click,
+  and the mail, calendar and to-do buttons open their app.
 - Drop one pill on another (Alt-drag) to group them into a box. See
   `containers-boxes`.
 

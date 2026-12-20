@@ -6,6 +6,7 @@ import { dismissAttention } from "../../lib/cockpit/attention";
 import type { AgentAskRef, Decisions, ScheduleProposalRef } from "../../lib/cockpit/decisions";
 import type { RosterRow } from "../../lib/cockpit/roster";
 import { useExperimental } from "../../lib/experimental";
+import { useBarHidden } from "../../lib/projects/barHidden";
 import { useT } from "../../lib/i18n";
 import { lanternLook } from "../../lib/lantern/look";
 import {
@@ -61,6 +62,12 @@ import { useSurfacing } from "./useSurfacing";
  * and stays in the full rail, comes back when it starts waiting again (a new
  * question, turn or finish), and "N hidden" brings every hidden one back.
  * Remembered for this window's life, not across restarts.
+ *
+ * Hide mode (`lib/projects/barHidden`, the side panel's three-pills button) is
+ * also the presenting switch: while it is on the band shows only the project
+ * in scope (other projects' tab names stay off the screen) and no alerts at
+ * all (mail subjects, appointments, due cards). The count chip counts only what
+ * the band may show.
  */
 export function LanternQuay() {
   if (useUiStyle() !== "lantern") return null;
@@ -146,11 +153,20 @@ function QuayChips({
   onShowHidden: () => void;
 }) {
   const t = useT();
-  const scopes = useCockpitScopes();
+  const solo = useBarHidden().solo;
+  const inScope = useTabsStore((s) => s.scope);
+  const allScopes = useCockpitScopes();
+  const scopes = useMemo(
+    () => (solo ? allScopes.filter((entry) => entry.scope.id === inScope) : allScopes),
+    [solo, allScopes, inScope],
+  );
   const schedules = useScheduleProposals(scopes);
   const extras = useMemo(() => ({ push: [], schedules, markup: [] }), [schedules]);
   const { decisions } = useDecisionsFor(scopes, extras);
-  const cards = useMemo(() => quayFromDecisions(decisions), [decisions]);
+  const cards = useMemo(() => {
+    const all = quayFromDecisions(decisions);
+    return solo ? all.filter((card) => card.group !== "alerts") : all;
+  }, [decisions, solo]);
   const count = quayCount(cards);
   const unhidden = useMemo(() => quayUnhidden(cards, hidden), [cards, hidden]);
   const { shown, more } = quayVisible(unhidden.cards);

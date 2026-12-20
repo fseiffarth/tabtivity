@@ -299,6 +299,23 @@ describe("the Quay (B2)", () => {
     expect(cards[1].querySelector(".ln-lamp")?.getAttribute("data-kind")).toBe("asking");
   });
 
+  it("in hide mode keeps alerts and other projects' agents off the band", async () => {
+    useSettingsStore.setState({ settings: { ui_style: "lantern", bar_solo: true } as Settings, loaded: true });
+    useProjectsStore.setState({
+      projects: [
+        { id: "p1", name: "Thesis", status: "active", position: 1, local_file: "/p1/project.json" } as ProjectEntry,
+        { id: "p2", name: "Private", status: "active", position: 2, local_file: "/p2/project.json" } as ProjectEntry,
+      ],
+    });
+    useTabsStore.setState({ scope: "p1", tabsByScope: { p1: [agent("a")], p2: [agent("x")] } });
+    useActivityStore.setState({ attentionByTab: { "p1:a": "decision", "p2:x": "decision" } });
+    const { container } = await renderSettled(<LanternQuay />);
+    const cards = [...container.querySelectorAll<HTMLElement>(".ln-quay-card")];
+    expect(cards.map((card) => card.dataset.kind)).toEqual(["question"]);
+    expect(container.textContent).not.toContain("Private");
+    expect(container.querySelector(".ln-quay-count")?.textContent).toBe("1 waiting");
+  });
+
   it("draws each card as a one-line chip whose line opens the whole card, closed by its action", async () => {
     setStyle("lantern");
     vi.mocked(jumpToRow).mockClear();
