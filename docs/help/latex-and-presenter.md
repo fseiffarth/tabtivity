@@ -158,6 +158,19 @@ Switch on **Deck presenter** in **Settings → System → Experimental**. Then:
   its tab closed while it came up), a second line says so after a few
   seconds. Press Esc to close it.
 
+### The phone as a clicker
+
+While a talk runs (in the deck's window or the speaker window), the project
+screen on your phone shows a **Presenting <deck>** card. Open it for the
+**Clicker**: **Previous** and **Next** as two big halves, the slide number and
+build steps, the slide's speaker notes (**A−**/**A+** to resize), the talk
+timer, **Black** and next/previous slide. A Bluetooth clicker's keys work too
+(→ / Page Down / Space forward, ← / Page Up back, **B** black). Each press names
+the stop the phone saw, so a double tap moves the talk one stop, not two; a
+blanked screen is woken first, as with the keyboard. The phone shows no slides,
+needs the project's phone switches (project files) and the Deck presenter
+experiment, and cannot end the talk.
+
 ### Writing speaker notes into the deck file
 
 An agent (or you, in a text tab) can write or change a deck's speaker notes

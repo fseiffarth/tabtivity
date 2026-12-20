@@ -8,8 +8,17 @@
  * the two displays (S), the shortcut list (?), typed goto numbers, and Escape peeling one layer at a time.
  */
 
-import { type Deck, type Stop, talkFrame } from "../../../../lib/viewers/deck/model";
-import { type Blank, type NavAction, keyToAction, nextSlideOf } from "../../../../lib/viewers/deck/present";
+import { type Deck, type Stop, maxBuildStep, talkFrame } from "../../../../lib/viewers/deck/model";
+import {
+  type Blank,
+  type NavAction,
+  REMOTE_NOTES_MAX,
+  type RemoteTalkState,
+  keyToAction,
+  nextSlideOf,
+} from "../../../../lib/viewers/deck/present";
+import { basename } from "../../../../lib/paths";
+import { type TalkClock, clockElapsed } from "../../../../lib/viewers/talkClock";
 
 /** A layer Escape takes down, topmost first. */
 export type Layer = "help" | "goto" | "grid" | "blank";
@@ -139,4 +148,44 @@ export function nextTalkSlide(deck: Deck, stops: readonly Stop[], at: number): {
   const slide = nextSlideOf(stops, at);
   if (slide < 0) return null;
   return { slide, n: talkFrame(deck, slide).pos + 1 };
+}
+
+/**
+ * The talk as the phone's clicker reads it: the frame's place in the talk, the
+ * build and overlay steps of the stop, the slide's notes, the blank screen and
+ * the clock. The deck's leaf name is the only thing of its path that leaves.
+ * Null when the stop index points at nothing (an empty deck).
+ */
+export function remoteTalkState(
+  talk: string,
+  scope: string,
+  path: string,
+  deck: Deck,
+  stops: readonly Stop[],
+  at: number,
+  blank: Blank,
+  clock: TalkClock,
+  now: number,
+): RemoteTalkState | null {
+  const stop = stops[at];
+  const slide = stop ? deck.slides[stop.slide] : undefined;
+  if (!stop || !slide) return null;
+  const frame = talkFrame(deck, stop.slide);
+  const builds = maxBuildStep(slide) + 1;
+  return {
+    talk,
+    scope,
+    name: basename(path),
+    slide: frame.pos + 1,
+    total: frame.total,
+    step: stop.kind === "slide" ? stop.step + 1 : builds,
+    steps: builds,
+    ...(frame.steps > 1 ? { overlay: frame.step, overlays: frame.steps } : {}),
+    stop: at,
+    notes: slide.notes.slice(0, REMOTE_NOTES_MAX),
+    black: blank !== null,
+    elapsedMs: Math.round(clockElapsed(clock, now)),
+    paused: clock.since === null,
+    at: now,
+  };
 }

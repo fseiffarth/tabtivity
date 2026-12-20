@@ -283,3 +283,116 @@ only), custom fonts fall back to the generic family.
   longer strictly true now that a deck can be saved over. Not touched (outside
   step 2; wording is the user's call).
 - Hardware-keyboard undo/redo and pinch zoom on the stage were left out.
+
+## Step 3 (agent C): the clicker
+
+Branch `phone-deck-c` (from A's commit `aa53d4e51`). Commit sha: see
+`git log phone-deck-c` (one feature commit; this section is in it).
+
+### Wire (desktop, `src/lib/viewers/deck/present.ts`)
+
+- `DECK_REMOTE_STATE` (presenter → registry, global event) carries
+  `RemoteTalkState` (`talk` = opaque id minted at mount, `scope` = owning project
+  id, `name` = leaf, `slide`/`total` frames, `step`/`steps` = build step,
+  `overlay`/`overlays` = Beamer page when the frame has several, `stop` = stop
+  index, `notes` ≤ 8192 chars, `black`, `elapsedMs`, `paused`, `at`) or
+  `{ talk, ended: true }`. `DECK_REMOTE_CMD` (bridge → presenter) carries
+  `RemoteCommand { talk, action, from? }`. `remoteNav(action, from)` maps a press
+  to the presenter's own `NavAction` (`withFrom` for next/prev/slide; black is
+  unstamped); `parseRemoteCommand` checks the payload. Heartbeat 2 s
+  (`REMOTE_HEARTBEAT_MS`), expiry 6 s (`REMOTE_EXPIRY_MS`).
+
+### Files
+
+New: `src/components/embed/deck/presenter/useRemoteLink.ts`,
+`src/stores/deckRemote.ts`, `mobile-web/src/components/deck/{DeckClicker.tsx,
+PresentingCard.tsx, usePresenting.ts, clickerLogic.ts}`, `mobile-web/src/clicker.css`,
+tests `src/__tests__/deck/DeckRemoteClicker.test.tsx` (12),
+`src/__tests__/mobile/MobileBridgePresent.test.tsx` (6),
+`src/__tests__/mobile/MobileDeckClicker.test.tsx` (15).
+
+Shared existing files touched (all surgical):
+- `src/components/embed/deck/DeckPresenter.tsx`: +1 import, +2 lines (`useRemoteLink(...)` after `useAudienceLink`).
+- `src/components/embed/deck/presenter/presenterLogic.ts`: + imports and `remoteTalkState` (pure) appended.
+- `src/lib/viewers/deck/present.ts`: a "phone as a clicker" block before the ink section.
+- `src/components/mobile/MobileBridgeHost.tsx`: 2 imports, the two stub `case` lines now call `presentStateFor` / `presentStep` (defined just before `desktopImagesFor`), one `useEffect(() => mobileHostOn ? watchDeckRemote() : undefined, [mobileHostOn])` under `useAlertsFeed`.
+- `mobile-web/src/screens/Project.tsx`: 1 import + `<PresentingCard projectId={id} enabled={!!detail && !assistantScope && !viewerUp} />` above the tablet/phone card sections.
+- `mobile-web/src/steering/steeringDom.ts`: `OWN_KEYS_SELECTOR` gained `.clicker` (the engine otherwise swallows the arrow keys a Bluetooth clicker sends); `MobileSteeringDom.test.tsx` pins the new string.
+- `src/lib/i18n/{en,de,es,fr,it}.ts`: one contiguous `mobile.clicker.*` block (26 keys, all five languages) after `// modelView end`.
+- `src/lib/untested.ts`: row `mobile.deck.clicker` after `mobile.outbox.model`.
+- `docs/help/latex-and-presenter.md`: new `### The phone as a clicker` before "Writing speaker notes into the deck file"; `docs/filemap_frontend.md`: the presenter row extended, rows for `stores/deckRemote.ts` and the phone clicker files.
+
+### Wiring `DeckPhoneView` (the main agent does it)
+
+B's head slot: pass `<DeckClickerEntry projectId={projectId} deckName={file.name} />`
+(from `mobile-web/src/components/deck/PresentingCard.tsx`) as `headExtra`. It polls
+`listPresenting` every 5 s, renders nothing unless a talk's `name` equals the deck's
+leaf, then a "Clicker" button (with the untested pill) that opens `DeckClicker` full
+screen. Lower-level pieces if the wiring wants them: `useDeckPresenting(projectId,
+deckName, intervalMs = 5000): PresentingTalk | null` and `<DeckClicker projectId
+talkId onClose />` (both in `components/deck/`). I did **not** touch `OutboxViewer.tsx`
+(no deck dispatch exists on this base). `DeckClicker` registers its own `useBackLayer`
+and closes itself; it is `z-index: 13`, like `.outbox-viewer`, and takes
+`clicker.css` with it.
+
+### Choices
+
+- Wire `step`/`steps` = the **build** step (`stop.step + 1` of `maxBuildStep + 1`; an
+  interstitial shows the last), `overlay`/`overlays` = the Beamer frame's page, only
+  when the frame has more than one (`talkFrame`). `slide` is `pos + 1`.
+- Registry expiry is lazy (checked on read and on ingest), no timer. `liveTalks`
+  adds the time since receipt to a running clock, so the bridge answers the elapsed
+  time *now*.
+- The bridge gates on `mobileScope(project_id)?.project` plus the talk's `scope`
+  equal to the raw project id; another project's talk and an ended one are
+  `not_presenting` with the same words. No check of the experiment flag in the window
+  (no presenter exists without it; the sidecar already gates on `decks_open`).
+- Black is not stale-checked (a toggle, as in `withFrom`); next/prev/slide echo the
+  row's `stop`. After a press the clicker re-polls at once so the next tap carries a
+  fresh `from`; a tap inside the round trip is refused by the presenter (the plan's
+  "double tap = one stop").
+- The clicker's keys: → / PageDown / Space next, ← / PageUp prev, B black; Up/Down stay
+  with the notes' scroll. A key press already swallowed by the steering engine
+  (`defaultPrevented`) is ignored (`MobileKeydownGuards`).
+- `usePresenting` stops for good (until the project changes) on `files_off`,
+  `project_not_found`, `files_unavailable`; any other error keeps the last answer and
+  retries on the next tick. A step error: `not_presenting`/`decks_off` → "ended",
+  `desktop_unavailable` → "desktop window cannot be reached", others → "press did not
+  reach". The clicker shows "ended" also when a poll no longer lists the talk.
+- A−/A+ (5 sizes, 15–36 px) and the Wake Lock (`holdScreenAwake` from `voiceSession.ts`,
+  re-requested when the page returns) are in; nothing was cut.
+
+### Gotchas
+
+- `emit` has no bus in a browser/test double: `useRemoteLink` and the bridge wrap it in
+  `Promise.resolve(...).catch`.
+- The presenter republishes on `clock` identity change (pause/reset) and every 2 s;
+  elapsed time is **not** a republish trigger (the phone and `liveTalks` run it on).
+- Both presenters (tab and speaker window) can exist for one deck; each has its own
+  talk id, so the phone lists two cards for the same deck then. Not deduplicated.
+- `scope === null` (root console) publishes and listens to nothing.
+
+### Checks (in the worktree, not via the shared gate queue)
+
+`npm run build` green; `npm run lint` 0 errors, no new warnings (34 repo-wide, none in
+my files); `scripts/brand-check.sh`, `git diff --check`, `scripts/privacy-check.sh` clean.
+`vitest run src/__tests__/deck src/__tests__/mobile`: 4079 passed, 4 failed, all
+already red before this step (A listed them): `DeckPresentingSleepHold` (1),
+`DeckAudienceUnmount` (2), plus `MobileKeydownGuards` which was mine and is fixed
+(re-run: green). The three suites above: 33 new tests, all green. `i18n.test.ts`
+"every language covers every English key" and `UntestedRegistry` (`deckSpeakerApp.window`)
+stay red from the deckPresenter keys, not mine (no `mobile.clicker.*`/`mobile.deck.clicker`
+entry in either report). No Rust changed. Not run live.
+
+### Flagged for user
+
+- Live click-through (plan "Verification"): desktop Experimental → Deck presenter on,
+  Mobile host on with project files; start Present (tab, then speaker window); phone
+  project screen → "Presenting <deck>" card → Clicker → Next steps builds; double tap
+  moves one stop; Black then Next only wakes the screen; close the presenter → "The talk
+  has ended". Needs the restarted window (`npm run backend:stale`: A's routes) and a
+  rebuilt phone bundle (`npm run mobile:bundle`).
+- `OWN_KEYS_SELECTOR` change (steering) touches a pinned test; B's deck view may want the
+  same treatment if it takes hardware keys.
+- The deck presenter's help paragraph mentions the phone needs the project's files switch
+  and the experiment; it does not name "Phone may add files" (the clicker needs no write).

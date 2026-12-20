@@ -141,6 +141,96 @@ export interface PresentReady {
   label: string;
 }
 
+// --- the phone as a clicker ------------------------------------------------
+//
+// A running presenter (in the editor's tab or in the speaker window) publishes
+// where its talk is on a global event; the main window's registry
+// (`stores/deckRemote`) keeps the latest per talk for the phone bridge, and the
+// bridge answers a phone's press with a command addressed to one talk id. The
+// id is minted when the presenter mounts and is the only identity that crosses:
+// never the deck's path. A press names the stop the phone saw (`from`), so the
+// presenter's `applyNav` refuses a stale or doubled one.
+
+/** Presenter → registry: the talk's state (or `ended`). Global, like PRESENT_NAV. */
+export const DECK_REMOTE_STATE = "deck-remote-state";
+/** Bridge → presenter: one clicker press for one talk. */
+export const DECK_REMOTE_CMD = "deck-remote-cmd";
+/** A running presenter republishes at least this often; a long idle talk stays listed. */
+export const REMOTE_HEARTBEAT_MS = 2000;
+/** A talk not heard from for this long is dropped (a window killed by the WM sends no end). */
+export const REMOTE_EXPIRY_MS = 6000;
+/** Notes cap, as the sidecar re-caps it (`deck::MAX_NOTES`). */
+export const REMOTE_NOTES_MAX = 8192;
+
+/** The five presses a phone may send; never end, goto or the grid. */
+export type RemoteAction = "next" | "prev" | "next_slide" | "prev_slide" | "black";
+
+export interface RemoteTalkState {
+  talk: string;
+  /** The owning project's id; the bridge compares it, it never crosses to the phone. */
+  scope: string;
+  /** The deck's leaf name. */
+  name: string;
+  /** 1-based frame number, and how many frames the talk has. */
+  slide: number;
+  total: number;
+  /** The build step of the slide, 1-based, of how many. */
+  step: number;
+  steps: number;
+  /** A Beamer frame's overlay page, only for a frame with several. */
+  overlay?: number;
+  overlays?: number;
+  /** The stop index: what a press echoes as `from`. */
+  stop: number;
+  notes: string;
+  black: boolean;
+  elapsedMs: number;
+  paused: boolean;
+  /** Publisher's clock (epoch ms) when this was built. */
+  at: number;
+}
+
+export type RemoteStateEvent = RemoteTalkState | { talk: string; ended: true };
+
+export interface RemoteCommand {
+  talk: string;
+  action: RemoteAction;
+  from?: number;
+}
+
+/**
+ * What a phone press asks the presenter, in the presenter's own navigation
+ * vocabulary — the very actions its keys and the audience window's keys make, so
+ * one path (`navCommand` → `applyNav`) decides builds, a blanked screen's
+ * swallowed first press and the stale-`from` refusal.
+ */
+export function remoteNav(action: RemoteAction, from?: number): NavAction {
+  const stamp = (a: NavAction): NavAction => (typeof from === "number" && Number.isInteger(from) && from >= 0 ? withFrom(a, from) : a);
+  switch (action) {
+    case "next":
+      return stamp({ kind: "next" });
+    case "prev":
+      return stamp({ kind: "prev" });
+    case "next_slide":
+      return stamp({ kind: "slide", delta: 1 });
+    case "prev_slide":
+      return stamp({ kind: "slide", delta: -1 });
+    case "black":
+      return { kind: "blank", mode: "black" };
+  }
+}
+
+const REMOTE_ACTIONS: readonly string[] = ["next", "prev", "next_slide", "prev_slide", "black"];
+
+/** A command event's payload, checked (it crossed an event bus). */
+export function parseRemoteCommand(raw: unknown): RemoteCommand | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.talk !== "string" || typeof r.action !== "string" || !REMOTE_ACTIONS.includes(r.action)) return null;
+  const from = typeof r.from === "number" ? r.from : undefined;
+  return { talk: r.talk, action: r.action as RemoteAction, ...(from === undefined ? {} : { from }) };
+}
+
 // --- ink: the speaker's laser and marker, mirrored -------------------------
 //
 // The speaker draws in their own window; the room has to see it. Coordinates

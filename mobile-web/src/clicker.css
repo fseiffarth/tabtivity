@@ -1,0 +1,38 @@
+/* The phone's clicker (components/deck/DeckClicker): the talk's place and notes
+   up top, Previous / Next as two big halves at the bottom, under the thumb.
+   No blurred shadow, no animation: it is looked at in a dark room. */
+.clicker { position:fixed; inset:0; z-index:13; display:flex; flex-direction:column; background:#05060b; color:#e6e9f2; padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.clicker-head { display:flex; align-items:center; gap:8px; padding:calc(8px + env(safe-area-inset-top)) 10px 6px; }
+.clicker-close { display:grid; place-items:center; flex:0 0 auto; width:var(--hit); height:var(--hit); padding:0; border:0; border-radius:11px; background:transparent; color:#a3aac0; }
+.clicker-title { display:grid; flex:1 1 auto; min-width:0; }
+.clicker-title h2 { margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.95rem; }
+.clicker-title small { color:#95a6c8; font-size:.72rem; }
+.clicker-clock { display:grid; justify-items:end; font-size:1.5rem; font-weight:600; font-variant-numeric:tabular-nums; }
+.clicker-clock small { color:#98a0b4; font-size:.62rem; font-weight:400; text-transform:uppercase; }
+.clicker-clock.is-paused { color:#98a0b4; }
+.clicker-note { display:grid; gap:2px; margin:0 12px 6px; padding:8px 12px; border:1px solid #4a3f2a; border-radius:var(--r-md); background:#2a2417; color:#f2d49b; font-size:.88rem; }
+.clicker-note.is-ended { border-color:#4a2a2f; background:#2a1a1e; color:#f4b4bc; }
+.clicker-note small { color:inherit; opacity:.8; }
+.clicker-where { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; padding:2px 14px 8px; }
+.clicker-where strong { font-size:1.15rem; }
+.clicker-where small { color:#98a0b4; }
+.clicker-dots { display:inline-flex; gap:5px; }
+.clicker-dots i { width:9px; height:9px; border-radius:50%; background:#2b3040; }
+.clicker-dots i.is-on { background:#8fb8ff; }
+.clicker-black-badge { padding:2px 8px; border-radius:var(--r-sm); background:#1b1d27; color:#f2d49b; font-size:.78rem; }
+.clicker-notes { flex:1 1 0; min-height:0; margin:0 12px; padding:10px 14px; overflow-y:auto; overscroll-behavior:contain; border:1px solid #20243a; border-radius:var(--r-md); background:#0b0d16; line-height:1.4; }
+.clicker-notes p { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; }
+.clicker-notes p.is-empty { color:#6f7790; font-style:italic; }
+.clicker-tools { display:flex; flex-wrap:wrap; gap:8px; padding:10px 12px; }
+.clicker-tools button { flex:1 1 auto; min-height:var(--hit); padding:0 12px; border:1px solid var(--edge); border-radius:var(--r-md); background:var(--surface-raised); color:inherit; font:inherit; font-size:.88rem; }
+.clicker-tools button.is-on { border-color:#8fb8ff; background:#1d2a47; }
+.clicker-tools button:disabled { opacity:.45; }
+.clicker-pad { display:grid; grid-template-columns:1fr 1fr; gap:10px; height:min(38dvh, 300px); padding:0 12px 12px; }
+.clicker-pad button { display:grid; place-content:center; justify-items:center; gap:2px; padding:0; border:1px solid var(--edge); border-radius:var(--r-lg); background:var(--surface-raised); color:inherit; font:inherit; font-size:1rem; touch-action:manipulation; -webkit-tap-highlight-color:transparent; }
+.clicker-pad button > span:first-child { font-size:3.4rem; line-height:1; }
+.clicker-pad .clicker-next { border-color:#3d4f86; background:#1d2a47; }
+.clicker-pad button:active { background:#2d3a63; }
+.clicker-pad button:disabled { opacity:.4; }
+/* The project screen's card: the tile carries a play mark instead of a file kind. */
+.presenting-card .tab-card-tile.file { display:grid; place-items:center; width:40px; height:40px; background:#1d2a47; color:#8fb8ff; }
+.presenting-glyph { font-size:1.1rem; }

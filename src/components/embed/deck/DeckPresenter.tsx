@@ -33,6 +33,7 @@ import { type PresenterCommand, navCommand, nextTalkSlide, presenterKey } from "
 import { nextNotesSize, usePresenterPrefs } from "./presenter/presenterPrefs";
 import { useAudienceLink } from "./presenter/useAudienceLink";
 import { useFullscreenHold } from "./presenter/useFullscreenHold";
+import { useRemoteLink } from "./presenter/useRemoteLink";
 import { TalkTimer, WallClock, usePresenterClock } from "./presenter/PresenterClock";
 import { PresenterGrid } from "./presenter/PresenterGrid";
 import { PresenterNotes } from "./presenter/PresenterNotes";
@@ -120,6 +121,8 @@ export function DeckPresenter({
   const onNav = useCallback((action: NavAction) => runRef.current(navCommand(action, blankRef.current)), []);
 
   const link = useAudienceLink({ deck, path, scope, index: at, blank, onNav });
+  // The phone's clicker: publishes the talk and takes presses through `onNav`.
+  useRemoteLink({ deck, stops, at, path, scope, blank, clock: timer.clock, onNav });
 
   // Closing the talk takes the audience window with it: a slide left glowing on
   // the projector after the speaker sat down is worse than no second display.
