@@ -818,11 +818,13 @@
    Keep big surfaces flat colours; a gradient belongs on small elements only. */
 
 /* What a chat did with a file, the chat overview's Files groups
-   (`ReaderOverview`): changed, read, only mentioned. Each theme picks its own
-   three so they part from one another and from its accent: changed takes the
-   theme's amber (Git's "modified"), read a hue the accent does not use (the
-   monochrome themes' --info is grey), mentioned its muted grey. */
+   (`ReaderOverview`): created, changed, read, only mentioned. Each theme picks
+   its own so they part from one another and from its accent: created takes the
+   theme's green (Git's "added"; every theme sets --success), changed its amber
+   (Git's "modified"), read a hue the accent does not use (the monochrome
+   themes' --info is grey), mentioned its muted grey. */
 :root {
+  --chat-file-created: var(--success);
   --chat-file-changed: var(--warning);
   --chat-file-read: var(--info);
   --chat-file-mentioned: var(--text-muted);

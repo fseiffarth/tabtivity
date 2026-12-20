@@ -103,6 +103,7 @@ import { NAMES } from "../../lib/brand";
 import { internalViewerFor, type FileEntry } from "../../lib/viewers/fileUtils";
 import { TabStatusMark } from "../tabs/TabLocalityBadges";
 import { ARTIFACT_ATTR, answerHtml, chatLinkUrl, promptHtml } from "../../../mobile-web/src/terminal/answerMarkdown";
+import { onQuestionLink, QuestionText as SharedQuestionText } from "../../../mobile-web/src/components/QuestionText";
 import { parseAppLink } from "../../lib/navigation/appLinks";
 import { ReaderArtifactDialog } from "./ReaderArtifactDialog";
 import { chatDayLabel, chatMoment, chatTime, dayOpeners } from "../../../mobile-web/src/terminal/chatTimes";
@@ -133,7 +134,7 @@ import { insertIntoReader, onReaderInsert, pasteIntoAgentBox, spliceSpaced } fro
 import { compactTokens, inWorkflow, openSubagent, openSubagentRunning, siblingPosition, splitByWork, stepSibling, subagentAtWork, workingElapsed, workingModelName, type SubagentStep } from "../../../mobile-web/src/terminal/subagents";
 import { chatLinksOf, type ChatLink } from "../../../mobile-web/src/terminal/chatLinks";
 import { COMMAND_SEPARATOR, commandArgsInline, commandRuns, commandSettingKey, pinnedPromptText, readableCommandLabel, slashCommand, transcriptTurns, type TranscriptTurn, type TurnStep } from "../../../mobile-web/src/terminal/transcriptTurns";
-import { blockIndex, blockLive, editedFiles, workBlocks } from "../../../mobile-web/src/terminal/workSteps";
+import { blockIndex, blockLive, editedFiles, toolActions, workBlocks } from "../../../mobile-web/src/terminal/workSteps";
 import { WorkBlockCard } from "../../../mobile-web/src/components/WorkBlockCard";
 import { shownShells } from "../../../mobile-web/src/components/RunningShells";
 import { afterClear, clearMark } from "../../../mobile-web/src/terminal/clearedSession";
@@ -230,6 +231,13 @@ function focusQuestionOption(from: Element): boolean {
   return !!row;
 }
 
+/** A question's words with its web addresses as the Chat's web links
+ * (`SharedQuestionText`, the phone's, in the desktop's `web-link` dress): a
+ * click or Enter goes to `openWebAt`, which names the address and asks. */
+function QuestionText({ text }: { text: string }) {
+  return <SharedQuestionText text={text} className="md-link web-link" />;
+}
+
 /** ↑/↓ (Home/End) walk focus over the answer rows, Enter or Space picks the
  * focused one; ↑ off the first row goes back to the composer. */
 function walkQuestionOptions(event: KeyboardEvent<HTMLElement>) {
@@ -320,7 +328,7 @@ function LiveQuestion({ ptyId, live, subject, answered, failure, busy, onAnswer,
     [answeredTab && "answered", index === focus && "current"].filter(Boolean).join(" ") || undefined;
   return (
     <div className="terminal-reader-question" role="group" aria-label={t("terminal.reader.question")}>
-      <small className="terminal-reader-question-head">{t("terminal.reader.question")} <UntestedTag id="terminal.reader.questionKeys" /> <UntestedTag id="terminal.reader.trustPath" /></small>
+      <small className="terminal-reader-question-head">{t("terminal.reader.question")} <UntestedTag id="terminal.reader.questionKeys" /> <UntestedTag id="terminal.reader.trustPath" /> <UntestedTag id="terminal.reader.questionLinks" /></small>
       {question.source === "opencode" && <UntestedTag id="agents.opencode.questions" />}
       {question.untested && <UntestedTag id={question.untested} />}
       {question.readOnly && <UntestedTag id="terminal.reader.questionWaiting" />}
@@ -387,7 +395,7 @@ function LiveQuestion({ ptyId, live, subject, answered, failure, busy, onAnswer,
           <UntestedTag id="terminal.reader.questionSteps" />
         </div>
       )}
-      {live.ask.length > 0 && <p className="terminal-reader-question-ask">{live.ask.join("\n")}</p>}
+      {live.ask.length > 0 && <p className="terminal-reader-question-ask"><QuestionText text={live.ask.join("\n")} /></p>}
       <div className="terminal-reader-options" onKeyDown={walkQuestionOptions}>
         {question.options.map((option) => {
           const recommended = RECOMMENDED.exec(option.label);
@@ -403,16 +411,17 @@ function LiveQuestion({ ptyId, live, subject, answered, failure, busy, onAnswer,
                 aria-expanded={freeText ? open : undefined}
                 aria-pressed={box ? option.ticked : undefined}
                 disabled={busy || question.readOnly === true}
-                onClick={() => (freeText ? setTyping(open ? null : option.index) : onAnswer(option.index))}
+                // A click on a link in the description is the link's (`onPathClick`).
+                onClick={(event) => onQuestionLink(event.target) ? undefined : freeText ? setTyping(open ? null : option.index) : onAnswer(option.index)}
               >
                 <span className="terminal-reader-option-number">{option.number !== UNNUMBERED && option.number}</span>
                 <span className="terminal-reader-option-label">
                   <span>
                     {box && <span className="terminal-reader-option-box" aria-hidden="true">{option.ticked ? <CheckboxIcon /> : <SquareIcon />}</span>}
-                    {recommended ? option.label.slice(0, recommended.index) : label}
+                    <QuestionText text={recommended ? option.label.slice(0, recommended.index) : label} />
                     {recommended && <em className="terminal-reader-recommended">{t("terminal.reader.recommended")}</em>}
                   </span>
-                  {option.description && <small>{option.description}</small>}
+                  {option.description && <small><QuestionText text={option.description} /></small>}
                   {/* The agent's sample, as it wrote it: plain text with its
                       line breaks, never markdown or HTML. */}
                   {option.preview && <code className="terminal-reader-option-preview">{option.preview}</code>}
@@ -538,7 +547,7 @@ function AskedQuestions({ questions, time, asking, busy, sending, pick }: {
         return (
           <Fragment key={index}>
             {asked.header && <div className="terminal-reader-question-tabs"><span>{asked.header}</span></div>}
-            <p className="terminal-reader-question-ask">{asked.question}</p>
+            <p className="terminal-reader-question-ask"><QuestionText text={asked.question} /></p>
             <div className="terminal-reader-options" onKeyDown={pending && pick ? walkQuestionOptions : undefined}>
               {asked.options?.map((option, row) => {
                 const recommended = RECOMMENDED.exec(option.label);
@@ -546,14 +555,14 @@ function AskedQuestions({ questions, time, asking, busy, sending, pick }: {
                     <span className="terminal-reader-option-number">{option.chosen ? "✓" : row + 1}</span>
                     <span className="terminal-reader-option-label">
                       <span>
-                        {recommended ? option.label.slice(0, recommended.index) : option.label}
+                        <QuestionText text={recommended ? option.label.slice(0, recommended.index) : option.label} />
                         {recommended && <em className="terminal-reader-recommended">{t("terminal.reader.recommended")}</em>}
                       </span>
-                      {option.description && <small>{option.description}</small>}
+                      {option.description && <small><QuestionText text={option.description} /></small>}
                     </span>
                 </>;
                 return pending && pick
-                  ? <button key={row} type="button" className="terminal-reader-option" disabled={busy} onClick={() => pick(asked, row)}>{content}</button>
+                  ? <button key={row} type="button" className="terminal-reader-option" disabled={busy} onClick={(event) => onQuestionLink(event.target) || pick(asked, row)}>{content}</button>
                   : <div key={row} className={option.chosen ? "terminal-reader-option chosen" : "terminal-reader-option"}>{content}</div>;
               })}
               {typed && (
@@ -645,6 +654,13 @@ function WorkSubject({ text }: { text: string }) {
 const workSubject = (_step: TurnStep, text: string) => <WorkSubject text={text} />;
 const workText = (text: string, cut: boolean) => <><AnswerText text={text} />{cut && "…"}</>;
 
+/** Waits for a read's path lookup `learnt`, except on a conversation's first
+ * read (no `version` yet): that one is drawn without waiting. */
+async function firstReadOrLearnt(version: string | undefined, learnt: Promise<void>): Promise<void> {
+  if (version !== undefined) return learnt;
+  void learnt.catch(() => {});
+}
+
 /** One answer as formatted text (`answerHtml`, the phone's: formatting only,
  * nothing in it opens or loads), its file paths made links and the pictures
  * and PDFs among them drawn under it (`ReaderAnswerFiles`). Memoized on the
@@ -652,7 +668,9 @@ const workText = (text: string, cut: boolean) => <><AnswerText text={text} />{cu
  * above it. */
 const AnswerText = memo(function AnswerText({ text }: { text: string }) {
   const links = useContext(PathLinksContext);
-  const html = useMemo(() => linkPathsInHtml(answerHtml(text), links, WEB_LINKS), [text, links]);
+  // Formatted once per text: a path lookup answering re-runs the linking only.
+  const formatted = useMemo(() => answerHtml(text), [text]);
+  const html = useMemo(() => linkPathsInHtml(formatted, links, WEB_LINKS), [formatted, links]);
   return (
     <>
       <AnswerMarkdown html={html} />
@@ -668,7 +686,8 @@ const AnswerText = memo(function AnswerText({ text }: { text: string }) {
 const PromptText = memo(function PromptText({ text, unlinked = false }: { text: string; unlinked?: boolean }) {
   const links = useContext(PathLinksContext);
   // Web links need no lookup, so even a prompt still sending has them dressed.
-  const html = useMemo(() => linkPathsInHtml(promptHtml(text), unlinked ? NO_PATH_LINKS : links, WEB_LINKS), [text, links, unlinked]);
+  const formatted = useMemo(() => promptHtml(text), [text]);
+  const html = useMemo(() => linkPathsInHtml(formatted, unlinked ? NO_PATH_LINKS : links, WEB_LINKS), [formatted, links, unlinked]);
   const root = useRef<HTMLDivElement>(null);
   useChatMath(root, html);
   return <div ref={root} className="markdown-body terminal-reader-md" dangerouslySetInnerHTML={{ __html: html }} />;
@@ -2767,7 +2786,10 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       // chat (`thinking`), here and on the phone, as one work block per turn.
       const next = await invoke<SessionTranscript>("agent_tab_transcript", { ...args, watch, thinking: true })
         .catch((): SessionTranscript => ({ available: false, reason: "read_failed", entries: [], truncated: false }));
-      await learnPaths(next.entries, next.shellsRun);
+      // The first read is drawn at once, its paths turning into links when
+      // their lookup answers: that round trip held the whole chat back. Later
+      // reads wait for theirs, so an answer already drawn does not restyle.
+      await firstReadOrLearnt(version.current, learnPaths(next.entries, next.shellsRun));
       if (cancelled) return next.watched === true;
       if (!next.unchanged) version.current = next.version;
       setTranscript((previous) => mergeTranscript(previous, next));
@@ -2793,7 +2815,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       if (!args) return false;
       const next = await invoke<SessionTranscript>("agent_tab_transcript", { ...args, watch, thinking: true })
         .catch((): SessionTranscript => ({ available: false, reason: "read_failed", entries: [], truncated: false }));
-      await learnPaths(next.entries, next.shellsRun);
+      await firstReadOrLearnt(subVersion, learnPaths(next.entries, next.shellsRun));
       if (cancelled) return next.watched === true;
       if (!next.unchanged) subVersion = next.version;
       setSubRead((previous) => ({
@@ -2949,6 +2971,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
    * (`workSteps`), whichever CLI; the turns they cover are drawn inside it. */
   const blocks = useMemo(() => workBlocks(turns), [turns]);
   const blockAt = useMemo(() => blockIndex(blocks), [blocks]);
+  const overviewActions = useMemo(() => toolActions(turns, blocks), [turns, blocks]);
   /** The file a work block's Diff asked Diffs to show. */
   const [changesPick, setChangesPick] = useState<{ path: string; at: number } | null>(null);
   const showChangesOf = onShowChanges ? (path: string) => {
@@ -3866,6 +3889,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
           onFile={openInboxEntry}
           diffs={overviewDiffs}
           onDiff={(path) => showChangesOf?.(path)}
+          actions={overviewActions}
           onHide={() => setOverview(false)}
         />
       ) : overviewOffered && (

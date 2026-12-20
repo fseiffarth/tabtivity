@@ -9,7 +9,8 @@
 //! Tool names are put into OpenCode's lowercase vocabulary (`read`, `edit`,
 //! `grep`, `bash`, `webfetch`, …): the chats' kinds and the phone's masking
 //! (`mobile_control::host::mask_steps`) key on it. A tool outside it keeps
-//! only its own name, never its arguments. Only a read that asks for them
+//! only its own name, never its arguments, but for the app's own tab tools
+//! ([`app_subject`]): a message's words, a new tab name. Only a read that asks for them
 //! (`steps`, the chats') carries any: the handoff, the next-prompt
 //! suggestion and the helpers' reads stay prompts and answers.
 
@@ -83,6 +84,24 @@ pub(crate) fn step_entry(tool: &str, subject: Option<&str>, at: Option<String>) 
     Some(entry)
 }
 
+/// What one of the app's own tab tools did, for the chat overview's Actions:
+/// the message `tabs_send` left, the name `tab_rename` gave, the line
+/// `tab_set_activity` published.
+fn app_subject(tool: &str, input: &Value) -> Option<String> {
+    let key = match tool {
+        "tabs_send" | "tab_set_activity" => "text",
+        "tab_rename" => "label",
+        _ => return None,
+    };
+    one_line(input.get(key)?.as_str()?, SUBJECT_CHARS)
+}
+
+/// The facts a call's arguments already give: a board post's recipient.
+fn app_facts(tool: &str, input: &Value) -> StepFacts {
+    let board = tool == "tabs_send" && input.get("to").and_then(Value::as_str) == Some("all");
+    StepFacts { to: board.then(|| "all".to_string()), ..Default::default() }
+}
+
 /// What a Claude call works on, by its shared tool name.
 fn claude_subject(tool: &str, input: &Value) -> Option<String> {
     let field = |key: &str| input.get(key).and_then(Value::as_str);
@@ -93,7 +112,7 @@ fn claude_subject(tool: &str, input: &Value) -> Option<String> {
         "bash" => field("description").or_else(|| field("command").and_then(|c| c.lines().map(str::trim).find(|l| !l.is_empty()))),
         "webfetch" => field("url"),
         "websearch" => field("query"),
-        _ => None,
+        _ => return app_subject(tool, input),
     }?;
     one_line(raw, SUBJECT_CHARS)
 }
@@ -124,10 +143,12 @@ pub(super) fn claude_calls(value: &Value, at: Option<&str>) -> Vec<(String, Tran
             let tool = claude_tool_name(block.get("name")?.as_str()?)?;
             let input = &block["input"];
             let mut entry = step_entry(&tool, claude_subject(&tool, input).as_deref(), at.map(str::to_string))?;
-            if tool == "bash" {
-                let facts = StepFacts { command: input.get("command").and_then(Value::as_str).and_then(first_line), ..Default::default() };
-                entry.step = Some(facts).filter(|facts| !facts.is_empty());
-            }
+            let facts = if tool == "bash" {
+                StepFacts { command: input.get("command").and_then(Value::as_str).and_then(first_line), ..Default::default() }
+            } else {
+                app_facts(&tool, input)
+            };
+            entry.step = Some(facts).filter(|facts| !facts.is_empty());
             Some((call, entry))
         })
         .collect()
@@ -206,6 +227,7 @@ pub(super) fn claude_result(entry: &mut TranscriptEntry, block: &Value, record: 
         }
         "edit" | "multiedit" | "write" if !error => {
             let hunks = result.and_then(|r| r.get("structuredPatch")).and_then(Value::as_array).filter(|hunks| !hunks.is_empty());
+            facts.created = result.and_then(|r| r.get("type")).and_then(Value::as_str) == Some("create");
             if let Some(hunks) = hunks {
                 let (added, removed) = patch_counts(hunks);
                 (facts.added, facts.removed) = (Some(added), Some(removed));
@@ -216,6 +238,12 @@ pub(super) fn claude_result(entry: &mut TranscriptEntry, block: &Value, record: 
         "grep" | "glob" if !error => {
             facts.matches = result.and_then(|r| r.get("numMatches").or_else(|| r.get("numFiles"))).and_then(Value::as_u64);
             facts.detail = Some(head_lines(&text, DETAIL_LINES));
+        }
+        "tabs_send" if !error => {
+            // The reply names the tab a direct message went to.
+            if let Some(to) = serde_json::from_str::<Value>(&text).ok().and_then(|reply| reply.get("to")?.as_str().and_then(|to| one_line(to, SUBJECT_CHARS))) {
+                facts.to = Some(to);
+            }
         }
         "todowrite" => {
             if let Some(todos) = result.and_then(|r| r.get("newTodos")).and_then(Value::as_array) {
@@ -310,7 +338,7 @@ pub(super) fn codex_item(value: &Value) -> Vec<TranscriptEntry> {
                     let facts = if failed {
                         StepFacts { detail: item["stderr"].as_str().map(|e| head_lines(e, DETAIL_LINES)), ..Default::default() }
                     } else {
-                        StepFacts { added: Some(added), removed: Some(removed), ..Default::default() }
+                        StepFacts { added: Some(added), removed: Some(removed), created: change["type"] == "add", ..Default::default() }
                     };
                     Some(with(entry, facts))
                 })
@@ -318,7 +346,8 @@ pub(super) fn codex_item(value: &Value) -> Vec<TranscriptEntry> {
         }
         Some("McpToolCall") => {
             let Some(tool) = item["tool"].as_str().filter(|name| tool_name_ok(name)).map(short_tool) else { return Vec::new() };
-            step_entry(&tool, None, at).map(|entry| with(entry, StepFacts::default())).into_iter().collect()
+            let args = &item["arguments"];
+            step_entry(&tool, app_subject(&tool, args).as_deref(), at).map(|entry| with(entry, app_facts(&tool, args))).into_iter().collect()
         }
         Some("Extension") if item["kind"] == "web.search" => {
             step_entry("websearch", item["query"].as_str().and_then(|q| one_line(q, SUBJECT_CHARS)).as_deref(), at)

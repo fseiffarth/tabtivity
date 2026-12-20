@@ -1190,6 +1190,8 @@ export interface StepFacts {
   /** The lines an edit or write added and removed. */
   added?: number;
   removed?: number;
+  /** An edit or write that made a new file, where the CLI's record says so. */
+  created?: boolean;
   /** A search's hits (matches, or the files a glob listed). */
   matches?: number;
   /** A shell call's exit code. */
@@ -1209,6 +1211,9 @@ export interface StepFacts {
    * desktop Chat reads the whole output by (`agent_tab_step_output`). Never
    * on the phone's reads. */
   full?: string;
+  /** A message to another tab (`tabs_send`): where it went, `all` for every
+   * tab, else the tab's label. */
+  to?: string;
 }
 
 /** What `agent_tab_step_output` answers: a call's whole output, or its last

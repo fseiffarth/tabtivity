@@ -351,10 +351,11 @@ fn gemini_step(call: &Value, at: Option<&str>) -> Option<(TranscriptEntry, bool)
                 // changes to it in the confirmation.
                 let stat = display.and_then(|d| d.get("diffStat")).filter(|stat| stat.is_object());
                 let lines = |key: &str| stat.and_then(|s| s.get(key)).and_then(Value::as_u64);
+                facts.created = display.and_then(|d| d.get("isNewFile")).and_then(Value::as_bool) == Some(true);
                 if let (Some(added), Some(removed)) = (lines("model_added_lines"), lines("model_removed_lines")) {
                     facts.added = Some(added + lines("user_added_lines").unwrap_or(0));
                     facts.removed = Some(removed + lines("user_removed_lines").unwrap_or(0));
-                } else if display.and_then(|d| d.get("isNewFile")).and_then(Value::as_bool) == Some(true) {
+                } else if facts.created {
                     if let Some(content) = display.and_then(|d| d.get("newContent")).and_then(Value::as_str) {
                         (facts.added, facts.removed) = (Some(content.lines().count() as u64), Some(0));
                     }

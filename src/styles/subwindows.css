@@ -2728,6 +2728,7 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
 /* The Files groups: changed, read, mentioned, each in its theme colour
    (`--chat-file-*`, themes.css) on its heading's dot and its rows' edge. */
 .reader-overview-group { --chat-file: var(--chat-file-mentioned); margin-top: var(--space-2); }
+.reader-overview-group.created { --chat-file: var(--chat-file-created); }
 .reader-overview-group.changed { --chat-file: var(--chat-file-changed); }
 .reader-overview-group.read { --chat-file: var(--chat-file-read); }
 .reader-overview-files > h3 { display: flex; align-items: center; gap: var(--space-2); }
@@ -2756,6 +2757,44 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
 }
 .reader-overview-group > .reader-overview-row.more { border-left-color: transparent; }
+/* An edited file: the name opens the file, its lines open Diffs at it. */
+.reader-overview-group > .reader-overview-split {
+  display: flex;
+  align-items: stretch;
+  border-left: 2px solid var(--chat-file);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+.reader-overview-split > .reader-overview-row { flex: 1 1 auto; min-width: 0; border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
+.reader-overview-split > .reader-overview-lines {
+  flex: none;
+  padding: 0 var(--space-2);
+  font: inherit;
+  font-size: var(--text-md);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: var(--cur-pointer, pointer);
+}
+.reader-overview-split > .reader-overview-lines:hover { background: var(--bg-hover); }
+/* Actions: the chat's tool actions, folded at first under a heading that
+   opens them. */
+.reader-overview-actions > h3 { display: flex; align-items: center; gap: var(--space-2); }
+.reader-overview-actions > h3 > button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: var(--cur-pointer, pointer);
+}
+.reader-overview-actions > h3 > button:hover { color: var(--text-primary); }
+.reader-overview-actions > h3 > button > small { font-weight: 500; font-variant-numeric: tabular-nums; }
+.reader-overview-actions > .reader-overview-row.error > .app-icon { color: var(--danger); }
 /* The prompts on one line through time; the one being read opens onto the
    headings of its answer. */
 .reader-overview-line { position: relative; }
@@ -2908,19 +2947,17 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
 /* The files a prompt sent from the phone (`ReaderInbox`, the phone's
    `InboxAlbum`): pictures as one album above the words, other files as slim
    cards. Built from the theme's tokens; the markup and class names are the
-   phone's, so the two stay one component. The max-width holds the size in a
-   prompt bubble too, whose `flex: 0 0 100%` on its pictures would otherwise
-   stretch them to a long prompt's width across the full-width Chat. */
+   phone's, so the two stay one component. In a prompt bubble each album
+   stands in a full-width row (`.terminal-reader-album-row`, `ReaderPromptBody`)
+   while the album keeps a picture's width: a long prompt never stretches it,
+   and a caption never wraps in beside it onto the picture's bottom edge. */
 .terminal-reader-turn .inbox-album {
   display: grid;
   gap: 4px;
   width: min(300px, 60vw);
-  max-width: min(300px, 60vw);
-  margin-bottom: 6px;
+  max-width: 100%;
 }
-.terminal-reader-turn .inbox-album:last-child {
-  margin-bottom: 0;
-}
+.terminal-reader-turn.user.with-files { row-gap: 8px; }
 /* An answer's pictures and PDFs (`ReaderAnswerFiles`) sit under its words. */
 .terminal-reader-turn.agent .inbox-album {
   margin: 6px 0 0;
@@ -3490,12 +3527,14 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
    stands out, and a leave-the-app arrow after; on a line of its own a chip —
    globe, then the host and path (or the label, its host greyed after it).
    Opening always asks first (`onOpenUrl`). Nothing animates. */
-.terminal-reader-md {
+.terminal-reader-md,
+.terminal-reader-question {
   --web-link-icon-out: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 4h6v6'/%3E%3Cpath d='M20 4l-9 9'/%3E%3Cpath d='M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5'/%3E%3C/svg%3E");
   --web-link-icon-globe: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M3 12h18'/%3E%3Cpath d='M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18z'/%3E%3C/svg%3E");
 }
 .markdown-body.terminal-reader-md .web-link,
-.markdown-body.terminal-reader-md .md-link[data-app-link] {
+.markdown-body.terminal-reader-md .md-link[data-app-link],
+.terminal-reader-question .web-link {
   color: var(--accent);
   text-decoration: underline;
   text-decoration-color: var(--accent);
@@ -3506,13 +3545,15 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
   cursor: var(--cur-pointer, pointer);
 }
 .markdown-body.terminal-reader-md .web-link:hover,
-.markdown-body.terminal-reader-md .md-link[data-app-link]:hover {
+.markdown-body.terminal-reader-md .md-link[data-app-link]:hover,
+.terminal-reader-question .web-link:hover {
   text-decoration-thickness: 2.5px;
   background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 .terminal-reader-md .web-link .web-link-scheme,
 .terminal-reader-md .web-link .web-link-path { color: var(--text-secondary); }
-.terminal-reader-md .web-link::after {
+.terminal-reader-md .web-link::after,
+.terminal-reader-question .web-link::after {
   content: "";
   display: inline-block;
   width: 0.8em;
@@ -5647,6 +5688,12 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
   margin: 0;
   font-weight: 600;
   white-space: pre-wrap;
+}
+/* The question as formatted text (`PromptText`): its line breaks are the
+   renderer's `<br>`s, so the markup's own newlines must not show. */
+.terminal-reader-question-ask .terminal-reader-md {
+  font-weight: inherit;
+  white-space: normal;
 }
 /* An agent question's headers (Claude Code's tab row), answered ones ticked. */
 .terminal-reader-question-tabs {

@@ -126,6 +126,7 @@ import { CommitFiles } from "./CommitFiles";
 import { agentWork } from "../terminal/agentBusy";
 import { chatTurns, isLiveEcho } from "../terminal/chatTurns";
 import { answerHtml, promptHtml } from "../terminal/answerMarkdown";
+import { QuestionText } from "../components/QuestionText";
 import { useTapOutside } from "../tapOutside";
 import { fileKey, useViewableNamed } from "../terminal/chatFiles";
 import { linkPathsInHtml } from "../../../src/lib/terminal/pathCandidates";
@@ -264,8 +265,8 @@ const ReadableRow = memo(function ReadableRow({ line, plain }: { line: ReadableL
   if (line.spans.length === 0) return <div className="readable-blank" aria-hidden="true" />;
   return <div className="readable-line">{line.spans.map((span, index) => (
     span.className || (!plain && (span.color || span.background))
-      ? <span key={index} className={span.className} style={plain ? undefined : { color: span.color, background: span.background }}>{span.text}</span>
-      : <span key={index}>{span.text}</span>
+      ? <span key={index} className={span.className} style={plain ? undefined : { color: span.color, background: span.background }}>{plain ? <QuestionText text={span.text} /> : span.text}</span>
+      : <span key={index}>{plain ? <QuestionText text={span.text} /> : span.text}</span>
   ))}</div>;
 });
 
@@ -536,7 +537,7 @@ const TranscriptTurns = memo(function TranscriptTurns({ entries, part, cutLabel,
       : turn.kind === "step"
       ? null
       : turn.questions
-      ? <AskedCard questions={turn.questions} label={t("mobile.transcript.asked")} notAnswered={t(turn.asking ? "mobile.transcript.asyncWaiting" : "mobile.transcript.notAnswered")} untested={(turn.asking ? isUntested("mobile.transcript.asyncAsk") : isUntested("mobile.focus.askedCard")) ? t("mobile.focus.untested") : ""} time={time} press={tap(turn.key, () => turn.text)}
+      ? <AskedCard questions={turn.questions} label={t("mobile.transcript.asked")} notAnswered={t(turn.asking ? "mobile.transcript.asyncWaiting" : "mobile.transcript.notAnswered")} untested={(turn.asking ? isUntested("mobile.transcript.asyncAsk") : isUntested("mobile.focus.askedCard")) ? t("mobile.focus.untested") : ""} time={time} press={tap(turn.key, () => turn.text)} links={links}
           answer={turn.asking && asyncAsk ? { sending: asyncAsk.sending?.key === turn.key ? asyncAsk.sending : null, label: t("mobile.transcript.answering"), pick: (question, given) => (turn.questions?.[question] && asyncAsk.pick(turn.key, turn.questions[question], question, given)) } : undefined} />
       : turn.command
       ? !runs.folded.has(index) && <CommandDivider command={turn.command} text={[runs.lead.get(index), commandText(turn.command)].filter(Boolean).join(COMMAND_SEPARATOR)} label={promptLabel} press={tap(turn.key, () => turn.text)} inbox={inbox} links={links} />
@@ -610,7 +611,7 @@ function noSessionReason(transcript: SessionTranscript | null): TranslationKey {
  * is shown as a tag beside the label rather than as part of it. */
 const RECOMMENDED = /\s+\((Recommended)\)$/u;
 
-function QuestionList({ prompt, tabs, tabFocus, tabSubmit, question, sent, sendingLabel, onPick, onType, onStep, attach }: {
+function QuestionList({ prompt, tabs, tabFocus, tabSubmit, question, links, sent, sendingLabel, onPick, onType, onStep, attach }: {
   prompt: SelectPrompt;
   /** The headers of the questions the dialog asks (`readQuestionTabs`). */
   tabs: readonly QuestionTab[];
@@ -624,6 +625,8 @@ function QuestionList({ prompt, tabs, tabFocus, tabSubmit, question, sent, sendi
    * (`plain`): a TUI paints its dialog in its own theme, and Codex's light
    * card dropped into this dark view is a white slab. */
   question: readonly ReadableLine[];
+  /** Taps on a web address in `question` (`useChatLinks`). */
+  links: LinkHandlers;
   /** The printed number of the row a tap answered with, while the session has
    * not redrawn yet: that row says so, and no row can be tapped again. */
   sent?: number;
@@ -663,7 +666,7 @@ function QuestionList({ prompt, tabs, tabFocus, tabSubmit, question, sent, sendi
         onClick={() => (tabFocus === null ? onStep(0, 1) : onStep(tabFocus, tabFocus + 1))}>→</button>
       {isUntested("mobile.question.steps") && <em>{t("mobile.focus.untested")}</em>}
     </div>}
-    {question.length > 0 && <div className="question-ask">
+    {question.length > 0 && <div className="question-ask" {...links}>
       {question.map((line) => <ReadableRow key={line.key} line={line} plain />)}
     </div>}
     <QuestionRows
@@ -686,6 +689,7 @@ function QuestionList({ prompt, tabs, tabFocus, tabSubmit, question, sent, sendi
       onType={(row, text) => { const option = prompt.options.find((entry) => entry.number === row.key); if (option) onType(option, text); }}
       typeNote={(isUntested("mobile.question.freeText") || (attach && isUntested("mobile.question.freeTextFiles"))) && <em>{t("mobile.focus.untested")}</em>}
       attach={attach}
+      links={links}
     />
     {(prompt.options.some((option) => option.toggle) ? isUntested("mobile.question.toggleForm") : prompt.options.some((option) => option.keys) && isUntested("mobile.question.codexHooksPage")) && <em>{t("mobile.focus.untested")}</em>}
     {prompt.readOnly && <small className="question-waiting" role="status">{t("terminal.reader.questionWaiting")}{isUntested("mobile.question.waiting") && <em> · {t("mobile.focus.untested")}</em>}</small>}
@@ -709,8 +713,10 @@ const PINNED_PROMPT_HEIGHT = 56;
 const CHAT_TIPS: readonly HintKey[] = ["statusModel", "composerAttach", "composerKeys", "composerPlanGoal", "composerClear", "composerCommit", "composerMic", "statusLamp", "statusMode", "statusWorktree", "sendHold", "chatMenu", "sentFiles", "fileHold", "markup", "pdfBlackOut", "codeCopy", "resumeChat", "handsFree", "voiceNavigate", "chatSwipe"];
 const TABBY_TIPS: readonly HintKey[] = ["sendHold", "chatMenu", "chatSwipe"];
 
-function AskedCard({ questions, label, notAnswered, untested, time, press, answer }: {
+function AskedCard({ questions, label, notAnswered, untested, time, press, links, answer }: {
   questions: readonly AskedQuestion[];
+  /** Taps on a web address in a question (`useChatLinks`). */
+  links: LinkHandlers;
   label: string;
   notAnswered: string;
   untested: string;
@@ -727,7 +733,7 @@ function AskedCard({ questions, label, notAnswered, untested, time, press, answe
       const typed = asked.answer !== undefined && !asked.options?.some((option) => option.chosen);
       return <Fragment key={index}>
         {asked.header && <div className="question-tabs"><span>{asked.header}</span></div>}
-        <div className="question-ask"><div className="readable-line">{asked.question}</div></div>
+        <div className="question-ask" {...links}><div className="readable-line"><QuestionText text={asked.question} /></div></div>
         {answer && asked.answer === undefined ? <QuestionRows
           // The last row takes typed words: the only one where the question
           // came without options.
@@ -743,13 +749,14 @@ function AskedCard({ questions, label, notAnswered, untested, time, press, answe
           onPick={(row) => answer.pick(index, Number(row.key))}
           onType={(_row, text) => answer.pick(index, text)}
           typeNote={isUntested("mobile.transcript.asyncAskTyped") && <em>{t("mobile.focus.untested")}</em>}
-        /> : <ul className="option-list question-list asked-list">
+          links={links}
+        /> : <ul className="option-list question-list asked-list" {...links}>
           {asked.options?.map((option, row) => {
             const recommended = RECOMMENDED.exec(option.label);
             return <li key={row} className={option.chosen ? "chosen" : undefined}>
               <span>
-                <strong>{recommended ? option.label.slice(0, recommended.index) : option.label}{recommended && <em className="question-recommended">{recommended[1]}</em>}</strong>
-                {option.description && <small>{option.description}</small>}
+                <strong><QuestionText text={recommended ? option.label.slice(0, recommended.index) : option.label} />{recommended && <em className="question-recommended">{recommended[1]}</em>}</strong>
+                {option.description && <small><QuestionText text={option.description} /></small>}
               </span>
               {option.chosen && <span className="asked-check" aria-hidden="true">✓</span>}
             </li>;
@@ -1515,7 +1522,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const closeChatIndex = useCallback(() => setOpenChatIndex(null), []);
   const toggleChatIndex = (index: NonNullable<typeof openChatIndex>) => setOpenChatIndex((open) => open === index ? null : index);
   const subagentListOpen = openChatIndex === "subagents";
-  const { askUrl: askIndexLink, close: closeIndexLink, sheet: indexLinkSheet } = useChatLinks();
+  const { askUrl: askIndexLink, close: closeIndexLink, sheet: indexLinkSheet, links: questionLinks } = useChatLinks();
   // The Antigravity document a tapped answer link opened (`ArtifactSheet`).
   const [artifactTarget, setArtifactTarget] = useState<string | null>(null);
   /** The strip over the chat: a tap anywhere else shuts its open list. */
@@ -3357,7 +3364,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
                   {transcript?.truncated && !sinceClear && <button className="readable-earlier" onClick={() => setTranscriptLimit((limit) => limit + TRANSCRIPT_STEP)} data-prompt={cutPrompt ? pinnedPromptText(cutPrompt.text) : undefined} data-prompt-time={cutPromptTime}>{t("mobile.transcript.earlier")}</button>}
                   <SentFileHold.Provider value={fileMenu.hold}><TranscriptTurns entries={sessionEntries} part="settled" cutLabel={t("mobile.transcript.cut")} promptLabel={t("mobile.transcript.prompt")} planLabel={t("mobile.transcript.plan")} planUntested={planUntested} agentLabel={t("mobile.subagent.region")} agentUntested={subagentUntested} busy={sessionBusy} onOpenAgent={openSubagentTurn} onResend={resendPrompt} onEdit={startEdit} asyncAsk={connected ? asyncAsk : undefined} posts={chatPosts} renderPost={renderPost} inbox={chatInbox} answerFiles={answerFiles} onOpenArtifact={setArtifactTarget} /></SentFileHold.Provider>
                   {liveQuestion && <div className="transcript-screen" role="group" aria-label={t("mobile.transcript.question")} data-live-question="">
-                    <small>{t("mobile.transcript.question")}{(isUntested("mobile.focus.onScreen") || (handsFree && isUntested("mobile.voice.handsFreeQuestion"))) && <> · {t("mobile.focus.untested")}</>}</small>
+                    <small>{t("mobile.transcript.question")}{(isUntested("mobile.focus.onScreen") || isUntested("mobile.question.links") || (handsFree && isUntested("mobile.voice.handsFreeQuestion"))) && <> · {t("mobile.focus.untested")}</>}</small>
                     {/* The screen the dialog was drawn onto, as the screen drew
                         it — in Claude Code's permission dialog the file and the
                         diff it is asking about. Bounded by `readSelectPrompt`
@@ -3374,7 +3381,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
                       {permission.subject && <code>{permission.subject}</code>}
                     </p>}
                     {liveQuestion.stash && <p className="transcript-screen-note">{t("mobile.transcript.questionStash")}{isUntested("mobile.transcript.questionStash") && <em> · {t("mobile.focus.untested")}</em>}</p>}
-                    <QuestionList prompt={liveQuestion} tabs={questionTabs} tabFocus={questionTabFocus} tabSubmit={questionTabSubmit} question={questionAsk} sent={sentSignature === questionSignature ? questionSent?.number : undefined} sendingLabel={t("mobile.transcript.answering")} onPick={answerQuestion} onType={answerQuestionText} onStep={stepQuestion} attach={tab.on_host ? undefined : attachToAnswer} />
+                    <QuestionList prompt={liveQuestion} tabs={questionTabs} tabFocus={questionTabFocus} tabSubmit={questionTabSubmit} question={questionAsk} links={questionLinks} sent={sentSignature === questionSignature ? questionSent?.number : undefined} sendingLabel={t("mobile.transcript.answering")} onPick={answerQuestion} onType={answerQuestionText} onStep={stepQuestion} attach={tab.on_host ? undefined : attachToAnswer} />
                   </div>}
                   {unreadQuestion && <div className="transcript-screen" role="group" aria-label={t("mobile.transcript.question")} data-testid="question-unread" data-live-question="">
                     <small>{t("mobile.transcript.question")}{isUntested("mobile.focus.questionUnread") && <> · {t("mobile.focus.untested")}</>}</small>

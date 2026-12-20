@@ -540,7 +540,11 @@ fn send(me: &Binding, args: &Value, ctx: &Context) -> Value {
             // never claims a wake.
             for pty in &ptys { (ctx.mark)(pty); }
             changed();
-            json!({"status": "queued", "id": id})
+            // `to` names the tab it went to, as tabs_list labels it: the
+            // chats show the call as "Messaged <label>".
+            let mut reply = json!({"status": "queued", "id": id});
+            if let Some(to) = &to { reply["to"] = json!((ctx.label)(to)); }
+            reply
         }
         Err(refusal) => refusal_reply(refusal),
     }

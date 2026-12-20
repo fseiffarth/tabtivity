@@ -1432,6 +1432,37 @@ describe("the Reader's live rows", () => {
     expect(group.querySelector(".terminal-reader-recommended")?.textContent).toBe("Recommended");
   });
 
+  it("makes a web address in a question a link that opens only through the ask", async () => {
+    term = fakeTerminal([
+      "> pick a look", "",
+      "☐ Thread look", "",
+      "Which look? (Canvas: https://example.com/canvas/abc) Today they arc.", "",
+      "❯ 1. Under-rail", "     Lanes under the tabs (https://example.com/rail).",
+      "  2. Low arc www.example.com/arc", "     Today's curve.",
+      "", "Enter to select · ↑/↓ to navigate · Esc to cancel",
+    ]);
+    registerTerminal("p:agent-1", term);
+    const onOpenUrl = vi.fn();
+    render(<TerminalReaderView host={host} ptyId="p:agent-1" scope="p" tabKey="agent-1" cwd="/p" visible focused onOpenUrl={onOpenUrl} />);
+    const group = await screen.findByRole("group", { name: "Waiting for your answer" });
+    const ask = group.querySelector(".terminal-reader-question-ask")!;
+    // Plain text as written: the link's own text, the bracket after it outside.
+    expect(ask.textContent).toBe("Which look? (Canvas: https://example.com/canvas/abc) Today they arc.");
+    const link = within(group).getByRole("link", { name: "https://example.com/canvas/abc" });
+    written.length = 0;
+    fireEvent.click(link);
+    expect(onOpenUrl).toHaveBeenCalledWith("https://example.com/canvas/abc");
+    // An address in an option's description is a link too, and its click
+    // asks to open it rather than answering with the row.
+    fireEvent.click(within(group).getByRole("link", { name: "https://example.com/rail" }));
+    expect(onOpenUrl).toHaveBeenLastCalledWith("https://example.com/rail");
+    // …and one in an option's label.
+    fireEvent.click(within(group).getByRole("link", { name: "www.example.com/arc" }));
+    expect(onOpenUrl).toHaveBeenLastCalledWith("https://www.example.com/arc");
+    await act(async () => {});
+    expect(written).toEqual([]);
+  });
+
   it("keeps every paragraph of an agent's question under its header as the question", async () => {
     // Only the paragraph over the rows was read as the question: the header
     // and the first paragraph landed in the unwrapped context box.

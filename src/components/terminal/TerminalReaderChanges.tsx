@@ -148,7 +148,7 @@ interface NoteActions {
 
 /** One change, with its time and diff. The first existing edit opens on entry;
  * newly arriving edits stay folded and marked new until opened. */
-export const ChangeCard = memo(function ChangeCard({ change, cardKey, fresh, cursor, base, use24h, split, initialOpen, onOpenFile, onOpenDiff, onUnfold, notes = NO_NOTES, draft = null, onStartNote, onSaveNote = NO_SAVE, onCancelNote = NO_OP, onNoteText = NO_OP, onEditNote = NO_OP, onDeleteNote = NO_OP }: {
+export const ChangeCard = memo(function ChangeCard({ change, cardKey, fresh, cursor, base, use24h, split, initialOpen, reveal = 0, onOpenFile, onOpenDiff, onUnfold, notes = NO_NOTES, draft = null, onStartNote, onSaveNote = NO_SAVE, onCancelNote = NO_OP, onNoteText = NO_OP, onEditNote = NO_OP, onDeleteNote = NO_OP }: {
   change: FileChange;
   cardKey: string;
   fresh: boolean;
@@ -158,6 +158,9 @@ export const ChangeCard = memo(function ChangeCard({ change, cardKey, fresh, cur
   use24h: boolean;
   split: boolean;
   initialOpen: boolean;
+  /** Bumped to open the card: its file was picked (the chat's Diff, the file
+   * list), and a card that mounted folded must not show as an empty head. */
+  reveal?: number;
   /** Absent: the card draws no open buttons (the checkpoint scope's). */
   onOpenFile?: (path: string, newSubwindow: boolean) => void;
   onOpenDiff?: (path: string) => void;
@@ -169,6 +172,11 @@ export const ChangeCard = memo(function ChangeCard({ change, cardKey, fresh, cur
 } & Partial<NoteActions>) {
   const t = useT();
   const [open, setOpen] = useState(initialOpen);
+  useEffect(() => {
+    if (!reveal) return;
+    onUnfold(cardKey);
+    setOpen(true);
+  }, [reveal, onUnfold, cardKey]);
   // Without its final newline, which would parse as one more (empty) row.
   const files = useMemo(() => (open ? parseUnifiedDiff(change.diff.replace(/\n$/u, "")) : []), [open, change.diff]);
   // Word-level marks for every paired del/add line, shared by both layouts.
@@ -438,6 +446,12 @@ export function TerminalReaderChanges({ scope, ptyId, tab, cwd, visible, subagen
   const use24h = useUse24h();
   const [read, setRead] = useState<{ key: string; changes: AgentChanges } | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
+  /** When a file was last picked: its newest card opens (`reveal`). */
+  const [revealAt, setRevealAt] = useState(0);
+  const pickFile = useCallback((path: string | null) => {
+    setPicked(path);
+    if (path) setRevealAt(Date.now());
+  }, []);
   const [split, setSplit] = useState(true);
   const viewerPrefs = useSettingsStore((state) => state.settings?.viewer_prefs);
   const disabled = useMemo(() => disabledViewers(viewerPrefs), [viewerPrefs]);
@@ -515,8 +529,8 @@ export function TerminalReaderChanges({ scope, ptyId, tab, cwd, visible, subagen
     });
     if (!found) return;
     pickTaken.current = pick.at;
-    setPicked(found.path);
-  }, [pick, files]);
+    pickFile(found.path);
+  }, [pick, files, pickFile]);
   /** Newest first, keyed by the change itself so a card keeps its fold as
    * newer ones arrive above it. */
   const keyed = useMemo(() => {
@@ -682,10 +696,10 @@ export function TerminalReaderChanges({ scope, ptyId, tab, cwd, visible, subagen
       view: "changes",
       key: (action, e) => {
         const state = live.current;
-        return state ? changesSteerKey(state, action, e, { setCursor, setPicked, setSplit }) : "handled";
+        return state ? changesSteerKey(state, action, e, { setCursor, setPicked: pickFile, setSplit }) : "handled";
       },
     });
-  }, [steerId, visible]);
+  }, [steerId, visible, pickFile]);
   useEffect(() => {
     if (!cursorKey) return;
     const card = [...(rootRef.current?.querySelectorAll<HTMLElement>("[data-card-key]") ?? [])].find((el) => el.dataset.cardKey === cursorKey);
@@ -746,7 +760,7 @@ export function TerminalReaderChanges({ scope, ptyId, tab, cwd, visible, subagen
                 aria-selected={filter === file.path}
                 className={filter === file.path ? "active" : undefined}
                 title={file.path}
-                onClick={() => setPicked(filter === file.path ? null : file.path)}
+                onClick={() => pickFile(filter === file.path ? null : file.path)}
               >
                 <span className="terminal-changes-path"><strong>{shown}</strong></span>
                 {file.count > 1 && <small><CloseIcon />{file.count}</small>}
@@ -773,6 +787,7 @@ export function TerminalReaderChanges({ scope, ptyId, tab, cwd, visible, subagen
               use24h={use24h}
               split={split}
               initialOpen={index === 0 && !freshCards?.has(key)}
+              reveal={filter && index === 0 && !freshCards?.has(key) ? revealAt : 0}
               onOpenFile={openFile}
               onOpenDiff={openDiff}
               onUnfold={unfold}

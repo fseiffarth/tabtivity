@@ -1907,6 +1907,7 @@ span.files-close { background:transparent; }
 .question-ask { display:grid; gap:6px; padding:0 4px 2px; }
 .question-ask .readable-line { padding-left:0; text-indent:0; color:#e7e9f2; font:500 .95rem/1.45 Inter,ui-sans-serif,system-ui,sans-serif; }
 .question-ask .readable-line .b { font-weight:600; }
+.question-ask .md-link[data-href], .question-list .md-link[data-href] { color:#b7c9ff; text-decoration:underline; text-underline-offset:2px; overflow-wrap:anywhere; cursor:pointer; }
 /* The headers of the questions an agent asks, as Claude Code's tab row names
    them (`readQuestionTabs`): the sheet's title, and an answered one ticked
    and quieter. */
@@ -2261,6 +2262,9 @@ span.files-close { background:transparent; }
    picture is the bubble, its words a caption under it (InboxAlbum). */
 .readable-turn.user.with-files { width:min(78%,300px); padding:3px; }
 .readable-turn.user.with-files > .transcript-md { padding:5px 9px 0; }
+/* A caption the words put before a picture ("this @shot, then that @shot")
+   keeps clear of the picture under it, as one under a picture does. */
+.readable-turn.user.with-files > .transcript-md + .inbox-album { margin-top:6px; }
 .readable-turn.user.with-files > .transcript-time,.readable-turn.user.with-files > .transcript-cut,.readable-turn.user.with-files > .transcript-send-state { padding:0 9px 3px; margin-right:0; }
 .inbox-album { display:grid; gap:3px; }
 .readable-turn.user .outbox-post-album { border-radius:13px 13px 2px 13px; background:#17142c; }

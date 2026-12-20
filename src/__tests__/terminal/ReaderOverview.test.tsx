@@ -4,6 +4,7 @@ import { createRef } from "react";
 import { ReaderOverview, overviewFileGroups, readerOutline } from "../../components/terminal/ReaderOverview";
 import type { DockAgent } from "../../lib/agents/subagentDock";
 import { entryFileUse, type ReaderFile } from "../../components/terminal/TerminalReaderFiles";
+import type { ToolAction } from "../../../mobile-web/src/terminal/workSteps";
 
 afterEach(cleanup);
 
@@ -29,7 +30,7 @@ function overview(props: Partial<Parameters<typeof ReaderOverview>[0]> = {}, lis
 }
 
 // A group's rows, without the heading that folds it.
-const texts = (root: HTMLElement) => within(root).getAllByRole("button").filter((row) => !row.hasAttribute("aria-expanded")).map((row) => row.querySelector(".reader-overview-text")?.textContent ?? row.textContent);
+const texts = (root: HTMLElement) => within(root).getAllByRole("button").filter((row) => !row.hasAttribute("aria-expanded") && !row.classList.contains("reader-overview-lines")).map((row) => row.querySelector(".reader-overview-text")?.textContent ?? row.textContent);
 const rows = (name: string) => texts(screen.queryByRole("region", { name }) ?? screen.getByRole("group", { name }));
 const line = () => texts(screen.getByRole("group", { name: "In this chat" }));
 const headings = () => texts(screen.getByRole("group", { name: "In this answer" }));
@@ -69,7 +70,7 @@ describe("the Chat's session overview", () => {
     expect(screen.getByRole("button", { name: "Old heading" }).getAttribute("aria-current")).toBeNull();
   });
 
-  it("lists the edited files under Changed with their lines and opens Diffs at one", () => {
+  it("lists the edited files under Changed with their lines and opens Diffs at one the list lacks", () => {
     const onDiff = vi.fn();
     const diffs = Array.from({ length: 9 }, (_, i) => ({ path: `src/d${i}.ts`, edits: 1, added: i, removed: 1 }));
     overview({ diffs, onDiff });
@@ -93,7 +94,13 @@ describe("the Chat's session overview", () => {
     expect(rows("Read")).toEqual(["seen.ts"]);
     expect(rows("Mentioned")).toEqual(["named.ts", "plain.ts"]);
     expect(document.querySelector(".reader-overview-group.read")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /both\.ts/ }));
+    // An edited file of the list: its name opens the file, its lines Diffs.
+    fireEvent.click(screen.getByRole("button", { name: "both.ts" }));
+    expect(onFile).toHaveBeenCalledWith(files[4].entry);
+    expect(onDiff).not.toHaveBeenCalled();
+    const lines = screen.getByRole("button", { name: /Show the changes in Diffs · both\.ts/ });
+    expect(lines.textContent).toBe("+3 −0");
+    fireEvent.click(lines);
     expect(onDiff).toHaveBeenCalledWith("both.ts");
     // A changed file with no diff to open (no Diffs tab) opens in Data.
     fireEvent.click(screen.getByRole("button", { name: "edited.ts" }));
@@ -104,8 +111,16 @@ describe("the Chat's session overview", () => {
     const files = [{ entry: { name: "a.ts", path: "/p/src/a.ts", extension: ".ts" }, label: "src/a.ts", from: "named", use: "changed" } as unknown as ReaderFile];
     const groups = overviewFileGroups(files, [{ path: "src/a.ts", full: "/p/src/a.ts", edits: 2, added: 1, removed: 1 }, { path: "gone.md", edits: 1, added: 0, removed: 4 }]);
     expect(groups.changed.map((row) => [row.name, row.title, !!row.file, !!row.diff])).toEqual([["a.ts", "src/a.ts", true, true], ["gone.md", "gone.md", false, true]]);
+    expect(groups.created).toEqual([]);
     expect(groups.read).toEqual([]);
     expect(groups.mentioned).toEqual([]);
+  });
+
+  it("puts a file the chat made under Created, not Changed", () => {
+    const files = [{ entry: { name: "canvas.json", path: "/p/canvas.json", extension: ".json" }, label: "canvas.json", from: "named", use: "changed" } as unknown as ReaderFile];
+    const groups = overviewFileGroups(files, [{ path: "canvas.json", full: "/p/canvas.json", edits: 1, added: 1, removed: 0, created: true }, { path: "a.ts", edits: 1, added: 2, removed: 1 }]);
+    expect(groups.created.map((row) => [row.name, !!row.file, !!row.diff])).toEqual([["canvas.json", true, true]]);
+    expect(groups.changed.map((row) => row.name)).toEqual(["a.ts"]);
   });
 
   it("opens files and subagents, those at work first, and folds the rest", () => {
@@ -140,6 +155,42 @@ describe("the Chat's session overview", () => {
     const again = within(screen.getByRole("group", { name: "Mentioned" })).getByRole("button", { expanded: false });
     fireEvent.click(again);
     expect(screen.getByRole("button", { name: "named.ts" })).toBeTruthy();
+    localStorage.clear();
+  });
+
+  it("lists the chat's tool actions folded at first, newest first, each a way to its work block", () => {
+    localStorage.clear();
+    const list = chat();
+    const block = document.createElement("section");
+    block.dataset.workBlock = "b1";
+    block.scrollIntoView = vi.fn();
+    list.append(block);
+    const call = (tool: string, text: string, more: Partial<ToolAction["step"]> = {}) => ({ tool, text, running: false, error: false, ...more });
+    const actions: ToolAction[] = [
+      { key: "a", block: "b1", step: call("tab_rename", "Skip gates") },
+      { key: "b", block: "b1", step: call("tabs_send", "Skip the gates", { facts: { to: "Inbox formatting" } }) },
+      { key: "c", block: "b1", step: call("tabs_send", "Rebasing", { facts: { to: "all" } }) },
+      { key: "d", step: call("git_push", "git_push", { error: true }) },
+    ];
+    overview({ actions }, list);
+    const section = screen.getByRole("region", { name: "Actions" });
+    const heading = within(section).getByRole("button", { expanded: false });
+    expect(heading.textContent).toContain("4");
+    expect(within(section).queryByText(/Messaged/)).toBeNull();
+    fireEvent.click(heading);
+    const rows = within(section).getAllByRole("button").filter((row) => row !== heading);
+    expect(rows.map((row) => row.querySelector(".reader-overview-text")?.textContent)).toEqual([
+      "git_push", "Messaged all tabs", "Messaged Inbox formatting", "Renamed this tab to “Skip gates”",
+    ]);
+    // The words a message carried beside it; a call no block draws stays put.
+    expect(rows[2].querySelector("small")?.textContent).toBe("Skip the gates");
+    expect((rows[0] as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(rows[3]);
+    expect(block.scrollIntoView).toHaveBeenCalled();
+    // Opened, it stays open in the next pane.
+    cleanup();
+    overview({ actions }, chat());
+    expect(within(screen.getByRole("region", { name: "Actions" })).getByRole("button", { expanded: true })).toBeTruthy();
     localStorage.clear();
   });
 

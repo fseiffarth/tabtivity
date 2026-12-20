@@ -83,6 +83,20 @@ describe("the Reader's inbox previews", () => {
     expect(bubble?.textContent).not.toContain(NAMES.inboxDir);
   });
 
+  it("gives each captioned picture a row of its own, never beside its words", async () => {
+    const SECOND = "20261015-101503-other.png";
+    sent = `/design adapt tab hover to current style ${ref(PNG)} also project pill hover ${ref(SECOND)}`;
+    mount();
+    await screen.findByRole("button", { name: /shot\.png/u });
+    const bubble = document.querySelector(".terminal-reader-turn.user.with-files");
+    const rows = bubble?.querySelectorAll(":scope > .terminal-reader-album-row") ?? [];
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(row.querySelector(".inbox-album")).not.toBeNull();
+    expect([...(bubble?.children ?? [])].map((child) => child.className.split(" ")[0])).toEqual(
+      ["", "terminal-reader-album-row", "", "terminal-reader-album-row", "terminal-reader-time"],
+    );
+  });
+
   it("opens a file in its viewer tab on a click", async () => {
     mount();
     const picture = await screen.findByRole("button", { name: /shot\.png/u });

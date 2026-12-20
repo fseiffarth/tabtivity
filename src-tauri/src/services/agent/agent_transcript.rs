@@ -255,6 +255,11 @@ pub struct StepFacts {
     pub added: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub removed: Option<u64>,
+    /// An edit or write that made a new file, where the CLI's record says so
+    /// (Claude's `create`, Codex's `add`, Gemini's `isNewFile`): the chat
+    /// overview lists the file under Created, not Changed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub created: bool,
     /// How many hits a search found (matches, or files a glob listed).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matches: Option<u64>,
@@ -284,6 +289,10 @@ pub struct StepFacts {
     /// phone's API drops it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full: Option<String>,
+    /// A message to another tab (`tabs_send`): where it went, `all` for the
+    /// board, else the tab's label as the reply named it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
     /// The call id of a step with output, kept until [`steps::bound_steps`]
     /// knows whether its detail stays; never sent.
     #[serde(skip)]

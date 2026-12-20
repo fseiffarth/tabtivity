@@ -282,7 +282,7 @@ export function WorkBlockCard({ block, live, renderText, renderSubject, onDiff, 
   };
 
   return (
-    <section ref={rootRef} className={`work-block${open ? " open" : ""}${live ? " live" : ""}`} aria-label={t("terminal.reader.work.region")} onKeyDown={keys ? onKey : undefined}>
+    <section ref={rootRef} data-work-block={block.key} className={`work-block${open ? " open" : ""}${live ? " live" : ""}`} aria-label={t("terminal.reader.work.region")} onKeyDown={keys ? onKey : undefined}>
       <div className="work-block-head">
         <button type="button" className="work-block-toggle" aria-expanded={open} onClick={() => {
           if (live) liveFolded = open;

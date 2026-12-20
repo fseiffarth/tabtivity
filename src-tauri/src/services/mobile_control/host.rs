@@ -6017,6 +6017,7 @@ fn mask_steps(transcript: &mut crate::services::agent_transcript::AgentTranscrip
         if let Some(facts) = entry.step.as_mut() {
             // The whole output is the desktop Chat's alone.
             facts.full = None;
+            facts.to = facts.to.take().map(|to| shell_mask::mask_command(&to, folders));
             facts.command = facts.command.take().map(|command| shell_mask::mask_command(&command, folders).chars().take(PHONE_STEP_COMMAND_CHARS).collect());
             facts.detail = facts.detail.take().map(|detail| {
                 let masked: Vec<String> = detail.lines().map(|line| shell_mask::mask_command(line, folders)).collect();

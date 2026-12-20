@@ -232,6 +232,8 @@ export interface EditedFile {
   edits: number;
   added: number;
   removed: number;
+  /** Its first finished edit in these turns made it a new file. */
+  created?: true;
 }
 
 /** The files the turns' finished edits changed, the last one edited first:
@@ -250,10 +252,40 @@ export function editedFiles(turns: readonly TranscriptTurn[]): EditedFile[] {
         edits: (was?.edits ?? 0) + 1,
         added: (was?.added ?? 0) + (step.facts?.added ?? 0),
         removed: (was?.removed ?? 0) + (step.facts?.removed ?? 0),
+        ...((was ? was.created : step.facts?.created) ? { created: true as const } : {}),
       });
     }
   }
   return [...files.values()].reverse();
+}
+
+/** A tool call the desktop overview lists under Actions: `block` is the key
+ * of the work block that draws it, where one does. */
+export interface ToolAction {
+  key: string;
+  block?: string;
+  step: TurnStep;
+}
+
+/** Tools that only look something up: no action of the chat's. */
+const LOOKUP = /^(?:toolsearch|tab_get_info)$|_(?:list|status|read|inbox|files|search|topics|runs?|alerts)$/;
+
+/** What the turns did beyond reading, searching, running and editing (the
+ * Files list and the shell lines show those): messages to other tabs, a new
+ * tab name, a push, any other tool that acts, oldest first. Look-ups and
+ * running calls are left out. */
+export function toolActions(turns: readonly TranscriptTurn[], blocks: readonly WorkBlock[]): ToolAction[] {
+  const actions: ToolAction[] = [];
+  let at = 0;
+  turns.forEach((turn, index) => {
+    while (at < blocks.length && blocks[at].last < index) at += 1;
+    const block = blocks[at] && blocks[at].first <= index ? blocks[at].key : undefined;
+    (turn.steps ?? []).forEach((step, n) => {
+      if (step.running || stepKind(step.tool) !== "other" || LOOKUP.test(step.tool.toLowerCase())) return;
+      actions.push({ key: `${turn.key}:${n}`, block, step });
+    });
+  });
+  return actions;
 }
 
 /** The block each turn index starts, and the indexes a block covers past its
