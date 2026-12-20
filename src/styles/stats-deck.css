@@ -1484,6 +1484,14 @@
 
 .deck-presenter-bar:hover { opacity: 1; }
 
+/* The marker/laser toolbar sits at the slide area's bottom-right, but the bar
+   is centred on the whole window and drawn above it: with the notes column
+   open that corner lands mid-window, under the bar. Lift it clear of the bar
+   (bottom 14px + 24px buttons + padding + border, then a 10px gap). */
+.deck-presenter-stage .presentation-toolbar {
+  bottom: calc(14px + 24px + 2 * var(--space-1) + 2px + 10px);
+}
+
 .deck-presenter-bar button {
   min-width: 26px;
   height: 24px;
