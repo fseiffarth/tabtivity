@@ -470,7 +470,18 @@ const FOOTER_HINT = /^\s*(?:\? for shortcuts|esc to cancel|Press up to edit queu
  * you · alt+[ agents`). Neither belongs to the model, so both are cut off the
  * row before it is read. The key hint alone (`alt+[ agents`) is cut too. */
 const AGENT_VIEW_TAIL = /(?:\s+·)?\s+(?:⚑\s*\d+\s+needs you(?:\s+·\s+alt\+\S+\s+agents)?|alt\+\S+\s+agents)\s*$/u;
-const withoutAgentViewTail = (text: string): string => text.replace(AGENT_VIEW_TAIL, "");
+/** What the footer says while subagents run, after the model: 1.6.0 `1
+ * subagent(s)`, 1.6.1 `1 subagent · /agents` / `2 subagents · /agents` (and no
+ * count at all in a pane under about 50 columns). Not the model's, so it is
+ * cut like the Agent View's tail, in either order beside it. */
+const SUBAGENT_TAIL = /(?:\s+·)?\s+\d+\s+subagents?(?:\(s\))?(?:\s+·\s+\/agents)?\s*$/u;
+function withoutAgentViewTail(text: string): string {
+  for (let cut = text; ; ) {
+    const next = cut.replace(AGENT_VIEW_TAIL, "").replace(SUBAGENT_TAIL, "");
+    if (next === cut) return cut;
+    cut = next;
+  }
+}
 /** The effort levels `agy --effort` takes. `max` has its own gauge colour
  * since at least 1.2.14, 1.3 added `xhigh` and 1.5.27's `--help` added `none`
  * (a model without that stop clamps it to its lowest, so a footer says `low`);

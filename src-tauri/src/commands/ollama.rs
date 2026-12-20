@@ -4216,7 +4216,7 @@ fn no_tools_refusal(label: &str, model: &str) -> String {
 
 /// The blocking body of [`prepare_local_agent`]. Vibe sends its own tools
 /// (`read_file`, `bash`, `run_typescript`, …) with every request and 3.1.5 to
-/// 3.2.4 have no setting that stops it (`enabled_tools = ["__no_tools__"]` only
+/// 3.2.7 have no setting that stops it (`enabled_tools = ["__no_tools__"]` only
 /// denies their calls), so a model Ollama says has no `tools` capability is
 /// refused here, as every other tool-calling agent is ([`local_launch`]); one it
 /// cannot say anything about runs with them on.
@@ -4514,7 +4514,7 @@ fn runtime_drivers(model: Option<String>, runtime_id: &str) -> Vec<LocalDriverIn
         .iter()
         .map(|d| row(d.id, d.label, d.bin, launch::wiring_needs(d.runtime), d.needs_tools, d.heavy_harness))
         // vibe drives its model through tool calls like the rest: it sends its own tools
-        // whatever its config says (3.1.5 to 3.2.4).
+        // whatever its config says (3.1.5 to 3.2.7).
         .chain(std::iter::once(row("vibe", "Mistral (vibe)", "vibe", Ok(crate::services::local_drivers::VIBE_RUNTIME_NEEDS), true, false)))
         .collect()
 }

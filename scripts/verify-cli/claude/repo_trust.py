@@ -87,7 +87,7 @@ def run_case(case, label, binp, port):
         plain = t.plain()
         lines = [ln.strip() for ln in plain.splitlines()]
         marked = [ln for ln in lines if ln.startswith("❯ ")]
-        asks = "Yes, I trust this folder" in plain
+        asks = "Yes, I trust this folder" in plain or "Trust this repository?" in plain  # 2.1.353 words the question so
         with open(os.path.join(out, "result.txt"), "w") as f:
             f.write(f"question: {asks}\nhighlighted: {marked}\n")
         print(case, "question" if asks else "no question", marked)

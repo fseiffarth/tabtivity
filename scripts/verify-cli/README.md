@@ -134,7 +134,13 @@ gives its usage.
   dotfiles repo): 2.1.352's approval of `git status` there names `claude --permission-mode manual`
   as the way to trust it. `startup.py tasks` runs a Python sleep (2.1.349 stopped blocking a long
   `sleep`, so the old `sleep 45` task now ran) and adds `done`, `/tasks` after it finished;
-  `otel.py … err` is a refused turn's span.
+  `otel.py … err` is a refused turn's span. `repo_trust.py` also knows 2.1.353's short
+  "Trust this repository?" question (`question: True`), which a trusted folder in an untrusted
+  repository gets in place of 2.1.352's long "Accessing workspace:" screen. `mcpset.py <label>
+  <bin> <port> [case…]` (no login, stub model) runs the Tabby assistant's Claude launch
+  (`assistant`, `bare`, `local`; `plain` is the baseline with the user's own MCP server) and
+  writes the `system/init` message's tools and MCP servers to `<label>/mcpset/<case>/init.json`:
+  what `--strict-mcp-config` lets load (2.1.353 words it as also keeping built-in servers).
 - **Hook delivery** (`inject.py` in `claude/`, `codex/`, `copilot/`): `inject.py <label>
   <bin> <port> [case…]` registers a hook that prints `STUBMARK-<WORD>`, runs a `-p`/`exec` turn
   that calls one tool (`STUB:CALL`) against the stub and prints, per model request, the markers it
@@ -207,6 +213,14 @@ gives its usage.
   per turn and the plugin's record and `<uid>.turn` word. `cache.py <label> <bin>
   <port> full|mini [cached]` has the stub report cached tokens and captures the
   status rows 2.6 extends (`80% cache`, `$0.00 sub`) at 120, 80, 60 and 40 columns.
+  `extras.sh <label> <bin> <port>` runs the Chat-facing probes round.sh leaves
+  out (`chat_send`, `queue`, `takeback` in full and mini, `subagent_stop`,
+  `scrollback --standalone`, `picture`; nine ports from `<port>`) into
+  `extra-<label>-A.log`/`-B.log`. Probes reuse a label's homes: compare an old
+  binary under a fresh label, or a stale home reads as a version difference.
+  `shelloutput.py <label> <bin> <port>` (no tmux) prints a shell call's env
+  (`TERM=dumb`, `NO_COLOR`, pager defaults since 2.6.4) and the head/tail cut a
+  20000-line output is stored with.
   `takeback.py <label> <bin> <port> full|mini [case…]` holds an answer
   (`STUB:SLOW`), presses the Chat's Stop on it before the first token and
   reads what 2.4.2 hands back into the box, whether the session still stores
@@ -265,6 +279,8 @@ gives its usage.
   Alt+]), `agy agentview` and `agentViewOnStart`, and holds an approval to
   capture the footer's `⚑ 1 needs you · alt+[ agents` tail at any width
   (run it at 100, 60 and 44).
+  `subagent.py <label> <bin> <port> [cols] [rows]` (1.6.1) holds a subagent with `STUB:SLOW` and prints the footer's
+  `· 1 subagent · /agents` count at a width (run at 100, 60, 44), for `antigravityFooter`'s tail cut.
   `stub_gemini.py` forces the tool calls (`STUB:CALL <tool> <json>`).
   `steps.py <label> <bin> <port> [cols]` forces an `update_steps` call and
   holds the turn, for the step checklist (1.5.16) above the input box, and
@@ -362,6 +378,11 @@ gives its usage.
   goes before `exec`), and writes `events.txt` (hook events with payload keys) and `rollout.txt`
   (record and payload types with keys); diff two labels. Run it with `-X utf8`; `-I` ignores
   `PYTHONUTF8`, so `tools_offered.py` needs `python -I -X utf8` on Windows too.
+  `launch_warnings.py <label> <bin> [key=value…]` launches the TUI once per `-c`
+  override the app passes (offline, no model call) and prints the startup
+  warnings each adds over a bare launch (0.179.0: `-c/--config is deprecated
+  for model_reasoning_effort`, `web_search`, `approvals_reviewer`; the other keys
+  stay quiet). Run it for the old and the new label.
 
 - **Copilot** (`copilot/`): `round.sh <label> <bin> <port>` runs every probe
   below for one binary into `probe-<label>.log` (five ports from `<port>`);
@@ -441,6 +462,9 @@ gives its usage.
   against the stub): the local-model config and the tools a request offers, `VIBE_ACTIVE_MODEL`,
   `.vibe/AGENTS.md`, a dump hook of every type, `--session-id`/`--resume <id>`/the refusal and
   the store's `CURRENT`. It cannot show a TUI screen or run the app's `sh` session hook.
+  `approval.py <label> <bin> <port>` forces two `bash` calls on the stub (one with
+  only a `command`, one that also names a `description`, which 3.2.7 shows above the
+  command) and saves each open approval dialog as a frame for `frames.probe.ts`.
 
 - **Muse** (`muse/`): `resume.py <label> <bin>` writes the app's session
   hook (through the ignored test `writes_the_hook_for_a_probe`) into a scratch

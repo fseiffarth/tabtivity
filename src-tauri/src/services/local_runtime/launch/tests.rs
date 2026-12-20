@@ -353,7 +353,7 @@ fn a_runtime_vibe_spawn_gets_the_runtime_home_and_drops_the_renderers_vibe_env()
     assert!(home.join("hooks.toml").exists());
 }
 
-/// Vibe sends its own tools whatever its config says (3.1.5 to 3.2.4), so a
+/// Vibe sends its own tools whatever its config says (3.1.5 to 3.2.7), so a
 /// runtime that says the model has none gets no Mistral tab: the spawn is
 /// refused with the code the menus word, and nothing is written. A runtime that
 /// cannot say (a generic server) and a model that has tools both start.
