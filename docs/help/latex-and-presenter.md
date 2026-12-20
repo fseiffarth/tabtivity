@@ -146,6 +146,42 @@ Switch on **Deck presenter** in **Settings → System → Experimental**. Then:
   its tab closed while it came up), a second line says so after a few
   seconds. Press Esc to close it.
 
+### Writing speaker notes into the deck file
+
+An agent (or you, in a text tab) can write or change a deck's speaker notes
+directly in `<name>.tabdeck.json`. The file is plain JSON, two-space indented:
+
+```json
+{
+  "version": 1,
+  "base": "talk.pdf",
+  "slides": [
+    { "id": "s1k3fq", "anchor": { "page": 1, "line": 12 }, "objects": [],
+      "notes": "Greet the room.\nSay what the talk is about.", "transition": "none" },
+    { "id": "s2w8zm", "anchor": { "page": 2 }, "objects": [], "notes": "",
+      "transition": "none" }
+  ]
+}
+```
+
+- Each entry of `slides` is one slide; its `anchor.page` is the 1-based page
+  of the base PDF it shows. `notes` is that slide's speaker notes: plain text,
+  `\n` for a new line, no Markdown or LaTeX. An empty string means no notes.
+- To change notes, edit only the `notes` strings. Keep every other field and
+  key as it is (ids, `anchor`, `objects`, `transition`, `skip`, `theme`,
+  `detached`, …) and keep the slides in their order.
+- A Beamer frame with overlays makes several pages, so several slides: put
+  each note on the page where it should show. The `\note{…}` import in
+  **Notes** mode does this matching for you, if the notes are in the source.
+- A deck that was never opened may have fewer slides than the PDF has pages;
+  open it once in Tabtivity to fill in one slide per page before writing
+  notes for the missing pages. A file that is not valid JSON does not open,
+  so check it parses after editing.
+- An open deck picks up the change within a few seconds and says it was
+  reloaded. If you have unsaved edits in it at that moment, it keeps yours
+  and asks whether to reload instead. During a talk the change shows once the
+  talk ends.
+
 For a plain PDF without editing, **Fullscreen** in the PDF toolbar is enough
 (see `pdf-and-markup`).
 
