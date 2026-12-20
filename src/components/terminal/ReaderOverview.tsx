@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useT } from "../../lib/i18n";
+import { storageKey } from "../../lib/brand";
 import type { FileEntry } from "../../lib/viewers/fileUtils";
 import type { DockAgent } from "../../lib/agents/subagentDock";
 import { basename } from "../../lib/paths";
@@ -7,7 +8,7 @@ import type { EditedFile } from "../../../mobile-web/src/terminal/workSteps";
 import { withoutInboxReferences } from "../../../mobile-web/src/terminal/inboxRefs";
 import { UntestedTag } from "../common/UntestedTag";
 import { FileIcon } from "../common/icons/FileIcon";
-import { AssistantIcon, CheckIcon, ChevronRightIcon } from "../common/icons/Icon";
+import { AssistantIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon } from "../common/icons/Icon";
 import type { ReaderFile, ReaderFileUse } from "./TerminalReaderFiles";
 
 /** The narrowest Reader that has room for the overview beside its chat. */
@@ -25,6 +26,19 @@ const FILE_GROUPS = [
   ["read", "terminal.reader.overviewRead"],
   ["mentioned", "terminal.reader.overviewMentioned"],
 ] as const;
+
+/** The Files groups folded shut: a click on a group's heading folds it or
+ *  opens it, and the choice outlives the pane. */
+const FOLDED_GROUPS_KEY = storageKey("readerOverviewFolded");
+
+function readFoldedGroups(): ReadonlySet<ReaderFileUse> {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(FOLDED_GROUPS_KEY) ?? "[]");
+    return new Set(Array.isArray(saved) ? FILE_GROUPS.map(([use]) => use).filter((use) => saved.includes(use)) : []);
+  } catch {
+    return new Set();
+  }
+}
 
 /** A file the chat's edits changed, as the overview gets it: `full` is the
  *  path its row in `files` has, where it has one. */
@@ -142,6 +156,17 @@ export function ReaderOverview({ listRef, turns, pending, agents, onAgent, files
   const [active, setActive] = useState(0);
   const [activeHeading, setActiveHeading] = useState(-1);
   const [all, setAll] = useState<ReadonlySet<string>>(() => new Set());
+  const [folded, setFolded] = useState(readFoldedGroups);
+  const fold = (use: ReaderFileUse) => setFolded((was) => {
+    const next = new Set(was);
+    if (!next.delete(use)) next.add(use);
+    try {
+      localStorage.setItem(FOLDED_GROUPS_KEY, JSON.stringify([...next]));
+    } catch {
+      // Unsaved, it still folds for this pane.
+    }
+    return next;
+  });
   const promptsRef = useRef(prompts);
   // Two numbers, so a scroll that changes neither renders nothing.
   const follow = useCallback(() => {
@@ -230,10 +255,16 @@ export function ReaderOverview({ listRef, turns, pending, agents, onAgent, files
           {FILE_GROUPS.map(([use, title]) => {
             const group = fileGroups[use];
             if (!group.length) return null;
-            const shown = all.has(use) ? group : group.slice(0, FILES_SHOWN[use]);
+            const open = !folded.has(use);
+            const shown = !open ? [] : all.has(use) ? group : group.slice(0, FILES_SHOWN[use]);
             return (
               <div key={use} className={`reader-overview-group ${use}`} role="group" aria-label={t(title)}>
-                <h4><i aria-hidden="true" />{t(title)}<small>{group.length}</small></h4>
+                <h4>
+                  <button type="button" aria-expanded={open} title={t(open ? "terminal.reader.overviewFold" : "terminal.reader.overviewUnfold")} onClick={() => fold(use)}>
+                    {open ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
+                    <i aria-hidden="true" />{t(title)}<small>{group.length}</small>
+                  </button>
+                </h4>
                 {shown.map((row) => (
                   <button type="button" key={row.key} className="reader-overview-row" title={row.title}
                     onClick={() => {
@@ -245,7 +276,7 @@ export function ReaderOverview({ listRef, turns, pending, agents, onAgent, files
                     {row.diff && <small className="reader-overview-lines"><span className="added">+{row.diff.added}</span> <span className="removed">−{row.diff.removed}</span></small>}
                   </button>
                 ))}
-                {more(use, group.length - shown.length, group.length)}
+                {open && more(use, group.length - shown.length, group.length)}
               </div>
             );
           })}

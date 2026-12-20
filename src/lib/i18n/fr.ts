@@ -6994,6 +6994,8 @@ export const dict: Dict = {
   "terminal.reader.overviewChanged": "Modifiés",
   "terminal.reader.overviewRead": "Lus",
   "terminal.reader.overviewMentioned": "Mentionnés",
+  "terminal.reader.overviewFold": "Replier ce groupe",
+  "terminal.reader.overviewUnfold": "Afficher ce groupe",
   "terminal.reader.overviewEmpty": "Vos prompts, les sections de la réponse, les fichiers et les sous-agents s'affichent ici.",
   "terminal.reader.dockBlocked": "Répondez d'abord à la question de l'agent",
   "terminal.reader.dockQuestion": "L'agent pose une question",

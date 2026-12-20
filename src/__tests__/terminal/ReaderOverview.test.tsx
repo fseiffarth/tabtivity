@@ -28,7 +28,8 @@ function overview(props: Partial<Parameters<typeof ReaderOverview>[0]> = {}, lis
   return list;
 }
 
-const texts = (root: HTMLElement) => within(root).getAllByRole("button").map((row) => row.querySelector(".reader-overview-text")?.textContent ?? row.textContent);
+// A group's rows, without the heading that folds it.
+const texts = (root: HTMLElement) => within(root).getAllByRole("button").filter((row) => !row.hasAttribute("aria-expanded")).map((row) => row.querySelector(".reader-overview-text")?.textContent ?? row.textContent);
 const rows = (name: string) => texts(screen.queryByRole("region", { name }) ?? screen.getByRole("group", { name }));
 const line = () => texts(screen.getByRole("group", { name: "In this chat" }));
 const headings = () => texts(screen.getByRole("group", { name: "In this answer" }));
@@ -124,6 +125,22 @@ describe("the Chat's session overview", () => {
     expect(rows("Subagents (2)")).toEqual(["At work", "Done one"]);
     fireEvent.click(screen.getByText("Done one"));
     expect(onAgent).toHaveBeenCalledWith(agents[0]);
+  });
+
+  it("folds a Files group from its heading and remembers it", () => {
+    localStorage.clear();
+    const files = [{ entry: { name: "named.ts", path: "/p/named.ts" }, label: "named.ts", from: "named" }] as unknown as ReaderFile[];
+    overview({ files });
+    const heading = within(screen.getByRole("group", { name: "Mentioned" })).getByRole("button", { expanded: true });
+    fireEvent.click(heading);
+    expect(heading.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("button", { name: "named.ts" })).toBeNull();
+    cleanup();
+    overview({ files });
+    const again = within(screen.getByRole("group", { name: "Mentioned" })).getByRole("button", { expanded: false });
+    fireEvent.click(again);
+    expect(screen.getByRole("button", { name: "named.ts" })).toBeTruthy();
+    localStorage.clear();
   });
 
   it("says what will stand there while the chat is empty", () => {

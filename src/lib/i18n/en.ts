@@ -7194,6 +7194,8 @@ export const enSource = {
   "terminal.reader.overviewChanged": "Changed",
   "terminal.reader.overviewRead": "Read",
   "terminal.reader.overviewMentioned": "Mentioned",
+  "terminal.reader.overviewFold": "Fold this group",
+  "terminal.reader.overviewUnfold": "Show this group",
   "terminal.reader.overviewEmpty": "Your prompts, the answer's sections, the files and the subagents show up here.",
   "terminal.reader.dockBlocked": "Answer the agent's question first",
   "terminal.reader.dockQuestion": "The agent asks a question",
