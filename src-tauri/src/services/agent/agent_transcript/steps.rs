@@ -229,6 +229,7 @@ pub(super) fn claude_result(entry: &mut TranscriptEntry, block: &Value, record: 
         facts.detail = Some(head_lines(&text, DETAIL_LINES));
     }
     facts.detail = facts.detail.filter(|detail| !detail.trim().is_empty());
+    mark_full(&mut facts, block.get("tool_use_id").and_then(Value::as_str), &text);
     entry.error = error;
     entry.running = false;
     entry.step = Some(facts).filter(|facts| !facts.is_empty());
@@ -265,12 +266,13 @@ pub(super) fn codex_item(value: &Value) -> Vec<TranscriptEntry> {
             };
             let command = first_line(&command);
             let output = item["aggregated_output"].as_str().unwrap_or_default();
-            let facts = StepFacts {
+            let mut facts = StepFacts {
                 exit: item["exit_code"].as_i64(),
                 command: command.clone(),
-                detail: Some(tail_lines(output, DETAIL_LINES)),
+                detail: Some(tail_lines(output, DETAIL_LINES)).filter(|detail| !detail.trim().is_empty()),
                 ..Default::default()
             };
+            mark_full(&mut facts, item["id"].as_str(), output);
             let Some(mut entry) = step_entry("bash", command.as_deref(), at) else { return Vec::new() };
             if facts.exit.is_some_and(|code| code != 0) {
                 entry.error = true;
@@ -398,6 +400,8 @@ pub(crate) fn bound_steps(entries: &mut Vec<TranscriptEntry>) {
         let Some(len) = facts.detail.as_ref().map(String::len) else { continue };
         if len > budget {
             facts.detail = None;
+            // The whole output is still one click away.
+            facts.full = facts.call.clone();
             budget = 0;
         } else {
             budget -= len;
@@ -470,6 +474,74 @@ fn plain(text: &str) -> String {
         }
     }
     out
+}
+
+/// Note the call id `call` on a step whose detail came from `text`, and as
+/// [`StepFacts::full`] when that detail is not all of `text`. A step with no
+/// detail keeps none: there is nothing more to show.
+fn mark_full(facts: &mut StepFacts, call: Option<&str>, text: &str) {
+    let Some(call) = call.filter(|call| call_id_ok(call)) else { return };
+    let Some(detail) = facts.detail.as_deref() else { return };
+    let count = |text: &str| text.trim().chars().count();
+    if count(&plain(text)) > count(detail) {
+        facts.full = Some(call.to_string());
+    }
+    facts.call = Some(call.to_string());
+}
+
+/// A CLI's call id as the chats pass it back: short, letters, digits, `_`
+/// and `-` (Claude's `toolu_…`, Codex's `call_…`).
+pub(crate) fn call_id_ok(call: &str) -> bool {
+    (1..=128).contains(&call.len()) && call.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
+
+/// The longest output [`step_output`] answers, from the end.
+pub(crate) const FULL_OUTPUT_CHARS: usize = 512 * 1024;
+
+/// What one call gave back, whole ([`step_output`]).
+#[derive(Debug, Clone, Default, serde::Serialize, PartialEq, Eq)]
+pub struct StepOutput {
+    pub text: String,
+    /// It ran past [`FULL_OUTPUT_CHARS`]: `text` is its end.
+    pub cut: bool,
+}
+
+/// The whole output of the call `call` in the transcript at `path`: a
+/// Claude `tool_result`'s text or a Codex command's `aggregated_output`,
+/// without terminal escapes, its last [`FULL_OUTPUT_CHARS`] at most. `None`
+/// when the file holds no such call. Reads line by line and parses only the
+/// lines that name the id.
+pub fn step_output(path: &std::path::Path, kind: super::TranscriptKind, call: &str) -> Option<StepOutput> {
+    use std::io::BufRead;
+    if !call_id_ok(call) {
+        return None;
+    }
+    let file = std::fs::File::open(path).ok()?;
+    let mut found = None;
+    for line in std::io::BufReader::new(file).lines() {
+        let Ok(line) = line else { break };
+        if !line.contains(call) {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(line.trim()) else { continue };
+        let text = match kind {
+            super::TranscriptKind::Claude => claude_results(&value).into_iter().find(|(id, _)| id == call).map(|(_, block)| result_text(block)),
+            super::TranscriptKind::Codex => {
+                let item = &value["payload"]["item"];
+                (value["type"] == "event_msg" && value["payload"]["type"] == "item_completed" && item["id"].as_str() == Some(call))
+                    .then(|| item["aggregated_output"].as_str().or_else(|| item["stderr"].as_str()).unwrap_or_default().to_string())
+            }
+            _ => None,
+        };
+        // The last record of the call wins (a resumed session may repeat it).
+        if text.is_some() {
+            found = text;
+        }
+    }
+    let text = plain(&found?);
+    let text = text.trim_end();
+    let skip = text.chars().count().saturating_sub(FULL_OUTPUT_CHARS);
+    Some(StepOutput { text: text.chars().skip(skip).collect(), cut: skip > 0 })
 }
 
 /// The first `lines` lines of `text`, within [`DETAIL_CHARS`].

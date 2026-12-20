@@ -277,11 +277,23 @@ pub struct StepFacts {
     /// that run it left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dropped: Option<u64>,
+    /// On a step whose `detail` is not all of what the call gave back (cut
+    /// to its lines, or left out by a read's detail budget): the CLI's call
+    /// id, which the desktop Chat's "Show full output" reads the whole
+    /// output of (`agent_tab_step_output`, [`steps::step_output`]). The
+    /// phone's API drops it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full: Option<String>,
+    /// The call id of a step with output, kept until [`steps::bound_steps`]
+    /// knows whether its detail stays; never sent.
+    #[serde(skip)]
+    pub call: Option<String>,
 }
 
 impl StepFacts {
+    /// Nothing to show: the unsent call id alone does not count.
     pub fn is_empty(&self) -> bool {
-        *self == StepFacts::default()
+        *self == StepFacts { call: self.call.clone(), ..StepFacts::default() }
     }
 }
 
@@ -731,6 +743,34 @@ pub fn stored_chat_transcript(
         _ => None,
     };
     read.unwrap_or_else(|| AgentTranscript::unavailable(if subagent.is_some() { "no_subagent" } else { "read_failed" }))
+}
+
+/// The whole output of the call `call` in the tab's conversation — or in the
+/// earlier conversation `chat`, or `subagent`'s — for the desktop Chat's
+/// "Show full output" ([`StepFacts::full`]). Claude and Codex only (the CLIs
+/// whose steps carry the id); `None` for anything it cannot find.
+pub(crate) fn tab_step_output(
+    cmd: &str,
+    project_id: Option<&str>,
+    tab_dir: Option<&str>,
+    launch_id: &str,
+    chat: Option<&str>,
+    subagent: Option<&str>,
+    call: &str,
+) -> Option<steps::StepOutput> {
+    let kind = match cmd {
+        "claude" => TranscriptKind::Claude,
+        "codex" => TranscriptKind::Codex,
+        _ => return None,
+    };
+    if subagent.is_some_and(|token| !is_subagent_token(token)) || !steps::call_id_ok(call) {
+        return None;
+    }
+    let file = match chat {
+        Some(chat) => stored_chat_file(cmd, project_id, tab_dir, launch_id, chat, subagent)?,
+        None => conversation_file(cmd, project_id, launch_id, subagent)?,
+    };
+    steps::step_output(&file, kind, call)
 }
 
 /// What a Reader of the stored chat `chat` watches ([`watch_targets`] for it).

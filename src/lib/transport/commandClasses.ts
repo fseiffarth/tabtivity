@@ -111,6 +111,7 @@ export const COMMAND_CLASS_ROWS: readonly (readonly [string, CommandClass])[] = 
   ["agent_session_export_write", "core"],
   ["agent_cli_handoff_prepare", "core"],
   ["agent_tab_artifact", "core"],
+  ["agent_tab_step_output", "core"],
   ["agent_transcript_unwatch", "core"],
   ["agent_tab_undo_clear", "core"],
   ["agent_tab_resume_pinned", "core"],

@@ -1205,6 +1205,17 @@ export interface StepFacts {
   /** On the first step a read kept of a long run: the earlier calls of that
    * run it left out. */
   dropped?: number;
+  /** On a step whose `detail` is not all it gave back: the CLI's call id the
+   * desktop Chat reads the whole output by (`agent_tab_step_output`). Never
+   * on the phone's reads. */
+  full?: string;
+}
+
+/** What `agent_tab_step_output` answers: a call's whole output, or its last
+ * 512 KiB when `cut`. */
+export interface StepOutput {
+  text: string;
+  cut: boolean;
 }
 
 export interface TranscriptEntry {

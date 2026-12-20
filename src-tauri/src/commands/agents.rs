@@ -1550,6 +1550,47 @@ pub async fn agent_tab_artifact(
     .flatten()
 }
 
+/// The whole output of one tool call of the tab's conversation (`call`, a
+/// step's `full` id): the desktop Chat's "Show full output" under a cut
+/// detail. Takes `agent_tab_transcript`'s arguments for which conversation
+/// (`chat`, `subagent`; a remote project's tab reads the local copy of its
+/// host's conversation). `None` when the call is not found.
+#[cfg_attr(feature = "desktop", tauri::command)]
+#[allow(clippy::too_many_arguments)]
+pub async fn agent_tab_step_output(
+    agent: String,
+    project_id: Option<String>,
+    tab_dir: Option<String>,
+    session_id: String,
+    subagent: Option<String>,
+    chat: Option<String>,
+    remote_host: Option<String>,
+    host_model: Option<bool>,
+    call: String,
+    ctx: Ctx,
+) -> Option<crate::services::agent_transcript::steps::StepOutput> {
+    use crate::services::agent_transcript;
+    if !agent_transcript::steps::call_id_ok(&call) {
+        return None;
+    }
+    if chat.is_none() {
+        if let Some(copy) = host_tab_copy(&ctx, &agent, project_id.as_deref(), remote_host.as_deref(), &session_id, host_model).await {
+            // The host copy is the tab's own conversation only.
+            if subagent.is_some() {
+                return None;
+            }
+            let kind = host_transcript_kind(&agent);
+            return read_host_copy(copy, move |path| agent_transcript::steps::step_output(path, kind, &call)).await.flatten();
+        }
+    }
+    app_core::rt::spawn_blocking(move || {
+        agent_transcript::tab_step_output(&agent, project_id.as_deref(), tab_dir.as_deref(), &session_id, chat.as_deref(), subagent.as_deref(), &call)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 /// The stored conversation of the tab launched as `agent` with launch id
 /// `session_id` in `tab_dir` — its prompts and answers, read from the CLI's
 /// own transcript or session store (`services::agent_transcript`) for the

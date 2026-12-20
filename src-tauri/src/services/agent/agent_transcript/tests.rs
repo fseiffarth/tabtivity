@@ -2358,3 +2358,71 @@ fn a_chat_read_carries_copilots_tool_calls_as_steps() {
     assert_eq!(chat.entries[3].role.as_deref(), Some("read"));
     assert!(chat.entries[3].running);
 }
+
+#[test]
+fn a_cut_shell_output_names_its_call_and_reads_back_whole() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.jsonl");
+    let long: String = (1..=40).map(|n| format!("line {n}\n")).collect();
+    let call = |id: &str, command: &str| json!({"type": "assistant", "timestamp": "2026-12-19T10:00:00Z", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": id, "name": "Bash", "input": {"command": command}}]}});
+    let result = |id: &str, text: &str| json!({"type": "user", "timestamp": "2026-12-19T10:00:01Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": text}]}});
+    let lines = [
+        json!({"type": "user", "message": {"role": "user", "content": "go"}}),
+        call("toolu_LONG", "seq 40"),
+        result("toolu_LONG", &format!("\u{1b}[1m{long}\u{1b}[0m")),
+        call("toolu_SHORT", "echo hi"),
+        result("toolu_SHORT", "hi\n"),
+    ];
+    std::fs::write(&path, lines.iter().map(|line| format!("{line}\n")).collect::<String>()).unwrap();
+    let chat = read_transcript_in(&path, TranscriptKind::Claude, &Spawns::None, false, None, DEFAULT_LIMIT, true).unwrap();
+    let steps: Vec<&StepFacts> = chat.entries.iter().filter(|e| e.kind == "step").filter_map(|e| e.step.as_ref()).collect();
+    assert_eq!(steps.len(), 2);
+    // Cut to its last lines: the call id says the rest can be read.
+    assert_eq!(steps[0].detail.as_deref().map(|d| d.lines().count()), Some(steps::DETAIL_LINES));
+    assert_eq!(steps[0].full.as_deref(), Some("toolu_LONG"));
+    // All of it shown: nothing more to read.
+    assert_eq!((steps[1].detail.as_deref(), steps[1].full.as_deref()), (Some("hi"), None));
+    // The id is the only thing sent, never the unsent `call`.
+    let sent = serde_json::to_value(steps[0]).unwrap();
+    assert!(sent.get("call").is_none());
+    let whole = steps::step_output(&path, TranscriptKind::Claude, "toolu_LONG").unwrap();
+    assert_eq!(whole.text, long.trim_end());
+    assert!(!whole.cut);
+    assert!(steps::step_output(&path, TranscriptKind::Claude, "toolu_NONE").is_none());
+    // Not an id: refused before any read.
+    assert!(steps::step_output(&path, TranscriptKind::Claude, "toolu\"}").is_none());
+}
+
+#[test]
+fn a_cut_codex_command_reads_back_whole() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rollout.jsonl");
+    let long: String = (1..=30).map(|n| format!("test {n} ok\n")).collect();
+    let lines = [
+        json!({"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "test"}]}}),
+        json!({"type": "event_msg", "payload": {"type": "item_completed", "started_at_ms": 1, "completed_at_ms": 2, "item": {"type": "CommandExecution", "id": "call_7", "command": ["sh", "-c", "npm test"], "parsed_cmd": [], "status": "completed", "aggregated_output": long, "exit_code": 0}}}),
+    ];
+    std::fs::write(&path, lines.iter().map(|line| format!("{line}\n")).collect::<String>()).unwrap();
+    let chat = read_transcript_in(&path, TranscriptKind::Codex, &Spawns::None, false, None, DEFAULT_LIMIT, true).unwrap();
+    let facts = chat.entries.iter().find_map(|e| e.step.as_ref()).unwrap();
+    assert_eq!(facts.full.as_deref(), Some("call_7"));
+    assert_eq!(steps::step_output(&path, TranscriptKind::Codex, "call_7").unwrap().text, long.trim_end());
+}
+
+#[test]
+fn a_detail_the_budget_drops_still_offers_the_whole_output() {
+    let mut entries = vec![transcript_entry("prompt", "go", None).unwrap()];
+    for n in 0..60 {
+        let mut step = transcript_entry("step", &format!("cmd {n}"), None).unwrap();
+        step.role = Some("bash".into());
+        step.step = Some(StepFacts { detail: Some("x".repeat(1400)), call: Some(format!("toolu_{n}")), ..Default::default() });
+        entries.push(step);
+    }
+    steps::bound_steps(&mut entries);
+    let oldest = entries[1].step.as_ref().unwrap();
+    assert_eq!((oldest.detail.as_deref(), oldest.full.as_deref()), (None, Some("toolu_0")));
+    let newest = entries.last().unwrap().step.as_ref().unwrap();
+    assert!(newest.detail.is_some() && newest.full.is_none());
+}

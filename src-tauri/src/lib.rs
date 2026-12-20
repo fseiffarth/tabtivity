@@ -2846,6 +2846,7 @@ pub fn run() {
             commands::agents::agent_next_prompt,
             commands::agents::agent_session_export_write,
             commands::agents::agent_tab_artifact,
+            commands::agents::agent_tab_step_output,
             commands::agents::agent_cli_handoff_prepare,
             commands::agents::agent_tab_changes,
             commands::agents::agent_transcript_unwatch,
