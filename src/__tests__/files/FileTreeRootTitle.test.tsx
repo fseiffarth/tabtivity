@@ -26,7 +26,6 @@ vi.mock("../../stores/settings", () => {
 
 import { useProjectsStore } from "../../stores/projects";
 import { SidePanel } from "../../components/layout/SidePanel";
-import { SidePanelDockContext } from "../../components/files/SidePanelViewTitle";
 import { clearFileViewSnapshots } from "../../lib/projects/fileViewSnapshots";
 
 const mockUseProjectsStore = vi.mocked(useProjectsStore);
@@ -52,9 +51,7 @@ const entry = (name: string, dir = false, size = 0) => ({
 async function renderPanel(docked: boolean) {
   const r = await act(async () =>
     render(
-      <SidePanelDockContext.Provider value={docked}>
-        <SidePanel open={true} />
-      </SidePanelDockContext.Provider>,
+      <SidePanel open={true} railViewSwitcher={docked} />,
     ),
   );
   await screen.findByText("notes.txt");

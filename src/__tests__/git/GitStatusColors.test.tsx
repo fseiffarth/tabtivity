@@ -128,7 +128,7 @@ describe("git action buttons", () => {
     await act(async () => {
       result = render(<SidePanel open={true} />);
     });
-    await userEvent.setup().click(screen.getByRole("button", { name: "Git" }));
+    await userEvent.setup().click(screen.getByRole("button", { name: /^Git\b/ }));
     return result!;
   }
 
@@ -154,7 +154,7 @@ describe("git action buttons", () => {
     setupInvoke({ staged: 1 });
     await renderOpenPanel();
     await screen.findByTestId("commit-bar");
-    const flag = await screen.findByRole("button", { name: "Git" }).then((button) =>
+    const flag = await screen.findByRole("button", { name: /^Git\b/ }).then((button) =>
       button.querySelector(".toolbar-btn-flag"),
     );
     expect(flag).not.toBeNull();
@@ -217,7 +217,7 @@ describe("git change groups", () => {
     await act(async () => {
       result = render(<SidePanel open={true} />);
     });
-    await userEvent.setup().click(screen.getByRole("button", { name: "Git" }));
+    await userEvent.setup().click(screen.getByRole("button", { name: /^Git\b/ }));
     return result!;
   }
 

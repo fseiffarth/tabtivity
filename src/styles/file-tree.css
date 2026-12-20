@@ -333,28 +333,6 @@
   flex-shrink: 0;
 }
 
-/* Compact (docked subwindow) viewer: the Remote/Local switch alone, on its own
-   row where the stripped header would have been — above the Files/Git/Search/
-   Apps toolbar, so the compact viewer stacks in the same order as the right
-   panel. Left-aligned with the tree content below it. */
-.side-panel-source--compact {
-  padding: var(--space-1) 6px;
-  /* A docked subwindow viewer is narrow: the switch + the run-host picker do not
-     fit on one line at every width, and both were `flex-shrink: 0`, so the picker
-     ran out past the window's right border. Let the row wrap and let the picker
-     shrink (its label ellipsizes) rather than overflow. */
-  flex-wrap: wrap;
-  gap: 4px 6px;
-  min-width: 0;
-  overflow: hidden;
-}
-.side-panel-source--compact .side-panel-run-host {
-  margin-left: 0;
-  flex-shrink: 1;
-  min-width: 0;
-  max-width: 100%;
-}
-
 /* Remote/Local file-source switch in the panel header (remote SSH projects
    only). A live segmented control — deliberately shaped as a switch (grouped
    segments in an inset track), NOT a chip, so it can never be mistaken for one
@@ -443,36 +421,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/* One-click SSH logout beside the Remote/Local switch, shown only while SSH is
-   connected (moved here from the project pill). Same quiet chrome as the
-   switch; the danger tint only appears on hover, so a connected project isn't
-   shouting red at rest. */
-.side-panel-conn-logout {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: 6px;
-  padding: 2px 7px;
-  height: 18px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-secondary);
-  font-family: inherit;
-  font-size: var(--text-sm);
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  line-height: 1;
-  cursor: var(--cur-pointer, pointer);
-}
-.side-panel-conn-logout:hover {
-  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
-  background: color-mix(in srgb, var(--danger) 18%, transparent);
-  color: var(--danger);
 }
 
 .file-tree-crumb {

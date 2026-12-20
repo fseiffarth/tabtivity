@@ -194,8 +194,46 @@ Branch `worktree-agent-ab06344db64a59457`; code commit `2183600e4`.
 
 ## Merge and final review (main agent)
 
-_(pending)_
+Landed 2026-12-20 by cherry-pick onto `develop` in the order A, C, B. **Gates
+skipped on the user's word**: no `scripts/gates.sh` run on the merged tree. What
+did run: `tsc` (clean) and the 26 test files the three steps touched plus
+`SteeringSidePanel` (228 tests, green after the fixes below).
+
+- Conflicts with B (help paragraph, a comment and a duplicate import in
+  `ProjectFilesPane`, the imports and counts block in `ProjectFilesView`): both
+  sides kept; A's removal of `currentView`/`currentCount` kept.
+- Two cross-step test fixes: `FileTreeRootTitle` passed the dock flag through a
+  provider that A's wrapper now overrides (it passes `railViewSwitcher` now);
+  `GitStatusColors` looked up the strip button by the exact name "Git", which B's
+  badge word extends ("Git (changes to commit)").
+- Dead CSS removed from `file-tree.css`: `.side-panel-source--compact`,
+  `.side-panel-conn-logout`. Left: `.app-version-label`/`-commit` in `shell.css`
+  (another tab owns it).
+- Filemap rows applied as the three sections list them, plus the kit's row.
 
 ## Click-through steps (never run live)
 
-_(filled at landing)_
+Do each in Lantern and in Classic.
+1. Local project, side panel open: the head is two lines (mark, name, ⋯; status
+   words). ⋯ lists Open in <IDE> (if detected), Phone access…, Hide other
+   projects, Project settings…, and the version line. Hover the name for the card;
+   right-click it for the pill menu.
+2. Rail: three groups with gaps; Git shows a dot while something is pending;
+   Agents turns amber while an agent tab waits for a decision; keys 1–9 follow
+   the new order while steering.
+3. Files: the title row reads "Files / <folder>", the root crumb goes home; the
+   thin column header sorts on click; + holds Import files…, Import folder…, Open
+   in file manager, Recent downloads.
+4. Hide a subwindow: the "1 hidden window" bar appears at the foot, collapsed;
+   open it, rename / restore / close.
+5. Remote project: the connection strip shows Connected, Remote | Local and ▶ host
+   ▾ (Remote side only). Disconnect from ⋯; the strip turns amber with Connect,
+   which opens the connect dialog. Diverged / Sessions numbers appear on the rail
+   once read.
+6. Git: title row with branch chip and ↑↓; one solid primary in the foot; on a
+   clean repo the "Nothing to commit" line; an unpushed commit has a hollow dot.
+7. Sessions foot: End sessions without a tab, End all… (confirm). Jobs: an
+   expiring workspace is tinted with Extend…. Agents: Needs you / Working /
+   Finished / Idle under the computed sorts; one flat list under manual order.
+8. Remarks, To-do (progress bars), CLIs (cards, All projects), Archive (Today /
+   This week / Older).
