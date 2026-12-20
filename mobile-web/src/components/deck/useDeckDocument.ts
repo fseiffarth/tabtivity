@@ -74,6 +74,10 @@ export function useDeckDocument(projectId: string, token: string, editable: bool
   const onDisk = useRef("");
   const dirty = useRef(false);
   const held = useRef(false);
+  /** The text of a write whose answer never came (the network dropped, the page
+   * was hidden): the desktop may have kept it. A `file_changed` that follows is
+   * then our own write, not the desktop's. */
+  const unanswered = useRef<string | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const queue = useRef<Promise<boolean>>(Promise.resolve(true));
   const readOnlyRef = useRef<ReadOnlyReason>("uploads");
@@ -93,6 +97,7 @@ export function useDeckDocument(projectId: string, token: string, editable: bool
     window.clearTimeout(timer.current);
     dirty.current = false;
     held.current = false;
+    unanswered.current = null;
     setLoad({ status: "loading" });
     setSave("clean");
     setSaveError(undefined);
@@ -116,6 +121,19 @@ export function useDeckDocument(projectId: string, token: string, editable: bool
     });
     return () => controller.abort();
   }, [projectId, token, generation]);
+
+  /** Whether the file now holds exactly `text`; adopts its version when it does. */
+  const ownWrite = useCallback(async (text: string): Promise<boolean> => {
+    try {
+      const read = await readDeckFile(projectId, token);
+      if (read.text !== text) return false;
+      version.current = read.version;
+      onDisk.current = read.text;
+      return true;
+    } catch {
+      return false;
+    }
+  }, [projectId, token]);
 
   /** Writes until nothing is left or a save fails; one at a time, in order. */
   const drain = useCallback(async (): Promise<boolean> => {
@@ -141,6 +159,7 @@ export function useDeckDocument(projectId: string, token: string, editable: bool
         const saved = await saveDeckFile(projectId, token, version.current, text);
         version.current = saved.version;
         onDisk.current = text;
+        unanswered.current = null;
         setSaveError(undefined);
         // An edit made while the write was out leaves it dirty: loop again.
         if (historyRef.current?.present === current) {
@@ -149,6 +168,13 @@ export function useDeckDocument(projectId: string, token: string, editable: bool
         }
       } catch (error) {
         const code = error instanceof ApiError ? error.code : "error";
+        if (code === "file_changed" && unanswered.current !== null && await ownWrite(unanswered.current)) {
+          // The write we never heard back about did land: carry on from it.
+          unanswered.current = null;
+          continue;
+        }
+        // Not answered, so not known to have failed: the file may hold `text`.
+        if (code === "offline" || code === "timeout" || code === "error") unanswered.current = text;
         setSaveError(code);
         if (code === "file_changed") {
           held.current = true;
@@ -160,7 +186,7 @@ export function useDeckDocument(projectId: string, token: string, editable: bool
         return false;
       }
     }
-  }, [projectId, token]);
+  }, [projectId, token, ownWrite]);
 
   const flush = useCallback((): Promise<boolean> => {
     window.clearTimeout(timer.current);

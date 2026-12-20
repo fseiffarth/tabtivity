@@ -136,6 +136,40 @@ describe("useDeckDocument", () => {
     expect(hook.result.current.save).toBe("saved");
   });
 
+  it("a save whose answer was lost, but landed, is not mistaken for the desktop's change", async () => {
+    // The desktop keeps the first write; the phone only hears the connection drop.
+    let lost = true;
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === "POST") {
+        desk.saves.push({ url, body: String(init.body) });
+        if (!url.includes(`version=${desk.version}`)) return json({ error: "file_changed" }, 409);
+        desk.text = String(init.body);
+        desk.version = `v${desk.saves.length + 1}`;
+        if (lost) { lost = false; throw new TypeError("network dropped"); }
+        return json({ version: desk.version, file: ROW });
+      }
+      desk.reads += 1;
+      return json({ text: desk.text, version: desk.version, base: null, assets: {} });
+    }));
+    const hook = open(true, 10_000);
+    await ready(hook);
+    act(() => hook.result.current.edit((d) => setNotes(d, 0, "first")));
+    await act(async () => { expect(await hook.result.current.flush()).toBe(false); });
+    expect(hook.result.current.save).toBe("failed");
+    act(() => hook.result.current.edit((d) => setNotes(d, 1, "second")));
+    await act(async () => { expect(await hook.result.current.flush()).toBe(true); });
+    // No hold: the phone found its own text on disk, took its version and wrote on.
+    expect(hook.result.current.save).toBe("saved");
+    expect(desk.text).toBe(serializeDeck(setNotes(setNotes(parseDeck(DECK_TEXT, null).deck, 0, "first"), 1, "second")));
+    // And a change that is not ours is still a hold.
+    desk.text = serializeDeck(setNotes(parseDeck(DECK_TEXT, null).deck, 0, "desktop"));
+    desk.version = "v9";
+    act(() => hook.result.current.edit((d) => setNotes(d, 1, "third")));
+    await act(async () => { expect(await hook.result.current.flush()).toBe(false); });
+    expect(hook.result.current.save).toBe("held");
+  });
+
   it("opens read-only without the upload switch, with no slides, and when parsing would lose something", async () => {
     let hook = open(false);
     await ready(hook);

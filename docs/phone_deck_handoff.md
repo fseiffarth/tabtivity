@@ -396,3 +396,94 @@ entry in either report). No Rust changed. Not run live.
   same treatment if it takes hardware keys.
 - The deck presenter's help paragraph mentions the phone needs the project's files switch
   and the experiment; it does not name "Phone may add files" (the clicker needs no write).
+
+## Final review
+
+Reviewer pass over `7581ec4d6..065dd4a4d` (branch `phone-deck-review`).
+
+### What was checked
+
+- **Backend (`deck.rs`, `host/decks.rs`, routes, protocol):** suffix, size, hidden
+  segment, `..`/drive/backslash refusals in `resolve`; links refused by the
+  no-link walk on read and save (unix and the Windows twin's access flags);
+  CAS hashes the bytes read through the same descriptor, then re-checks length and
+  mtime; restore-on-failure; write gate (`decks_open` + `uploads_open` +
+  `uploads::accepts`, again inside `save`); never creates a file; `&on=host` refused;
+  body limit `MAX_DECK + 1` on the route; talk ids validated, names cut to a leaf,
+  notes and counters bounded; `present_state` and `present_step` pass `files_scope`
+  and the window re-checks the talk against the project. No raw path or project id
+  crosses either route.
+- **Wire shapes:** phone `api.ts` against the Rust routes, the `DesktopRequest` and
+  `DesktopResponse` variants against `MobileBridgeHost` (`type`/`status` tags,
+  camelCase talk row, `from` optional), `is_mutation` against `mutationDomain`.
+- **Desktop swaps:** `textObjectAt`, `shapeObjectAt`, `duplicateSlideOf` and
+  `removeSlideDurably` in `DeckView` are field-for-field the code they replaced
+  (the delete now derives `hasContent` from the victim inside `commit`, the same
+  value the confirm asked about).
+- **Presenter remote:** presses enter through `onNav` -> `navCommand` -> `applyNav`
+  (the audience window's path), `withFrom` stamps the movement actions and leaves
+  `blank` alone; heartbeat 2 s against expiry 6 s; the end event, the interval and
+  the Tauri listener are all released on unmount (`useTauriListener`,
+  `subscribeTauri`); `watchDeckRemote` empties the registry when the host turns off.
+  **Both presenters at once is moot:** `DeckView` only mounts the in-tab presenter
+  when `speakerWin.open()` answers false, so one deck never has two presenters (two
+  tabs presenting the same deck would, and would list two cards: fine).
+- **Phone lifecycle:** every poll is `useVisiblePoll` (nothing while hidden, stops on
+  unmount); the wake lock is released on unmount and re-asked on return; Back layers
+  stack (`DeckPhoneView` -> sheet / clicker); the editor flushes on pagehide,
+  visibility hidden and unmount, serialised by one queue; opening and closing writes
+  nothing; a lossy, empty or read-only deck never writes.
+- **Conventions:** i18n keys used all exist in `en.ts` (the parity test fails only
+  on the old `deckPresenter.*` / `deckSpeakerApp.noEditor` keys); untested rows
+  `mobile.deck.editor` and `mobile.deck.clicker` have their pills; filemap rows
+  present; no `any`, no bare `listen()`, no blurred-shadow animation; no new Tauri
+  command; `brand-check`, `privacy-check`, `git diff --check` clean.
+
+### Fixed
+
+- **A save whose answer was lost left a false hold** (`useDeckDocument.ts`): the write
+  reaches the desktop, the connection drops (or the page is hidden) before the answer;
+  the phone keeps the old `version`, so its next save, or Retry with nothing new,
+  is refused `file_changed` and the editor holds, and Reload throws away every edit
+  made since. Now an unanswered write (`offline`/`timeout`/non-API error) remembers its
+  text; a following `file_changed` re-reads the file, and when it holds exactly that
+  text the phone adopts its version and carries on. Any other change is still a hold.
+  Test: `MobileDeckDocument.test.tsx` "a save whose answer was lost, but landed, ...".
+
+### Flagged for user
+
+- The phone's save is in place (`set_len(0)` + write), as the plan decided; between
+  the truncate and the write a desktop reader could see an empty file for
+  microseconds. The failure path restores the old bytes. A crash of the sidecar
+  between the two would leave an empty deck (git is the undo). Temp + rename needs a
+  handle-relative rename on both `ProjectDir` twins.
+- Close with unsaved edits and then "Close anyway": the unmount flush still tries the
+  save once more, so the edits may be written after the sheet said "without saving".
+  Harmless (it is what the user typed), but the wording can mislead.
+- The clicker's Black toggles `black` only: with the room on a white blank (`W` on the
+  desktop) it switches to black instead of clearing. Same as the audience window's key.
+- The clicker finds the deck's own talk by leaf name (`talk.name === deckName`); two
+  decks of one name in different folders presenting at once offer the first's clicker.
+- A double tap on Next moves one stop (by design, `from`); a fast legitimate second tap
+  inside the ~1 s poll is dropped the same way.
+- `usePresenting` stops asking for good after `project_not_found` /
+  `files_unavailable` until the screen remounts (a box or the root console).
+- A desktop deck tab that reconciles a phone-saved deck (new base pages) may write it
+  back, which makes the phone's next save a `file_changed` hold: correct, but noisy.
+
+### Check results
+
+- `npm run build`: passes (tsc + desktop, mobile, web, pdf-frame bundles).
+- `npm run lint`: 0 errors, 32 warnings (all pre-existing `exhaustive-deps` etc.; none in
+  the new files).
+- `npx vitest run src/__tests__/mobile src/__tests__/deck src/__tests__/shell`: 481 of 485 files and
+  5238 of 5243 tests pass; the five failures are the known, pre-existing ones: `DeckAudienceUnmount` (2) and
+  `DeckPresentingSleepHold` (also red at `7581ec4d6`, confirmed), the i18n parity test
+  (`deckPresenter.*`, `deckSpeakerApp.noEditor`) and `UntestedRegistry`
+  (`deckSpeakerApp.window`).
+- `cargo test -q -p tabtivity --lib mobile_control`: 770 passed, 0 failed, 2 ignored.
+- `cargo clippy -p tabtivity --all-targets -- -D warnings` and
+  `cargo clippy -p tabtivity --no-default-features --lib -- -D warnings`: clean.
+- `scripts/brand-check.sh`, `scripts/privacy-check.sh`, `git diff --check`: clean.
+- Not run live (never started the app); the help_mcp corpus test sits outside the
+  suites listed and was not run.
