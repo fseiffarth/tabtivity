@@ -11511,6 +11511,7 @@ export const dict: Dict = {
   "deckView.raiseTitle": "Alza",
   "deckView.lowerTitle": "Abbassa",
   "deckView.sendBackTitle": "Manda in fondo",
+  "deckView.modesAria": "Modalità dell’editor",
   "deckView.designModeTitle": "Disponi gli oggetti sulla diapositiva",
   "deckView.designModeBtn": "Design",
   "deckView.animateModeTitle": "Passaggi di compilazione, transizioni e animazioni GIF tra le diapositive",

@@ -11513,6 +11513,7 @@ export const dict: Dict = {
   "deckView.raiseTitle": "Monter",
   "deckView.lowerTitle": "Descendre",
   "deckView.sendBackTitle": "Mettre à l'arrière-plan",
+  "deckView.modesAria": "Mode de l’éditeur",
   "deckView.designModeTitle": "Organiser les objets sur la diapositive",
   "deckView.designModeBtn": "Conception",
   "deckView.animateModeTitle": "Étapes de construction, transitions et animations GIF entre les diapositives",

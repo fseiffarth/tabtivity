@@ -11517,6 +11517,7 @@ export const dict: Dict = {
   "deckView.raiseTitle": "Anheben",
   "deckView.lowerTitle": "Absenken",
   "deckView.sendBackTitle": "In den Hintergrund schicken",
+  "deckView.modesAria": "Editor-Modus",
   "deckView.designModeTitle": "Objekte auf der Folie anordnen",
   "deckView.designModeBtn": "Design",
   "deckView.animateModeTitle": "Aufbauschritte, Übergänge und GIF-Animationen zwischen Folien",

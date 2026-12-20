@@ -196,6 +196,20 @@
   white-space: nowrap;
 }
 
+/* The mode switch (Design · Animate · Notes · TeX · Deck) is the shared `.seg`,
+   sized down to sit in the 18px-button toolbar row without growing it. */
+.seg.deck-mode-seg {
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+  padding: 1px;
+}
+.seg.deck-mode-seg > button {
+  height: 20px;
+  padding: 0 8px;
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
 .deck-save-state {
   padding: 0 10px;
   font-size: var(--text-sm);

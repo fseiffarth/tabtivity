@@ -1778,44 +1778,53 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
           ⤓
         </button>
         <span className="file-viewer-pdf-toolbar-sep" />
-        <button
-          className={`file-viewer-zoom-text${mode === "design" ? " active" : ""}`}
-          onClick={() => setMode("design")}
-          title={t("deckView.designModeTitle")}
-        >
-          {t("deckView.designModeBtn")}
-        </button>
-        <button
-          className={`file-viewer-zoom-text${mode === "animate" ? " active" : ""}`}
-          onClick={() => setMode("animate")}
-          title={t("deckView.animateModeTitle")}
-        >
-          {t("deckView.animateModeBtn")}
-        </button>
-        <button
-          className={`file-viewer-zoom-text${mode === "notes" ? " active" : ""}`}
-          onClick={() => setMode("notes")}
-          title={t("deckView.notesModeTitle")}
-        >
-          {t("deckView.notesModeBtn")}
-        </button>
-        <button
-          className={`file-viewer-zoom-text${mode === "tex" ? " active" : ""}`}
-          onClick={() => setMode("tex")}
-          title={t("deckView.texModeTitle")}
-        >
-          TeX
-        </button>
-        <button
-          className={`file-viewer-zoom-text${mode === "deck" ? " active" : ""}`}
-          onClick={() => setMode("deck")}
-          title={t("deckView.deckModeTitle")}
-        >
-          {t("deckView.deckModeBtn")}
-        </button>
+        {/* The editor's modes: the shared segmented control, so they read as
+            one pick-one switch rather than loose words in the toolbar. */}
+        <div className="seg deck-mode-seg" role="group" aria-label={t("deckView.modesAria")}>
+          <button
+            className={mode === "design" ? "active" : undefined}
+            aria-pressed={mode === "design"}
+            onClick={() => setMode("design")}
+            title={t("deckView.designModeTitle")}
+          >
+            {t("deckView.designModeBtn")}
+          </button>
+          <button
+            className={mode === "animate" ? "active" : undefined}
+            aria-pressed={mode === "animate"}
+            onClick={() => setMode("animate")}
+            title={t("deckView.animateModeTitle")}
+          >
+            {t("deckView.animateModeBtn")}
+          </button>
+          <button
+            className={mode === "notes" ? "active" : undefined}
+            aria-pressed={mode === "notes"}
+            onClick={() => setMode("notes")}
+            title={t("deckView.notesModeTitle")}
+          >
+            {t("deckView.notesModeBtn")}
+          </button>
+          <button
+            className={mode === "tex" ? "active" : undefined}
+            aria-pressed={mode === "tex"}
+            onClick={() => setMode("tex")}
+            title={t("deckView.texModeTitle")}
+          >
+            TeX
+          </button>
+          <button
+            className={mode === "deck" ? "active" : undefined}
+            aria-pressed={mode === "deck"}
+            onClick={() => setMode("deck")}
+            title={t("deckView.deckModeTitle")}
+          >
+            {t("deckView.deckModeBtn")}
+          </button>
+        </div>
         <span className="file-viewer-pdf-toolbar-sep" />
         <button
-          className="file-viewer-zoom-text"
+          className="file-viewer-zoom-btn file-viewer-zoom-text"
           // Shift presents from the beginning; a plain click resumes at the slide
           // being edited, which is what "let me see how this looks" means — and
           // walking the whole deck to check one slide was the old cost (#114).
@@ -1829,7 +1838,7 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
           <PlayIcon /> {t("deckView.presentBtn")}
         </button>
         <button
-          className="file-viewer-zoom-text"
+          className="file-viewer-zoom-btn file-viewer-zoom-text"
           onClick={() => void doExport()}
           disabled={exporting || !metrics}
           title={

@@ -11959,6 +11959,7 @@ export const enSource = {
   "deckView.raiseTitle": "Raise",
   "deckView.lowerTitle": "Lower",
   "deckView.sendBackTitle": "Send to back",
+  "deckView.modesAria": "Editor mode",
   "deckView.designModeTitle": "Arrange objects on the slide",
   "deckView.designModeBtn": "Design",
   "deckView.animateModeTitle": "Build steps, transitions, and GIF animations between slides",
