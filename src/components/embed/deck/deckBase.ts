@@ -11,7 +11,8 @@
 
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import { invoke } from "@tauri-apps/api/core";
-import { readFileBytes } from "../../../lib/files/fileAccess";
+import { readFileBytes, readFileText } from "../../../lib/files/fileAccess";
+import { navPathForPdf, parseBeamerNav } from "../../../lib/viewers/deck/beamerNav";
 import type { BasePage } from "../../../lib/viewers/deck/sidecar";
 import { loadPdf } from "../../../lib/viewers/pdfLoad";
 
@@ -48,6 +49,7 @@ export async function loadBase(path: string, scope: string | null): Promise<Load
   const doc = await loadPdf(new Uint8Array(bytes));
 
   const linesByPage = await pageLines(path, scope);
+  const frameByPage = await pageFrames(path, scope, doc.numPages);
 
   const pages: BasePage[] = [];
   for (let n = 1; n <= doc.numPages; n += 1) {
@@ -69,6 +71,7 @@ export async function loadBase(path: string, scope: string | null): Promise<Load
       // SyncTeX or to order, which is exactly what it is there for.
     }
     const lines = linesByPage.get(n);
+    const frame = frameByPage?.get(n);
     pages.push({
       page: n,
       width: vp.width,
@@ -76,6 +79,7 @@ export async function loadBase(path: string, scope: string | null): Promise<Load
       text: text.trim(),
       items,
       ...(lines && lines.length ? { lines } : {}),
+      ...(frame != null ? { frame } : {}),
     });
   }
   return { doc, pages };
@@ -92,6 +96,21 @@ async function pageLines(pdfPath: string, projectId: string | null): Promise<Map
     return new Map(rows.map((r) => [r.page, r.lines]));
   } catch {
     return new Map();
+  }
+}
+
+/** The Beamer frame of each page, from the `.nav` beside the PDF, or null.
+ *  Never throws: a missing or stale `.nav` only means the presenter counts
+ *  every page as a slide of its own, as it did before frames were read. */
+async function pageFrames(
+  pdfPath: string,
+  scope: string | null,
+  numPages: number,
+): Promise<Map<number, number> | null> {
+  try {
+    return parseBeamerNav(await readFileText(navPathForPdf(pdfPath), scope), numPages);
+  } catch {
+    return null;
   }
 }
 

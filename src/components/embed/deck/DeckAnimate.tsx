@@ -32,6 +32,7 @@ import {
 } from "../../../lib/viewers/deck/model";
 import { useT, type TranslationKey } from "../../../lib/i18n";
 import { basename } from "../../../lib/paths";
+import { UntestedTag } from "../../common/UntestedTag";
 
 export interface DeckAnimateProps {
   slide: Slide;
@@ -174,7 +175,9 @@ export function DeckAnimate({
       </div>
 
       {/* --- transition --- */}
-      <div className="deck-inspector-head">{t("deckAnimate.transitionTitle")}</div>
+      <div className="deck-inspector-head">
+        {t("deckAnimate.transitionTitle")} <UntestedTag id="deckAnimate.transitionTitle" />
+      </div>
       <label className="deck-field">
         <span>{t("deckAnimate.leavingLabel")}</span>
         <select

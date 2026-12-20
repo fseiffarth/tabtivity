@@ -19,7 +19,7 @@
  * Everything here is pure so both windows and the tests can share it.
  */
 
-import type { Stop } from "./model";
+import { type Stop, stopGroup } from "./model";
 
 /** Blank-screen modes; `null` = showing the slide. */
 export type Blank = null | "black" | "white";
@@ -214,12 +214,25 @@ export function slideStopIndex(stops: readonly Stop[], n: number): number {
  * Move a whole slide (the ↑/↓ behaviour): skip whatever builds remain rather
  * than stepping through them. Staying put when there is no such slide is
  * deliberate — running off the end of the deck mid-talk should do nothing.
+ *
+ * A "slide" here is what the speaker counts: a Beamer frame's overlay pages
+ * are one ({@link stopGroup}), so ↓ on its second step goes to the next frame,
+ * and ↑ to the previous frame's first page. Moves along the talk, so a slide
+ * kept out of it (`skip`) is passed over rather than stopping the move.
  */
 export function stepSlide(stops: readonly Stop[], i: number, delta: number): number {
   const cur = stops[i];
-  if (!cur) return i;
-  const found = slideStopIndex(stops, cur.slide + delta);
-  return found >= 0 ? found : i;
+  if (!cur || delta === 0) return i;
+  // The groups in talk order, each with its entry stop.
+  const entries: number[] = [];
+  let here = -1;
+  stops.forEach((s, k) => {
+    const g = stopGroup(s);
+    if (entries.length === 0 || stopGroup(stops[entries[entries.length - 1]]) !== g) entries.push(k);
+    if (k === i) here = entries.length - 1;
+  });
+  const to = here + delta;
+  return to >= 0 && to < entries.length ? entries[to] : i;
 }
 
 /**
@@ -235,9 +248,12 @@ export function stepSlide(stops: readonly Stop[], i: number, delta: number): num
 export function nextSlideOf(stops: readonly Stop[], index: number): number {
   const cur = stops[index];
   if (!cur) return -1;
+  // A Beamer frame's later overlay pages are the same slide as far as the
+  // speaker is concerned, like build steps: the preview shows the next FRAME.
+  const group = stopGroup(cur);
   for (let i = index + 1; i < stops.length; i += 1) {
     const s = stops[i];
-    if (s.kind === "slide" && s.slide !== cur.slide) return s.slide;
+    if (s.kind === "slide" && stopGroup(s) !== group) return s.slide;
   }
   return -1;
 }

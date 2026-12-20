@@ -298,7 +298,15 @@ export interface Interstitial {
 // Slides
 // ---------------------------------------------------------------------------
 
-/** Purely cosmetic page-replacement effect. Distinct from an interstitial. */
+/**
+ * Purely cosmetic page-replacement effect. Distinct from an interstitial.
+ *
+ * Every effect plays the new page OVER the page it replaces (`PresentedStop`
+ * keeps the outgoing one up until the new one is drawn and its effect is done):
+ * `fade` is a crossfade, so the parts two pages share stay perfectly still —
+ * which is what makes a Beamer overlay step, or an algorithm drawn as one PDF
+ * page per step, animate instead of blinking.
+ */
 export type Transition = "none" | "fade" | "push" | "wipe";
 
 /**
@@ -320,6 +328,16 @@ export interface SlideAnchor {
   page: number;
   line?: number;
   print?: string;
+  /**
+   * The Beamer frame (1-based, in the plate's order) this page belongs to, read
+   * from the `.nav` file the build leaves beside the PDF (`deckBase.loadBase`)
+   * and refreshed on every load, like `line`. Pages of one frame (`\pause`,
+   * `\only<2>`, `\uncover<3->`, an overlay-built algorithm) share it, which is
+   * what lets the presenter treat them as the steps of one slide rather than as
+   * slides of their own ({@link overlayLeads}). Absent for a PDF without a
+   * `.nav` (not Beamer, imported, or a stale `.nav`).
+   */
+  frame?: number;
 }
 
 export interface Slide {
@@ -883,8 +901,75 @@ export function moveSlides(
  * slide.
  */
 export type Stop =
-  | { kind: "slide"; slide: number; step: number }
-  | { kind: "interstitial"; slide: number };
+  | { kind: "slide"; slide: number; step: number; lead?: number }
+  | { kind: "interstitial"; slide: number; lead?: number };
+
+/**
+ * The slide a stop counts as, for "which slide are we on": the first slide of
+ * its Beamer frame when the stop's slide is a later overlay page of one
+ * (`Stop.lead`, set by {@link sequence} only then), else its own slide.
+ */
+export function stopGroup(stop: Stop): number {
+  return stop.lead ?? stop.slide;
+}
+
+/**
+ * For every slide, the index of the slide that **leads** its overlay run: the
+ * first of the consecutive talk slides showing pages of one Beamer frame
+ * (`anchor.frame`). A slide outside any run leads itself.
+ *
+ * Consecutive in the TALK: a skipped slide between two pages of a frame is not
+ * shown, so it does not split them. An interstitial does: a GIF between two
+ * pages makes them two moments of the talk. Skipped slides lead themselves.
+ */
+export function overlayLeads(deck: Pick<Deck, "slides">): number[] {
+  const out = deck.slides.map((_, i) => i);
+  let prev = -1;
+  deck.slides.forEach((s, i) => {
+    if (s.skip) return;
+    const p = prev >= 0 ? deck.slides[prev] : undefined;
+    if (
+      p &&
+      p.after == null &&
+      p.anchor.frame != null &&
+      p.anchor.frame === s.anchor.frame &&
+      // A duplicated slide shares its original's page: a copy, not a step.
+      p.anchor.page !== s.anchor.page
+    ) {
+      out[i] = out[prev];
+    }
+    prev = i;
+  });
+  return out;
+}
+
+/**
+ * Where slide `slideIndex` sits in the talk, counted the way the speaker paces
+ * it: in **frames**, so a Beamer frame's overlay pages are one slide, and the
+ * page's place within its frame as `step` of `steps` (1-based; `steps` 1 for a
+ * slide outside any overlay run). `pos` is 0-based, `total` the frame count.
+ */
+export function talkFrame(
+  deck: Pick<Deck, "slides">,
+  slideIndex: number,
+): { pos: number; total: number; step: number; steps: number } {
+  const leads = overlayLeads(deck);
+  let pos = -1;
+  let total = 0;
+  let step = 0;
+  let steps = 0;
+  const lead = leads[slideIndex];
+  deck.slides.forEach((s, i) => {
+    if (s.skip) return;
+    if (leads[i] === i) total += 1;
+    if (i === lead) pos = total - 1;
+    if (leads[i] === lead) {
+      steps += 1;
+      if (i === slideIndex) step = steps;
+    }
+  });
+  return { pos, total, step, steps: Math.max(1, steps) };
+}
 
 /** The highest build step on a slide; 0 when nothing is animated. */
 export function maxBuildStep(slide: Slide): number {
@@ -900,13 +985,15 @@ export function maxBuildStep(slide: Slide): number {
  */
 export function sequence(deck: Deck): Stop[] {
   const out: Stop[] = [];
+  const leads = overlayLeads(deck);
   deck.slides.forEach((s, i) => {
     if (s.skip) return;
+    const lead = leads[i] !== i ? { lead: leads[i] } : {};
     const steps = maxBuildStep(s);
     for (let step = 0; step <= steps; step += 1) {
-      out.push({ kind: "slide", slide: i, step });
+      out.push({ kind: "slide", slide: i, step, ...lead });
     }
-    if (s.after) out.push({ kind: "interstitial", slide: i });
+    if (s.after) out.push({ kind: "interstitial", slide: i, ...lead });
   });
   return out;
 }

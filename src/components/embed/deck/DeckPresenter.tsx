@@ -21,12 +21,12 @@ import { createPortal } from "react-dom";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { PresentationOverlay } from "../PresentationOverlay";
 import { isToolArmed, usePresentationStore } from "../../../stores/viewers/presentation";
-import { type Deck, sequence } from "../../../lib/viewers/deck/model";
+import { type Deck, sequence, stopGroup, talkFrame } from "../../../lib/viewers/deck/model";
 import { type Blank, type NavAction, applyNav, clampStop, slideStopIndex } from "../../../lib/viewers/deck/present";
 import { nextTarget } from "../../../lib/viewers/talkClock";
 import type { TextMetrics } from "../../../lib/viewers/deck/fonts";
 import { type DecodedGif, disposeGif } from "./gifPlayback";
-import { PresentedStop, talkPosition } from "./PresentedStop";
+import { PresentedStop } from "./PresentedStop";
 import { useScreenAwake } from "../present/useScreenAwake";
 import { useT } from "../../../lib/i18n";
 import { type PresenterCommand, navCommand, nextTalkSlide, presenterKey } from "./presenter/presenterLogic";
@@ -192,7 +192,9 @@ export function DeckPresenter({
   const root = typeof document !== "undefined" ? document.getElementById("root") : null;
   if (!root || !stop) return null;
 
-  const { pos, total } = talkPosition(deck, stop.slide);
+  // Counted in frames: a Beamer frame's overlay pages are one slide to the
+  // speaker, its pages the steps of it (`model.talkFrame`).
+  const { pos, total, step: frameStep, steps: frameSteps } = talkFrame(deck, stop.slide);
   const nextSlide = nextTalkSlide(deck, stops, at);
   const audience = link.audience;
 
@@ -219,7 +221,7 @@ export function DeckPresenter({
             drivesAdvance
             onEnded={next}
           />
-          <PresentationOverlay mirrorTo={audience} resetKey={stop.slide} />
+          <PresentationOverlay mirrorTo={audience} resetKey={stopGroup(stop)} />
         </div>
 
         {/* Blanking is for the ROOM: with an audience window the speaker keeps
@@ -246,6 +248,8 @@ export function DeckPresenter({
           stop={stop}
           pos={pos + 1}
           total={total}
+          frameStep={frameStep}
+          frameSteps={frameSteps}
           next={nextSlide}
           doc={doc}
           metrics={metrics}

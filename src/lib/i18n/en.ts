@@ -11797,6 +11797,7 @@ export const enSource = {
   "deckPresenter.gotoSlide": "Go to slide {n}…",
   "deckPresenter.slideOfTotal": "Slide {pos} / {total}",
   "deckPresenter.buildSuffix": "build {n}",
+  "deckPresenter.overlaySuffix": "step {n} / {total}",
   "deckPresenter.animationSuffix": "animation",
   "deckPresenter.targetStartedTitle": "{target} min target · started at {time}",
   "deckPresenter.startedAtTitle": "Started at {time}",

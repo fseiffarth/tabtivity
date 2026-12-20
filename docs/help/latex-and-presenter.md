@@ -92,8 +92,12 @@ Switch on **Deck presenter** in **Settings → System → Experimental**. Then:
 - **New Presentation** in the file panel starts a deck from a starter LaTeX
   file.
 - **Builds** give objects steps (appear, fade in, rise, scale, wipe, draw);
-  **Transition** sets how a slide leaves; **Animation after this slide** plays
-  a GIF between slides.
+  **Transition** sets how a slide leaves (cut, fade, push or wipe) and plays
+  the new page over the old one, so a fade is a crossfade; **Animation after
+  this slide** plays a GIF between slides. A Beamer frame's overlay pages
+  (`\pause`, `\only<2>`, `\uncover<3->` …) count as steps of one slide while
+  you present. Writing all of this by hand: see "Animations in the deck file"
+  below.
 - **Speaker notes** are shown only in the presenter view. Type them in the
   deck's **Notes** mode, or click **Import notes from LaTeX** there to copy
   the Beamer `\note{…}` lines of the deck's source onto the slides their
@@ -179,8 +183,102 @@ directly in `<name>.tabdeck.json`. The file is plain JSON, two-space indented:
   so check it parses after editing.
 - An open deck picks up the change within a few seconds and says it was
   reloaded. If you have unsaved edits in it at that moment, it keeps yours
-  and asks whether to reload instead. During a talk the change shows once the
-  talk ends.
+  and asks whether to reload instead. A talk in its own window picks the
+  change up too.
+
+### Animations in the deck file
+
+There are two ways to animate, and they combine. Pick by where the thing to
+animate lives.
+
+**A. Beamer overlays in the `.tex` (best for an algorithm, a proof, a figure
+that grows).** Reveal the content step by step inside one frame with `\pause`,
+`\only<2>{…}`, `\uncover<3->{…}`, `\visible<2->{…}`, `\alert<2>{…}` or, in
+TikZ, `\onslide<2->{…}` and `visible on=<2->`. Each overlay makes one more PDF
+page. Recompile, then:
+
+- Tabtivity reads the `<name>.nav` file the build writes beside the PDF and
+  treats the pages of one frame as the steps of one slide: the speaker view
+  counts frames and shows "step k / n", the next-slide preview shows the next
+  frame, and ↑/↓ jump a whole frame. Each page is still its own slide in the
+  deck, with its own layers, notes and transition. If the page count of the
+  `.nav` does not match the PDF (a stale build), every page counts as a slide
+  of its own: recompile.
+- For a smooth change between the pages of a frame instead of a cut, set
+  `"transition": "fade"` on those slides. The old page stays up and the new
+  one fades in over it, so what both pages share stays perfectly still and
+  only the new part appears. A slide's `transition` is how the talk **leaves**
+  that slide, so the last page of a frame may keep its own (or `"none"`).
+  Set it in the deck's **Animate** mode, one slide at a time, or in the file.
+- `anchor.frame` in the file is written by Tabtivity on every load. Do not
+  write or change it, like `anchor.line` and `anchor.print`.
+
+**B. Objects with build steps in the deck file (extra labels, arrows, boxes
+on top of the PDF).** Add objects to a slide's `objects` list. Each has a
+`build` that says when it shows up. Example, a slide that fades a caption in
+on the first press and draws an arrow on the second:
+
+```json
+{
+  "id": "s1k3fq", "anchor": { "page": 3, "line": 40 }, "notes": "",
+  "transition": "fade",
+  "objects": [
+    { "id": "o-caption", "kind": "text", "text": "Pop the smallest key",
+      "x": 0.55, "y": 0.3, "w": 0.35, "h": 0.12, "rot": 0, "opacity": 1,
+      "padding": 2, "fill": "#fff3b0",
+      "style": { "family": "sans", "size": 14, "bold": false, "italic": false,
+                 "color": "#111111", "align": "left", "lineHeight": 1.25 },
+      "build": { "step": 1, "effect": "fade" } },
+    { "id": "o-arrow", "kind": "shape", "shape": "arrow",
+      "x": 0.3, "y": 0.36, "w": 0.24, "h": 0, "rot": 0, "opacity": 1,
+      "stroke": "#cc0000", "strokeWidth": 2, "head": "arrow",
+      "build": { "step": 2, "effect": "draw" } }
+  ]
+}
+```
+
+- **Builds.** `build.step` 0 (or no `build`) means visible from the moment the
+  slide appears. Step 1 shows on the first advance, step 2 on the next, and so
+  on; the highest step is the number of advances the slide takes before the
+  next slide. Objects with the same step appear together; leave no gaps.
+  `effect` is `none` (appears at once), `fade`, `rise`, `scale`, `wipe` or
+  `draw` (for lines and arrows). A `build` without an `effect` fades.
+- **Geometry.** `x`, `y`, `w`, `h` are fractions (0 to 1) of the page, with the
+  origin at the **top-left** and `y` growing downward. `rot` is degrees
+  clockwise about the box centre; `opacity` is 0 to 1. Later objects in the
+  list are drawn on top of earlier ones. A missing `w`/`h` becomes 0.2/0.1,
+  a missing `x`/`y` becomes 0.
+- **Colours** are `#rrggbb` (also `#rgb` and `#rrggbbaa`); anything else falls
+  back to the default. Font `size`, `padding` and `strokeWidth` are in PDF
+  points, not fractions.
+- **Text:** `text` (plain, `\n` for a new line; it wraps inside the box),
+  `style` (as above; any part left out takes the default 14 pt black sans),
+  `padding`, optional `fill`, `stroke` (draws a border; `strokeWidth` sets
+  its width) and `list` (`{ "kind": "bullet" | "number" | "alpha" | "roman",
+  "start": 1 }`, one item per line).
+- **Shape:** `shape` is `rect`, `roundrect` (optional `radius`, 0 to 1),
+  `ellipse`, `line`, `arrow` or `callout`, with `stroke`, `strokeWidth` and an
+  optional `fill`. A `line` or `arrow` runs from the box's top-left corner to
+  its bottom-right corner (`h: 0` makes it horizontal); `head` and `tail` put
+  a marker (`arrow`, `dot` or `bar`) on the bottom-right and top-left end. An
+  `arrow` shows no arrowhead unless `head` is `"arrow"`.
+- **Image:** `src` (project-relative path), `fit` (`contain`, `cover` or
+  `stretch`). **Icon:** `icon` (a key from the icon picker, such as `check`,
+  `arrow`, `star`, `warning`), `color`, `strokeWidth`.
+- **Ids** must be unique across all slides and objects of the file. A missing
+  id is made up on load; a repeated one is replaced by a new one and the deck
+  says it repaired something. Use readable ids such as `o-caption`.
+- An object of an unknown `kind`, an image without `src` or an icon without
+  `icon` is dropped on load, and a deck that dropped something is not saved
+  over automatically: fix the object instead.
+- **`after`** on a slide plays a GIF between it and the next slide:
+  `{ "id": "g1", "src": "figs/loop.gif", "fit": "contain",
+  "background": "#000000", "advance": { "on": "manual" }, "poster": 0 }`.
+  `advance.on` is `manual` (loops until you advance), `end` (plays once, then
+  moves on) or `end-after` (with `"loops": 3`). **`skip`: true** keeps a
+  slide in the deck but out of the talk.
+- Keep the slides in order, leave `anchor` alone, and keep the file valid
+  two-space JSON; an open deck reloads it within seconds, as described above.
 
 For a plain PDF without editing, **Fullscreen** in the PDF toolbar is enough
 (see `pdf-and-markup`).

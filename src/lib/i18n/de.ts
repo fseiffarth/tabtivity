@@ -11355,6 +11355,7 @@ export const dict: Dict = {
   "deckPresenter.gotoSlide": "Zu Folie {n} gehen…",
   "deckPresenter.slideOfTotal": "Folie {pos} / {total}",
   "deckPresenter.buildSuffix": "Aufbau {n}",
+  "deckPresenter.overlaySuffix": "Schritt {n} / {total}",
   "deckPresenter.animationSuffix": "Animation",
   "deckPresenter.targetStartedTitle": "Ziel {target} Min · gestartet um {time}",
   "deckPresenter.startedAtTitle": "Gestartet um {time}",

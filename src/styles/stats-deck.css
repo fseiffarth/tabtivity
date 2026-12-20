@@ -1520,11 +1520,71 @@
    Transform and opacity only, for the same paint-cost reason as the build
    entrances. `push` and `wipe` are directionless on purpose: a deck can be
    navigated backwards, and a push that always goes left reads as broken when
-   you step back through it. */
+   you step back through it.
+
+   Every one plays the new page over the page it replaces: `PresentedStop`
+   keeps that one up in `.deck-stop-out` until the new page is drawn and in.
+   So `fade` is a crossfade — what two pages share (a Beamer frame's title and
+   earlier overlay steps) holds perfectly still while the new part fades in —
+   and `none` is a cut with no empty page between the two. */
+
+.deck-stop-layers {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.deck-stop-out,
+.deck-stop-out-inner {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  pointer-events: none;
+}
+
+/* Beneath the new page (it fades or pushes in over this one)… */
+.deck-stop-out {
+  z-index: 0;
+}
+
+.deck-stop-layers > .deck-presenter-fit {
+  position: relative;
+  z-index: 1;
+}
+
+/* …except for `wipe`, where the page being LEFT is uncovered away: it sits on
+   top, and once the new page is drawn (`is-going`) its box slides right while
+   its content slides left by the same amount, so the content stays put and
+   only the edge moves. Two counter-running transforms, compositor-only — not an
+   animated `clip-path`, which repaints the whole page with its pdf.js canvas
+   in software on every frame (TODO V #115). */
+.deck-stop-out.is-wipe {
+  z-index: 2;
+  overflow: hidden;
+}
+
+.deck-stop-out.is-wipe.is-going {
+  animation: deck-out-wipe 300ms ease both;
+}
+
+.deck-stop-out.is-wipe.is-going > .deck-stop-out-inner {
+  animation: deck-out-wipe-inner 300ms ease both;
+}
+
+@keyframes deck-out-wipe {
+  from { transform: translateX(0); }
+  to { transform: translateX(100%); }
+}
+
+@keyframes deck-out-wipe-inner {
+  from { transform: translateX(0); }
+  to { transform: translateX(-100%); }
+}
 
 .deck-trans-fade { animation: deck-trans-fade 240ms ease both; }
 .deck-trans-push { animation: deck-trans-push 280ms ease both; }
-.deck-trans-wipe { position: relative; }
 
 @keyframes deck-trans-fade {
   from { opacity: 0; }
@@ -1536,32 +1596,11 @@
   to { opacity: 1; transform: none; }
 }
 
-/* Wipe, as a MASK that slides off — not as an animated `clip-path` on the slide.
-   The clipped element here is the whole page including the pdf.js canvas, so a
-   `clip-path` animation was a full-slide software repaint at 60fps for 300ms on
-   every slide change, on a transition the deck ships as a choice and a machine
-   that may also be driving a second webview (TODO V #115). A pseudo-element
-   translating out of the way is transform-only, which the compositor can do. */
-.deck-trans-wipe::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 50;
-  background: var(--bg-main);
-  transform-origin: left center;
-  animation: deck-trans-wipe 300ms ease both;
-  pointer-events: none;
-}
-
-@keyframes deck-trans-wipe {
-  from { transform: translateX(0); }
-  to { transform: translateX(100%); }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .deck-trans-fade,
   .deck-trans-push,
-  .deck-trans-wipe::after {
+  .deck-stop-out.is-wipe.is-going,
+  .deck-stop-out.is-wipe.is-going > .deck-stop-out-inner {
     animation-duration: 1ms;
   }
 }

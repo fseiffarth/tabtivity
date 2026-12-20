@@ -8,9 +8,8 @@
  * shortcut list (?), typed goto numbers, and Escape peeling one layer at a time.
  */
 
-import type { Deck, Stop } from "../../../../lib/viewers/deck/model";
+import { type Deck, type Stop, talkFrame } from "../../../../lib/viewers/deck/model";
 import { type Blank, type NavAction, keyToAction, nextSlideOf } from "../../../../lib/viewers/deck/present";
-import { talkPosition } from "../PresentedStop";
 
 /** A layer Escape takes down, topmost first. */
 export type Layer = "help" | "goto" | "grid" | "blank";
@@ -127,11 +126,12 @@ export function presenterKey(key: string, ctx: KeyContext): PresenterCommand | n
 /**
  * The next DIFFERENT slide after stop `at` and its 1-based place in the talk,
  * or null on the last slide. Different, because the next stop of a slide with
- * builds is the same slide's next step (TODO V #101); its talk place read off
- * that slide itself, not "this one + 1".
+ * builds is the same slide's next step (TODO V #101), and the next page of a
+ * Beamer frame with overlays the same frame's next step; its talk place (in
+ * frames) read off that slide itself, not "this one + 1".
  */
 export function nextTalkSlide(deck: Deck, stops: readonly Stop[], at: number): { slide: number; n: number } | null {
   const slide = nextSlideOf(stops, at);
   if (slide < 0) return null;
-  return { slide, n: talkPosition(deck, slide).pos + 1 };
+  return { slide, n: talkFrame(deck, slide).pos + 1 };
 }

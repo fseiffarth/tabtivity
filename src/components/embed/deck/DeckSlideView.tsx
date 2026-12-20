@@ -14,7 +14,7 @@ import type { PDFDocumentProxy } from "pdfjs-dist";
 import { type DeckObject, type Slide, rotatedCorners, visibleAt } from "../../../lib/viewers/deck/model";
 import type { TextMetrics } from "../../../lib/viewers/deck/fonts";
 import { DeckObjectView } from "./DeckObjectView";
-import { renderPage } from "./deckBase";
+import { paintPage, warmPage } from "./pageCache";
 import { type DecodedGif, playGif } from "./gifPlayback";
 import { useT } from "../../../lib/i18n";
 import { INK_FRAME_ATTR } from "../../../lib/viewers/deck/ink";
@@ -34,6 +34,15 @@ export interface PresentedSlideProps {
   /** The deck-wide footer for this slide, or null. Synthesized by the caller
    *  from the theme (`model.footerObject`) rather than stored on the slide. */
   footer?: DeckObject | null;
+  /**
+   * Called once the slide is fit to show: its page is drawn (or there is no
+   * plate to draw). Until then it stays invisible and its transition waits, so
+   * the page it replaces is never swapped for an empty one (`PresentedStop`).
+   */
+  onReady?: () => void;
+  /** Base pages to render ahead, at this slide's size, once it is drawn: the
+   *  pages the talk can step to next (`pageCache.warmPage`). */
+  warm?: readonly number[];
 }
 
 /** One slide, letterboxed to its host, with only the objects built so far. */
@@ -48,10 +57,21 @@ export function PresentedSlide({
   transition,
   still = false,
   footer = null,
+  onReady,
+  warm,
 }: PresentedSlideProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
+  const [painted, setPainted] = useState(false);
+  const ready = painted || !doc;
+  // Once shown, stay shown: a plate that arrives after the slide (the audience
+  // window loads its own) must not hide it again and replay its entrance.
+  const shownRef = useRef(false);
+  if (ready) shownRef.current = true;
+  const visible = shownRef.current;
+  const readyRef = useRef(onReady);
+  readyRef.current = onReady;
 
   useLayoutEffect(() => {
     const host = hostRef.current;
@@ -72,11 +92,24 @@ export function PresentedSlide({
     return () => ro.disconnect();
   }, [pageWidth, pageHeight]);
 
-  useEffect(() => {
+  // A layout effect: a page already rendered (`pageCache`) is copied in before
+  // the browser paints, so the slide never shows an empty canvas. A page that
+  // must still render keeps the canvas's previous picture until it is done.
+  useLayoutEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !doc || size.w <= 0) return;
-    return renderPage(doc, slide.anchor.page, canvas, size.w, size.h);
+    return paintPage(doc, slide.anchor.page, canvas, size.w, size.h, () => setPainted(true));
   }, [doc, slide.anchor.page, size.w, size.h]);
+
+  useLayoutEffect(() => {
+    if (ready) readyRef.current?.();
+  }, [ready]);
+
+  const warmKey = warm?.join(",") ?? "";
+  useEffect(() => {
+    if (!doc || !painted || size.w <= 0 || !warmKey) return;
+    for (const p of warmKey.split(",")) warmPage(doc, Number(p), size.w, size.h);
+  }, [doc, painted, size.w, size.h, warmKey]);
 
   const pointScale = size.w > 0 && pageWidth > 0 ? size.w / pageWidth : 1;
 
@@ -84,9 +117,14 @@ export function PresentedSlide({
     <div className="deck-presenter-fit" ref={hostRef}>
       <div
         className={`deck-presenter-page${
-          !still && transition && transition !== "none" ? ` deck-trans-${transition}` : ""
+          // Wipe is played by the page being left (`PresentedStop`), so the new
+          // page itself only fades or pushes in.
+          visible && !still && (transition === "fade" || transition === "push")
+            ? ` deck-trans-${transition}`
+            : ""
         }`}
-        style={{ width: size.w, height: size.h }}
+        style={{ width: size.w, height: size.h, ...(visible ? {} : { visibility: "hidden" }) }}
+        data-slide={slide.id}
         // The frame the mirrored laser/marker measure in (`deck/ink.ts`): the
         // slide itself, the one box both windows share. A `still` preview (the
         // speaker's "next slide") is not a slide anyone is pointing at.
@@ -139,6 +177,33 @@ export function PresentedSlide({
   );
 }
 
+/**
+ * The box a build entrance plays in: the object's rotated bounding box on the
+ * page, in CSS pixels, with slack for strokes, arrowheads and text that sits
+ * on the box edge.
+ *
+ * The entrance used to run on a wrapper with no box of its own (every object
+ * is absolutely positioned), so `wipe`'s and `draw`'s `clip-path` clipped to a
+ * zero-height strip and the object never showed — before, during or after the
+ * entrance — and `scale` grew from the page's top edge rather than from the
+ * object. Sized to the object, the clip reveals the object itself and the
+ * scale is about its centre.
+ */
+function buildBox(o: DeckObject, pageW: number, pageH: number) {
+  const corners = rotatedCorners(o, pageH > 0 ? pageW / pageH : 1);
+  const xs = corners.map(([x]) => x * pageW);
+  const ys = corners.map(([, y]) => y * pageH);
+  const slack = Math.max(8, pageW * 0.02);
+  const left = Math.min(...xs) - slack;
+  const top = Math.min(...ys) - slack;
+  return {
+    left,
+    top,
+    width: Math.max(...xs) + slack - left,
+    height: Math.max(...ys) + slack - top,
+  };
+}
+
 export interface InterstitialViewProps {
   gif: DecodedGif | undefined;
   fit: "contain" | "cover";
@@ -176,33 +241,6 @@ export function InterstitialView({
   endedRef.current = onEnded;
   const drivesRef = useRef(drivesAdvance);
   drivesRef.current = drivesAdvance;
-
-/**
- * The box a build entrance plays in: the object's rotated bounding box on the
- * page, in CSS pixels, with slack for strokes, arrowheads and text that sits
- * on the box edge.
- *
- * The entrance used to run on a wrapper with no box of its own (every object
- * is absolutely positioned), so `wipe`'s and `draw`'s `clip-path` clipped to a
- * zero-height strip and the object never showed — before, during or after the
- * entrance — and `scale` grew from the page's top edge rather than from the
- * object. Sized to the object, the clip reveals the object itself and the
- * scale is about its centre.
- */
-function buildBox(o: DeckObject, pageW: number, pageH: number) {
-  const corners = rotatedCorners(o, pageH > 0 ? pageW / pageH : 1);
-  const xs = corners.map(([x]) => x * pageW);
-  const ys = corners.map(([, y]) => y * pageH);
-  const slack = Math.max(8, pageW * 0.02);
-  const left = Math.min(...xs) - slack;
-  const top = Math.min(...ys) - slack;
-  return {
-    left,
-    top,
-    width: Math.max(...xs) + slack - left,
-    height: Math.max(...ys) + slack - top,
-  };
-}
 
   useEffect(() => {
     const canvas = canvasRef.current;

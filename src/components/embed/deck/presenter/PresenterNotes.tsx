@@ -15,9 +15,13 @@ import { PresentedSlide } from "../DeckSlideView";
 export interface PresenterNotesProps {
   deck: Deck;
   stop: Stop;
-  /** 1-based place in the talk and the talk's length. */
+  /** 1-based place in the talk and the talk's length, in frames. */
   pos: number;
   total: number;
+  /** The page's 1-based step within its Beamer frame and the frame's page
+   *  count (`model.talkFrame`); 1 of 1 outside an overlay run. */
+  frameStep?: number;
+  frameSteps?: number;
   /** The next different slide and its 1-based place in the talk. */
   next: { slide: number; n: number } | null;
   doc: PDFDocumentProxy | null;
@@ -37,6 +41,8 @@ export function PresenterNotes({
   stop,
   pos,
   total,
+  frameStep = 1,
+  frameSteps = 1,
   next,
   doc,
   metrics,
@@ -56,6 +62,7 @@ export function PresenterNotes({
       <div className="deck-presenter-notes-head">
         <span>
           {t("deckPresenter.slideOfTotal", { pos, total })}
+          {frameSteps > 1 && ` · ${t("deckPresenter.overlaySuffix", { n: frameStep, total: frameSteps })}`}
           {stop.kind === "slide" && stop.step > 0 && ` · ${t("deckPresenter.buildSuffix", { n: stop.step })}`}
           {stop.kind === "interstitial" && ` · ${t("deckPresenter.animationSuffix")}`}
         </span>

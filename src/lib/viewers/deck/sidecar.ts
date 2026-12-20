@@ -29,6 +29,7 @@ import {
   type DetachedLayer,
   type FontFamily,
   type Slide,
+  type SlideAnchor,
   blankSlide,
   defaultFooter,
   defaultTheme,
@@ -414,6 +415,9 @@ function normalizeSlide(
         ? { line: Math.max(1, Math.round(anchorRaw.line)) }
         : {}),
       ...(typeof anchorRaw.print === "string" ? { print: anchorRaw.print } : {}),
+      ...(typeof anchorRaw.frame === "number" && Number.isFinite(anchorRaw.frame)
+        ? { frame: Math.max(1, Math.round(anchorRaw.frame)) }
+        : {}),
     },
     objects: normalizeObjects(o.objects, seen, report, lose),
     notes: str(o.notes, ""),
@@ -572,6 +576,11 @@ export interface BasePage {
    * `.tex`. This is the *good* anchor — see {@link SlideAnchor}.
    */
   lines?: number[];
+  /**
+   * The Beamer frame this page belongs to, from the build's `.nav` file — see
+   * `SlideAnchor.frame`. Absent when the plate has no usable `.nav`.
+   */
+  frame?: number;
 }
 
 /** How many characters of page text each half of the fingerprint covers. Enough
@@ -708,10 +717,11 @@ export function reconcile(deck: Deck, pages: BasePage[]): ReconcileResult {
           ...s,
           ...boxOf(pages[i]),
           anchor: {
-            ...s.anchor,
+            ...withoutFrame(s.anchor),
             page: i + 1,
             print: prints[i],
             ...lineOf(pages[i]),
+            ...frameOf(pages[i]),
           },
         })),
       },
@@ -815,7 +825,13 @@ export function reconcile(deck: Deck, pages: BasePage[]): ReconcileResult {
     slides.push({
       ...s,
       ...boxOf(pages[idx]),
-      anchor: { ...s.anchor, page: idx + 1, print: prints[idx], ...lineOf(pages[idx]) },
+      anchor: {
+        ...withoutFrame(s.anchor),
+        page: idx + 1,
+        print: prints[idx],
+        ...lineOf(pages[idx]),
+        ...frameOf(pages[idx]),
+      },
     });
   }
 
@@ -845,7 +861,7 @@ export function reconcile(deck: Deck, pages: BasePage[]): ReconcileResult {
     slides.splice(at, 0, {
       ...blankSlide(i + 1),
       ...boxOf(pages[i]),
-      anchor: { page: i + 1, print: prints[i], ...lineOf(pages[i]) },
+      anchor: { page: i + 1, print: prints[i], ...lineOf(pages[i]), ...frameOf(pages[i]) },
     });
   }
 
@@ -883,6 +899,20 @@ function firstLine(p: BasePage): number | null {
   let min = Infinity;
   for (const l of lines) if (l > 0 && l < min) min = l;
   return Number.isFinite(min) ? min : null;
+}
+
+/** `{ frame }` for a page the build's `.nav` places in a Beamer frame, `{}`
+ *  otherwise. Paired with {@link withoutFrame}: unlike `line`, a frame number
+ *  the plate no longer backs must go, or a recompile that split a frame (or
+ *  dropped Beamer) would keep grouping pages that are no longer one frame. */
+function frameOf(p: BasePage): { frame?: number } {
+  return p.frame != null ? { frame: p.frame } : {};
+}
+
+function withoutFrame(a: SlideAnchor): SlideAnchor {
+  if (a.frame == null) return a;
+  const { frame: _drop, ...rest } = a;
+  return rest;
 }
 
 /** `{ line }` for a page SyncTeX could place, `{}` otherwise — spreadable into
