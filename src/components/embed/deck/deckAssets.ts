@@ -331,12 +331,15 @@ export function useDeckVideos(wanted: readonly Interstitial[], path: string, sco
     // Free what left the window; forget failures along with it.
     const stale = [...urlsRef.current.keys()].filter((k) => !keys.has(k));
     if (stale.length > 0) {
-      for (const k of stale) URL.revokeObjectURL(urlsRef.current.get(k)!);
-      setUrls((cur) => {
-        const next = new Map(cur);
-        for (const k of stale) next.delete(k);
-        return next;
-      });
+      const next = new Map(urlsRef.current);
+      for (const k of stale) {
+        URL.revokeObjectURL(next.get(k)!);
+        next.delete(k);
+      }
+      // The ref drops them now, not at the next render: a read landing in
+      // between builds on the ref, and would put the revoked URLs back.
+      urlsRef.current = next;
+      setUrls(next);
     }
     setFailed((cur) => {
       const kept = [...cur].filter((k) => keys.has(k));
