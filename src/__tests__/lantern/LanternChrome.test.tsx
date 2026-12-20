@@ -222,6 +222,88 @@ describe("Threads (B7)", () => {
   });
 });
 
+describe("Threads: edge stubs, focus and the hover card", () => {
+  beforeEach(() => {
+    useLanternHandoffs.setState({ handoffs: [] });
+    setStyle("lantern");
+    useProjectsStore.setState({ projects: [{ id: "p1", name: "Thesis", status: "active", position: 1, local_file: "/p1/project.json" } as ProjectEntry] });
+  });
+
+  /** Strip 0..200 (bottom 40), lamps at their `left`, the right chevron at 210. */
+  function layout(lefts: Record<string, number>) {
+    return vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("tab-strip")) return { left: 0, top: 0, width: 200, height: 40 } as DOMRect;
+      if (this.classList.contains("tab-scroll-btn")) return { left: 210, top: 8, width: 24, height: 24 } as DOMRect;
+      return { left: lefts[this.dataset.lnPty ?? ""] ?? 10, top: 10, width: 20, height: 20 } as DOMRect;
+    });
+  }
+
+  it("runs a thread to the counted chevron when its partner is scrolled out", async () => {
+    useLanternHandoffs.getState().note("p1:a", "p1:b");
+    const rect = layout({ "p1:a": 10, "p1:b": 380 });
+    try {
+      const { container } = await renderSettled(
+        <>
+          <div className="tab-bar">
+            <div className="tab-strip">
+              <TabLamp scope="p1" tab={agent("a")} />
+              <TabLamp scope="p1" tab={agent("b")} />
+            </div>
+            <button type="button" className="tab-scroll-btn right" />
+          </div>
+          <LanternThreads />
+        </>,
+      );
+      // The rail ends under the chevron (centre 222), its riser rising into it.
+      await waitFor(() => expect(container.querySelector(".ln-thread-rail")?.getAttribute("d")).toMatch(/Q 222 44 222 41 V 33$/));
+      expect(container.querySelectorAll(".ln-thread-head")).toHaveLength(1);
+    } finally {
+      rect.mockRestore();
+    }
+  });
+
+  it("focuses a hovered tab's threads, rings the partner, and shows what a rail joins", async () => {
+    const tabs = [{ ...agent("a"), id: "A", label: "Deck" }, { ...agent("b"), id: "B", label: "Commit" }, { ...agent("c"), id: "C", label: "Docs" }];
+    useTabsStore.setState({ scope: "p1", tabsByScope: { p1: tabs } });
+    useLanternHandoffs.getState().note("p1:a", "p1:b");
+    useLanternHandoffs.getState().note("p1:c", "p1:a");
+    const rect = layout({ "p1:a": 10, "p1:b": 60, "p1:c": 110 });
+    try {
+      const { container } = await renderSettled(
+        <>
+          <div className="tab-strip">
+            {tabs.map((tab) => (
+              <div key={tab.key} className="tab">
+                <TabLamp scope="p1" tab={tab} />
+              </div>
+            ))}
+          </div>
+          <LanternThreads />
+        </>,
+      );
+      await waitFor(() => expect(container.querySelectorAll(".ln-thread")).toHaveLength(2));
+      fireEvent.pointerOver(container.querySelectorAll(".tab")[1]);
+      await waitFor(() => expect(container.querySelector(".ln-threads")?.hasAttribute("data-focus")).toBe(true));
+      expect(container.querySelectorAll(".ln-thread[data-focused]")).toHaveLength(1);
+      expect([...container.querySelectorAll("[data-ln-thread-partner]")].map((el) => (el as HTMLElement).dataset.lnPty)).toEqual(["p1:a"]);
+
+      fireEvent.pointerOver(container.querySelector(".ln-threads")!.parentElement!);
+      const hit = container.querySelector(".ln-thread[data-kind='handoff'] .ln-thread-hit")!;
+      fireEvent.pointerEnter(hit, { clientX: 40 });
+      const card = await waitFor(() => {
+        const el = document.querySelector(".ln-thread-card");
+        expect(el).not.toBeNull();
+        return el!;
+      });
+      expect(card.textContent).toMatch(/Deck|Docs|Commit/);
+      fireEvent.pointerLeave(hit);
+      await waitFor(() => expect(document.querySelector(".ln-thread-card")).toBeNull());
+    } finally {
+      rect.mockRestore();
+    }
+  });
+});
+
 describe("Surfacing (B3)", () => {
   const animate = vi.fn();
   beforeEach(() => {

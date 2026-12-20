@@ -53,10 +53,21 @@ while its tab is on screen, its lamp flies into the new card.
 
 ## Threads
 
-A thin arc between the lamps of two agent tabs of the shown project means they
-messaged each other through the tab messaging tools in the last ten minutes, or
-that one was continued in another CLI in the last thirty. The receiving agent's
-Quay card shows a "from <tab>" chip. Threads never take a click.
+A thin line under the tab strip joining the lamps of two agent tabs of the
+shown project means they messaged each other through the tab messaging tools
+in the last ten minutes, or that one was continued in another CLI in the last
+thirty. A short line drops from each lamp to the rail, and a small arrowhead
+under a lamp marks the tab that received (both ends when both wrote). A
+hand-off is dashed. The rail fades as the messages age, and several threads
+run in separate lanes so they never cross. When one of the two tabs is
+scrolled out of the strip, the thread runs to the strip's counted arrow on
+that side.
+
+Point at a linked tab to bring its threads forward: the others dim and the
+partner tabs' lamps get a soft ring. Point at a thread itself for a card
+naming the two tabs, the way the messages went, how many and how long ago,
+the newest messages and the newest hand-off. The receiving agent's Quay card
+shows a "from <tab>" chip. Clicking a thread does nothing.
 
 ## The Beam (Ctrl+K)
 

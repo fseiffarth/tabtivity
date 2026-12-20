@@ -74,7 +74,9 @@ the phone bundles it):
   milestones, `comingUp` (`ComingUpItem` fits), calendar events, to-dos.
   `tideNowIndex` finds Now. Lists and jumps only; no re-lighting.
 - `threadPairs(messages, handoffs, now, window?)` → undirected pairs (`TabMessage`
-  fits; messages ≤ 10 min, hand-offs any age, `fresh` for the one dot).
+  fits; messages ≤ 10 min, hand-offs any age, `fresh` for the one dot,
+  `toA`/`toB` for the ends that received: the arrowheads); `threadStrength`
+  (0.9 fresh, else 0.6 → 0.25 across the window).
   Hand-offs come from `stores/lanternHandoffs` (desktop, in memory, written by
   `CliHandoffDialog`).
 - Desktop-only pure models sit beside them, not re-exported from `index.ts`:
@@ -106,6 +108,22 @@ Desktop (step B), each a branch inside an existing component:
 - `AppShell`: `LanternQuay` after `<HeaderBar />`;
   `LanternThreads` after `.app-body`. Both hold their reads while the
   document is hidden (`useDocumentVisible`).
+- Threads are an under-rail (2026-12-20 redesign; canvas
+  <https://claude.ai/artifact/UiUDPwrLtFPAXJTASfMMjo>). The arc it replaced
+  climbed by 12 % of its span and so crossed the Quay row as if it joined
+  those chips, struck through text, had no direction and landed every thread
+  on one lamp centre. Now `threadLayout.layoutRails`: risers from 1 px under
+  each lamp to lanes 4 px apart under the strip's bottom edge (`lampPlacement`
+  `base`; the upper strip when the ends sit in different rows). The shortest
+  span takes the lane nearest the tabs, so nested threads never cross, and a
+  shared lamp gives each rail its own port 4 px apart. A lamp scrolled out of
+  its strip is stood in for by that side's `.tab-scroll-btn` (the counted
+  chevron); the thread is skipped when both ends are hidden. Hover: pointing at
+  a `.tab` focuses its threads (`data-focus`/`data-focused`, others at
+  15 %) and sets `data-ln-thread-partner` on the partner lamps (a static
+  ring). The rails' 5 px transparent `.ln-thread-hit` strokes are the
+  overlay's only pointer target (they swallow clicks in that band) and open
+  `ThreadCard`, which uses the tab hover card's frame.
 - The Quay is one ~30 px row on the header's surface (the header hands it its
   seam): each item a chip with its lamp, one line, the age and one action
   (`quay.ts` `quayPrimary`); the line opens the whole card as a

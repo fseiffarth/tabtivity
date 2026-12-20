@@ -11,6 +11,7 @@ import {
   lanternLook,
   lanternMonogram,
   threadPairs,
+  threadStrength,
   tideEvents,
   tideNowIndex,
   TIDE_AHEAD_MS,
@@ -141,7 +142,7 @@ describe("threadPairs", () => {
       [],
       now,
     );
-    expect(pairs).toEqual([{ key: "a|b", a: "a", b: "b", kind: "message", messages: 2, lastAt: now - 2_000, lastFrom: "a", fresh: true }]);
+    expect(pairs).toEqual([{ key: "a|b", a: "a", b: "b", kind: "message", messages: 2, lastAt: now - 2_000, lastFrom: "a", fresh: true, toA: true, toB: true }]);
   });
 
   it("draws hand-offs at any age, and marks a pair joined both ways", () => {
@@ -161,5 +162,17 @@ describe("threadPairs", () => {
 
   it("skips an unreadable time", () => {
     expect(threadPairs([{ fromTab: "a", toTab: "b", sentAt: "not a date" }], [], now)).toEqual([]);
+  });
+
+  it("marks only the ends that received", () => {
+    const [pair] = threadPairs([{ fromTab: "b", toTab: "a", sentAt: now - 1_000 }], [{ fromTab: "b", toTab: "a", at: now - 500 }], now);
+    expect([pair.toA, pair.toB]).toEqual([true, false]);
+  });
+
+  it("fades a thread with age, fresh ones strongest", () => {
+    expect(threadStrength({ fresh: true, lastAt: now }, now)).toBe(0.9);
+    expect(threadStrength({ fresh: false, lastAt: now }, now)).toBe(0.6);
+    expect(threadStrength({ fresh: false, lastAt: now - THREAD_MESSAGE_MS / 2 }, now)).toBeCloseTo(0.43, 2);
+    expect(threadStrength({ fresh: false, lastAt: now - 10 * THREAD_MESSAGE_MS }, now)).toBe(0.25);
   });
 });

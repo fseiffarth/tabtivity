@@ -102,7 +102,16 @@
   gap: 8px;
   flex: 1 1 auto;
   min-width: 0;
+  /* Scrolls sideways only. A chip's lamp halo (1.6× the lamp) spills 3px past
+     the 26px chip; with `overflow-x` alone the other axis computes to `auto`,
+     so that spill made the row scroll vertically under the wheel and the chips
+     slid up, their top edge cut off. The padding takes the spill inside the
+     row's own box (the negative margin keeps its 26px footprint), and
+     `overflow-y: hidden` stops a wheel from moving it. */
   overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: 3px;
+  margin-block: -3px;
   scrollbar-width: none;
 }
 :root[data-ui="lantern"] .ln-quay-row::-webkit-scrollbar {
@@ -473,19 +482,51 @@
   overflow: visible;
   pointer-events: none;
 }
-:root[data-ui="lantern"] .ln-thread path {
+:root[data-ui="lantern"] .ln-thread {
+  /* Set per thread from its age (`threadStrength`); focus overrides it. */
+  opacity: var(--ln-thread-strength, 0.6);
+}
+:root[data-ui="lantern"] .ln-threads[data-focus] .ln-thread {
+  opacity: 0.15;
+}
+:root[data-ui="lantern"] .ln-threads[data-focus] .ln-thread[data-focused] {
+  opacity: 1;
+}
+:root[data-ui="lantern"] .ln-thread-rail,
+:root[data-ui="lantern"] .ln-thread-head {
   fill: none;
   stroke: var(--ln-accent);
   stroke-width: 1.5;
   stroke-linecap: round;
-  opacity: 0.55;
+  stroke-linejoin: round;
 }
-:root[data-ui="lantern"] .ln-thread[data-kind="handoff"] path {
-  stroke-dasharray: 4 4;
+:root[data-ui="lantern"] .ln-thread[data-kind="handoff"] .ln-thread-rail {
+  stroke-dasharray: 3 3;
+}
+/* The one part of the overlay that takes the pointer: a thin invisible band
+   along the rail, for the thread's hover card. Clicks stop here too. */
+:root[data-ui="lantern"] .ln-thread-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 5;
+  pointer-events: stroke;
 }
 :root[data-ui="lantern"] .ln-thread-dot {
   fill: var(--ln-accent);
   opacity: 0;
+}
+/* A focused thread's partner lamp: a static soft ring, nothing animates. */
+:root[data-ui="lantern"] .ln-tab-lamp[data-ln-thread-partner] {
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px var(--ln-accent-soft);
+}
+:root[data-ui="lantern"] .ln-thread-card {
+  max-width: 340px;
+}
+:root[data-ui="lantern"] .ln-thread-card-message {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 :root[data-ui="lantern"] .ln-quay-from {
   display: inline-flex;
