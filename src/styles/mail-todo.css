@@ -154,14 +154,9 @@ svg.alerts-toggle-icon {
    itself. Neither is dismissed by hand. */
 /* The status bar's width tiers (`headerWidthTier`, set on `.app-statusbar` by a
    ResizeObserver, never a media query: the window is what resizes). Tier 1
-   folds the apps' badges, tier 2 the clock too, tier 3 the status cluster. */
-.app-statusbar:is([data-width-tier="1"], [data-width-tier="2"], [data-width-tier="3"]) :is(
-  .mail-indicator-badge, .calendar-indicator-badge, .todo-indicator-badge, .cockpit-indicator-badge, .inbox-indicator-badge
-) {
-  display: none;
-}
-
-.app-statusbar:is([data-width-tier="2"], [data-width-tier="3"]) .clock-menu {
+   folds the words beside the glyphs, tier 2 turns the badges into dots
+   (shell.css), tier 3 folds the status cluster and the clock. */
+.app-statusbar[data-width-tier="3"] .clock-menu {
   display: none;
 }
 
@@ -181,9 +176,10 @@ svg.alerts-toggle-icon {
   align-items: center;
   justify-content: center;
   border-radius: var(--radius-full);
-  /* A plain count is neutral (2026-11-04: five red dots read as five alarms).
-     Red is for news that needs you — fresh mail, an overdue to-do — and amber
-     for an agent asking (below). */
+  /* One badge system, three kinds. A plain count is neutral (2026-11-04: five
+     red dots read as five alarms). What waits on you — fresh mail, an overdue
+     to-do, an agent asking — wears the accent. Red is kept for a real alert
+     (a mail check that failed). */
   background: color-mix(in srgb, var(--text-primary) 16%, var(--bg-header-solid));
   color: var(--text-primary);
   font-size: var(--text-xs);
@@ -203,19 +199,14 @@ svg.alerts-toggle-icon {
   box-shadow: 0 0 0 2px var(--bg-header-solid);
 }
 .mail-indicator-badge.fresh,
-.todo-indicator-badge.overdue {
-  background: var(--danger);
+.todo-indicator-badge.overdue,
+.cockpit-indicator-badge.asking {
+  background: var(--accent);
   color: var(--accent-contrast);
 }
-/* An agent waiting on an answer: the decision colour of the tab strokes. */
-.cockpit-indicator-badge.asking {
-  background: var(--status-decision);
-  color: #1c1300;
-}
 
-/* "The last check failed" is not "you have mail", so it does not wear mail's
-   red: an amber `!` says something needs attention without claiming a delivery
-   the button never received. It sits on the *opposite* corner because it is
+/* "The last check failed" is not "you have mail": it is the one real alert
+   here, so it wears red while fresh mail wears the accent. It sits on the *opposite* corner because it is
    shown beside a count rather than instead of one — a stale reading and how
    much unread mail that reading found are both worth saying, and stacking them
    on one corner would have made the badge choose. */
@@ -224,10 +215,8 @@ svg.alerts-toggle-icon {
   right: auto;
   bottom: -3px;
   left: -3px;
-  background: var(--warning);
-  /* `--warning` is a light amber in some themes and a dark one in others, so the
-     count badge's white would vanish in half of them; near-black reads on both. */
-  color: #1c1300;
+  background: var(--danger);
+  color: #ffffff;
 }
 
 /* ── The ✉ button's accounts dropdown ──────────────────────────────────────
@@ -1259,6 +1248,14 @@ button.machines-table-name:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* The mail strip sizes its tabs itself, so the general tab-label cap and its
+   fade (projects-tabs.css) step aside for the ellipsis. */
+.tab.mail-tab .tab-label,
+.tab.mail-tab.active .tab-label {
+  max-width: none;
+  -webkit-mask-image: none;
+  mask-image: none;
 }
 .mail-tab-kind {
   opacity: 0.75;

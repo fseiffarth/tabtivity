@@ -75,6 +75,13 @@ describe("the floating recipe", () => {
     expect(css).toMatch(/\.project-switcher-add-menu button\s*\{[^}]*background: transparent;/);
   });
 
+  // Hover cards match the menus' plain surface (user, 2026-12-20: the bar's
+  // CPU/RAM card read as a lavender slab beside them).
+  it("the hover cards drop the wash after the recipe", () => {
+    const noWash = css.search(/(^|[\s,}])\.project-pill-popup::before\s*\{\s*content: none;/);
+    expect(noWash).toBeGreaterThan(css.indexOf("inset: calc(-1 * var(--surface-rail)) 0 0"));
+  });
+
   // The accent edge runs round every side (user, 2026-11-10), dialogs and the
   // header hover menus alike; a top-only rail is what it replaced.
   const RAIL_LESS = ["project-pill-popup", "project-switch-toast", "hint-bubble"];

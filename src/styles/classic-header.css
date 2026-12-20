@@ -35,19 +35,8 @@
   height: 16px;
 }
 
-:root:not([data-ui="lantern"]) .app-shell .header-right .cockpit-indicator-btn[data-question] {
-  gap: var(--space-1);
-  background: color-mix(in srgb, var(--status-decision) 20%, var(--bg-header-solid));
-  color: var(--text-primary);
-}
-
-:root:not([data-ui="lantern"]) .app-shell .header-right .cockpit-indicator-btn[data-question] > .cockpit-indicator-badge {
-  position: static;
-  display: inline-flex;
-  padding: 0;
-  background: none;
-  color: inherit;
-}
+/* An agent asking is said by the cockpit's badge in the accent (mail-todo.css),
+   one badge system for the whole bar: no tinted button of its own. */
 
 :root:not([data-ui="lantern"]) .app-shell .app-header :is(.project-switcher-separator, .pills-lead-sep) {
   height: 18px;
@@ -98,8 +87,12 @@
 }
 
 :root:not([data-ui="lantern"]) .app-shell .project-switcher :is(.project-pill, .box-chip) .pill-status-bars {
-  height: 4px;
+  height: 5px;
   bottom: 1px;
+  /* The classic pill is shorter: a 5px dot, its working ring 1px so the hollow
+     still shows at that size (projects-tabs.css, the pill status dots). */
+  --pill-dot-size: 5px;
+  --pill-ring-width: 1px;
 }
 
 :root:not([data-ui="lantern"]) .app-shell .project-switcher .project-pill-label,

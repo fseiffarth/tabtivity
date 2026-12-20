@@ -16,9 +16,17 @@ import { UntestedTag } from "../common/UntestedTag";
 import { handleBarDrag } from "./barDrag";
 import { StatusBarContext } from "./StatusBarContext";
 
-/** The apps that open a whole view of your own data (mail, calendar, to-do):
- *  a hairline parts them from the menus after them. */
-const VIEW_APPS: ReadonlySet<HeaderItemId> = new Set(["mail", "calendar", "todo"]);
+/** The right end's three kinds of app: your own data (mail, calendar, to-do),
+ *  the agents (cockpit, inbox, agents, models, Tabby) and the app itself (help,
+ *  settings, and anything dragged in from the cluster). A hairline stands
+ *  wherever the kind changes between two neighbours, so the groups stay parted
+ *  in whatever order the user dragged them. */
+const DATA_APPS: ReadonlySet<HeaderItemId> = new Set(["mail", "calendar", "todo"]);
+const AGENT_APPS: ReadonlySet<HeaderItemId> = new Set(["cockpit", "inbox", "agents", "models", "assistant"]);
+
+function appKind(id: HeaderItemId): "data" | "agents" | "system" {
+  return DATA_APPS.has(id) ? "data" : AGENT_APPS.has(id) ? "agents" : "system";
+}
 
 /**
  * The window's bottom status bar. The top bar gives the project strip its whole
@@ -26,8 +34,8 @@ const VIEW_APPS: ReadonlySet<HeaderItemId> = new Set(["mail", "calendar", "todo"
  * right: the machine state (the cluster that ends in the chevron), a hairline,
  * the active project's context; then, at the right end, the global apps and
  * menus (each still a `HeaderSlot` — pin, fold, drag to reorder, saved as
- * `header_pins` / `header_order`), mail · calendar · to-do parted from the rest
- * by a hairline, and the clock last. Only the empty stretch between the two
+ * `header_pins` / `header_order`) in three groups parted by hairlines (your
+ * data · the agents · the app, `appKind`), and the clock last. Only the empty stretch between the two
  * ends moves the window.
  *
  * The right group keeps the `.header-right` class: every rule that sizes those
@@ -56,9 +64,6 @@ function StatusBarImpl() {
     return () => observer.disconnect();
   }, []);
   const apps = orderedHeaderIds("apps", order).filter((id) => isHeaderPinned(pins, id, pinDefaults));
-  // One hairline, where the leading run of view apps ends (wherever the user
-  // dragged them, only the first change counts).
-  const split = apps.findIndex((id, i) => i > 0 && VIEW_APPS.has(apps[i - 1]) && !VIEW_APPS.has(id));
   return (
     <footer ref={ref} className="app-statusbar" data-width-tier={widthTier} onMouseDown={handleBarDrag}>
       <div className="statusbar-left">
@@ -69,15 +74,19 @@ function StatusBarImpl() {
         <div className="statusbar-context-wrap no-drag">
           <StatusBarContext />
           <UntestedTag id="statusBar.layout" />
+          <UntestedTag id="statusBar.polish" />
         </div>
       </div>
       <div className="header-right no-drag">
         {apps.map((id, i) => (
           <Fragment key={id}>
-            {i === split && <span className="statusbar-divider" aria-hidden="true" />}
+            {i > 0 && appKind(apps[i - 1]) !== appKind(id) && (
+              <span className="statusbar-divider" aria-hidden="true" />
+            )}
             <HeaderSlot id={id}>{APP_ICONS[id]}</HeaderSlot>
           </Fragment>
         ))}
+        {apps.length > 0 && <span className="statusbar-divider" aria-hidden="true" />}
         <Clock />
       </div>
     </footer>

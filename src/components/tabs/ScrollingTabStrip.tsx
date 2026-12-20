@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useT } from "../../lib/i18n";
-import { observeStripResize } from "../../lib/observeStripResize";
 import { closedTabSlotHeld, useClosedTabSlot } from "../../lib/tabs/closedTabSlot";
-import { ChevronLeftIcon, ChevronRightIcon } from "../common/icons/Icon";
+import { useStripOverflow } from "../../lib/tabs/stripOverflow";
+import { StripChevron } from "./StripChevron";
 
 /**
  * The horizontally-scrolling tab strip + flanking chevrons — the SAME overflow
@@ -45,36 +45,10 @@ export function ScrollingTabStrip({
     },
     [externalRef],
   );
-  const [canScrollLeft, setCanScrollLeft] = useState(false);
-  const [canScrollRight, setCanScrollRight] = useState(false);
-
-  const updateScrollState = useCallback(() => {
-    const el = stripRef.current;
-    if (!el) {
-      setCanScrollLeft(false);
-      setCanScrollRight(false);
-      return;
-    }
-    setCanScrollLeft(el.scrollLeft > 1);
-    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
-  }, []);
-
-  // Track overflow so the chevrons toggle with the strip's size/content (mirrors
-  // the main-window `TabBar`): Resize catches the strip shrinking, the revision
-  // effect below catches scrollWidth changes from adding/removing tabs.
-  useEffect(() => {
-    const el = stripRef.current;
-    if (!el) return;
-    updateScrollState();
-    const onScroll = () => updateScrollState();
-    el.addEventListener("scroll", onScroll, { passive: true });
-    // Children too: a tab growing inside a capped strip changes no strip box.
-    const stopResize = observeStripResize(el, updateScrollState);
-    return () => {
-      el.removeEventListener("scroll", onScroll);
-      stopResize();
-    };
-  }, [updateScrollState]);
+  // Scroll, resize and tab-state changes are tracked by the hook (mirrors the
+  // main-window `TabBar`); the revision effect below catches scrollWidth
+  // changes from adding/removing tabs.
+  const [overflow, updateScrollState] = useStripOverflow(stripRef);
   useEffect(() => {
     updateScrollState();
   }, [revision, updateScrollState]);
@@ -136,38 +110,35 @@ export function ScrollingTabStrip({
 
   return (
     <>
-      {canScrollLeft && (
-        <button
-          className="tab-scroll-btn left"
-          title={t("detachedTabs.scrollLeft")}
-          // Keep the chevron out of the bar's window-move/dock drag flow.
-          onPointerDown={(e) => e.stopPropagation()}
-          onMouseEnter={() => startHoverScroll(-1)}
-          onMouseLeave={stopHoverScroll}
-          onClick={() => scrollStrip(-1)}
-        >
-          <ChevronLeftIcon />
-        </button>
+      {overflow.canLeft && (
+        <StripChevron
+          dir="left"
+          count={overflow.left}
+          waiting={overflow.leftWaiting}
+          scrollTitle={t("detachedTabs.scrollLeft")}
+          onHoverStart={() => startHoverScroll(-1)}
+          onHoverEnd={stopHoverScroll}
+          onScroll={() => scrollStrip(-1)}
+        />
       )}
       <div
-        className={className ? `tab-strip ${className}` : "tab-strip"}
+        className={`tab-strip${className ? ` ${className}` : ""}${overflow.canLeft ? " fade-left" : ""}${overflow.canRight ? " fade-right" : ""}`}
         role={role}
         ref={setStripRef}
         onWheel={onStripWheel}
       >
         {children}
       </div>
-      {canScrollRight && (
-        <button
-          className="tab-scroll-btn right"
-          title={t("detachedTabs.scrollRight")}
-          onPointerDown={(e) => e.stopPropagation()}
-          onMouseEnter={() => startHoverScroll(1)}
-          onMouseLeave={stopHoverScroll}
-          onClick={() => scrollStrip(1)}
-        >
-          <ChevronRightIcon />
-        </button>
+      {overflow.canRight && (
+        <StripChevron
+          dir="right"
+          count={overflow.right}
+          waiting={overflow.rightWaiting}
+          scrollTitle={t("detachedTabs.scrollRight")}
+          onHoverStart={() => startHoverScroll(1)}
+          onHoverEnd={stopHoverScroll}
+          onScroll={() => scrollStrip(1)}
+        />
       )}
     </>
   );

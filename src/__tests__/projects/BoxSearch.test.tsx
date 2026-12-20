@@ -48,6 +48,9 @@ describe("#41 box search results", () => {
       ({ container } = render(<ProjectSwitcher open={true} />));
     });
 
+    await act(async () => {
+      fireEvent.click(container.querySelector(".project-search-btn") as HTMLElement);
+    });
     const input = container.querySelector(".project-search-entry") as HTMLInputElement;
     await act(async () => {
       fireEvent.change(input, { target: { value: "paper" } });
@@ -78,6 +81,9 @@ describe("#41 box search results", () => {
       ({ container } = render(<ProjectSwitcher open={true} />));
     });
 
+    await act(async () => {
+      fireEvent.click(container.querySelector(".project-search-btn") as HTMLElement);
+    });
     const input = container.querySelector(".project-search-entry") as HTMLInputElement;
     await act(async () => {
       fireEvent.change(input, { target: { value: "paper" } });
@@ -105,6 +111,9 @@ describe("#41 box search results", () => {
       ({ container } = render(<ProjectSwitcher open={true} />));
     });
 
+    await act(async () => {
+      fireEvent.click(container.querySelector(".project-search-btn") as HTMLElement);
+    });
     const input = container.querySelector(".project-search-entry") as HTMLInputElement;
     await act(async () => {
       fireEvent.change(input, { target: { value: "paper" } });
@@ -142,6 +151,10 @@ async function renderSwitcher() {
   await act(async () => {
     ({ container } = render(<ProjectSwitcher open={true} />));
   });
+  // At rest the search is an icon; its click opens the field.
+  await act(async () => {
+    fireEvent.click(container.querySelector(".project-search-btn") as HTMLElement);
+  });
   const input = container.querySelector(".project-search-entry") as HTMLInputElement;
   return { container, input };
 }
@@ -156,8 +169,6 @@ describe("boxes on focus, member-name match and swatches", () => {
     useProjectsStore.setState({ projects: [inactiveProj("alpha"), inactiveProj("beta")], activeId: null, loaded: true });
     const { container, input } = await renderSwitcher();
 
-    // Closed until the field is touched: nothing typed yet.
-    expect(container.querySelector(".project-search-popover")).toBeNull();
     await act(async () => {
       fireEvent.focus(input);
     });
@@ -185,7 +196,7 @@ describe("boxes on focus, member-name match and swatches", () => {
     await act(async () => {
       fireEvent.focus(input);
     });
-    expect(container.querySelector(".project-search-popover")).toBeNull();
+    expect(container.querySelector(".project-search-row")).toBeNull();
   });
 
   it("matches a box by a member's name and the member stays a row of its own", async () => {

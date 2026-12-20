@@ -451,7 +451,7 @@ export function BoxScopeChip({
         {/* The list's ONE trigger: hover or keyboard focus opens it, a click
             pins it open (a second click, a pick, Escape or a press elsewhere
             closes). The count of boxes with no pill on the row rides it as
-            `▾ +N` (a bare `N` when no pill is shown at all). */}
+            `+N ▾` (a bare `N ▾` when no pill is shown at all). */}
         <button
           type="button"
           className="box-chip-caret-btn"
@@ -470,17 +470,17 @@ export function BoxScopeChip({
             toggle();
           }}
         >
+          {/* The count leads, the caret follows ("+3 ▾"): the number is what
+              the button holds, the caret only says it opens. */}
+          {overflow > 0 && (
+            <span className="box-chip-overflow">
+              {shown.length > 0 ? t("boxChip.moreBoxes", { count: overflow }) : overflow}
+            </span>
+          )}
           <span className="box-chip-caret" aria-hidden>
             ▾
           </span>
-          {overflow > 0 && (
-            <>
-              <span className="box-chip-overflow">
-                {shown.length > 0 ? t("boxChip.moreBoxes", { count: overflow }) : overflow}
-              </span>
-              <UntestedTag id="boxChip.foldPill" />
-            </>
-          )}
+          {overflow > 0 && <UntestedTag id="boxChip.foldPill" />}
         </button>
         {/* Hide mode's way out on the row itself: while it is on, an eye
             beside the caret turns it off, so the hidden projects and boxes

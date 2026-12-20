@@ -1,0 +1,352 @@
+/* top-bar.css — the project bar's redesign (2026-12-20): one channel per kind
+   of state on a project pill.
+
+   - The folder is neutral (accent on the current project); git is a dot in its
+     corner: grey for changes, green for unpushed, red only for a broken repo,
+     a hollow ring when nobody could read it.
+   - The tab states are the dots along the pill's bottom edge
+     (`PillStatusBars`, projects-tabs.css); the Lantern lamp ring no longer
+     circles the folder.
+   - The current project is a raised surface; the rest stay flat.
+   - Names fade out at a steady width instead of ending in "…" (the switcher
+     marks a clipped label `data-clipped`).
+   - The strip does not scroll: what does not fit folds into the "+N" pill
+     (`PillOverflow`, `lib/projects/pillFold`).
+   - Search is an icon until it is clicked.
+
+   Loaded after the Classic and Lantern sheets. Its rules start at
+   `:root .app-shell .app-header .project-switcher` so they outrank the Classic
+   header's `:root:not([data-ui="lantern"]) .app-shell .project-switcher …`
+   rules by order at equal weight. Values come from the `--tb-*` set below,
+   mapped once per UI style. */
+
+:root {
+  --tb-radius: var(--radius);
+  --tb-bar-bg: var(--bg-header);
+  --tb-hover-bg: var(--control-hover-bg);
+  --tb-chip-bg: var(--control-hover-bg);
+  --tb-current-bg: var(--bg-main);
+  --tb-current-ring: var(--border-subtle);
+  --tb-current-shadow: 0 0 0 0 transparent;
+  --tb-folder: var(--text-muted);
+  --tb-accent: var(--accent);
+  --tb-dot-changes: var(--text-muted);
+  --tb-dot-unpushed: var(--success);
+  --tb-dot-broken: var(--danger);
+  --tb-label-max: 104px;
+  --tb-label-max-current: 150px;
+}
+
+:root[data-ui="lantern"] {
+  --tb-radius: var(--ln-r-sm);
+  --tb-hover-bg: var(--ln-chip);
+  --tb-chip-bg: var(--ln-chip);
+  --tb-current-bg: var(--ln-surface-2);
+  --tb-current-ring: var(--ln-hairline);
+  --tb-current-shadow: var(--ln-e1);
+  --tb-folder: var(--ln-text-3);
+  --tb-accent: var(--ln-accent);
+  --tb-dot-changes: var(--ln-text-3);
+  --tb-dot-unpushed: var(--ln-working);
+  --tb-dot-broken: var(--ln-error);
+}
+
+/* ── The strip ──────────────────────────────────────────────────────── */
+/* It takes the bar's free width (folding measures it, so it must not size to
+   its own content), and never scrolls. */
+:root .app-shell .app-header .project-switcher > .project-pills-region {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+:root .app-shell .app-header .project-switcher .project-pills-scroll {
+  position: relative;
+  align-items: center;
+  gap: 2px;
+  overflow: hidden;
+}
+
+/* ── A project pill ─────────────────────────────────────────────────── */
+:root .app-shell .app-header .project-switcher .project-pill {
+  --tb-cut: var(--tb-bar-bg);
+  height: 32px;
+  max-width: none;
+  border: 1px solid transparent;
+  border-radius: var(--tb-radius);
+  background: transparent;
+  box-shadow: none;
+}
+
+:root .app-shell .app-header .project-switcher .project-pill:hover:not(.active):not(.drag-over):not(.drag-group) {
+  --tb-cut: var(--tb-hover-bg);
+  background: var(--tb-hover-bg);
+}
+
+/* The current project: lifted on its own surface, its folder in the accent. */
+:root .app-shell .app-header .project-switcher .project-pill.active:not(.drag-over):not(.drag-group) {
+  --tb-cut: var(--tb-current-bg);
+  background: var(--tb-current-bg);
+  border-color: var(--tb-current-ring);
+  box-shadow: var(--tb-current-shadow);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+/* Folded into "+N": laid out out of sight at the strip's start, so it can
+   still be measured, and out of reach of the pointer and the Tab key. */
+:root .app-shell .app-header .project-switcher .project-pill.is-folded {
+  position: absolute;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+:root .app-shell .app-header .project-switcher .project-pill .pill-main {
+  gap: 6px;
+  padding: 0 8px 0 9px;
+}
+
+/* The name: a steady width, faded out when it is longer, never "…". */
+:root .app-shell .app-header .project-switcher .project-pill-label {
+  max-width: var(--tb-label-max);
+  text-overflow: clip;
+}
+:root .app-shell .app-header .project-switcher .project-pill.active .project-pill-label {
+  max-width: var(--tb-label-max-current);
+}
+:root .app-shell .app-header .project-switcher .project-pill-label[data-clipped] {
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent);
+}
+
+/* Close: always on the current pill; elsewhere it appears on hover over the
+   end of the faded name, so a resting pill reserves no room for it. */
+:root .app-shell .app-header .project-switcher .project-pill:not(.active) .pill-close-btn {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  margin: 0;
+  background: var(--tb-hover-bg);
+}
+:root .app-shell .app-header .project-switcher .project-pill.active .pill-close-btn {
+  opacity: 1;
+}
+
+/* ── The folder and its git dot ─────────────────────────────────────── */
+:root .app-shell .app-header .project-switcher .pill-main > .pill-folder-icon,
+.pill-overflow-menu .pill-folder-icon {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  align-items: center;
+  justify-content: center;
+}
+
+:root .app-shell .app-header .project-switcher .pill-folder-icon,
+:root .app-shell .app-header .project-switcher .pill-folder-icon[class*="git-"],
+.pill-overflow-menu .pill-folder-icon[class*="git-"] {
+  color: var(--tb-folder);
+  outline: none;
+}
+:root .app-shell .app-header .project-switcher .project-pill.active .pill-folder-icon[class*="git-"] {
+  color: var(--tb-accent);
+}
+/* Lantern draws a filled folder; "unknown" no longer hollows it, the dot does. */
+:root[data-ui="lantern"] .app-shell .app-header .project-switcher .pill-folder-icon.git-unknown svg,
+:root[data-ui="lantern"] .pill-overflow-menu .pill-folder-icon.git-unknown svg {
+  fill: currentColor;
+  stroke: none;
+}
+
+:root .app-shell .app-header .project-switcher .pill-folder-icon::after,
+.pill-overflow-menu .pill-folder-icon::after {
+  content: none;
+  position: absolute;
+  right: -3px;
+  bottom: -2px;
+  width: 7px;
+  height: 7px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  /* Cut out of the folder in the pill's own colour, so it reads at 14 px. */
+  box-shadow: 0 0 0 2px var(--tb-cut, transparent);
+  pointer-events: none;
+}
+:root .app-shell .app-header .project-switcher .pill-folder-icon:is(.git-dirty, .git-staged)::after,
+.pill-overflow-menu .pill-folder-icon:is(.git-dirty, .git-staged)::after {
+  content: "";
+  background: var(--tb-dot-changes);
+}
+:root .app-shell .app-header .project-switcher .pill-folder-icon.git-unpushed::after,
+.pill-overflow-menu .pill-folder-icon.git-unpushed::after {
+  content: "";
+  background: var(--tb-dot-unpushed);
+}
+:root .app-shell .app-header .project-switcher .pill-folder-icon.git-broken::after,
+.pill-overflow-menu .pill-folder-icon.git-broken::after {
+  content: "";
+  background: var(--tb-dot-broken);
+}
+:root .app-shell .app-header .project-switcher .pill-folder-icon.git-unknown::after,
+.pill-overflow-menu .pill-folder-icon.git-unknown::after {
+  content: "";
+  background: transparent;
+  border: 1.5px solid var(--tb-dot-changes);
+}
+
+/* The paused-timer badge takes the other corner, away from the git dot. */
+:root .app-shell .app-header .project-switcher .pill-folder-pause {
+  right: auto;
+  bottom: auto;
+  left: -5px;
+  top: -5px;
+}
+
+/* ── Box pills ──────────────────────────────────────────────────────── */
+/* A filled chip, so a box never reads as a project, on the project pills'
+   line (the row used to stretch them to the bar's full height). */
+:root .app-shell .app-header .project-switcher .box-pill-row {
+  align-items: center;
+  gap: 2px;
+}
+:root .app-shell .app-header .project-switcher .box-scope-pill {
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: var(--tb-radius);
+}
+:root .app-shell .app-header .project-switcher .box-scope-pill:not(.is-selected):not(.drag-over) {
+  background: var(--tb-chip-bg);
+}
+/* The box the strip shows: its own colour, as a tint and an edge. */
+:root .app-shell .app-header .project-switcher .box-scope-pill.is-selected:not(.drag-over) {
+  background: color-mix(in srgb, var(--box-color, var(--accent)) 18%, transparent);
+  border-color: color-mix(in srgb, var(--box-color, var(--accent)) 55%, transparent);
+  color: var(--text-primary);
+}
+
+/* ── "+N": the folded projects ──────────────────────────────────────── */
+.pill-overflow-btn {
+  position: relative;
+  flex: none;
+  height: 28px;
+  padding: 0 var(--space-3);
+  border: none;
+  border-radius: var(--tb-radius);
+  background: var(--tb-chip-bg);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: var(--cur-pointer, pointer);
+}
+.pill-overflow-btn:hover,
+.pill-overflow-btn[aria-expanded="true"] {
+  color: var(--text-primary);
+}
+.pill-overflow-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+/* An agent waits in a folded project: the waiting dot's own colour. */
+.pill-overflow-badge {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--status-decision);
+  box-shadow: 0 0 0 1.5px var(--tb-chip-bg);
+}
+
+.pill-overflow-menu {
+  min-width: 240px;
+  max-width: 320px;
+}
+.pill-overflow-menu .pill-overflow-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+}
+.pill-overflow-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pill-overflow-waiting {
+  flex: none;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+/* ── Search: an icon until it is clicked ─────────────────────────────── */
+:root .app-shell .app-header .project-switcher > .project-search-wrap,
+:root .app-shell .app-header .project-switcher > .project-search-wrap:focus-within {
+  width: auto;
+}
+.project-search-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: var(--cur-pointer, pointer);
+}
+.project-search-btn:hover,
+.project-search-btn[aria-expanded="true"] {
+  background: var(--control-hover-bg);
+  color: var(--text-primary);
+}
+.project-search-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+/* The field opens at the top of the results popover. */
+.project-search-popover > .project-search-entry {
+  flex: none;
+  height: 32px;
+  margin-bottom: var(--space-1);
+  border-color: var(--control-border);
+  background: var(--control-bg);
+}
+
+/* ── The hover card's lines for what left the pill ──────────────────── */
+.pill-popup-user-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.pill-popup-user-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+.pill-popup-user-tag-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.pill-popup-flags {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.pill-popup-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
