@@ -31,6 +31,7 @@ import {
   type Slide,
   type Stop,
   footerObject,
+  isVideoInterstitial,
   sequence,
   slidePageBox,
 } from "../../../lib/viewers/deck/model";
@@ -38,6 +39,7 @@ import type { TextMetrics } from "../../../lib/viewers/deck/fonts";
 import type { DecodedGif } from "./gifPlayback";
 import { gifKey } from "./deckAssets";
 import { InterstitialView, PresentedSlide } from "./DeckSlideView";
+import { VideoInterstitialView } from "./VideoInterstitialView";
 
 export interface PresentedStopProps {
   deck: Deck;
@@ -49,6 +51,23 @@ export interface PresentedStopProps {
   assets: ReadonlyMap<string, string>;
   /** Interstitial id → decoded clip, or `undefined` while it loads. */
   gifs: ReadonlyMap<string, DecodedGif>;
+  /** Video interstitial key (`gifKey`) → blob URL, once loaded (`useDeckVideos`). */
+  videos?: ReadonlyMap<string, string>;
+  /** Video keys whose file could not be read. */
+  failedVideos?: ReadonlySet<string>;
+  /** The deck's sidecar path and scope: where a video that cannot play finds
+   *  its saved poster still. */
+  deckPath?: string;
+  scope?: string | null;
+  /**
+   * Whether the clip on screen plays its sound for the room: the clip's own
+   * `sound`, flipped by the speaker's live toggle (`presenterLogic.clipSound`).
+   * Absent = the clip's own setting.
+   */
+  soundOn?: boolean;
+  /** This window must not play the sound (the speaker window while an audience
+   *  window is open: two copies would echo). */
+  silent?: boolean;
   /** True in the one window that steps the talk when a clip ends. */
   drivesAdvance?: boolean;
   onEnded?: () => void;
@@ -72,6 +91,12 @@ export function PresentedStop({
   metrics,
   assets,
   gifs,
+  videos,
+  failedVideos,
+  deckPath = "",
+  scope = null,
+  soundOn,
+  silent = false,
   drivesAdvance = false,
   onEnded = noop,
 }: PresentedStopProps) {
@@ -176,6 +201,22 @@ export function PresentedStop({
   if (stop.kind === "interstitial" && slide.after) {
     shownRef.current = null;
     outgoingRef.current = null;
+    if (isVideoInterstitial(slide.after)) {
+      const key = gifKey(slide.after);
+      return (
+        <VideoInterstitialView
+          key={key}
+          clip={slide.after}
+          url={videos?.get(key)}
+          failed={failedVideos?.has(key) ?? false}
+          deckPath={deckPath}
+          scope={scope}
+          sound={!silent && (soundOn ?? slide.after.sound === true)}
+          drivesAdvance={drivesAdvance}
+          onEnded={onEnded}
+        />
+      );
+    }
     return (
       <InterstitialView
         gif={gifs.get(gifKey(slide.after))}

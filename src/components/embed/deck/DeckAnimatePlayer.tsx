@@ -5,7 +5,7 @@
  * slider shows still pictures; the motion itself was only visible by starting
  * a talk. This plays it where the author is working — the slide's build steps,
  * the rest of its Beamer frame (overlay pages, `model.overlayLeads`), the GIF
- * after it, and the transition into the next slide — through `PresentedStop`,
+ * or video after it, and the transition into the next slide — through `PresentedStop`,
  * the very component the speaker and audience windows render, so the preview
  * cannot look different from the talk.
  *
@@ -16,19 +16,30 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
-import { type Deck, type Stop, sequence, stopGroup } from "../../../lib/viewers/deck/model";
+import { type Deck, type Interstitial, type Stop, isVideoInterstitial, sequence, stopGroup } from "../../../lib/viewers/deck/model";
 import { slideStopIndex } from "../../../lib/viewers/deck/present";
 import type { TextMetrics } from "../../../lib/viewers/deck/fonts";
 import type { DecodedGif } from "./gifPlayback";
 import { PresentedStop } from "./PresentedStop";
+import { gifKey } from "./deckAssets";
 import { useT } from "../../../lib/i18n";
 import { StopIcon } from "../../common/icons/Icon";
 
 /** How long each stop stays before the next: long enough for the slowest
  *  entrance (Draw, 420 ms) to finish and be seen. */
 export const PLAY_STEP_MS = 1100;
-/** A GIF that loops until the speaker advances gets this long in a preview. */
-export const PLAY_GIF_MS = 3000;
+/** A GIF or video that loops until the speaker advances gets this long in a preview. */
+export const PLAY_CLIP_MS = 3000;
+
+/** The video clips ▶ Play will show for `plan`, so the editor can load them. */
+export function playPlanVideos(deck: Deck, plan: readonly Stop[]): Interstitial[] {
+  const out: Interstitial[] = [];
+  for (const s of plan) {
+    const clip = s.kind === "interstitial" ? deck.slides[s.slide]?.after : undefined;
+    if (clip && isVideoInterstitial(clip) && !out.includes(clip)) out.push(clip);
+  }
+  return out;
+}
 
 /**
  * The stops ▶ Play runs for slide `slideIndex`: from its entry stop through its
@@ -62,10 +73,28 @@ export interface DeckAnimatePlayerProps {
   metrics: TextMetrics | null;
   assets: ReadonlyMap<string, string>;
   gifs: ReadonlyMap<string, DecodedGif>;
+  /** Loaded video clips (`useDeckVideos`), their failures, and where the deck
+   *  lives (for a clip that cannot play to find its saved poster). */
+  videos?: ReadonlyMap<string, string>;
+  failedVideos?: ReadonlySet<string>;
+  deckPath?: string;
+  scope?: string | null;
   onDone: () => void;
 }
 
-export function DeckAnimatePlayer({ deck, slideIndex, doc, metrics, assets, gifs, onDone }: DeckAnimatePlayerProps) {
+export function DeckAnimatePlayer({
+  deck,
+  slideIndex,
+  doc,
+  metrics,
+  assets,
+  gifs,
+  videos,
+  failedVideos,
+  deckPath,
+  scope,
+  onDone,
+}: DeckAnimatePlayerProps) {
   const t = useT();
   // The plan is fixed when Play is pressed: an edit landing mid-preview (a
   // reload from disk) must not reshuffle what is playing.
@@ -86,13 +115,16 @@ export function DeckAnimatePlayer({ deck, slideIndex, doc, metrics, assets, gifs
       doneRef.current();
       return;
     }
-    const gifAdvance = stop.kind === "interstitial" ? deck.slides[stop.slide]?.after?.advance : undefined;
+    const clip = stop.kind === "interstitial" ? deck.slides[stop.slide]?.after : undefined;
     // A clip that ends by itself advances through `onEnded`; one that loops
     // until the speaker moves on gets a fixed slot here.
-    if (gifAdvance && gifAdvance.on !== "manual") return;
-    const id = window.setTimeout(advance, gifAdvance ? PLAY_GIF_MS : PLAY_STEP_MS);
+    if (clip && clip.advance.on !== "manual") return;
+    // A video's slot starts once it has loaded (or failed): a big file may take
+    // longer to read than the slot lasts.
+    if (clip && isVideoInterstitial(clip) && !videos?.has(gifKey(clip)) && !failedVideos?.has(gifKey(clip))) return;
+    const id = window.setTimeout(advance, clip ? PLAY_CLIP_MS : PLAY_STEP_MS);
     return () => window.clearTimeout(id);
-  }, [stop, advance, deck.slides]);
+  }, [stop, advance, deck.slides, videos, failedVideos]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -116,6 +148,10 @@ export function DeckAnimatePlayer({ deck, slideIndex, doc, metrics, assets, gifs
           metrics={metrics}
           assets={assets}
           gifs={gifs}
+          videos={videos}
+          failedVideos={failedVideos}
+          deckPath={deckPath}
+          scope={scope}
           drivesAdvance
           onEnded={advance}
         />

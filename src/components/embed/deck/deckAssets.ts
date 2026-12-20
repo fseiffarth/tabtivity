@@ -77,6 +77,22 @@ export function figureTarget(deckPath: string, src: string): string | null {
   return figureFile(deckPath, src, ".png");
 }
 
+/**
+ * Where the deck keeps a video interstitial's poster still, or null when the
+ * id would not make a plain file name: `<deck>.tex-figures/<id>-poster.png`,
+ * under `figureFile`'s validation like a TeX figure's PNG (the id comes from
+ * the deck JSON, which anyone who can write the project may have written).
+ *
+ * Written only when the author picks or changes the poster, never on load; read
+ * when the video will not play, so the room sees the author's still instead of
+ * a blank, and by the PDF export when it cannot decode the clip itself.
+ */
+export function posterTarget(deckPath: string, id: string): string | null {
+  const dir = texFigureDir(deckPath);
+  const own = dir.slice(Math.max(dir.lastIndexOf("/"), dir.lastIndexOf("\\")) + 1);
+  return figureFile(deckPath, `${own}/${id}-poster.png`, ".png");
+}
+
 /** The `.tex` a TeX figure may compile, by the same rule as `figureTarget`:
  *  a compile writes its `.pdf`/`.aux`/`.log` beside the source. */
 export function figureSource(deckPath: string, texSrc: string): string | null {
@@ -363,6 +379,44 @@ export function useDeckVideos(wanted: readonly Interstitial[], path: string, sco
   }, []);
 
   return { videos: urls, failed };
+}
+
+/**
+ * A blob URL of the saved poster still of `clip` (`posterTarget`), or null while
+ * it loads, when there is none, or when `clip` is null (nothing needs it). Read
+ * only on demand: the card shown for a video that cannot play.
+ */
+export function useVideoPosterStill(
+  deckPath: string,
+  scope: string | null,
+  clip: Pick<Interstitial, "id"> | null,
+): string | null {
+  const [url, setUrl] = useState<string | null>(null);
+  const id = clip?.id ?? null;
+  useEffect(() => {
+    const target = id != null ? posterTarget(deckPath, id) : null;
+    if (!target) {
+      setUrl(null);
+      return;
+    }
+    let live = true;
+    let made: string | null = null;
+    readFileBytes(target, scope)
+      .then((bytes) => {
+        if (!live) return;
+        made = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: "image/png" }));
+        setUrl(made);
+      })
+      .catch(() => {
+        // No saved poster: the card shows the file's name instead.
+        if (live) setUrl(null);
+      });
+    return () => {
+      live = false;
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [deckPath, scope, id]);
+  return url;
 }
 
 /** The `useDeckGifs` cache key for an interstitial — see the hook's own note on

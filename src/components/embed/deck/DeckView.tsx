@@ -65,6 +65,7 @@ import {
   alignObjects,
   footerObject,
   duplicateObjects,
+  isVideoInterstitial,
   insertSlide,
   lowerObjects,
   moveObjects,
@@ -119,12 +120,13 @@ import {
   texFigureDir,
   useDeckGifs,
   useDeckImages,
+  useDeckVideos,
 } from "./deckAssets";
 import { useDeckFonts } from "./deckFonts";
 import { DeckStage } from "./DeckStage";
 import { DeckInspector } from "./DeckInspector";
 import { DeckAnimate } from "./DeckAnimate";
-import { DeckAnimatePlayer } from "./DeckAnimatePlayer";
+import { DeckAnimatePlayer, playPlan, playPlanVideos } from "./DeckAnimatePlayer";
 import { DeckNotes } from "./DeckNotes";
 import { DeckTexPanel } from "./DeckTexPanel";
 import { DeckSlideTex, type SlideTexDraft } from "./DeckSlideTex";
@@ -841,6 +843,19 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
   const { assets, refresh: refreshImage } = useDeckImages(deck, path, scope);
   const interstitials = useMemo(() => interstitialsOf(deck), [deck]);
   const { gifs } = useDeckGifs(interstitials, path, scope);
+  // A video is loaded in the editor only while the author needs it: ▶ Play
+  // runs its stop, and the poster picker shows frames (`pickClip`). A deck
+  // with a dozen clips must not hold a dozen files in memory to be edited.
+  const pickClip: string | null = null;
+  const editorVideoWanted = useMemo(() => {
+    if (!deck) return [];
+    const out =
+      playing && mode === "animate" ? playPlanVideos(deck, playPlan(deck, slideIndex)) : [];
+    const picked = pickClip ? interstitials.find((a) => a.id === pickClip) : undefined;
+    if (picked && isVideoInterstitial(picked) && !out.includes(picked)) out.push(picked);
+    return out;
+  }, [deck, playing, mode, slideIndex, pickClip, interstitials]);
+  const { videos, failed: failedVideos } = useDeckVideos(editorVideoWanted, path, scope);
   // Embedded faces (#120). One loader feeds the metrics, the DOM `@font-face`
   // and the exporter, so the deck cannot be measured against one font and drawn
   // or exported with another.
@@ -2072,6 +2087,10 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
             metrics={metrics}
             assets={assets}
             gifs={gifs}
+            videos={videos}
+            failedVideos={failedVideos}
+            deckPath={path}
+            scope={scope}
             onDone={() => setPlaying(false)}
           />
         ) : slide ? (

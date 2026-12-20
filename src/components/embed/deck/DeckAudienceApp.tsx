@@ -31,10 +31,12 @@ import {
   keyToAction,
   presentSeedEvent,
   presentStateEvent,
+  videoWindow,
   withFrom,
 } from "../../../lib/viewers/deck/present";
 import { sequence } from "../../../lib/viewers/deck/model";
 import { useSeededDeck } from "./useSeededDeck";
+import { useDeckVideos } from "./deckAssets";
 import { PresentedStop } from "./PresentedStop";
 import { AudienceInk } from "./AudienceInk";
 import { UntestedTag } from "../../common/UntestedTag";
@@ -176,6 +178,9 @@ export function DeckAudienceApp({ label }: DeckAudienceAppProps) {
 
   const stops = useMemo(() => (deck ? sequence(deck) : []), [deck]);
   const stop = stops[state.index];
+  // This window's own copies of the video clips near the stop shown.
+  const wantedVideos = useMemo(() => (deck ? videoWindow(deck, stops, state.index) : []), [deck, stops, state.index]);
+  const { videos, failed: failedVideos } = useDeckVideos(wantedVideos, seed?.path ?? "", seed?.scope ?? null);
 
   // `cursor: none` is scoped to fullscreen. An arrow parked in the middle of a
   // projected slide is the most-noticed artefact of presenting from a laptop,
@@ -197,6 +202,10 @@ export function DeckAudienceApp({ label }: DeckAudienceAppProps) {
               metrics={metrics}
               assets={assets}
               gifs={gifs}
+              videos={videos}
+              failedVideos={failedVideos}
+              deckPath={seed?.path ?? ""}
+              scope={seed?.scope ?? null}
             />
             <AudienceInk label={label} />
           </div>

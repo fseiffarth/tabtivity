@@ -23,11 +23,12 @@ import type { PDFDocumentProxy } from "pdfjs-dist";
 import { PresentationOverlay } from "../PresentationOverlay";
 import { isToolArmed, usePresentationStore } from "../../../stores/viewers/presentation";
 import { type Deck, sequence, stopGroup, talkFrame } from "../../../lib/viewers/deck/model";
-import { type Blank, type NavAction, applyNav, clampStop, slideStopIndex } from "../../../lib/viewers/deck/present";
+import { type Blank, type NavAction, applyNav, clampStop, slideStopIndex, videoWindow } from "../../../lib/viewers/deck/present";
 import { nextTarget } from "../../../lib/viewers/talkClock";
 import type { TextMetrics } from "../../../lib/viewers/deck/fonts";
 import { type DecodedGif, disposeGif } from "./gifPlayback";
 import { PresentedStop } from "./PresentedStop";
+import { useDeckVideos } from "./deckAssets";
 import { useScreenAwake } from "../present/useScreenAwake";
 import { useT } from "../../../lib/i18n";
 import { type PresenterCommand, navCommand, nextTalkSlide, presenterKey } from "./presenter/presenterLogic";
@@ -112,6 +113,9 @@ export function DeckPresenter({
   const stop = stops[at];
   const stopsRef = useRef(stops);
   stopsRef.current = stops;
+  // The video clips near this stop, in memory; the rest are freed.
+  const wantedVideos = useMemo(() => videoWindow(deck, stops, at), [deck, stops, at]);
+  const { videos, failed: failedVideos } = useDeckVideos(wantedVideos, path, scope);
   const move = useCallback((action: NavAction) => {
     setIndex((i) => applyNav(stopsRef.current, clampStop(stopsRef.current, i), action));
   }, []);
@@ -237,6 +241,12 @@ export function DeckPresenter({
             metrics={metrics}
             assets={assets}
             gifs={gifs}
+            videos={videos}
+            failedVideos={failedVideos}
+            deckPath={path}
+            scope={scope}
+            // With an audience window open it plays the sound; two copies would echo.
+            silent={audience !== null}
             drivesAdvance
             onEnded={next}
           />
