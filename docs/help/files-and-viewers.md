@@ -149,8 +149,15 @@ read-only instead of guessing. **Source** always opens the full text editor.
 
 ## Annotating images
 
-**✎ Annotate** in the image viewer adds pen, rectangle, arrow and text marks
-with colour and width controls, undo and clear. Saving flattens them into a
+Choose **✎ Annotate** in the image viewer. Drag to draw with the pen, highlight
+an area, or add rectangles, ellipses, lines and arrows. Hold Shift for squares,
+circles or lines and arrows at 45° intervals. Click to place text or numbered
+pins. Use **+** to work on details, scroll to move around and click the zoom
+percentage to fit the image again.
+
+Choose **Select and move** to drag a mark, change its colour or size, edit
+text, or press Delete to remove it. Undo (Ctrl/Cmd+Z) and redo (Ctrl/Cmd+Shift+Z)
+also work after Clear. Saving flattens the marks into a full-resolution PNG
 copy (`<name>-annotated.png`), or overwrites a `.png` if you choose.
 
 **Mark up**, beside it, works as on a PDF: draw on the picture, then **Send to agent**

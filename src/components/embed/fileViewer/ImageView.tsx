@@ -407,7 +407,7 @@ export function ImageView({
 
   return (
     <div className="file-viewer" onKeyDown={onKeyDown} {...host.holdProps}>
-      <ViewerHeader onOpenExternally={onOpenExternally}>
+      {!annotating && <ViewerHeader onOpenExternally={onOpenExternally}>
         <div className="file-viewer-zoom" role="group" aria-label={t("imageZoom.controlsLabel")}>
           <button
             className="file-viewer-zoom-btn"
@@ -445,11 +445,10 @@ export function ImageView({
             1:1
           </button>
           <button
-            className={`file-viewer-zoom-btn file-viewer-zoom-text file-viewer-mode-toggle${annotating ? " active" : ""}`}
+            className="file-viewer-zoom-btn file-viewer-zoom-text file-viewer-mode-toggle"
             onClick={() => setAnnotating(true)}
             disabled={!url || marking}
             title={t("fileViewer.annotateTitle")}
-            aria-pressed={annotating}
           >
             {t("fileViewer.annotateBtn")}
           </button>
@@ -461,7 +460,7 @@ export function ImageView({
                 marking={marking}
                 markup={markup}
                 blocked={gate.blocked}
-                disabled={!natural || annotating}
+                disabled={!natural}
                 onToggle={marking ? leaveMarkup : enterMarkup}
                 endedNote={host.endedNote}
               />
@@ -470,7 +469,7 @@ export function ImageView({
           )}
         </div>
         <PrintButton onPrint={handlePrint} disabled={!url} />
-      </ViewerHeader>
+      </ViewerHeader>}
       {marking && <PdfMarkupBar markup={markup} onDone={leaveMarkup} />}
       {marking && <PdfMarkupUndoConfirm markup={markup} onReload={reloadUnderMarks} />}
       <div className={`file-viewer-body file-viewer-image-body${marking ? " is-marking" : ""}`}>
