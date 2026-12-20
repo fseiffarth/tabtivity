@@ -674,6 +674,11 @@
   cursor: var(--cur-pointer, pointer);
 }
 
+/* `flex: 1` shares a row's width; a button sitting straight in the inspector's
+   column would grow in height instead (the notes Import button took half the
+   panel). */
+.deck-inspector > .deck-inspector-btn { flex: 0 0 auto; }
+
 .deck-inspector-btn:hover { background: var(--control-hover-bg); }
 .deck-inspector-btn:disabled {
   opacity: 0.5;
