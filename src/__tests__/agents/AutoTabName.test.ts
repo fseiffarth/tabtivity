@@ -45,6 +45,15 @@ describe("promptTabName", () => {
     expect(promptTabName("[Pasted text #1 +40 lines]")).toBeNull();
   });
 
+  it("drops @ file mentions but keeps other @ words", () => {
+    expect(promptTabName("@.cache/inbox/20261219-223152-clipboard.png put the project row on top"))
+      .toBe("put the project row on top");
+    expect(promptTabName("compare @src/a.ts with @docs/b.md please")).toBe("compare with please");
+    expect(promptTabName("@AGENTS.md")).toBeNull();
+    expect(promptTabName("ask @team about the release")).toBe("ask @team about the release");
+    expect(promptTabName("mail me at me@example.org")).toBe("mail me at me@example.org");
+  });
+
   it("names from the first prompt that holds a task", () => {
     expect(firstPromptTabName(["/model", "", "Add a toggle", "later"])).toBe("Add a toggle");
     expect(firstPromptTabName(["/clear"])).toBeNull();
