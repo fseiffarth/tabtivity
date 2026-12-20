@@ -81,7 +81,11 @@ export function DeckAudienceApp({ label }: DeckAudienceAppProps) {
     readyEvent: PRESENT_READY,
     onSeed: (next) => {
       setSeed(next);
-      setState({ index: next.index, blank: next.blank });
+      setState(
+        next.sound === undefined
+          ? { index: next.index, blank: next.blank }
+          : { index: next.index, blank: next.blank, sound: next.sound },
+      );
     },
   });
 

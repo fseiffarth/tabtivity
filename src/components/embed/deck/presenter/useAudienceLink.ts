@@ -105,8 +105,8 @@ export function useAudienceLink({
   onNavRef.current = onNav;
   // Seeding carries the index but must not depend on it, or every keypress of
   // the talk would re-serialize the whole deck.
-  const whereRef = useRef({ index, blank });
-  whereRef.current = { index, blank };
+  const whereRef = useRef({ index, blank, sound });
+  whereRef.current = { index, blank, sound };
   const mountedRef = useRef(true);
 
   const open = useCallback(async () => {
@@ -168,6 +168,9 @@ export function useAudienceLink({
       deck: serializeDeck(deck),
       index: whereRef.current.index,
       blank: whereRef.current.blank,
+      // The window may open or reload mid-clip: its state message went out
+      // before it listened, so the seed has to carry the live sound too.
+      ...(whereRef.current.sound === undefined ? {} : { sound: whereRef.current.sound }),
     };
     void emit(presentSeedEvent(audience), payload);
   }, [audience, deck, path, scope]);

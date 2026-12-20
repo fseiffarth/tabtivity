@@ -101,6 +101,9 @@ export interface PresentSeed {
   deck: string;
   index: number;
   blank: Blank;
+  /** The video's live sound at the seed (`PresentState.sound`): a window that
+   *  opens or reloads mid-clip must not fall back to the clip's own setting. */
+  sound?: boolean;
 }
 
 export interface PresentState {

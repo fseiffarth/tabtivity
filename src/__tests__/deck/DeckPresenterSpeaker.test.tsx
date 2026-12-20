@@ -7,7 +7,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, cleanup, render } from "@testing-library/react";
 import { type Deck, blankSlide, emptyDeck, sequence } from "../../lib/viewers/deck/model";
-import { PRESENT_NAV, keyToAction, presentStateEvent } from "../../lib/viewers/deck/present";
+import { PRESENT_NAV, PRESENT_READY, keyToAction, presentSeedEvent, presentStateEvent } from "../../lib/viewers/deck/present";
 import { fake, install } from "../helpers/fakeMedia";
 import {
   type KeyContext,
@@ -430,6 +430,21 @@ describe("DeckPresenter video sound", () => {
       await Promise.resolve();
     });
     expect(lastState()).toMatchObject({ sound: true });
+  });
+
+  it("seeds a window that opens or reloads mid-clip with the live sound", async () => {
+    await present(() => {}, videoDeck());
+    await key(" ");
+    await key("m");
+    const label = audienceLabel();
+    const seeds = () => emitted.filter((e) => e.event === presentSeedEvent(label));
+    // The audience window asks for its seed (it asks until answered): the state
+    // message sent before it listened is gone, so the seed must carry the sound.
+    await act(async () => {
+      listeners.get(PRESENT_READY)!({ payload: { label } });
+      await Promise.resolve();
+    });
+    expect(seeds().slice(-1)[0]?.payload).toMatchObject({ index: 1, sound: true });
   });
 
   it("plays the sound in the speaker window when there is no audience window", async () => {
