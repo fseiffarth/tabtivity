@@ -1347,7 +1347,7 @@
 
 .deck-presenter-timer {
   font-family: var(--font-mono);
-  font-size: 26px;
+  font-size: var(--text-xl);
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
 }

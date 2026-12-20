@@ -501,7 +501,7 @@ html[data-steer-region="header"] .app-header.is-autohide {
   color: var(--text-primary);
 }
 .statusbar-chip-part:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
 .statusbar-context-glyph {
