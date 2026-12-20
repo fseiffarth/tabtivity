@@ -15,7 +15,6 @@ vi.mock("../../lib/terminal/terminalInput", async () => (await import("../helper
 import { jumpToRow } from "../../components/cockpit/CockpitRoster";
 import { writePtyInput } from "../../lib/terminal/terminalInput";
 import { LanternQuay } from "../../components/lantern/LanternQuay";
-import { alertTideInputs, LanternTide } from "../../components/lantern/LanternTide";
 import { LanternThreads, messageThreads } from "../../components/lantern/LanternThreads";
 import { lastSenderTo } from "../../components/lantern/LanternQuay";
 import { useLanternHandoffs } from "../../stores/lanternHandoffs";
@@ -63,7 +62,6 @@ describe("Classic renders no Lantern chrome", () => {
         <TabLamp scope="p1" tab={agent("a")} />
         <ProjectLamp scope="p1" name="P1" />
         <LanternQuay />
-        <LanternTide />
         <LanternThreads />
       </>,
     );
@@ -138,69 +136,6 @@ describe("the bloom (B4)", () => {
     const { container } = await renderSettled(<LanternQuay />);
     fireEvent.keyDown(container.querySelector(".ln-quay-lamp")!, { key: "ContextMenu" });
     expect(document.querySelectorAll(".ln-bloom-menu .tab-new-menu-item")).toHaveLength(4);
-  });
-});
-
-describe("the Tide (B6)", () => {
-  beforeEach(() => {
-    useProjectsStore.setState({ projects: [{ id: "p1", name: "Thesis", status: "active", position: 1, local_file: "/p1/project.json" } as ProjectEntry] });
-    useBoxesStore.setState({ boxes: [] });
-  });
-
-  it("reads timed events and dated tasks off the alert feed", () => {
-    const { events, todos } = alertTideInputs([
-      { id: "event:1", kind: "event", allDay: false, at: "2026-12-06T14:30", title: "Lab meeting", source: {} },
-      { id: "event:2", kind: "event", allDay: true, at: "2026-12-06", title: "Holiday", source: {} },
-      { id: "task:3", kind: "task", allDay: true, at: "2026-12-07", title: "Submit", source: { taskId: "c3" } },
-    ] as never);
-    expect(events).toEqual([{ id: "event:1", start: new Date(2026, 11, 6, 14, 30).getTime(), title: "Lab meeting" }]);
-    expect(todos).toEqual([{ id: "c3", due: new Date(2026, 11, 7, 23, 59).getTime(), title: "Submit" }]);
-  });
-
-  it("scrubs event to event, names the one under the marker, jumps there and comes home", async () => {
-    setStyle("lantern");
-    useActivityStore.setState({ busyByTab: { "p1:b": true }, lastDoneByTab: { "p1:a": Date.now() - 3_600_000 } });
-    const { container } = await renderSettled(<LanternTide />);
-    expect([...container.querySelectorAll(".ln-tide-dot")].map((dot) => dot.getAttribute("data-state"))).toEqual(["done", "working"]);
-    const away = container.querySelector<HTMLButtonElement>(".ln-tide-chip[data-side='past']")!;
-    expect(away.textContent).toBe("1 away");
-    expect(away.title).toBe("While you were away · 1");
-    // The turn still running sits at Now, on the ahead side.
-    expect(container.querySelector(".ln-tide-chip[data-side='ahead']")?.textContent).toBe("1 ahead");
-    const range = container.querySelector<HTMLInputElement>(".ln-tide-range")!;
-    const pill = () => container.querySelector<HTMLButtonElement>(".ln-tide-pill");
-    // At rest: no caption on the strip, Now only in the slider's value text.
-    expect(pill()).toBeNull();
-    expect(range.getAttribute("aria-valuetext")).toMatch(/^Now · /);
-    fireEvent.keyDown(range, { key: "ArrowLeft" });
-    expect(pill()?.textContent).toMatch(/ · Turn · aGo$/);
-    expect(range.getAttribute("aria-valuetext")).toMatch(/ · Turn · a$/);
-    fireEvent.keyDown(range, { key: "Enter" });
-    expect(jumpToRow).toHaveBeenCalledWith("p1:a");
-    // A jump sends the marker home.
-    expect(pill()).toBeNull();
-    fireEvent.keyDown(range, { key: "ArrowRight" });
-    expect(pill()?.textContent).toMatch(/ · Turn · bGo$/);
-    fireEvent.keyDown(range, { key: "Escape" });
-    expect(pill()).toBeNull();
-    // The away chip picks the newest past event; a click on the pill goes there.
-    vi.mocked(jumpToRow).mockClear();
-    fireEvent.click(away);
-    expect(pill()?.textContent).toMatch(/ · Turn · aGo$/);
-    expect(document.activeElement).toBe(range);
-    fireEvent.click(pill()!);
-    expect(jumpToRow).toHaveBeenCalledWith("p1:a");
-    // Focus leaving the strip returns to Now.
-    fireEvent.click(away);
-    fireEvent.blur(range, { relatedTarget: document.body });
-    expect(pill()).toBeNull();
-  });
-
-  it("shows no chip for an empty side, never a zero count", async () => {
-    setStyle("lantern");
-    useActivityStore.setState({ lastDoneByTab: { "p1:a": Date.now() - 3_600_000 } });
-    const { container } = await renderSettled(<LanternTide />);
-    expect([...container.querySelectorAll(".ln-tide-chip")].map((chip) => chip.textContent)).toEqual(["1 away"]);
   });
 });
 

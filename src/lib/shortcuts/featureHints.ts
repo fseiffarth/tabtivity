@@ -125,7 +125,6 @@ export const FEATURE_HINTS = [
   // --- Lantern (Settings → Interface); none of these exist in Classic --------
   { id: "lantern-quay", anchor: ".ln-quay", ambient: true },
   { id: "lantern-bloom", anchor: ".ln-tab-lamp", ambient: true },
-  { id: "lantern-tide", anchor: ".ln-tide", ambient: true },
   // --- File tree and side panel ----------------------------------------------
   { id: "tree-search", anchor: ".file-tree-search" },
   { id: "tree-search-mode", anchor: ".file-tree-search-modes" },

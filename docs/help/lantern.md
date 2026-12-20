@@ -1,6 +1,6 @@
 ---
 id: lantern
-title: The Lantern interface (lamps, Quay, Tide and Beam)
+title: The Lantern interface (lamps, Quay and Beam)
 keywords: [lantern, interface, classic, lamp, quay, tide, beam, bloom, threads, calm motion, reduced motion, night, day, waiting on you, needs you, ctrl+k, palette, restyle, look]
 related: [settings-and-appearance, tabs-and-panels, root-console, mobile, assistant]
 ---
@@ -19,7 +19,7 @@ breathing halos and flights; reduced motion in your system settings does the
 same. On the phone it is **This device → Interface** (**Same as desktop**,
 **Classic** or **Lantern**, and full or calm motion).
 
-**Focus pane** on each tab bar works as in Classic; Focus keeps the Quay and the Tide in view (see
+**Focus pane** on each tab bar works as in Classic; Focus keeps the Quay in view (see
 `tabs-and-panels`).
 
 ## Lamps
@@ -50,16 +50,6 @@ A ✕ on a chip hides it from the row until its tab asks, is interrupted or
 finishes again (it still counts); **N hidden** brings them back. With nothing
 waiting the row folds to "Nothing waits on you." When an agent starts asking
 while its tab is on screen, its lamp flies into the new card.
-
-## The Tide
-
-A 20 px strip along the window's bottom edge shows the last six hours and the
-next twelve as dots on a line: agent turns, milestones agents reported, enabled
-schedules and warm-ups ahead, timed calendar events and dated to-dos. A **Now**
-line marks the present; **N away** and **N ahead** chips jump to the nearest
-event on that side. Drag along the strip, or press ← / → on it, to step from
-event to event; a pill names the pick, and Enter or a click on it opens it (the
-tab, the calendar or the to-do card). **Go** does the same; Esc returns to Now.
 
 ## Threads
 

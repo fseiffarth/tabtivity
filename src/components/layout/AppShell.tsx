@@ -39,7 +39,6 @@ import { HeaderBar } from "./HeaderBar";
 import { StatusBar } from "./StatusBar";
 import { LanternQuay } from "../lantern/LanternQuay";
 import { LanternThreads } from "../lantern/LanternThreads";
-import { LanternTide } from "../lantern/LanternTide";
 import { SidePanel } from "./SidePanel";
 import { LogoIcon } from "./LogoIcon";
 import { MobileBridgeHost } from "../mobile/MobileBridgeHost";
@@ -1498,9 +1497,8 @@ export function AppShell() {
           </ContextMenuPortal>
         )}
       </div>
-      <LanternTide />
       {/* The window's foot: apps, menus, machine state, the clock and the
-          active project's context, under everything (the Tide included). */}
+          active project's context, under everything. */}
       <StatusBar />
       <LanternThreads />
       <VpnPasswordPrompt />

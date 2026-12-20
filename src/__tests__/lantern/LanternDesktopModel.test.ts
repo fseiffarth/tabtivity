@@ -1,7 +1,7 @@
 /**
  * The desktop chrome's pure model (plan step B): the project lamp's roll-up,
- * the Quay's cards and count, the bloom's petals, the Beam's scopes, the
- * Tide's scrub and the Threads / Surfacing geometry.
+ * the Quay's cards and count, the bloom's petals, the Beam's scopes and the
+ * Threads / Surfacing geometry.
  */
 import { describe, expect, it } from "vitest";
 
@@ -10,8 +10,6 @@ import { BLOOM_ORDER, bloomActions, bloomMoved, isBloomKey, petalOffset } from "
 import { newlySurfaced, quayCards, quayCount, quayHide, quayHideKey, quayPrimary, quayUnhidden, quayVisible } from "../../lib/lantern/quay";
 import { rollupLantern } from "../../lib/lantern/rollup";
 import { centreInside, centreOf, flipFrom, pointsAlong, threadCurve, visibleBox } from "../../lib/lantern/threadLayout";
-import { tideChipTarget, tideCounts, tideHourTicks, tidePercent, tidePillAnchor, tideStep } from "../../lib/lantern/tideScrub";
-import { TIDE_AHEAD_MS, TIDE_PAST_MS } from "../../lib/lantern/tide";
 
 describe("rollupLantern", () => {
   it("speaks for the most urgent tab, the strip's order breaking ties", () => {
@@ -157,68 +155,6 @@ describe("the Beam's scopes", () => {
     expect(beamInput("actions", "split")).toBe(">split");
     expect(beamInput("all", "split")).toBe("split");
     expect(parseBeam(beamInput("ask", "why"), lantern)).toEqual({ scope: "ask", query: "why" });
-  });
-});
-
-describe("the Tide scrub", () => {
-  const now = 1_000_000_000_000;
-  const events = [{ at: now - 3_000, past: true }, { at: now - 1_000, past: true }, { at: now + 1_000, past: false }];
-
-  it("steps from Now to the newest past event or the first one ahead", () => {
-    expect(tideStep(events, null, -1, now)).toBe(1);
-    expect(tideStep(events, null, 1, now)).toBe(2);
-    expect(tideStep(events, null, -2, now)).toBe(0);
-  });
-
-  it("steps event to event and stays on the ends", () => {
-    expect(tideStep(events, 1, -1, now)).toBe(0);
-    expect(tideStep(events, 0, -1, now)).toBe(0);
-    expect(tideStep(events, 2, 1, now)).toBe(2);
-    expect(tideStep(events, 1, 0, now)).toBe(1);
-  });
-
-  it("stays at Now with nothing on that side", () => {
-    const past = events.slice(0, 2);
-    expect(tideStep(past, null, 1, now)).toBeNull();
-    expect(tideStep(events.slice(2), null, -1, now)).toBeNull();
-    expect(tideStep([], null, -1, now)).toBeNull();
-  });
-
-  it("places times on the strip, clamped to its ends", () => {
-    expect(tidePercent(now, now)).toBeCloseTo((TIDE_PAST_MS / (TIDE_PAST_MS + TIDE_AHEAD_MS)) * 100, 1);
-    expect(tidePercent(now - TIDE_PAST_MS * 2, now)).toBe(0);
-    expect(tidePercent(now + TIDE_AHEAD_MS * 2, now)).toBe(100);
-    expect(tidePercent(now, now, { pastMs: 1000, aheadMs: 1000 })).toBe(50);
-  });
-
-  it("counts the past and the ahead", () => {
-    expect(tideCounts(events)).toEqual({ past: 2, ahead: 1 });
-  });
-
-  it("sends a count chip to the nearest event on its side", () => {
-    expect(tideChipTarget(events, "past", now)).toBe(1);
-    expect(tideChipTarget(events, "ahead", now)).toBe(2);
-    expect(tideChipTarget(events.slice(0, 2), "ahead", now)).toBeNull();
-    expect(tideChipTarget([], "past", now)).toBeNull();
-  });
-
-  it("opens the pick's pill inward at either end of the strip", () => {
-    expect(tidePillAnchor(0)).toBe("start");
-    expect(tidePillAnchor(11.9)).toBe("start");
-    expect(tidePillAnchor(50)).toBe("middle");
-    expect(tidePillAnchor(88)).toBe("middle");
-    expect(tidePillAnchor(100)).toBe("end");
-  });
-
-  it("ticks whole hours inside the window", () => {
-    const ticks = tideHourTicks(now, {}, 1);
-    expect(ticks.length).toBeGreaterThanOrEqual(17);
-    for (const tick of ticks) {
-      expect(new Date(tick.at).getMinutes()).toBe(0);
-      expect(tick.percent).toBeGreaterThanOrEqual(0);
-      expect(tick.percent).toBeLessThanOrEqual(100);
-    }
-    expect(tideHourTicks(now, {}, 3).every((tick) => new Date(tick.at).getHours() % 3 === 0)).toBe(true);
   });
 });
 

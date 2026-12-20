@@ -1,7 +1,7 @@
 # Lantern — the alternative interface
 
 Lantern sits beside Classic behind one setting. It **reskins** the existing
-app through tokens and mounts its own chrome (lamps, Quay, Tide, Beam,
+app through tokens and mounts its own chrome (lamps, Quay, Beam,
 Threads) **only in Lantern mode**; panes, viewers, terminals, dialogs and the
 layout tree stay as they are. Spec: `docs/lantern_ui_plan.md` (its Fixed
 decisions win over everything, including this page); look and words:
@@ -68,7 +68,8 @@ the phone bundles it):
   (`lib/agents/agentRoster.ts` `deriveAgentRosterState`, the phone API's same
   union) or `"shell-busy" | "shell-idle"`; `cli` a registry id, `LOCAL_CLI`
   or `SHELL_CLI`. `stateKey` is `lantern.state.<kind>` for the aria label.
-- `tideEvents(inputs, now, window?)` → time-ordered `TideEvent[]` with a
+- `tideEvents(inputs, now, window?)` (the phone's Tide pill; the desktop
+  strip was removed 2026-12-19) → time-ordered `TideEvent[]` with a
   `target` (`tab` / `schedule` / `calendar` / `todo`). Inputs: turns,
   milestones, `comingUp` (`ComingUpItem` fits), calendar events, to-dos.
   `tideNowIndex` finds Now. Lists and jumps only; no re-lighting.
@@ -77,7 +78,7 @@ the phone bundles it):
   Hand-offs come from `stores/lanternHandoffs` (desktop, in memory, written by
   `CliHandoffDialog`).
 - Desktop-only pure models sit beside them, not re-exported from `index.ts`:
-  `quay`, `bloom`, `beam`, `tideScrub`, `threadLayout`, `rollup`. The phone
+  `quay`, `bloom`, `beam`, `threadLayout`, `rollup`. The phone
   keeps its own (`mobile-web/src/components/lantern/`: `quayOrder`, `bloom`,
   `tidePhone`) because its inputs are the phone API's rows; both feed the
   shared `lanternLook`/`tideEvents`.
@@ -102,14 +103,9 @@ Desktop (step B), each a branch inside an existing component:
   (`components/lantern/tabLantern.ts` `isLampTab`, `useTabLantern`). The
   lamp carries `data-ln-pty`, which Surfacing and Threads find it by.
 - Project lamp: `ProjectPill` mounts `ProjectLamp` (`rollupLantern`).
-- `AppShell`: `LanternQuay` after `<HeaderBar />`; `LanternTide` and
-  `LanternThreads` after `.app-body`. All three hold their reads while the
+- `AppShell`: `LanternQuay` after `<HeaderBar />`;
+  `LanternThreads` after `.app-body`. Both hold their reads while the
   document is hidden (`useDocumentVisible`).
-- The Tide is a fixed 20 px strip: never hide or resize it with its content
-  (a height change reflows every terminal above). Count chips show only with
-  something on their side; a pick's caption and Go live in one pill floated
-  over the marker (absolute, so the track keeps its width), and a jump,
-  Escape or focus leaving the strip returns to Now.
 - The Quay is one ~30 px row on the header's surface (the header hands it its
   seam): each item a chip with its lamp, one line, the age and one action
   (`quay.ts` `quayPrimary`); the line opens the whole card as a
@@ -127,7 +123,7 @@ Desktop (step B), each a branch inside an existing component:
 - Pane focus (`components/layout/paneWorkspace.ts`,
   `tabs/PaneLayoutButton.tsx`) is shared by both styles, Lantern look in
   `lantern-chrome.css`; only the narrow-window dock borrowing (`compact`) is
-  Classic-only. Focus leaves the Quay and Tide (window chrome) in place.
+  Classic-only. Focus leaves the Quay (window chrome) in place.
 - The bloom (`useLanternBloom`) spreads handlers on a lamp and renders its
   surface beside it; calm opens the same rows as a `ContextMenuPortal` menu.
 
