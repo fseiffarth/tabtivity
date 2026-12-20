@@ -775,9 +775,8 @@ state-dir permissions).
   cargo tests reruns just those once and passes with a warning, on `main` too
   (`scripts/ci-failed-first.sh`), so a race test that fails one run in two no
   longer stops a release: keep a list of suites that never retry. Package jobs
-  skip on a branch other than `main` when the same packaging input already
-  packaged green (`scripts/ci-skip.sh`; artifacts of this repository's own
-  runs only); `main` always packages and only its own push run is released.
+  run on `main` pushes only (2026-12-20), and only `main`'s own push run is
+  released.
   `vite` is 8.4.4 for a dev-server advisory (the dev window is gap 183).
   `src/lib/projects/diskUsage.ts` and `fileViewSnapshots.ts` hold literal NUL
   bytes, so git and the `rg`-based checks treat them as binary.

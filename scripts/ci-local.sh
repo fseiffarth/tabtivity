@@ -120,10 +120,6 @@ ALLOW=(
   "package-linux|Upload DEB|artifact upload"
   "package-server|Build server package|release packaging (scripts/package-server-deb.sh), not a code gate"
   "package-server|Upload server DEB|artifact upload"
-  "package-linux|Write the packaged verdict|CI-only skip bookkeeping"
-  "package-linux|Record the packaged verdict|artifact upload (CI-only skip bookkeeping)"
-  "package-server|Write the packaged verdict|CI-only skip bookkeeping"
-  "package-server|Record the packaged verdict|artifact upload (CI-only skip bookkeeping)"
 )
 
 # ---------------------------------------------------------------------------

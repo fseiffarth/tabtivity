@@ -30,14 +30,12 @@ file still compiles everywhere), so main, which release.yml releases from,
 always runs every OS; a `workflow_dispatch` run is a full run too. Package
 jobs accept a test job ci-plan skipped.
 
-Package jobs run on main pushes only (the user's call, 2026-12-20). Why:
-release.yml releases main's own push run out of that run's bundles, a PR from
-develop runs nothing, and building every bundle on a develop push cost an
-hour-plus of runners (package-macos alone ~70 min) for an early warning
-nobody asked for. Limits: a packaging or release-profile-only break first
-shows up on main, i.e. on the release merge. `ci-skip.sh` still computes the
-packaging key and its `skip_package_*` outputs; on main they never skip, so
-they are inert.
+Package jobs run on main pushes only (the user's call, 2026-12-20), so
+ci-plan plans no package job. Why: release.yml releases main's own push run
+out of that run's bundles, a PR from develop runs nothing, and building every
+bundle on a develop push cost an hour-plus of runners (package-macos alone
+~70 min) for an early warning nobody asked for. Limits: a packaging or
+release-profile-only break first shows up on main, i.e. on the release merge.
 
 ## A cargo step that rebuilds everything, or never ends
 
