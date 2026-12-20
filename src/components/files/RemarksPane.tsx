@@ -11,12 +11,13 @@ import { UntestedTag } from "../common/UntestedTag";
 import { useDialogs } from "../common/PromptDialogs";
 import { ArrowRightIcon, CheckboxIcon, ChevronLeftIcon, ChevronRightIcon, FileTextIcon, PencilIcon, PlusIcon, TrashIcon } from "../common/icons/Icon";
 import { AddRemarkDialog } from "./AddRemarkDialog";
+import { SidePanelViewTitle } from "./SidePanelViewTitle";
 
 const EMPTY_REMARKS: ProjectRemark[] = [];
 
 /**
  * The side panel's Remarks view: the project's `REMARKS.md`, one section per
- * file. The toolbar walks every remark in order (each step jumps to it) and
+ * file. The toolbar row (the view's title, the open and done counts) walks every remark in order (each step jumps to it) and
  * opens the file itself; a file's head adds a remark to that file
  * (`AddRemarkDialog`, the dialog the tree's context menu opens). A row is the
  * kit's: done box, go-to, the remark over its line, then edit, card, delete.
@@ -75,12 +76,13 @@ export function RemarksPane({ projectId, projectDir, visible }: {
   return <div className="project-remarks-pane">
     {dialogs}
     <div className="sp-toolbar project-remarks-walk">
-      <button type="button" className="toolbar-btn toolbar-btn--sm" title={t("projectRemarks.previous")} aria-label={t("projectRemarks.previous")} onClick={() => walk(-1)}><ChevronLeftIcon /></button>
-      <span className="project-remarks-position" aria-live="polite">{remarks.length ? `${cursor + 1}/${remarks.length}` : "0/0"}</span>
-      <button type="button" className="toolbar-btn toolbar-btn--sm" title={t("projectRemarks.next")} aria-label={t("projectRemarks.next")} onClick={() => walk(1)}><ChevronRightIcon /></button>
+      <SidePanelViewTitle view="remarks" />
       {remarks.length > 0 && <span className="sp-toolbar-meta" data-testid="remarks-counts">{t("projectRemarks.counts", { open: remarks.length - done, done })}</span>}
       <UntestedTag id="remarksPane.1" />
       <div className="sp-toolbar-end">
+        <button type="button" className="toolbar-btn toolbar-btn--sm" title={t("projectRemarks.previous")} aria-label={t("projectRemarks.previous")} onClick={() => walk(-1)}><ChevronLeftIcon /></button>
+        <span className="project-remarks-position" aria-live="polite">{remarks.length ? `${cursor + 1}/${remarks.length}` : "0/0"}</span>
+        <button type="button" className="toolbar-btn toolbar-btn--sm" title={t("projectRemarks.next")} aria-label={t("projectRemarks.next")} onClick={() => walk(1)}><ChevronRightIcon /></button>
         <button type="button" className="toolbar-btn toolbar-btn--sm" title={t("projectRemarks.openFile")} aria-label={t("projectRemarks.openFile")} onClick={() => jumpToSource(resolvePath(projectDir, REMARKS_FILE), 1)}><FileTextIcon /></button>
       </div>
     </div>

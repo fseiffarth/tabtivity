@@ -119,6 +119,9 @@ import { RemarksPane } from "./RemarksPane";
 import { DevTodoView, useDevTodoAvailable } from "./DevTodoView";
 import { availableSidePanelViews, sidePanelViewAvailable, type SidePanelViewGates } from "./sidePanelViews";
 import { SideViewKey } from "./SideViewKey";
+import { sidePanelBadgeOf, withBadgeWord } from "./SidePanelViewBadge";
+import { useSidePanelCountsStore } from "../../stores/sidePanelCounts";
+import { useActivityStore } from "../../stores/activity";
 import { ArrowDownIcon, ArrowsHorizontalIcon, ArrowUpIcon, CheckIcon, CloseIcon, DotIcon, GearIcon, HexagonIcon, RefreshIcon, RingIcon, SearchIcon, TagIcon, TrashIcon, WindowIcon } from "../common/icons/Icon";
 import { ArrowLeftIcon, EyeIcon, MinusIcon, PlusIcon } from "../common/icons/Icon";
 import { ErrorNote } from "../common/ErrorNote";
@@ -1007,6 +1010,9 @@ function ProjectFilesViewBody({
   // login node) also gets it. The session store carries just-submitted jobs so a
   // Watch can resolve their log path without a fresh scontrol.
   const [jobRows, setJobRows] = useState<SlurmJob[]>([]);
+  // Whether a queue reading ever came back: until then the rail's Jobs number
+  // stays what it last knew (`stores/sidePanelCounts`), never 0.
+  const [jobsKnown, setJobsKnown] = useState(false);
   const sessionJobs = useHpcJobsStore((s) =>
     projectId ? s.byProject[projectId] : undefined,
   );
@@ -1033,7 +1039,10 @@ function ProjectFilesViewBody({
     if (!projectDir) return;
     try {
       const jobs = await slurmQueue(projectDir);
-      if (!poll.stopped) setJobRows(jobs);
+      if (!poll.stopped) {
+        setJobRows(jobs);
+        setJobsKnown(true);
+      }
     } catch {
       if (!poll.stopped) setJobRows([]);
     }
@@ -1892,15 +1901,33 @@ function ProjectFilesViewBody({
   );
 
   const viewButtons = availableSidePanelViews(viewGates);
+  // The numbers the strip badges; Archive has none (its count is its own title
+  // row's). The same ones go to the edge rail through `stores/sidePanelCounts`.
   const viewCount = (v: View) => {
     switch (v) {
       case "orange": return orangeFiles.length + newLocalFiles.length;
       case "sessions": return sessionRows.length;
-      case "archive": return archivedTabs.length;
       case "jobs": return jobRows.length;
       default: return 0;
     }
   };
+  // Hand the rail the panel's last known counts. A reading that has not come
+  // back yet is left out (the store keeps the old one), never written as 0.
+  const sessionsReading = useHostSessionsStore((s) => (projectId ? s.byProject[projectId] : undefined));
+  const divergedKnown = !!project?.remote && syncMap !== undefined;
+  const sessionsKnown = !!project?.remote && active && sessionsReading !== undefined;
+  const divergedCount = orangeFiles.length + newLocalFiles.length;
+  const sessionsCount = sessionRows.length;
+  const jobsCount = jobRows.length;
+  useEffect(() => {
+    if (!scope) return;
+    useSidePanelCountsStore.getState().setCounts(scope, {
+      diverged: divergedKnown ? divergedCount : undefined,
+      sessions: sessionsKnown ? sessionsCount : undefined,
+      jobs: jobsKnown ? jobsCount : undefined,
+    });
+  }, [scope, divergedKnown, divergedCount, sessionsKnown, sessionsCount, jobsKnown, jobsCount]);
+  const agentsDecision = useActivityStore((s) => s.attentionByScope[scope] === "decision");
 
   return (
     <div
@@ -2110,40 +2137,51 @@ function ProjectFilesViewBody({
           row, `filesActions` at its end). */}
       {!railViewSwitcher && <div className="side-panel-toolbars">
       <div className="side-panel-toolbar side-panel-views">
-        {viewButtons.map(({ view: v, labelKey, Icon }, i) => {
+        {viewButtons.map(({ view: v, labelKey, group, Icon }, i) => {
           const count = viewCount(v);
-          const title =
+          const badge = sidePanelBadgeOf(v, {
+            counts: { diverged: count, sessions: count, jobs: count },
+            gitFlag: gitPendingColor,
+            agentsDecision,
+          });
+          const baseTitle =
             v === "orange"
               ? t("projectFilesView.divergedFilesTitle", { count })
               : v === "sessions"
                 ? t("projectFilesView.persistentSessionsTitle", { count })
                 : v === "archive"
-                  ? t("tabArchive.viewTitle", { count })
+                  ? t("tabArchive.viewTitle", { count: archivedTabs.length })
                   : v === "jobs"
                     ? t("projectFilesView.slurmJobsTitle", { count })
-                    : undefined;
+                    : t(labelKey);
+          const title = v === "git" || v === "agents" ? withBadgeWord(baseTitle, badge, t) : baseTitle;
           return (
-            <button
-              key={v}
-              className={`toolbar-btn toolbar-btn--sm toolbar-btn--tab${view === v ? " active" : ""}${v === "git" && gitPendingColor ? " toolbar-btn--flagged" : ""}`}
-              aria-pressed={view === v}
-              data-view={v}
-              onClick={() => setView(v)}
-              title={title ?? t(labelKey)}
-              aria-label={title ?? t(labelKey)}
-            >
-              <Icon />
-              <span className="toolbar-btn-label">{t(labelKey)}</span>
-              <SideViewKey n={i} />
-              {count > 0 && <span className="side-panel-orange-count">{count}</span>}
-              {v === "git" && gitPendingColor && (
-                <span
-                  className="toolbar-btn-flag"
-                  style={{ backgroundColor: gitPendingColor }}
-                  aria-hidden="true"
-                />
+            <Fragment key={v}>
+              {i > 0 && viewButtons[i - 1].group !== group && (
+                <span className="sp-strip-gap" role="separator" aria-orientation="vertical" />
               )}
-            </button>
+              <button
+                className={`toolbar-btn toolbar-btn--sm toolbar-btn--tab${view === v ? " active" : ""}${badge?.kind === "dot" ? " toolbar-btn--flagged" : ""}`}
+                aria-pressed={view === v}
+                data-view={v}
+                data-view-group={group}
+                onClick={() => setView(v)}
+                title={title}
+                aria-label={title}
+              >
+                <Icon />
+                <span className="toolbar-btn-label">{t(labelKey)}</span>
+                <SideViewKey n={i} />
+                {badge?.kind === "count" && <span className="side-panel-orange-count">{badge.value}</span>}
+                {badge?.kind === "dot" && (
+                  <span
+                    className="toolbar-btn-flag"
+                    style={{ backgroundColor: badge.color }}
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+            </Fragment>
           );
         })}
         {/* The compact (docked) viewer has no header row: the project's

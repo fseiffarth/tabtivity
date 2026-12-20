@@ -1,4 +1,5 @@
 import {
+  Fragment,
   lazy,
   Suspense,
   useEffect,
@@ -15,7 +16,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { PLATFORM } from "../../lib/window/dragPlatform";
 import { nextWindowState } from "../../lib/window/windowState";
-import { noteAgentSessionStart, noteAgentTurn, notePtyOutput, startActivityTicks } from "../../stores/activity";
+import { noteAgentSessionStart, noteAgentTurn, notePtyOutput, startActivityTicks, useActivityStore } from "../../stores/activity";
 import { onAnyTerminalOutput } from "../../lib/terminal/terminalBus";
 import { noteActivityDigests, type ActivityDigest } from "../../lib/terminal/activityDigests";
 import { useAgentClearUndoStore } from "../../stores/agents/agentClearUndo";
@@ -125,6 +126,8 @@ import { listenSettingsChanged, useSettingsStore } from "../../stores/settings";
 import { ROOT_SCOPE, activeLayoutPersistTarget, useTabsStore } from "../../stores/tabs";
 import { PaneWorkspace, useWorkspaceLayout } from "./paneWorkspace";
 import { SideViewKey } from "../files/SideViewKey";
+import { SidePanelViewBadge, sidePanelBadgeOf, withBadgeWord } from "../files/SidePanelViewBadge";
+import { useSidePanelCounts } from "../../stores/sidePanelCounts";
 import { useTimerStore } from "../../stores/timer";
 import { useHpcPipelineStore } from "../../stores/remote/hpc/hpcPipeline";
 import { useRemoteMachinesStore } from "../../stores/remote/remoteMachines";
@@ -400,6 +403,10 @@ export function AppShell() {
       ? dotFlagColor(s.byId[activeId]) ?? null
       : null,
   );
+  // The other rail badges (`SidePanelViewBadge`): the panel's last known
+  // counts, and Agents' dot while one of the scope's tabs waits on a decision.
+  const railCounts = useSidePanelCounts(scope);
+  const railAgentsDecision = useActivityStore((s) => s.attentionByScope[scope] === "decision");
   const panelTarget =
     activeId !== null || scope.startsWith(BOX_SCOPE_PREFIX) || (scope === ROOT_SCOPE && !!rootDir);
   const connToast = useProjectsStore((s) => s.connToast);
@@ -1424,30 +1431,35 @@ export function AppShell() {
                   dir={(panelSide === "left") === revealPanel ? "left" : "right"}
                 />
               </button>
-              {edgeViews.map(({ view, labelKey, Icon }, index) => {
+              {edgeViews.map(({ view, labelKey, group, Icon }, index) => {
                 const label = t(labelKey);
                 const active = revealPanel && panelView === view;
+                const badge = sidePanelBadgeOf(view, {
+                  counts: railCounts,
+                  gitFlag: railGitFlag,
+                  agentsDecision: railAgentsDecision,
+                });
+                const title = withBadgeWord(t("appShell.showPanelView", { view: label }), badge, t);
+                // A hairline between the project, running and app-wide groups.
+                const gap = index > 0 && edgeViews[index - 1].group !== group;
                 return (
-                  <button
-                    key={view}
-                    type="button"
-                    className={`side-panel-reveal-handle${active ? " active" : ""}`}
-                    data-rail-view={view}
-                    aria-pressed={active}
-                    aria-label={t("appShell.showPanelView", { view: label })}
-                    title={t("appShell.showPanelView", { view: label })}
-                    onClick={() => onRailActivate(view)}
-                  >
-                    <Icon />
-                    <SideViewKey n={index} />
-                    {view === "git" && railGitFlag && (
-                      <span
-                        className="side-panel-rail-flag"
-                        style={{ backgroundColor: railGitFlag }}
-                        aria-hidden="true"
-                      />
-                    )}
-                  </button>
+                  <Fragment key={view}>
+                    {gap && <div className="srr-gap" role="separator" aria-orientation="horizontal" />}
+                    <button
+                      type="button"
+                      className={`side-panel-reveal-handle${active ? " active" : ""}`}
+                      data-rail-view={view}
+                      data-rail-group={group}
+                      aria-pressed={active}
+                      aria-label={title}
+                      title={title}
+                      onClick={() => onRailActivate(view)}
+                    >
+                      <Icon />
+                      <SideViewKey n={index} />
+                      <SidePanelViewBadge badge={badge} />
+                    </button>
+                  </Fragment>
                 );
               })}
             </div>
@@ -1500,6 +1512,10 @@ export function AppShell() {
               {autoHide ? <><CheckIcon />{" "}</> : ""}
               {t("appShell.railAutoHide")}
               <UntestedTag id="sidePanel.ideToggle" />
+            </button>
+            <button className="tab-new-menu-item untested" disabled>
+              {t("appShell.railBadgesHint")}
+              <UntestedTag id="sidePanel.railBadges" />
             </button>
             {revealPanel && (
               <button

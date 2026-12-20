@@ -5,6 +5,7 @@ import { renderMarkdown, taskSourceLines, toggleTaskCheckbox } from "../../lib/v
 import { onMarkdownLinkClick } from "../../lib/viewers/markdownLinks";
 import { UntestedTag } from "../common/UntestedTag";
 import { ErrorNote } from "../common/ErrorNote";
+import { SidePanelViewTitle } from "./SidePanelViewTitle";
 import { ChevronDownIcon, ChevronRightIcon, RefreshIcon } from "../common/icons/Icon";
 
 /**
@@ -176,10 +177,17 @@ export function DevTodoView({ active }: { active: boolean }) {
     setNotice(t("devTodo.changed"));
   };
 
+  const totalOpen = groups?.reduce((n, g) => n + g.open, 0) ?? 0;
+  const totalDone = groups?.reduce((n, g) => n + g.done, 0) ?? 0;
   return (
     <div className="dev-todo-view">
       <div className="sp-toolbar">
-        <span className="sp-toolbar-title">{t("devTodo.title")}</span>
+        <SidePanelViewTitle view="todo" />
+        {groups != null && groups.length > 0 && (
+          <span className="sp-toolbar-meta" data-testid="dev-todo-total">
+            {t("devTodo.counts", { open: totalOpen, done: totalDone })}
+          </span>
+        )}
         <UntestedTag id="devTodo.title" />
         <div className="sp-toolbar-end">
           <button
@@ -204,6 +212,7 @@ export function DevTodoView({ active }: { active: boolean }) {
           groups.map((g) => {
             const unfolded = open.includes(g.name);
             const text = texts[g.name];
+            const total = g.open + g.done;
             return (
               <section key={g.name} className="dev-todo-group">
                 <button
@@ -215,7 +224,14 @@ export function DevTodoView({ active }: { active: boolean }) {
                 >
                   {unfolded ? <ChevronDownIcon className="dev-todo-chevron" /> : <ChevronRightIcon className="dev-todo-chevron" />}
                   <span className="dev-todo-group-title">{g.title}</span>
-                  <span className="sp-head-end" data-testid="dev-todo-counts">{t("devTodo.counts", { open: g.open, done: g.done })}</span>
+                  <span className="sp-head-end">
+                    <span className="sp-bar sp-bar--progress" aria-hidden="true">
+                      <span style={{ width: `${total > 0 ? Math.round((g.done / total) * 100) : 0}%` }} />
+                    </span>
+                    <span data-testid="dev-todo-counts" title={t("devTodo.counts", { open: g.open, done: g.done })}>
+                      {t("devTodo.progress", { done: g.done, total })}
+                    </span>
+                  </span>
                 </button>
                 {unfolded && (text == null
                   ? <p className="sp-note">{t("common.loading")}</p>

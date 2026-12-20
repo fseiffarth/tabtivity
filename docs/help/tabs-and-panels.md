@@ -174,6 +174,24 @@ is remembered. On a narrower pane only the chat shows.
   foot, "N hidden windows": click it to list them (rename, restore, close).
   The Files toolbar's **+** menu holds Import files…, Import folder…, Open in
   file manager and Recent downloads.
+- The rail (and the view row of a Files tab) draws the views in three groups with
+  a thin line between them: the project's own (**Files**, **Git**, **Remarks**,
+  **To-do**, **Diverged**), what is running (**Agents**, **Apps**, **Sessions**,
+  **Jobs**) and the app-wide ones (**CLIs**, **Archive**). The number keys 1–9 follow
+  that order. A number on a button is something to act on: diverged files, live
+  sessions, queued jobs. It shows the panel's last reading and stays off until the
+  panel has read it once. A dot is a state: Git's next step, and Agents while one
+  of the project's agent tabs waits for your decision (the button's tooltip says
+  so in words). Archive has no badge.
+- Each view has one title row: its name, a count, then its actions. In the
+  docked panel the Files view's row is the breadcrumb itself (**Files** / folder
+  / subfolder), and the folder total and the sort move to a thin column header
+  under it (Name and Size when the panel is narrow; click a cell to sort).
+  **Archive** groups its tabs Today, This week and Older (Older starts folded; the
+  search icon opens the filter, the trash icon deletes what is shown, and each row
+  has its own Restore). **To-do** groups show a progress bar and "N of M done",
+  **Remarks** wrap in full with done ones struck through, and **CLIs** are one card
+  per CLI with its usage meters as label, bar and percent.
 - The available views include **Files**
   (tree with git markers and a context menu; its 🔍 searches file names and
   contents; in a wide panel the tree shows Git, Modified, Size and Share-of-folder

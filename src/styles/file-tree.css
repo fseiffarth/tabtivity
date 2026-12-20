@@ -539,6 +539,16 @@
   height: 13px;
 }
 
+/* The root crumb that is the view's title (docked Files): the title's own size
+   and weight, still a button back to the root. */
+.file-tree-crumb--title {
+  max-width: none;
+  padding: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  color: var(--text-primary);
+}
+
 .file-tree-crumb-sep {
   color: var(--text-muted);
   font-size: var(--text-sm);
@@ -617,9 +627,40 @@
   color: var(--text-muted);
 }
 
-/* The wide layout: a column list with a sticky header whose cells sort. */
+/* The column header, one quiet line under the toolbar whose cells sort. Narrow
+   it keeps Name and Size (and the sorted column, if another) and the folder
+   total; the wide layout below makes it the full grid. */
 .file-cols {
-  display: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 24px;
+  padding: 0 var(--space-3);
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.file-cols .file-cols-name {
+  flex: 1 1 auto;
+}
+
+.file-cols .file-cols-total {
+  flex: 0 0 auto;
+  margin-left: var(--space-2);
+  padding-left: 0;
+  font-weight: 400;
+}
+
+@container file-list (max-width: 719.98px) {
+  .file-cols-pad,
+  .file-cols-git:not(.is-on),
+  .file-cols-mod:not(.is-on),
+  .file-cols-share,
+  .file-cols-grip {
+    display: none;
+  }
 }
 
 /* The wide layout's tracks, shared by the header and every row. A column the
@@ -674,18 +715,21 @@
     display: grid;
     grid-template-columns: var(--file-cols-template);
     column-gap: var(--space-3);
-    align-items: center;
     min-height: 30px;
-    padding: 0 var(--space-3);
-    border-bottom: 1px solid var(--border-subtle);
-    font-size: var(--text-sm);
-    font-weight: 600;
-    color: var(--text-muted);
   }
 
-  /* The compact sort control's job is the column heads' here. */
-  .file-tree-sort {
-    display: none;
+  /* The folder total shares the last head's track, at its right end. */
+  .file-cols .file-cols-total {
+    grid-area: 1 / 7;
+    justify-self: end;
+    margin-left: 0;
+  }
+
+  .file-cols-share {
+    padding-right: 10ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
 
@@ -1857,62 +1901,6 @@
   margin-top: var(--space-2);
 }
 
-.file-tree-sort {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-
-/* Compact sizing for the shared dropdown — the breadcrumb is a 12px row, not a
-   dialog, so the trigger drops to the size of the crumbs beside it. The menu
-   hangs from the right edge because the control is the row's last element and
-   a left-anchored popup would run off the panel. */
-.file-tree-sort-key .dropdown-trigger {
-  min-height: 18px;
-  padding: 0 5px;
-  gap: 3px;
-  font-size: var(--text-sm);
-  text-transform: uppercase;
-  letter-spacing: 0.3px;
-  color: var(--text-muted);
-}
-
-.file-tree-sort-key .dropdown-trigger:hover:not(:disabled) {
-  color: var(--text-secondary);
-}
-
-.file-tree-sort-key .dropdown-menu {
-  left: auto;
-  right: 0;
-  min-width: 96px;
-}
-
-/* Direction toggle: an up / down arrow beside the key. */
-.file-tree-sort-dir {
-  display: inline-flex;
-  align-items: center;
-  border: 1px solid var(--control-border);
-  border-radius: var(--radius-sm);
-  background: var(--control-bg);
-  color: var(--text-muted);
-  font-family: inherit;
-  font-size: var(--text-sm);
-  line-height: 1;
-  min-height: 18px;
-  padding: 0 var(--space-1);
-  cursor: var(--cur-pointer, pointer);
-}
-
-.file-tree-sort-dir:hover {
-  color: var(--accent);
-  border-color: var(--accent);
-}
-
-.file-tree-sort-dir svg {
-  width: 11px;
-  height: 11px;
-}
-
 .file-tree-path-total {
   margin-left: auto;
   padding-left: var(--space-2);
@@ -2310,6 +2298,18 @@
   background: var(--bg-panel);
 }
 
+/* The view's title row stays put like the filter; the filter sits under it. */
+.tab-archive-title-row {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--bg-panel);
+}
+
+.tab-archive-title-row + .tab-archive-head {
+  top: 36px;
+}
+
 .tab-archive-head input {
   flex: 1;
   min-width: 0;
@@ -2327,31 +2327,33 @@
   position: static;
 }
 
-.tab-archive-restore {
-  min-height: 40px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
+.tab-archive-restore,
+.tab-archive-delete {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-1);
+}
+
+.tab-archive-restore:disabled,
+.tab-archive-delete:disabled {
+  cursor: var(--cur-default, default);
+  opacity: 0.6;
+}
+
+/* A day group's head folds its rows (Older starts folded). */
+.tab-archive-group-head {
+  width: 100%;
   cursor: var(--cur-pointer, pointer);
 }
 
-.tab-archive-restore:disabled {
-  cursor: var(--cur-default, default);
-  opacity: 0.6;
+.tab-archive-group-head svg {
+  width: 12px;
+  height: 12px;
 }
 
 .tab-archive-icon {
   display: inline-flex;
   flex: none;
-}
-
-.tab-archive-delete {
-  display: inline-flex;
-  align-items: center;
-  padding: var(--space-1);
 }
 
 .tab-archive-dialog {

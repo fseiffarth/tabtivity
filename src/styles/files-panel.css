@@ -1020,6 +1020,16 @@
   height: 14px;
 }
 
+/* A hairline between the groups of views (project, running, app-wide). */
+.side-panel-views .sp-strip-gap {
+  flex: 0 0 auto;
+  align-self: center;
+  width: 1px;
+  height: 16px;
+  margin-inline: var(--space-1);
+  background: var(--border-subtle);
+}
+
 /* Narrow panel: the view tabs keep only their glyph (the name is the tooltip),
    except the active one, which keeps its label so the strip says where you are.
    A container query, so the panel, the Files (Project) tab and the docked

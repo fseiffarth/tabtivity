@@ -555,6 +555,9 @@
 :root[data-ui="lantern"] .app-shell .side-panel-reveal-rail {
   border-color: var(--ln-hairline);
 }
+:root[data-ui="lantern"] .app-shell .side-panel-reveal-rail .srr-gap {
+  background: var(--ln-hairline);
+}
 :root[data-ui="lantern"] .app-shell .side-panel-reveal-rail .side-panel-reveal-handle {
   width: 36px;
   min-height: 36px;

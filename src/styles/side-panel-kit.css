@@ -260,6 +260,12 @@ button.sp-head {
   background: var(--activity-3);
 }
 
+/* A progress bar for a group head (done of all), wide enough to read. */
+.sp-bar--progress {
+  width: 60px;
+  flex: 0 0 auto;
+}
+
 /* One line of quiet text at the row inset: an empty state or a hint. */
 .sp-note {
   margin: 0;

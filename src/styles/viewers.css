@@ -7557,6 +7557,7 @@ select.file-viewer-run-args-input {
 .project-remarks-list { flex:1; min-height:0; overflow-y:auto; padding-bottom: var(--space-2); }
 .project-remarks-position { min-width: 36px; text-align:center; font-size: var(--text-sm); color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .project-remarks-walk .sp-toolbar-meta { margin-left: 6px; }
+.project-remarks-walk .sp-toolbar-end { gap: 2px; }
 .project-remarks-file { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family: var(--font-mono); font-weight:400; color: var(--text-primary); }
 .project-remark-row { align-items:start; padding-top: var(--space-1); padding-bottom: var(--space-1); }
 .project-remark-row > .sp-row-state,
@@ -7564,7 +7565,8 @@ select.file-viewer-run-args-input {
 .project-remark-row input[type="checkbox"] { margin:0; }
 .project-remark-go { display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px; padding:0; }
 .project-remark-text { white-space:pre-wrap; overflow-wrap:anywhere; line-height: 20px; }
-.project-remark-row.done .project-remark-text { color: var(--text-muted); }
+.project-remark-row.done .project-remark-text { color: var(--text-muted); text-decoration: line-through; }
+.project-remark-row.done .project-remark-sub { color: var(--text-muted); }
 .project-remark-row.missing .project-remark-sub { color: var(--warning); }
 .project-remark-actions { gap:0; }
 .project-remark-actions .btn-quiet { display:inline-flex; align-items:center; padding: var(--space-1); }
@@ -7576,6 +7578,7 @@ select.file-viewer-run-args-input {
 .dev-todo-notice { color:var(--text-secondary); }
 .dev-todo-group-head:hover { background: var(--pill-hover-bg); }
 .dev-todo-chevron { color:var(--text-muted); }
+.dev-todo-group-head .sp-head-end { display:inline-flex; align-items:center; gap: var(--space-2); }
 .dev-todo-group-title { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .markdown-body.dev-todo-body { padding: var(--space-1) var(--space-3) 10px calc(var(--space-3) + 18px); font-size: var(--text-md); }
 .file-delete-dialog textarea.file-paste-name { resize:vertical; }

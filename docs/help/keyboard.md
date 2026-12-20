@@ -170,7 +170,8 @@ In the side panel (B) the highlight starts in the list, on the row you were last
 on in that view. E D move one line (Shift: a screenful) and stop at the first and
 last line; S F move along a row's own buttons, and on a folder F opens it and S
 goes back up to its parent. On the view tabs S F switch the view; 1–9 switch to
-that view from anywhere in the panel (the tabs show their number) and land in
+that view from anywhere in the panel (the tabs show their number; the order is the
+rail's: project views, then running ones, then CLIs and Archive) and land in
 its list. Enter on a file opens it and takes you to its tab — a panel that B
 opened closes; Shift+Enter opens it and stays in the panel.
 
