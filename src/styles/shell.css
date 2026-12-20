@@ -310,6 +310,35 @@ html[data-steer-region="header"] .app-header.is-autohide {
   align-items: center;
   gap: 6px;
 }
+/* The project's name sits in the middle of the bar, not beside the cluster: the
+   bar is three equal-weight columns (cluster · context · apps and clock) and the
+   left box dissolves into them, so the name stays centred whatever either end
+   holds. The hairline only parted the cluster from a name beside it. */
+.app-statusbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr);
+}
+.app-statusbar > .statusbar-left {
+  display: contents;
+}
+.app-statusbar .statusbar-machine {
+  grid-row: 1;
+  grid-column: 1;
+  justify-self: start;
+}
+.app-statusbar .statusbar-left > .statusbar-divider {
+  display: none;
+}
+.app-statusbar .statusbar-context-wrap {
+  grid-row: 1;
+  grid-column: 2;
+  align-self: center;
+}
+.app-statusbar > .header-right {
+  grid-row: 1;
+  grid-column: 3;
+  justify-self: end;
+}
 .app-statusbar .statusbar-machine {
   padding: 0 4px 0 6px;
   align-self: stretch;

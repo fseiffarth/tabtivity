@@ -68,8 +68,8 @@ function StatusBarImpl() {
         <span className="statusbar-divider" aria-hidden="true" />
         <div className="statusbar-context-wrap no-drag">
           <StatusBarContext />
+          <UntestedTag id="statusBar.layout" />
         </div>
-        <UntestedTag id="statusBar.layout" />
       </div>
       <div className="header-right no-drag">
         {apps.map((id, i) => (

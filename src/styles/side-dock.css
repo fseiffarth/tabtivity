@@ -90,9 +90,16 @@
   display: none;
 }
 
-/* The heading and the project row: two rows, unless a style joins them. */
+/* The project row and the heading: two rows, unless a style joins them. The
+   project row always comes first, above the view's name. */
 .side-dock-head {
-  display: contents;
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+}
+
+:root .app-shell .side-panel .side-dock-head > .side-panel-header {
+  order: -1;
 }
 
 :root .app-shell .side-panel .side-dock-view {
