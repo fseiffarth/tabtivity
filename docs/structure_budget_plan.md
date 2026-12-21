@@ -345,7 +345,9 @@ and alone. Two goals:
   line to its `generate_handler!` list (~1,000 lines), so a zero-growth
   number would have failed the next new command in any session. Moving its
   non-list code out is the first item of step 2; after that the file sits
-  far under the limit and the entry drops. Until then never run
+  far under the limit and the entry drops. First cut, 2026-12-21: the
+  crash logger and the test module moved out (3,358 → 2,549), and the
+  number went to 2,691, the same 142 lines of room. Until then never run
   `--update` on that path or on the whole tree: it would lower the number
   to the measured count and the headroom is gone (the check's "can
   tighten" note for it is expected).

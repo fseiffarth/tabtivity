@@ -76,7 +76,7 @@ fn cap_file_to_tail(path: &Path, cap: u64) -> std::io::Result<bool> {
 /// Cap `crash.log` at startup, before the crash logger appends this run's
 /// `=== STARTED … ===` line.
 ///
-/// One shot rather than a check per write: `lib::append_to_log` is also reached
+/// One shot rather than a check per write: `crash_log::append_to_log` is also reached
 /// from a signal handler, where a `stat` and a rewrite are neither
 /// async-signal-safe nor affordable, and the log only ever grows by kilobytes
 /// within one session anyway.
