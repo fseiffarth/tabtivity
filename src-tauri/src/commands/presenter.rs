@@ -517,6 +517,10 @@ pub fn close_presenter_window(app: AppHandle, label: String) -> Result<(), Strin
 pub struct ParkedTalk {
     pub label: String,
     pub fullscreen: bool,
+    /// The monitor it was on, in `available_monitors()` order, so a fullscreen
+    /// window comes back fullscreen on the same output.
+    #[serde(default)]
+    pub monitor: Option<usize>,
 }
 
 /// Whether `label` is a deck talk's window (speaker or audience), as opposed to
@@ -530,14 +534,25 @@ pub fn is_talk_label(label: &str) -> bool {
 /// running hidden until [`presenter_unpark_talks`] shows it again.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub fn presenter_park_talks(app: AppHandle) -> Vec<ParkedTalk> {
+    let monitors: Vec<MonitorRect> = named_monitors(&app).into_iter().map(|(m, _)| m).collect();
     let mut parked = Vec::new();
     for (label, win) in app.webview_windows() {
         if !is_talk_label(&label) || !win.is_visible().unwrap_or(false) {
             continue;
         }
         let fullscreen = win.is_fullscreen().unwrap_or(false);
+        let monitor = win
+            .current_monitor()
+            .ok()
+            .flatten()
+            .map(|m| monitor_rect(&m))
+            .and_then(|c| monitors.iter().position(|m| (m.x, m.y) == (c.x, c.y)));
         if win.hide().is_ok() {
-            parked.push(ParkedTalk { label, fullscreen });
+            parked.push(ParkedTalk {
+                label,
+                fullscreen,
+                monitor,
+            });
         }
     }
     parked
@@ -545,8 +560,17 @@ pub fn presenter_park_talks(app: AppHandle) -> Vec<ParkedTalk> {
 
 /// Show the talk windows [`presenter_park_talks`] hid. A window closed since
 /// (the talk ended) is skipped; a label that is not a talk window is ignored.
+///
+/// Showing alone leaves WebKitGTK presenting a blank surface: a window shown
+/// again at the size it had gets no genuine resize, the same first-paint
+/// quirk the open path nudges past. That was a white projector after a
+/// project switch and back. So a fullscreen window leaves and re-enters
+/// fullscreen on its monitor (`move_window_to`), and a plain window gets the
+/// ±1 px nudge. A maximized one is left alone, since a resize would
+/// unmaximize it, and its map already resizes it.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub fn presenter_unpark_talks(app: AppHandle, talks: Vec<ParkedTalk>) {
+    let monitors: Vec<MonitorRect> = named_monitors(&app).into_iter().map(|(m, _)| m).collect();
     for talk in talks {
         if !is_talk_label(&talk.label) {
             continue;
@@ -555,10 +579,56 @@ pub fn presenter_unpark_talks(app: AppHandle, talks: Vec<ParkedTalk>) {
             continue;
         };
         let _ = win.show();
-        if talk.fullscreen && !win.is_fullscreen().unwrap_or(false) {
-            let _ = win.set_fullscreen(true);
+        if talk.fullscreen {
+            match talk.monitor.and_then(|i| monitors.get(i).map(|m| (i, *m))) {
+                Some((index, target)) => {
+                    move_window_to(&app, talk.label, target, index, Fit::Fullscreen);
+                }
+                None => refullscreen_in_place(&app, talk.label),
+            }
+        } else if !win.is_maximized().unwrap_or(false) {
+            nudge_size(&app, talk.label);
         }
     }
+}
+
+/// Leave fullscreen and re-enter it after a beat, wherever the window is: the
+/// unpark repaint for a window whose monitor is gone or unknown.
+fn refullscreen_in_place(app: &AppHandle, label: String) {
+    if let Some(w) = app.get_webview_window(&label) {
+        let _ = w.set_fullscreen(false);
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let app_main = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(w) = app_main.get_webview_window(&label) {
+                let _ = w.set_fullscreen(true);
+            }
+        });
+    });
+}
+
+/// Grow a windowed window by 1 px and shrink it back after a beat: the genuine
+/// resize WebKitGTK needs to paint a surface that was just shown.
+fn nudge_size(app: &AppHandle, label: String) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        for (delay, delta) in [(150u64, 1i32), (50, -1)] {
+            std::thread::sleep(std::time::Duration::from_millis(delay));
+            let app_main = app.clone();
+            let label = label.clone();
+            let _ = app.run_on_main_thread(move || {
+                if let Some(w) = app_main.get_webview_window(&label) {
+                    if let (Ok(false), Ok(sz)) = (w.is_fullscreen(), w.inner_size()) {
+                        let next = (sz.width as i32 + delta).max(1) as u32;
+                        let _ = w.set_size(PhysicalSize::new(next, sz.height));
+                    }
+                }
+            });
+        }
+    });
 }
 
 // ── Keeping the projector awake ──────────────────────────────────────────────
@@ -977,10 +1047,22 @@ mod tests {
 
     #[test]
     fn a_parked_talk_crosses_in_camel_case() {
-        let talk = ParkedTalk { label: "present-1a2b".into(), fullscreen: true };
+        let talk = ParkedTalk {
+            label: "present-1a2b".into(),
+            fullscreen: true,
+            monitor: Some(1),
+        };
         let json = serde_json::to_value(&talk).unwrap();
-        assert_eq!(json, serde_json::json!({ "label": "present-1a2b", "fullscreen": true }));
+        assert_eq!(
+            json,
+            serde_json::json!({ "label": "present-1a2b", "fullscreen": true, "monitor": 1 })
+        );
         assert_eq!(serde_json::from_value::<ParkedTalk>(json).unwrap(), talk);
+        // A record from before the monitor was kept still reads.
+        let old: ParkedTalk =
+            serde_json::from_value(serde_json::json!({ "label": "present-1a2b", "fullscreen": false }))
+                .unwrap();
+        assert_eq!(old.monitor, None);
     }
 
     #[test]

@@ -44,6 +44,8 @@ import {
 interface ParkedTalk {
   label: string;
   fullscreen: boolean;
+  /** Its monitor's index, handed back so a fullscreen window re-enters there. */
+  monitor?: number | null;
 }
 
 /** Scope → the PDF its present window showed when the scope was left. */
