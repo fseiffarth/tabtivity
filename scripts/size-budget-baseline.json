@@ -20,7 +20,6 @@
   "src-tauri/src/commands/sync.rs": 2651,
   "src-tauri/src/commands/tex.rs": 2509,
   "src-tauri/src/lib.rs": 2691,
-  "src-tauri/src/schema/calendar.rs": 2012,
   "src-tauri/src/schema/mail.rs": 1660,
   "src-tauri/src/schema/settings.rs": 2646,
   "src-tauri/src/services/agent/agent_api_keys.rs": 2792,
