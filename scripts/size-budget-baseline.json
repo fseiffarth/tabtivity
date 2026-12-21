@@ -62,7 +62,6 @@
   "src-tauri/src/services/remote/ssh_common.rs": 2905,
   "src-tauri/src/services/remote/ssh_exec.rs": 1954,
   "src-tauri/src/services/root_mcp.rs": 4561,
-  "src-tauri/src/services/root_mcp/root_mcp_review.rs": 1825,
   "src-tauri/src/services/sandbox.rs": 3228,
   "src-tauri/src/services/synctex.rs": 1513,
   "src-tauri/src/services/terminal_service.rs": 1790,
