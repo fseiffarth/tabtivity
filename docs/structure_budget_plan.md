@@ -1,19 +1,72 @@
-# Structure budget and core + add-ons v2
+# Structure budget (core + add-ons v2 dropped)
 
-> **Status · 2026-12-20 · Plan only.** Core includes projects, agents, Git,
-> Local Models, Remote Models, Tabby, AI Suggestions, Print, System Monitor
-> and Statistics. Installation and Settings share one add-on selection page.
-> The presets and rollout below are proposals. No implementation or live
-> verification in this revision.
+> **Status · 2026-12-21 · Plan only, add-ons dropped.** The user decided on
+> 2026-12-21 to drop the core + add-ons idea entirely, the import-boundary
+> gate included. The plan keeps the size budget, the untested ratchet, one
+> refactor, the backlog triage, the dead-code report and CONTRIBUTING.md.
+> See [Scope decision](#scope-decision-2026-12-21). Nothing is implemented.
 
-The [v2 scope](#core-and-add-ons-v2) supersedes the October and November
-classifications (U1, U2 and U5). The original size and maintenance work
-remains below. The 2026-11-22 review recorded those gates as unimplemented.
+The [v2 scope](#core-and-add-ons-v2) superseded the October and November
+classifications (U1, U2 and U5) and is itself dropped by the scope decision
+below. The original size and maintenance work remains. The 2026-11-22
+review recorded those gates as unimplemented.
 The earlier S5 and S7 file splits landed separately
 ([code screen handoff](code_screen_handoff.md)). Historical measurements
 below describe the November tree. Recount before setting any baseline.
 
+## Scope decision (2026-12-21)
+
+**Active:** step 1 (size budget), step 2 (burn-down), the
+`install_crypto_provider` move from step 4.1 as a plain refactor, step 5's
+untested ratchet and backlog triage, step 6, step 7.
+
+**Dropped:** the core/add-on classification (U1, U2, U5), presets, the
+installation/Settings page, upgrade migration, delivery phases A–H, the
+product acceptance checks, step 3 (inventory), step 4 (boundary gate,
+`scripts/addon-boundary.*`), the rest of 4.1, and step 5's rules (a) and
+(c). No plan carries a `Class:` line. Existing feature switches stay as
+they are; none is added for this. The dropped sections stay below as a
+record, each marked. Reopen a product split only with measured install and
+download sizes for a core-only build and outside users asking for one.
+
+**Why the product split went.** Recount on 2026-12-21 by decision 1's
+rule, against 2026-11-14: 902k lines (716k), 123 files over 1,500 lines
+(104), 144k lines over the limit (107k), `mobile_control/host.rs` 10,768
+(9,220), 1,466 open untested pills (1,019). Step 1 had not landed. A rough
+path-name classification puts v2's core at ~55% of the tree and Phone at
+~15%; Mail is under 5% and 12 of the 22 add-ons under 2% each. Of ~165k
+net new lines since mid-November, 57% went to core and 20% to Phone, so
+add-on walls would not have held the growth. The per-add-on verification
+matrix (enable, use, disable, restart, re-enable, each integration with a
+participant missing, four platforms, two builds) lands on the one tester
+the untested count already outruns. Payload savings were never measured:
+the heavy frontend parts are lazy chunks and Voice is a Cargo feature.
+
+**Why the boundary gate went too.** Rough count on 2026-12-21 of non-test
+files outside an area that reach into it (name-matching greps, wiring
+files included):
+
+| Area | Rust files | TS files | Net lines since mid-November |
+|---|---|---|---|
+| Remote, Sync, VPN, HPC, Containers, VMs | 113 | 101 | +10k |
+| Phone | 88 | not counted | +33k |
+| Server & Sharing | 46 | not counted | small |
+| Mail | 36 (21 only for `install_crypto_provider`) | 20 | +1.4k |
+| Calendar + To-do | 18 | 31 | +49 |
+| Voice | 1 | 18 | +2.4k |
+
+Remote and Phone are woven through the rest: a project is local or remote
+everywhere, and the phone exposes everything. Their baselines would be
+hundreds of entries that never shrink. Voice and the server crates are
+fenced by the compiler already (a Cargo feature, separate crates). That
+leaves Mail and Calendar, ~7% of the tree and the two areas that barely
+moved, against the cost of an inventory, a script, a baseline, CI wiring
+and a say-so stop on every legitimate crossing.
+
 ## Core and add-ons v2
+
+> **Dropped 2026-12-21** by the scope decision above. Kept as the record
+> of what a product split would need.
 
 ### Core scope (U1)
 
@@ -235,8 +288,9 @@ and alone. Two goals:
    most from code screen S1) and crate `tests/` dirs (`src-tauri/tests/`),
    `src/lib/i18n/{en,de,es,fr,it}.ts` (dictionaries), generated files —
    first line starts `// Generated from` (`src/lib/transport/commandClasses.ts`,
-   `src/lib/agents/agentCliTable.ts`) — and `src-tauri/patches/` (the vendored
-   `drag`). There is no `vendor/`. An inline
+   `src/lib/agents/agentCliTable.ts`) — `src-tauri/patches/` (the vendored
+   `drag`) and `src/lib/untested.ts` (the pill register: one row per new
+   feature, 281 commits in the 30 days before 2026-12-21; decided that day). There is no `vendor/`. An inline
    `#[cfg(test)] mod tests { … }` still counts: 24 of the oversize Rust files
    are over only because of one. That keeps code screen S1's direction
    (tests in a sibling `tests.rs`); the gate's failure message names the
@@ -396,6 +450,8 @@ the original to the part that keeps most of it, for blame.
 
 ### Step 3 — Add-on inventory (read-only)
 
+> **Dropped 2026-12-21** (scope decision). Kept as a record.
+
 For each add-on in the v2 inventory, record the following fields. Start
 from the historical appendix and re-check every path. Include required and
 optional dependencies, background work, persistent data, settings for the
@@ -418,6 +474,9 @@ The daemon's command class `core` describes transport access and says
 nothing about membership in the product core.
 
 ### Step 4 — Add-on boundary gate
+
+> **Dropped 2026-12-21** (scope decision). Kept as a record; no
+> `scripts/addon-boundary.*` is built.
 
 The boundary is a rule on imports, checked in both languages: **code outside
 an add-on does not reach into it**, except from a wiring file. An add-on may
@@ -503,6 +562,10 @@ add-on → add-on import fails.
 
 #### 4.1 — Initial dependency cleanup (one change per commit)
 
+> **Dropped 2026-12-21** (scope decision). Only the
+> `install_crypto_provider` move stays, as a plain refactor with no
+> baseline to update.
+
 Each is a pure move that empties part of the baseline; the commit runs
 `--update <its files>`.
 
@@ -525,7 +588,8 @@ Keep these initial moves independent from the packaging work in phase H.
 
 ### Step 5 — Process rules and backlog triage
 
-- `AGENTS.md` Conventions, wording per U4:
+- `AGENTS.md` Conventions, wording per U4. Rules (a) and (c) were dropped
+  on 2026-12-21 (scope decision); only (b) remains:
   (a) *Keep every core workflow usable with all add-ons
   disabled. Register optional contributions through shared interfaces.
   Enforce availability and authorization at the backend too.*
@@ -624,6 +688,8 @@ them on GitHub is the user's step.
 
 ## Phase H — packaging constraints
 
+> **Dropped 2026-12-21** (scope decision). Kept as a record.
+
 Measure installed size, download size and startup work for Minimal and Full
 on each supported platform. Use frontend bundles, Rust features or separate
 packages where they remove real payload. Keep one catalog across installer,
@@ -702,6 +768,8 @@ measure that day, and the split's own commits lower the numbers with
 ## Verification
 
 ### Product acceptance checks
+
+> **Dropped 2026-12-21** (scope decision). Kept as a record.
 
 - **Fresh install.** Exercise each preset, Core only, Select all, Restore
   preset, dependency changes, Back, Skip and resume. Confirm the page opens
