@@ -834,6 +834,50 @@ describe("reconcile", () => {
     expect(one.deck.slides.map(pageOf)).toEqual([1, 2, 3]);
   });
 
+  /** Every slide carries a layer and records its page's print from `texts`. */
+  function contentDeck(texts: string[]): Deck {
+    return {
+      ...emptyDeck("talk.pdf"),
+      slides: texts.map((t, i) => ({
+        ...blankSlide(i + 1),
+        id: `s${i + 1}`,
+        anchor: { page: i + 1, print: fingerprint(page(i + 1, t)) },
+        objects: [textObj(`o${i + 1}`)],
+      })),
+    };
+  }
+
+  it("does not pile slides that shared a print onto the one page that still has it", () => {
+    // Three identical placeholder pages; the rebuilt base rewords two of them
+    // and the rest. Same page count, same order: nothing may move.
+    const deck = contentDeck(["A", "Gif", "Gif", "Gif", "B", "C"]);
+    const pages = ["A new", "Gif", "Gif x", "Gif y", "B new", "C new"].map((t, i) => page(i + 1, t));
+    const r = reconcile(deck, pages);
+    expect(r.deck.slides.map((s) => s.anchor.page)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(r.moved).toBe(0);
+    expect(r.added).toBe(0);
+    expect(r.ambiguous).toBe(false);
+  });
+
+  it("keeps a reworded plate's slides in place without holding the autosave", () => {
+    // A rebuild without SyncTeX reworded most pages; the two that still match
+    // kept their page numbers, so the order did not change.
+    const deck = contentDeck(["A", "B", "C", "D", "E"]);
+    const pages = ["A", "B new", "C new", "D", "E new"].map((t, i) => page(i + 1, t));
+    const r = reconcile(deck, pages);
+    expect(r.deck.slides.map((s) => s.anchor.page)).toEqual([1, 2, 3, 4, 5]);
+    expect(r.ambiguous).toBe(false);
+  });
+
+  it("still holds when an insertion and a deletion keep the page count", () => {
+    // "NEW" went in after A and E went away: D's match moved by one, so the
+    // order is not the evidence and the reworded slides are guesses.
+    const deck = contentDeck(["A", "B", "C", "D", "E"]);
+    const pages = ["A", "NEW", "B new", "C new", "D"].map((t, i) => page(i + 1, t));
+    const r = reconcile(deck, pages);
+    expect(r.ambiguous).toBe(true);
+  });
+
   it("writes the source line back, so the anchor exists on the NEXT load too", () => {
     // The producer half of the line anchor: it was documented and consumed but
     // never written, so the mechanism did not exist at runtime (V #100a).

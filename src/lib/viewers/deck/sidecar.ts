@@ -921,9 +921,23 @@ export function reconcile(deck: Deck, pages: BasePage[]): ReconcileResult {
   };
   const printIdx = indexOf(prints);
   const legacyIdx = indexOf(legacyPrints);
+  // The converse holds on the deck's side: a print several slides recorded on
+  // DIFFERENT pages (identical pages of the old base: GIF placeholders, a
+  // repeated divider) says nothing about which of them a page that still
+  // carries it belongs to. Trusting it put all of them on that one page and
+  // shifted every later slide (a duplicated slide shares its page, so it
+  // still counts as one).
+  const pagesOfPrint = new Map<string, Set<number>>();
+  for (const s of deck.slides) {
+    if (s.anchor.print == null) continue;
+    const set = pagesOfPrint.get(s.anchor.print) ?? new Set<number>();
+    set.add(s.anchor.page);
+    pagesOfPrint.set(s.anchor.print, set);
+  }
   for (const s of deck.slides) {
     if (placed.has(s.id) || s.anchor.print == null) continue;
     const stored = s.anchor.print;
+    if ((pagesOfPrint.get(stored)?.size ?? 0) > 1) continue;
     const hits = (stored.startsWith(PRINT_V2) ? printIdx : legacyIdx).get(stored);
     if (hits?.length === 1) place(s, hits[0]);
   }
@@ -948,12 +962,28 @@ export function reconcile(deck: Deck, pages: BasePage[]): ReconcileResult {
   // matches, is no guess: that is a page whose print is shared (an overlay
   // step, a repeated divider) on a deck whose page count changed, and counting
   // it held the autosave on every load after the author had already saved.
+  //
+  // Nor is one left on its own page number when the base kept its page count
+  // and every slide placed above kept its page: the base kept its order, and
+  // the order is then the evidence. That is a rebuilt plate whose pages were
+  // all reworded (an edited source, a build without SyncTeX); counting each
+  // reworded page held the autosave on every load, since only a save can
+  // record the new prints. An insertion plus a deletion that keep the count
+  // shift the matched slides between them, so that case still holds.
+  const recordedPages = deck.slides.reduce((m, s) => Math.max(m, s.anchor.page), 0);
+  const orderKept =
+    placed.size > 0 &&
+    recordedPages === pages.length &&
+    deck.slides.every((s) => {
+      const idx = placed.get(s.id);
+      return idx == null || idx + 1 === s.anchor.page;
+    });
   let cursor = 0;
   const orphans: Slide[] = [];
   const confirms = (s: Slide, idx: number): boolean =>
     s.anchor.page === idx + 1 &&
-    s.anchor.print != null &&
-    printMatches(s.anchor.print, prints[idx], legacyPrints[idx]);
+    (orderKept ||
+      (s.anchor.print != null && printMatches(s.anchor.print, prints[idx], legacyPrints[idx])));
   for (const s of deck.slides) {
     if (placed.has(s.id)) continue;
     while (cursor < pages.length && covered.has(cursor)) cursor += 1;
