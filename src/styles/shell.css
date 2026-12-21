@@ -373,10 +373,15 @@ html[data-steer-region="header"] .app-header.is-autohide {
    holds. The hairline only parted the cluster from a name beside it. */
 /* Each end keeps at least its own width (`max-content`), so a crowded end
    pushes the chip off centre instead of running over it; the chip is what
-   gives (its name truncates). */
+   gives (its name truncates). The one row is the bar's own 32px, never its
+   content's height: an `auto` row grows to its tallest item (a top-bar rule
+   sized for the 40px bar) and runs past the bar's bottom edge, so every entry sits low
+   and the window's edge cuts them off. Pinned, the row keeps each column's
+   middle on the bar's middle. */
 .app-statusbar {
   display: grid;
   grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
+  grid-template-rows: minmax(0, 1fr);
 }
 .app-statusbar > .statusbar-left {
   display: contents;
