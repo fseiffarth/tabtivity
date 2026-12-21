@@ -73,6 +73,7 @@ STEPS=(
   "brand|brand|Check that only the brand modules spell the app's name|ci|always"
   "toolchain|lint|CI's Rust is the pinned one|ci|always"
   "drift|lint|ci-local.sh mirrors this workflow|ci|always"
+  "size|lint|Source files stay within the size budget|ci|always"
   "privacy|privacy|Scan pushed changes for secrets / personal data|local:privacy@4197511463-1112|always"
   "gitleaks|secrets|Scan history for secrets|local:gitleaks@2296324494-115|always"
   "npm-deps|lint,test-ubuntu,package-linux,package-server|Install frontend dependencies|local:npm_deps@4016385107-81|always"

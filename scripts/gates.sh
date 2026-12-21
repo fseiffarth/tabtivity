@@ -22,7 +22,7 @@
 #     one run cost one more run, not five.
 #
 # Selection (scripts/lib/changed.sh, shared with ci-local.sh --fast):
-#   always     brand-check, `git diff --check`
+#   always     brand-check, the size budget, `git diff --check`
 #   frontend   npm run lint, npm run build, vitest on the tests related to the
 #              changed files (`vitest run --changed`)
 #   Rust       cargo clippy/test for the crates the change reaches: src-core
@@ -31,7 +31,7 @@
 #              src-serverd; Cargo.toml/Cargo.lock/rust-toolchain.toml all
 # Docs, todo/ and scripts/ alone select only the always-run checks.
 #
-# Lanes: brand + whitespace first; then the frontend lane (lint, build,
+# Lanes: brand, size + whitespace first; then the frontend lane (lint, build,
 # vitest) and the Rust lane (clippy…, test…) run side by side, each stopping
 # at its own first failure (GATES_SERIAL=1 runs them one after the other).
 # Both are on SCHED_IDLE, so they take idle cores only.
@@ -93,6 +93,7 @@ P_CORE="$(pkg src-core)" P_GATEWAY="$(pkg src-gateway)" P_TAURI="$(pkg src-tauri
 if [ "$mode" = list ]; then
   cat <<EOF
 brand       always       scripts/brand-check.sh
+size        always       node scripts/size-budget.mjs
 whitespace  always       git diff --check <base>
 lint-fe     frontend     npm run lint
 clippy      Rust         cargo clippy -p <reached crates> --all-targets -- -D warnings   (--all: --workspace)
@@ -154,6 +155,7 @@ select_gates() {
   local rust=$((${#ctok[@]} > 0))
   G_ID=() G_LANE=() G_TOK=() G_WHY=() G_CMD=()
   gate brand pre brand 1 scripts/brand-check.sh
+  gate size pre size 1 node scripts/size-budget.mjs
   gate whitespace pre "whitespace$btok" 1 "${diffcheck[@]}"
   gate lint-fe fe lint-fe "$(why "$A_FE" "no frontend change")" npm run lint
   gate clippy rust "${ctok[*]/#/clippy:}" "$(why "$rust" "$nors")" cargo clippy "${crates[@]}" --all-targets -- -D warnings

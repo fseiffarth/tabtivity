@@ -245,6 +245,9 @@ jobs:
       - name: ci-local.sh mirrors this workflow
         run: bash scripts/ci-local.sh --check-drift
 
+      - name: Source files stay within the size budget
+        run: node scripts/size-budget.mjs
+
       - name: Lint frontend
         run: npm run lint
 
