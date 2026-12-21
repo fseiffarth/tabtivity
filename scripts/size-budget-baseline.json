@@ -38,7 +38,6 @@
   "src-tauri/src/services/agent/opencode_store.rs": 1555,
   "src-tauri/src/services/api/api_proxy.rs": 2272,
   "src-tauri/src/services/app_update.rs": 1544,
-  "src-tauri/src/services/browser_engine.rs": 2034,
   "src-tauri/src/services/calendar/caldav.rs": 1693,
   "src-tauri/src/services/copilot/session.rs": 1538,
   "src-tauri/src/services/git/git_hardened.rs": 1525,
