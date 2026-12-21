@@ -141,21 +141,49 @@ export function viewTransform(view: ZoomView | null): string | null {
   return view ? `translate(${view.tx}px, ${view.ty}px) scale(${view.s})` : null;
 }
 
-/** The four panes of `slide` (host px) around `box`, top, bottom, left,
- *  right: what Focus blurs. Empty panes are left out. */
-export function focusPanes(slide: Rect, box: InkBox): Rect[] {
-  const x0 = slide.left + box[0] * slide.width;
-  const x1 = slide.left + box[2] * slide.width;
-  const y0 = slide.top + box[1] * slide.height;
-  const y1 = slide.top + box[3] * slide.height;
-  const right = slide.left + slide.width;
-  const bottom = slide.top + slide.height;
-  return [
-    { left: slide.left, top: slide.top, width: slide.width, height: y0 - slide.top },
-    { left: slide.left, top: y1, width: slide.width, height: bottom - y1 },
-    { left: slide.left, top: y0, width: x0 - slide.left, height: y1 - y0 },
-    { left: x1, top: y0, width: right - x1, height: y1 - y0 },
-  ].filter((p) => p.width > 0.5 && p.height > 0.5);
+/** The Focus box's look on a slide `slide` px big: the clear hole (slide px,
+ *  from the slide's top-left), its corner radius, the blur radius, and the
+ *  feather band around the hole that blurs at half strength, so the blur fades
+ *  in instead of starting at a hard edge. Relative to the slide, so every
+ *  screen shows the same. */
+export interface FocusLook {
+  hole: Rect;
+  radius: number;
+  blur: number;
+  feather: number;
+}
+
+export function focusLook(slide: { width: number; height: number }, box: InkBox): FocusLook {
+  const left = box[0] * slide.width;
+  const top = box[1] * slide.height;
+  const width = Math.max(0, (box[2] - box[0]) * slide.width);
+  const height = Math.max(0, (box[3] - box[1]) * slide.height);
+  const blur = focusBlurPx(slide.height);
+  const radius = Math.min(Math.min(14, Math.max(4, slide.height * 0.014)), width / 2, height / 2);
+  return { hole: { left, top, width, height }, radius, blur, feather: blur * 1.25 };
+}
+
+/** SVG path of a rounded rectangle (radius clamped to fit). */
+export function roundedRectPath(r: Rect, radius: number): string {
+  const k = Math.max(0, Math.min(radius, r.width / 2, r.height / 2));
+  const n = (v: number) => +v.toFixed(2);
+  const x0 = n(r.left);
+  const y0 = n(r.top);
+  const x1 = n(r.left + r.width);
+  const y1 = n(r.top + r.height);
+  const c = n(k);
+  if (c === 0) return `M${x0} ${y0}H${x1}V${y1}H${x0}Z`;
+  return (
+    `M${n(x0 + c)} ${y0}H${n(x1 - c)}A${c} ${c} 0 0 1 ${x1} ${n(y0 + c)}` +
+    `V${n(y1 - c)}A${c} ${c} 0 0 1 ${n(x1 - c)} ${y1}` +
+    `H${n(x0 + c)}A${c} ${c} 0 0 1 ${x0} ${n(y1 - c)}` +
+    `V${n(y0 + c)}A${c} ${c} 0 0 1 ${n(x0 + c)} ${y0}Z`
+  );
+}
+
+/** Grow `r` by `d` on every side. */
+export function inflateRect(r: Rect, d: number): Rect {
+  return { left: r.left - d, top: r.top - d, width: r.width + 2 * d, height: r.height + 2 * d };
 }
 
 /** Focus blur radius for a slide `height` px tall: the same blur, relative to

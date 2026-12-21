@@ -1197,17 +1197,21 @@
   transform-origin: 0 0;
 }
 
-/* Focus: the panes around the box blur the slide beneath (`FocusBlur`). */
+/* Focus: blur layers with the box cut out and a veil around it, clipped to the
+   slide (`FocusBlur`). No fade-in: an ancestor below opacity 1 is a backdrop
+   root, so the blur would show nothing until the fade ends. The veil's blurred
+   shadow is static. */
 .deck-focus,
-.deck-focus-pane {
+.deck-focus-blur,
+.deck-focus-veil {
   position: absolute;
   pointer-events: none;
 }
 .deck-focus {
-  inset: 0;
+  overflow: hidden;
 }
-.deck-focus-pane {
-  background: rgba(0, 0, 0, 0.08);
+.deck-focus-blur {
+  inset: 0;
 }
 
 .deck-presenter-fit {

@@ -64,6 +64,12 @@ const lastInk = () => {
   const calls = inkCalls();
   return (calls[calls.length - 1] as unknown[] | undefined)?.[1];
 };
+/** The last ink message of `kind`: a mount or reset sends the strokes and the view. */
+const lastInkOf = (kind: string) =>
+  inkCalls()
+    .map((c) => (c as unknown[])[1] as { kind: string })
+    .filter((m) => m.kind === kind)
+    .pop();
 
 describe("PresentationOverlay — deck mode", () => {
   it("emits nothing without props", () => {
@@ -100,7 +106,7 @@ describe("PresentationOverlay — deck mode", () => {
 
   it("mirrors strokes in slide fractions and clears the audience on reset and unmount", () => {
     const { draw, rerender, unmount } = setup({ resetKey: 0, mirrorTo: LABEL });
-    expect(lastInk()).toEqual({ kind: "strokes", strokes: [] });
+    expect(lastInkOf("strokes")).toEqual({ kind: "strokes", strokes: [] });
     // Slide is 400 wide at x=100: (300, 162.5) is its centre.
     draw([[100, 50], [300, 162.5]]);
     expect(lastInk()).toEqual({
@@ -114,7 +120,7 @@ describe("PresentationOverlay — deck mode", () => {
 
     emit.mockClear();
     rerender(<Stage resetKey={1} mirrorTo={LABEL} />);
-    expect(lastInk()).toEqual({ kind: "strokes", strokes: [] });
+    expect(lastInkOf("strokes")).toEqual({ kind: "strokes", strokes: [] });
 
     emit.mockClear();
     act(() => unmount());

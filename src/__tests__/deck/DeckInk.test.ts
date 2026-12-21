@@ -15,7 +15,9 @@ import {
   applyLaserLine,
   boxFrom,
   createInkBatcher,
-  focusPanes,
+  focusLook,
+  inflateRect,
+  roundedRectPath,
   viewRect,
   viewTransform,
   zoomView,
@@ -315,15 +317,22 @@ describe("Focus and Zoom boxes", () => {
     expect(zoomView([0, 0, 1, 1], frame, 0, 450)).toBeNull();
   });
 
-  it("blurs the four panes around the box and leaves out empty ones", () => {
-    const slide = { left: 0, top: 0, width: 100, height: 50 };
-    const panes = focusPanes(slide, [0.2, 0.2, 0.6, 0.8]);
-    expect(panes).toEqual([
-      { left: 0, top: 0, width: 100, height: 10 },
-      { left: 0, top: 40, width: 100, height: 10 },
-      { left: 0, top: 10, width: 20, height: 30 },
-      { left: 60, top: 10, width: 40, height: 30 },
-    ]);
-    expect(focusPanes(slide, [0, 0, 1, 0.5])).toEqual([{ left: 0, top: 25, width: 100, height: 25 }]);
+  it("cuts a rounded hole for the Focus box, the same on every screen", () => {
+    const look = focusLook({ width: 1000, height: 500 }, [0.2, 0.2, 0.6, 0.8]);
+    const { left, top, width, height } = look.hole;
+    expect([left, top, width, height].map((v) => +v.toFixed(6))).toEqual([200, 100, 400, 300]);
+    expect(look.radius).toBe(7);
+    expect(look.blur).toBe(6);
+    expect(look.feather).toBe(7.5);
+    // A sliver of a box never gets a radius wider than itself.
+    expect(focusLook({ width: 1000, height: 500 }, [0.5, 0.5, 0.505, 0.9]).radius).toBeCloseTo(2.5, 9);
+    expect(inflateRect({ left: 10, top: 10, width: 20, height: 20 }, 5)).toEqual({ left: 5, top: 5, width: 30, height: 30 });
+  });
+
+  it("draws rounded rectangles as closed paths", () => {
+    expect(roundedRectPath({ left: 0, top: 0, width: 100, height: 50 }, 0)).toBe("M0 0H100V50H0Z");
+    expect(roundedRectPath({ left: 0, top: 0, width: 20, height: 10 }, 99)).toBe(
+      "M5 0H15A5 5 0 0 1 20 5V5A5 5 0 0 1 15 10H5A5 5 0 0 1 0 5V5A5 5 0 0 1 5 0Z",
+    );
   });
 });
