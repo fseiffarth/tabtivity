@@ -55,7 +55,6 @@
   "src-tauri/src/services/synctex.rs": 1513,
   "src-tauri/src/services/token_stats.rs": 2639,
   "src-tauri/src/services/vm.rs": 2404,
-  "src-tauri/src/services/voice/session.rs": 1530,
   "src-tauri/src/sysstat.rs": 3839,
   "src-tauri/src/terminal/mod.rs": 5134,
   "src/components/embed/TableView.tsx": 1540,
