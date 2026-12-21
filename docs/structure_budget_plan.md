@@ -4,7 +4,9 @@
 > 2026-12-21 to drop the core + add-ons idea entirely, the import-boundary
 > gate included. The plan keeps the size budget, the untested ratchet, one
 > refactor, the backlog triage, the dead-code report and CONTRIBUTING.md.
-> See [Scope decision](#scope-decision-2026-12-21). Nothing is implemented.
+> See [Scope decision](#scope-decision-2026-12-21). Step 1 (the size
+> budget gate) landed on 2026-12-21, not yet run by CI; the rest is not
+> implemented.
 
 The [v2 scope](#core-and-add-ons-v2) superseded the October and November
 classifications (U1, U2 and U5) and is itself dropped by the scope decision
@@ -338,6 +340,21 @@ and alone. Two goals:
   cap on the open untested pills, raised only with the user's say-so
   (step 5).
 
+- **`lib.rs` headroom — decided 2026-12-21:** `src-tauri/src/lib.rs` entered
+  the baseline at 3,500, not its measured 3,358. Every Tauri command adds a
+  line to its `generate_handler!` list (~1,000 lines), so a zero-growth
+  number would have failed the next new command in any session. Moving its
+  non-list code out is the first item of step 2; after that the file sits
+  far under the limit and the entry drops. Until then never run
+  `--update` on that path or on the whole tree: it would lower the number
+  to the measured count and the headroom is gone (the check's "can
+  tighten" note for it is expected).
+- **Expect the gate to bite — measured 2026-12-21:** 197 of the 547
+  non-merge commits of the previous 14 days grew a file now on the
+  baseline. Each such change now needs an offsetting cut, a split or the
+  user's say-so. The cheapest relief is step 2's first batch: 32 Rust files
+  are over only because of an inline test module.
+
 ## Maintenance and boundary steps
 
 ### Step 1 — Size budget gate
@@ -414,8 +431,9 @@ among the largest (`commands/mail.rs` 5,849, `commands/projects.rs` 5,640,
 splits were not done). So the order is taken fresh from `--report` on the
 day this step starts, never from a list in this file.
 
-First, cheapest: the Rust files over only because of an inline
-`mod tests { … }` (24 by a rough recount on 2026-11-14; `--report` lists
+First, `src-tauri/src/lib.rs`: move its non-list code out (the headroom
+decision above). Then, cheapest: the Rust files over only because of an inline
+`mod tests { … }` (32 on 2026-12-21; `--report` lists
 them) get S1's move to a sibling `tests.rs` — mechanical, check
 `include_str!` source-scan tests first.
 

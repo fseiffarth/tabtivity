@@ -21,7 +21,7 @@
   "src-tauri/src/commands/subwindow.rs": 3744,
   "src-tauri/src/commands/sync.rs": 2651,
   "src-tauri/src/commands/tex.rs": 2509,
-  "src-tauri/src/lib.rs": 3358,
+  "src-tauri/src/lib.rs": 3500,
   "src-tauri/src/paths.rs": 2250,
   "src-tauri/src/schema/calendar.rs": 2012,
   "src-tauri/src/schema/mail.rs": 1660,
