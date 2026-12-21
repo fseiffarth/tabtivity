@@ -12,7 +12,6 @@
   "src-tauri/src/commands/mail.rs": 5995,
   "src-tauri/src/commands/mobile_control.rs": 2002,
   "src-tauri/src/commands/ollama.rs": 5062,
-  "src-tauri/src/commands/printing.rs": 1506,
   "src-tauri/src/commands/project_transfer.rs": 4027,
   "src-tauri/src/commands/projects.rs": 5855,
   "src-tauri/src/commands/subwindow.rs": 3744,
