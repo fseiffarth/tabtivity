@@ -31,7 +31,6 @@
   "src-tauri/src/services/agent/agent_session.rs": 4140,
   "src-tauri/src/services/agent/agent_transcript.rs": 3658,
   "src-tauri/src/services/agent/agent_turn.rs": 2926,
-  "src-tauri/src/services/agent/assistant.rs": 1924,
   "src-tauri/src/services/agent/google_chat.rs": 1864,
   "src-tauri/src/services/agent/opencode_store.rs": 1555,
   "src-tauri/src/services/api/api_proxy.rs": 2272,
