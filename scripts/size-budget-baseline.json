@@ -74,7 +74,6 @@
   "src-tauri/src/services/sandbox.rs": 3228,
   "src-tauri/src/services/synctex.rs": 1513,
   "src-tauri/src/services/terminal_service.rs": 1790,
-  "src-tauri/src/services/tmux_local.rs": 2134,
   "src-tauri/src/services/token_stats.rs": 2639,
   "src-tauri/src/services/vm.rs": 2404,
   "src-tauri/src/services/voice/session.rs": 1530,
