@@ -1022,6 +1022,17 @@ export function RefreshIcon(p: IconProps) {
   );
 }
 
+/** A sheet with a clockwise arrow over its corner — turn pages. */
+export function RotatePageIcon(p: IconProps) {
+  return (
+    <Frame {...p}>
+      <rect x="4.5" y="9.5" width="9.5" height="10.5" rx="1.2" />
+      <path d="M10 5h4.5a4.5 4.5 0 014.5 4.5V14" />
+      <path d="M16.2 11.4L19 14.2l2.8-2.8" />
+    </Frame>
+  );
+}
+
 /** − — take away, fold down, minimise. */
 export function MinusIcon(p: IconProps) {
   return (

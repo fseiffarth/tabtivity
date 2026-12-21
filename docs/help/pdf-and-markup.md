@@ -1,7 +1,7 @@
 ---
 id: pdf-and-markup
 title: PDF viewer, redaction and marking up PDFs for an agent
-keywords: [pdf, viewer, zoom, find, contents, chapters, arrange pages, insert pdf, merge, reorder, redact, black out, print, fullscreen, present, mark up, markup, pen, highlighter, submit, round, apply marks directly, undo, subagent, markup_ask, markup_done, tick, approve]
+keywords: [pdf, viewer, zoom, find, contents, chapters, arrange pages, rotate, turn page, insert pdf, merge, reorder, redact, black out, print, fullscreen, present, mark up, markup, pen, highlighter, submit, round, apply marks directly, undo, subagent, markup_ask, markup_done, tick, approve]
 related: [files-and-viewers, latex-and-presenter, mobile, workspace-apps]
 ---
 
@@ -45,7 +45,9 @@ keeps every value as part of the page.
 
 **Arrange pages** lets you reorder and delete pages, and **Insert PDF** adds
 the pages of another PDF from the same project (in a box, from any member —
-see `containers-boxes`). Undo and Redo work on these changes. Nothing is
+see `containers-boxes`). **Rotate pages** turns the page in view, or all pages,
+a quarter turn right or left; to turn several chosen pages, select them in the
+Arrange pages strip and right-click. Undo and Redo work on these changes. Nothing is
 written until you press **Save**.
 
 ## Blacking out text (redaction)

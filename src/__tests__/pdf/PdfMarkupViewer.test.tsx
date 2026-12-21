@@ -164,6 +164,35 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("Rotate pages in the PDF viewer", () => {
+  const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
+  const turn = (row: string) => {
+    fireEvent.click(button("Rotate pages"));
+    fireEvent.click(button(row));
+  };
+  /** Each sheet's reserved box, as "lies on its side". */
+  const lying = () =>
+    [...document.querySelectorAll<HTMLElement>(".file-viewer-pdf-page-wrap > *")]
+      .map((el) => [parseFloat(el.style.width), parseFloat(el.style.height)])
+      .filter(([w, h]) => w > 0 && h > 0)
+      .map(([w, h]) => w > h);
+
+  it("turns the page in view or all of them, undoably", async () => {
+    render(viewer());
+    await loaded();
+    await waitFor(() => expect(lying()).toEqual([false, false]));
+    turn("Rotate this page right");
+    await waitFor(() => expect(lying()).toEqual([true, false]));
+    turn("Rotate all pages left");
+    await waitFor(() => expect(lying()).toEqual([false, true]));
+    expect(screen.queryByRole("button", { name: "Rotate all pages left" })).toBeNull();
+    fireEvent.click(button("Undo"));
+    await waitFor(() => expect(lying()).toEqual([true, false]));
+    fireEvent.click(button("Undo"));
+    await waitFor(() => expect(lying()).toEqual([false, false]));
+  });
+});
+
 describe("Mark up in the PDF viewer", () => {
   it("is offered on a local project's PDF in the main window", async () => {
     render(viewer());
@@ -211,6 +240,7 @@ describe("Mark up in the PDF viewer", () => {
     expect(document.querySelector(".file-viewer-pdf-note-menu")).toBeNull();
     // The arrangement holds still: rail and its undo are off.
     expect((screen.getByRole("button", { name: "Arrange pages" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Rotate pages" }) as HTMLButtonElement).disabled).toBe(true);
     // Escape leaves the mode.
     fireEvent.keyDown(container.querySelector(".file-viewer-pdf-scroll")!, { key: "Escape" });
     expect(container.querySelector(".file-viewer-pdf-markup-layer")).toBeNull();
