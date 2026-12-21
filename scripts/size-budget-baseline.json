@@ -37,7 +37,6 @@
   "src-tauri/src/services/launch_prep.rs": 3800,
   "src-tauri/src/services/mail/mail_engine.rs": 2443,
   "src-tauri/src/services/mail/mail_pgp.rs": 3672,
-  "src-tauri/src/services/mail/mail_sanitize.rs": 1553,
   "src-tauri/src/services/mail/mail_store.rs": 4189,
   "src-tauri/src/services/markup_rounds.rs": 2365,
   "src-tauri/src/services/mcp/git_push_mcp.rs": 3340,
