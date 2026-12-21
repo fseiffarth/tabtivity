@@ -235,6 +235,8 @@ async function pageFrames(
  * Returns a cancel function; pdf.js render tasks must be cancelled when the
  * component re-renders under them, or two tasks race for one canvas.
  *
+ * `onPainted`: the page is on the canvas (not called for a cancelled render).
+ *
  * `release` (thumbnails): hand the page's decoded images back once drawn, on
  * every path. pdf.js caches them on the page object until asked, so a rail that
  * paints every slide once otherwise holds every slide's images for the
@@ -248,7 +250,7 @@ export function renderPage(
   canvas: HTMLCanvasElement,
   cssW: number,
   cssH: number,
-  opts: { release?: boolean } = {},
+  opts: { release?: boolean; onPainted?: () => void } = {},
 ): () => void {
   let cancelled = false;
   let task: { cancel: () => void } | null = null;
@@ -272,6 +274,7 @@ export function renderPage(
       if (!ctx || cancelled) return;
       task = page.render({ canvas, canvasContext: ctx, viewport });
       await (task as unknown as { promise: Promise<void> }).promise;
+      if (!cancelled) opts.onPainted?.();
     } catch {
       // A cancelled render rejects; so does a page that disappeared under a
       // reload. Neither is worth surfacing — the next render replaces it.

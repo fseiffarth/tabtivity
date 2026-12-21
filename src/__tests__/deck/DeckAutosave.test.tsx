@@ -84,6 +84,9 @@ vi.mock("../../components/embed/deck/deckBase", () => ({
   renderPdfPageToPng: vi.fn(async () => null),
 }));
 
+const askPopoutRepaint = vi.fn(() => () => {});
+vi.mock("../../lib/window/popoutRepaint", () => ({ askPopoutRepaint: () => askPopoutRepaint() }));
+
 const DECK_PATH = "/p/talks/talk.tabdeck.json";
 
 /** A deck with one slide carrying one text object, as it sits on disk. */
@@ -135,6 +138,16 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.resetModules();
+});
+
+describe("the deck in a popout", () => {
+  it("asks for the window's repaint once the deck replaces the loading line", async () => {
+    askPopoutRepaint.mockClear();
+    files.set(DECK_PATH, seedDeck());
+    await mountDeck();
+    expect(screen.queryByText("Opening presentation…")).toBeNull();
+    expect(askPopoutRepaint).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("the deck autosave (V #93 / #94)", () => {

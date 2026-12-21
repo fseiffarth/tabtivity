@@ -37,6 +37,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { askPopoutRepaint } from "../../../lib/window/popoutRepaint";
 import { invokeTrusted } from "../../../lib/execTrust";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { PDFDocumentProxy } from "pdfjs-dist";
@@ -1679,6 +1680,26 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
     [railWidth, railState],
   );
 
+  // In a popout, the opened deck asks for the window's repaint nudge twice:
+  // once when the editor replaces "Opening presentation…", and once when the
+  // stage's first page is drawn. A large plate opens well after the popout's
+  // own first frame (which asked already), and WebKitGTK kept showing the
+  // loading line until the window was resized. Once each per view, like
+  // `PdfViewer`; a no-op outside a popout.
+  const deckShown = deck != null;
+  const deckShownAsked = useRef(false);
+  useEffect(() => {
+    if (!deckShown || deckShownAsked.current) return;
+    deckShownAsked.current = true;
+    return askPopoutRepaint();
+  }, [deckShown]);
+  const pagePaintAsked = useRef(false);
+  const onStagePagePainted = useCallback(() => {
+    if (pagePaintAsked.current) return;
+    pagePaintAsked.current = true;
+    askPopoutRepaint();
+  }, []);
+
   // --- render ------------------------------------------------------------
 
   const slide = deck?.slides[slideIndex];
@@ -2206,6 +2227,7 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
             previewStep={mode === "animate" ? previewStep : undefined}
             showBuildBadges={mode === "animate"}
             footer={footerObject(deck, talkIndex, talkCount, pageBox.height)}
+            onPagePainted={onStagePagePainted}
             onEditObject={(obj) => {
               if (obj.kind === "image" && obj.texSrc) editTexObject(obj);
             }}
