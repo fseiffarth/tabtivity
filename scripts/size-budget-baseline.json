@@ -15,7 +15,6 @@
   "src-tauri/src/commands/printing.rs": 1506,
   "src-tauri/src/commands/project_transfer.rs": 4027,
   "src-tauri/src/commands/projects.rs": 5855,
-  "src-tauri/src/commands/ssh.rs": 1518,
   "src-tauri/src/commands/subwindow.rs": 3744,
   "src-tauri/src/commands/sync.rs": 2651,
   "src-tauri/src/commands/tex.rs": 2509,
