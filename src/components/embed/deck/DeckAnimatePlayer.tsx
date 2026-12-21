@@ -162,6 +162,7 @@ export function DeckAnimatePlayer({
           scope={scope}
           drivesAdvance
           onEnded={advance}
+          clipFrame
         />
       </div>
       <div className="deck-anim-play-bar">

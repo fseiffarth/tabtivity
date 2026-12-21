@@ -493,4 +493,21 @@ describe("DeckPresenter video sound", () => {
     await settle();
     expect(fake(document.querySelector("video")).muted).toBe(false);
   });
+
+  it("previews the clip running, muted, in the Next box on the slide before it", async () => {
+    await present(() => {}, videoDeck(true));
+    await settle();
+    const preview = document.querySelector(".deck-presenter-next-clip video");
+    expect(preview).not.toBeNull();
+    // A clip with its own sound on still previews silent: the room hears it, not the speaker's corner.
+    expect(fake(preview).muted).toBe(true);
+    expect(text(".deck-presenter-next-label")).toContain("Next · animation");
+    expect(text(".deck-presenter-next-badge")).toBe("Video plays first");
+    expect(text(".deck-presenter-next-then")).toBe("then slide 2");
+    // On the clip itself the Next box is the slide after it again.
+    await key(" ");
+    await settle();
+    expect(document.querySelector(".deck-presenter-next-clip")).toBeNull();
+    expect(document.querySelectorAll("video")).toHaveLength(1);
+  });
 });

@@ -84,6 +84,60 @@ describe("PresenterNotes animation marks", () => {
     expect(container.querySelector(".deck-presenter-next-badge")?.textContent).toBe("Video plays first");
   });
 
+  it("plays the upcoming clip in the Next frame, with the slide it lands on as a small still", () => {
+    const { container } = render(
+      <PresenterNotes
+        deck={deck}
+        stop={stops[0]}
+        pos={1}
+        total={2}
+        next={{ slide: 1, n: 2 }}
+        nextIsAnimation
+        nextClip={<i className="clip-stub" />}
+        doc={null}
+        metrics={null}
+        assets={new Map()}
+        notesSize={16}
+        audienceOpen={false}
+        linkError={null}
+        timer={null}
+        wall={null}
+      />,
+    );
+    const frame = container.querySelector(".deck-presenter-next-frame.is-clip-next");
+    expect(frame?.querySelector(".clip-stub")).not.toBeNull();
+    expect(frame?.querySelector(".deck-clip-tag")?.textContent).toContain("Animation");
+    expect(frame?.querySelector(".deck-presenter-page")).toBeNull();
+    expect(container.querySelector(".deck-presenter-next-label.is-clip")?.textContent).toContain("Next · animation");
+    expect(container.querySelector(".deck-presenter-next-then > span")?.textContent).toBe("then slide 2");
+    expect(container.querySelector(".deck-presenter-next-then-frame .deck-presenter-page")).not.toBeNull();
+  });
+
+  it("previews a clip after the last slide and says the talk ends after it", () => {
+    const { container } = render(
+      <PresenterNotes
+        deck={deck}
+        stop={stops[0]}
+        pos={2}
+        total={2}
+        next={null}
+        nextIsAnimation
+        nextClip={<i className="clip-stub" />}
+        doc={null}
+        metrics={null}
+        assets={new Map()}
+        notesSize={16}
+        audienceOpen={false}
+        linkError={null}
+        timer={null}
+        wall={null}
+      />,
+    );
+    expect(container.querySelector(".deck-presenter-next-frame .clip-stub")).not.toBeNull();
+    expect(container.querySelector(".deck-presenter-next-then")?.textContent).toBe("then the end of the talk");
+    expect(container.querySelector(".deck-presenter-next")?.textContent).toBe("Next: animation, then the end of the talk");
+  });
+
   it("says the clip is playing while it runs", () => {
     const { container } = notes(1);
     expect(container.querySelector(".deck-presenter-anim-marks")?.textContent).toContain("Playing animation: loop.gif");

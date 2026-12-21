@@ -9,8 +9,8 @@
  * box). The speaker's stage and the projector's stage have different sizes and
  * aspect ratios and the slide is contain-fit inside each, so the only frame the
  * two windows share is the slide itself. An interstitial has no slide rect:
- * nothing is mirrored over a GIF (the clip is fit to a stage whose shape differs
- * per window, so there is no shared frame to point in).
+ * nothing is mirrored over a GIF (the clip's box carries no `data-ink-frame`,
+ * and the speaker's copy is inset by its frame).
  */
 
 import type { InkBox, InkPoint, InkStroke, PresentInk } from "./present";

@@ -6,6 +6,8 @@
  * clicker means the same thing on either display) plus the ones this window
  * owns alone: the overview grid (G), notes (N), the second display (D), swapping
  * the two displays (S), the shortcut list (?), typed goto numbers, and Escape peeling one layer at a time.
+ * The clip keys (K, R, J, L, [ and ]) are shared: they reach the clip on screen
+ * from either window, and do nothing off a clip.
  */
 
 import {
@@ -25,6 +27,7 @@ import {
   keyToAction,
   nextSlideOf,
 } from "../../../../lib/viewers/deck/present";
+import type { ClipOp } from "../../../../lib/viewers/deck/clipControl";
 import { basename } from "../../../../lib/paths";
 import { type TalkClock, clockElapsed } from "../../../../lib/viewers/talkClock";
 
@@ -47,7 +50,11 @@ export type PresenterCommand =
   | { kind: "blank"; mode: Exclude<Blank, null> }
   /** Lift the blank screen without moving the talk. */
   | { kind: "wake" }
-  | { kind: "move"; action: NavAction };
+  | { kind: "move"; action: NavAction }
+  /** Pause, restart, jump or re-speed the clip on screen (ignored elsewhere). */
+  | { kind: "clip"; op: ClipOp }
+  /** Jump the video on screen to `ms` in its file (the speaker's scrubber). */
+  | { kind: "clipSeek"; ms: number };
 
 export interface KeyContext {
   help: boolean;
@@ -72,6 +79,7 @@ export function navCommand(action: NavAction, blank: Blank): PresenterCommand {
   if (action.kind === "close") return { kind: "end" };
   if (action.kind === "blank") return { kind: "blank", mode: action.mode };
   if (action.kind === "sound") return { kind: "toggle", what: "sound" };
+  if (action.kind === "clip") return { kind: "clip", op: action.op };
   if (blank && (action.kind === "next" || action.kind === "prev")) return { kind: "wake" };
   return { kind: "move", action };
 }
@@ -142,12 +150,18 @@ export function presenterKey(key: string, ctx: KeyContext): PresenterCommand | n
   if (!action) return ctx.goto ? { kind: "typed", goto: "" } : null;
   if (action.kind === "digit") return { kind: "typed", goto: (ctx.goto + action.digit).slice(-4) };
   // The grid is a place to look, not to navigate from: browsing it used to
-  // advance the live talk (TODO V #102). Blank and close still act.
-  if (ctx.grid && action.kind !== "blank" && action.kind !== "close") {
+  // advance the live talk (TODO V #102). Blank, close and the clip keys still act.
+  if (ctx.grid && action.kind !== "blank" && action.kind !== "close" && action.kind !== "clip") {
     const pick = gridPickAfter(action, ctx.pick, ctx.slideCount);
     return pick === null ? null : { kind: "pick", slide: pick };
   }
   return navCommand(action, ctx.blank);
+}
+
+/** The clip (GIF or video) the talk is on at `stop`, or null on any other stop. */
+export function clipAt(deck: Deck, stop: Stop | undefined): Interstitial | null {
+  if (!stop || stop.kind !== "interstitial") return null;
+  return deck.slides[stop.slide]?.after ?? null;
 }
 
 /** The video interstitial the talk is on at `stop`, or null on any other stop. */

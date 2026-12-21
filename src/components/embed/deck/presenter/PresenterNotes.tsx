@@ -1,6 +1,7 @@
 /**
  * The speaker's column: where the talk is, the clock, a still preview of the
- * next slide, the notes, and the wall clock. With the audience on its own
+ * next slide (or, when the next press plays a clip, that clip running with a
+ * small still of the slide after it), the notes, and the wall clock. With the audience on its own
  * screen this window IS the speaker's console, so the column is always shown.
  */
 
@@ -11,8 +12,10 @@ import { type Deck, type Stop, isVideoInterstitial, slidePageBox } from "../../.
 import type { TextMetrics } from "../../../../lib/viewers/deck/fonts";
 import { ErrorNote } from "../../../common/ErrorNote";
 import { UntestedTag } from "../../../common/UntestedTag";
+import { PlayIcon } from "../../../common/icons/Icon";
 import { PresentedSlide } from "../DeckSlideView";
 import { slideAnimations } from "./presenterLogic";
+import { rateLabel } from "../../../../lib/viewers/deck/clipControl";
 
 export interface PresenterNotesProps {
   deck: Deck;
@@ -28,15 +31,21 @@ export interface PresenterNotesProps {
   next: { slide: number; n: number } | null;
   /** The next press plays the GIF after this slide, not the next slide. */
   nextIsAnimation?: boolean;
+  /** That clip, playing (`PresenterNextClip`): it takes the preview's frame
+   *  and the next slide shrinks to a "then" still below it. */
+  nextClip?: ReactNode;
   doc: PDFDocumentProxy | null;
   plateLoading?: boolean;
   metrics: TextMetrics | null;
   assets: ReadonlyMap<string, string>;
   notesSize: number;
   audienceOpen: boolean;
-  /** On a video stop: whether its sound is on for the room, and the whole
-   *  seconds left (null until the clip reports). */
-  clip?: { soundOn: boolean; leftS: number | null };
+  /** On a clip stop: the whole seconds left of a video (null until it
+   *  reports, or a GIF), its sound for the room (a video only), and the
+   *  speaker's pause and speed. */
+  clip?: { soundOn?: boolean; leftS: number | null; paused: boolean; rate: number };
+  /** The clip's controls (`PresenterClipControls`), on a clip stop. */
+  clipControls?: ReactNode;
   linkError: string | null;
   /** The talk timer and its buttons (`TalkTimer`). */
   timer: ReactNode;
@@ -53,6 +62,7 @@ export function PresenterNotes({
   frameSteps = 1,
   next,
   nextIsAnimation = false,
+  nextClip,
   doc,
   plateLoading = false,
   metrics,
@@ -60,6 +70,7 @@ export function PresenterNotes({
   notesSize,
   audienceOpen,
   clip,
+  clipControls,
   linkError,
   timer,
   wall,
@@ -73,6 +84,36 @@ export function PresenterNotes({
   const here = slide ? slideAnimations(slide) : { gifs: 0, after: null };
   const ahead = nextSlide ? slideAnimations(nextSlide) : { gifs: 0, after: null };
   const onClip = stop.kind === "interstitial";
+  const clipHead = (c: NonNullable<PresenterNotesProps["clip"]>): string[] => {
+    const parts: string[] = [];
+    if (c.leftS != null && !c.paused) parts.push(t("deckPresenter.clipLeft", { s: c.leftS }));
+    if (c.paused) parts.push(t("deckPresenter.clipPaused"));
+    if (c.rate !== 1) parts.push(rateLabel(c.rate));
+    if (c.soundOn !== undefined) parts.push(t(c.soundOn ? "deckPresenter.clipSoundOn" : "deckPresenter.clipSoundOff"));
+    return parts;
+  };
+  // What the next press plays, when it is a clip: told by kind, since the
+  // speaker answers a video (sound, length) differently from a GIF.
+  const clipBadge = nextIsAnimation
+    ? t(slide?.after && isVideoInterstitial(slide.after) ? "deckPresenter.badgeVideo" : "deckPresenter.badgeClip")
+    : null;
+  // The clip plays in the frame; a clip after the LAST slide still gets it.
+  const clipPreview = nextIsAnimation && nextClip != null;
+  const nextStill = (s: NonNullable<typeof nextSlide>) => (
+    <PresentedSlide
+      key={`next-${s.id}`}
+      slide={s}
+      step={Number.MAX_SAFE_INTEGER}
+      doc={doc}
+      plateLoading={plateLoading}
+      pageWidth={nextBox.width}
+      pageHeight={nextBox.height}
+      metrics={metrics}
+      assets={assets}
+      transition="none"
+      still
+    />
+  );
   const marks: string[] = [];
   if (onClip && here.after) marks.push(t("deckPresenter.markPlaying", { name: here.after }));
   if (!onClip && here.gifs > 0) marks.push(t("deckPresenter.markGifsHere", { n: here.gifs }));
@@ -86,7 +127,7 @@ export function PresenterNotes({
           {frameSteps > 1 && ` · ${t("deckPresenter.overlaySuffix", { n: frameStep, total: frameSteps })}`}
           {stop.kind === "slide" && stop.step > 0 && ` · ${t("deckPresenter.buildSuffix", { n: stop.step })}`}
           {stop.kind === "interstitial" && ` · ${t("deckPresenter.animationSuffix")}`}
-          {clip && ` · ${clip.leftS != null ? `${t("deckPresenter.clipLeft", { s: clip.leftS })} · ` : ""}${t(clip.soundOn ? "deckPresenter.clipSoundOn" : "deckPresenter.clipSoundOff")}`}
+          {clip && clipHead(clip).map((part) => ` · ${part}`).join("")}
         </span>
         {timer}
       </div>
@@ -102,6 +143,8 @@ export function PresenterNotes({
         </div>
       )}
 
+      {clipControls}
+
       {audienceOpen && (
         <div className="deck-presenter-audience-note">
           {t("deckPresenter.audienceNotePre")} <kbd>D</kbd> {t("deckPresenter.audienceNotePost")}
@@ -110,37 +153,50 @@ export function PresenterNotes({
       {linkError && <ErrorNote className="deck-presenter-audience-note is-error" error={linkError} />}
 
       {/* Still: a preview that re-ran its build entrances on every step of the
-          CURRENT slide would flicker in the speaker's eye all talk long. */}
-      {next && nextSlide && (
+          CURRENT slide would flicker in the speaker's eye all talk long. A clip
+          next is the exception: what it shows is motion, so it plays. */}
+      {clipPreview ? (
         <div className="deck-presenter-next-preview">
-          <span className="deck-presenter-next-label">
-            {nextIsAnimation
-              ? t("deckPresenter.nextAnimationLabel", { n: next.n })
-              : t("deckPresenter.nextSlideLabel", { n: next.n })}
+          <span className="deck-presenter-next-label is-clip">
+            <PlayIcon />{" "}
+            {t("deckPresenter.nextClipLabel")}
+            <UntestedTag id="deckPresenter.nextClipPreview" />
           </span>
-          <div className="deck-presenter-next-frame">
-            {(nextIsAnimation || ahead.gifs > 0) && (
-              <span className="deck-presenter-next-badge">
-                {nextIsAnimation
-                  ? t(slide?.after && isVideoInterstitial(slide.after) ? "deckPresenter.badgeVideo" : "deckPresenter.badgeClip")
-                  : t("deckPresenter.badgeGif")}
-              </span>
+          <div className="deck-presenter-next-frame is-clip-next">
+            <span className="deck-clip-tag">
+              <PlayIcon /> {t("deckPresenter.clipTag")}
+            </span>
+            {clipBadge && <span className="deck-presenter-next-badge">{clipBadge}</span>}
+            {nextClip}
+          </div>
+          <div className="deck-presenter-next-then">
+            {next && nextSlide ? (
+              <>
+                <div className="deck-presenter-next-then-frame">{nextStill(nextSlide)}</div>
+                <span>{t("deckPresenter.thenSlideLabel", { n: next.n })}</span>
+              </>
+            ) : (
+              <span>{t("deckPresenter.thenEndLabel")}</span>
             )}
-            <PresentedSlide
-              key={`next-${nextSlide.id}`}
-              slide={nextSlide}
-              step={Number.MAX_SAFE_INTEGER}
-              doc={doc}
-              plateLoading={plateLoading}
-              pageWidth={nextBox.width}
-              pageHeight={nextBox.height}
-              metrics={metrics}
-              assets={assets}
-              transition="none"
-              still
-            />
           </div>
         </div>
+      ) : (
+        next &&
+        nextSlide && (
+          <div className="deck-presenter-next-preview">
+            <span className="deck-presenter-next-label">
+              {nextIsAnimation
+                ? t("deckPresenter.nextAnimationLabel", { n: next.n })
+                : t("deckPresenter.nextSlideLabel", { n: next.n })}
+            </span>
+            <div className={`deck-presenter-next-frame${nextIsAnimation ? " is-clip-next" : ""}`}>
+              {(nextIsAnimation || ahead.gifs > 0) && (
+                <span className="deck-presenter-next-badge">{clipBadge ?? t("deckPresenter.badgeGif")}</span>
+              )}
+              {nextStill(nextSlide)}
+            </div>
+          </div>
+        )
       )}
 
       <div className="deck-presenter-notes-body">
@@ -148,15 +204,13 @@ export function PresenterNotes({
       </div>
 
       <div className="deck-presenter-next">
-        {next ? (
-          <>
-            {nextIsAnimation
-              ? t("deckPresenter.nextColonAnimation", { n: next.n })
-              : t("deckPresenter.nextColonSlide", { n: next.n })}
-          </>
-        ) : (
-          t("deckPresenter.lastSlide")
-        )}
+        {next
+          ? nextIsAnimation
+            ? t("deckPresenter.nextColonAnimation", { n: next.n })
+            : t("deckPresenter.nextColonSlide", { n: next.n })
+          : nextIsAnimation
+            ? t("deckPresenter.nextColonAnimationEnd")
+            : t("deckPresenter.lastSlide")}
         {wall}
       </div>
     </aside>

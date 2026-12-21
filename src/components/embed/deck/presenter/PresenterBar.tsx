@@ -12,6 +12,9 @@ import {
   GridIcon,
   KeyboardIcon,
   NextScreenIcon,
+  PauseIcon,
+  PlayIcon,
+  RefreshIcon,
   SwapScreensIcon,
   VolumeIcon,
   VolumeOffIcon,
@@ -42,6 +45,10 @@ export interface PresenterBarProps {
   /** Given only on a video stop: whether its sound is on for the room. */
   sound?: { on: boolean };
   onSound?: () => void;
+  /** Given only on a clip stop (GIF or video): whether the speaker paused it. */
+  clip?: { paused: boolean };
+  onClipToggle?: () => void;
+  onClipRestart?: () => void;
   onHelp: () => void;
   onExit: () => void;
 }
@@ -103,6 +110,26 @@ export function PresenterBar(p: PresenterBarProps) {
           <SwapScreensIcon />
           <UntestedTag id="deckPresenter.swapScreens" />
         </button>
+      )}
+      {p.clip && (
+        <>
+          <button
+            className={p.clip.paused ? "active" : ""}
+            onClick={p.onClipToggle}
+            title={t(p.clip.paused ? "deckPresenter.clipPlayTitle" : "deckPresenter.clipPauseTitle")}
+            aria-label={t(p.clip.paused ? "deckPresenter.clipPlayTitle" : "deckPresenter.clipPauseTitle")}
+            aria-pressed={p.clip.paused}
+          >
+            {p.clip.paused ? <PlayIcon /> : <PauseIcon />}
+          </button>
+          <button
+            onClick={p.onClipRestart}
+            title={t("deckPresenter.clipRestartTitle")}
+            aria-label={t("deckPresenter.clipRestartTitle")}
+          >
+            <RefreshIcon />
+          </button>
+        </>
       )}
       {p.sound && (
         <button

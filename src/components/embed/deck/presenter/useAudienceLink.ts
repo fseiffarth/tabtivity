@@ -12,6 +12,7 @@ import { availableMonitors, getCurrentWindow } from "@tauri-apps/api/window";
 import { subscribeTauri } from "../../../../hooks/useTauriListener";
 import { useT } from "../../../../lib/i18n";
 import type { Deck } from "../../../../lib/viewers/deck/model";
+import type { ClipControl } from "../../../../lib/viewers/deck/clipControl";
 import { serializeDeck } from "../../../../lib/viewers/deck/sidecar";
 import {
   type Blank,
@@ -19,6 +20,7 @@ import {
   type PresentNav,
   type PresentReady,
   type PresentSeed,
+  type PresentState,
   PRESENT_CLOSED,
   PRESENT_NAV,
   PRESENT_READY,
@@ -44,6 +46,9 @@ export interface AudienceLinkOptions {
   /** Whether the video on screen plays its sound, given only on a video stop:
    *  the audience window plays it, so it rides the state message. */
   sound?: boolean;
+  /** The speaker's controls for the clip on screen, given only on a clip stop:
+   *  the audience window's copy is paused, re-sped and jumped with this one. */
+  clip?: ClipControl;
   /** A key pressed over there; this window decides what it means. */
   onNav: (action: NavAction) => void;
   /** Open the window as the talk starts, as if `D` had been pressed. Read once. */
@@ -84,6 +89,7 @@ export function useAudienceLink({
   index,
   blank,
   sound,
+  clip,
   onNav,
   openOnStart = false,
 }: AudienceLinkOptions): AudienceLink {
@@ -105,8 +111,8 @@ export function useAudienceLink({
   onNavRef.current = onNav;
   // Seeding carries the index but must not depend on it, or every keypress of
   // the talk would re-serialize the whole deck.
-  const whereRef = useRef({ index, blank, sound });
-  whereRef.current = { index, blank, sound };
+  const whereRef = useRef({ index, blank, sound, clip });
+  whereRef.current = { index, blank, sound, clip };
   const mountedRef = useRef(true);
 
   const open = useCallback(async () => {
@@ -171,6 +177,7 @@ export function useAudienceLink({
       // The window may open or reload mid-clip: its state message went out
       // before it listened, so the seed has to carry the live sound too.
       ...(whereRef.current.sound === undefined ? {} : { sound: whereRef.current.sound }),
+      ...(whereRef.current.clip === undefined ? {} : { clip: whereRef.current.clip }),
     };
     void emit(presentSeedEvent(audience), payload);
   }, [audience, deck, path, scope]);
@@ -193,9 +200,13 @@ export function useAudienceLink({
   // Where we are: small and frequent, while the seed carries the deck.
   useEffect(() => {
     if (!audience) return;
-    // `sound` rides along only on a video stop, so the message is the old one elsewhere.
-    void emit(presentStateEvent(audience), sound === undefined ? { index, blank } : { index, blank, sound });
-  }, [audience, index, blank, sound]);
+    // `sound` rides along only on a video stop and `clip` on a clip stop, so the
+    // message is the old one elsewhere.
+    const state: PresentState = { index, blank };
+    if (sound !== undefined) state.sound = sound;
+    if (clip !== undefined) state.clip = clip;
+    void emit(presentStateEvent(audience), state);
+  }, [audience, index, blank, sound, clip]);
 
   useEffect(() => {
     if (!audience) return;

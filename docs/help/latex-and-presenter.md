@@ -96,7 +96,8 @@ Switch on **Deck presenter** in **Settings → System → Experimental**. Then:
   the new page over the old one, so a fade is a crossfade; **Animation after
   this slide** plays a GIF or a video between slides; one that waits for you
   loops meanwhile, or, with **Loop** off, plays once and stays on its last
-  frame. A Beamer frame's overlay pages
+  frame. The clip plays in the slide's own box and crossfades in over the
+  slide before it and out into the next one. A Beamer frame's overlay pages
   (`\pause`, `\only<2>`, `\uncover<3->` …) count as steps of one slide while
   you present. Writing all of this by hand: see "Animations in the deck file"
   below.
@@ -125,9 +126,16 @@ Switch on **Deck presenter** in **Settings → System → Experimental**. Then:
 - **Animations in the speaker view.** A PDF page cannot move, so the speaker
   view marks what will: "Animated GIF on this slide", "Animation after this
   slide" with the clip's file name, "Next press plays the animation" once the
-  next press starts the clip, and "Playing animation" while it runs. The
-  next-slide preview then reads "animation, then slide n" and wears a GIF
-  badge, as does a next slide with a GIF on it. While the deck's PDF is still
+  next press starts the clip, and "Playing animation" while it runs. A next
+  slide with a GIF on it wears a GIF badge in the preview. When the next
+  press plays an animation, the preview plays that animation itself, silent
+  and looping, under "▶ Next · animation" in the app's second accent colour,
+  framed in that colour with an "Animation" tag and a "GIF plays first" or
+  "Video plays first" badge; a small still of the slide the talk lands on
+  sits under it ("then slide n"). The playing animation sits in the same
+  frame with the same tag. The frame
+  is yours alone: it shows while the notes column is open or the audience view
+  is on its own screen, never on the projector. While the deck's PDF is still
   loading, the slides say **Loading slides…**; a big PDF can take a few
   seconds.
 - **Speaker notes** are shown only in the presenter view. Type them in the
@@ -185,6 +193,14 @@ Switch on **Deck presenter** in **Settings → System → Experimental**. Then:
 - On a video between slides, **M** turns its sound on or off for that stop
   only (the deck is not changed); it does nothing on other slides. The notes
   show the seconds left and whether sound is on.
+- While a GIF or video between slides plays, the notes column shows its
+  controls: a position bar (click it to jump, on a video), restart, 5 s back
+  and forward (video), play/pause and slower/faster (¼× to 4×). The bar at the
+  bottom has play/pause and restart too. Keys, from either window: **K**
+  pause/play, **R** play again from the start, **J** / **L** 5 s back /
+  forward, **[** / **]** (or **<** / **>**) slower / faster. The projector's copy follows. A
+  paused clip that would move on by itself waits until you play it or step
+  on; leaving the stop forgets the pause and speed (the deck is not changed).
 - Slides came up on your screen and notes on the projector? Press **S** (or
   the two-screens button in the bar, shown while the audience window is open
   on a desk with two or more screens): the two views trade screens. The next

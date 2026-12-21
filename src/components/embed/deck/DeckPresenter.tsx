@@ -31,7 +31,15 @@ import { useDeckGifs, useDeckVideos } from "./deckAssets";
 import { useScreenAwake } from "../present/useScreenAwake";
 import { useT } from "../../../lib/i18n";
 import {
+  CLIP_PLAYING,
+  type ClipControl,
+  type ClipPosition,
+  clipAfter,
+  clipSeekTo,
+} from "../../../lib/viewers/deck/clipControl";
+import {
   type PresenterCommand,
+  clipAt,
   clipSoundOn,
   navCommand,
   nextTalkSlide,
@@ -45,6 +53,8 @@ import { useRemoteLink } from "./presenter/useRemoteLink";
 import { TalkTimer, WallClock, usePresenterClock } from "./presenter/PresenterClock";
 import { PresenterGrid } from "./presenter/PresenterGrid";
 import { PresenterNotes } from "./presenter/PresenterNotes";
+import { PresenterNextClip } from "./presenter/PresenterNextClip";
+import { PresenterClipControls } from "./presenter/PresenterClipControls";
 import { PresenterBar } from "./presenter/PresenterBar";
 import { PresenterHelp } from "./presenter/PresenterHelp";
 
@@ -107,6 +117,11 @@ export function DeckPresenter({
   const [soundFlip, setSoundFlip] = useState<{ at: number; on: boolean }>({ at: -1, on: false });
   // Seconds left of the clip playing (the speaker's own copy), for the notes.
   const [clipLeft, setClipLeft] = useState<{ at: number; s: number } | null>(null);
+  // The speaker's pause/speed/jumps for the clip on screen: per stop like the
+  // sound toggle, mirrored to the audience window, never written to the deck.
+  const [clipCtl, setClipCtl] = useState<{ at: number; ctl: ClipControl }>({ at: -1, ctl: CLIP_PLAYING });
+  // Where the speaker's copy of the clip is, written by it every frame.
+  const clipPosRef = useRef<ClipPosition | null>(null);
   // The overlay's Zoom box, as a transform for the slide layer.
   const [zoom, setZoom] = useState<string | null>(null);
   const { prefs, update: updatePrefs } = usePresenterPrefs();
@@ -123,6 +138,10 @@ export function DeckPresenter({
   const stop = stops[at];
   // Leaving the stop drops its toggle: coming back to the clip starts afresh.
   useEffect(() => setSoundFlip((f) => (f.at === at ? f : { at: -1, on: false })), [at]);
+  useEffect(() => {
+    clipPosRef.current = null;
+    setClipCtl((c) => (c.at === at ? c : { at: -1, ctl: CLIP_PLAYING }));
+  }, [at]);
   const stopsRef = useRef(stops);
   stopsRef.current = stops;
   // The video clips near this stop, in memory; the rest are freed.
@@ -148,6 +167,9 @@ export function DeckPresenter({
   const onNav = useCallback((action: NavAction) => runRef.current(navCommand(action, blankRef.current)), []);
 
   const videoClip = videoClipAt(deck, stop);
+  const clipNow = clipAt(deck, stop);
+  // Read against this stop only: the reset effect lands a render after a move.
+  const ctl = clipNow && clipCtl.at === at ? clipCtl.ctl : CLIP_PLAYING;
   const soundOn = videoClip ? clipSoundOn(videoClip, soundFlip.at === at && soundFlip.on) : undefined;
   const link = useAudienceLink({
     deck,
@@ -156,6 +178,7 @@ export function DeckPresenter({
     index: at,
     blank,
     sound: soundOn,
+    clip: clipNow ? ctl : undefined,
     onNav,
     openOnStart: openAudience,
   });
@@ -217,6 +240,13 @@ export function DeckPresenter({
       case "move":
         move(cmd.action);
         return;
+      case "clip":
+        // The clip keys do nothing off a clip, like M.
+        if (clipNow) setClipCtl({ at, ctl: clipAfter(ctl, cmd.op, clipPosRef.current, videoClip !== null) });
+        return;
+      case "clipSeek":
+        if (videoClip) setClipCtl({ at, ctl: clipSeekTo(ctl, cmd.ms, clipPosRef.current) });
+        return;
     }
   };
 
@@ -247,6 +277,9 @@ export function DeckPresenter({
   // speaker, its pages the steps of it (`model.talkFrame`).
   const { pos, total, step: frameStep, steps: frameSteps } = talkFrame(deck, stop.slide);
   const nextSlide = nextTalkSlide(deck, stops, at);
+  // The clip the next press plays, if it is one: previewed running in the notes.
+  const nextStop = stops[at + 1];
+  const upcomingClip = nextStop?.kind === "interstitial" ? deck.slides[nextStop.slide]?.after : undefined;
   const audience = link.audience;
 
   return createPortal(
@@ -280,8 +313,15 @@ export function DeckPresenter({
               silent={audience !== null}
               soundOn={soundOn}
               onClipProgress={(s) => setClipLeft((c) => (c && c.at === at && c.s === s ? c : { at, s }))}
+              clipControl={ctl}
+              onClipPosition={(p) => {
+                clipPosRef.current = p;
+              }}
               drivesAdvance
               onEnded={next}
+              // The frame is the speaker's: with the notes away and no audience
+              // window, this window is what the room sees.
+              clipFrame={notesOpen || audience !== null}
             />
           </div>
           <PresentationOverlay mirrorTo={audience} resetKey={stopGroup(stop)} onZoom={setZoom} />
@@ -314,7 +354,20 @@ export function DeckPresenter({
           frameStep={frameStep}
           frameSteps={frameSteps}
           next={nextSlide}
-          nextIsAnimation={stops[at + 1]?.kind === "interstitial"}
+          nextIsAnimation={nextStop?.kind === "interstitial"}
+          nextClip={
+            upcomingClip ? (
+              <PresenterNextClip
+                clip={upcomingClip}
+                gifs={gifs}
+                failedGifs={failedGifs}
+                videos={videos}
+                failedVideos={failedVideos}
+                deckPath={path}
+                scope={scope}
+              />
+            ) : undefined
+          }
           doc={doc}
           plateLoading={plateLoading}
           metrics={metrics}
@@ -322,9 +375,26 @@ export function DeckPresenter({
           notesSize={prefs.notesSize}
           audienceOpen={audience !== null}
           clip={
-            videoClip
-              ? { soundOn: soundOn === true, leftS: clipLeft && clipLeft.at === at ? clipLeft.s : null }
+            clipNow
+              ? {
+                  soundOn: videoClip ? soundOn === true : undefined,
+                  leftS: videoClip && clipLeft && clipLeft.at === at ? clipLeft.s : null,
+                  paused: ctl.paused,
+                  rate: ctl.rate,
+                }
               : undefined
+          }
+          clipControls={
+            clipNow ? (
+              <PresenterClipControls
+                key={at}
+                control={ctl}
+                video={videoClip !== null}
+                position={clipPosRef}
+                onOp={(op) => run({ kind: "clip", op })}
+                onSeek={(ms) => run({ kind: "clipSeek", ms })}
+              />
+            ) : undefined
           }
           linkError={link.linkError}
           timer={
@@ -360,6 +430,9 @@ export function DeckPresenter({
         onSwapScreens={audience !== null && link.screens > 1 ? () => run({ kind: "swapScreens" }) : undefined}
         sound={videoClip ? { on: soundOn === true } : undefined}
         onSound={() => run({ kind: "toggle", what: "sound" })}
+        clip={clipNow ? { paused: ctl.paused } : undefined}
+        onClipToggle={() => run({ kind: "clip", op: "toggle" })}
+        onClipRestart={() => run({ kind: "clip", op: "restart" })}
         onHelp={() => run({ kind: "toggle", what: "help" })}
         onExit={end}
       />

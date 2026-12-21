@@ -1802,9 +1802,78 @@ button.deck-slide-counter:hover:not(:disabled) { background: var(--bg-hover); }
   to { opacity: 1; transform: none; }
 }
 
+/* --- deck: the clip between two slides ---
+   It plays in the slide's own box and is handed over like a page, always as a
+   crossfade: over the slide being left (`.deck-stop-out`) on the way in,
+   beneath the next slide (`is-out`) on the way out. Out of flow in both roles,
+   so changing role moves nothing. */
+
+.deck-clip-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+}
+
+.deck-clip-layer.is-out {
+  z-index: 0;
+  pointer-events: none;
+}
+
+/* Invisible until its first frame is there (`ClipLayer`): the slide being left
+   shows through until then. */
+.deck-clip-box {
+  position: relative;
+  display: flex;
+  opacity: 0;
+}
+
+.deck-clip-box.is-in {
+  opacity: 1;
+  animation: deck-trans-fade 280ms ease both;
+}
+
+.deck-clip-inner {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+/* The speaker's frame: the clip sits inside it, a few pixels smaller, with a
+   tag saying what it is. The room's copy has neither (`clipFrame`). */
+.deck-clip-box.is-framed {
+  box-sizing: border-box;
+  padding: 4px;
+  border-radius: var(--radius-lg);
+  background: var(--accent-secondary);
+}
+
+.deck-clip-box.is-framed > .deck-clip-inner {
+  border-radius: var(--radius);
+}
+
+.deck-clip-tag {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px 3px 6px;
+  border-radius: var(--radius) 0 var(--radius) 0;
+  background: var(--accent-secondary);
+  color: var(--bg-main);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1.2;
+  pointer-events: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .deck-trans-fade,
   .deck-trans-push,
+  .deck-clip-box.is-in,
   .deck-stop-out.is-wipe.is-going,
   .deck-stop-out.is-wipe.is-going > .deck-stop-out-inner {
     animation-duration: 1ms;
@@ -1883,6 +1952,86 @@ button.deck-slide-counter:hover:not(:disabled) { background: var(--bg-hover); }
   font-size: var(--text-md);
 }
 
+/* The speaker's controls for the clip on screen (`PresenterClipControls`). */
+.deck-clip-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.deck-clip-track {
+  position: relative;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--bg-hover);
+  overflow: hidden;
+}
+
+.deck-clip-track.is-seekable { cursor: var(--cur-pointer, pointer); }
+
+.deck-clip-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--accent);
+}
+
+.deck-clip-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.deck-clip-row button {
+  min-width: 26px;
+  height: 24px;
+  padding: 0 6px;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  background: var(--control-bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  cursor: var(--cur-pointer, pointer);
+}
+
+.deck-clip-row button:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: var(--control-hover-bg);
+}
+
+.deck-clip-row button.active {
+  color: var(--bg-main);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.deck-clip-row button:disabled { opacity: 0.4; cursor: var(--cur-default, default); }
+
+.deck-clip-time {
+  padding: 0 var(--space-1);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.deck-clip-speed {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+}
+
+.deck-clip-rate {
+  min-width: 3.2em;
+  text-align: center;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.deck-clip-rate.is-changed { color: var(--accent); font-weight: 600; }
+
 .deck-presenter-next-badge {
   position: absolute;
   top: 6px;
@@ -1910,6 +2059,61 @@ button.deck-slide-counter:hover:not(:disabled) { background: var(--bg-hover); }
   position: relative;
   aspect-ratio: 16 / 9;
   max-height: 42vh;
+  display: flex;
+  background: #000;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+/* The next press plays a clip, not this slide: the clip's frame colour
+   (`.deck-clip-box.is-framed`) says so before the press. */
+.deck-presenter-next-frame.is-clip-next {
+  border: 3px solid var(--accent-secondary);
+}
+
+.deck-presenter-next-frame.is-clip-next > .deck-presenter-next-badge {
+  background: var(--accent-secondary);
+  color: var(--bg-main);
+}
+
+/* The clip itself, playing in the Next frame (`PresenterNextClip`), under the
+   stage's own "Animation" tag so the two read as the same thing. */
+.deck-presenter-next-frame > .deck-clip-tag {
+  top: 0;
+  left: 0;
+  z-index: 2;
+}
+
+.deck-presenter-next-clip {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+
+.deck-presenter-next-label.is-clip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent-secondary);
+  font-weight: 600;
+}
+
+/* The slide after the clip, small: the speaker still sees where the talk
+   lands, without it competing with the clip above. */
+.deck-presenter-next-then {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.deck-presenter-next-then-frame {
+  position: relative;
+  flex: 0 0 auto;
+  width: 34%;
+  aspect-ratio: 16 / 9;
   display: flex;
   background: #000;
   border: 1px solid var(--border-subtle);

@@ -13,6 +13,9 @@
  * (a codec the webview lacks, a read that failed) never stops the talk: the
  * room sees the author's saved poster still, or a plain card with the file's
  * name, and an `end`/`end-after` clip moves on by itself after 3 s.
+ *
+ * The speaker's live controls (`control`: pause, speed, jumps) act on the
+ * playing element without restarting it; a paused clip never ends its stop.
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -20,6 +23,7 @@ import { type Interstitial, clipPasses, clipTextColor } from "../../../lib/viewe
 import { basename } from "../../../lib/paths";
 import { useT } from "../../../lib/i18n";
 import { useVideoPosterStill } from "./deckAssets";
+import { CLIP_PLAYING, type ClipControl, type ClipPosition } from "../../../lib/viewers/deck/clipControl";
 
 /** How long a clip that cannot play stays up before `end`/`end-after` moves on. */
 export const VIDEO_FAIL_ADVANCE_MS = 3000;
@@ -40,8 +44,21 @@ export interface VideoInterstitialViewProps {
   /** True in the one window that steps the talk when the clip ends. */
   drivesAdvance?: boolean;
   onEnded: () => void;
-  /** Whole seconds left of the clip (to its trim end), when that changes. */
+  /** Whole seconds left of the clip (to its trim end, at its speed), when that changes. */
   onProgress?: (leftS: number) => void;
+  /** The speaker's pause/speed/jump (`clipControl`). */
+  control?: ClipControl;
+  /** Every frame: where this copy is in the file. */
+  onPosition?: (p: ClipPosition) => void;
+  /** Called once the clip has its picture to show: its first frame, or the
+   *  still or card of a clip that cannot play (`PresentedStop` fades it in then). */
+  onReady?: () => void;
+}
+
+/** What the element's playing effect lets the control effects do. */
+interface VideoHandle {
+  seek: (ms: number) => void;
+  setPaused: (paused: boolean) => void;
 }
 
 export function VideoInterstitialView({
@@ -54,6 +71,9 @@ export function VideoInterstitialView({
   drivesAdvance = true,
   onEnded,
   onProgress,
+  control = CLIP_PLAYING,
+  onPosition,
+  onReady,
 }: VideoInterstitialViewProps) {
   const t = useT();
   const ref = useRef<HTMLVideoElement | null>(null);
@@ -66,6 +86,13 @@ export function VideoInterstitialView({
   progressRef.current = onProgress;
   const soundRef = useRef(sound);
   soundRef.current = sound;
+  const controlRef = useRef(control);
+  controlRef.current = control;
+  const positionRef = useRef(onPosition);
+  positionRef.current = onPosition;
+  const handleRef = useRef<VideoHandle | null>(null);
+  const readyRef = useRef(onReady);
+  readyRef.current = onReady;
   const cannotPlay = failed || broken;
   const loops = clipPasses(clip);
   // Only an `end`/`end-after` clip ends its stop; `manual` waits for the speaker.
@@ -86,11 +113,15 @@ export function VideoInterstitialView({
     let done = false;
     let raf = 0;
     let lastLeft = -1;
+    let shown = false;
     let startAt = (clip.start ?? 0) / 1000;
     const endAt = clip.end != null ? clip.end / 1000 : null;
 
     const play = () => {
       v.muted = !soundRef.current;
+      v.playbackRate = controlRef.current.rate;
+      // A clip the speaker paused (also one that opened mid-pause) holds its frame.
+      if (controlRef.current.paused) return;
       const p = v.play();
       p?.catch((e: unknown) => {
         const name = (e as { name?: string } | null)?.name;
@@ -109,6 +140,7 @@ export function VideoInterstitialView({
       v.currentTime = startAt;
       play();
     };
+    const fileEnd = () => endAt ?? (Number.isFinite(v.duration) ? v.duration : startAt);
     const finishedPass = () => {
       seen += 1;
       // The mirroring copy of a clip that ends itself keeps looping; only the
@@ -124,11 +156,21 @@ export function VideoInterstitialView({
     };
     const watch = () => {
       raf = requestAnimationFrame(watch);
+      // The frame at the trim start is decoded (HAVE_CURRENT_DATA, no seek running).
+      if (!shown && v.readyState >= 2 && !v.seeking) {
+        shown = true;
+        readyRef.current?.();
+      }
+      positionRef.current?.({
+        posMs: v.currentTime * 1000,
+        startMs: startAt * 1000,
+        endMs: fileEnd() * 1000,
+        ended: done,
+      });
       // A clip that reached its end reports paused too, so `ended` is asked first.
       if (done || (v.paused && !v.ended)) return;
       if (progressRef.current) {
-        const total = endAt ?? (Number.isFinite(v.duration) ? v.duration : 0);
-        const left = Math.max(0, Math.ceil(total - v.currentTime));
+        const left = Math.max(0, Math.ceil((fileEnd() - v.currentTime) / (v.playbackRate || 1)));
         if (left !== lastLeft) {
           lastLeft = left;
           progressRef.current(left);
@@ -149,10 +191,31 @@ export function VideoInterstitialView({
       begin();
       raf = requestAnimationFrame(watch);
     };
+    handleRef.current = {
+      seek: (ms) => {
+        if (v.readyState < 1) return;
+        const to = Math.min(Math.max(ms / 1000, 0), Math.max(0, fileEnd() - 0.05));
+        // Back to the start is a replay: the loop count starts over.
+        if (to <= startAt + 0.001) seen = 0;
+        done = false;
+        v.currentTime = to;
+        play();
+      },
+      setPaused: (paused) => {
+        if (v.readyState < 1) return;
+        if (paused) v.pause();
+        else if (done) {
+          seen = 0;
+          done = false;
+          begin();
+        } else play();
+      },
+    };
     const timeout = window.setTimeout(() => setBroken(true), METADATA_TIMEOUT_MS);
     if (v.readyState >= 1) onMeta();
     else v.addEventListener("loadedmetadata", onMeta, { once: true });
     return () => {
+      handleRef.current = null;
       window.clearTimeout(timeout);
       cancelAnimationFrame(raf);
       v.removeEventListener("loadedmetadata", onMeta);
@@ -160,12 +223,36 @@ export function VideoInterstitialView({
     };
   }, [url, clip.start, clip.end, loops, endsItself]);
 
+  // The speaker's controls, on the element as it plays.
+  // Only a change acts: the playing effect already honours the pause it opens
+  // with, and a second play() on mount races its refused-sound fallback.
+  const pausedRef = useRef(control.paused);
+  useEffect(() => {
+    if (pausedRef.current === control.paused) return;
+    pausedRef.current = control.paused;
+    handleRef.current?.setPaused(control.paused);
+  }, [control.paused]);
+  useEffect(() => {
+    if (ref.current) ref.current.playbackRate = control.rate;
+  }, [control.rate]);
+  // Each jump once, by its counter: the position rides along in the ref.
+  const seekN = control.seek?.n;
+  useEffect(() => {
+    const seek = controlRef.current.seek;
+    if (seekN != null && seek) handleRef.current?.seek(seek.ms);
+  }, [seekN]);
+
   // The talk never stops on a clip that cannot play.
   useEffect(() => {
     if (!cannotPlay || !drivesAdvance || clip.advance.on === "manual") return;
     const id = window.setTimeout(() => endedRef.current(), VIDEO_FAIL_ADVANCE_MS);
     return () => window.clearTimeout(id);
   }, [cannotPlay, drivesAdvance, clip.advance.on]);
+
+  // The still or card of a clip that cannot play is its picture.
+  useEffect(() => {
+    if (cannotPlay) readyRef.current?.();
+  }, [cannotPlay]);
 
   const still = useVideoPosterStill(deckPath, scope, cannotPlay ? clip : null);
 

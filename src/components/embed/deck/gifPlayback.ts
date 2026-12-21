@@ -79,6 +79,22 @@ export interface PlayOptions {
   /** Called after every complete pass with how many have played, looping or
    *  not: an "advance after N loops" clip counts them here. */
   onPassEnd?: (passes: number) => void;
+  /** The speaker's live controls, read every tick (`GifLive`). */
+  live?: GifLive;
+  /** Every tick: how far into the pass the clip is (ms) and whether it has
+   *  played its passes and holds the last frame. */
+  onTick?: (posMs: number, ended: boolean) => void;
+}
+
+/**
+ * Live controls of a playing clip, a mutable object the caller updates and
+ * `playGif` reads each tick: pause, speed, and `restart`, a counter whose every
+ * change plays the clip again from its first frame with its passes recounted.
+ */
+export interface GifLive {
+  paused: boolean;
+  rate: number;
+  restart: number;
 }
 
 /**
@@ -115,6 +131,10 @@ export function playGif(
   let fresh = false;
   let drawnW = 0;
   let drawnH = 0;
+  /** Time of this pass already shown, up to the frame on screen. */
+  let shown = 0;
+  /** The `live.restart` this player has acted on; the one it starts with is not a request. */
+  let restarts = opts.live?.restart ?? 0;
 
   /** Decode the next frame of this pass; false once the pass is over. */
   const step = (): boolean => {
@@ -158,14 +178,29 @@ export function playGif(
     ctx.drawImage(frame, (bw - w) / 2, (bh - h) / 2, w, h);
   };
 
+  const restart = () => {
+    stream = openClip(gif.bytes);
+    passes = 0;
+    ended = false;
+    carry = 0;
+    shown = 0;
+    if (!step()) ended = true;
+  };
+
   const tick = (ts: number) => {
     if (stopped) return;
     if (last === 0) last = ts;
-    if (!ended) {
-      carry = Math.min(carry + (ts - last), MAX_CARRY_MS);
+    const live = opts.live;
+    if (live && live.restart !== restarts) {
+      restarts = live.restart;
+      restart();
+    }
+    if (!ended && !live?.paused) {
+      carry = Math.min(carry + (ts - last) * (live?.rate ?? 1), MAX_CARRY_MS);
       const began = performance.now();
       while (carry >= delay) {
         carry -= delay;
+        shown += delay;
         if (step()) {
           if (performance.now() - began > DECODE_SLICE_MS) {
             // Behind: show this frame and go on next tick, a little late.
@@ -183,6 +218,7 @@ export function playGif(
           break;
         }
         stream = openClip(gif.bytes);
+        shown = 0;
         if (!step()) {
           ended = true;
           break;
@@ -191,6 +227,7 @@ export function playGif(
     }
     last = ts;
     paint();
+    opts.onTick?.(Math.min(gif.durationMs, ended ? gif.durationMs : shown + carry), ended);
     raf = requestAnimationFrame(tick);
   };
 

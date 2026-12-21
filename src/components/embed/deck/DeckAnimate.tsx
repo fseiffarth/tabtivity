@@ -292,7 +292,9 @@ export function DeckAnimate({
       )}
 
       {/* --- interstitial --- */}
-      <div className="deck-inspector-head">{t("deckAnimate.afterTitle")}</div>
+      <div className="deck-inspector-head">
+        {t("deckAnimate.afterTitle")} <UntestedTag id="deckPresenter.clipHandover" />
+      </div>
       <p className="deck-inspector-empty">{t("deckAnimate.afterDesc")}</p>
 
       {!after ? (

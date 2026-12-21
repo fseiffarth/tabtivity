@@ -20,6 +20,7 @@
  */
 
 import { type Deck, type Interstitial, type Stop, isVideoInterstitial, stopGroup } from "./model";
+import type { ClipControl, ClipOp } from "./clipControl";
 
 /** Blank-screen modes; `null` = showing the slide. */
 export type Blank = null | "black" | "white";
@@ -104,6 +105,8 @@ export interface PresentSeed {
   /** The video's live sound at the seed (`PresentState.sound`): a window that
    *  opens or reloads mid-clip must not fall back to the clip's own setting. */
   sound?: boolean;
+  /** The clip's live controls at the seed (`PresentState.clip`). */
+  clip?: ClipControl;
 }
 
 export interface PresentState {
@@ -116,6 +119,9 @@ export interface PresentState {
    * absent = the clip's own setting.
    */
   sound?: boolean;
+  /** The speaker's pause/speed/jump for the clip on screen (`clipControl`),
+   *  sent only on a clip stop; absent = playing as authored. */
+  clip?: ClipControl;
 }
 
 /**
@@ -142,6 +148,8 @@ export type NavAction =
   | { kind: "blank"; mode: Exclude<Blank, null> }
   /** Turn the sound of the video now playing on or off (M). */
   | { kind: "sound" }
+  /** Pause, restart, jump or change the speed of the clip now playing. */
+  | { kind: "clip"; op: ClipOp }
   | { kind: "close" };
 
 export interface PresentNav {
@@ -498,6 +506,24 @@ export function keyToAction(key: string): NavAction | { kind: "digit"; digit: st
     case "m":
     case "M":
       return { kind: "sound" };
+    case "k":
+    case "K":
+      return { kind: "clip", op: "toggle" };
+    case "r":
+    case "R":
+      return { kind: "clip", op: "restart" };
+    case "j":
+    case "J":
+      return { kind: "clip", op: "back" };
+    case "l":
+    case "L":
+      return { kind: "clip", op: "forward" };
+    case "[":
+    case "<":
+      return { kind: "clip", op: "slower" };
+    case "]":
+    case ">":
+      return { kind: "clip", op: "faster" };
     case "Escape":
       return { kind: "close" };
     default:

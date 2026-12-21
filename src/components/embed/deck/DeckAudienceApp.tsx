@@ -84,11 +84,10 @@ export function DeckAudienceApp({ label }: DeckAudienceAppProps) {
     readyEvent: PRESENT_READY,
     onSeed: (next) => {
       setSeed(next);
-      setState(
-        next.sound === undefined
-          ? { index: next.index, blank: next.blank }
-          : { index: next.index, blank: next.blank, sound: next.sound },
-      );
+      const at: PresentState = { index: next.index, blank: next.blank };
+      if (next.sound !== undefined) at.sound = next.sound;
+      if (next.clip !== undefined) at.clip = next.clip;
+      setState(at);
     },
   });
 
@@ -219,6 +218,8 @@ export function DeckAudienceApp({ label }: DeckAudienceAppProps) {
                 scope={seed?.scope ?? null}
                 // The speaker's window decides, this one plays it.
                 soundOn={state.sound}
+                // Paused, re-sped and jumped with the speaker's copy.
+                clipControl={state.clip}
               />
             </div>
             <AudienceInk label={label} onZoom={setZoom} />

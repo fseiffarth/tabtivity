@@ -15,7 +15,8 @@ import { type DeckObject, type Slide, clipPasses, clipTextColor, rotatedCorners,
 import type { TextMetrics } from "../../../lib/viewers/deck/fonts";
 import { DeckObjectView } from "./DeckObjectView";
 import { paintPage, warmPage } from "./pageCache";
-import { type DecodedGif, playGif } from "./gifPlayback";
+import { type DecodedGif, type GifLive, playGif } from "./gifPlayback";
+import { CLIP_PLAYING, type ClipControl, type ClipPosition } from "../../../lib/viewers/deck/clipControl";
 import { useT } from "../../../lib/i18n";
 import { INK_FRAME_ATTR } from "../../../lib/viewers/deck/ink";
 import { basename } from "../../../lib/paths";
@@ -52,37 +53,14 @@ export interface PresentedSlideProps {
   warm?: readonly number[];
 }
 
-/** One slide, letterboxed to its host, with only the objects built so far. */
-export function PresentedSlide({
-  slide,
-  step,
-  doc,
-  plateLoading = false,
-  pageWidth,
-  pageHeight,
-  metrics,
-  assets,
-  transition,
-  still = false,
-  footer = null,
-  onReady,
-  warm,
-}: PresentedSlideProps) {
-  const t = useT();
+/**
+ * The largest box of the page's shape that fits its host (`.deck-presenter-fit`),
+ * in CSS pixels. A slide and the clip that plays after it are both sized by it,
+ * so the picture does not change place or size when one hands over to the other.
+ */
+export function useFitBox(pageWidth: number, pageHeight: number) {
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
-  const [painted, setPainted] = useState(false);
-  const loading = !doc && plateLoading;
-  const ready = painted || (!doc && !plateLoading);
-  // Once shown, stay shown: a plate that arrives after the slide (the audience
-  // window loads its own) must not hide it again and replay its entrance.
-  const shownRef = useRef(false);
-  if (ready) shownRef.current = true;
-  const visible = shownRef.current;
-  const readyRef = useRef(onReady);
-  readyRef.current = onReady;
-
   useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host) return;
@@ -101,6 +79,38 @@ export function PresentedSlide({
     ro.observe(host);
     return () => ro.disconnect();
   }, [pageWidth, pageHeight]);
+  return { hostRef, size };
+}
+
+/** One slide, letterboxed to its host, with only the objects built so far. */
+export function PresentedSlide({
+  slide,
+  step,
+  doc,
+  plateLoading = false,
+  pageWidth,
+  pageHeight,
+  metrics,
+  assets,
+  transition,
+  still = false,
+  footer = null,
+  onReady,
+  warm,
+}: PresentedSlideProps) {
+  const t = useT();
+  const { hostRef, size } = useFitBox(pageWidth, pageHeight);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [painted, setPainted] = useState(false);
+  const loading = !doc && plateLoading;
+  const ready = painted || (!doc && !plateLoading);
+  // Once shown, stay shown: a plate that arrives after the slide (the audience
+  // window loads its own) must not hide it again and replay its entrance.
+  const shownRef = useRef(false);
+  if (ready) shownRef.current = true;
+  const visible = shownRef.current;
+  const readyRef = useRef(onReady);
+  readyRef.current = onReady;
 
   // A layout effect: a page already rendered (`pageCache`) is copied in before
   // the browser paints, so the slide never shows an empty canvas. A page that
@@ -241,6 +251,13 @@ export interface InterstitialViewProps {
    * time-driven transitions; `NavAction.from` is the belt to this pair of braces.
    */
   drivesAdvance?: boolean;
+  /** The speaker's pause/speed/restart (`clipControl`); a jump restarts a GIF. */
+  control?: ClipControl;
+  /** Every frame: where this copy is in its pass. */
+  onPosition?: (p: ClipPosition) => void;
+  /** Called once the clip has its picture to show: its first frame, or the
+   *  card of a clip that cannot play (`PresentedStop` fades it in then). */
+  onReady?: () => void;
 }
 
 /** The GIF that plays between two slides. */
@@ -254,13 +271,25 @@ export function InterstitialView({
   loop,
   onEnded,
   drivesAdvance = true,
+  control = CLIP_PLAYING,
+  onPosition,
+  onReady,
 }: InterstitialViewProps) {
   const t = useT();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  // Read by the player every tick, so a pause or a new speed never restarts it.
+  const liveRef = useRef<GifLive>({ paused: control.paused, rate: control.rate, restart: control.seek?.n ?? 0 });
+  liveRef.current.paused = control.paused;
+  liveRef.current.rate = control.rate;
+  liveRef.current.restart = control.seek?.n ?? 0;
+  const positionRef = useRef(onPosition);
+  positionRef.current = onPosition;
   const endedRef = useRef(onEnded);
   endedRef.current = onEnded;
   const drivesRef = useRef(drivesAdvance);
   drivesRef.current = drivesAdvance;
+  const readyRef = useRef(onReady);
+  readyRef.current = onReady;
   const loops = clipPasses({ advance, loop });
   // Only an `end`/`end-after` clip ends its stop; `manual` waits for the speaker.
   const endsItself = advance.on !== "manual";
@@ -271,7 +300,7 @@ export function InterstitialView({
     // `manual` loops (or, `loop: false`, holds its last frame) until the speaker
     // advances — the right default for a clip you talk over. The others hand
     // the stop on after their passes.
-    return playGif(canvas, gif, {
+    const stop = playGif(canvas, gif, {
       fit,
       background,
       // A mirroring copy keeps looping rather than freezing on its last frame:
@@ -285,8 +314,19 @@ export function InterstitialView({
       onPassEnd: (n) => {
         if (endsItself && drivesRef.current && n >= loops) endedRef.current();
       },
+      live: liveRef.current,
+      onTick: (posMs, ended) => positionRef.current?.({ posMs, startMs: 0, endMs: gif.durationMs, ended }),
     });
+    // `playGif` drew the first frame before it returned.
+    readyRef.current?.();
+    return stop;
   }, [gif, fit, background, loops, endsItself, drivesAdvance]);
+
+  // The card of a clip that cannot play is its picture.
+  const cannotPlay = failed && !gif;
+  useEffect(() => {
+    if (cannotPlay) readyRef.current?.();
+  }, [cannotPlay]);
 
   // The talk never stops on a clip that cannot play (as `VideoInterstitialView`).
   useEffect(() => {
@@ -295,7 +335,7 @@ export function InterstitialView({
     return () => window.clearTimeout(id);
   }, [failed, drivesAdvance, endsItself]);
 
-  if (failed && !gif) {
+  if (cannotPlay) {
     return (
       <div className="deck-presenter-fit deck-presenter-video-failed" style={{ background, color: clipTextColor(background) }}>
         <div className="deck-presenter-video-card">{basename(src)}</div>
