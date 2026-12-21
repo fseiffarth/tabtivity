@@ -12110,6 +12110,7 @@ export const enSource = {
   "deckView.recompileFailed": "Recompile failed. {log}",
   "deckView.recompiledRasterFailed": "Recompiled, but {app} could not rasterize the result.",
   "deckView.openingPresentation": "Opening presentation…",
+  "deckView.openingPresentationPages": "Opening presentation… page {done} of {total}",
   "deckView.presentationToolsAria": "Presentation tools",
   "deckView.presentationTitle": "Presentation",
   "deckView.addTextBoxTitle": "Add a text box",

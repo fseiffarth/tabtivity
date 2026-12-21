@@ -284,6 +284,8 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
   const [importingNotes, setImportingNotes] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** Base pages read so far on the first load: "Opening… page n of N". */
+  const [loadProgress, setLoadProgress] = useState<{ done: number; total: number } | null>(null);
   const [slideIndex, setSlideIndex] = useState(0);
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
@@ -389,7 +391,12 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
   useEffect(() => {
     let cancelled = false;
     let opened: PDFDocumentProxy | null = null;
+    // Ends a load this effect gave up on (tab closed or reopened, a reload):
+    // `opened` is null until `loadBase` returns, so without it the old load
+    // read on to the last page beside the new one.
+    const abort = new AbortController();
     loadedRef.current = false;
+    setLoadProgress(null);
     dirtyRef.current = false;
     setDirty(false);
     setHold(null);
@@ -417,7 +424,12 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
 
       let pages: BasePage[] = [];
       try {
-        const base = await loadBase(basePath, scope);
+        const base = await loadBase(basePath, scope, {
+          signal: abort.signal,
+          onProgress: (done, total) => {
+            if (!cancelled) setLoadProgress({ done, total });
+          },
+        });
         opened = base.doc;
         pages = base.pages;
       } catch (e) {
@@ -473,6 +485,7 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
 
     return () => {
       cancelled = true;
+      abort.abort();
       opened?.loadingTask.destroy();
       setDoc(null);
     };
@@ -1692,7 +1705,11 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
   if (!deck) {
     return (
       <div className="file-viewer">
-        <div className="file-viewer-loading">{t("deckView.openingPresentation")}</div>
+        <div className="file-viewer-loading">
+          {loadProgress && loadProgress.done < loadProgress.total
+            ? t("deckView.openingPresentationPages", loadProgress)
+            : t("deckView.openingPresentation")}
+        </div>
       </div>
     );
   }

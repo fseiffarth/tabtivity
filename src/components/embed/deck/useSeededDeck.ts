@@ -47,11 +47,15 @@ export function useSeededDeck(seed: PresentSeed | null) {
     if (!seed || !deck) return;
     let cancelled = false;
     let opened: PDFDocumentProxy | null = null;
+    const abort = new AbortController();
     const basePath = resolveRel(dirOf(seed.path), deck.base ?? pdfPathForDeck(seed.path));
     setPlateLoading(true);
     void (async () => {
       try {
-        opened = (await loadBase(basePath, seed.scope)).doc;
+        // Only the pages: reading every page's text for `reconcile` (the
+        // editor's job) held a 200-page talk's slides, and its first clip's
+        // load, behind seconds of worker round trips in both talk windows.
+        opened = (await loadBase(basePath, seed.scope, { describe: false, signal: abort.signal })).doc;
       } catch {
         // No plate: the layers still present. The editor shows the same deck
         // and reports the problem there; a talk in progress should not gain an
@@ -67,6 +71,7 @@ export function useSeededDeck(seed: PresentSeed | null) {
     })();
     return () => {
       cancelled = true;
+      abort.abort();
       opened?.loadingTask.destroy();
       setDoc(null);
     };

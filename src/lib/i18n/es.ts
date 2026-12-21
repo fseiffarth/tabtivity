@@ -11663,6 +11663,7 @@ export const dict: Dict = {
   "deckView.recompileFailed": "Error al recompilar. {log}",
   "deckView.recompiledRasterFailed": "Recompilado, pero {app} no pudo rasterizar el resultado.",
   "deckView.openingPresentation": "Abriendo presentación…",
+  "deckView.openingPresentationPages": "Abriendo presentación… página {done} de {total}",
   "deckView.presentationToolsAria": "Herramientas de presentación",
   "deckView.presentationTitle": "Presentación",
   "deckView.addTextBoxTitle": "Añadir un cuadro de texto",
