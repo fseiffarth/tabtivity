@@ -68,7 +68,7 @@ ALLOW=(
 
   # --- Frozen texts: must stay byte-identical, whatever the app is called. ---
   # Signed-release test fixtures (checksums over asset names). Stays.
-  'src-tauri/src/services/app_update.rs'
+  'src-tauri/src/services/app_update/tests.rs'
   # Recorded state and inputs older builds wrote, for round-trip tests. Stays
   # (the migrator's tests read old-shaped data on purpose).
   'test-fixtures/*'
