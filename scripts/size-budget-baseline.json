@@ -35,7 +35,6 @@
   "src-tauri/src/services/copilot/session.rs": 1538,
   "src-tauri/src/services/git/git_hardened.rs": 1525,
   "src-tauri/src/services/git/git_peer.rs": 5088,
-  "src-tauri/src/services/ide_detect.rs": 1581,
   "src-tauri/src/services/launch_prep.rs": 3800,
   "src-tauri/src/services/mail/mail_engine.rs": 2443,
   "src-tauri/src/services/mail/mail_pgp.rs": 3672,
