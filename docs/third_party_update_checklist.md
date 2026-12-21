@@ -988,6 +988,36 @@ Claude's `/fast` — different thing.
   whether the Tabby assistant's `--strict-mcp-config` keeps it out needs a subscription login),
   MCP event subscriptions, a live tab, the phone.
 
+- **2.1.354 (2026-12-21, Linux), outside Tabtivity, beside 2.1.353** (npm
+  `@anthropic-ai/claude-code-linux-x64`, `latest`; changelog read) — one fix, outside the readers.
+  Run on both, stub model, no login, outside this repo (`VERIFY_OUT`): `--help` of the command and 16
+  subcommands identical; `turn_hooks.py` all 24 cases (same events and keys; the `subagent` order
+  races); `sedcheck.py`/`pscheck.py` the same; `otel.py`, `inject.py`, `mcpset.py`, `attach.py`,
+  `repo_trust.py`, `login.sh` and `pins.py` the same (pins: the default model is now
+  `claude-opus-5-6`); `claude doctor` the same `API connectivity` section in all three cases;
+  `stubbed.py` prompt, `/model` (also expanded) and all five Chat sends the same; `startup.py` all 12
+  cases; frame replay: 158 frames the same, 12 differ (the login link's token, the stub's port in the
+  auto-mode text, the effort below), and every `/model` frame, whose rows now name Opus 5.6 and
+  Sonnet 5.6, read right. **Fixed:** 2.1.354 makes Opus 5.6 and Sonnet 5.6 the default Opus and
+  Sonnet; `services::api_prices` knew neither, so the API-key proxy's spending meter priced them at
+  the dearest rate (Fable 5.1, $10/$50): 2.5× and 5× over. Added at 5.5's rates (pricing page
+  re-read 2026-12-21), with Fable/Mythos 5.2 ($8/$40), which the 2.1.353 picker already listed and
+  the table lacked (`claude_code_2_1_354s_default_models_and_fable_5_2_are_priced`). **New screens,
+  checked with `resume_open.py`:** a `--resume <id>` while the session is still open in another tmux
+  pane prints one transcript line, `∷ This conversation is also open in tmux pane …, and the two
+  can't see each other's work`; a MEMORY.md over 200 lines prints a `⚠ Auto-memory's MEMORY.md is
+  over 200 lines` line at start-up. Neither is a question: the next prompt goes, no reader takes
+  either for a question or a decision (`AgentReaderLive.test.ts` "reads 2.1.354's resume and memory
+  notices…", `agentPrompt.test.ts`). Opus 5.6 starts at `◐ medium · /effort` (the status line's
+  effort reads it). Also new, not reaching the app: Shift+Up/Down set effort (off with telemetry
+  off, so the stub run could not draw it; a plain tab passes the keys through), the "Sandbox
+  blocked" line removed (nothing read it), `/usage` Stats counting each response once (the app's
+  own token stats already dedupe by message id), CLAUDE.md imports through a symlink now asking (box
+  docs use Markdown links, not `@` imports), connector file transfers, `sandbox.filesystem.ask`.
+  Not exercised: `hooks.sh` and `meta.py` (login), the subscription `/usage`, the real `/model`
+  picker of a subscription (Enterprise keeps 5.5 as default), `esc_early.py` and `send_now.py`
+  (login home), the effort keys, a live tab, the phone.
+
 - **2.1.353 (2026-12-20, Linux), outside Tabtivity, beside 2.1.352** (npm
   `@anthropic-ai/claude-code-linux-x64`, `latest` and `next`, integrity matches the registry;
   changelog read) — one fix, one test added per reader. Run on both, stub model, no login, outside

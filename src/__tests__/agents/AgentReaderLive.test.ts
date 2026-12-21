@@ -835,6 +835,29 @@ describe("the desktop Reader's live screen", () => {
     expect(answerKeys(repoLive.question!, repoLive.question!.options[1])).toEqual(["\u001b[B", "\r"]);
   });
 
+  it("reads 2.1.354's resume and memory notices as an idle box, not a question", () => {
+    // Captured on 2.1.354 (`resume_open.py open` and `memory`, 110×36): `--resume <id>` while the
+    // session is still open in another tmux pane prints a `∷` line, and a MEMORY.md over 200 lines a
+    // `⚠` line at start-up. Both are transcript lines above the box; a first prompt still goes.
+    const rows = [
+      "⚠ Auto-memory’s MEMORY.md is over 200 lines · the end won’t load · ask Claude to move detail to topic files",
+      "❯ first turn",
+      "● stub answer done",
+      "✻ Churned for 0s · done 21:37",
+      "∷ This conversation is also open in tmux pane p:@0.%0 ",
+      "  (/home/user/projects/a), and the two can't see each other's work",
+      `${" ".repeat(90)}◐ medium · /effort`,
+      "─".repeat(110),
+      "❯  ",
+      "─".repeat(110),
+      "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents",
+    ];
+    const live = readReaderLive(plainBuffer(rows), "Claude", 110);
+    expect(live.question).toBeNull();
+    expect(live.stray).toBe(false);
+    expect(live.status).toMatchObject({ mode: "auto", effort: "medium" });
+  });
+
   it("reads no unnumbered dialog without its footer, or under an input box", () => {
     const rows = TRUST_FOLDER.slice(0, -4);
     expect(readReaderLive(plainBuffer(rows), "Claude", 60).question).toBeNull();
