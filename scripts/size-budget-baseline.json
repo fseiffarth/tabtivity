@@ -30,7 +30,6 @@
   "src-tauri/src/services/agent/agent_turn.rs": 2926,
   "src-tauri/src/services/api/api_proxy.rs": 2272,
   "src-tauri/src/services/calendar/caldav.rs": 1693,
-  "src-tauri/src/services/copilot/session.rs": 1538,
   "src-tauri/src/services/git/git_hardened.rs": 1525,
   "src-tauri/src/services/git/git_peer.rs": 5088,
   "src-tauri/src/services/launch_prep.rs": 3800,
