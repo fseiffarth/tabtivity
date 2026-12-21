@@ -10589,6 +10589,8 @@ export const dict: Dict = {
   "presentationOverlay.toolsLabel": "Strumenti di presentazione",
   "presentationOverlay.markerTitle": "Evidenziatore",
   "presentationOverlay.laserTitle": "Puntatore laser",
+  "presentationOverlay.focusTitle": "Messa a fuoco: trascina un riquadro, il resto della diapositiva si sfoca (clic per toglierlo)",
+  "presentationOverlay.zoomTitle": "Zoom: trascina un riquadro per ingrandirlo (clic per ridurre)",
   "presentationOverlay.thicknessOpacityTitle": "Spessore e opacità",
   "presentationOverlay.markerSettingsLabel": "Impostazioni evidenziatore",
   "presentationOverlay.thickness": "Spessore",

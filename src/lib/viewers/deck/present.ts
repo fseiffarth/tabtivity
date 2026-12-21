@@ -267,6 +267,10 @@ export const PRESENT_INK_READY = "deck-present-ink-ready";
  *  slide; a marker point may lie outside (it is clipped where it is drawn). */
 export type InkPoint = [number, number];
 
+/** A box on the slide, `[x0, y0, x1, y1]` as slide fractions (x0 < x1,
+ *  y0 < y1, clamped to the slide). */
+export type InkBox = [number, number, number, number];
+
 export interface InkStroke {
   color: string;
   /** Line width as a fraction of the slide's rendered width — so a stroke is
@@ -296,6 +300,10 @@ export type PresentInk =
   | { kind: "laserLine"; id: number; start: number; pts: InkPoint[]; done: boolean }
   /** Drop every laser line at once (the talk moved to another slide). */
   | { kind: "laserClear" }
+  /** The speaker's Focus and Zoom boxes, replacing what the receiver shows:
+   *  `focus` blurs the slide outside it, `zoom` magnifies it to fill the stage;
+   *  null = none. Sent on every change, a slide change and a resync. */
+  | { kind: "view"; focus: InkBox | null; zoom: InkBox | null }
   /** The presenter closed the link (audience dropped, talk ended): wipe all. */
   | { kind: "off" };
 

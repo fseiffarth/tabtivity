@@ -107,6 +107,8 @@ export function DeckPresenter({
   const [soundFlip, setSoundFlip] = useState<{ at: number; on: boolean }>({ at: -1, on: false });
   // Seconds left of the clip playing (the speaker's own copy), for the notes.
   const [clipLeft, setClipLeft] = useState<{ at: number; s: number } | null>(null);
+  // The overlay's Zoom box, as a transform for the slide layer.
+  const [zoom, setZoom] = useState<string | null>(null);
   const { prefs, update: updatePrefs } = usePresenterPrefs();
   const timer = usePresenterClock();
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -260,27 +262,29 @@ export function DeckPresenter({
         {/* The overlay's position:relative host is the slide area, not the
             window, so strokes stay anchored to the slide. */}
         <div className="presentation-host deck-presenter-stage">
-          <PresentedStop
-            deck={deck}
-            stop={stop}
-            doc={doc}
-            plateLoading={plateLoading}
-            metrics={metrics}
-            assets={assets}
-            gifs={gifs}
-            failedGifs={failedGifs}
-            videos={videos}
-            failedVideos={failedVideos}
-            deckPath={path}
-            scope={scope}
-            // With an audience window open it plays the sound; two copies would echo.
-            silent={audience !== null}
-            soundOn={soundOn}
-            onClipProgress={(s) => setClipLeft((c) => (c && c.at === at && c.s === s ? c : { at, s }))}
-            drivesAdvance
-            onEnded={next}
-          />
-          <PresentationOverlay mirrorTo={audience} resetKey={stopGroup(stop)} />
+          <div className="deck-zoom-layer" style={zoom ? { transform: zoom } : undefined}>
+            <PresentedStop
+              deck={deck}
+              stop={stop}
+              doc={doc}
+              plateLoading={plateLoading}
+              metrics={metrics}
+              assets={assets}
+              gifs={gifs}
+              failedGifs={failedGifs}
+              videos={videos}
+              failedVideos={failedVideos}
+              deckPath={path}
+              scope={scope}
+              // With an audience window open it plays the sound; two copies would echo.
+              silent={audience !== null}
+              soundOn={soundOn}
+              onClipProgress={(s) => setClipLeft((c) => (c && c.at === at && c.s === s ? c : { at, s }))}
+              drivesAdvance
+              onEnded={next}
+            />
+          </div>
+          <PresentationOverlay mirrorTo={audience} resetKey={stopGroup(stop)} onZoom={setZoom} />
         </div>
 
         {/* Blanking is for the ROOM: with an audience window the speaker keeps

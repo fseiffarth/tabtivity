@@ -11029,6 +11029,8 @@ export const enSource = {
   "presentationOverlay.toolsLabel": "Presentation tools",
   "presentationOverlay.markerTitle": "Marker (highlight)",
   "presentationOverlay.laserTitle": "Laser pointer",
+  "presentationOverlay.focusTitle": "Focus: drag a box, the rest of the slide blurs (click to remove)",
+  "presentationOverlay.zoomTitle": "Zoom: drag a box to magnify it (click to zoom out)",
   "presentationOverlay.thicknessOpacityTitle": "Thickness & opacity",
   "presentationOverlay.markerSettingsLabel": "Marker settings",
   "presentationOverlay.thickness": "Thickness",

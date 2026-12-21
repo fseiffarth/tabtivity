@@ -75,6 +75,8 @@ export function DeckAudienceApp({ label }: DeckAudienceAppProps) {
 
   const [seed, setSeed] = useState<PresentSeed | null>(null);
   const [state, setState] = useState<PresentState>({ index: 0, blank: null });
+  // The speaker's Zoom box, as a transform for the slide layer (`AudienceInk`).
+  const [zoom, setZoom] = useState<string | null>(null);
 
   const { unanswered } = useSeedRequest<PresentSeed>({
     label,
@@ -201,23 +203,25 @@ export function DeckAudienceApp({ label }: DeckAudienceAppProps) {
       <div className="deck-presenter-main">
         {deck && stop ? (
           <div className="presentation-host deck-presenter-stage">
-            <PresentedStop
-              deck={deck}
-              stop={stop}
-              doc={doc}
-              plateLoading={plateLoading}
-              metrics={metrics}
-              assets={assets}
-              gifs={gifs}
-              failedGifs={failedGifs}
-              videos={videos}
-              failedVideos={failedVideos}
-              deckPath={seed?.path ?? ""}
-              scope={seed?.scope ?? null}
-              // The speaker's window decides, this one plays it.
-              soundOn={state.sound}
-            />
-            <AudienceInk label={label} />
+            <div className="deck-zoom-layer" style={zoom ? { transform: zoom } : undefined}>
+              <PresentedStop
+                deck={deck}
+                stop={stop}
+                doc={doc}
+                plateLoading={plateLoading}
+                metrics={metrics}
+                assets={assets}
+                gifs={gifs}
+                failedGifs={failedGifs}
+                videos={videos}
+                failedVideos={failedVideos}
+                deckPath={seed?.path ?? ""}
+                scope={seed?.scope ?? null}
+                // The speaker's window decides, this one plays it.
+                soundOn={state.sound}
+              />
+            </div>
+            <AudienceInk label={label} onZoom={setZoom} />
           </div>
         ) : (
           <div className="deck-presenter-fit deck-presenter-loading">

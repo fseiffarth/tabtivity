@@ -175,9 +175,9 @@ Switch on **Deck presenter** in **Settings → System → Experimental**. Then:
 
 - Press **?** (or the keyboard button in the bar) to see every shortcut. Esc
   or a click outside closes the list.
-- **Esc** closes the topmost thing first: the laser or marker, the shortcut
-  list, a slide number you were typing, the overview, a blank screen. It ends
-  the talk only when nothing is open.
+- **Esc** closes the topmost thing first: the laser or marker (then a Focus
+  or Zoom box), the shortcut list, a slide number you were typing, the
+  overview, a blank screen. It ends the talk only when nothing is open.
 - On a video between slides, **M** turns its sound on or off for that stop
   only (the deck is not changed); it does nothing on other slides. The notes
   show the seconds left and whether sound is on.
@@ -200,6 +200,12 @@ Switch on **Deck presenter** in **Settings → System → Experimental**. Then:
   slide (build steps keep them), and Undo and Clear act on both screens. Over
   an animation between slides the laser shows only on your screen and the
   marker does not draw.
+- Two more tools sit beside the laser in the pen toolbar. **Focus**: drag a
+  box on the slide and everything outside it blurs. **Zoom**: drag a box and
+  it is magnified to fill the screen (up to 4×). Drag again to replace the
+  box; a plain click with the tool removes it. Both show on the projector
+  too, and go away on the next slide, with Clear, or with Esc once no tool
+  is armed. Marker and laser keep working on a zoomed slide.
 - In the audience window, Esc on a blanked screen brings the screen back
   first and a second Esc closes the window; Shift+Esc or Q ends the talk on
   both screens. F11 makes it fullscreen even with one monitor; if the

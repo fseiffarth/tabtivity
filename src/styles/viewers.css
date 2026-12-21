@@ -76,6 +76,15 @@
   touch-action: none;
 }
 
+/* The box a Focus/Zoom drag spans, until the button comes up. */
+.presentation-box-drag {
+  position: absolute;
+  pointer-events: none;
+  border: 2px dashed rgba(255, 255, 255, 0.9);
+  outline: 1px solid rgba(0, 0, 0, 0.45);
+  border-radius: 4px;
+}
+
 .presentation-toolbar {
   position: absolute;
   right: 10px;

@@ -10,9 +10,15 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   EMPTY_PICTURE,
+  MAX_ZOOM,
   applyInk,
   applyLaserLine,
+  boxFrom,
   createInkBatcher,
+  focusPanes,
+  viewRect,
+  viewTransform,
+  zoomView,
   frameRectIn,
   fromFrame,
   laserScale,
@@ -274,5 +280,50 @@ describe("laser lines on the wire", () => {
     expect(applyLaserLine(lines, { kind: "laser", color: "#f00", pts: [], head: null }, 40)).toBe(lines);
     expect(applyLaserLine(lines, { kind: "laserClear" }, 40)).toEqual([]);
     expect(applyLaserLine(lines, { kind: "off" }, 40)).toEqual([]);
+  });
+});
+
+describe("Focus and Zoom boxes", () => {
+  it("spans two points in either order, clamped to the slide", () => {
+    expect(boxFrom([0.8, 0.9], [0.2, 0.1])).toEqual([0.2, 0.1, 0.8, 0.9]);
+    expect(boxFrom([-0.5, 0.5], [0.5, 1.5])).toEqual([0, 0.5, 0.5, 1]);
+    // Wholly off the slide, or flat: no box.
+    expect(boxFrom([1.2, 0.2], [1.5, 0.8])).toBeNull();
+    expect(boxFrom([0.2, 0.5], [0.8, 0.5])).toBeNull();
+  });
+
+  it("fits the box to the stage, centred, and maps it back on screen", () => {
+    const frame = { left: 40, top: 100, width: 800, height: 450 };
+    const box: [number, number, number, number] = [0.25, 0.25, 0.75, 0.75];
+    const view = zoomView(box, frame, 880, 650)!;
+    // The box is 400 × 225 px: 880/400 = 2.2 wide, 650/225 ≈ 2.89 tall → 2.2.
+    expect(view.s).toBeCloseTo(2.2);
+    const shown = viewRect(frame, view);
+    // The box's centre lands on the stage's centre.
+    expect(shown.left + 0.5 * shown.width).toBeCloseTo(440);
+    expect(shown.top + 0.5 * shown.height).toBeCloseTo(325);
+    // A point picked on the zoomed slide is the same slide fraction.
+    expect(toFrame(440, 325, shown)[0]).toBeCloseTo(0.5);
+    expect(viewTransform(view)).toBe(`translate(${view.tx}px, ${view.ty}px) scale(${view.s})`);
+    expect(viewTransform(null)).toBeNull();
+  });
+
+  it("never magnifies past the cap nor shrinks the slide", () => {
+    const frame = { left: 0, top: 0, width: 800, height: 450 };
+    expect(zoomView([0.5, 0.5, 0.501, 0.501], frame, 800, 450)!.s).toBe(MAX_ZOOM);
+    expect(zoomView([0, 0, 1, 1], frame, 800, 450)!.s).toBe(1);
+    expect(zoomView([0, 0, 1, 1], frame, 0, 450)).toBeNull();
+  });
+
+  it("blurs the four panes around the box and leaves out empty ones", () => {
+    const slide = { left: 0, top: 0, width: 100, height: 50 };
+    const panes = focusPanes(slide, [0.2, 0.2, 0.6, 0.8]);
+    expect(panes).toEqual([
+      { left: 0, top: 0, width: 100, height: 10 },
+      { left: 0, top: 40, width: 100, height: 10 },
+      { left: 0, top: 10, width: 20, height: 30 },
+      { left: 60, top: 10, width: 40, height: 30 },
+    ]);
+    expect(focusPanes(slide, [0, 0, 1, 0.5])).toEqual([{ left: 0, top: 25, width: 100, height: 25 }]);
   });
 });

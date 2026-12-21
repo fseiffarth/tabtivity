@@ -14,12 +14,18 @@
  * screen (an interstitial) it paints nothing. Its rAF loop runs only while a
  * laser dot, trail or fading laser line is live — the speaker's pointer is the
  * work in progress.
+ *
+ * The speaker's Focus and Zoom boxes come the same way (`view` messages): the
+ * blur is drawn here (`FocusBlur`), the zoom handed to the host for its slide
+ * layer (`onZoom`), fitted to this window's own stage.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 import { subscribeTauri } from "../../../hooks/useTauriListener";
+import { FocusBlur } from "./FocusBlur";
 import {
+  type InkBox,
   type InkPoint,
   type PresentInk,
   PRESENT_INK_READY,
@@ -36,7 +42,10 @@ import {
   frameRectIn,
   fromFrame,
   laserScale,
+  viewRect,
+  viewTransform,
   widthPx,
+  zoomView,
 } from "../../../lib/viewers/deck/ink";
 import { LASER_LIFETIME, liveLaserLines, paintLaserFrame, paintStrokes } from "../laserPaint";
 
@@ -49,7 +58,15 @@ interface TrailPoint {
 /** Spacing given to samples that arrived together, so a batch still fades in order. */
 const SAMPLE_SPACING_MS = 4;
 
-export function AudienceInk({ label }: { label: string }) {
+export function AudienceInk({
+  label,
+  onZoom,
+}: {
+  label: string;
+  /** The CSS transform (origin top-left) for the host's slide layer while the
+   *  speaker has a Zoom box set, null without one. */
+  onZoom?: (transform: string | null) => void;
+}) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const inkRef = useRef<HTMLCanvasElement | null>(null);
   const laserRef = useRef<HTMLCanvasElement | null>(null);
@@ -60,13 +77,37 @@ export function AudienceInk({ label }: { label: string }) {
   const lines = useRef<ReceivedLaserLine[]>([]);
   const laserColor = useRef("#ff3b3b");
   const rafRef = useRef<number | null>(null);
+  const [focusBox, setFocusBox] = useState<InkBox | null>(null);
+  const zoomRef = useRef<InkBox | null>(null);
+  const focusRef = useRef<InkBox | null>(null);
+  const onZoomRef = useRef(onZoom);
+  onZoomRef.current = onZoom;
+  // Bumped when the slide's box moves while a box is set, to re-lay the blur.
+  const [, setLayoutTick] = useState(0);
 
-  /** The slide's box in this layer's CSS px, or null (no slide on screen). */
-  const slideRect = useCallback((): Rect | null => {
+  /** The slide's laid-out box in the host (unzoomed) and the zoom on it. */
+  const slideLayout = useCallback(() => {
     const host = rootRef.current?.parentElement;
     const frame = findInkFrame(host);
-    return host && frame ? frameRectIn(frame, host) : null;
+    if (!host || !frame) return null;
+    const base = frameRectIn(frame, host);
+    const z = zoomRef.current;
+    return { base, view: z ? zoomView(z, base, host.clientWidth, host.clientHeight) : null };
   }, []);
+
+  /** The slide's box as shown in this layer's CSS px (zoom applied), or null
+   *  (no slide on screen). */
+  const slideRect = useCallback((): Rect | null => {
+    const l = slideLayout();
+    return l ? viewRect(l.base, l.view) : null;
+  }, [slideLayout]);
+
+  /** Hand the host the zoom for its slide layer, and re-lay the blur. */
+  const syncView = useCallback(() => {
+    const l = slideLayout();
+    onZoomRef.current?.(l ? viewTransform(l.view) : null);
+    if (zoomRef.current || focusRef.current) setLayoutTick((n) => n + 1);
+  }, [slideLayout]);
 
   const sizeCanvases = useCallback(() => {
     const root = rootRef.current;
@@ -156,6 +197,18 @@ export function AudienceInk({ label }: { label: string }) {
         wakeLaser();
         return;
       }
+      if (msg.kind === "view" || msg.kind === "off") {
+        const focus = msg.kind === "view" ? msg.focus : null;
+        zoomRef.current = msg.kind === "view" ? msg.zoom : null;
+        focusRef.current = focus;
+        setFocusBox(focus);
+        syncView();
+        if (msg.kind === "view") {
+          drawInk();
+          if (head.current || lines.current.length) wakeLaser();
+          return;
+        }
+      }
       if (msg.kind === "off") {
         trail.current = [];
         head.current = null;
@@ -165,7 +218,7 @@ export function AudienceInk({ label }: { label: string }) {
       picture.current = applyInk(picture.current, msg);
       drawInk();
     },
-    [drawInk, stopLaser, wakeLaser],
+    [drawInk, stopLaser, wakeLaser, syncView],
   );
   const onInkRef = useRef(onInk);
   onInkRef.current = onInk;
@@ -189,6 +242,7 @@ export function AudienceInk({ label }: { label: string }) {
   useLayoutEffect(() => {
     const redraw = () => {
       sizeCanvases();
+      syncView();
       drawInk();
       if (head.current || lines.current.length) wakeLaser();
     };
@@ -198,7 +252,7 @@ export function AudienceInk({ label }: { label: string }) {
     const ro = new ResizeObserver(redraw);
     ro.observe(root);
     return () => ro.disconnect();
-  }, [sizeCanvases, drawInk, wakeLaser]);
+  }, [sizeCanvases, drawInk, wakeLaser, syncView]);
 
   // The slide box is replaced on every slide change and fits itself after the
   // stage resizes; follow it. No deps on purpose — the host re-renders this on
@@ -213,11 +267,13 @@ export function AudienceInk({ label }: { label: string }) {
     frameRo.current = null;
     if (frame && typeof ResizeObserver !== "undefined") {
       frameRo.current = new ResizeObserver(() => {
+        syncView();
         drawInk();
         if (head.current || lines.current.length) wakeLaser();
       });
       frameRo.current.observe(frame);
     }
+    syncView();
     drawInk();
     // Onto a slide or off it: repaint (or clear) the resting dot.
     if (head.current || lines.current.length) wakeLaser();
@@ -234,6 +290,8 @@ export function AudienceInk({ label }: { label: string }) {
     [],
   );
 
+  const shownSlide = focusBox ? slideRect() : null;
+
   return (
     <div
       ref={rootRef}
@@ -241,6 +299,7 @@ export function AudienceInk({ label }: { label: string }) {
       aria-hidden="true"
       style={{ position: "absolute", inset: 0, pointerEvents: "none", overflow: "hidden" }}
     >
+      {focusBox && shownSlide && <FocusBlur slide={shownSlide} box={focusBox} />}
       <canvas ref={inkRef} className="presentation-canvas" />
       <canvas ref={laserRef} className="presentation-canvas" />
     </div>

@@ -13,7 +13,7 @@
  * per window, so there is no shared frame to point in).
  */
 
-import type { InkPoint, InkStroke, PresentInk } from "./present";
+import type { InkBox, InkPoint, InkStroke, PresentInk } from "./present";
 
 /** Marks the slide's rendered page box; both windows find their frame by it. */
 export const INK_FRAME_ATTR = "data-ink-frame";
@@ -77,6 +77,91 @@ const LASER_REF_HEIGHT = 720;
 export function laserScale(frameHeight: number): number {
   if (!(frameHeight > 0)) return 1;
   return Math.min(3, Math.max(1, frameHeight / LASER_REF_HEIGHT));
+}
+
+// --- Focus and Zoom boxes (pure) ---------------------------------------------
+
+/** A drag shorter than this (CSS px, either axis) is a click: it clears the box. */
+export const BOX_CLICK_PX = 5;
+/** Zoom never magnifies past this. The slide's page is drawn at its laid-out
+ *  size, so a box around one letter would otherwise fill the screen with a
+ *  smear of pixels. */
+export const MAX_ZOOM = 4;
+
+/** The box spanned by two slide-fraction points, clamped to the slide; null
+ *  when nothing of it lies on the slide. */
+export function boxFrom(a: readonly [number, number], b: readonly [number, number]): InkBox | null {
+  const clamp = (v: number) => Math.min(1, Math.max(0, v));
+  const x0 = clamp(Math.min(a[0], b[0]));
+  const x1 = clamp(Math.max(a[0], b[0]));
+  const y0 = clamp(Math.min(a[1], b[1]));
+  const y1 = clamp(Math.max(a[1], b[1]));
+  if (x1 <= x0 || y1 <= y0) return null;
+  return [roundFrac(x0), roundFrac(y0), roundFrac(x1), roundFrac(y1)];
+}
+
+/** How the zoom moves the slide: host px → `translate(tx, ty) scale(s)` from
+ *  the host's top-left corner. */
+export interface ZoomView {
+  s: number;
+  tx: number;
+  ty: number;
+}
+
+/**
+ * The view that fits `box` of the slide (laid out at `frame`, host px) to a
+ * host `hostW` × `hostH`, centred, never past {@link MAX_ZOOM} and never
+ * smaller than the slide as laid out. Each window computes its own from the
+ * shared box, so the room sees the same part of the slide on a screen of
+ * another shape.
+ */
+export function zoomView(box: InkBox, frame: Rect, hostW: number, hostH: number): ZoomView | null {
+  const w = (box[2] - box[0]) * frame.width;
+  const h = (box[3] - box[1]) * frame.height;
+  if (!(w > 0 && h > 0 && hostW > 0 && hostH > 0)) return null;
+  const s = Math.min(MAX_ZOOM, Math.max(1, Math.min(hostW / w, hostH / h)));
+  const cx = frame.left + ((box[0] + box[2]) / 2) * frame.width;
+  const cy = frame.top + ((box[1] + box[3]) / 2) * frame.height;
+  return { s, tx: hostW / 2 - s * cx, ty: hostH / 2 - s * cy };
+}
+
+/** Where `r` (host px) appears under `view`. */
+export function viewRect(r: Rect, view: ZoomView | null): Rect {
+  if (!view) return r;
+  return {
+    left: view.tx + view.s * r.left,
+    top: view.ty + view.s * r.top,
+    width: view.s * r.width,
+    height: view.s * r.height,
+  };
+}
+
+/** The CSS transform that applies `view` (with `transform-origin: 0 0`). */
+export function viewTransform(view: ZoomView | null): string | null {
+  return view ? `translate(${view.tx}px, ${view.ty}px) scale(${view.s})` : null;
+}
+
+/** The four panes of `slide` (host px) around `box`, top, bottom, left,
+ *  right: what Focus blurs. Empty panes are left out. */
+export function focusPanes(slide: Rect, box: InkBox): Rect[] {
+  const x0 = slide.left + box[0] * slide.width;
+  const x1 = slide.left + box[2] * slide.width;
+  const y0 = slide.top + box[1] * slide.height;
+  const y1 = slide.top + box[3] * slide.height;
+  const right = slide.left + slide.width;
+  const bottom = slide.top + slide.height;
+  return [
+    { left: slide.left, top: slide.top, width: slide.width, height: y0 - slide.top },
+    { left: slide.left, top: y1, width: slide.width, height: bottom - y1 },
+    { left: slide.left, top: y0, width: x0 - slide.left, height: y1 - y0 },
+    { left: x1, top: y0, width: right - x1, height: y1 - y0 },
+  ].filter((p) => p.width > 0.5 && p.height > 0.5);
+}
+
+/** Focus blur radius for a slide `height` px tall: the same blur, relative to
+ *  the slide, on every screen. */
+export function focusBlurPx(height: number): number {
+  return Math.min(24, Math.max(4, height * 0.012));
 }
 
 // --- DOM helpers -----------------------------------------------------------

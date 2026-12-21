@@ -10595,6 +10595,8 @@ export const dict: Dict = {
   "presentationOverlay.toolsLabel": "Präsentationswerkzeuge",
   "presentationOverlay.markerTitle": "Marker (hervorheben)",
   "presentationOverlay.laserTitle": "Laserpointer",
+  "presentationOverlay.focusTitle": "Fokus: Rahmen ziehen, der Rest der Folie wird unscharf (Klick entfernt ihn)",
+  "presentationOverlay.zoomTitle": "Zoom: Rahmen ziehen, um ihn zu vergrößern (Klick zoomt heraus)",
   "presentationOverlay.thicknessOpacityTitle": "Stärke & Deckkraft",
   "presentationOverlay.markerSettingsLabel": "Markereinstellungen",
   "presentationOverlay.thickness": "Stärke",

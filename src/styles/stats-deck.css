@@ -1183,6 +1183,31 @@
   flex: 1;
   min-width: 0;
   display: flex;
+  /* A zoomed slide layer stays inside the stage, off the notes column. */
+  overflow: hidden;
+}
+
+/* The slide layer the Focus/Zoom tools' zoom transforms (from the stage's
+   top-left; `PresentationOverlay`/`AudienceInk` compute it). Its layout is the
+   stage's, so the ink geometry measures the slide unzoomed. */
+.deck-zoom-layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  transform-origin: 0 0;
+}
+
+/* Focus: the panes around the box blur the slide beneath (`FocusBlur`). */
+.deck-focus,
+.deck-focus-pane {
+  position: absolute;
+  pointer-events: none;
+}
+.deck-focus {
+  inset: 0;
+}
+.deck-focus-pane {
+  background: rgba(0, 0, 0, 0.08);
 }
 
 .deck-presenter-fit {
