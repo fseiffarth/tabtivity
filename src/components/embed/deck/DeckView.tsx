@@ -36,7 +36,7 @@
  * the load.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { askPopoutRepaint } from "../../../lib/window/popoutRepaint";
 import { recallDeckSlide, rememberDeckSlide } from "../../../lib/viewers/deck/lastSlide";
 import { invokeTrusted } from "../../../lib/execTrust";
@@ -68,8 +68,10 @@ import {
   footerObject,
   duplicateObjects,
   type Interstitial,
+  assignClip,
   isVideoInterstitial,
   insertSlide,
+  moveClip,
   lowerObjects,
   moveObjects,
   moveSlides,
@@ -160,6 +162,9 @@ import { SlideNumberField } from "./SlideNumberField";
 import { useDialogs } from "../../common/PromptDialogs";
 import { FloatingBanners } from "../../common/FloatingBanners";
 import { useNearView } from "./useNearView";
+import { DeckRailClip, RAIL_SLIDE_ATTR, useRailClips } from "./DeckRailClip";
+import { DeckAnimations } from "./DeckAnimations";
+import { VIDEO_EXTS } from "../../../lib/viewers/mediaKinds";
 
 /** Bounds for the rail's user-resizable width (px). Wide enough at the max that
  *  a thumbnail is actually legible, narrow enough at the min to stay a rail. */
@@ -230,14 +235,17 @@ function DeckRailThumb({
   page,
   width,
   height,
+  root = ".deck-rail",
 }: {
   doc: PDFDocumentProxy | null;
   page: number;
   width: number;
   height: number;
+  /** The scroller it sits in (the rail, or Animate's table of all animations). */
+  root?: string;
 }) {
   const ref = useRef<HTMLCanvasElement | null>(null);
-  const near = useNearView(ref, ".deck-rail");
+  const near = useNearView(ref, root);
   useEffect(() => {
     const canvas = ref.current;
     if (!near || !canvas || !doc || width <= 0 || height <= 0) return;
@@ -245,6 +253,9 @@ function DeckRailThumb({
   }, [near, doc, page, width, height]);
   return <canvas className="deck-rail-thumb" ref={ref} />;
 }
+
+/** Width a slide's thumbnail is rendered at in Animate's table of all animations (px). */
+const ANIMS_THUMB_WIDTH = 112;
 
 /** How long after the last edit the sidecar is written. Long enough that a
  *  gesture-heavy minute is a handful of writes, short enough that closing the tab
@@ -298,6 +309,9 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
   const [previewStep, setPreviewStep] = useState(0);
   /** Animate mode's ▶ Play is running on the stage (`DeckAnimatePlayer`). */
   const [playing, setPlaying] = useState(false);
+  /** Animate mode shows the slide on the stage, or the table of every slide's
+   *  animations in its place (`DeckAnimations`). */
+  const [animView, setAnimView] = useState<"slide" | "all">("slide");
   const [presenting, setPresenting] = useState(false);
   // A talk in progress keeps a sleepable pane awake (performance plan §5.3):
   // the presenter (and its audience window) is portaled out of this view, so
@@ -1114,6 +1128,81 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
       (!videoContainerPlayable(a.src) || brokenClips.has(gifKey(a)) || failedVideos.has(gifKey(a))),
     [brokenClips, failedVideos],
   );
+
+  // --- clips in the rail ---------------------------------------------------
+  // A clip is its own row under the slide it follows, and a GIF or a video
+  // dropped on a slide's thumbnail becomes that slide's clip (`useRailClips`).
+  // Animate's table of all animations (`DeckAnimations`) makes the same edits.
+  const assignClipFile = useCallback(
+    (slideId: string, file: string) => {
+      // Refused like an image pick: a file outside the project is one the
+      // confined file commands will not read back.
+      if (!withinProject(projectRoot, file)) {
+        setNotice(t("deckView.outsideProjectNotice", { name: basename(file) || file }));
+        return;
+      }
+      const src = toDeckRelative(file);
+      commit((d) => {
+        const slides = assignClip(d.slides, slideId, src);
+        return slides === d.slides ? d : { ...d, slides };
+      });
+      setNotice(null);
+    },
+    [projectRoot, toDeckRelative, commit, t],
+  );
+  const refuseClipFile = useCallback(
+    (file: string) => setNotice(t("deckView.clipDropRefused", { name: basename(file) || file })),
+    [t],
+  );
+  const moveClipTo = useCallback(
+    (fromId: string, toId: string) =>
+      commit((d) => {
+        const slides = moveClip(d.slides, fromId, toId);
+        return slides === d.slides ? d : { ...d, slides };
+      }),
+    [commit],
+  );
+  /** Change the clip after slide `slideId`; `null` removes it. */
+  const patchClip = useCallback(
+    (slideId: string, patch: ((a: Interstitial) => Interstitial) | null) =>
+      commit((d) => {
+        if (!d.slides.some((s) => s.id === slideId && s.after)) return d;
+        return {
+          ...d,
+          slides: d.slides.map((s) =>
+            s.id === slideId && s.after ? { ...s, after: patch ? patch(s.after) : undefined } : s,
+          ),
+        };
+      }),
+    [commit],
+  );
+  /** Ask for a GIF or a video for slide `slideId`. */
+  const pickClipFor = useCallback(
+    async (slideId: string) => {
+      const chosen = await open({
+        multiple: false,
+        filters: [{ name: t("deckAnimate.clipFilter"), extensions: ["gif", ...VIDEO_EXTS] }],
+        ...(projectRoot ? { defaultPath: projectRoot } : {}),
+      });
+      if (typeof chosen === "string") assignClipFile(slideId, chosen);
+    },
+    [projectRoot, assignClipFile, t],
+  );
+  const railClips = useRailClips({
+    railRef,
+    enabled: deck != null && paneVisible && !playing,
+    onFile: assignClipFile,
+    onRefused: refuseClipFile,
+    onMove: moveClipTo,
+    // A click on a clip's row shows its settings: its slide, in Animate.
+    onOpen: (slideId) => {
+      const i = deckRef.current?.slides.findIndex((s) => s.id === slideId) ?? -1;
+      if (i < 0) return;
+      setSlideIndex(i);
+      setSelection(new Set());
+      setMode("animate");
+    },
+  });
 
   /** The author chose a poster frame: keep its time on the deck and the still
    *  beside it (`posterTarget`). The only moment the still is written. */
@@ -1984,6 +2073,27 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
             {t("deckView.deckModeBtn")}
           </button>
         </div>
+        {/* Animate's two views: the slide on the stage, or every slide's
+            animations in one table. */}
+        {mode === "animate" && (
+          <div className="seg deck-mode-seg" role="group" aria-label={t("deckView.animViewAria")}>
+            <button
+              className={animView === "slide" ? "active" : undefined}
+              aria-pressed={animView === "slide"}
+              onClick={() => setAnimView("slide")}
+            >
+              {t("deckView.animViewSlide")}
+            </button>
+            <button
+              className={animView === "all" ? "active" : undefined}
+              aria-pressed={animView === "all"}
+              onClick={() => setAnimView("all")}
+              title={t("deckView.animViewAllTitle")}
+            >
+              {t("deckView.animViewAll")} <UntestedTag id="deckView.animViewAll" />
+            </button>
+          </div>
+        )}
         <span className="file-viewer-pdf-toolbar-sep" />
         <button
           className="file-viewer-zoom-btn file-viewer-zoom-text"
@@ -2082,14 +2192,18 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
           role="listbox"
           aria-label={t("deckView.slidesAria")}
           style={{ width: liveRailWidth ?? railWidth }}
+          {...railClips.railDropProps}
         >
           <div className="deck-rail-head">{t("deckView.slidesHead")}</div>
           {deck.slides.map((s, i) => (
+            <Fragment key={s.id}>
             <div
-              key={s.id}
               className={`deck-rail-item${i === slideIndex ? " active" : ""}${
                 s.skip ? " skipped" : ""
-              }${frameOf(i) ? " in-frame" : ""}${frameOf(i) && leads[i] !== i ? " frame-step" : ""}`}
+              }${frameOf(i) ? " in-frame" : ""}${frameOf(i) && leads[i] !== i ? " frame-step" : ""}${
+                railClips.dropTarget === s.id ? " clip-drop" : ""
+              }`}
+              {...{ [RAIL_SLIDE_ATTR]: s.id }}
               role="option"
               aria-selected={i === slideIndex}
               tabIndex={0}
@@ -2128,18 +2242,9 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
                   {s.objects.length}
                 </span>
               )}
-              {s.after && (
-                <span
-                  className={`deck-rail-gif${clipUnplayable(s.after) ? " is-unplayable" : ""}`}
-                  title={t(
-                    clipUnplayable(s.after)
-                      ? "deckAnimate.videoCantPlay"
-                      : isVideoInterstitial(s.after)
-                        ? "deckView.videoPlaysTitle"
-                        : "deckView.gifPlaysTitle",
-                  )}
-                >
-                  <PlayIcon />
+              {railClips.dropTarget === s.id && (
+                <span className="deck-rail-drop">
+                  <PlayIcon /> {t("deckView.clipDropHere")}
                 </span>
               )}
               {/* Reorder and copy are both durable — reorder moves this slide in the
@@ -2213,6 +2318,22 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
                 </button>
               </span>
             </div>
+            {s.after && (
+              <DeckRailClip
+                clip={s.after}
+                active={i === slideIndex && mode === "animate"}
+                unplayable={clipUnplayable(s.after)}
+                dragDy={railClips.drag?.fromId === s.id ? railClips.drag.dy : null}
+                onPointerDown={(e) => railClips.startDrag(e, s.id)}
+                onOpen={() => {
+                  setSlideIndex(i);
+                  setSelection(new Set());
+                  setMode("animate");
+                }}
+                onRemove={() => patchClip(s.id, null)}
+              />
+            )}
+            </Fragment>
           ))}
           <button
             className="deck-rail-add"
@@ -2244,6 +2365,46 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
             deckPath={path}
             scope={scope}
             onDone={() => setPlaying(false)}
+          />
+        ) : slide && mode === "animate" && animView === "all" ? (
+          <DeckAnimations
+            deck={deck}
+            slideIndex={slideIndex}
+            frameOf={frameOf}
+            thumb={(s) => (
+              <DeckRailThumb
+                doc={doc}
+                page={s.anchor.page}
+                width={ANIMS_THUMB_WIDTH}
+                height={Math.max(1, ANIMS_THUMB_WIDTH * (deck.pageHeight / deck.pageWidth))}
+                root=".deck-anims-list"
+              />
+            )}
+            clipUnplayable={clipUnplayable}
+            enabled={paneVisible}
+            onSelectSlide={(i) => {
+              setSlideIndex(i);
+              setSelection(new Set());
+            }}
+            onTransition={(ids, transition) =>
+              commit((d) => {
+                const hit = (x: Slide) => ids.includes(x.id) && x.transition !== transition;
+                return d.slides.some(hit)
+                  ? { ...d, slides: d.slides.map((x) => (hit(x) ? { ...x, transition } : x)) }
+                  : d;
+              })
+            }
+            onClipAdvance={(id, advance) => patchClip(id, (a) => ({ ...a, advance }))}
+            onClipRemove={(id) => patchClip(id, null)}
+            onClipFile={assignClipFile}
+            onClipRefused={refuseClipFile}
+            onClipMove={moveClipTo}
+            onPickClip={(id) => void pickClipFor(id)}
+            onPlay={(i) => {
+              setSlideIndex(i);
+              setSelection(new Set());
+              setPlaying(true);
+            }}
           />
         ) : slide ? (
           <DeckStage

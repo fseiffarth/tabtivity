@@ -320,10 +320,10 @@
   font-variant-numeric: tabular-nums;
 }
 
-.deck-rail-badge,
-.deck-rail-gif {
+.deck-rail-badge {
   position: absolute;
   bottom: 2px;
+  right: 2px;
   font-size: var(--text-xs);
   line-height: 1;
   padding: 1px 3px;
@@ -332,8 +332,124 @@
   color: var(--bg-main);
 }
 
-.deck-rail-badge { right: 2px; }
-.deck-rail-gif { left: 2px; background: var(--accent-secondary); }
+/* The clip that plays after a slide: its own framed row under that slide,
+   indented, on a line that runs from the slide above to the one below, so it
+   reads as a stop between the two (`DeckRailClip`). The frame is the colour the
+   speaker's view frames the playing clip in (`.deck-clip-box.is-framed`). */
+.deck-rail-clip {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  margin-left: 14px;
+  padding: 2px 3px 2px 6px;
+  border: 2px solid var(--accent-secondary);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent-secondary) 16%, var(--bg-panel));
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  cursor: var(--cur-grab, grab);
+  touch-action: none;
+  user-select: none;
+}
+
+.deck-rail-clip::before {
+  content: "";
+  position: absolute;
+  left: -11px;
+  top: -9px;
+  bottom: -9px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent-secondary);
+  pointer-events: none;
+}
+
+.deck-rail-clip > svg {
+  flex: 0 0 auto;
+  color: var(--accent-secondary);
+}
+
+.deck-rail-clip:hover,
+.deck-rail-clip.active {
+  background: color-mix(in srgb, var(--accent-secondary) 30%, var(--bg-panel));
+}
+
+.deck-rail-clip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.deck-rail-clip-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deck-rail-clip-x {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: var(--cur-pointer, pointer);
+}
+
+.deck-rail-clip-x:hover {
+  background: var(--danger);
+  color: #fff;
+}
+
+/* Lifted off the rail and following the pointer (`useRailClips`). */
+.deck-rail-clip.is-dragging {
+  z-index: 5;
+  opacity: 0.9;
+  cursor: var(--cur-grabbing, grabbing);
+  pointer-events: none;
+}
+
+.deck-rail-clip.is-dragging::before {
+  display: none;
+}
+
+/* A clip is being dragged over this slide: it will play after it. */
+.deck-rail-item.clip-drop {
+  border-color: var(--accent-secondary);
+  outline: 2px solid var(--accent-secondary);
+  outline-offset: 1px;
+}
+
+.deck-rail-item.clip-drop .deck-rail-actions {
+  opacity: 0;
+}
+
+.deck-rail-drop {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 2px 4px;
+  background: var(--accent-secondary);
+  color: var(--bg-main);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1.3;
+  pointer-events: none;
+}
 
 .deck-rail-actions {
   position: absolute;
@@ -494,6 +610,251 @@
   justify-content: center;
   overflow: hidden;
   background: var(--bg-main);
+}
+
+/* --- Animate: all animations ---
+   The table that takes the stage's place (`DeckAnimations`): one row per
+   slide, its build steps, its transition and the clip after it. The clip is
+   the rail's own row (`.deck-rail-clip`), in the same frame colour. */
+
+.deck-stage.deck-anims {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  padding: var(--space-3);
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.deck-anims-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.deck-anims-summary {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-secondary);
+}
+
+.deck-anims-picked {
+  color: var(--accent);
+}
+
+.deck-anims-hint {
+  flex: 0 0 auto;
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.deck-anims-cols,
+.deck-anims-row {
+  display: grid;
+  grid-template-columns: 172px minmax(84px, 0.6fr) 112px minmax(190px, 2fr) 28px;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.deck-anims-cols {
+  flex: 0 0 auto;
+  padding: 0 8px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+}
+
+.deck-anims-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 2px;
+}
+
+.deck-anims-row {
+  flex: 0 0 auto;
+  padding: 5px 6px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  cursor: var(--cur-pointer, pointer);
+}
+
+.deck-anims-row:hover {
+  background: var(--control-hover-bg);
+}
+
+.deck-anims-row.picked {
+  background: var(--pill-active-bg);
+}
+
+.deck-anims-row.active {
+  border-color: var(--accent);
+}
+
+.deck-anims-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* A slide with nothing that moves: still a row (it can take a clip), toned. */
+.deck-anims-row.quiet > :is(.deck-anims-slide, .deck-anims-builds),
+.deck-anims-row.skipped > .deck-anims-slide {
+  opacity: 0.6;
+}
+
+.deck-anims-row.clip-drop {
+  border-color: var(--accent-secondary);
+  outline: 2px solid var(--accent-secondary);
+  outline-offset: 1px;
+}
+
+.deck-anims-slide {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.deck-anims-thumb {
+  position: relative;
+  flex: 0 0 auto;
+  width: 112px;
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+}
+
+.deck-anims-num {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.deck-anims-frame,
+.deck-anims-skip,
+.deck-anims-chip {
+  padding: 0 5px;
+  border-radius: var(--radius-full);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.deck-anims-frame {
+  background: var(--accent-secondary);
+  color: var(--bg-main);
+}
+
+.deck-anims-skip {
+  background: var(--text-secondary);
+  color: var(--bg-main);
+}
+
+.deck-anims-builds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.deck-anims-chip {
+  background: var(--control-bg);
+  border: 1px solid var(--border-color);
+  color: var(--text-primary);
+}
+
+.deck-anims-none {
+  color: var(--text-muted);
+}
+
+.deck-anims-trans > select,
+.deck-anims-then {
+  width: 100%;
+  min-width: 0;
+}
+
+.deck-anims-clip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* The rail's clip row, here beside its slide: no indent and no line down the rail. */
+.deck-anims-clip > .deck-rail-clip {
+  flex: 1 1 0;
+  min-width: 0;
+  margin-left: 0;
+}
+
+.deck-anims-clip > .deck-rail-clip::before {
+  display: none;
+}
+
+.deck-anims-then {
+  flex: 1 1 0;
+}
+
+.deck-anims-add {
+  padding: 3px 8px;
+  border: 1px dashed var(--border-color);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  cursor: var(--cur-pointer, pointer);
+}
+
+.deck-anims-add:hover {
+  color: var(--text-primary);
+  background: var(--control-hover-bg);
+  border-style: solid;
+}
+
+.deck-anims-drop {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-secondary);
+  color: var(--bg-main);
+  font-weight: 600;
+}
+
+.deck-anims-play {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--control-bg);
+  color: var(--text-primary);
+  cursor: var(--cur-pointer, pointer);
+}
+
+.deck-anims-play:hover:not(:disabled) {
+  background: var(--control-hover-bg);
+}
+
+.deck-anims-play:disabled {
+  opacity: 0.3;
+  cursor: var(--cur-default, default);
 }
 
 .deck-stage-empty {
@@ -1083,8 +1444,12 @@ button.deck-slide-counter:hover:not(:disabled) { background: var(--bg-hover); }
   color: var(--warning);
 }
 
-.deck-rail-gif.is-unplayable {
-  background: var(--warning);
+.deck-rail-clip.is-unplayable {
+  border-color: var(--warning);
+}
+
+.deck-rail-clip.is-unplayable > svg {
+  color: var(--warning);
 }
 
 /* A numbered badge on every object with a build step. Without it the reveal

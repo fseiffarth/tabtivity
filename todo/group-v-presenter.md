@@ -1022,6 +1022,47 @@ annotation plus animation (already built, and unique), and then #133–#138.*
        - [ ] ✅ Works on macOS
        - [ ] ❌ Doesn't work on macOS
 
+143. **Clips handed over smoothly, and assigned by drag and drop** (2026-12-21,
+     never live). `PresentedStop` plays the GIF or video between two slides in
+     the slide's own box, fades it in over the slide before it once it has a
+     frame and keeps it beneath the next slide until that one is drawn; the
+     speaker's view frames it (`clipFrame`), the room's copy is bare. In the
+     editor's rail a clip is its own row (`DeckRailClip`), moved by dragging,
+     and a GIF or video dropped on a thumbnail becomes that slide's clip
+     (`useRailClips`, `lib/files/fileDropZones` for the file tree's drag).
+     - [x] 🤖 Automated test — `DeckClipHandover.test.tsx`.
+     - [ ] 🖐️ Manual test — present a deck with a GIF and a video between
+       slides on two screens: no black flash or jump into or out of either,
+       frame and tag on the speaker screen only. In the editor: drag a GIF from
+       the file tree and a video from the file manager onto thumbnails, drag a
+       clip row onto another slide and onto one that has a clip.
+       - [ ] ✅ Works on Linux (X11)
+       - [ ] ❌ Doesn't work on Linux (X11)
+       - [ ] ✅ Works on Linux (Wayland)
+       - [ ] ❌ Doesn't work on Linux (Wayland)
+       - [ ] ✅ Works on Windows
+       - [ ] ❌ Doesn't work on Windows
+       - [ ] ✅ Works on macOS
+       - [ ] ❌ Doesn't work on macOS
+
+144. **All animations, one table** (2026-12-21, never live). Animate's
+     "This slide / All animations" switch puts `DeckAnimations` in the stage's
+     place: a row per slide with build steps, transition (set for several
+     picked rows at once) and the clip after it (the rail's row and drops).
+     - [x] 🤖 Automated test — `DeckAnimations.test.tsx`.
+     - [ ] 🖐️ Manual test — on a real deck: switch to All animations, set a
+       transition for a Shift-selected run of slides, add a clip by the row's
+       button and by a drop, drag a clip to another row, change how it ends,
+       play a row, and check Ctrl+Z undoes each.
+       - [ ] ✅ Works on Linux (X11)
+       - [ ] ❌ Doesn't work on Linux (X11)
+       - [ ] ✅ Works on Linux (Wayland)
+       - [ ] ❌ Doesn't work on Linux (Wayland)
+       - [ ] ✅ Works on Windows
+       - [ ] ❌ Doesn't work on Windows
+       - [ ] ✅ Works on macOS
+       - [ ] ❌ Doesn't work on macOS
+
 > **Also tracked in Group M #90, not duplicated here:** `compile_tex` is
 > local-only (no remote dispatch), so a remote project must compile on its local
 > mirror — which means the HPC story and the deck story do not currently meet.

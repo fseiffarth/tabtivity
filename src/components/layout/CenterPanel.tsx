@@ -80,6 +80,7 @@ import { useRemoteMachinesStore } from "../../stores/remote/remoteMachines";
 import { useRemoteStatusStore } from "../../stores/remote/remoteStatus";
 import { resolveProjectDirectory } from "../../types";
 import { useT } from "../../lib/i18n";
+import { fileDropZoneActive } from "../../lib/files/fileDropZones";
 import { UntestedTag } from "../common/UntestedTag";
 import { openProjectDialog } from "../../lib/projects/projectDialogEvent";
 import { sleepTabsAfterMs } from "../../lib/sleepWhenHidden";
@@ -480,11 +481,13 @@ function CenterPanelImpl() {
     const onMove = (e: PointerEvent) => {
       const d = useDragStore.getState().drag;
       // Shift during a file drag = "force a new window on release" (see
-      // FileTree's commitRelease). Suppress the in-window split/dock preview so
+      // FileTree's commitRelease), and over a viewer's own drop zone
+      // (`lib/files/fileDropZones`) the release goes to the viewer. Suppress the
+      // in-window split/dock preview so
       // the animation stops and it's clear nothing will dock here. Clear once
       // (only when a target is actually set) to avoid per-move store churn;
       // releasing Shift falls back to resolveTarget and the preview returns.
-      if (e.shiftKey && d?.kind === "file") {
+      if ((e.shiftKey || fileDropZoneActive()) && d?.kind === "file") {
         if (
           d.overGroup != null ||
           d.edge != null ||

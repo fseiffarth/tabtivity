@@ -26,8 +26,8 @@ import {
   type Slide,
   type Transition,
   maxBuildStep,
+  clipFromFile,
   isVideoInterstitial,
-  newInterstitialId,
   stagger,
   updateObjects,
 } from "../../../lib/viewers/deck/model";
@@ -35,7 +35,7 @@ import { useT, type TranslationKey } from "../../../lib/i18n";
 import { basename } from "../../../lib/paths";
 import { UntestedTag } from "../../common/UntestedTag";
 import { PlayIcon, StopIcon } from "../../common/icons/Icon";
-import { VIDEO_EXTS, isVideoPath } from "../../../lib/viewers/mediaKinds";
+import { VIDEO_EXTS } from "../../../lib/viewers/mediaKinds";
 import { DeckVideoPoster } from "./DeckVideoPoster";
 
 export interface DeckAnimateProps {
@@ -113,26 +113,7 @@ export function DeckAnimate({
     });
     if (typeof chosen !== "string") return;
     const src = toDeckRelative(chosen);
-    onSlideChange((s) => {
-      const prev = s.after;
-      // A poster means a frame for a GIF and milliseconds for a video, and a
-      // trim belongs to one file: a replacement starts those afresh, but keeps
-      // the interstitial's id, look and ending (so its identity survives).
-      const replacesVideo = prev ? isVideoInterstitial(prev) : false;
-      const keepPoster = prev != null && !isVideoPath(src) && !replacesVideo;
-      return {
-        ...s,
-        after: {
-          id: prev?.id ?? newInterstitialId(),
-          src,
-          fit: prev?.fit ?? "contain",
-          background: prev?.background ?? "#000000",
-          advance: prev?.advance ?? { on: "manual" },
-          poster: keepPoster ? prev.poster : 0,
-          ...(isVideoPath(src) && prev?.sound ? { sound: true } : {}),
-        },
-      };
-    });
+    onSlideChange((s) => ({ ...s, after: clipFromFile(s.after, src) }));
   };
 
   /** Seconds field → ms (null when empty or not a number). */
@@ -296,6 +277,9 @@ export function DeckAnimate({
         {t("deckAnimate.afterTitle")} <UntestedTag id="deckPresenter.clipHandover" />
       </div>
       <p className="deck-inspector-empty">{t("deckAnimate.afterDesc")}</p>
+      <p className="deck-inspector-empty">
+        {t("deckAnimate.dragHint")} <UntestedTag id="deckView.clipDrop" />
+      </p>
 
       {!after ? (
         <div className="deck-field-row">

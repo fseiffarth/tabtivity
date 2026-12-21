@@ -105,6 +105,28 @@ Switch on **Deck presenter** in **Settings → System → Experimental**. Then:
   where you edit it: its build steps one after another, the rest of its
   Beamer frame, the GIF or video after it, and the transition into the next slide,
   exactly as the talk shows them. Stop (or Esc) ends it early.
+- **Animations in the slide rail.** A GIF or video between two slides is its
+  own framed row in the deck's slide rail, under the slide it plays after.
+  Click the row for its settings (its slide, in **Animate**); the ✕ on it
+  removes the animation. To put an animation after a slide, drag a GIF or a
+  video onto that slide's thumbnail, from the file tree or from your system's
+  file manager; the thumbnail shows "Plays after this slide" while you hold it
+  there. A slide that already has one keeps its settings and gets the new
+  file. Drag an animation's row onto another slide to move it; two animations
+  change places. The file must be inside the project.
+- **All animations.** In the deck's **Animate** mode, the switch beside the
+  mode buttons changes between **This slide** and **All animations**. All
+  animations puts a table in the stage's place, one row per slide: its
+  thumbnail and number, its build steps and the GIFs on it, the transition it
+  leaves with, and the GIF or video that plays after it. Click a row to see
+  that slide's settings in the Animate panel on the right. Ctrl-click or
+  Shift-click selects several rows (or **Select all**); a transition you then
+  set on one of them goes to all. The animation after a slide is the same row
+  as in the slide rail: drag it to another slide, remove it with ✕, and
+  choose beside it how it ends. **+ Add a GIF or video…** on a slide without
+  one opens the file picker, and a file dropped on a row becomes that slide's
+  animation. The ▶ at the end of a row plays that slide's animation and comes
+  back to the table.
 - A **video** between two slides (MP4, M4V, WebM, MOV, MKV or OGV) is added the
   same way as a GIF: **Add a GIF or video…**. MP4 with H.264 video and AAC
   sound plays on Linux (it needs GStreamer's libav plugin), Windows and macOS;

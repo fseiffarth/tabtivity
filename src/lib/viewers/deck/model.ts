@@ -342,6 +342,52 @@ export function clipTextColor(background: string): string {
 export const isVideoInterstitial = (a: Pick<Interstitial, "src">): boolean =>
   isVideoPath(a.src);
 
+/** A file that can play between two slides: a GIF or a video. */
+export const isClipPath = (path: string): boolean => /\.gif$/i.test(path) || isVideoPath(path);
+
+/**
+ * The clip a slide has once the file `src` is picked or dropped for it. A
+ * replacement keeps the interstitial's id, look and ending (so its identity
+ * survives), but a poster means a frame for a GIF and milliseconds for a video,
+ * and a trim belongs to one file: those start afresh.
+ */
+export function clipFromFile(prev: Interstitial | undefined, src: string): Interstitial {
+  const video = isVideoPath(src);
+  const keepPoster = prev != null && !video && !isVideoInterstitial(prev);
+  return {
+    id: prev?.id ?? newInterstitialId(),
+    src,
+    fit: prev?.fit ?? "contain",
+    background: prev?.background ?? "#000000",
+    advance: prev?.advance ?? { on: "manual" },
+    poster: keepPoster ? prev.poster : 0,
+    ...(video && prev?.sound ? { sound: true as const } : {}),
+  };
+}
+
+/** Give the slide `slideId` the file `src` as the clip that plays after it. */
+export function assignClip(slides: Slide[], slideId: string, src: string): Slide[] {
+  if (!slides.some((s) => s.id === slideId)) return slides;
+  return slides.map((s) => (s.id === slideId ? { ...s, after: clipFromFile(s.after, src) } : s));
+}
+
+/**
+ * Move the clip that plays after slide `fromId` to play after slide `toId`. A
+ * clip already there changes places with it, so a drop never loses one.
+ * Returns `slides` itself when there is nothing to move.
+ */
+export function moveClip(slides: Slide[], fromId: string, toId: string): Slide[] {
+  const from = slides.find((s) => s.id === fromId);
+  const to = slides.find((s) => s.id === toId);
+  if (!from?.after || !to || from === to) return slides;
+  const moved = from.after;
+  const back = to.after;
+  return slides.map((s) => {
+    if (s.id === toId) return { ...s, after: moved };
+    return s.id === fromId ? { ...s, after: back } : s;
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Slides
 // ---------------------------------------------------------------------------
