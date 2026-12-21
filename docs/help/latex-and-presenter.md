@@ -159,6 +159,15 @@ Switch on **Deck presenter** in **Settings → System → Experimental**. Then:
   closes the audience view. Switching to another project hides both windows
   and the talk keeps running; coming back shows them again. The finished deck
   exports to PDF.
+- **Export PDF** writes `<deck>.export.pdf` beside the deck: every slide of
+  the talk with your layers, plus a poster page for each GIF or video between
+  slides (switch those off under **Export** in the Theme panel). **Export
+  slides** writes `<deck>.slides.pdf`, one page per slide, the way PowerPoint
+  exports a PDF. Each Beamer frame built up with `\pause` or `\only` appears
+  once, as its last, complete page with that page's layers and the footer.
+  GIFs and videos are left out, both between slides and on them; a PDF
+  exported from PowerPoint already shows a GIF's first frame where it sat.
+  Both exports leave skipped slides out.
 
 ### While presenting
 

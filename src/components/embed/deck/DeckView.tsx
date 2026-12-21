@@ -100,7 +100,13 @@ import {
 } from "../../../lib/viewers/deck/sidecar";
 import { type TextMetrics, loadMetrics, unencodableIn } from "../../../lib/viewers/deck/fonts";
 import type { IconDef } from "../../../lib/viewers/deck/icons";
-import { exportDeck, exportPathFor } from "../../../lib/viewers/deck/export";
+import {
+  type ExportKind,
+  exportDeck,
+  exportPathFor,
+  isAnimatedImage,
+  slidesExportPathFor,
+} from "../../../lib/viewers/deck/export";
 import { applyNotes, notesForPages, parseBeamerNotes } from "../../../lib/viewers/deck/beamerNotes";
 import {
   starterTex,
@@ -933,7 +939,9 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
     return t(bad.size === 1 ? "deckView.fontWarningOne" : "deckView.fontWarningMany", { chars });
   }, [deck, t]);
 
-  const doExport = useCallback(async () => {
+  // `layers`: Export PDF; `slides`: Export slides, a PowerPoint-style PDF
+  // (`ExportKind`).
+  const doExport = useCallback(async (kind: ExportKind) => {
     if (!deck || !metrics) return;
     setExporting(true);
     setNotice(null);
@@ -952,6 +960,8 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
       for (const slide of deck.slides) {
         for (const o of slide.objects) {
           if (o.kind !== "image" || images.has(o.src)) continue;
+          // Left out of a `slides` export, so not read (a clip can be large).
+          if (kind === "slides" && isAnimatedImage(o)) continue;
           try {
             images.set(o.src, new Uint8Array(await readFileBytes(resolveRel(dir, o.src), scope)));
           } catch {
@@ -964,7 +974,7 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
       // frame. Encoding needs a canvas, which is why it happens here and not in
       // the (deliberately DOM-free, testable) exporter.
       const posters = new Map<string, Uint8Array>();
-      for (const a of interstitials) {
+      for (const a of kind === "layers" ? interstitials : []) {
         let png: Uint8Array | null = null;
         if (isVideoInterstitial(a)) {
           // One clip at a time: decoded from its file, or the saved still.
@@ -978,6 +988,7 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
 
       const out = await exportDeck({
         deck,
+        kind,
         baseBytes,
         images,
         posters,
@@ -986,7 +997,7 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
         // makes the export match the screen line for line (#120).
         fonts: fonts.bytes,
       });
-      const exportTarget = exportPathFor(path);
+      const exportTarget = kind === "slides" ? slidesExportPathFor(path) : exportPathFor(path);
       await writeFileBytes(exportTarget, out.bytes, scope);
       setNotice(
         t(out.pages === 1 ? "deckView.exportedOne" : "deckView.exportedMany", {
@@ -1916,7 +1927,7 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
         </button>
         <button
           className="file-viewer-zoom-btn file-viewer-zoom-text"
-          onClick={() => void doExport()}
+          onClick={() => void doExport("layers")}
           disabled={exporting || !metrics}
           title={
             fontWarning
@@ -1926,6 +1937,18 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
         >
           {exporting ? t("deckView.exportingBtn") : t("deckView.exportPdfBtn")}
           {fontWarning && <span className="deck-export-warn" title={fontWarning}>!</span>}
+        </button>
+        <button
+          className="file-viewer-zoom-btn file-viewer-zoom-text"
+          onClick={() => void doExport("slides")}
+          disabled={exporting || !metrics}
+          title={
+            fontWarning
+              ? t("deckView.exportSlidesTitleWarn", { warning: fontWarning })
+              : t("deckView.exportSlidesTitle")
+          }
+        >
+          {t("deckView.exportSlidesBtn")} <UntestedTag id="deckView.exportSlidesBtn" />
         </button>
         <span className="file-viewer-header-spacer" />
         {/* Driven by `dirty`, not by the in-flight write: the old label said
