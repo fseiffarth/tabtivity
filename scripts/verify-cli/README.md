@@ -141,6 +141,11 @@ gives its usage.
   (`assistant`, `bare`, `local`; `plain` is the baseline with the user's own MCP server) and
   writes the `system/init` message's tools and MCP servers to `<label>/mcpset/<case>/init.json`:
   what `--strict-mcp-config` lets load (2.1.353 words it as also keeping built-in servers).
+  `resume_open.py <label> <bin> <port> [case…]` (no login, stub model) draws 2.1.354's start-up
+  notices: `open` resumes a session still open in another tmux pane (the `∷ … also open in tmux
+  pane` line), `closed` the restart baseline, `memory` a MEMORY.md over 200 lines, `effort` the
+  footer on `claude-opus-5-6`/`5-5` with Shift+Up/Down; `result.txt` says whether a first prompt
+  still reached the stub.
 - **Hook delivery** (`inject.py` in `claude/`, `codex/`, `copilot/`): `inject.py <label>
   <bin> <port> [case…]` registers a hook that prints `STUBMARK-<WORD>`, runs a `-p`/`exec` turn
   that calls one tool (`STUB:CALL`) against the stub and prints, per model request, the markers it
