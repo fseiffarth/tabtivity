@@ -78,7 +78,7 @@ function measure(root) {
 }
 
 const TEST_MOD =
-  /^[ \t]*#\[cfg\((?:test|all\((?![^\]]*not\(test)[^\]]*\btest\b[^\]]*\))\)\]\s*(?:(?:#\[[^\]]*\]|\/\/.*)\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{/gm;
+  /^[ \t]*#\[cfg\((?:test|all\((?![^\]]*not\(test)[^\]]*\btest\b[^\]]*\))\)\]\s*(?:(?:#\[[^\]]*\]|\/\/.*\r?\n)\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{/gm;
 /** What may hold a brace that is not code (comments, strings, chars), or a brace. */
 const RUST_TOKEN =
   /\/\/.*|\/\*[\s\S]*?\*\/|\bb?r(#*)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[^\n]?[^'\n]*|[^\\'\n])'|[{}]/gu;

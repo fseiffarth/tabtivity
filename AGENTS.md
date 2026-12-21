@@ -65,7 +65,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy -p tabtivity --no-default-features --lib -- -D warnings
 cargo clippy -p app-serverd --all-targets -- -D warnings
 scripts/brand-check.sh   # the app's name is spelled only in the brand modules
-scripts/size-budget.mjs   # files ≤ 1,500 lines; oversize ones only shrink
+node scripts/size-budget.mjs   # files ≤ 1,500 lines; oversize ones only shrink
 git diff --check         # whitespace
 ```
 
@@ -77,8 +77,7 @@ git diff --check         # whitespace
   `tick`s): a dependency added just to silence one can restart a terminal or
   refetch on every render. Add no new warnings and no new `any`.
 - Over the size budget: split the file or move its inline tests to a sibling
-  `tests.rs`, never delete tests; raising a baseline number needs the user's
-  say-so.
+  `tests.rs`, never delete tests. Only the user raises a baseline number.
 - `cargo fmt` is not enforced.
 - Keep output short: `cargo test -q`, `npm test -- --reporter=dot`,
   `npm run build 2>&1 | tail -40`.

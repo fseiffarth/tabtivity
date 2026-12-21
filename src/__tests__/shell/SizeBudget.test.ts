@@ -13,10 +13,23 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+declare const process: { env: Record<string, string | undefined> };
+
 const BASELINE = "scripts/size-budget-baseline.json";
 const lines = (count: number) => "x\n".repeat(count);
 
 let root: string;
+
+/** The environment without the caller's git: a `GIT_INDEX_FILE` or `GIT_DIR`
+ *  left in it would send `git add` here into the caller's own index, and a
+ *  user-wide ignore file would hide the files under test. */
+const env = () => ({
+  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))),
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+  XDG_CONFIG_HOME: join(root, ".git", "no-config"),
+});
+const git = (...args: string[]) => execFileSync("git", args, { cwd: root, env: env(), stdio: "ignore" });
 
 const write = (file: string, text: string) => {
   mkdirSync(dirname(join(root, file)), { recursive: true });
@@ -26,7 +39,7 @@ const setBaseline = (entries: Record<string, number>) => write(BASELINE, `${JSON
 const baselineText = (): string => readFileSync(join(root, BASELINE), "utf8");
 const baseline = (): Record<string, number> => JSON.parse(baselineText());
 const budget = (...args: string[]): { status: number; stdout: string; stderr: string } =>
-  spawnSync("node", ["scripts/size-budget.mjs", "--root", root, ...args], { encoding: "utf8" });
+  spawnSync("node", ["scripts/size-budget.mjs", "--root", root, ...args], { encoding: "utf8", env: env(), timeout: 15000 });
 
 /** `code` plain lines, then an inline test module of `tests` lines. The braces
  *  in its strings, chars and comments must not end or extend the module. */
@@ -37,7 +50,7 @@ const rustWithTests = (code: number, tests: number) => {
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "size-budget-"));
-  execFileSync("git", ["init", "-q"], { cwd: root });
+  git("init", "-q");
   mkdirSync(join(root, "scripts"));
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
@@ -62,7 +75,7 @@ describe("the size budget check", () => {
     write("src-tauri/src/a.rs", lines(1600));
     write("scripts/a.mjs", lines(1700));
     write("docs/a.mjs", lines(1800));
-    execFileSync("git", ["add", "-A"], { cwd: root, stdio: "ignore" });
+    git("add", "-A");
     const run = budget();
     expect(run.status).toBe(1);
     expect(run.stdout).toContain("src-tauri/src/a.rs  1600 / 1500  (+100)");
@@ -129,7 +142,7 @@ describe("the size budget check", () => {
     write(".gitignore", "out/\n");
     write("out/a.ts", lines(1600));
     write("src/a.ts", lines(1600));
-    execFileSync("git", ["add", "-A"], { cwd: root, stdio: "ignore" });
+    git("add", "-A");
     rmSync(join(root, "src/a.ts"));
     const run = budget();
     expect(run.status, run.stdout).toBe(0);
@@ -142,6 +155,30 @@ describe("the size budget check", () => {
     expect(run.status).toBe(1);
     expect(run.stdout).toMatch(/a\.rs {2}1600 \/ 1500 {2}\(\+100\)\n.*inline test module \(200 lines\): move the tests to a sibling tests\.rs/);
     expect(run.stdout.match(/inline test module/g)).toHaveLength(1);
+  });
+
+  it("is not stalled by a slash banner under a #[cfg(test)] item", () => {
+    write("src-tauri/src/a.rs", `${lines(1600)}#[cfg(test)]\n${"/".repeat(80)}\nfn helper() {}\n`);
+    write("src-tauri/src/b.rs", rustWithTests(1400, 200).replace("mod tests", `${"/".repeat(80)}\nmod tests`));
+    const run = budget();
+    expect(run.status).toBe(1);
+    expect(run.stdout).toContain("src-tauri/src/a.rs  1603 / 1500  (+103)\n  src-tauri/src/b.rs  1601");
+    expect(run.stdout).toContain("inline test module (201 lines)");
+  });
+
+  it("leaves a caller's git index alone", () => {
+    const before = process.env.GIT_INDEX_FILE;
+    const index = join(root, "caller-index");
+    process.env.GIT_INDEX_FILE = index;
+    try {
+      write("src/a.ts", lines(1600));
+      git("add", "-A");
+      expect(budget().status).toBe(1);
+      expect(existsSync(index)).toBe(false);
+    } finally {
+      if (before === undefined) delete process.env.GIT_INDEX_FILE;
+      else process.env.GIT_INDEX_FILE = before;
+    }
   });
 
   it("refuses a baseline it cannot read", () => {
