@@ -1664,6 +1664,11 @@
 
 .deck-stop-layers {
   position: relative;
+  /* Its own stacking context: the z-indexes below order the two pages against
+     each other only. Without it they outrank the projector's ink layer
+     (`AudienceInk`, a later sibling with no z-index) and hide the laser and
+     marker from the room. */
+  isolation: isolate;
   flex: 1;
   min-width: 0;
   display: flex;
