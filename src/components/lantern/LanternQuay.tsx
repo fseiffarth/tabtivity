@@ -196,6 +196,7 @@ function QuayChips({
         </button>
         <UntestedTag id="lantern.quay" />
         <UntestedTag id="lantern.lamps" />
+        <UntestedTag id="lantern.deckLamp" />
         <UntestedTag id="lantern.surfacing" />
         {!empty && <UntestedTag id="lantern.quayHide" />}
       </div>

@@ -1,13 +1,22 @@
+import type { InternalViewer } from "../../lib/viewers/fileUtils";
 import type { TabKind } from "../../stores/tabs";
 
 /**
  * The symbol in a desktop tab lamp's core, per tab kind: a sparkle for an
- * agent (any CLI), a chip for a local model, a prompt for a shell. Drawn on a
+ * agent (any CLI), a chip for a local model, a prompt for a shell, a screen on
+ * its stand for a deck (an `embed` tab in the `tabdeck` viewer). Drawn on a
  * 12 grid for the 12 px core; sized by `.ln-lamp-glyph` and inked by the
  * lamp. The phone's lamps draw it too (`mobile-web` `LampButton.tsx`
  * `TabRowGlyph`).
  */
-export function TabLampGlyph({ kind }: { kind: TabKind }) {
+export function TabLampGlyph({ kind, viewer }: { kind: TabKind; viewer?: InternalViewer }) {
+  if (kind === "embed" && viewer === "tabdeck") {
+    return (
+      <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+        <path d="M1 2h10M2 2v5.5h8V2M6 7.5V10M4 11l2-1 2 1" />
+      </svg>
+    );
+  }
   if (kind === "shell") {
     return (
       <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">

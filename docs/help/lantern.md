@@ -28,7 +28,9 @@ Agent, local-model and shell tabs, in the tab strip and in popped-out windows,
 show a lamp instead of the status mark: a turning dotted ring while the agent
 works, an amber flame while it asks, a green dot when it finished and you have
 not looked, a square core when its turn was interrupted, a square lamp for a
-shell. Each project pill shows the lamp of its most urgent agent.
+shell. A presentation (deck) tab shows a still lamp with a screen symbol, so
+it stands out in the strip; it has no states. Each project pill shows the
+lamp of its most urgent agent.
 
 **Hold a lamp** for a moment, or right-click it, to open its **bloom**: four
 choices around it — **Answer** (above), **Open** (right), **Stop** (below;

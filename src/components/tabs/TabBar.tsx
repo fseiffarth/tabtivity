@@ -122,7 +122,7 @@ import { useStripOverflow } from "../../lib/tabs/stripOverflow";
 import { useHoverAnchorGuard } from "../../lib/useHoverAnchorGuard";
 import { useUiStyle } from "../../hooks/useUiStyle";
 import { TabLamp } from "../lantern/TabLamp";
-import { isLampTab } from "../lantern/tabLantern";
+import { wearsTabLamp } from "../lantern/tabLantern";
 import { openPalette, openQuickOpen, openTabSearch } from "../../lib/shortcuts/paletteEvent";
 import { ArchiveIcon, ClockIcon, CloseIcon, GripIcon, PencilIcon, SearchIcon, WindowIcon } from "../common/icons/Icon";
 
@@ -361,7 +361,7 @@ const TabItem = memo(function TabItem({
           : undefined
       }
     >
-      {lantern && isLampTab(tab.kind) ? (
+      {lantern && wearsTabLamp(tab) ? (
         <TabLamp scope={scope} tab={tab} />
       ) : (
         <TabStatusMark stateClass={stateClass} slots={statusMarkSlots(tab.kind)} />

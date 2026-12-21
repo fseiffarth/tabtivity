@@ -69,6 +69,33 @@ describe("Classic renders no Lantern chrome", () => {
   });
 });
 
+describe("a deck tab's lamp", () => {
+  const deck = (viewer: TabEntry["viewer"]): TabEntry => ({ key: "d", label: "talk.tabdeck.json", cmd: "", cwd: "/p", kind: "embed", viewer });
+
+  it("is a still, idle lamp with no bloom and no pty id, under Lantern only", () => {
+    setStyle("lantern");
+    const { container } = render(<TabLamp scope="p1" tab={deck("tabdeck")} />);
+    const lamp = container.querySelector<HTMLElement>(".ln-tab-lamp")!;
+    expect(lamp.getAttribute("aria-label")).toBe("Presentation");
+    expect(lamp.dataset.kind).toBe("idle");
+    expect(lamp.hasAttribute("data-still")).toBe(true);
+    expect(lamp.hasAttribute("data-ln-pty")).toBe(false);
+    expect(lamp.querySelector(".ln-lamp-glyph svg")).not.toBeNull();
+    fireEvent.contextMenu(lamp);
+    expect(document.querySelectorAll(".ln-bloom-petal")).toHaveLength(0);
+    cleanup();
+    setStyle("classic");
+    expect(render(<TabLamp scope="p1" tab={deck("tabdeck")} />).container.innerHTML).toBe("");
+  });
+
+  it("is drawn for an older eldeck viewer id, not for another viewer", () => {
+    setStyle("lantern");
+    expect(render(<TabLamp scope="p1" tab={deck("eldeck" as TabEntry["viewer"])} />).container.querySelector(".ln-tab-lamp")).not.toBeNull();
+    cleanup();
+    expect(render(<TabLamp scope="p1" tab={deck("pdf")} />).container.innerHTML).toBe("");
+  });
+});
+
 describe("the bloom (B4)", () => {
   const petals = () => [...document.querySelectorAll<HTMLButtonElement>(".ln-bloom-petal")];
 
