@@ -51,6 +51,8 @@ export interface PresentedStopProps {
   assets: ReadonlyMap<string, string>;
   /** Interstitial id → decoded clip, or `undefined` while it loads. */
   gifs: ReadonlyMap<string, DecodedGif>;
+  /** GIF keys (`gifKey`) whose file could not be read or played. */
+  failedGifs?: ReadonlySet<string>;
   /** Video interstitial key (`gifKey`) → blob URL, once loaded (`useDeckVideos`). */
   videos?: ReadonlyMap<string, string>;
   /** Video keys whose file could not be read. */
@@ -93,6 +95,7 @@ export function PresentedStop({
   metrics,
   assets,
   gifs,
+  failedGifs,
   videos,
   failedVideos,
   deckPath = "",
@@ -221,9 +224,13 @@ export function PresentedStop({
         />
       );
     }
+    const key = gifKey(slide.after);
     return (
       <InterstitialView
-        gif={gifs.get(gifKey(slide.after))}
+        key={key}
+        gif={gifs.get(key)}
+        src={slide.after.src}
+        failed={failedGifs?.has(key) ?? false}
         fit={slide.after.fit}
         background={slide.after.background}
         advance={slide.after.advance}

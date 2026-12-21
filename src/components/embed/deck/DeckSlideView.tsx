@@ -18,6 +18,7 @@ import { paintPage, warmPage } from "./pageCache";
 import { type DecodedGif, playGif } from "./gifPlayback";
 import { useT } from "../../../lib/i18n";
 import { INK_FRAME_ATTR } from "../../../lib/viewers/deck/ink";
+import { basename } from "../../../lib/paths";
 
 export interface PresentedSlideProps {
   slide: Slide;
@@ -216,6 +217,10 @@ function buildBox(o: DeckObject, pageW: number, pageH: number) {
 
 export interface InterstitialViewProps {
   gif: DecodedGif | undefined;
+  /** The clip's file, named on the card shown when it cannot play. */
+  src: string;
+  /** The file could not be read or is not a playable GIF (`useDeckGifs`). */
+  failed?: boolean;
   fit: "contain" | "cover";
   background: string;
   advance: { on: "manual" } | { on: "end" } | { on: "end-after"; loops: number };
@@ -239,6 +244,8 @@ export interface InterstitialViewProps {
 /** The GIF that plays between two slides. */
 export function InterstitialView({
   gif,
+  src,
+  failed = false,
   fit,
   background,
   advance,
@@ -251,14 +258,15 @@ export function InterstitialView({
   endedRef.current = onEnded;
   const drivesRef = useRef(drivesAdvance);
   drivesRef.current = drivesAdvance;
+  const loops = advance.on === "end" ? 1 : advance.on === "end-after" ? advance.loops : Infinity;
+  // Only an `end`/`end-after` clip ends its stop; `manual` waits for the speaker.
+  const endsItself = advance.on !== "manual";
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !gif) return;
     // `manual` loops until the speaker advances — the right default for a clip
     // you talk over. The others stop themselves and hand the stop on.
-    const loops = advance.on === "end" ? 1 : advance.on === "end-after" ? advance.loops : Infinity;
-    let seen = 0;
     return playGif(canvas, gif, {
       fit,
       background,
@@ -266,14 +274,30 @@ export function InterstitialView({
       // the owner's advance is what ends this stop, and it may be a frame or two
       // behind. A still image on the projector while the speaker's clip runs on
       // is the more visible of the two failures.
-      loop: loops > 1 || !drivesAdvance,
-      onEnded: () => {
-        seen += 1;
-        if (drivesRef.current && seen >= loops) endedRef.current();
+      passes: drivesAdvance || !endsItself ? loops : Infinity,
+      // Every pass is counted, looping or not: "advance after 3 loops" used to
+      // loop forever, the end of a pass being reported only by a clip that
+      // stopped there.
+      onPassEnd: (n) => {
+        if (endsItself && drivesRef.current && n >= loops) endedRef.current();
       },
     });
-  }, [gif, fit, background, advance, drivesAdvance]);
+  }, [gif, fit, background, loops, endsItself, drivesAdvance]);
 
+  // The talk never stops on a clip that cannot play (as `VideoInterstitialView`).
+  useEffect(() => {
+    if (!failed || !drivesAdvance || !endsItself) return;
+    const id = window.setTimeout(() => endedRef.current(), GIF_FAIL_ADVANCE_MS);
+    return () => window.clearTimeout(id);
+  }, [failed, drivesAdvance, endsItself]);
+
+  if (failed && !gif) {
+    return (
+      <div className="deck-presenter-fit deck-presenter-video-failed" style={{ background }}>
+        <div className="deck-presenter-video-card">{basename(src)}</div>
+      </div>
+    );
+  }
   if (!gif) {
     return (
       <div className="deck-presenter-fit deck-presenter-loading" style={{ background }}>
@@ -283,3 +307,7 @@ export function InterstitialView({
   }
   return <canvas className="deck-presenter-gif" ref={canvasRef} />;
 }
+
+/** How long the card of a GIF that cannot play stays before an auto-advancing
+ *  clip moves on. */
+const GIF_FAIL_ADVANCE_MS = 3000;

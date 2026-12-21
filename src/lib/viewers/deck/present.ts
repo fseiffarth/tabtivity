@@ -400,11 +400,22 @@ export function nextSlideOf(stops: readonly Stop[], index: number): number {
  * after it (the way back), which keeps at most two loaded per window.
  */
 export function videoWindow(deck: Deck, stops: readonly Stop[], index: number): Interstitial[] {
+  return clipWindow(deck, stops, index, true);
+}
+
+/** The GIF clips a window should hold, by the same rule as {@link videoWindow}:
+ *  a GIF is held as its file (decoded only while it plays), so a deck with a
+ *  dozen long animations does not keep a dozen files in every window. */
+export function gifWindow(deck: Deck, stops: readonly Stop[], index: number): Interstitial[] {
+  return clipWindow(deck, stops, index, false);
+}
+
+function clipWindow(deck: Deck, stops: readonly Stop[], index: number, video: boolean): Interstitial[] {
   const out: Interstitial[] = [];
   stops.forEach((s, p) => {
     if (s.kind !== "interstitial") return;
     const clip = deck.slides[s.slide]?.after;
-    if (!clip || !isVideoInterstitial(clip)) return;
+    if (!clip || isVideoInterstitial(clip) !== video) return;
     const first = stops.findIndex((o) => o.slide === s.slide);
     if (index >= first && index <= p + 1) out.push(clip);
   });

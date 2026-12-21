@@ -3,66 +3,69 @@
  * the only way a TeX-generated PDF can carry animation at all.
  *
  * It reuses the repo's existing pure decoder (`lib/viewers/gif.ts`), so it adds
- * no dependency and inherits that module's delay conventions. Two facts from the
- * decoder shape everything here:
+ * no dependency and inherits that module's delay conventions.
  *
- * **Every frame is a full-canvas RGBA copy.** A 1920×1080 GIF costs ~8.3 MB *per
- * frame*, so a 30-frame clip reaches the decoder's 256 MB default cap. A slide
- * deck can hold several interstitials, so this module passes a much smaller
- * explicit budget and pre-bakes frames to `ImageBitmap` — `putImageData` ignores
- * transforms and so cannot scale, whereas `drawImage` of a bitmap can.
+ * **Decoded as it plays, never up front.** Every decoded frame is a full-canvas
+ * RGBA picture: a 1600×900 clip costs 5.76 MB a frame, and a talk's animations
+ * run to hundreds of frames (a 90 s clip at 50 ms is 1800 of them, 10 GB). The
+ * player used to decode every frame to an `ImageBitmap` under a 48 MB cap, which
+ * kept the first eight frames of such a clip: it flashed by in under half a
+ * second and the talk moved on. Now a clip in memory is its file's bytes plus a
+ * summary (`scanGif`, no pixels), and `playGif` decodes one frame at a time into
+ * one reused buffer, as the clock reaches it. GIF frames are deltas on the
+ * previous one, so they must be decoded in order; a loop reopens the stream.
  *
  * **Delays are authored, played by convention.** `effectiveDelayMs` maps the
  * sub-20 ms delays real files contain onto the 100 ms browsers actually use.
  *
- * The playback clock is `GifView`'s accumulator, lifted deliberately rather than
- * rewritten: it banks elapsed wall-clock, may advance several frames in one tick,
- * never drifts, and clamps the backlog so a presenter window that was occluded
- * does not spin through a thousand frames when it comes back.
+ * The playback clock is `GifView`'s accumulator: it banks elapsed wall-clock,
+ * may advance several frames in one tick and clamps the backlog, so a presenter
+ * window that was occluded does not spin through minutes of animation. When
+ * decoding cannot keep up, a tick stops after `DECODE_SLICE_MS` and the clip
+ * plays slower rather than dropping a frame or freezing the window.
  */
 
-import { effectiveDelayMs, openGif } from "../../../lib/viewers/gif";
+import { type GifFrame, type GifStream, effectiveDelayMs, openGif, scanGif } from "../../../lib/viewers/gif";
 
-/** Per-interstitial decode budget. Well under the decoder's default: a deck may
- *  hold several clips, and a presenter that OOMs mid-talk is unforgivable. */
-export const INTERSTITIAL_PIXEL_BUDGET = 48 * 1024 * 1024;
+/** The largest single decoded picture a clip may have (4096×4096 RGBA). Only one
+ *  is held at a time, plus the composite the decoder draws on. */
+export const INTERSTITIAL_FRAME_LIMIT = 64 * 1024 * 1024;
 
 /** The most elapsed time one tick may bank, so an occluded window catches up
  *  rather than replaying minutes of animation. */
 const MAX_CARRY_MS = 2000;
 
+/** The decoding one tick may do before it yields to the next frame. */
+const DECODE_SLICE_MS = 12;
+
+/** A clip ready to play: the file and what it holds, no decoded pixels. */
 export interface DecodedGif {
+  bytes: Uint8Array;
   width: number;
   height: number;
-  frames: Array<{ bitmap: ImageBitmap; delayMs: number }>;
+  /** Frames in one pass. */
+  frames: number;
+  /** One pass, at the delays it plays at. */
+  durationMs: number;
   loopCount: number;
+  /** The file broke off before its end; `frames` is what plays. */
   truncated: boolean;
 }
 
-/** Decode `bytes` and pre-bake every frame to an `ImageBitmap`. */
-export async function decodeInterstitial(bytes: Uint8Array): Promise<DecodedGif> {
-  const stream = openGif(bytes, { maxPixelBytes: INTERSTITIAL_PIXEL_BUDGET });
-  const frames: DecodedGif["frames"] = [];
-  for (let f = stream.nextFrame(); f; f = stream.nextFrame()) {
-    const image = new ImageData(f.pixels, stream.width, stream.height);
-    frames.push({
-      bitmap: await createImageBitmap(image),
-      delayMs: effectiveDelayMs(f.delayMs),
-    });
-  }
-  return {
-    width: stream.width,
-    height: stream.height,
-    frames,
-    loopCount: stream.loopCount,
-    truncated: stream.truncated,
-  };
+function openClip(bytes: Uint8Array): GifStream {
+  return openGif(bytes, { maxPixelBytes: INTERSTITIAL_FRAME_LIMIT, reuseFrame: true });
 }
 
-/** Release the bitmaps. They are GPU-side; letting them fall out of scope is not
- *  enough on a long-lived presenter. */
-export function disposeGif(gif: DecodedGif | null): void {
-  gif?.frames.forEach((f) => f.bitmap.close());
+/**
+ * Read `bytes` as a clip: count its frames and length, and decode the first
+ * frame so a file that cannot play fails here, at load, not in front of the
+ * room. Throws `GifDecodeError` for a file that is not a playable GIF.
+ */
+export async function decodeInterstitial(bytes: Uint8Array): Promise<DecodedGif> {
+  const summary = scanGif(bytes);
+  // Throws for a picture over the limit or a first frame that will not decode.
+  if (!openClip(bytes).nextFrame() || summary.frames === 0) throw new Error("GIF has no frames");
+  return { bytes, ...summary };
 }
 
 export interface PlayOptions {
@@ -70,10 +73,12 @@ export interface PlayOptions {
   fit: "contain" | "cover";
   /** Colour behind a letterboxed clip. */
   background: string;
-  /** Loop forever, or stop on the last frame. */
-  loop: boolean;
-  /** Called after the clip's final pass — drives auto-advance. */
-  onEnded?: () => void;
+  /** How many passes to play before it stops on the last frame; `Infinity`
+   *  loops until the stop function is called. */
+  passes: number;
+  /** Called after every complete pass with how many have played, looping or
+   *  not: an "advance after N loops" clip counts them here. */
+  onPassEnd?: (passes: number) => void;
 }
 
 /**
@@ -87,14 +92,44 @@ export function playGif(
   opts: PlayOptions,
 ): () => void {
   const ctx = canvas.getContext("2d");
-  if (!ctx || gif.frames.length === 0) return () => {};
+  // The clip's own size: each decoded frame lands here, and is drawn scaled
+  // onto the visible canvas (`putImageData` cannot scale).
+  const frame = document.createElement("canvas");
+  frame.width = gif.width;
+  frame.height = gif.height;
+  const fctx = frame.getContext("2d");
+  if (!ctx || !fctx || gif.frames === 0) return () => {};
 
   let raf = 0;
   let stopped = false;
-  let index = 0;
   let carry = 0;
   let last = 0;
   let ended = false;
+  let passes = 0;
+  let stream = openClip(gif.bytes);
+  /** Wraps the stream's one buffer; a reopened stream has a new one. */
+  let image: ImageData | null = null;
+  /** How long the frame on screen stays. */
+  let delay = 100;
+  /** A frame was decoded that the visible canvas does not show yet. */
+  let fresh = false;
+  let drawnW = 0;
+  let drawnH = 0;
+
+  /** Decode the next frame of this pass; false once the pass is over. */
+  const step = (): boolean => {
+    let f: GifFrame | null;
+    try {
+      f = stream.nextFrame();
+    } catch {
+      f = null;
+    }
+    if (!f) return false;
+    if (!image || image.data !== f.pixels) image = new ImageData(f.pixels, gif.width, gif.height);
+    delay = effectiveDelayMs(f.delayMs);
+    fresh = true;
+    return true;
+  };
 
   const paint = () => {
     const dpr = window.devicePixelRatio || 1;
@@ -103,20 +138,24 @@ export function playGif(
     if (cssW <= 0 || cssH <= 0) return;
     const bw = Math.floor(cssW * dpr);
     const bh = Math.floor(cssH * dpr);
+    if (!fresh && bw === drawnW && bh === drawnH) return;
+    if (fresh && image) fctx.putImageData(image, 0, 0);
+    fresh = false;
     if (canvas.width !== bw || canvas.height !== bh) {
       canvas.width = bw;
       canvas.height = bh;
     }
+    drawnW = bw;
+    drawnH = bh;
     ctx.fillStyle = opts.background;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
+    ctx.fillRect(0, 0, bw, bh);
     const scale =
       opts.fit === "cover"
-        ? Math.max(canvas.width / gif.width, canvas.height / gif.height)
-        : Math.min(canvas.width / gif.width, canvas.height / gif.height);
+        ? Math.max(bw / gif.width, bh / gif.height)
+        : Math.min(bw / gif.width, bh / gif.height);
     const w = gif.width * scale;
     const h = gif.height * scale;
-    ctx.drawImage(gif.frames[index].bitmap, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+    ctx.drawImage(frame, (bw - w) / 2, (bh - h) / 2, w, h);
   };
 
   const tick = (ts: number) => {
@@ -124,20 +163,30 @@ export function playGif(
     if (last === 0) last = ts;
     if (!ended) {
       carry = Math.min(carry + (ts - last), MAX_CARRY_MS);
-      let delay = gif.frames[index].delayMs;
+      const began = performance.now();
       while (carry >= delay) {
         carry -= delay;
-        if (index === gif.frames.length - 1) {
-          if (!opts.loop) {
-            ended = true;
-            opts.onEnded?.();
+        if (step()) {
+          if (performance.now() - began > DECODE_SLICE_MS) {
+            // Behind: show this frame and go on next tick, a little late.
+            carry = Math.min(carry, delay);
             break;
           }
-          index = 0;
-        } else {
-          index += 1;
+          continue;
         }
-        delay = gif.frames[index].delayMs;
+        // The last frame has had its time: one pass is over.
+        passes += 1;
+        opts.onPassEnd?.(passes);
+        if (stopped) return;
+        if (passes >= opts.passes) {
+          ended = true;
+          break;
+        }
+        stream = openClip(gif.bytes);
+        if (!step()) {
+          ended = true;
+          break;
+        }
       }
     }
     last = ts;
@@ -145,6 +194,7 @@ export function playGif(
     raf = requestAnimationFrame(tick);
   };
 
+  step();
   paint();
   raf = requestAnimationFrame(tick);
 
@@ -156,20 +206,27 @@ export function playGif(
 
 /**
  * Encode one frame as PNG bytes — the poster the PDF export writes in place of
- * the animation, since a GIF cannot be a PDF page.
+ * the animation, since a GIF cannot be a PDF page. Decodes up to that frame.
  *
  * Lives here rather than in `deck/export.ts` because it needs a canvas, and
  * keeping the exporter DOM-free is what makes it testable.
  */
 export async function posterPng(gif: DecodedGif, frame: number): Promise<Uint8Array | null> {
-  const f = gif.frames[Math.min(Math.max(frame, 0), gif.frames.length - 1)];
+  const want = Math.min(Math.max(frame, 0), gif.frames - 1);
+  const stream = openClip(gif.bytes);
+  let f: GifFrame | null = null;
+  for (let i = 0; i <= want; i += 1) {
+    const next = stream.nextFrame();
+    if (!next) break;
+    f = next;
+  }
   if (!f) return null;
   const canvas = document.createElement("canvas");
   canvas.width = gif.width;
   canvas.height = gif.height;
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
-  ctx.drawImage(f.bitmap, 0, 0);
+  ctx.putImageData(new ImageData(f.pixels, gif.width, gif.height), 0, 0);
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
   if (!blob) return null;
   return new Uint8Array(await blob.arrayBuffer());

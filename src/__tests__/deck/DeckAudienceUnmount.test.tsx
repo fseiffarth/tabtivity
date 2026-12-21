@@ -169,7 +169,6 @@ describe("DeckPresenter audience window after a rename mid-talk", () => {
       doc: null,
       metrics: null,
       assets: new Map<string, string>(),
-      gifs: new Map(),
       scope: null,
       onClose: () => {},
     };

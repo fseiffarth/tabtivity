@@ -17,7 +17,7 @@ import { normalizePath } from "../../../lib/paths";
 import { stripDeckSuffix } from "../../../lib/viewers/fileUtils";
 import { type Deck, type Interstitial, isVideoInterstitial } from "../../../lib/viewers/deck/model";
 import { VIDEO_MIME_BY_EXT, extOfPath } from "../../../lib/viewers/mediaKinds";
-import { type DecodedGif, captureVideoFrame, decodeInterstitial, disposeGif } from "./gifPlayback";
+import { type DecodedGif, captureVideoFrame, decodeInterstitial, posterOf } from "./gifPlayback";
 
 /** The directory part of a path, `""` for a bare filename. */
 export function dirOf(p: string): string {
@@ -197,104 +197,98 @@ export function useDeckImages(deck: Deck | null, path: string, scope: string | n
 }
 
 /**
- * Decoded interstitial clips, keyed by interstitial id.
+ * The GIF interstitials a window currently holds, ready to play, keyed by
+ * `gifKey` (id AND source: replacing a clip's file reuses its id, and keying by
+ * id alone kept playing the old clip, TODO V #110).
  *
- * Decoded lazily and kept for the session: a clip costs real memory (every GIF
- * frame is a full-canvas RGBA copy), so `gifPlayback` caps each one, and the
- * bitmaps are explicitly closed when they leave the deck.
+ * `wanted` is the clips to hold NOW (`present.gifWindow`: the one being played
+ * and its neighbours; ▶ Play's clips in the editor), like `useDeckVideos`. A
+ * held clip is its file's bytes and a summary (`decodeInterstitial`); frames
+ * are decoded only while it plays, so a long clip costs its file, not its
+ * frames.
+ *
+ * A file that cannot be read or is not a playable GIF lands in `failed` (the
+ * view shows the clip's name instead of loading forever) and is not retried
+ * while it stays wanted; leaving the window forgets it.
  */
-export function useDeckGifs(
-  interstitials: readonly Interstitial[],
-  path: string,
-  scope: string | null,
-) {
-  /**
-   * Cache key: **id AND source path**.
-   *
-   * Replacing an interstitial's GIF reuses the existing interstitial id
-   * (`DeckAnimate.pickGif` does that deliberately, so the object keeps its
-   * identity), so keying by id alone meant a replaced clip was never re-decoded
-   * and the presenter kept playing the old one forever (TODO V #110). Exactly the
-   * bug `useDeckImages` already fixed with `refresh(src)`, one hook over.
-   */
-  const [gifs, setGifs] = useState<Map<string, DecodedGif>>(new Map());
-  /**
-   * Sources that failed to decode. Without this the effect re-reads and
-   * **re-decodes** a broken clip on every render that touches the deck — a full
-   * LZW pass over a file that will never work.
-   */
-  const failed = useRef<Set<string>>(new Set());
-
-  const refresh = useCallback((key: string) => {
-    failed.current.delete(key);
-    setGifs((cur) => {
-      const hit = cur.get(key);
-      if (!hit) return cur;
-      disposeGif(hit);
-      const next = new Map(cur);
-      next.delete(key);
-      return next;
-    });
-  }, []);
-
-  useEffect(() => {
-    let live = true;
-    const dir = dirOf(path);
-    const missing = interstitials.filter(
-      (a) => !isVideoInterstitial(a) && !gifs.has(gifKey(a)) && !failed.current.has(gifKey(a)),
-    );
-    if (missing.length === 0) return;
-    void (async () => {
-      const added = new Map<string, DecodedGif>();
-      for (const a of missing) {
-        try {
-          const bytes = await readFileBytes(resolveRel(dir, a.src), scope);
-          added.set(gifKey(a), await decodeInterstitial(new Uint8Array(bytes)));
-        } catch {
-          // A clip that will not decode shows as "Loading animation…" in the
-          // presenter rather than taking the talk down — and is remembered as
-          // failed so it is not re-read and re-decoded on every edit.
-          failed.current.add(gifKey(a));
-        }
-      }
-      if (!live) {
-        added.forEach((g) => disposeGif(g));
-        return;
-      }
-      if (added.size) setGifs((cur) => new Map([...cur, ...added]));
-    })();
-    return () => {
-      live = false;
-    };
-  }, [interstitials, gifs, path, scope]);
-
-  // Drop clips no longer in the deck — including the OLD entry of a replaced
-  // one, since its `id:src` key stops being wanted the moment `src` changes.
-  useEffect(() => {
-    const wanted = new Set(interstitials.map(gifKey));
-    const stale = [...gifs.keys()].filter((k) => !wanted.has(k));
-    if (stale.length === 0) return;
-    setGifs((cur) => {
-      const next = new Map(cur);
-      for (const k of stale) {
-        const g = next.get(k);
-        if (g) disposeGif(g);
-        next.delete(k);
-      }
-      return next;
-    });
-  }, [interstitials, gifs]);
-
+export function useDeckGifs(wanted: readonly Interstitial[], path: string, scope: string | null) {
+  const [gifs, setGifs] = useState<ReadonlyMap<string, DecodedGif>>(new Map());
+  const [failed, setFailed] = useState<ReadonlySet<string>>(new Set());
+  /** Reads under way, so an effect re-run does not start a second one. */
+  const loading = useRef<Set<string>>(new Set());
   const gifsRef = useRef(gifs);
   gifsRef.current = gifs;
-  useEffect(
-    () => () => {
-      gifsRef.current.forEach((g) => disposeGif(g));
-    },
-    [],
-  );
+  const alive = useRef(true);
+  /** The keys wanted by the latest render, for reads still in flight. */
+  const latestKeys = useRef<Set<string>>(new Set());
+  const clips = wanted.filter((a) => !isVideoInterstitial(a));
+  latestKeys.current = new Set(clips.map(gifKey));
 
-  return { gifs, refresh };
+  const wantedKey = clips.map(gifKey).join("\n");
+  useEffect(() => {
+    const keys = new Set(clips.map(gifKey));
+    const stale = [...gifsRef.current.keys()].filter((k) => !keys.has(k));
+    if (stale.length > 0) {
+      const next = new Map(gifsRef.current);
+      for (const k of stale) next.delete(k);
+      gifsRef.current = next;
+      setGifs(next);
+    }
+    setFailed((cur) => {
+      const kept = [...cur].filter((k) => keys.has(k));
+      return kept.length === cur.size ? cur : new Set(kept);
+    });
+
+    const dir = dirOf(path);
+    for (const a of clips) {
+      const key = gifKey(a);
+      if (gifsRef.current.has(key) || loading.current.has(key)) continue;
+      loading.current.add(key);
+      void (async () => {
+        try {
+          const bytes = await readFileBytes(resolveRel(dir, a.src), scope);
+          const gif = await decodeInterstitial(new Uint8Array(bytes));
+          if (!alive.current || !latestKeys.current.has(key)) return;
+          gifsRef.current = new Map(gifsRef.current).set(key, gif);
+          setGifs(gifsRef.current);
+        } catch {
+          if (alive.current && latestKeys.current.has(key)) setFailed((cur) => new Set(cur).add(key));
+        } finally {
+          loading.current.delete(key);
+        }
+      })();
+    }
+    // `wantedKey` stands for `clips`: its identity changes every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantedKey, path, scope]);
+
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  return { gifs, failed };
+}
+
+/**
+ * The poster frame of a GIF interstitial for the PDF export, as PNG bytes:
+ * from `held` when the editor holds the clip, else read for this call and let
+ * go. Null when the file cannot be read or played (the exporter then warns).
+ */
+export async function exportGifPoster(
+  clip: Interstitial,
+  deckPath: string,
+  scope: string | null,
+  held?: DecodedGif,
+): Promise<Uint8Array | null> {
+  try {
+    const gif = held ?? (await decodeInterstitial(new Uint8Array(await readFileBytes(resolveRel(dirOf(deckPath), clip.src), scope))));
+    return await posterOf(clip, { gif });
+  } catch {
+    return null;
+  }
 }
 
 /**

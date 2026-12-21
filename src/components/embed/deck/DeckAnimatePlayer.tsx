@@ -31,14 +31,19 @@ export const PLAY_STEP_MS = 1100;
 /** A GIF or video that loops until the speaker advances gets this long in a preview. */
 export const PLAY_CLIP_MS = 3000;
 
-/** The video clips ▶ Play will show for `plan`, so the editor can load them. */
-export function playPlanVideos(deck: Deck, plan: readonly Stop[]): Interstitial[] {
+/** The clips (GIF and video) ▶ Play will show for `plan`, so the editor can load them. */
+export function playPlanClips(deck: Deck, plan: readonly Stop[]): Interstitial[] {
   const out: Interstitial[] = [];
   for (const s of plan) {
     const clip = s.kind === "interstitial" ? deck.slides[s.slide]?.after : undefined;
-    if (clip && isVideoInterstitial(clip) && !out.includes(clip)) out.push(clip);
+    if (clip && !out.includes(clip)) out.push(clip);
   }
   return out;
+}
+
+/** The video clips ▶ Play will show for `plan`. */
+export function playPlanVideos(deck: Deck, plan: readonly Stop[]): Interstitial[] {
+  return playPlanClips(deck, plan).filter(isVideoInterstitial);
 }
 
 /**
@@ -73,6 +78,7 @@ export interface DeckAnimatePlayerProps {
   metrics: TextMetrics | null;
   assets: ReadonlyMap<string, string>;
   gifs: ReadonlyMap<string, DecodedGif>;
+  failedGifs?: ReadonlySet<string>;
   /** Loaded video clips (`useDeckVideos`), their failures, and where the deck
    *  lives (for a clip that cannot play to find its saved poster). */
   videos?: ReadonlyMap<string, string>;
@@ -89,6 +95,7 @@ export function DeckAnimatePlayer({
   metrics,
   assets,
   gifs,
+  failedGifs,
   videos,
   failedVideos,
   deckPath,
@@ -148,6 +155,7 @@ export function DeckAnimatePlayer({
           metrics={metrics}
           assets={assets}
           gifs={gifs}
+          failedGifs={failedGifs}
           videos={videos}
           failedVideos={failedVideos}
           deckPath={deckPath}

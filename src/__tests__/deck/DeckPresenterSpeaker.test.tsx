@@ -245,7 +245,6 @@ async function present(onClose = () => {}, deck: Deck = deckFixture()) {
       doc={null}
       metrics={null}
       assets={new Map()}
-      gifs={new Map()}
       path="/p/talks/talk.json"
       scope={null}
       onClose={onClose}

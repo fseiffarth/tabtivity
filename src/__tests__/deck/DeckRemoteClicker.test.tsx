@@ -95,7 +95,6 @@ async function present(scope: string | null = "p1") {
       doc={null}
       metrics={null}
       assets={new Map()}
-      gifs={new Map()}
       path="/p/talks/talk.tabdeck.json"
       scope={scope}
       onClose={() => {}}

@@ -278,7 +278,16 @@ export interface GifStream {
  *  a GIF) and return a {@link GifStream} over the frames. */
 export function openGif(
   bytes: Uint8Array,
-  opts?: { maxPixelBytes?: number },
+  opts?: {
+    maxPixelBytes?: number;
+    /**
+     * Hand out ONE pixel buffer, overwritten by every `nextFrame()` (a frame's
+     * `pixels` is valid until the next call). For a caller that draws each
+     * frame and lets it go, such as a long clip played as it decodes: nothing
+     * accumulates, so `maxPixelBytes` then bounds one frame, not the sum.
+     */
+    reuseFrame?: boolean;
+  },
 ): GifStream {
   const c: Cursor = { bytes, pos: 0 };
   const magic = String.fromCharCode(...take(c, 6));
@@ -298,6 +307,7 @@ export function openGif(
   if (frameBytes > maxPixelBytes) throw new GifDecodeError("logical screen too large");
   // The persistent composite canvas; starts fully transparent.
   const canvas = new Uint8ClampedArray(frameBytes);
+  const shared = opts?.reuseFrame ? new Uint8ClampedArray(frameBytes) : null;
   let snapshot: Uint8ClampedArray | null = null;
   // The pending Graphic Control Extension — it precedes and applies to the next
   // image descriptor only.
@@ -353,7 +363,7 @@ export function openGif(
         // pass the pixel budget. A frame merely wider or taller than the screen
         // (broken but real files) still decodes and draws clipped.
         if (w * h * 4 > maxPixelBytes) throw new GifDecodeError("frame too large");
-        if ((delivered + 1) * frameBytes > maxPixelBytes) {
+        if (!shared && (delivered + 1) * frameBytes > maxPixelBytes) {
           truncated = true;
           return null;
         }
@@ -369,7 +379,7 @@ export function openGif(
         if (disposal === 3) snapshot = canvas.slice();
         drawFrame(canvas, width, height, idx, filled, left, top, w, h, table, gce?.transparent ?? -1);
         const frame: GifFrame = {
-          pixels: canvas.slice(),
+          pixels: shared ? (shared.set(canvas), shared) : canvas.slice(),
           delayMs: gce?.delayMs ?? 0,
           disposal,
         };
@@ -415,4 +425,81 @@ export function openGif(
       return frame;
     },
   };
+}
+
+/** What a GIF holds, read without decoding a pixel: {@link scanGif}. */
+export interface GifSummary {
+  width: number;
+  height: number;
+  /** Frames counted (image descriptors). */
+  frames: number;
+  /** One pass at the delays it plays at ({@link effectiveDelayMs}). */
+  durationMs: number;
+  loopCount: number;
+  /** The file ended or broke before its trailer; `frames` counts what came before. */
+  truncated: boolean;
+}
+
+/** Skip a sub-block chain without copying it. */
+function skipSubBlocks(c: Cursor): void {
+  for (let len = u8(c); len !== 0; len = u8(c)) take(c, len);
+}
+
+/**
+ * Count a GIF's frames and add up its delays by walking the block structure,
+ * skipping the image data: no LZW, no pixels, so it costs a read of the file
+ * whatever the clip's length. Throws `GifDecodeError` when `bytes` is not a GIF.
+ */
+export function scanGif(bytes: Uint8Array): GifSummary {
+  const c: Cursor = { bytes, pos: 0 };
+  const magic = String.fromCharCode(...take(c, 6));
+  if (magic !== "GIF87a" && magic !== "GIF89a") throw new GifDecodeError("not a GIF file");
+  const width = u16le(c);
+  const height = u16le(c);
+  if (width === 0 || height === 0) throw new GifDecodeError("empty logical screen");
+  const lsdFlags = u8(c);
+  take(c, 2);
+  if (lsdFlags & 0x80) take(c, 3 * (2 << (lsdFlags & 7)));
+  let frames = 0;
+  let durationMs = 0;
+  let loopCount = 1;
+  let delay = 0;
+  let truncated = true;
+  try {
+    for (;;) {
+      const block = u8(c);
+      if (block === 0x3b) {
+        truncated = false;
+        break;
+      }
+      if (block === 0x21) {
+        const label = u8(c);
+        if (label === 0xf9 || label === 0xff) {
+          const d = readSubBlocks(c);
+          if (label === 0xf9 && d.length >= 4) delay = (d[1] | (d[2] << 8)) * 10;
+          if (label === 0xff) {
+            const id = String.fromCharCode(...d.subarray(0, 11));
+            if ((id === "NETSCAPE2.0" || id === "ANIMEXTS1.0") && d.length >= 14 && d[11] === 1) {
+              loopCount = d[12] | (d[13] << 8);
+            }
+          }
+        } else {
+          skipSubBlocks(c);
+        }
+        continue;
+      }
+      if (block !== 0x2c) break;
+      take(c, 8);
+      const dFlags = u8(c);
+      if (dFlags & 0x80) take(c, 3 * (2 << (dFlags & 7)));
+      u8(c); // LZW minimum code size
+      skipSubBlocks(c);
+      frames += 1;
+      durationMs += effectiveDelayMs(delay);
+      delay = 0;
+    }
+  } catch {
+    // Ran off the end: what was counted stands, as `openGif` plays it.
+  }
+  return { width, height, frames, durationMs, loopCount, truncated };
 }

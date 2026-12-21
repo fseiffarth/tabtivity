@@ -31,12 +31,13 @@ import {
   keyToAction,
   presentSeedEvent,
   presentStateEvent,
+  gifWindow,
   videoWindow,
   withFrom,
 } from "../../../lib/viewers/deck/present";
 import { sequence } from "../../../lib/viewers/deck/model";
 import { useSeededDeck } from "./useSeededDeck";
-import { useDeckVideos } from "./deckAssets";
+import { useDeckGifs, useDeckVideos } from "./deckAssets";
 import { PresentedStop } from "./PresentedStop";
 import { AudienceInk } from "./AudienceInk";
 import { UntestedTag } from "../../common/UntestedTag";
@@ -96,7 +97,7 @@ export function DeckAudienceApp({ label }: DeckAudienceAppProps) {
 
   // --- deck + base plate ---------------------------------------------------
 
-  const { deck, doc, plateLoading, metrics, assets, gifs } = useSeededDeck(seed);
+  const { deck, doc, plateLoading, metrics, assets } = useSeededDeck(seed);
 
   // --- keys ----------------------------------------------------------------
   //
@@ -185,6 +186,8 @@ export function DeckAudienceApp({ label }: DeckAudienceAppProps) {
   // This window's own copies of the video clips near the stop shown.
   const wantedVideos = useMemo(() => (deck ? videoWindow(deck, stops, state.index) : []), [deck, stops, state.index]);
   const { videos, failed: failedVideos } = useDeckVideos(wantedVideos, seed?.path ?? "", seed?.scope ?? null);
+  const wantedGifs = useMemo(() => (deck ? gifWindow(deck, stops, state.index) : []), [deck, stops, state.index]);
+  const { gifs, failed: failedGifs } = useDeckGifs(wantedGifs, seed?.path ?? "", seed?.scope ?? null);
 
   // `cursor: none` is scoped to fullscreen. An arrow parked in the middle of a
   // projected slide is the most-noticed artefact of presenting from a laptop,
@@ -206,6 +209,7 @@ export function DeckAudienceApp({ label }: DeckAudienceAppProps) {
               metrics={metrics}
               assets={assets}
               gifs={gifs}
+              failedGifs={failedGifs}
               videos={videos}
               failedVideos={failedVideos}
               deckPath={seed?.path ?? ""}

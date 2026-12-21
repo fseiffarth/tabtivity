@@ -1,13 +1,14 @@
 /**
  * A deck window's own copy of the deck, built from the seed the editor sent:
- * the parsed deck, its base plate, text metrics, images, GIF clips and fonts.
+ * the parsed deck, its base plate, text metrics, images and fonts. Clips are
+ * loaded by each window around the stop it shows (`useDeckGifs`, `useDeckVideos`).
  * Shared by the audience window and the speaker window — each is its own
  * webview with its own heap and `document`, so each loads its own assets from
  * the deck's path over the confined file commands; only the sidecar text
  * crosses as an event payload (`lib/viewers/deck/present`).
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import type { PresentSeed } from "../../../lib/viewers/deck/present";
 import type { Deck } from "../../../lib/viewers/deck/model";
@@ -15,7 +16,7 @@ import { parseDeck, pdfPathForDeck } from "../../../lib/viewers/deck/sidecar";
 import { type TextMetrics, loadMetrics } from "../../../lib/viewers/deck/fonts";
 import { loadBase } from "./deckBase";
 import { useDeckFonts } from "./deckFonts";
-import { dirOf, interstitialsOf, resolveRel, useDeckGifs, useDeckImages } from "./deckAssets";
+import { dirOf, resolveRel, useDeckImages } from "./deckAssets";
 
 export function useSeededDeck(seed: PresentSeed | null) {
   const [deck, setDeck] = useState<Deck | null>(null);
@@ -74,13 +75,11 @@ export function useSeededDeck(seed: PresentSeed | null) {
     // tear down and re-open the document mid-talk.
   }, [seed?.path, seed?.scope, deck?.base]);
 
-  const interstitials = useMemo(() => interstitialsOf(deck), [deck]);
   const { assets } = useDeckImages(deck, seed?.path ?? "", seed?.scope ?? null);
-  const { gifs } = useDeckGifs(interstitials, seed?.path ?? "", seed?.scope ?? null);
   // This window installs its own `@font-face` rules and registers its own
   // metrics rather than being handed the editor's: the same reason
   // `deckAssets` exists (#120).
   useDeckFonts(deck, seed?.path ?? "", seed?.scope ?? null, metrics);
 
-  return { deck, doc, plateLoading: plateLoading && !doc, metrics, assets, gifs };
+  return { deck, doc, plateLoading: plateLoading && !doc, metrics, assets };
 }

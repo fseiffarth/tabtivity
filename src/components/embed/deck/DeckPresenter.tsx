@@ -23,12 +23,11 @@ import type { PDFDocumentProxy } from "pdfjs-dist";
 import { PresentationOverlay } from "../PresentationOverlay";
 import { isToolArmed, usePresentationStore } from "../../../stores/viewers/presentation";
 import { type Deck, sequence, stopGroup, talkFrame } from "../../../lib/viewers/deck/model";
-import { type Blank, type NavAction, applyNav, clampStop, slideStopIndex, videoWindow } from "../../../lib/viewers/deck/present";
+import { type Blank, type NavAction, applyNav, clampStop, gifWindow, slideStopIndex, videoWindow } from "../../../lib/viewers/deck/present";
 import { nextTarget } from "../../../lib/viewers/talkClock";
 import type { TextMetrics } from "../../../lib/viewers/deck/fonts";
-import { type DecodedGif, disposeGif } from "./gifPlayback";
 import { PresentedStop } from "./PresentedStop";
-import { useDeckVideos } from "./deckAssets";
+import { useDeckGifs, useDeckVideos } from "./deckAssets";
 import { useScreenAwake } from "../present/useScreenAwake";
 import { useT } from "../../../lib/i18n";
 import {
@@ -56,8 +55,6 @@ export interface DeckPresenterProps {
   plateLoading?: boolean;
   metrics: TextMetrics | null;
   assets: ReadonlyMap<string, string>;
-  /** Interstitial id → decoded clip, or `undefined` while it loads. */
-  gifs: ReadonlyMap<string, DecodedGif>;
   /** The deck's sidecar path — names the audience window and locates its assets. */
   path: string;
   /** File scope the audience window reads its own bytes under. */
@@ -89,7 +86,6 @@ export function DeckPresenter({
   plateLoading = false,
   metrics,
   assets,
-  gifs,
   path,
   scope,
   startAt = 0,
@@ -130,6 +126,9 @@ export function DeckPresenter({
   // The video clips near this stop, in memory; the rest are freed.
   const wantedVideos = useMemo(() => videoWindow(deck, stops, at), [deck, stops, at]);
   const { videos, failed: failedVideos } = useDeckVideos(wantedVideos, path, scope);
+  // And the GIF clips near it: each window holds its own few, not the deck's all.
+  const wantedGifs = useMemo(() => gifWindow(deck, stops, at), [deck, stops, at]);
+  const { gifs, failed: failedGifs } = useDeckGifs(wantedGifs, path, scope);
   const move = useCallback((action: NavAction) => {
     setIndex((i) => applyNav(stopsRef.current, clampStop(stopsRef.current, i), action));
   }, []);
@@ -269,6 +268,7 @@ export function DeckPresenter({
             metrics={metrics}
             assets={assets}
             gifs={gifs}
+            failedGifs={failedGifs}
             videos={videos}
             failedVideos={failedVideos}
             deckPath={path}
@@ -362,5 +362,3 @@ export function DeckPresenter({
     root,
   );
 }
-
-export { disposeGif };

@@ -459,7 +459,11 @@
 
 /* Animate mode's ▶ Play (`DeckAnimatePlayer`): the talk's own slide renderer
    in the stage's place, with a slim bar under it. */
-.deck-anim-play {
+/* Two classes: `.deck-stage` (below) centres its children, and with one class
+   each its later `align-items: center` won, so the play stage shrank to its
+   content's width and a GIF's canvas, which has none of its own, came out a
+   300px strip. */
+.deck-stage.deck-anim-play {
   flex-direction: column;
   align-items: stretch;
   padding: var(--space-3);

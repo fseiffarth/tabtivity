@@ -119,6 +119,7 @@ import { firstTexErrorLine } from "../../../lib/viewers/tex/texPreview";
 import { loadBase, renderPage, renderPdfPageToPng } from "./deckBase";
 import {
   dirOf,
+  exportGifPoster,
   exportVideoPoster,
   figureSource,
   figureTarget,
@@ -136,7 +137,7 @@ import { useDeckFonts } from "./deckFonts";
 import { DeckStage } from "./DeckStage";
 import { DeckInspector } from "./DeckInspector";
 import { DeckAnimate } from "./DeckAnimate";
-import { DeckAnimatePlayer, playPlan, playPlanVideos } from "./DeckAnimatePlayer";
+import { DeckAnimatePlayer, playPlan, playPlanClips, playPlanVideos } from "./DeckAnimatePlayer";
 import { DeckNotes } from "./DeckNotes";
 import { DeckTexPanel } from "./DeckTexPanel";
 import { DeckSlideTex, type SlideTexDraft } from "./DeckSlideTex";
@@ -146,7 +147,6 @@ import { useSpeakerWindow } from "./presenter/useSpeakerWindow";
 import { DeckThemePanel } from "./DeckThemePanel";
 import { IconPicker } from "./IconPicker";
 import { slideStopIndex } from "../../../lib/viewers/deck/present";
-import { posterOf } from "./gifPlayback";
 import { useT } from "../../../lib/i18n";
 import { useChordHint } from "../../../lib/shortcuts/shortcutHint";
 import { basename } from "../../../lib/paths";
@@ -852,7 +852,6 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
   // deck-relative path two different ways.
   const { assets, refresh: refreshImage } = useDeckImages(deck, path, scope);
   const interstitials = useMemo(() => interstitialsOf(deck), [deck]);
-  const { gifs } = useDeckGifs(interstitials, path, scope);
   // A video is loaded in the editor only while the author needs it: ▶ Play
   // runs its stop, and the poster picker shows frames (`pickClip`). A deck
   // with a dozen clips must not hold a dozen files in memory to be edited.
@@ -870,6 +869,13 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
     return out;
   }, [deck, playing, mode, slideIndex, pickClip, interstitials]);
   const { videos, failed: failedVideos } = useDeckVideos(editorVideoWanted, path, scope);
+  // GIFs likewise: only ▶ Play's (the talk's windows load their own, and the
+  // export reads each poster frame on its own).
+  const editorGifWanted = useMemo(
+    () => (deck && playing && mode === "animate" ? playPlanClips(deck, playPlan(deck, slideIndex)) : []),
+    [deck, playing, mode, slideIndex],
+  );
+  const { gifs, failed: failedGifs } = useDeckGifs(editorGifWanted, path, scope);
   // Embedded faces (#120). One loader feeds the metrics, the DOM `@font-face`
   // and the exporter, so the deck cannot be measured against one font and drawn
   // or exported with another.
@@ -980,8 +986,7 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
           // One clip at a time: decoded from its file, or the saved still.
           png = await exportVideoPoster(a, path, scope, videos.get(gifKey(a)));
         } else {
-          const g = gifs.get(gifKey(a));
-          if (g) png = await posterOf(a, { gif: g });
+          png = await exportGifPoster(a, path, scope, gifs.get(gifKey(a)));
         }
         if (png) posters.set(a.id, png);
       }
@@ -2159,6 +2164,7 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
             metrics={metrics}
             assets={assets}
             gifs={gifs}
+            failedGifs={failedGifs}
             videos={videos}
             failedVideos={failedVideos}
             deckPath={path}
@@ -2320,7 +2326,6 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
           doc={doc}
           metrics={metrics}
           assets={assets}
-          gifs={gifs}
           path={path}
           scope={scope}
           startAt={Math.max(0, slideStopIndex(sequence(deck), presentFrom))}
