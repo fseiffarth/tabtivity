@@ -11512,6 +11512,8 @@ export const dict: Dict = {
   "deckPresenter.allSlidesAria": "Todas las diapositivas",
   "deckPresenter.skippedTitle": "Omitida en la charla",
   "deckPresenter.gotoSlide": "Ir a la diapositiva {n}…",
+  "deckPresenter.gotoTitle": "Ir a la diapositiva: haz clic, escribe su número, Intro",
+  "deckPresenter.gotoFieldAria": "Número de diapositiva (como en la vista general)",
   "deckPresenter.slideOfTotal": "Diapositiva {pos} / {total}",
   "deckPresenter.buildSuffix": "compilación {n}",
   "deckPresenter.overlaySuffix": "paso {n} / {total}",

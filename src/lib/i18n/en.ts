@@ -11947,6 +11947,8 @@ export const enSource = {
   "deckPresenter.allSlidesAria": "All slides",
   "deckPresenter.skippedTitle": "Skipped in the talk",
   "deckPresenter.gotoSlide": "Go to slide {n}…",
+  "deckPresenter.gotoTitle": "Go to slide: click, type its number, Enter",
+  "deckPresenter.gotoFieldAria": "Slide number to go to (as in the overview)",
   "deckPresenter.slideOfTotal": "Slide {pos} / {total}",
   "deckPresenter.buildSuffix": "build {n}",
   "deckPresenter.overlaySuffix": "step {n} / {total}",

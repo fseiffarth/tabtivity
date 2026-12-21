@@ -20,7 +20,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { serializeDeck } from "../../lib/viewers/deck/sidecar";
 import { emptyDeck, blankSlide } from "../../lib/viewers/deck/model";
 import { BRAND, NAMES } from "../../lib/brand";
@@ -172,6 +172,32 @@ describe("reopening a deck", () => {
     });
     expect(screen.getByText("1 / 2")).toBeTruthy();
     expect(recallDeckSlide(DECK_PATH, null)).toBe("s1");
+  });
+
+  it("goes to a slide number typed into the toolbar's counter", async () => {
+    localStorage.clear();
+    files.set(DECK_PATH, twoSlides());
+    await mountDeck();
+    await act(async () => {
+      fireEvent.click(screen.getByText("1 / 2"));
+    });
+    const field = screen.getByLabelText("Slide number to go to (as in the overview)") as HTMLInputElement;
+    expect(field.value).toBe("1");
+    await act(async () => {
+      fireEvent.change(field, { target: { value: "9" } });
+      fireEvent.keyDown(field, { key: "Enter" });
+    });
+    // Out of range: the field closes and the slide stays.
+    expect(screen.getByText("1 / 2")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByText("1 / 2"));
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText("Slide number to go to (as in the overview)"), { target: { value: "2" } });
+      fireEvent.keyDown(screen.getByLabelText("Slide number to go to (as in the overview)"), { key: "Enter" });
+    });
+    expect(screen.getByText("2 / 2")).toBeTruthy();
+    expect(recallDeckSlide(DECK_PATH, null)).toBe("s2");
   });
 
   it("opens on the first slide when the remembered one is gone", async () => {

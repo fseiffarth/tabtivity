@@ -345,6 +345,9 @@ export function DeckPresenter({
       <PresenterBar
         pos={pos + 1}
         total={total}
+        slide={stop.slide + 1}
+        slides={deck.slides.length}
+        onGoto={(slide) => run({ kind: "goto", slide })}
         notesOpen={notesOpen}
         grid={grid}
         audienceOpen={audience !== null}

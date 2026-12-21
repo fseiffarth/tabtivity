@@ -175,6 +175,10 @@ Switch on **Deck presenter** in **Settings → System → Experimental**. Then:
 
 - Press **?** (or the keyboard button in the bar) to see every shortcut. Esc
   or a click outside closes the list.
+- To jump to a slide, click the slide counter in the bar, type the slide's
+  number (as in the overview) and press Enter; Esc leaves it. Typing the
+  number and Enter with the bar hidden does the same. The counter in the
+  editor's toolbar takes a number the same way.
 - **Esc** closes the topmost thing first: the laser or marker (then a Focus
   or Zoom box), the shortcut list, a slide number you were typing, the
   overview, a blank screen. It ends the talk only when nothing is open.

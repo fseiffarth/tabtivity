@@ -911,6 +911,36 @@
   color: var(--text-secondary);
 }
 
+/* A button (a click types a slide number), drawn as the plain counter. */
+button.deck-slide-counter {
+  padding: 0 var(--space-1);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: var(--cur-text, text);
+}
+
+button.deck-slide-counter:hover:not(:disabled) { background: var(--bg-hover); }
+
+/* `SlideNumberField` while typing, in the editor's toolbar and the speaker's bar. */
+.deck-goto-field {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+}
+
+.deck-goto-field input {
+  height: 20px;
+  padding: 0 var(--space-1);
+  color: var(--text-primary);
+  background: var(--bg-input, transparent);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  text-align: center;
+}
+
 /* A text box shorter than its text. A hairline, not a banner: it is an
    authoring nudge, and the author is looking at the box already. */
 .deck-text-overflow {
@@ -1516,7 +1546,8 @@
   transition: opacity var(--transition);
 }
 
-.deck-presenter-bar:hover { opacity: 1; }
+.deck-presenter-bar:hover,
+.deck-presenter-bar:focus-within { opacity: 1; }
 
 /* The marker/laser toolbar sits at the slide area's bottom-right, but the bar
    is centred on the whole window and drawn above it: with the notes column
@@ -1546,6 +1577,12 @@
   font-size: var(--text-sm);
   color: rgba(255, 255, 255, 0.8);
   font-variant-numeric: tabular-nums;
+}
+
+/* The counter turned into a slide-number field (`SlideNumberField`). */
+.deck-goto-field.deck-presenter-pos input {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.12);
 }
 
 /* --- presenter: shortcut list (`?`) --- */

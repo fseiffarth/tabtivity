@@ -5,7 +5,7 @@
  * clicker waking a blanked screen without moving the talk.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { type Deck, blankSlide, emptyDeck, sequence } from "../../lib/viewers/deck/model";
 import { PRESENT_NAV, PRESENT_READY, keyToAction, presentSeedEvent, presentStateEvent } from "../../lib/viewers/deck/present";
 import { fake, install } from "../helpers/fakeMedia";
@@ -285,6 +285,42 @@ describe("DeckPresenter speaker view", () => {
     expect(document.querySelector(".deck-presenter-goto")).toBeNull();
     await key("3");
     expect(text(".deck-presenter-goto")).toContain("3");
+  });
+
+  it("goes to a slide typed into the bar's counter, without the digits reaching the talk keys", async () => {
+    const onClose = vi.fn();
+    await present(onClose);
+    await key("n");
+    await click(document.querySelector(".deck-presenter-bar .deck-presenter-pos"));
+    const field = document.querySelector<HTMLInputElement>(".deck-goto-field input");
+    expect(field?.value).toBe("1");
+    expect(text(".deck-goto-field")).toContain("/ 4");
+    await act(async () => {
+      fireEvent.change(field!, { target: { value: "4x" } });
+    });
+    expect(field!.value).toBe("4");
+    await act(async () => {
+      fireEvent.keyDown(field!, { key: "4" });
+    });
+    // The window's goto prompt did not pick the digit up.
+    expect(document.querySelector(".deck-presenter-goto")).toBeNull();
+    await act(async () => {
+      fireEvent.keyDown(field!, { key: "Enter" });
+    });
+    expect(document.querySelector(".deck-goto-field")).toBeNull();
+    // Overview slide 4 is the talk's third (slide 2 is skipped).
+    expect(text(".deck-presenter-notes-head")).toContain("Slide 3 / 3");
+
+    // Esc leaves the field and does not end the talk.
+    await click(document.querySelector(".deck-presenter-bar .deck-presenter-pos"));
+    const again = document.querySelector<HTMLInputElement>(".deck-goto-field input");
+    expect(again?.value).toBe("4");
+    await act(async () => {
+      fireEvent.keyDown(again!, { key: "Escape" });
+    });
+    expect(document.querySelector(".deck-goto-field")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(text(".deck-presenter-notes-head")).toContain("Slide 3 / 3");
   });
 
   it("browses the grid without moving the talk, and Enter commits", async () => {

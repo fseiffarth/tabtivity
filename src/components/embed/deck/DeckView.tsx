@@ -156,6 +156,7 @@ import { useUnsavedWork } from "../../../lib/window/unsavedWork";
 import { usePaneSleepHold } from "../../../lib/sleepWhenHidden";
 import { useDiskReloadPoll } from "../../../lib/useDiskReloadPoll";
 import { ArrowUpRightIcon, ChevronLeftIcon, ChevronRightIcon, PlayIcon, WindowIcon } from "../../common/icons/Icon";
+import { SlideNumberField } from "./SlideNumberField";
 import { useDialogs } from "../../common/PromptDialogs";
 import { FloatingBanners } from "../../common/FloatingBanners";
 import { useNearView } from "./useNearView";
@@ -1777,9 +1778,18 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
         >
           <ChevronLeftIcon />
         </button>
-        <span className="deck-slide-counter" aria-live="polite">
-          {deck.slides.length ? `${slideIndex + 1} / ${deck.slides.length}` : "0 / 0"}
-        </span>
+        <SlideNumberField
+          className="deck-slide-counter"
+          label={<span aria-live="polite">{deck.slides.length ? `${slideIndex + 1} / ${deck.slides.length}` : "0 / 0"}</span>}
+          current={slideIndex + 1}
+          count={deck.slides.length}
+          onGo={(i) => {
+            setSlideIndex(i);
+            setSelection(new Set());
+          }}
+        >
+          <UntestedTag id="deckPresenter.gotoField" />
+        </SlideNumberField>
         <button
           className="file-viewer-zoom-btn"
           disabled={slideIndex >= deck.slides.length - 1}

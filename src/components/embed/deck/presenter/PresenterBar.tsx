@@ -17,10 +17,17 @@ import {
   VolumeOffIcon,
 } from "../../../common/icons/Icon";
 import { UntestedTag } from "../../../common/UntestedTag";
+import { SlideNumberField } from "../SlideNumberField";
 
 export interface PresenterBarProps {
   pos: number;
   total: number;
+  /** The slide on screen by its overview number (1-based), and how many the
+   *  overview has: what the goto field fills in and counts against. */
+  slide: number;
+  slides: number;
+  /** Go to a slide by its overview index (0-based). */
+  onGoto: (slide: number) => void;
   notesOpen: boolean;
   grid: boolean;
   audienceOpen: boolean;
@@ -48,9 +55,15 @@ export function PresenterBar(p: PresenterBarProps) {
       <button onClick={p.onPrev} title={t("deckPresenter.previousTitle")} aria-label={t("deckPresenter.previousAria")}>
         <ChevronLeftIcon />
       </button>
-      <span className="deck-presenter-pos">
-        {p.pos} / {p.total}
-      </span>
+      <SlideNumberField
+        className="deck-presenter-pos"
+        label={`${p.pos} / ${p.total}`}
+        current={p.slide}
+        count={p.slides}
+        onGo={p.onGoto}
+      >
+        <UntestedTag id="deckPresenter.gotoField" />
+      </SlideNumberField>
       <button onClick={p.onNext} title={t("deckPresenter.nextTitle")} aria-label={t("deckPresenter.nextAria")}>
         <ChevronRightIcon />
       </button>
