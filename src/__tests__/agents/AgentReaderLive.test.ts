@@ -239,6 +239,39 @@ const AGY_SIGN_IN = [
   "   ↑/↓ Navigate · enter Select",
 ];
 
+/** Antigravity's first-run color scheme step at a wide pane, laid out from
+ * the user's screenshot (2026-12-15): the preview box beside the list. */
+const AGY_COLOR_SCHEME = (() => {
+  const beside = (left: string, inner = "") => `${left.padEnd(30)}│ ${inner.padEnd(50)} │`;
+  return [
+    "     ▄▀▀▄",
+    "  ▄▀▀    ▀▀▄",
+    "",
+    "Welcome to Antigravity CLI!",
+    "",
+    `${"Choose your color scheme:".padEnd(30)}┌${"─".repeat(52)}┐`,
+    beside("", "> you: add a greeting function"),
+    beside("  > terminal"),
+    beside("    light", "  Here's the change:"),
+    beside("    solarized light"),
+    beside("    colorblind-friendly light", "3     import \"fmt\""),
+    beside("    dark", "4"),
+    beside("    solarized dark", "5  -  func main() {"),
+    beside("    colorblind-friendly dark", "5  +  func greet(name string) {"),
+    beside("    tokyo night", "6  +      fmt.Printf(\"Hello, %s!\\n\", name)"),
+    beside("", "7     }"),
+    beside("", "▾ Thought Process"),
+    beside("", "⚙ tool: write_file main.go"),
+    beside("", "• dim: press Enter to continue"),
+    `${"".padEnd(30)}└${"─".repeat(52)}┘`,
+    "",
+    "    [Next]",
+    "",
+    "  ↑/↓ Navigate · enter Confirm",
+    `${"".padEnd(120)}auto · Gemini 4 Hydrogen · high`,
+  ];
+})();
+
 describe("the desktop Reader's live screen", () => {
   it("reads a question beside the fullscreen diff panel without the panel", () => {
     const live = readReaderLive(plainBuffer(DIFF_PANEL_QUESTION), "Claude", 130);
@@ -321,6 +354,35 @@ describe("the desktop Reader's live screen", () => {
       "  ◯ general-purpose  Finding SetMesh callers                  4m 9s · ↓ 127.2k tokens",
       "  ◯ general-purpose  Reading SPM_PlaceableMaster source       2m 8s · ↓ 111.9k tokens",
       "  ↓ 3 more",
+    ];
+    const live = readReaderLive(plainBuffer(rows), "Claude", 120);
+    expect(live.stray).toBe(false);
+    expect(live.question).toBeNull();
+    expect(live.status?.mode).toBe("auto");
+  });
+
+  it("reads an idle box over a long list of background tasks as the input frame, not a stray screen", () => {
+    // 24 background tasks: the list draws a task's rows with no marker of their
+    // own under main. Read as the end of the list, the box sat past the frame
+    // window and the chat pointed at the terminal.
+    const rule = "─".repeat(120);
+    const rows = [
+      "✻ Waiting for 5 background agents to finish",
+      "",
+      `${"─".repeat(100)} SkiParkManager5.8 ─`,
+      "❯ ",
+      rule,
+      "  ⏵⏵ auto mode on · 24 background tasks · ↓ to manage",
+      "",
+      "  ● main",
+      "                Waiting for Shipping build                           50m 31s · ↓ 91.1k tokens",
+      "                waiting on 1 shell · Pause menu spike, localisation · since 11:11",
+      "                Waiting for imp_Grid4573.run.txt                     50m 31s · ↓ 234.2k tokens",
+      "                Waiting for editor build exit                        50m 30s · ↓ 73.9k tokens",
+      "                waiting on 1 shell · Editor checks · since 11:02",
+      "                Reading the hygiene lane's report                    44m 33s · ↓ 120.4k tokens",
+      "                Writing 22-third-party-licences.md                   37m 7s · ↓ 98.2k tokens",
+      "  ↓ 17 more",
     ];
     const live = readReaderLive(plainBuffer(rows), "Claude", 120);
     expect(live.stray).toBe(false);
@@ -727,6 +789,75 @@ describe("the desktop Reader's live screen", () => {
     expect(live.question?.title).toBe("Accessing workspace:");
   });
 
+  it("reads 2.1.353's short folder and repository trust questions", () => {
+    // Captured on 2.1.353 (`startup.py trust`, `repo_trust.py sub_skills`, 110×36): the rules, hooks and
+    // settings lists are gone; the repository question is the one a trusted folder inside an untrusted
+    // git repository gets, and `No, exit` or `No, continue without trusting the repository` is highlighted.
+    const folder = [
+      "─".repeat(60),
+      " Trust this folder?",
+      "",
+      " /home/user/projects/a",
+      "",
+      " Files here can run code without asking. Learn more",
+      "",
+      " ❯ No, exit",
+      "   Yes, I trust this folder",
+      "",
+      " enter to confirm · esc to cancel",
+    ];
+    const live = readReaderLive(plainBuffer(folder), "Claude", 60);
+    expect(live.question?.title).toBe("Trust this folder?");
+    expect(live.question?.options.map((option) => option.label)).toEqual(["No, exit", "Yes, I trust this folder"]);
+    expect(live.ask).toContain("/home/user/projects/a");
+
+    const repo = [
+      "─".repeat(60),
+      " Trust this repository?",
+      "",
+      " /home/user/projects",
+      "",
+      " An earlier Yes doesn't cover it.",
+      " Files here can run code without asking. Learn more",
+      "",
+      " ❯ No, continue without trusting the repository",
+      "   Yes, I trust this repository",
+      "",
+      " enter to confirm · esc to cancel",
+    ];
+    const repoLive = readReaderLive(plainBuffer(repo), "Claude", 60);
+    expect(repoLive.question?.title).toBe("Trust this repository?");
+    expect(repoLive.question?.options.map((option) => option.label)).toEqual([
+      "No, continue without trusting the repository",
+      "Yes, I trust this repository",
+    ]);
+    expect(repoLive.question?.current).toBe(0);
+    expect(answerKeys(repoLive.question!, repoLive.question!.options[1])).toEqual(["\u001b[B", "\r"]);
+  });
+
+  it("reads 2.1.354's resume and memory notices as an idle box, not a question", () => {
+    // Captured on 2.1.354 (`resume_open.py open` and `memory`, 110×36): `--resume <id>` while the
+    // session is still open in another tmux pane prints a `∷` line, and a MEMORY.md over 200 lines a
+    // `⚠` line at start-up. Both are transcript lines above the box; a first prompt still goes.
+    const rows = [
+      "⚠ Auto-memory’s MEMORY.md is over 200 lines · the end won’t load · ask Claude to move detail to topic files",
+      "❯ first turn",
+      "● stub answer done",
+      "✻ Churned for 0s · done 21:37",
+      "∷ This conversation is also open in tmux pane p:@0.%0 ",
+      "  (/home/user/projects/a), and the two can't see each other's work",
+      `${" ".repeat(90)}◐ medium · /effort`,
+      "─".repeat(110),
+      "❯  ",
+      "─".repeat(110),
+      "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents",
+    ];
+    const live = readReaderLive(plainBuffer(rows), "Claude", 110);
+    expect(live.question).toBeNull();
+    expect(live.stray).toBe(false);
+    expect(live.status).toMatchObject({ mode: "auto", effort: "medium" });
+  });
+
   it("reads no unnumbered dialog without its footer, or under an input box", () => {
     const rows = TRUST_FOLDER.slice(0, -4);
     expect(readReaderLive(plainBuffer(rows), "Claude", 60).question).toBeNull();
@@ -826,6 +957,18 @@ describe("the desktop Reader's live screen", () => {
     expect(answerKeys(codex.question!, codex.question!.options[2])).toEqual(["\u001b[B", "\u001b[B", "\r"]);
     const agy = readReaderLive(plainBuffer(AGY_SIGN_IN), "Antigravity", 120);
     expect(agy.question?.options.map((option) => option.label)).toEqual(["Google OAuth", "Use a Google Cloud project"]);
+    // Its color scheme step: unnumbered rows under the box's own `>`, a
+    // preview box beside them at a wide pane (the user's screenshot).
+    const scheme = readReaderLive(plainBuffer(AGY_COLOR_SCHEME), "Google Antigravity", 160);
+    expect(scheme.stray).toBe(false);
+    expect(scheme.question?.options.map((option) => option.label)).toEqual([
+      "terminal", "light", "solarized light", "colorblind-friendly light",
+      "dark", "solarized dark", "colorblind-friendly dark", "tokyo night",
+    ]);
+    expect(scheme.ask).toEqual(["Choose your color scheme:"]);
+    expect(scheme.context).toEqual([]);
+    expect(scheme.status).toEqual({ mode: "auto", model: "Gemini 4 Hydrogen", effort: "high" });
+    expect(answerKeys(scheme.question!, scheme.question!.options[4])).toEqual(["\u001b[B", "\u001b[B", "\u001b[B", "\u001b[B", "\r"]);
     // A page that takes typed words is shown, never taken for the input box.
     const key = readReaderLive(plainBuffer(CODEX_KEY_PAGE), "Codex", 120);
     expect(key.question).toBeNull();

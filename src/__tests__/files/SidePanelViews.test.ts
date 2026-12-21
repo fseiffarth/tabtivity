@@ -6,6 +6,7 @@
  */
 import { describe, it, expect } from "vitest";
 import {
+  SIDE_PANEL_VIEWS,
   availableSidePanelViews,
   sidePanelViewAvailable,
   type SidePanelViewGates,
@@ -47,5 +48,26 @@ describe("side panel views", () => {
     expect(storedSidePanelView("assistant")).toBe("files");
     expect(storedSidePanelView(undefined)).toBe("files");
     expect(storedSidePanelView("git")).toBe("git");
+  });
+
+  it("keeps the table in the rail's order, in three contiguous groups", () => {
+    expect(SIDE_PANEL_VIEWS.map((d) => d.view)).toEqual([
+      "files", "git", "remarks", "todo", "orange",
+      "agents", "windows", "sessions", "jobs",
+      "clis", "archive",
+    ]);
+    const groups = SIDE_PANEL_VIEWS.map((d) => d.group);
+    expect(groups).toEqual([
+      "project", "project", "project", "project", "project",
+      "running", "running", "running", "running",
+      "app", "app",
+    ]);
+  });
+
+  it("a scope's offered views keep the table's order, so the slot keys 1-9 follow it", () => {
+    const all = availableSidePanelViews({ ...REMOTE, slurm: true, remarks: true, todo: true });
+    expect(all.map((d) => d.view)).toEqual(SIDE_PANEL_VIEWS.map((d) => d.view));
+    // Slot keys exist for the first nine: Jobs is the ninth, CLIs and Archive have none.
+    expect(all[8].view).toBe("jobs");
   });
 });

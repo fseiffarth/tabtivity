@@ -3,15 +3,23 @@ import { normalizeUiStyle, useSettingsStore } from "../stores/settings";
 import type { UiStyle } from "../types";
 
 /**
- * The interface this window paints (`Settings.ui_style`): `"classic"` until
- * the settings load and whenever the value is anything but `"lantern"`.
- * Lantern chrome renders only under `useUiStyle() === "lantern"` and returns
+ * The interface this window paints (`Settings.ui_style`): Lantern unless the
+ * value is `"classic"`. Until the settings load it follows what `index.html`
+ * pre-painted from the cache, so a Classic window renders no Lantern chrome
+ * for a moment. Lantern chrome renders only under `useUiStyle() === "lantern"` and returns
  * `null` otherwise, so Classic's DOM stays what it was
  * (`docs/context/lantern_ui.md`). Every window follows a change: popouts
  * refresh their store through `listenSettingsChanged`.
  */
 export function useUiStyle(): UiStyle {
-  return useSettingsStore((s) => normalizeUiStyle(s.settings?.ui_style));
+  return useSettingsStore((s) =>
+    s.settings ? normalizeUiStyle(s.settings.ui_style) : prePaintedUiStyle(),
+  );
+}
+
+/** What `index.html` put on `<html>` before the settings loaded. */
+function prePaintedUiStyle(): UiStyle {
+  return document.documentElement.getAttribute("data-ui") === "lantern" ? "lantern" : "classic";
 }
 
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";

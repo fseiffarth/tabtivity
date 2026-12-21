@@ -68,7 +68,7 @@ function dropTarget(id: HeaderItemId, x: number, order: readonly string[] | unde
 }
 
 /**
- * A drag over the ‹ chevron folds the icon, at the end of the folded stretch.
+ * A drag over the › chevron folds the icon, at the end of the folded stretch.
  * Collapsed, that stretch has no boxes to drop between, so the chevron is the
  * only way into it — and reaching it opens the stretch for the rest of the drag
  * (`foldPeek`), so the pointer can go on to a spot among the folded icons.
@@ -83,14 +83,14 @@ function overFoldToggle(id: HeaderItemId, x: number): Target | null {
 }
 
 /**
- * One top-bar item and its place: pinned in the bar, or folded behind the ‹
+ * One top-bar item and its place: pinned in the bar, or folded behind the ›
  * chevron of `StatusCluster`. Right-clicking the item chooses (the setting is
  * `header_pins`, defaults in `lib/headerPins`).
  *
  * Dragging an icon sideways reorders it (`header_order`), also across the
  * bar's stretches: into the cluster's folded stretch it folds, out of it it
  * pins (`header_pins`), and between the bar's run and the cluster it changes
- * group. The ‹ chevron is the folded stretch's door: a drag that reaches it
+ * group. The › chevron is the folded stretch's door: a drag that reaches it
  * opens the folded icons until the drag ends, and a drop on it folds the icon
  * (`overFoldToggle`). It is pointer-based like the tab drag: HTML5 DnD is unreliable on
  * WebKitGTK, and the release is handled by a listener bound at pointerdown, the

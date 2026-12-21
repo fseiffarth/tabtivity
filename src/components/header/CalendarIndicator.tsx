@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useBarHidden } from "../../lib/projects/barHidden";
 import {
   calendarColor,
   dayAgenda,
@@ -62,6 +63,9 @@ const TICK_MS = 60_000;
  */
 export function CalendarIndicator() {
   const t = useT();
+  // Hide mode is also the presenting switch: no counts or titles on show, and
+  // no list opening on a hover or focus.
+  const hideMode = useBarHidden().solo;
   const use24h = useUse24h();
   const enabled = useSettingsStore((s) => s.settings?.calendar_global_app ?? true);
   const events = useCalendarStore((s) => s.events);
@@ -159,6 +163,13 @@ export function CalendarIndicator() {
 
   const count = eventsLeftToday(events, calendars, now);
   const label = count > 0 ? t("calendar.indicatorLeft", { count }) : t("calendar.indicator");
+  // Today's next timed occurrence (or the one under way), written beside the
+  // glyph where the bar has room for it (shell.css: the status bar's own run,
+  // widest tier only); it stands in for the badge there.
+  const next = days[0]?.occurrences.find((occ) => !occ.allDay && !occurrenceEnded(occ, now));
+  const nextText = next && !hideMode
+    ? `${formatTime(timePart(next.start), use24h)} ${next.title || t("calendar.untitled")}`
+    : null;
 
   const reveal = () => {
     window.clearTimeout(closeTimer.current);
@@ -178,14 +189,14 @@ export function CalendarIndicator() {
        what makes a menu hanging below the button walkable into at all. */
     <div
       className="global-apps-menu calendar-indicator no-drag"
-      onMouseEnter={reveal}
+      onMouseEnter={hideMode ? undefined : reveal}
       onMouseLeave={scheduleClose}
     >
       <button
         type="button"
         className="global-apps-menu-btn calendar-indicator-btn"
-        title={label}
-        aria-label={label}
+        title={nextText ? `${label}\n${nextText}` : label}
+        aria-label={nextText ? `${label} — ${nextText}` : label}
         aria-pressed={overlayOpen}
         aria-haspopup="menu"
         aria-expanded={menuOpen}
@@ -201,10 +212,15 @@ export function CalendarIndicator() {
         }}
         // Keyboard reach: tabbing to the button is the one way in that no
         // pointer will ever open, and Escape is its way back out.
-        onFocus={reveal}
+        onFocus={hideMode ? undefined : reveal}
       >
         <CalendarGlyph className="calendar-indicator-icon" />
-        {count > 0 && (
+        {nextText && (
+          <span className="calendar-indicator-next" aria-hidden="true">
+            {nextText}
+          </span>
+        )}
+        {count > 0 && !hideMode && (
           <span className="calendar-indicator-badge" aria-hidden="true">
             {count > 99 ? "99+" : count}
           </span>

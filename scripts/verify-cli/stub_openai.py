@@ -71,7 +71,10 @@ class H(BaseHTTPRequestHandler):
         self.send_response(200); self.send_header('content-type','text/event-stream'); self.send_header('cache-control','no-cache'); self.send_header('connection','close'); self.end_headers()
         def chunk(delta,finish=None):
             o={'id':'c1','object':'chat.completion.chunk','created':int(time.time()),'model':'stub','choices':[{'index':0,'delta':delta,'finish_reason':finish}]}
-            if finish: o['usage']={'prompt_tokens':100,'completion_tokens':10,'total_tokens':110}
+            if finish:
+                o['usage']={'prompt_tokens':100,'completion_tokens':10,'total_tokens':110}
+                # `STUB_CACHED=<n>` reports n of the 100 prompt tokens as a cache hit (OpenCode 2.6 shows the hit rate).
+                if os.environ.get('STUB_CACHED'): o['usage']['prompt_tokens_details']={'cached_tokens':int(os.environ['STUB_CACHED'])}
             self.wfile.write(b'data: '+json.dumps(o).encode()+b'\n\n'); self.wfile.flush()
         chunk({'role':'assistant','content':''})
         if ntool<len(seq):
@@ -115,7 +118,8 @@ class H(BaseHTTPRequestHandler):
                 inner=[i.get('name') for i in t.get('tools',[])] if t.get('type')=='namespace' else [t.get('name')]
                 tools+=[n if t.get('type')!='namespace' or t.get('name')=='functions' else f"{t.get('name')}.{n}" for n in inner if n]
         rec={'path':self.path,'tools':tools,'prompt':prompt[-300:],'last_role':(items[-1].get('role') or items[-1].get('type')) if items else None,
-             'tool_results':[str(x.get('output'))[:700] for x in outs]}
+             'tool_results':[str(x.get('output'))[:700] for x in outs],
+             'marks':sorted(set(re.findall(r'STUBMARK-[A-Z0-9-]+',json.dumps(d))))}
         log.write(json.dumps(rec)+'\n')
         if self.fail(prompt): return
         seq=[]

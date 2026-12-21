@@ -476,7 +476,6 @@ export function PromptChart({ scope, active, tabs, stateOf }: Props) {
       model: newTabModel,
       customAgents,
       cwd: project ? resolveProjectDirectory(project) : "",
-      projectName: project?.name ?? "",
       t,
     });
     return { tab: addTabToScope(scope, spec.tab), preface: spec.preface };

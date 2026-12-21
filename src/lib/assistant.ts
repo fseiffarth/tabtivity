@@ -50,6 +50,13 @@ export interface AssistantLaunch {
   model?: string | null;
 }
 
+/** Tabby is one chat per device: a chat a phone made carries that phone's
+ *  `assistantDevice`, and the desktop's view, Relaunch, warm start and Beam
+ *  `?` work on the desktop's own chats, the ones with none. */
+export function isDesktopAssistantChat(tab: { assistantDevice?: string }): boolean {
+  return !tab.assistantDevice;
+}
+
 /** A persisted `assistant` block read defensively (the layout is a file on
  *  disk): `cli` a non-empty string, `model` a string or absent. Anything else
  *  is no launch. The backend validates the cli and the model again before it
@@ -245,9 +252,11 @@ export function cliBlock(cli: AssistantCliOption, options: AssistantOptions): Cl
   return cli.signedIn === false ? "signIn" : null;
 }
 
-/** `model` is required for a local CLI. */
-export function assistantNewChat(cli: string, model?: string | null): Promise<AssistantNewChat> {
-  return invoke<AssistantNewChat>("assistant_new_chat", { cli, model: model ?? null });
+/** `model` is required for a local CLI. `device` is the paired phone a chat is
+ *  made for (the window answering a phone's create passes the id the sidecar
+ *  stamped); absent is the desktop's own chat. */
+export function assistantNewChat(cli: string, model?: string | null, device?: string | null): Promise<AssistantNewChat> {
+  return invoke<AssistantNewChat>("assistant_new_chat", { cli, model: model ?? null, ...(device ? { device } : {}) });
 }
 
 /** `kind`: `searxng` (needs `url`), `ollama` (needs a stored or given `key`) or

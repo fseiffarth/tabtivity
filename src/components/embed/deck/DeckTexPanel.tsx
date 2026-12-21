@@ -1,6 +1,7 @@
 /**
- * The deck-wide index of TeX figures — every image object with a `texSrc`,
- * across every slide, in one clickable list.
+ * The deck's TeX mode: the current slide's own LaTeX on top when its base page
+ * came from a `.tex` (`DeckSlideTex`), then the deck-wide index of TeX figures —
+ * every image object with a `texSrc`, across every slide, in one clickable list.
  *
  * Exists because double-clicking a figure on the stage only reaches whichever
  * one is on the CURRENT slide. A talk with a dozen formulas scattered across
@@ -8,6 +9,7 @@
  * figure" without hunting for it first — this mode is that hunt, done once.
  */
 
+import type { ReactNode } from "react";
 import type { Deck, ImageObject } from "../../../lib/viewers/deck/model";
 import { useT } from "../../../lib/i18n";
 import { basename } from "../../../lib/paths";
@@ -30,6 +32,8 @@ export function texFigures(deck: Deck): TexFigureEntry[] {
 
 export interface DeckTexPanelProps {
   deck: Deck;
+  /** The current slide's own LaTeX (`DeckSlideTex`), above the figure index. */
+  slideSource?: ReactNode;
   /** Select this slide + object on the stage, without leaving TeX mode. */
   onJump: (slideIndex: number, objectId: string) => void;
   onEditTex: (obj: ImageObject) => void;
@@ -37,12 +41,13 @@ export interface DeckTexPanelProps {
   texBusyIds?: ReadonlySet<string>;
 }
 
-export function DeckTexPanel({ deck, onJump, onEditTex, onRecompileTex, texBusyIds }: DeckTexPanelProps) {
+export function DeckTexPanel({ deck, slideSource, onJump, onEditTex, onRecompileTex, texBusyIds }: DeckTexPanelProps) {
   const t = useT();
   const entries = texFigures(deck);
 
   return (
-    <div className="deck-inspector deck-tex-panel">
+    <div className={`deck-inspector deck-tex-panel${slideSource ? " with-slide-source" : ""}`}>
+      {slideSource}
       <div className="deck-inspector-head">{t("deckTexPanel.title")}</div>
       {entries.length === 0 ? (
         <p className="deck-inspector-empty">{t("deckTexPanel.empty")}</p>

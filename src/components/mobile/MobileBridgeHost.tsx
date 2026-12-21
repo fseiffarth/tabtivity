@@ -2,6 +2,8 @@ import { useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { subscribeTauri } from "../../hooks/useTauriListener";
+import { liveTalks, watchDeckRemote } from "../../stores/deckRemote";
+import { DECK_REMOTE_CMD, type RemoteCommand } from "../../lib/viewers/deck/present";
 import { restoreProjectScope, useProjectsStore } from "../../stores/projects";
 import { localChoiceRows } from "./localChoiceRows";
 import { BOX_SCOPE_PREFIX, boxMembersOfScope, boxScopeId, hydrateBoxScopeFromDisk, useBoxesStore } from "../../stores/boxes";
@@ -34,7 +36,8 @@ import { wakeAgentTab } from "../../stores/agents/agentTabStop";
 import { notePhoneSawTab } from "../../lib/agents/agentTabStopMarks";
 import { holdPhonePrompt } from "../../lib/agents/phoneHolds";
 import { noteInputFrom } from "../../lib/agents/inputFrom";
-import { answerMarkupQuestions, dismissMarkupQuestions, listMarkupQuestions, listMarkupTicks, MARKUP_MCP_CHANGED, reopenMarkupQuestions, type MarkupAnswer, type MarkupTick } from "../../lib/viewers/markupQuestions";
+import { answerMarkupAsk, dismissMarkupAsk, listTabMarkupAsks, listTabMarkupTicks, MARKUP_MCP_CHANGED, reopenMarkupAsk, type MarkupAnswer, type MarkupAnsweredTo, type MarkupTick } from "../../lib/viewers/markupQuestions";
+import { MARKUPS_CHANGED } from "../../lib/viewers/markups";
 import { markupErrorCode } from "../../lib/viewers/pdfMarkup";
 import { queuePromptForTab, sendCollectedPrompt, useAgentPromptsStore, type ProjectAgentPrompt, type SentAgentPrompt } from "../../stores/agents/agentPrompts";
 import { isSessionCommand } from "../../lib/agents/prompt/chart";
@@ -163,6 +166,9 @@ interface CreateRequest {
   /** A chat of the assistant scope: the opaque launch id `launch_options`
    *  listed under `assistant.launches`, alone. */
   assistant?: string;
+  /** With `assistant`: the paired phone the chat is made for (Tabby is one
+   *  chat per device); only the sidecar sets it, from the authenticated phone. */
+  assistant_device?: string;
   /** Start the agent on the stored provider API key (`TabEntry.apiKey`), as
    *  the desktop "+"'s "<agent> (API)" row does. */
   api_key?: boolean;
@@ -356,6 +362,8 @@ type DesktopRequest =
   | { type: "markup_questions"; request_id: string; project_id: string; tmux_session: string; path?: string | null }
   | { type: "markup_answer"; request_id: string; project_id: string; tmux_session: string; ask_id: string; answers: MobileMarkupAnswer[]; device_id?: string }
   | { type: "markup_dismiss"; request_id: string; project_id: string; tmux_session: string; ask_id: string }
+  | { type: "present_state"; request_id: string; project_id: string }
+  | { type: "present_step"; request_id: string; project_id: string; talk: string; action: PresentRemoteAction; from?: number | null }
   | { type: "refresh"; request_id: string; project_id?: string | null; slices: string[] }
   | { type: "local_models"; request_id: string }
   | { type: "local_model_mutate"; request_id: string; action: LocalModelAction }
@@ -402,10 +410,38 @@ type DesktopResponse =
   | { status: "worktree_moved"; moved: "carried" | "fresh" }
   | { status: "attached"; attachment: InboxAttachment }
   | { status: "markup_questions"; asks: MobileMarkupAsk[]; ticks: MarkupTick[] }
+  | { status: "present_state"; talks: MobilePresentTalk[] }
   | ({ status: "local_models" } & MobileLocalModelList)
   | Extract<MobileVpnResponse, { status: "vpn" }>
   | { status: "cli_overview"; clis: CliOverviewRow[] }
   | { status: "error"; code: string; message: string };
+
+/** The five presses the phone's clicker may send a deck presenter
+ * (`protocol::PresentAction`); never end, goto or the grid. */
+export type PresentRemoteAction = "next" | "prev" | "next_slide" | "prev_slide" | "black";
+
+/** One talk a deck presenter runs, as the phone's clicker reads it
+ * (`protocol::MobilePresentTalk`, camelCase on every hop): an opaque talk id
+ * and the deck's leaf name — never a path or a project id. `stop` is the stop
+ * index the phone echoes back as `from`. The sidecar re-checks every field.
+ * `path` (the deck file) goes to the sidecar only, which matches it against
+ * the phone's deck token and never sends it on. */
+export interface MobilePresentTalk {
+  id: string;
+  name: string;
+  path?: string;
+  slide: number;
+  total: number;
+  step: number;
+  steps: number;
+  overlay?: number;
+  overlays?: number;
+  stop: number;
+  notes: string;
+  black: boolean;
+  elapsedMs: number;
+  paused: boolean;
+}
 
 /** One agent tab closed in the scope, as the phone's "Recently closed" row
  * shows it: the opaque id minted at close, never the session id. */
@@ -1024,7 +1060,7 @@ async function create(request: CreateRequest, t: ReturnType<typeof useT>): Promi
     if (request.agent_id || request.mode) {
       return { status: "error", code: "invalid_request", message: "Shell requests cannot name an agent or mode" };
     }
-    spec = buildStaticTabSpec(SHELL_ITEMS[0], cwd, scope.name, t);
+    spec = buildStaticTabSpec(SHELL_ITEMS[0], cwd, t);
   } else {
     const choices = await agentChoices();
     const choice = choices.find((entry) => entry.public.id === request.agent_id);
@@ -1059,10 +1095,10 @@ async function create(request: CreateRequest, t: ReturnType<typeof useT>): Promi
       const wt = (await worktreesOf(scope)).find((entry) => entry.id === request.worktree)?.worktree;
       if (!wt) return { status: "error", code: "worktree_not_found", message: "Worktree is unavailable" };
       spec = wt.is_main
-        ? buildStaticTabSpec(item, cwd, scope.name, t)
-        : worktreeAgentSpec(item, wt, scope.name, t);
+        ? buildStaticTabSpec(item, cwd, t)
+        : worktreeAgentSpec(item, wt, t);
     } else {
-      spec = buildStaticTabSpec(item, cwd, scope.name, t);
+      spec = buildStaticTabSpec(item, cwd, t);
     }
   }
   // A remote project's agent runs in the mirror (`cwd`), as the window runs
@@ -1152,7 +1188,7 @@ async function connectVpnInTerminal(
       cwd,
       localFile: scope.localFile,
       requestHash,
-      spec: { ...buildStaticTabSpec(SHELL_ITEMS[0], cwd, scope.name, t), label: "OpenVPN", initialInput: command },
+      spec: { ...buildStaticTabSpec(SHELL_ITEMS[0], cwd, t), label: "OpenVPN", initialInput: command },
     });
   } catch (error) {
     return { status: "error", code: "persist_failed", message: String(error) };
@@ -1199,7 +1235,7 @@ async function createOnHost(scope: MobileScope, request: CreateRequest, t: Retur
   if (request.mode && !choice.public.modes.includes(request.mode)) {
     return { status: "error", code: "unsupported_mode", message: "Agent mode is unavailable" };
   }
-  const spec: Omit<TabEntry, "key"> = { ...buildStaticTabSpec(choice.item, directory, scope.name, t), location };
+  const spec: Omit<TabEntry, "key"> = { ...buildStaticTabSpec(choice.item, directory, t), location };
   // The phone lists a host tab off its saved record, which keeps only a
   // resumable agent.
   if (!isResumableAgentTab(spec)) {
@@ -1266,6 +1302,7 @@ async function createAssistantChat(scope: MobileScope, request: CreateRequest): 
     scope.id !== ASSISTANT_SCOPE || request.kind !== "agent" || !request.assistant
     || request.agent_id || request.mode || request.worktree || request.cloud || request.task
     || request.sign_in || request.like_tab || request.teleport || request.local
+    || (request.assistant_device !== undefined && typeof request.assistant_device !== "string")
   ) {
     return invalid("A chat names its launch and nothing else");
   }
@@ -1279,7 +1316,9 @@ async function createAssistantChat(scope: MobileScope, request: CreateRequest): 
   await ensureAssistantScopeHydrated();
   let chat;
   try {
-    chat = await assistantNewChat(launch.cli, launch.model);
+    // The phone's own chat: the backend stamps it with the device the
+    // sidecar named, and lists it to that phone alone.
+    chat = await assistantNewChat(launch.cli, launch.model, request.assistant_device ?? null);
   } catch (error) {
     return { status: "error", code: assistantErrorCode(error) || "launch_failed", message: "The chat could not be started" };
   }
@@ -2861,15 +2900,16 @@ function markupTarget(projectId: string, tmuxSession: string): { projectId: stri
  * no path, for its Focus banner. The file goes as its leaf name; for the
  * banner also as its path, which only the sidecar reads (it hands the phone a
  * sealed files row instead). Beside them the marks the agent ticked off with
- * `markup_done` for the same file — none when this backend cannot list them
- * (a window running an older build). */
+ * `markup_done` for the same file. Both are read off the project's markup
+ * objects (`docs/markup_objects_plan.md` §2.4): the asks and ticks whose tab
+ * is this one — none when this backend cannot list them. */
 async function markupQuestionsFor(projectId: string, tmuxSession: string, path: string | undefined): Promise<DesktopResponse> {
   const key = markupTarget(projectId, tmuxSession);
   if ("status" in key) return key;
   if (!mobileScope(projectId)?.project) return { status: "markup_questions", asks: [], ticks: [] };
   const [asks, ticks] = await Promise.all([
-    listMarkupQuestions(key.projectId, key.target, path),
-    listMarkupTicks(key.projectId, key.target, path).catch((): MarkupTick[] => []),
+    listTabMarkupAsks(key.projectId, key.target, path),
+    listTabMarkupTicks(key.projectId, key.target, path).catch((): MarkupTick[] => []),
   ]);
   return {
     status: "markup_questions",
@@ -2902,20 +2942,21 @@ async function answerMarkupFromPhone(projectId: string, tmuxSession: string, ask
   const shaped: MarkupAnswer[] = answers.map((answer) => (typeof answer.other === "string"
     ? { options: answer.options ?? [], other: answer.other }
     : { options: answer.options ?? [] }));
-  let taken: { prompt: string; receipt: string };
+  let taken: MarkupAnsweredTo;
   try {
-    taken = await answerMarkupQuestions(key.projectId, key.target, askId, shaped);
+    taken = await answerMarkupAsk(key.projectId, askId, shaped);
   } catch (cause) {
     const code = markupErrorCode(cause);
     if (MARKUP_ASK_CODES.has(code)) return { status: "error", code, message: "The agent's questions did not take this answer" };
     throw cause;
   }
   try {
-    const { id } = await queuePromptForTab(key.projectId, key.target, taken.prompt, { phoneDevice });
+    // The tab that asked takes the prompt (the answer names it).
+    const { id } = await queuePromptForTab(key.projectId, taken.scheduleTargetId || key.target, taken.prompt, { phoneDevice });
     holdPhonePrompt(id);
   } catch {
     try {
-      await reopenMarkupQuestions(key.projectId, key.target, askId, taken.receipt);
+      await reopenMarkupAsk(key.projectId, askId, taken.receipt);
       return { status: "error", code: "delivery_failed", message: "The answer could not be queued; the questions are open again" };
     } catch {
       return { status: "error", code: "not_delivered", message: "The answer could not be queued, and the questions have closed" };
@@ -2929,7 +2970,7 @@ async function dismissMarkupFromPhone(projectId: string, tmuxSession: string, as
   const key = markupTarget(projectId, tmuxSession);
   if ("status" in key) return key;
   try {
-    await dismissMarkupQuestions(key.projectId, key.target, askId);
+    await dismissMarkupAsk(key.projectId, askId);
   } catch (cause) {
     const code = markupErrorCode(cause);
     if (MARKUP_ASK_CODES.has(code)) return { status: "error", code, message: "The agent's questions are no longer open" };
@@ -3257,6 +3298,42 @@ function markTabInput(projectId: string, tmuxSession: string, interrupt = false)
 // clipboard read and the inbox write, and answers a refusal with a wire code
 // the phone maps to a sentence.
 
+/** The deck presenters of one project the phone may see: running talks the
+ * window's registry holds (`stores/deckRemote`), for a project whose Mobile
+ * switch is on. Wire shape: no project id, no path — an opaque talk id and the
+ * deck's leaf name. */
+function presentStateFor(projectId: string): DesktopResponse {
+  if (!mobileScope(projectId)?.project) return { status: "present_state", talks: [] };
+  const talks = liveTalks(projectId).map((row): MobilePresentTalk => ({
+    id: row.talk,
+    name: row.name,
+    // For the sidecar only: it matches the phone's deck token and drops it.
+    ...(row.path ? { path: row.path } : {}),
+    slide: row.slide,
+    total: row.total,
+    step: row.step,
+    steps: row.steps,
+    ...(row.overlay !== undefined && row.overlays !== undefined ? { overlay: row.overlay, overlays: row.overlays } : {}),
+    stop: row.stop,
+    notes: row.notes,
+    black: row.black,
+    elapsedMs: Math.round(row.elapsedMs),
+    paused: row.paused,
+  }));
+  return { status: "present_state", talks };
+}
+
+/** One clicker press: only for a talk of this project that is still running
+ * (an unknown or another project's talk is `not_presenting`, the same words),
+ * relayed to that presenter on `DECK_REMOTE_CMD` — it applies `from` itself. */
+async function presentStep(projectId: string, talk: string, action: PresentRemoteAction, from?: number | null): Promise<DesktopResponse> {
+  const known = mobileScope(projectId)?.project && liveTalks(projectId).some((row) => row.talk === talk);
+  if (!known) return { status: "error", code: "not_presenting", message: "No deck is being presented" };
+  const command: RemoteCommand = { talk, action, ...(typeof from === "number" ? { from } : {}) };
+  await Promise.resolve(emit(DECK_REMOTE_CMD, command)).catch(() => undefined);
+  return { status: "seen" };
+}
+
 async function desktopImagesFor(projectId: string): Promise<DesktopResponse> {
   if (!mobileScope(projectId)) {
     return { status: "error", code: "project_ineligible", message: "Project is not enabled for Mobile access" };
@@ -3321,14 +3398,15 @@ export async function emitSchedulesChanged(): Promise<void> {
 
 /** A tab the Mobile host spawned asked or ticked (`markup_ask` /
  * `markup_done` in the host's own memory, `docs/headless_mcp_plan.md` phase
- * 1b): ring the event the markup views already re-read on, as the window's own
- * listener does for its tabs. Best-effort. */
+ * 1b), or the host wrote a markup object (a phone's write, Submit or Finish):
+ * ring the events the markup views already re-read on, as the window's own
+ * listeners do for its tabs — `markup-mcp-changed` for the asks and
+ * `markups-changed` for the objects (no `projectId`: the host's poke names
+ * none, so every project's views re-read). Best-effort. */
 export async function emitMarkupChanged(): Promise<void> {
-  try {
-    await emit(MARKUP_MCP_CHANGED);
-  } catch {
-    // No IPC to ring over: the views re-read on their next trigger.
-  }
+  // Each on its own: one that cannot be sent leaves the other standing. No
+  // IPC to ring over: the views re-read on their next trigger.
+  await Promise.allSettled([emit(MARKUP_MCP_CHANGED), emit(MARKUPS_CHANGED, {})]);
 }
 
 async function refreshSlices(projectId: string | null | undefined, slices: string[]): Promise<DesktopResponse> {
@@ -3437,9 +3515,9 @@ async function agentTranscriptFor(
     limit: limit ?? null,
     // A local-model tab's agent runs in the scope's local-model home.
     localModel: readsLocalModel(tab),
-    // Its reasoning too, as the desktop Chat shows it: the model is the
-    // user's own machine talking (`opencode_store::session_transcript_with`).
-    thinking: readsLocalModel(tab),
+    // Its tool calls and written-out reasoning too, as the desktop Chat
+    // shows them: one work block per turn, whichever CLI.
+    thinking: true,
     // A tab on a remote project's host keeps its conversation there.
     remoteHost: hostTabId(tab, scope.project),
     // ...below its own home there when it runs on the host's model server.
@@ -3521,6 +3599,9 @@ async function handleRequest(
     case "markup_questions": return markupQuestionsFor(request.project_id, request.tmux_session, request.path ?? undefined);
     case "markup_answer": return answerMarkupFromPhone(request.project_id, request.tmux_session, request.ask_id, request.answers, request.device_id);
     case "markup_dismiss": return dismissMarkupFromPhone(request.project_id, request.tmux_session, request.ask_id);
+    // The phone's clicker (`docs/phone_deck_plan.md`, Step 3).
+    case "present_state": return presentStateFor(request.project_id);
+    case "present_step": return presentStep(request.project_id, request.talk, request.action, request.from);
     case "refresh": return refreshSlices(request.project_id, request.slices);
     // Both check the host-wide switch first (`lib/mobileLocalModels`).
     case "local_models": return localModelsList();
@@ -3574,6 +3655,8 @@ export function mutationDomain(type: DesktopRequest["type"]): string | null {
     case "mail_mark": case "mail_reply": return "mail";
     // A markup answer queues its prompt as a phone hold does.
     case "schedule_mutate": case "prompt_mutate": case "hold_prompt": case "edit_held_prompt": case "markup_answer": case "markup_dismiss": return "schedules";
+    // A clicker press: taps reach the presenter in the order they were made.
+    case "present_step": return "present";
     // Phone loads, unloads and starts run one at a time, in arrival order.
     case "local_model_mutate": return "local_models";
     case "vpn_mutate": return "vpn";
@@ -3602,6 +3685,8 @@ export function MobileBridgeHost() {
   // feed stays exactly as opt-in as before, arming no timer and reading no store.
   const mobileHostOn = useSettingsStore((s) => s.settings?.[MOBILE_HOST_KEY]?.enabled ?? false);
   const alerts = useAlertsFeed({ ignoreVisibility: mobileHostOn });
+  // The presenters' state for the phone's clicker, kept only while the host is on.
+  useEffect(() => (mobileHostOn ? watchDeckRemote() : undefined), [mobileHostOn]);
   const alertsRef = useRef(alerts);
   const tRef = useRef(t);
   alertsRef.current = alerts;

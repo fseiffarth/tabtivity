@@ -181,7 +181,7 @@ beforeEach(() => {
   useModelsOverlayStore.setState({ agentsSection: "agents", modelsSection: "models" });
   useRootOverlayStore.setState({ open: false, view: "root" });
   useHeaderHoverMenuStore.setState({ openId: null });
-  useSettingsStore.setState({ settings: { ollama_model: "qwen:7b" } } as never);
+  useSettingsStore.setState({ settings: { ollama_model: "qwen:7b", other_runtimes: true } } as never);
   useProjectsStore.setState({ projects: [], rootDir: "/home/u/root" } as never);
   useTabsStore.setState({ tabsByScope: {}, layoutByScope: {}, focusedGroupByScope: {}, scope: "p1" } as never);
 });
@@ -397,7 +397,7 @@ describe("where the fly-out is withheld", () => {
 
   it("the root console: a model switched off there (entry <runtimeId>/<model>) is disabled, others are not", async () => {
     useTabsStore.setState({ scope: "root" } as never);
-    useSettingsStore.setState({ settings: { ollama_model: "qwen:7b", root_excluded_models: ["rt-aaaa11/llama-3.2-3b", "qwen3-coder"] } } as never);
+    useSettingsStore.setState({ settings: { ollama_model: "qwen:7b", other_runtimes: true, root_excluded_models: ["rt-aaaa11/llama-3.2-3b", "qwen3-coder"] } } as never);
     const tab = await panel();
     const off = openWith(rowOf(tab, "llama-3.2-3b")) as HTMLButtonElement;
     expect(off.disabled).toBe(true);
@@ -437,7 +437,7 @@ describe("the Root switch on the panel's rows", () => {
     useProjectsStore.setState({ projects: [project("p1")] } as never);
     const updated: Array<Record<string, unknown>> = [];
     useSettingsStore.setState({
-      settings: { ollama_model: "qwen:7b", root_excluded_models: ["qwen:7b"] },
+      settings: { ollama_model: "qwen:7b", other_runtimes: true, root_excluded_models: ["qwen:7b"] },
       updateSettings: (patch: Record<string, unknown>) => {
         updated.push(patch);
         useSettingsStore.setState({ settings: { ...useSettingsStore.getState().settings, ...patch } } as never);

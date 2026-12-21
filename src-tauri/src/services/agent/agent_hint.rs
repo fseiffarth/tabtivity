@@ -74,7 +74,7 @@ macro_rules! tools_hint {
     () => {
         concat!(
             "This tab may also hold ", crate::app_name!(), " tools (print a PDF once the user approves it, push, PDF markup questions, ",
-            "messages to the other agent tabs of the project, ", crate::app_name!(), " help). When they are not among your own tools, run `", crate::app_slug!(),
+            "messages and file claims shared with the other agent tabs of the project, ", crate::app_name!(), " help). When they are not among your own tools, run `", crate::app_slug!(),
             "-mcp` to list the servers, `", crate::app_slug!(), "-mcp tools SERVER` for their tools and arguments, and `",
             crate::app_slug!(), "-mcp call SERVER TOOL JSON` to call one, with the arguments as one quoted JSON object."
         )
@@ -84,6 +84,27 @@ macro_rules! tools_hint {
 /// What the CLIs past Claude and Codex are told, by hook or instructions
 /// file: the send line and the `<slug>-mcp` line.
 pub const HOOK_HINT: &str = concat!(send_hint!(), " ", tools_hint!(), " ", links_hint!());
+
+/// What a **container tab** whose route to the tab messages lane works is told
+/// on top of [`HOOK_HINT`] (`<UPPER>_TABS_MCP_SOCKET` is set only where the
+/// project's socket is mounted and `curl` is in the container,
+/// `sandbox::container_tabs_ready`): the server is not among its own tools.
+macro_rules! container_tabs_hint {
+    () => {
+        concat!(
+            "This is a container tab: the messages server of the other agent tabs of this project is reachable here through `", crate::app_slug!(),
+            "-mcp call tabs tabs_list` (and tabs_send, tabs_inbox, tabs_claim, tabs_files; `", crate::app_slug!(), "-mcp tools tabs` lists the arguments)."
+        )
+    };
+}
+
+pub const HOOK_HINT_CONTAINER: &str = concat!(send_hint!(), " ", tools_hint!(), " ", container_tabs_hint!(), " ", links_hint!());
+
+/// The container sentence alone: what the shared Claude and Codex hook script
+/// (`agent_session`) prints after [`HINT`] on `SessionStart` where
+/// `<UPPER>_TABS_MCP_SOCKET` is set, those two CLIs' own `HINT` being the
+/// shorter one (they hold the other lanes natively).
+pub const CONTAINER_TABS_HINT: &str = container_tabs_hint!();
 
 /// The send skill's folder and `name`, which is also Claude's slash command.
 pub const SKILL_NAME: &str = concat!(crate::app_slug!(), "-send");
@@ -149,16 +170,23 @@ Invoked with arguments (`/{cmd} report.pdf`), send those files.
 /// effort per file, logged; a linked config dir is skipped, as for the hooks.
 /// A copy the agent edited in its scope's home is put back here.
 pub fn write_skill_in_home(home: &std::path::Path) {
-    let body = skill_md();
+    write_skill_files(home, SKILL_NAME, &skill_md(), "agent_hint");
+}
+
+/// Write one skill's `SKILL.md` (`name`'s folder) into each of [`SKILL_DIRS`]
+/// in one agent home, a copy the agent edited put back. Best effort per file,
+/// logged under `who`; a linked config dir is skipped. Shared by the send,
+/// deck and lane skills.
+pub(crate) fn write_skill_files(home: &std::path::Path, name: &str, body: &str, who: &str) {
     for dir in SKILL_DIRS {
-        let rel = format!("{dir}/{SKILL_NAME}/SKILL.md");
+        let rel = format!("{dir}/{name}/SKILL.md");
         match HomeFile::open(home, &rel) {
             Some(file) => {
                 if let Err(e) = write_if_changed(&file, body.as_bytes()) {
-                    eprintln!("agent_hint: {rel} in {}: {e}", home.display());
+                    eprintln!("{who}: {rel} in {}: {e}", home.display());
                 }
             }
-            None => eprintln!("agent_hint: {rel} in {} is not a plain path; skipped", home.display()),
+            None => eprintln!("{who}: {rel} in {} is not a plain path; skipped", home.display()),
         }
     }
 }
@@ -204,6 +232,19 @@ impl Shape {
             .to_string(),
             Shape::Copilot => json!({ "additionalContext": HOOK_HINT }).to_string(),
             Shape::Cursor => json!({ "additional_context": HOOK_HINT }).to_string(),
+        }
+    }
+
+    /// [`Shape::output`] for a container tab whose route works.
+    fn output_container(self) -> String {
+        match self {
+            Shape::Plain => HOOK_HINT_CONTAINER.to_string(),
+            Shape::Context => json!({
+                "hookSpecificOutput": { "hookEventName": "SessionStart", "additionalContext": HOOK_HINT_CONTAINER }
+            })
+            .to_string(),
+            Shape::Copilot => json!({ "additionalContext": HOOK_HINT_CONTAINER }).to_string(),
+            Shape::Cursor => json!({ "additional_context": HOOK_HINT_CONTAINER }).to_string(),
         }
     }
 
@@ -298,6 +339,10 @@ fn posix_script_body_in(live_dir: &str) -> String {
     for shape in Shape::ALL {
         cases.push_str(&format!("  {}) printf '%s\\n' '{}' ;;\n", shape.arg(), shape.output()));
     }
+    let mut container = String::new();
+    for shape in Shape::ALL {
+        container.push_str(&format!("  {}) printf '%s\\n' '{}' ;;\n", shape.arg(), shape.output_container()));
+    }
     let mut quiet = String::new();
     for shape in Shape::ALL.into_iter().filter(|s| !s.silent().is_empty()) {
         quiet.push_str(&format!("  {}) printf '%s\\n' '{}' ;;\n", shape.arg(), shape.silent()));
@@ -320,6 +365,10 @@ fn posix_script_body_in(live_dir: &str) -> String {
          fi\n\
          if [ -z \"${UPPER}_TAB_UID\" ] || [ -z \"${UPPER}_PROJECT_DIR\" ]; then\n\
          \x20 case \"$1\" in\n{quiet}  esac\n\
+         \x20 exit 0\n\
+         fi\n\
+         if [ -n \"${UPPER}_TABS_MCP_SOCKET\" ]; then\n\
+         \x20 case \"$1\" in\n{container}  esac\n\
          \x20 exit 0\n\
          fi\n\
          case \"$1\" in\n{cases}esac\n",
@@ -540,7 +589,7 @@ fn merge_aider_read(file: &HomeFile, name: &str) -> io::Result<()> {
     file.write(out.as_bytes())
 }
 
-fn write_if_changed(file: &HomeFile, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn write_if_changed(file: &HomeFile, bytes: &[u8]) -> io::Result<()> {
     if file.read().as_deref() == Some(bytes) {
         return Ok(());
     }
@@ -658,6 +707,7 @@ mod tests {
     fn hint_never_breaks_the_single_quoted_script_literals() {
         for shape in Shape::ALL {
             assert!(!shape.output().contains('\''), "{shape:?}");
+            assert!(!shape.output_container().contains('\''), "{shape:?} container");
         }
     }
 
@@ -695,6 +745,38 @@ mod tests {
             assert_eq!(run(shape, false, true), quiet, "{shape:?} outside a tab");
             assert_eq!(run(shape, true, false), quiet, "{shape:?} without a project");
         }
+    }
+
+    /// The container sentence is printed only where the route can work
+    /// (`<UPPER>_TABS_MCP_SOCKET` is set only then): the plain hint is what a
+    /// container tab without the route, and every other tab, still gets.
+    #[cfg(unix)]
+    #[test]
+    fn the_container_sentence_is_printed_only_where_the_route_works() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("hint.sh");
+        std::fs::write(&script, posix_script_body()).unwrap();
+        let run = |shape: Shape, socket: Option<&str>, tab: bool| {
+            let mut cmd = std::process::Command::new("sh");
+            cmd.arg(&script).arg(shape.arg()).env_clear().env("PATH", std::env::var_os("PATH").unwrap_or_default())
+                .env(crate::app_env!("PROJECT_DIR"), dir.path());
+            if tab { cmd.env(crate::app_env!("TAB_UID"), "aaaa"); }
+            if let Some(socket) = socket { cmd.env(crate::app_env!("TABS_MCP_SOCKET"), socket); }
+            let out = cmd.output().unwrap();
+            assert!(out.status.success());
+            String::from_utf8(out.stdout).unwrap()
+        };
+        for shape in Shape::ALL {
+            assert_eq!(run(shape, Some("/run/x-tabs/tabs.sock"), true), format!("{}\n", shape.output_container()), "{shape:?}");
+            assert_eq!(run(shape, None, true), format!("{}\n", shape.output()), "{shape:?} without the route");
+            assert_eq!(run(shape, Some(""), true), format!("{}\n", shape.output()), "{shape:?} an empty variable");
+            // Outside an app tab the variable alone prints nothing more than before.
+            let quiet = if shape.silent().is_empty() { String::new() } else { format!("{}\n", shape.silent()) };
+            assert_eq!(run(shape, Some("/run/x-tabs/tabs.sock"), false), quiet, "{shape:?} outside a tab");
+        }
+        assert!(HOOK_HINT_CONTAINER.starts_with(HOOK_HINT.split(" In answers").next().unwrap()));
+        assert!(HOOK_HINT_CONTAINER.contains(concat!(crate::app_slug!(), "-mcp call tabs tabs_list")));
+        assert!(!HOOK_HINT.contains("container tab:"), "the plain hint is unchanged");
     }
 
     #[cfg(unix)]

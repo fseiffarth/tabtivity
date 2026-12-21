@@ -6,16 +6,7 @@ import { UntestedTag } from "../common/UntestedTag";
 import { useSettingsStore } from "../../stores/settings";
 import { useOllamaActivityStore } from "../../stores/agents/ollamaActivity";
 import { useT } from "../../lib/i18n";
-
-/** What the backend's `ollama_context_plan` reports. */
-interface OllamaContextPlan {
-  /** `OLLAMA_CONTEXT_LENGTH` in the app's environment; it outranks the setting. */
-  env: string | null;
-  /** The automatic window for a spawned server; null keeps Ollama's default. */
-  auto: number | null;
-  /** A systemd unit runs the server, so the setting never reaches it. */
-  systemd: boolean;
-}
+import type { ContextPlan } from "../../lib/agents/ollamaContext";
 
 const SIZES = [8_192, 16_384, 32_768, 65_536, 131_072];
 
@@ -35,11 +26,11 @@ export function OllamaContextCard({
   const setting = useSettingsStore((s) => s.settings?.ollama_context_length ?? null);
   const updateSettings = useSettingsStore((s) => s.updateSettings);
   const models = useOllamaActivityStore((s) => s.models);
-  const [plan, setPlan] = useState<OllamaContextPlan | null>(null);
+  const [plan, setPlan] = useState<ContextPlan | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    invoke<OllamaContextPlan>("ollama_context_plan")
+    invoke<ContextPlan>("ollama_context_plan")
       .then((p) => {
         if (!cancelled) setPlan(p);
       })

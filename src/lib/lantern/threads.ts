@@ -39,6 +39,10 @@ export interface ThreadPair {
   lastFrom: string;
   /** A message newer than `freshMs`: the one moment a dot may travel. */
   fresh: boolean;
+  /** Whether `a` / `b` received a message or a hand-off inside the window:
+   *  the ends that get the thread's arrowhead. */
+  toA: boolean;
+  toB: boolean;
 }
 
 /** How long a message keeps its thread drawn (plan B7: ten minutes). */
@@ -73,8 +77,10 @@ export function threadPairs(
     if (!from || !to || from === to || !Number.isFinite(at)) return;
     const [a, b] = from < to ? [from, to] : [to, from];
     const key = `${a}|${b}`;
-    const pair = pairs.get(key) ?? { key, a, b, kind: via, messages: 0, lastAt: -Infinity, lastFrom: from, fresh: false };
+    const pair: ThreadPair = pairs.get(key) ?? { key, a, b, kind: via, messages: 0, lastAt: -Infinity, lastFrom: from, fresh: false, toA: false, toB: false };
     if (pair.kind !== via) pair.kind = "both";
+    if (to === a) pair.toA = true;
+    else pair.toB = true;
     if (via === "message") {
       pair.messages += 1;
       if (at >= freshSince && at <= now) pair.fresh = true;
@@ -92,4 +98,13 @@ export function threadPairs(
   }
   for (const handoff of handoffs) touch(handoff.fromTab, handoff.toTab, handoff.at, "handoff");
   return [...pairs.values()].sort((x, y) => y.lastAt - x.lastAt || (x.key < y.key ? -1 : 1));
+}
+
+/** How strongly a thread is drawn (stroke opacity): 0.9 while fresh, else
+ *  0.6 fading to 0.25 across the message window (a hand-off older than the
+ *  window stays at 0.25 until its caller drops it). */
+export function threadStrength(pair: Pick<ThreadPair, "fresh" | "lastAt">, now: number, windowMs = THREAD_MESSAGE_MS): number {
+  if (pair.fresh) return 0.9;
+  const age = Math.min(1, Math.max(0, (now - pair.lastAt) / windowMs));
+  return Math.round((0.6 - 0.35 * age) * 100) / 100;
 }

@@ -273,12 +273,12 @@ fn two_waiting_claude_questions_come_last_in_the_order_they_were_asked() {
 fn a_subagent_files_questions_are_never_waiting() {
     let line = probe_ask("toolu_S", PROBE_QUESTIONS, "2026-11-18T09:19:13.591Z").replace("\"isSidechain\":false", "\"isSidechain\":true");
     let lines: Vec<&str> = line.lines().collect();
-    let (entries, _, _) = parse_entries(&lines, TranscriptKind::Claude, true, None);
+    let (entries, _, _) = parse_entries(&lines, TranscriptKind::Claude, true, None, false);
     assert!(entries.iter().all(|e| e.questions.is_empty()), "{entries:?}");
     // The same call in the session's own file does wait.
     let own = probe_ask("toolu_S", PROBE_QUESTIONS, "2026-11-18T09:19:13.591Z");
     let lines: Vec<&str> = own.lines().collect();
-    let (entries, _, _) = parse_entries(&lines, TranscriptKind::Claude, false, None);
+    let (entries, _, _) = parse_entries(&lines, TranscriptKind::Claude, false, None, false);
     assert_eq!(entries.len(), 1);
     assert!(entries[0].blocking);
 }
@@ -424,9 +424,9 @@ fn a_rejected_call_a_new_prompt_or_an_interrupt_ends_the_wait() {
 fn waiting_tools_skip_a_subagent_file_odd_names_and_are_bounded() {
     let call = tool_call("toolu_S", "Edit", serde_json::json!({"file_path": "/work/proj/a.rs"}), "2026-11-18T09:27:00.000Z");
     let lines: Vec<&str> = call.lines().collect();
-    let (_, _, sidechain) = parse_entries(&lines, TranscriptKind::Claude, true, None);
+    let (_, _, sidechain) = parse_entries(&lines, TranscriptKind::Claude, true, None, false);
     assert!(sidechain.tools.is_empty());
-    let (_, _, own) = parse_entries(&lines, TranscriptKind::Claude, false, None);
+    let (_, _, own) = parse_entries(&lines, TranscriptKind::Claude, false, None, false);
     assert_eq!(own.tools.len(), 1);
 
     let mut text = probe_prompt("go");
@@ -464,7 +464,7 @@ fn a_tail_of_unique_tool_calls_and_asks_is_walked_in_linear_time() {
         }
         let lines: Vec<&str> = text.lines().collect();
         let started = std::time::Instant::now();
-        let (entries, _, shell_calls) = parse_entries(&lines, TranscriptKind::Claude, false, None);
+        let (entries, _, shell_calls) = parse_entries(&lines, TranscriptKind::Claude, false, None, false);
         (started.elapsed(), entries, shell_calls)
     };
     let (small, ..) = run(30_000);
@@ -1028,7 +1028,7 @@ fn a_claude_subagent_is_an_entry_that_opens_its_own_conversation() {
     let spawns = Spawns::Claude(&folder);
 
     // Before Claude has written where the subagent lives: an entry, no handle.
-    let early = read_transcript_in(&main, TranscriptKind::Claude, &spawns, false, None, DEFAULT_LIMIT).unwrap();
+    let early = read_transcript_in(&main, TranscriptKind::Claude, &spawns, false, None, DEFAULT_LIMIT, false).unwrap();
     assert_eq!(
         kinds(&early),
         vec![
@@ -1055,7 +1055,7 @@ fn a_claude_subagent_is_an_entry_that_opens_its_own_conversation() {
         ),
     )
     .unwrap();
-    let late = read_transcript_in(&main, TranscriptKind::Claude, &spawns, false, early.version.as_deref(), DEFAULT_LIMIT).unwrap();
+    let late = read_transcript_in(&main, TranscriptKind::Claude, &spawns, false, early.version.as_deref(), DEFAULT_LIMIT, false).unwrap();
     // The session's file did not move, the folder did: not `unchanged`.
     assert!(!late.unchanged);
     let token = late.entries[2].subagent.clone().expect("handle");
@@ -1064,7 +1064,7 @@ fn a_claude_subagent_is_an_entry_that_opens_its_own_conversation() {
     assert_eq!(late.entries[3].subagent, None);
 
     let file = claude_subagent_file(&folder, &token).expect("file");
-    let sub = read_transcript_in(&file, TranscriptKind::Claude, &spawns, true, None, DEFAULT_LIMIT).unwrap();
+    let sub = read_transcript_in(&file, TranscriptKind::Claude, &spawns, true, None, DEFAULT_LIMIT, false).unwrap();
     assert_eq!(
         kinds(&sub),
         vec![("prompt", "long task"), ("agent", "Dig deeper"), ("answer", "The backend is in src-tauri.")]
@@ -1091,7 +1091,7 @@ fn a_claude_workflow_is_an_entry_that_opens_its_agents() {
     std::fs::create_dir_all(&run).unwrap();
 
     // Launched: at work, titled by the result, its handle the run's.
-    let read = read_transcript_in(&main, TranscriptKind::Claude, &Spawns::Claude(&folder), false, None, DEFAULT_LIMIT).unwrap();
+    let read = read_transcript_in(&main, TranscriptKind::Claude, &Spawns::Claude(&folder), false, None, DEFAULT_LIMIT, false).unwrap();
     let entry = &read.entries[0];
     assert_eq!((entry.kind.as_str(), entry.text.as_str(), entry.role.as_deref()), ("agent", "Improve the chart", Some("chart-improve")));
     assert!(entry.workflow && entry.running && entry.background && !entry.finished);
@@ -1102,7 +1102,7 @@ fn a_claude_workflow_is_an_entry_that_opens_its_agents() {
     let mut text = std::fs::read_to_string(&main).unwrap();
     text.push_str(r#"{"type":"user","message":{"role":"user","content":"<task-notification>\n<task-id>w1</task-id>\n<tool-use-id>toolu_W</tool-use-id>\n<status>completed</status>\n</task-notification>"}}"#);
     std::fs::write(&main, text + "\n").unwrap();
-    let done = read_transcript_in(&main, TranscriptKind::Claude, &Spawns::Claude(&folder), false, None, DEFAULT_LIMIT).unwrap();
+    let done = read_transcript_in(&main, TranscriptKind::Claude, &Spawns::Claude(&folder), false, None, DEFAULT_LIMIT, false).unwrap();
     assert!(done.entries[0].finished && !done.entries[0].running);
 
     // The run: an entry per started agent, the phase as its kind.
@@ -1130,7 +1130,7 @@ fn a_claude_workflow_is_an_entry_that_opens_its_agents() {
     let agent = view.entries[0].subagent.clone().expect("handle");
     let file = claude_subagent_file(&folder, &agent).expect("agent file");
     assert_eq!(file, run.join("agent-a1.jsonl"));
-    let sub = read_transcript_in(&file, TranscriptKind::Claude, &Spawns::Claude(&folder), true, None, DEFAULT_LIMIT).unwrap();
+    let sub = read_transcript_in(&file, TranscriptKind::Claude, &Spawns::Claude(&folder), true, None, DEFAULT_LIMIT, false).unwrap();
     assert_eq!(kinds(&sub), vec![("prompt", "review it")]);
     // Unchanged while the journal stands still; watched and changed by the journal.
     assert!(workflow_transcript(&dir_of, view.version.as_deref(), DEFAULT_LIMIT).unwrap().unchanged);
@@ -1161,7 +1161,7 @@ fn the_folders_follow_the_session_and_a_subagents_own_worktree() {
     )
     .unwrap();
     let spawns = Spawns::Claude(&folder);
-    let read = read_transcript_in(&main, TranscriptKind::Claude, &spawns, false, None, DEFAULT_LIMIT).unwrap();
+    let read = read_transcript_in(&main, TranscriptKind::Claude, &spawns, false, None, DEFAULT_LIMIT, false).unwrap();
     // The session moved into a worktree after the first spawn.
     assert_eq!(read.cwd.as_deref(), Some("/p/.claude/worktrees/fix"));
     // The isolated one is in the worktree Claude made for it; the other
@@ -1170,7 +1170,7 @@ fn the_folders_follow_the_session_and_a_subagents_own_worktree() {
     assert_eq!(read.entries[2].cwd.as_deref(), Some("/p/.claude/worktrees/fix"));
     assert_eq!(read.running_cwds, vec!["/p/.claude/worktrees/agent-a1b2".to_string(), "/p/.claude/worktrees/fix".to_string()]);
     // Read with a limit of one, the running ones' folders still come.
-    let cut = read_transcript_in(&main, TranscriptKind::Claude, &spawns, false, None, 1).unwrap();
+    let cut = read_transcript_in(&main, TranscriptKind::Claude, &spawns, false, None, 1, false).unwrap();
     assert_eq!(cut.running_cwds.len(), 2);
 
     let codex = dir.path().join("r.jsonl");
@@ -1204,7 +1204,7 @@ fn only_turns_left_out_that_spawned_a_subagent_promise_earlier_ones() {
     let spawns = Spawns::Claude(&folder);
 
     // Truncated, but no subagent was ever spawned: nothing earlier to find.
-    let none = read_transcript_in(&main, TranscriptKind::Claude, &spawns, false, None, 2).unwrap();
+    let none = read_transcript_in(&main, TranscriptKind::Claude, &spawns, false, None, 2, false).unwrap();
     assert!(none.truncated && none.agents_earlier == 0);
     assert!(serde_json::to_value(&none).unwrap().get("agentsEarlier").is_none());
 
@@ -1217,17 +1217,17 @@ fn only_turns_left_out_that_spawned_a_subagent_promise_earlier_ones() {
         r#"{"agentType":"general-purpose","toolUseId":"toolu_N","parentAgentId":"a1b2","spawnDepth":2}"#,
     )
     .unwrap();
-    let nested = read_transcript_in(&main, TranscriptKind::Claude, &spawns, false, None, 2).unwrap();
+    let nested = read_transcript_in(&main, TranscriptKind::Claude, &spawns, false, None, 2, false).unwrap();
     assert!(nested.truncated && nested.agents_earlier == 0);
 
     std::fs::write(folder.join("agent-a1b2.meta.json"), r#"{"agentType":"Explore","toolUseId":"toolu_A"}"#).unwrap();
-    let cut = read_transcript_in(&main, TranscriptKind::Claude, &spawns, false, None, 2).unwrap();
+    let cut = read_transcript_in(&main, TranscriptKind::Claude, &spawns, false, None, 2, false).unwrap();
     assert!(cut.truncated && cut.agents_earlier == 1);
     assert_eq!(serde_json::to_value(&cut).unwrap()["agentsEarlier"].as_u64(), Some(1));
     // The subagent is among the turns read: listed, not counted twice.
-    let listed = read_transcript_in(&main, TranscriptKind::Claude, &spawns, false, None, 3).unwrap();
+    let listed = read_transcript_in(&main, TranscriptKind::Claude, &spawns, false, None, 3, false).unwrap();
     assert!(listed.truncated && listed.agents_earlier == 0);
-    let whole = read_transcript_in(&main, TranscriptKind::Claude, &spawns, false, None, DEFAULT_LIMIT).unwrap();
+    let whole = read_transcript_in(&main, TranscriptKind::Claude, &spawns, false, None, DEFAULT_LIMIT, false).unwrap();
     assert!(!whole.truncated && whole.agents_earlier == 0);
 }
 
@@ -1248,7 +1248,7 @@ fn a_claude_subagent_chat_shows_the_follow_up_and_final_handback() {
         r#"{"type":"user","isSidechain":true,"message":{"content":[{"type":"tool_result","tool_use_id":"report","content":"Handed back."}]}}"#,
     ];
     std::fs::write(folder.join("agent-child.jsonl"), records.join("\n")).unwrap();
-    let read = claude_transcript_at(&main, Some(&subagent_token("child")), None, DEFAULT_LIMIT).unwrap();
+    let read = claude_transcript_at(&main, Some(&subagent_token("child")), None, DEFAULT_LIMIT, false).unwrap();
     assert_eq!(kinds(&read), vec![
         ("prompt", "Check the build."),
         ("answer", "Running the build."),
@@ -1256,7 +1256,7 @@ fn a_claude_subagent_chat_shows_the_follow_up_and_final_handback() {
         ("answer", "All checks passed.\n\nThe build is ready."),
     ]);
     assert_eq!(read.entries[3].at.as_deref(), Some("2026-11-10T22:40:55.548Z"));
-    assert!(claude_transcript_at(&main, None, None, DEFAULT_LIMIT).unwrap().entries.is_empty());
+    assert!(claude_transcript_at(&main, None, None, DEFAULT_LIMIT, false).unwrap().entries.is_empty());
 }
 
 #[test]
@@ -1267,14 +1267,14 @@ fn a_background_claude_subagent_runs_until_its_task_notification() {
     let launched = |id: &str| format!("{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"{id}\",\"content\":[{{\"type\":\"text\",\"text\":\"Async agent launched successfully.\"}}]}}]}},\"toolUseResult\":{{\"isAsync\":true,\"status\":\"async_launched\",\"agentId\":\"a1\"}}}}\n");
     let note = |id: &str, status: &str| format!("{{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"content\":\"<task-notification>\\n<task-id>a1</task-id>\\n<tool-use-id>{id}</tool-use-id>\\n<status>{status}</status>\\n</task-notification>\"}}\n");
     std::fs::write(&main, [spawn("toolu_A"), launched("toolu_A"), spawn("toolu_B"), launched("toolu_B"), note("toolu_A", "completed")].concat()).unwrap();
-    let read = read_transcript_in(&main, TranscriptKind::Claude, &Spawns::None, false, None, DEFAULT_LIMIT).unwrap();
+    let read = read_transcript_in(&main, TranscriptKind::Claude, &Spawns::None, false, None, DEFAULT_LIMIT, false).unwrap();
     // The launch result is not the report: B is still at work, A is done.
     assert_eq!(read.entries.iter().map(|e| (e.running, e.finished, e.background)).collect::<Vec<_>>(), vec![(false, true, true), (true, false, true)]);
     let wire = serde_json::to_value(&read).unwrap();
     assert_eq!(wire["entries"][1]["background"], true);
 
     std::fs::write(&main, [spawn("toolu_A"), launched("toolu_A"), note("toolu_A", "starting")].concat()).unwrap();
-    let read = read_transcript_in(&main, TranscriptKind::Claude, &Spawns::None, false, None, DEFAULT_LIMIT).unwrap();
+    let read = read_transcript_in(&main, TranscriptKind::Claude, &Spawns::None, false, None, DEFAULT_LIMIT, false).unwrap();
     assert!(read.entries[0].running && !read.entries[0].finished);
 }
 
@@ -1294,7 +1294,7 @@ fn a_background_claude_subagent_works_on_past_an_interim_stop_and_after_a_messag
     let message = "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_M\",\"name\":\"SendMessage\",\"input\":{\"to\":\"a1\",\"message\":\"more\"}}]}}\n";
     let state = |parts: &[&str]| {
         std::fs::write(&main, parts.concat()).unwrap();
-        let read = read_transcript_in(&main, TranscriptKind::Claude, &Spawns::None, false, None, DEFAULT_LIMIT).unwrap();
+        let read = read_transcript_in(&main, TranscriptKind::Claude, &Spawns::None, false, None, DEFAULT_LIMIT, false).unwrap();
         (read.entries[0].running, read.entries[0].finished)
     };
     // An interim stop leaves it at work; the later stop, naming only the
@@ -1327,7 +1327,7 @@ fn subagents_at_work_are_counted_past_the_limit_and_a_dead_turns_spawn_is_not() 
     let answer = "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}}\n".to_string();
     let read = |parts: &[String], limit: usize| {
         std::fs::write(&main, parts.concat()).unwrap();
-        read_transcript_in(&main, TranscriptKind::Claude, &Spawns::None, false, None, limit).unwrap()
+        read_transcript_in(&main, TranscriptKind::Claude, &Spawns::None, false, None, limit, false).unwrap()
     };
     // Two foreground spawns of this turn and a background one: three at work.
     let busy = read(&[prompt("go"), spawn("toolu_B", true), launched("toolu_B"), spawn("toolu_F", false), spawn("toolu_G", false)], DEFAULT_LIMIT);
@@ -1352,7 +1352,7 @@ fn a_claude_subagent_runs_until_its_call_has_a_result_and_names_its_model() {
     let spawn = |id: &str| format!("{{\"type\":\"assistant\",\"message\":{{\"model\":\"claude-opus-4-1-20250805\",\"role\":\"assistant\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"{id}\",\"name\":\"Agent\",\"input\":{{\"description\":\"scout {id}\"}}}}]}}}}\n");
     let result = |id: &str| format!("{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"{id}\",\"content\":\"done\"}}]}}}}\n");
     std::fs::write(&main, [spawn("toolu_A"), spawn("toolu_B"), result("toolu_A")].concat()).unwrap();
-    let read = read_transcript_in(&main, TranscriptKind::Claude, &Spawns::None, false, None, DEFAULT_LIMIT).unwrap();
+    let read = read_transcript_in(&main, TranscriptKind::Claude, &Spawns::None, false, None, DEFAULT_LIMIT, false).unwrap();
     assert_eq!(read.entries.iter().map(|e| e.running).collect::<Vec<_>>(), vec![false, true]);
     assert_eq!(read.model.as_deref(), Some("claude-opus-4-1-20250805"));
     let wire = serde_json::to_value(&read).unwrap();
@@ -1372,7 +1372,7 @@ fn a_claude_subagent_runs_until_its_call_has_a_result_and_names_its_model() {
         ),
     )
     .unwrap();
-    let read = read_transcript_in(&sub, TranscriptKind::Claude, &Spawns::None, true, None, DEFAULT_LIMIT).unwrap();
+    let read = read_transcript_in(&sub, TranscriptKind::Claude, &Spawns::None, true, None, DEFAULT_LIMIT, false).unwrap();
     assert_eq!(read.model.as_deref(), Some("claude-haiku-4-5-20251001"));
     assert_eq!(read.tokens, None);
 }
@@ -1453,7 +1453,7 @@ fn a_transcript_counts_the_tokens_of_its_newest_request() {
         ),
     )
     .unwrap();
-    let read = read_transcript_in(&sub, TranscriptKind::Claude, &Spawns::None, true, None, DEFAULT_LIMIT).unwrap();
+    let read = read_transcript_in(&sub, TranscriptKind::Claude, &Spawns::None, true, None, DEFAULT_LIMIT, false).unwrap();
     assert_eq!(read.tokens, Some(12_342));
     assert_eq!(serde_json::to_value(&read).unwrap()["tokens"], 12_342);
 
@@ -1467,7 +1467,7 @@ fn a_transcript_counts_the_tokens_of_its_newest_request() {
         ),
     )
     .unwrap();
-    let read = read_transcript_in(&rollout, TranscriptKind::Codex, &Spawns::None, false, None, DEFAULT_LIMIT).unwrap();
+    let read = read_transcript_in(&rollout, TranscriptKind::Codex, &Spawns::None, false, None, DEFAULT_LIMIT, false).unwrap();
     assert_eq!(read.tokens, Some(90_259));
 }
 
@@ -1492,7 +1492,7 @@ fn a_claude_shell_runs_until_its_call_has_a_result_since_the_last_prompt() {
         .concat(),
     )
     .unwrap();
-    let read = read_transcript_in(&main, TranscriptKind::Claude, &Spawns::None, false, None, DEFAULT_LIMIT).unwrap();
+    let read = read_transcript_in(&main, TranscriptKind::Claude, &Spawns::None, false, None, DEFAULT_LIMIT, false).unwrap();
     assert_eq!(read.shells.len(), 1);
     let shell = &read.shells[0];
     assert_eq!(shell.command, "npm test -- --reporter=dot");
@@ -1507,7 +1507,7 @@ fn a_claude_shell_runs_until_its_call_has_a_result_since_the_last_prompt() {
     assert!(wire["shells"][0].get("background").is_none());
 
     std::fs::write(&main, [prompt("first"), bash("toolu_live", "ls"), result("toolu_live")].concat()).unwrap();
-    let read = read_transcript_in(&main, TranscriptKind::Claude, &Spawns::None, false, None, DEFAULT_LIMIT).unwrap();
+    let read = read_transcript_in(&main, TranscriptKind::Claude, &Spawns::None, false, None, DEFAULT_LIMIT, false).unwrap();
     assert!(read.shells.is_empty());
     assert!(serde_json::to_value(&read).unwrap().get("shells").is_none());
 }
@@ -1557,7 +1557,7 @@ fn a_claude_background_shell_runs_while_its_output_is_held_open_and_no_notificat
         ]
         .concat()
     };
-    let read = |version: Option<&str>| read_transcript_in(&main, TranscriptKind::Claude, &Spawns::None, false, version, DEFAULT_LIMIT).unwrap();
+    let read = |version: Option<&str>| read_transcript_in(&main, TranscriptKind::Claude, &Spawns::None, false, version, DEFAULT_LIMIT, false).unwrap();
     std::fs::write(&main, lines("")).unwrap();
 
     // Nobody holds the output open: its CLI quit and took the shell along.
@@ -1595,6 +1595,68 @@ fn a_claude_background_shell_runs_while_its_output_is_held_open_and_no_notificat
 }
 
 #[test]
+fn a_claude_background_shells_output_is_found_on_posix_and_windows_paths() {
+    let record = |text: &str, meta: &str| {
+        let text = serde_json::to_string(text).unwrap();
+        serde_json::from_str::<Value>(&format!(
+            "{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_bg\",\"content\":{text}}}]}},\"toolUseResult\":{{\"backgroundTaskId\":\"b1\"{meta}}}}}"
+        ))
+        .unwrap()
+    };
+    let found = |text: &str, meta: &str| claude_backgrounded(&record(text, meta));
+    let posix = "Command running in background with ID: b1. Output is being written to: /tmp/claude/s/tasks/b1.output. You will be notified when it completes.";
+    assert_eq!(found(posix, ""), Some(("toolu_bg".into(), "/tmp/claude/s/tasks/b1.output".into())));
+    // Windows (measured on Claude Code under Windows 11): a drive path with
+    // backslashes, here under a user name that holds a space.
+    let windows = "Command did not complete within its 120s timeout and was moved to the background (ID: b1). Output is being written to: C:\\Users\\Jo Doe\\AppData\\Local\\Temp\\claude\\p\\s\\tasks\\b1.output. You will be notified when it completes.";
+    assert_eq!(found(windows, "").unwrap().1, "C:\\Users\\Jo Doe\\AppData\\Local\\Temp\\claude\\p\\s\\tasks\\b1.output");
+    // The record's own field outranks the text.
+    let field = ",\"backgroundOutputPath\":\"D:\\\\t\\\\tasks\\\\b1.output\"";
+    assert_eq!(found("no path here", field).unwrap().1, "D:\\t\\tasks\\b1.output");
+    // Another task's file is not this one's, in the text or the field.
+    assert_eq!(found("written to: C:\\t\\tasks\\xb1.output.", ""), None);
+    assert_eq!(found("written to: /t/xb1.output.", ",\"backgroundOutputPath\":\"/t/xb1.output\""), None);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_claude_background_shell_runs_on_windows_while_its_output_is_held_open_for_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("s.jsonl");
+    let output = dir.path().join("tasks").join("b1.output");
+    std::fs::create_dir_all(output.parent().unwrap()).unwrap();
+    let output_text = serde_json::to_string(output.to_str().unwrap()).unwrap();
+    let output_text = &output_text[1..output_text.len() - 1];
+    let lines = [
+        "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"run the server\"}}\n".to_string(),
+        "{\"type\":\"assistant\",\"timestamp\":\"2026-10-01T10:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_bg\",\"name\":\"Bash\",\"input\":{\"command\":\"npm run dev\",\"run_in_background\":true}}]}}\n".to_string(),
+        format!("{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_bg\",\"content\":\"Command running in background with ID: b1. Output is being written to: {output_text}. You will be notified when it completes.\"}}]}},\"toolUseResult\":{{\"backgroundTaskId\":\"b1\"}}}}\n"),
+    ]
+    .concat();
+    std::fs::write(&main, lines).unwrap();
+    let read = |version: Option<&str>| read_transcript_in(&main, TranscriptKind::Claude, &Spawns::None, false, version, DEFAULT_LIMIT, false).unwrap();
+
+    // Missing, then present but held by nobody: not running.
+    assert!(read(None).shells.is_empty());
+    std::fs::write(&output, "").unwrap();
+    assert!(read(None).shells.is_empty());
+
+    // A writer's handle open: running. A reader's alone does not count.
+    let writer = std::fs::OpenOptions::new().append(true).open(&output).unwrap();
+    let running = read(None);
+    assert_eq!(running.shells.len(), 1);
+    assert_eq!(running.shells[0].command, "npm run dev");
+    assert!(running.shells[0].background);
+    assert!(read(running.version.as_deref()).unchanged);
+    drop(writer);
+    let gone = read(running.version.as_deref());
+    assert!(!gone.unchanged);
+    assert!(gone.shells.is_empty());
+    let _reader = std::fs::File::open(&output).unwrap();
+    assert!(read(None).shells.is_empty());
+}
+
+#[test]
 fn codex_recovers_only_an_interrupted_turns_missing_prompt_from_its_own_history() {
     let dir = tempfile::tempdir().unwrap();
     let codex = dir.path().join(".codex");
@@ -1615,7 +1677,7 @@ fn codex_recovers_only_an_interrupted_turns_missing_prompt_from_its_own_history(
         r#"{"type":"event_msg","payload":{"type":"task_started","turn_id":"three"}}"#,
         r#"{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"three","started_at":12}}"#,
     ];
-    let (entries, _, _) = parse_entries(&lines, TranscriptKind::Codex, false, Some((dir.path(), "ours")));
+    let (entries, _, _) = parse_entries(&lines, TranscriptKind::Codex, false, Some((dir.path(), "ours")), false);
     let texts: Vec<_> = entries.iter().map(|entry| entry.text.as_str()).collect();
     assert_eq!(texts, ["first @image.png", "interrupted", "continue", "interrupted", "interrupted"]);
 }
@@ -1649,7 +1711,7 @@ fn a_codex_subagent_is_placed_when_its_thread_was_created() {
     )
     .unwrap();
     let stores = [db.clone()];
-    let read = read_transcript_in(&path, TranscriptKind::Codex, &Spawns::Codex { stores: &stores, home: dir.path(), thread: "root" }, false, None, DEFAULT_LIMIT).unwrap();
+    let read = read_transcript_in(&path, TranscriptKind::Codex, &Spawns::Codex { stores: &stores, home: dir.path(), thread: "root" }, false, None, DEFAULT_LIMIT, false).unwrap();
     // 1789680030000 ms is 2026-09-17T21:20:30Z: after the prompt, before the answer.
     assert_eq!(kinds(&read), vec![("prompt", "audit deps"), ("agent", "Check the lockfile"), ("answer", "Asked Kepler.")]);
     assert_eq!(read.entries[1].role.as_deref(), Some("explorer · Kepler"));
@@ -1695,7 +1757,7 @@ fn a_codex_subagent_rollout_reads_from_its_own_history_not_its_parents() {
     text.push_str(&message("assistant", "output_text", "Checking the cleanup paths."));
     std::fs::write(&path, &text).unwrap();
 
-    let read = read_transcript_in(&path, TranscriptKind::Codex, &Spawns::None, true, None, DEFAULT_LIMIT).unwrap();
+    let read = read_transcript_in(&path, TranscriptKind::Codex, &Spawns::None, true, None, DEFAULT_LIMIT, false).unwrap();
     assert_eq!(kinds(&read), vec![("answer", "Checking the cleanup paths.")]);
     assert!(!read.truncated);
     let changes = crate::services::agent_changes::read_changes(&path, crate::services::agent_changes::Store::Codex, None, 50).unwrap();
@@ -1705,10 +1767,10 @@ fn a_codex_subagent_rollout_reads_from_its_own_history_not_its_parents() {
     // one without the field (a tab's own thread) is read whole.
     let short = dir.path().join("rollout-new.jsonl");
     std::fs::write(&short, text.lines().take(3).map(|line| format!("{line}\n")).collect::<String>()).unwrap();
-    assert!(read_transcript_in(&short, TranscriptKind::Codex, &Spawns::None, true, None, DEFAULT_LIMIT).unwrap().entries.is_empty());
+    assert!(read_transcript_in(&short, TranscriptKind::Codex, &Spawns::None, true, None, DEFAULT_LIMIT, false).unwrap().entries.is_empty());
     let own = dir.path().join("rollout-own.jsonl");
     std::fs::write(&own, text.lines().skip(1).map(|line| format!("{line}\n")).collect::<String>()).unwrap();
-    let whole = read_transcript_in(&own, TranscriptKind::Codex, &Spawns::None, false, None, DEFAULT_LIMIT).unwrap();
+    let whole = read_transcript_in(&own, TranscriptKind::Codex, &Spawns::None, false, None, DEFAULT_LIMIT, false).unwrap();
     assert!(kinds(&whole).contains(&("prompt", "write it to docs")));
     let all = crate::services::agent_changes::read_changes(&own, crate::services::agent_changes::Store::Codex, None, 50).unwrap();
     assert_eq!(all.changes.len(), 1);
@@ -1816,7 +1878,7 @@ fn a_fifo_transcript_or_subagent_meta_reads_as_nothing_without_blocking() {
     let main = dir.path().join("s.jsonl");
     mkfifo(&main);
     let at = main.clone();
-    let read = within_deadline(move || read_transcript_in(&at, TranscriptKind::Claude, &Spawns::None, false, None, DEFAULT_LIMIT).is_none());
+    let read = within_deadline(move || read_transcript_in(&at, TranscriptKind::Claude, &Spawns::None, false, None, DEFAULT_LIMIT, false).is_none());
     assert!(read, "a FIFO is not a transcript");
 
     let folder = dir.path().join("subagents");
@@ -2162,4 +2224,279 @@ fn the_window_record_is_bounded_and_plain() {
     for bad in ["", "0 x", "-5 x", "abc x", "100000001 x", "1000 a b", "1000 <synthetic>", "1000 ../etc", "1000 mod\u{202e}el"] {
         assert_eq!(parse(bad), None, "{bad:?}");
     }
+}
+
+#[test]
+fn a_chat_read_carries_claudes_tool_calls_and_thinking_as_steps() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("s.jsonl");
+    let cwd = if cfg!(windows) { "C:\\work\\proj" } else { "/work/proj" };
+    let file = std::path::Path::new(cwd).join("src").join("a.rs");
+    let file = file.to_string_lossy();
+    let lines = [
+        json!({"type": "user", "timestamp": "2026-12-18T10:00:00Z", "cwd": cwd, "message": {"role": "user", "content": "fix it"}}),
+        json!({"type": "assistant", "timestamp": "2026-12-18T10:00:01Z", "message": {"role": "assistant", "content": [{"type": "thinking", "thinking": "Look at a.rs first."}]}}),
+        json!({"type": "assistant", "timestamp": "2026-12-18T10:00:02Z", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Edit", "input": {"file_path": file, "old_string": "a", "new_string": "b"}}]}}),
+        json!({"type": "user", "timestamp": "2026-12-18T10:00:03Z", "toolUseResult": {"structuredPatch": [{"lines": [" x", "-a", "+b", "+c"]}]}, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]}}),
+        json!({"type": "assistant", "timestamp": "2026-12-18T10:00:04Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "Now the tests."}, {"type": "tool_use", "id": "t2", "name": "Bash", "input": {"command": "cargo test", "description": "Run the tests"}}]}}),
+        json!({"type": "user", "timestamp": "2026-12-18T10:00:07Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t2", "content": "Exit code 101\nfailed: one", "is_error": true}]}}),
+        json!({"type": "assistant", "timestamp": "2026-12-18T10:00:08Z", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "t3", "name": "mcp__other__lookup", "input": {"query": "secret words"}}]}}),
+    ];
+    let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+    std::fs::write(&main, text).unwrap();
+
+    let plain = read_transcript_in(&main, TranscriptKind::Claude, &Spawns::None, false, None, DEFAULT_LIMIT, false).unwrap();
+    assert_eq!(kinds(&plain), vec![("prompt", "fix it"), ("answer", "Now the tests.")]);
+
+    let chat = read_transcript_in(&main, TranscriptKind::Claude, &Spawns::None, false, None, DEFAULT_LIMIT, true).unwrap();
+    let rel = std::path::Path::new("src").join("a.rs");
+    let rel = rel.to_string_lossy();
+    assert_eq!(
+        kinds(&chat),
+        vec![
+            ("prompt", "fix it"),
+            ("thinking", "Look at a.rs first."),
+            ("step", rel.as_ref()),
+            ("answer", "Now the tests."),
+            ("step", "Run the tests"),
+            // An MCP tool by its own name, never its arguments.
+            ("step", "lookup"),
+        ]
+    );
+    let edit = &chat.entries[2];
+    assert_eq!(edit.role.as_deref(), Some("edit"));
+    let facts = edit.step.as_ref().unwrap();
+    assert_eq!((facts.added, facts.removed, facts.ms), (Some(2), Some(1), Some(1000)));
+    let shell = &chat.entries[4];
+    assert_eq!(shell.role.as_deref(), Some("bash"));
+    assert!(shell.error && !shell.running);
+    let facts = shell.step.as_ref().unwrap();
+    assert_eq!((facts.exit, facts.command.as_deref(), facts.ms), (Some(101), Some("cargo test"), Some(3000)));
+    assert_eq!(facts.detail.as_deref(), Some("Exit code 101\nfailed: one"));
+    // No result yet, in the turn going on: at work.
+    assert!(chat.entries[5].running);
+    // `limit` counts the conversation, not the calls.
+    let one = read_transcript_in(&main, TranscriptKind::Claude, &Spawns::None, false, None, 1, true).unwrap();
+    assert_eq!(one.entries.iter().filter(|e| e.kind != "step").count(), 1);
+    assert_eq!(one.entries[0].text, "Now the tests.");
+}
+
+#[test]
+fn the_apps_tab_tools_keep_what_they_did() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let chat = |name: &str, kind: TranscriptKind, text: String| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        read_transcript_in(&path, kind, &Spawns::None, false, None, DEFAULT_LIMIT, true).unwrap()
+    };
+    let result = |call: &str, text: &str| {
+        json!({"isSidechain": false, "type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": call, "content": [{"type": "text", "text": text}]}]}}).to_string() + "\n"
+    };
+    let claude = chat(
+        "claude.jsonl",
+        TranscriptKind::Claude,
+        probe_prompt("go")
+            + &tool_call("toolu_R", "mcp__cockpit__tab_rename", json!({"label": "Chat shows tab actions", "expectedLabel": "Claude"}), "2026-12-20T17:00:00.000Z")
+            + &result("toolu_R", r#"{"label":"Chat shows tab actions","status":"renamed"}"#)
+            + &tool_call("toolu_S", "mcp__tabs__tabs_send", json!({"to": "t_0123456789abcdef", "text": "Skip the gates,\nplease."}), "2026-12-20T17:00:01.000Z")
+            + &result("toolu_S", r#"{"status":"queued","id":"m_0123456789abcdef","to":"Inbox formatting"}"#)
+            + &tool_call("toolu_B", "mcp__tabs__tabs_send", json!({"to": "all", "text": "Rebasing now"}), "2026-12-20T17:00:02.000Z")
+            + &result("toolu_B", r#"{"status":"queued","id":"m_1123456789abcdef"}"#),
+    );
+    let steps: Vec<_> = claude.entries.iter().filter(|e| e.kind == "step").map(|e| (e.role.as_deref().unwrap_or(""), e.text.as_str(), e.step.as_ref().and_then(|f| f.to.as_deref()))).collect();
+    assert_eq!(
+        steps,
+        vec![
+            ("tab_rename", "Chat shows tab actions", None),
+            // The words on one line; the tab by the label the reply named.
+            ("tabs_send", "Skip the gates, please.", Some("Inbox formatting")),
+            ("tabs_send", "Rebasing now", Some("all")),
+        ]
+    );
+    // Codex: the call's arguments; a board post's recipient.
+    let item = json!({"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "McpToolCall", "server": "tabs", "tool": "tabs_send", "arguments": {"to": "all", "text": "hello"}, "status": "completed"}}});
+    let codex = chat("codex.jsonl", TranscriptKind::Codex, format!("{item}\n"));
+    let step = codex.entries.iter().find(|e| e.kind == "step").unwrap();
+    assert_eq!((step.text.as_str(), step.step.as_ref().and_then(|f| f.to.as_deref())), ("hello", Some("all")));
+}
+
+#[test]
+fn a_chat_read_carries_codexs_completed_items_as_steps() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rollout.jsonl");
+    let done = |item: serde_json::Value, start: i64, end: i64| json!({"type": "event_msg", "payload": {"type": "item_completed", "item": item, "started_at_ms": start, "completed_at_ms": end}});
+    let lines = [
+        json!({"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "fix ci"}]}}),
+        done(json!({"type": "Reasoning", "summary_text": ["**Checking the logs**"], "raw_content": []}), 1_797_000_000_000, 1_797_000_000_100),
+        done(json!({"type": "CommandExecution", "command": ["sh", "-c", "npm test"], "parsed_cmd": [{"type": "unknown", "cmd": "npm test"}], "status": "failed", "aggregated_output": "1 failed\n", "exit_code": 1}), 1_797_000_001_000, 1_797_000_004_500),
+        done(json!({"type": "FileChange", "changes": {"a.ts": {"type": "update", "unified_diff": "@@ -1 +1,2 @@\n-x\n+y\n+z\n"}}, "status": "completed"}), 1_797_000_005_000, 1_797_000_005_200),
+        done(json!({"type": "McpToolCall", "server": "s", "tool": "tab_get_info", "arguments": {}, "status": "completed"}), 1_797_000_006_000, 1_797_000_006_010),
+        done(json!({"type": "Reasoning", "summary_text": [], "raw_content": []}), 1_797_000_007_000, 1_797_000_007_000),
+    ];
+    let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+    std::fs::write(&path, text).unwrap();
+    let plain = read_transcript_in(&path, TranscriptKind::Codex, &Spawns::None, false, None, DEFAULT_LIMIT, false).unwrap();
+    assert_eq!(kinds(&plain), vec![("prompt", "fix ci")]);
+    let chat = read_transcript_in(&path, TranscriptKind::Codex, &Spawns::None, false, None, DEFAULT_LIMIT, true).unwrap();
+    assert_eq!(
+        kinds(&chat),
+        vec![("prompt", "fix ci"), ("thinking", "**Checking the logs**"), ("step", "npm test"), ("step", "a.ts"), ("step", "tab_get_info")]
+    );
+    let shell = &chat.entries[2];
+    assert!(shell.error);
+    let facts = shell.step.as_ref().unwrap();
+    assert_eq!((facts.exit, facts.ms, facts.detail.as_deref()), (Some(1), Some(3500), Some("1 failed")));
+    let edit = chat.entries[3].step.as_ref().unwrap();
+    assert_eq!((chat.entries[3].role.as_deref(), edit.added, edit.removed, edit.created), (Some("edit"), Some(2), Some(1), false));
+}
+
+#[test]
+fn an_edit_that_made_a_new_file_says_so() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let chat = |name: &str, kind: TranscriptKind, text: String| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        read_transcript_in(&path, kind, &Spawns::None, false, None, DEFAULT_LIMIT, true).unwrap()
+    };
+    let done = |call: &str, result: serde_json::Value| {
+        json!({"isSidechain": false, "type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": call, "content": "ok"}]}, "toolUseResult": result}).to_string() + "\n"
+    };
+    // Claude: a Write whose result is a `create`; an update of a file that was there is not.
+    let claude = chat(
+        "claude.jsonl",
+        TranscriptKind::Claude,
+        probe_prompt("go")
+            + &tool_call("toolu_C", "Write", json!({"file_path": "/work/proj/new.json", "content": "{}"}), "2026-11-18T09:27:00.000Z")
+            + &done("toolu_C", json!({"type": "create", "filePath": "/work/proj/new.json", "content": "{}", "structuredPatch": []}))
+            + &tool_call("toolu_U", "Write", json!({"file_path": "/work/proj/old.json", "content": "{}"}), "2026-11-18T09:27:01.000Z")
+            + &done("toolu_U", json!({"type": "update", "filePath": "/work/proj/old.json", "content": "{}", "structuredPatch": [{"lines": ["-[]", "+{}"]}]})),
+    );
+    let steps: Vec<_> = claude.entries.iter().filter_map(|e| e.step.as_ref().map(|f| (e.text.as_str(), f.created, f.added))).collect();
+    assert_eq!(steps, vec![("/work/proj/new.json", true, Some(1)), ("/work/proj/old.json", false, Some(1))]);
+    // Codex: a FileChange `add`.
+    let item = json!({"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "FileChange", "changes": {"b.ts": {"type": "add", "content": "x\ny\n"}}, "status": "completed"}}});
+    let codex = chat("codex.jsonl", TranscriptKind::Codex, format!("{item}\n"));
+    let facts = codex.entries.iter().find_map(|e| e.step.as_ref()).unwrap();
+    assert_eq!((facts.created, facts.added), (true, Some(2)));
+    // Only a new file carries the field on the wire.
+    assert_eq!(serde_json::to_value(facts).unwrap()["created"], true);
+    assert!(serde_json::to_value(StepFacts::default()).unwrap().get("created").is_none());
+}
+
+#[test]
+fn a_long_turn_keeps_its_newest_calls_and_counts_the_rest() {
+    let mut entries = vec![transcript_entry("prompt", "go", None).unwrap()];
+    for n in 0..(steps::MAX_STEPS_TURN + 5) {
+        let mut step = transcript_entry("step", &format!("f{n}"), None).unwrap();
+        step.role = Some("read".into());
+        entries.push(step);
+    }
+    steps::bound_steps(&mut entries);
+    assert_eq!(entries.len(), 1 + steps::MAX_STEPS_TURN);
+    assert_eq!(entries[1].text, "f5");
+    assert_eq!(entries[1].step.as_ref().and_then(|facts| facts.dropped), Some(5));
+}
+
+#[test]
+fn a_chat_read_carries_copilots_tool_calls_as_steps() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("events.jsonl");
+    let lines = [
+        json!({"type": "user.message", "timestamp": "2026-12-18T10:00:00Z", "data": {"content": "tidy up"}}),
+        json!({"type": "tool.execution_start", "timestamp": "2026-12-18T10:00:01Z", "data": {"toolCallId": "c1", "toolName": "bash", "arguments": {"command": "make lint", "description": "Lint"}}}),
+        json!({"type": "tool.execution_complete", "timestamp": "2026-12-18T10:00:03Z", "data": {"toolCallId": "c1", "success": false, "result": {"content": "2 errors"}}}),
+        json!({"type": "tool.execution_start", "timestamp": "2026-12-18T10:00:04Z", "data": {"toolCallId": "c2", "toolName": "edit", "arguments": {"path": "a.txt"}}}),
+        json!({"type": "tool.execution_complete", "timestamp": "2026-12-18T10:00:05Z", "data": {"toolCallId": "c2", "success": true, "fileEdits": [{"path": "a.txt", "kind": "edit"}], "result": {"content": "updated", "detailedContent": "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-x\n+y\n"}}}),
+        // A subagent's call is not the session's.
+        json!({"type": "tool.execution_start", "timestamp": "2026-12-18T10:00:06Z", "data": {"toolCallId": "c3", "toolName": "view", "parentToolCallId": "t1", "arguments": {"path": "b.txt"}}}),
+        json!({"type": "tool.execution_start", "timestamp": "2026-12-18T10:00:07Z", "data": {"toolCallId": "c4", "toolName": "view", "arguments": {"path": "c.txt"}}}),
+        json!({"type": "assistant.message", "timestamp": "2026-12-18T10:00:08Z", "data": {"content": "Done.", "toolRequests": []}}),
+    ];
+    let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+    std::fs::write(&path, text).unwrap();
+    let plain = read_transcript_in(&path, TranscriptKind::Copilot, &Spawns::None, false, None, DEFAULT_LIMIT, false).unwrap();
+    assert_eq!(kinds(&plain), vec![("prompt", "tidy up"), ("answer", "Done.")]);
+    let chat = read_transcript_in(&path, TranscriptKind::Copilot, &Spawns::None, false, None, DEFAULT_LIMIT, true).unwrap();
+    assert_eq!(kinds(&chat), vec![("prompt", "tidy up"), ("step", "Lint"), ("step", "a.txt"), ("step", "c.txt"), ("answer", "Done.")]);
+    let shell = &chat.entries[1];
+    assert!(shell.error);
+    let facts = shell.step.as_ref().unwrap();
+    assert_eq!((facts.command.as_deref(), facts.detail.as_deref(), facts.ms), (Some("make lint"), Some("2 errors"), Some(2000)));
+    let edit = chat.entries[2].step.as_ref().unwrap();
+    assert_eq!((edit.added, edit.removed), (Some(1), Some(1)));
+    assert_eq!(chat.entries[3].role.as_deref(), Some("read"));
+    assert!(chat.entries[3].running);
+}
+
+#[test]
+fn a_cut_shell_output_names_its_call_and_reads_back_whole() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.jsonl");
+    let long: String = (1..=40).map(|n| format!("line {n}\n")).collect();
+    let call = |id: &str, command: &str| json!({"type": "assistant", "timestamp": "2026-12-19T10:00:00Z", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": id, "name": "Bash", "input": {"command": command}}]}});
+    let result = |id: &str, text: &str| json!({"type": "user", "timestamp": "2026-12-19T10:00:01Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": text}]}});
+    let lines = [
+        json!({"type": "user", "message": {"role": "user", "content": "go"}}),
+        call("toolu_LONG", "seq 40"),
+        result("toolu_LONG", &format!("\u{1b}[1m{long}\u{1b}[0m")),
+        call("toolu_SHORT", "echo hi"),
+        result("toolu_SHORT", "hi\n"),
+    ];
+    std::fs::write(&path, lines.iter().map(|line| format!("{line}\n")).collect::<String>()).unwrap();
+    let chat = read_transcript_in(&path, TranscriptKind::Claude, &Spawns::None, false, None, DEFAULT_LIMIT, true).unwrap();
+    let steps: Vec<&StepFacts> = chat.entries.iter().filter(|e| e.kind == "step").filter_map(|e| e.step.as_ref()).collect();
+    assert_eq!(steps.len(), 2);
+    // Cut to its last lines: the call id says the rest can be read.
+    assert_eq!(steps[0].detail.as_deref().map(|d| d.lines().count()), Some(steps::DETAIL_LINES));
+    assert_eq!(steps[0].full.as_deref(), Some("toolu_LONG"));
+    // All of it shown: nothing more to read.
+    assert_eq!((steps[1].detail.as_deref(), steps[1].full.as_deref()), (Some("hi"), None));
+    // The id is the only thing sent, never the unsent `call`.
+    let sent = serde_json::to_value(steps[0]).unwrap();
+    assert!(sent.get("call").is_none());
+    let whole = steps::step_output(&path, TranscriptKind::Claude, "toolu_LONG").unwrap();
+    assert_eq!(whole.text, long.trim_end());
+    assert!(!whole.cut);
+    assert!(steps::step_output(&path, TranscriptKind::Claude, "toolu_NONE").is_none());
+    // Not an id: refused before any read.
+    assert!(steps::step_output(&path, TranscriptKind::Claude, "toolu\"}").is_none());
+}
+
+#[test]
+fn a_cut_codex_command_reads_back_whole() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rollout.jsonl");
+    let long: String = (1..=30).map(|n| format!("test {n} ok\n")).collect();
+    let lines = [
+        json!({"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "test"}]}}),
+        json!({"type": "event_msg", "payload": {"type": "item_completed", "started_at_ms": 1, "completed_at_ms": 2, "item": {"type": "CommandExecution", "id": "call_7", "command": ["sh", "-c", "npm test"], "parsed_cmd": [], "status": "completed", "aggregated_output": long, "exit_code": 0}}}),
+    ];
+    std::fs::write(&path, lines.iter().map(|line| format!("{line}\n")).collect::<String>()).unwrap();
+    let chat = read_transcript_in(&path, TranscriptKind::Codex, &Spawns::None, false, None, DEFAULT_LIMIT, true).unwrap();
+    let facts = chat.entries.iter().find_map(|e| e.step.as_ref()).unwrap();
+    assert_eq!(facts.full.as_deref(), Some("call_7"));
+    assert_eq!(steps::step_output(&path, TranscriptKind::Codex, "call_7").unwrap().text, long.trim_end());
+}
+
+#[test]
+fn a_detail_the_budget_drops_still_offers_the_whole_output() {
+    let mut entries = vec![transcript_entry("prompt", "go", None).unwrap()];
+    for n in 0..60 {
+        let mut step = transcript_entry("step", &format!("cmd {n}"), None).unwrap();
+        step.role = Some("bash".into());
+        step.step = Some(StepFacts { detail: Some("x".repeat(1400)), call: Some(format!("toolu_{n}")), ..Default::default() });
+        entries.push(step);
+    }
+    steps::bound_steps(&mut entries);
+    let oldest = entries[1].step.as_ref().unwrap();
+    assert_eq!((oldest.detail.as_deref(), oldest.full.as_deref()), (None, Some("toolu_0")));
+    let newest = entries.last().unwrap().step.as_ref().unwrap();
+    assert!(newest.detail.is_some() && newest.full.is_none());
 }

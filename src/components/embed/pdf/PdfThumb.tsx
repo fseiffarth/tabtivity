@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { usePaneVisible } from "../../../lib/files/fileAccess";
 import type { RedactRect } from "../../../lib/viewers/pageModel";
+import { renderOffFrames } from "../../../lib/viewers/pdfRender";
 import { ANNOT_MODE } from "./PdfPageCanvas";
 import { paintStoredValues } from "./formFields";
 
@@ -83,7 +84,7 @@ export function PdfThumb({
       // storage carries for a highlight the viewer has taken over — so the rail
       // painted the file's own copy UNDER ours and showed a marked sentence at
       // double strength beside a page showing it once.
-      task = p.render({ canvas, canvasContext: ctx, viewport, annotationMode: ANNOT_MODE });
+      task = renderOffFrames(p, { canvas, canvasContext: ctx, viewport, annotationMode: ANNOT_MODE });
       try {
         await task.promise;
       } catch {

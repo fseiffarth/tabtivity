@@ -261,7 +261,7 @@ describe("Mobile assistant — the Focus chat", () => {
     fireEvent.click(add!);
     const sheet = await screen.findByRole("dialog", { name: "Add to the message" });
     const tiles = within(sheet).getAllByRole("button").map((button) => button.className).filter((name) => name.startsWith("attach-tile"));
-    expect(tiles.map((name) => name.replace("attach-tile attach-tile-", ""))).toEqual(["camera", "gallery", "files", "desktop"]);
+    expect(tiles.map((name) => name.replace("attach-tile attach-tile-", ""))).toEqual(["camera", "gallery", "scan", "files", "desktop"]);
   });
 
   it("names its CLI in the head, and a pick starts a fresh chat on it in place of every other", async () => {

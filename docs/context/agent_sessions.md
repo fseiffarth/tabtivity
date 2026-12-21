@@ -132,7 +132,7 @@ showed:
 | Claude | `StopFailure` | done | a turn the API refused (rate limit, sign-in, bad request) fires it and **no** `Stop` |
 | Claude | `PostToolUseFailure` | working, none when `is_interrupt` | a failed tool fires it instead of `PostToolUse`, so an approval it ran after was never ended |
 | Claude | `Elicitation` / `ElicitationResult` | decision / working | an MCP server's question opening and its answer; the `elicitation_dialog` notice comes 6 s late |
-| Codex | `PermissionRequest` | decision, none under auto-review | the approval dialog opening; accepted → `PostToolUse`, declined → no hook (input retires it, as for Claude). With `approvals_reviewer = "auto_review"` (top level of `$CODEX_HOME/config.toml`) it fires before the reviewer agent answers and no dialog opens — in the fence before nearly every command — so the hook writes nothing (2026-11-17, seen in a live rollout's `guardian_review` threads) |
+| Codex | `PermissionRequest` | decision, none under auto-review | the approval dialog opening; accepted → `PostToolUse`, declined → no hook (input retires it, as for Claude). With `approvals_reviewer = "auto_review"` (top level of `$CODEX_HOME/config.toml`) it fires before the reviewer agent answers and no dialog opens — in the fence before nearly every command — so the hook writes nothing (2026-11-17, seen in a live rollout's `guardian_review` threads). "Approve for me" picked in the session (its start, `/permissions`) is never written to the config, only to the rollout's `turn_context` / `thread_settings_applied` rows: the hook reads the last `"approvals_reviewer"` there (`transcript_path`) first, the config only when it finds none (0.177.4, 2026-12-15) |
 | Codex | `PostToolUse` of `request_user_input_async` | decision while open | the async question (0.169.0): the turn works on and the question waits in Codex's queue (screen: `? 1 question · shift+← to answer`). Its call id goes into `<uid>.ask`; each later `working` is written as `decision` until the reply — a `UserPromptSubmit` whose prompt is `<send_user_message_question_reply>` naming the call — or `Stop`/`SessionStart`/`SessionEnd` (Codex drops a waiting question at the turn's end) or any other `UserPromptSubmit` (0.172.0 takes the question out of its queue at any other prompt, queued or steered; so a turn cut off with Esc leaves no mark behind). A `decision` that is only this one carries a third word, `async`: the phone's held prompts go in under it (`queueableWhileBusy`, `queueable_while_busy`). A skip (^]) fires nothing: the mark stays until the turn ends. The chat shows it from the rollout (`agent_transcript`, `asking`), answered through Codex's own picker (phone `useAsyncAsk`): its rows, or typed words — on `Other`, or in the bare field a question without options opens; out of the queue, the answer goes as a prompt headed `Re: <question>` |
 | Vibe | `pre_agent` / `post_agent` | working / done | each prompt / each turn's end; both record the session |
 | Vibe | `post_tool`, `notification` (`approval_requested`), `session_end` | working, decision, idle (not on `reason: clear`) | as for Claude |
@@ -188,6 +188,18 @@ pages through its questions under one request with no hook between, and
 Claude's cell-diff repaints never put a whole dialog in the byte tail. Arrow,
 Tab and page keys never retire it.
 
+A background subagent's tool calls fire the tab's hook too (same
+`session_id`, an `agent_id` in the payload's header), and each `PostToolUse`
+wrote `working` over a question the main conversation had open: the phone's
+tab card and the rosters said working while only the Chat showed the question
+(2026-12-17, 25 subagent calls under one 12-minute ask). The hook now marks
+the main conversation's own dialog with `<uid>.asking` (`ASKING_SUFFIX`) and
+drops a subagent's `working` while it stands; the conversation's next turn
+word or start removes it. A subagent's own approval is not marked, so its
+answer still reads as work. Esc on the main dialog fires nothing, so the mark
+then waits for the next main event — the window's input rule retires the
+verdict meanwhile.
+
 Every record in the slice is written by the agent's hook, and a fenced agent
 can replace it with a FIFO, a link or a huge file. The host reads them all
 (`<key>`, `.turn`, `.src`, `.mode`, `.prev`, `.window`, on the watcher thread and at
@@ -203,7 +215,11 @@ conversation (after the nested-CLI guard, never from a payload naming an
 newest main answer's tokens with the size into `usage.context_left`, none when
 a compaction is newer than the answer, and the record's model fills the tab's
 model only before any answer (`agent_session_model`, `AgentTranscript.model`).
-It is cleared with the turn record (`agent_turn::clear_paths`).
+It is cleared with the turn record (`agent_turn::clear_paths`). The chats show
+this figure before the one on Claude's status line (`shownContextLeft`): the
+payload's `remaining_percentage` counts down to the auto-compact window while
+`context_window_size` names the model's (2.1.352, measured: 37,177 tokens of
+1,000,000 reported as 9% used).
 
 For Claude the key is its launch id (`--session-id`); Codex mints its own id so
 the key is a separate per-tab uuid and the backend injects
@@ -290,7 +306,7 @@ Signing in (2026-12-12, never live; `docs/cli_new_features_plan.md` F2). From
 `agy` 1.5.28 a sign-in tab runs `agy login --no-browser` and ends with the login;
 older ones keep the plain launch, which signs in as it starts. The version is
 read once, by the backend (`agent_versions::antigravity_has_login`, through the
-version store like `claude_takes_name_flag`): `agent_sign_in_ways` hands it to
+version store like `codex_takes_no_daemon`): `agent_sign_in_ways` hands it to
 the window's `signInLaunch(cmd, alternate, ways)` callers and `/api/v1/status`
 (`sign_in_ways`) to the phone, so both start and read the same tab; an absent
 field is the plain launch. `google_chat::resolve` leaves a `login` launch alone

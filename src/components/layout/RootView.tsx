@@ -39,7 +39,6 @@ import { ScrollingTabStrip } from "../tabs/ScrollingTabStrip";
 import { TabScopeContext } from "../../lib/tabs/tabScopeContext";
 import { TabPane } from "../tabs/TabPane";
 import { TabAgentModeMarks, TabContinueButton, TabStatusMark, statusMarkSlots } from "../tabs/TabLocalityBadges";
-import { TabAgeBar } from "../tabs/TabAgeBar";
 import { pickEdge, previewInset } from "../tabs/dragGeometry";
 import { dragPreviewLayout } from "../tabs/dragPreview";
 import { ContextMenuPortal } from "../common/ContextMenuPortal";
@@ -594,7 +593,6 @@ export function RootView({
       <NewTabMenu
         scope={ROOT_SCOPE}
         projectCwd={rootDir}
-        projectName=""
         anchor={addMenu}
         onPick={addTab}
         onClose={() => setAddMenu(null)}
@@ -742,7 +740,6 @@ function GroupStrip({
             }}
           >
             <TabStatusMark stateClass={stateClass} slots={statusMarkSlots(tab.kind)} />
-            <TabAgeBar tab={tab} />
             <span className="tab-label">{tab.label}</span>
             <TabMarkBadge tab={tab} />
             <TabAgentModeMarks scope={ROOT_SCOPE} tab={tab} isActive={isActive} />

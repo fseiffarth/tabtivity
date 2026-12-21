@@ -9,8 +9,11 @@ import {
   isAntigravityHintRow,
   isAntigravityTab,
   readAntigravityEffort,
+  readAntigravityFirstRun,
   readAntigravityPicker,
 } from "../../../mobile-web/src/terminal/antigravity";
+import { readLiveQuestion } from "../../../mobile-web/src/terminal/liveDialog";
+import { modelRowsOf, modelRowsStep, sameModelRows } from "../../../mobile-web/src/terminal/modelRows";
 import {
   readableScreen,
   type ReadableBufferLike,
@@ -399,6 +402,17 @@ describe(`${BRAND.display} Mobile — Antigravity 1.4.11, captured`, () => {
     ]);
     expect(sessionStatus(screen, LABEL)).toEqual({ model: "Gemini 3.1 Pro", effort: "low" });
     expect(readAntigravityPicker(screen)).toBeNull();
+    // The step is a question of its own: the schemes, the highlight on the
+    // first, the heading as its question.
+    const step = readAntigravityFirstRun(screen)!;
+    expect(step.options.map((option) => option.label)).toEqual([
+      "terminal", "light", "solarized light", "colorblind-friendly light",
+      "dark", "solarized dark", "colorblind-friendly dark", "tokyo night",
+    ]);
+    expect(step.current).toBe(0);
+    expect(step.title).toBe("Choose your color scheme:");
+    // The phone reads it off the whole screen, as `liveTail` hands it over.
+    expect(readLiveQuestion(screen, screen, LABEL)?.options).toHaveLength(8);
   });
 
   it("takes no key hint for a stop's description at phone width", () => {
@@ -432,6 +446,53 @@ describe(`${BRAND.display} Mobile — Antigravity 1.4.11, captured`, () => {
     ]);
     expect(readAntigravityPicker(screen)!.options).toHaveLength(5);
     expect(readAntigravityEffort(screen)).toEqual({ current: 0, stops: [{ label: "low" }, { label: "high" }] });
+  });
+});
+
+describe(`${BRAND.display} Mobile — Antigravity's first-run color scheme step`, () => {
+  /** The step at a wide pane, laid out from the user's screenshot
+   * (2026-12-15): the preview drawn in a box beside the list, on its rows. */
+  const WIDTH = 54;
+  const beside = (left: string, inner = "") => `${left.padEnd(30)}│ ${inner.padEnd(WIDTH - 4)} │`;
+  const wide = (highlight: string) => [
+    "Welcome to Antigravity CLI!",
+    "",
+    `${"Choose your color scheme:".padEnd(30)}┌${"─".repeat(WIDTH - 2)}┐`,
+    beside("", "> you: add a greeting function"),
+    ...["terminal", "light", "solarized light", "colorblind-friendly light", "dark", "solarized dark", "colorblind-friendly dark", "tokyo night"]
+      .map((scheme, at) => beside(`${scheme === highlight ? "  > " : "    "}${scheme}`, at === 1 ? "  Here's the change:" : at === 4 ? "5  -  func main() {" : "")),
+    beside("", "7     }"),
+    beside("", "▾ Thought Process"),
+    beside("", "• dim: press Enter to continue"),
+    `${"".padEnd(30)}└${"─".repeat(WIDTH - 2)}┘`,
+    "",
+    "    [Next]",
+    "",
+    "  ↑/↓ Navigate · enter Confirm",
+    `${"".padEnd(100)}auto · Gemini 4 Hydrogen · high`,
+  ];
+
+  it("reads the schemes without the preview beside them", () => {
+    const step = readAntigravityFirstRun(capturedScreen(wide("terminal")))!;
+    expect(step.options.map((option) => option.label)).toEqual([
+      "terminal", "light", "solarized light", "colorblind-friendly light",
+      "dark", "solarized dark", "colorblind-friendly dark", "tokyo night",
+    ]);
+    expect(step.current).toBe(0);
+    expect(step.title).toBe("Choose your color scheme:");
+    // The preview's own `> you: …` row is no highlight.
+    expect(readAntigravityFirstRun(capturedScreen(wide("tokyo night")))!.current).toBe(7);
+  });
+
+  it("takes neither the sign-in step nor a screen without its key hint", () => {
+    expect(readAntigravityFirstRun(capturedScreen([
+      " Select login method:",
+      " > 1. Google OAuth",
+      "   2. Use a Google Cloud project",
+      "",
+      "   ↑/↓ Navigate · enter Select",
+    ]))).toBeNull();
+    expect(readAntigravityFirstRun(capturedScreen(wide("terminal").slice(0, -2)))).toBeNull();
   });
 });
 
@@ -521,6 +582,81 @@ describe(`${BRAND.display} Mobile — Antigravity 1.5.9, queued prompts`, () => 
   });
 });
 
+// Captured from 1.6.0 (Linux, a private home, the stub forcing a `run_command`
+// that waits on its approval) at 100, 60 and 44 columns. While a conversation
+// waits on the user the footer gains `⚑ 1 needs you · alt+[ agents` (the Agent
+// View's counter and key): after the model where it fits, in the model's place
+// where it does not. 1.5.32 drew `esc to cancel` and the model alone.
+describe(`${BRAND.display} Mobile — Antigravity 1.6.0, a waiting approval`, () => {
+  const wide = [
+    "Requesting permission for:",
+    "   echo approved > approved.out",
+    "Run this command?",
+    "> 1. Yes, run command",
+    "  2. Yes, and always allow in this conversation for commands that start with 'echo approved >",
+    "approved.out'",
+    "  3. Yes, and always allow for commands that start with 'echo approved > approved.out' (Persist to",
+    "settings.json)",
+    "  4. No, cancel",
+    "  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command",
+    "esc to cancel                                    Gemini 3.1 Pro · low · ⚑ 1 needs you · alt+[ agents",
+  ];
+  const sixty = [...wide.slice(0, -1), "esc to cancel            ⚑ 1 needs you · alt+[ agents"];
+  const narrow = [...wide.slice(0, -1), "esc to cancel   ⚑ 1 needs you · alt+[ agents"];
+
+  it("still reads the model past the counter, and the question beside it", () => {
+    const screen = capturedScreen(wide);
+    expect(sessionStatus(screen, LABEL)).toEqual({ model: "Gemini 3.1 Pro", effort: "low" });
+    expect(readLiveQuestion(screen, screen, LABEL)?.options[0]?.label).toBe("Yes, run command");
+  });
+
+  it("names no model, and not 'Gemini', where the pane keeps only the hint and the counter", () => {
+    expect(sessionStatus(capturedScreen(sixty), LABEL)).toEqual({});
+    expect(sessionStatus(capturedScreen(narrow), LABEL)).toEqual({});
+    expect(isAntigravityHintRow("esc to cancel   ⚑ 1 needs you · alt+[ agents")).toBe(true);
+    expect(antigravityFooter("esc to cancel   ⚑ 1 needs you · alt+[ agents")).toBeNull();
+  });
+
+  it("cuts the Agent View key hint and counter off any footer, and only those", () => {
+    const row = "? for shortcuts                       Gemini 4 Carbon · high · ⚑ 2 needs you · alt+[ agents";
+    expect(antigravityFooter(row)).toEqual({ model: "Gemini 4 Carbon", effort: "high" });
+    expect(antigravityFooter("? for shortcuts            Gemini 4 Carbon · high · alt+[ agents")).toEqual({ model: "Gemini 4 Carbon", effort: "high" });
+    // A fourth column that is neither is still no footer.
+    expect(antigravityFooter("? for shortcuts            Gemini 4 Carbon · high · extra · more")).toBeNull();
+  });
+});
+
+// Captured from 1.6.0 and 1.6.1 (Linux, the stub's `invoke_subagent` held 40 s
+// by `STUB:SLOW`) at 100 and 60 columns. While a subagent runs the footer gains
+// a count after the model: 1.6.0 `1 subagent(s)`, 1.6.1 `1 subagent · /agents`
+// (under about 50 columns it draws the model alone). The count made the
+// footer a fourth column, so the model chip went blank for the subagent's
+// length. 1.6.0's own run printed the same row shape, so this was an old gap.
+describe(`${BRAND.display} Mobile — Antigravity 1.6.0 and 1.6.1, a subagent running`, () => {
+  const model = { model: "Gemini 3.1 Pro", effort: "low" };
+  const rows = [
+    "? for shortcuts                                          Gemini 3.1 Pro · low · 1 subagent · /agents",
+    "? for shortcuts  Gemini 3.1 Pro · low · 1 subagent · /agents",
+    "? for shortcuts                                                 Gemini 3.1 Pro · low · 1 subagent(s)",
+    "? for shortcuts         Gemini 3.1 Pro · low",
+  ];
+
+  it("reads the model past the subagent count", () => {
+    for (const row of rows) expect(antigravityFooter(row)).toEqual(model);
+    expect(sessionStatus(capturedScreen(["  ● Agent(probe: Probe helper) · Gemini 3.1 Pro  Working · 15s", rows[0]]), LABEL)).toEqual(model);
+  });
+
+  it("cuts the count beside the Agent View's counter, either order, and a plural", () => {
+    expect(antigravityFooter("? for shortcuts       Gemini 3.1 Pro · low · 2 subagents · /agents · ⚑ 1 needs you · alt+[ agents")).toEqual(model);
+    expect(antigravityFooter("? for shortcuts       Gemini 3.1 Pro · low · ⚑ 1 needs you · alt+[ agents · 2 subagents · /agents")).toEqual(model);
+  });
+
+  it("names no model where the pane keeps only the hint and the count", () => {
+    expect(isAntigravityHintRow("esc to cancel   1 subagent · /agents")).toBe(true);
+    expect(antigravityFooter("esc to cancel   1 subagent · /agents")).toBeNull();
+  });
+});
+
 // Transcribed from a user's screenshot of 1.5.16 (not a pty capture): Enter
 // on a model the account's plan lacks leaves the dialog up, greys the row and
 // prints why under the list, with no effort slider.
@@ -574,6 +710,60 @@ describe(`${BRAND.display} Mobile — Antigravity 1.5.16, a model outside the pl
   });
 });
 
+// Transcribed from a user's screenshot of 1.6.0 on the free Starter Quota: the
+// models outside the plan are drawn dim, highlighted or not (the shade of the
+// `(current)` note), and the note under the list names no model.
+describe(`${BRAND.display} Mobile — Antigravity 1.6.0, models of a paid plan`, () => {
+  const NOTE = "  Paid plan · Available on paid plans. Not included with your current plan.";
+  const row = (marker: string, label: string, dim: boolean, note = "") => ({
+    text: `${marker}${label}${note}`,
+    spans: [{ text: marker }, { text: label, ...(dim ? { className: "d" } : {}) }, ...(note ? [{ text: note, className: "d" }] : [])],
+  });
+  const dialog = (marked: number, notes: string[], greyed = true) => [
+    ...lines(">", "Switch Model", "", "  Search:", ""),
+    ...["Gemini 4 Hydrogen", "Gemini 4 Carbon", "Gemini 4 Neon", "Claude Opus 5.5", "Claude Sonnet 5.5"]
+      .map((label, at) => row(at === marked ? "> " : "  ", label, greyed && at > 0, at === 0 ? " (current)" : "")),
+    ...lines("", ...notes, "", "Keyboard: ↑/↓ Navigate  esc Go Back", "", "                              Gemini 4 Hydrogen · high"),
+  ];
+  const unavailable = (picker: ReturnType<typeof readAntigravityPicker>) => picker?.options.filter((option) => option.unavailable).map((option) => option.label);
+
+  it("marks every greyed model, and gives the highlighted one the dialog's reason", () => {
+    const picker = readAntigravityPicker(dialog(4, [NOTE]));
+    expect(unavailable(picker)).toEqual(["Gemini 4 Carbon", "Gemini 4 Neon", "Claude Opus 5.5", "Claude Sonnet 5.5"]);
+    expect(picker?.options[4].description).toBe(NOTE.trim());
+    expect(picker?.options[1].description).toBeUndefined();
+  });
+
+  it("marks them with the highlight on the model the plan has, whose dim note is not its label", () => {
+    const picker = readAntigravityPicker(dialog(0, []));
+    expect(picker?.options[0]).toMatchObject({ label: "Gemini 4 Hydrogen", description: "(current)" });
+    expect(unavailable(picker)).toHaveLength(4);
+    expect(unavailable(picker)).not.toContain("Gemini 4 Hydrogen");
+  });
+
+  it("goes by the note alone where the screen carries no styles, wrapped or not", () => {
+    const wrapped = ["  Paid plan · Available on paid plans. Not", "  included with your current plan."];
+    for (const notes of [[NOTE], wrapped]) {
+      const picker = readAntigravityPicker(dialog(4, notes, false));
+      expect(unavailable(picker)).toEqual(["Claude Sonnet 5.5"]);
+      expect(picker?.options[4].description).toBe(NOTE.trim());
+    }
+  });
+
+  it("marks nothing on a screen dimmed whole", () => {
+    const dimmed = dialog(0, []).map((line) => ({ text: line.text, spans: [{ text: line.text, className: "d" }] }));
+    expect(unavailable(readAntigravityPicker(dimmed))).toEqual([]);
+  });
+
+  it("keeps the mark on the remembered rows", () => {
+    const picker = readAntigravityPicker(dialog(0, []))!;
+    const kept = modelRowsStep(modelRowsOf(picker))!;
+    expect(kept.options.map((option) => !!option.unavailable)).toEqual([false, true, true, true, true]);
+    expect(sameModelRows(kept, picker)).toBe(true);
+    expect(sameModelRows(kept, readAntigravityPicker(dialog(0, [], false))!)).toBe(false);
+  });
+});
+
 // Captured from 1.5.29 (2026-12-11) with `usageIndicators: ["context", "quota",
 // "reset"]` in settings.json, a turn done and `/model` open at 100 columns: the
 // rule under the input box carries `ctx 19k/1M`, between the box and the
@@ -614,6 +804,14 @@ describe(`${BRAND.display} Mobile — Antigravity 1.5.28, the context indicator 
     expect(open[inputFrameStart(open, LABEL)]).toMatchObject({ text: "" });
     expect(inputFrameStart(open, LABEL)).toBe(inputFrameStart(plain, LABEL));
     expect(picker!.frameStart).toBe(readAntigravityPicker(plain)!.frameStart);
+  });
+
+  // 1.5.30 rounds the label to a percentage (its changelog's `ctx 42%`; the row is not captured).
+  it("reads 1.5.30's percentage label as the same divider", () => {
+    const percent = capturedScreen(rows(`${"─".repeat(90)} ctx 42% ──`));
+    expect(readAntigravityPicker(percent)?.options).toHaveLength(3);
+    expect(readAntigravityPicker(percent)!.frameStart).toBe(readAntigravityPicker(plain)!.frameStart);
+    expect(inputFrameStart(percent, LABEL)).toBe(inputFrameStart(plain, LABEL));
   });
 
   it("still reads the footer's model and effort", () => {

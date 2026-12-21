@@ -5,6 +5,24 @@
 //! install/usage commands and re-exports these names.
 
 use crate::services::agent_auth::{dir as auth_dir, file as auth_file, AuthPath, DirNames};
+#[cfg(not(target_os = "linux"))]
+use crate::services::agent_auth::marker as auth_marker;
+
+/// Antigravity's login. Where `agy` reaches the OS credential store (Windows
+/// Credential Manager, checked 2026-12-15 on 1.5.31; the macOS Keychain) it
+/// keeps the token there, once per user, and writes no token file: only an
+/// empty `~/.gemini/antigravity-unified-session`, and it reads the credential
+/// store only in a home that has that file. Without the marker shared, every
+/// new scope home asked for a sign-in again. Off Linux only: in the bubblewrap
+/// fence `agy` reaches no keyring and keeps the token file, so Linux shares
+/// exactly what it did before.
+#[cfg(not(target_os = "linux"))]
+const ANTIGRAVITY_AUTH: &[AuthPath] = &[
+    auth_file(".gemini/antigravity-cli/antigravity-oauth-token"),
+    auth_marker(".gemini/antigravity-unified-session"),
+];
+#[cfg(target_os = "linux")]
+const ANTIGRAVITY_AUTH: &[AuthPath] = &[auth_file(".gemini/antigravity-cli/antigravity-oauth-token")];
 
 /// A single installable agent CLI.
 #[derive(Clone, Copy)]
@@ -143,7 +161,7 @@ pub(crate) const AGENTS: &[AgentSpec] = &[
         install_cmd_windows: Some("irm https://antigravity.google/cli/install.ps1 | iex"),
         extra_paths: &[".local/bin/agy", "AppData/Local/agy/bin/agy"],
         docs: "https://antigravity.google/docs/cli/install/",
-        auth_paths: &[auth_file(".gemini/antigravity-cli/antigravity-oauth-token")],
+        auth_paths: ANTIGRAVITY_AUTH,
     },
     AgentSpec {
         id: "gemini",
@@ -183,8 +201,15 @@ pub(crate) const AGENTS: &[AgentSpec] = &[
         // login (3.2.2+, `$VIBE_HOME/oidc_tokens.json` 0600, plus
         // `auth_mechanism.json`, which says OIDC is the mechanism: the tokens
         // alone are ignored on a fresh home) is JSON that names no command
-        // and no path, so it is shared like the other CLIs' logins.
-        auth_paths: &[auth_file(".vibe/oidc_tokens.json"), auth_file(".vibe/auth_mechanism.json")],
+        // and no path, so it is shared like the other CLIs' logins. 3.2.4 on
+        // Windows (keyring mode) keeps the bundle encrypted in
+        // `oidc_tokens.sealed.json` instead, its key in the user's Credential
+        // Manager: the same file shared, the key already is.
+        auth_paths: &[
+            auth_file(".vibe/oidc_tokens.json"),
+            auth_file(".vibe/oidc_tokens.sealed.json"),
+            auth_file(".vibe/auth_mechanism.json"),
+        ],
     },
     AgentSpec {
         id: "kiro",
@@ -859,19 +884,11 @@ pub(crate) async fn probe_agent_version(
     )
 }
 
-/// Whether the host's `claude` takes `--name` at launch, from the version store
-/// alone — a tab spawn never waits on a probe. A missing or day-old entry is
-/// refreshed in the background (one probe at a time, however many tabs a
-/// relaunch restores at once), so it is the *next* Claude tab that benefits;
+/// Whether the host's `codex` takes `--no-daemon` at launch, from the version
+/// store alone — a tab spawn never waits on a probe. A missing or day-old entry
+/// is refreshed in the background (one probe at a time, however many tabs a
+/// relaunch restores at once), so it is the *next* Codex tab that benefits;
 /// until then this answers from what the store holds, or no.
-pub(crate) fn claude_takes_name_flag() -> bool {
-    use std::sync::atomic::AtomicBool;
-    static PROBING: AtomicBool = AtomicBool::new(false);
-    host_agent_version_says("claude", &PROBING, crate::services::agent_versions::claude_takes_name_flag)
-}
-
-/// Whether the host's `codex` takes `--no-daemon` at launch — read the same
-/// way as [`claude_takes_name_flag`], never waiting on a probe.
 pub(crate) fn codex_takes_no_daemon() -> bool {
     use std::sync::atomic::AtomicBool;
     static PROBING: AtomicBool = AtomicBool::new(false);
@@ -879,7 +896,7 @@ pub(crate) fn codex_takes_no_daemon() -> bool {
 }
 
 /// Whether the host's `agy` has the quota JSON `agy usage --json` is read for
-/// (1.5.29 and later), read the same way as [`claude_takes_name_flag`].
+/// (1.5.29 and later), read the same way as [`codex_takes_no_daemon`].
 pub(crate) fn antigravity_reads_usage_json() -> bool {
     use std::sync::atomic::AtomicBool;
     static PROBING: AtomicBool = AtomicBool::new(false);
@@ -904,7 +921,7 @@ pub(crate) fn vibe_takes_session_id() -> bool {
 
 /// Whether the host's `agy` has `agy login` (1.5.28 and later): the sign-in
 /// tab runs `login --no-browser` and the signed-in check asks `login --status`
-/// only then. Read like [`claude_takes_name_flag`], never waiting on a probe.
+/// only then. Read like [`codex_takes_no_daemon`], never waiting on a probe.
 pub(crate) fn antigravity_has_login_command() -> bool {
     use std::sync::atomic::AtomicBool;
     static PROBING: AtomicBool = AtomicBool::new(false);

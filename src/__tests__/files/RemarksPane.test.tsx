@@ -51,6 +51,23 @@ describe("RemarksPane", () => {
     expect(within(rows[0]).getByText("Line 42")).toBeTruthy();
   });
 
+  it("starts its one toolbar row with the view's title, then the counts, then the walker at the end", async () => {
+    await act(async () => { render(<RemarksPane projectId="p" projectDir="/proj" visible />); });
+    const toolbar = document.querySelector(".project-remarks-walk") as HTMLElement;
+    const kids = Array.from(toolbar.children);
+    expect(kids[0].tagName).toBe("H2");
+    expect((kids[0] as HTMLElement).dataset.view).toBe("remarks");
+    expect(kids[0].textContent).toBe("Remarks");
+    expect(kids[1].getAttribute("data-testid")).toBe("remarks-counts");
+    expect(toolbar.querySelector(".sp-toolbar-end")?.textContent).toContain("1/3");
+  });
+
+  it("a done remark is marked for muting and striking; an open one is not", async () => {
+    await act(async () => { render(<RemarksPane projectId="p" projectDir="/proj" visible />); });
+    const rows = screen.getAllByTestId("project-remark-row");
+    expect(rows.map((r) => r.classList.contains("done"))).toEqual([false, true, false]);
+  });
+
   it("opens the add dialog for the file whose + was pressed", async () => {
     await act(async () => { render(<RemarksPane projectId="p" projectDir="/proj" visible />); });
     fireEvent.click(screen.getByRole("button", { name: "Add file remark to flash.sh" }));

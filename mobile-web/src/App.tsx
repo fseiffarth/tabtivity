@@ -235,17 +235,22 @@ function TunnelSteps() {
   </div>;
 }
 
-/** The way in so far (`traceConnect`), for a slow or failed sign-in. */
+/** The way in so far (`traceConnect`), for a slow or failed sign-in: folded
+ * away under "Technical details", since it is for a bug report, not for the
+ * reader working through the steps above it. */
 function ConnectTrace() {
   const t = useT();
   const lines = connectTrace();
   if (lines.length === 0) return null;
   // The lines themselves stay in English: they are a diagnostic log for a bug
   // report, carrying status codes and timings rather than prose.
-  return <pre className="splash-detail connect-trace" aria-label={t("mobile.app.connectTrace")}>
-    {lines.join("\n")}
-    {isUntested("mobile.link.connectTrace") && <>{"\n"}<span className="untested">{t("mobile.newTab.untested")}</span></>}
-  </pre>;
+  return <details className="connect-trace-fold">
+    <summary>{t("mobile.app.connectTrace")}</summary>
+    <pre className="splash-detail connect-trace">
+      {lines.join("\n")}
+      {isUntested("mobile.link.connectTrace") && <>{"\n"}<span className="untested">{t("mobile.newTab.untested")}</span></>}
+    </pre>
+  </details>;
 }
 
 function TabBar({ active, open, hidden }: { active: Tab; open: (tab: Tab) => void; hidden: readonly Tab[] }) {

@@ -102,6 +102,10 @@ export interface AgentRosterFacts {
   workingAt?: number;
   doneAt?: number;
   turnStartedAt?: number;
+  /** A helper the tab asked for waits on the user's decision (set by the
+   *  cockpit's reading only, never by the phone's): the row is then asking,
+   *  and says whose question it is. */
+  helperWaits?: true;
 }
 
 /**

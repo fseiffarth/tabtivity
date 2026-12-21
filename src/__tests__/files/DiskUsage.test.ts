@@ -3,6 +3,11 @@ import {
   flattenRows,
   formatBytes,
   layoutRings,
+  OTHERS_COLOR,
+  PROJECT_COLOURS,
+  projectColor,
+  projectSegments,
+  rankProjectSizes,
   ringPath,
   sharePercent,
   squarify,
@@ -243,5 +248,40 @@ describe("squarify", () => {
   it("returns nothing for an empty node or a collapsed box", () => {
     expect(squarify(dir("empty", []), box)).toEqual([]);
     expect(squarify(tree(), { x: 0, y: 0, w: 0, h: 300 })).toEqual([]);
+  });
+});
+
+describe("per-project sizes", () => {
+  const item = (id: string, size: number | null) => ({ id, name: id, size });
+
+  it("ranks measured projects largest first, then unmeasured ones by name", () => {
+    const ranked = rankProjectSizes([
+      item("zeta", null),
+      item("small", 10),
+      item("alpha", null),
+      item("big", 900),
+      item("mid", 50),
+    ]);
+    expect(ranked.map((r) => r.id)).toEqual(["big", "mid", "small", "alpha", "zeta"]);
+  });
+
+  it("orders equal sizes by name, so rows don't shuffle as sizes arrive", () => {
+    expect(rankProjectSizes([item("b", 5), item("a", 5)]).map((r) => r.id)).toEqual(["a", "b"]);
+  });
+
+  it("gives the top projects their own colour and merges the rest into one grey segment", () => {
+    const many = Array.from({ length: PROJECT_COLOURS + 3 }, (_, i) => item(`p${i}`, 100 - i));
+    const segs = projectSegments(rankProjectSizes(many));
+    expect(segs).toHaveLength(PROJECT_COLOURS + 1);
+    expect(segs[0]).toMatchObject({ id: "p0", size: 100, color: projectColor(0), count: 1 });
+    const rest = segs[segs.length - 1];
+    expect(rest).toMatchObject({ id: null, color: OTHERS_COLOR, count: 3 });
+    expect(rest.size).toBe(
+      many.slice(PROJECT_COLOURS).reduce((sum, p) => sum + (p.size ?? 0), 0),
+    );
+  });
+
+  it("draws nothing for unmeasured or empty projects", () => {
+    expect(projectSegments([item("a", null), item("b", 0)])).toEqual([]);
   });
 });

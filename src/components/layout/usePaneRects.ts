@@ -76,11 +76,18 @@ export function usePaneRects(
       const sub = el.closest(".subwindow");
       if (sub) {
         const sr = sub.getBoundingClientRect();
+        // Held inside the panel: the frame is an outline drawn just inside its
+        // box, and the panel clips what lies past its edge, so a subwindow a
+        // pixel or two beyond it lost that whole side of the frame.
+        const left = Math.max(0, sr.left - base.left);
+        const top = Math.max(0, sr.top - base.top);
+        const right = Math.min(base.width, r.right - base.left);
+        const bottom = Math.min(base.height, sr.bottom - base.top);
         frames[id] = {
-          left: sr.left - base.left,
-          top: sr.top - base.top,
-          width: r.right - sr.left,
-          height: sr.height,
+          left,
+          top,
+          width: Math.max(0, right - left),
+          height: Math.max(0, bottom - top),
         };
       }
     }

@@ -24,6 +24,70 @@ pub const MCP_CLI: &str = concat!(crate::app_slug!(), "-mcp");
 
 pub fn bin_dir() -> PathBuf { crate::storage::state_dir().join("bin") }
 
+/// The folder beside each `.cmd` launcher that holds its PowerShell body. Not
+/// on PATH: for a bare `tabtivity-send`, PowerShell runs a `.ps1` in a PATH
+/// folder before the `.cmd` next to it, and a machine at the `AllSigned`
+/// execution policy refuses that unsigned script. The `.cmd` runs it with
+/// `-ExecutionPolicy Bypass`.
+const PS_DIR: &str = "lib";
+const SEND_PS1: &str = concat!(crate::app_slug!(), "-send.ps1");
+const MCP_PS1: &str = concat!(crate::app_slug!(), "-mcp.ps1");
+
+/// A copy of the send and MCP commands inside each agent home (Windows),
+/// for a CLI whose own sandbox cannot read [`bin_dir`]. Codex's elevated
+/// Windows sandbox runs commands as a separate local user that can read the
+/// children of its `USERPROFILE` (the agent home) and the workspace, but
+/// not Tabtivity's state dir, so `tabtivity-send` was "not recognized" there.
+/// On PATH right after [`bin_dir`] ([`path_with_home_helpers`]): a caller
+/// that can read the shared copy keeps using it, since only that copy finds
+/// the tab's `live_sessions` route note.
+pub const HOME_HELPER_DIR: &str = concat!(".", crate::app_slug!(), "-bin");
+
+/// The send and MCP commands for Windows callers into `dir`: each `.cmd`
+/// launcher with its PowerShell body under [`PS_DIR`], and the POSIX script
+/// for Git Bash.
+fn write_windows_helpers(dir: &Path) -> io::Result<()> {
+    let lib = dir.join(PS_DIR);
+    fs::create_dir_all(&lib)?;
+    // brand-check: allow — include paths are literals; the script files are renamed at the flip
+    write_script(dir, concat!(crate::app_slug!(), "-mcp.cmd"), include_bytes!("../../../../scripts/tabtivity-mcp.cmd"))?;
+    // brand-check: allow — include paths are literals; the script files are renamed at the flip
+    write_script(&lib, MCP_PS1, include_bytes!("../../../../scripts/tabtivity-mcp.ps1"))?;
+    // brand-check: allow — include paths are literals; the script files are renamed at the flip
+    write_script(dir, concat!(crate::app_slug!(), "-send.cmd"), include_bytes!("../../../../scripts/tabtivity-send.cmd"))?;
+    // brand-check: allow — include paths are literals; the script files are renamed at the flip
+    write_script(&lib, SEND_PS1, include_bytes!("../../../../scripts/tabtivity-send.ps1"))?;
+    Ok(())
+}
+
+/// Bring the [`HOME_HELPER_DIR`] copy in `home` up to date: the Windows
+/// helpers and the POSIX send and MCP scripts, nothing else (no agent shim).
+/// Called at every home preparation on Windows. A link or a file at the
+/// folder's name is removed first, so the scripts land inside the home.
+pub fn install_home_helpers(home: &Path) -> io::Result<()> {
+    let dir = home.join(HOME_HELPER_DIR);
+    if fs::symlink_metadata(&dir).is_ok_and(|meta| !meta.is_dir() || meta.file_type().is_symlink()) {
+        fs::remove_file(&dir).or_else(|_| fs::remove_dir(&dir))?;
+    }
+    write_windows_helpers(&dir)?;
+    // brand-check: allow — an include path is a literal; the script file is renamed at the flip
+    write_script(&dir, crate::brand::SEND_CLI, include_bytes!("../../../../scripts/tabtivity-send.sh"))?;
+    // brand-check: allow — an include path is a literal; the script file is renamed at the flip
+    write_script(&dir, MCP_CLI, include_bytes!("../../../../scripts/tabtivity-mcp.sh"))
+}
+
+/// `path` (a PATH value) with `helpers` right after `shims`, or in front
+/// when `shims` is not in it; an entry already naming `helpers` is dropped
+/// first. Pure. Entries compare without regard to ASCII case, as Windows
+/// paths do (the only caller is Windows).
+pub fn path_with_home_helpers(path: &std::ffi::OsStr, shims: &Path, helpers: &Path) -> std::ffi::OsString {
+    let same = |a: &Path, b: &Path| a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy());
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(path).filter(|d| !same(d, helpers)).collect();
+    let at = dirs.iter().position(|d| same(d, shims)).map_or(0, |i| i + 1);
+    dirs.insert(at, helpers.to_path_buf());
+    std::env::join_paths(&dirs).unwrap_or_else(|_| path.to_os_string())
+}
+
 pub fn install() -> io::Result<()> {
     let exe = std::env::current_exe().ok();
     install_in(&bin_dir(), exe.as_deref(), &crate::services::agent_registry::agent_bins())
@@ -38,14 +102,14 @@ fn install_in(dir: &Path, exe: Option<&Path>, clis: &[&str]) -> io::Result<()> {
     write_script(dir, MCP_CLI, include_bytes!("../../../../scripts/tabtivity-mcp.sh"))?;
     #[cfg(windows)]
     {
-        // brand-check: allow — an include path is a literal; the script file is renamed at the flip
-        write_script(dir, concat!(crate::app_slug!(), "-mcp.cmd"), include_bytes!("../../../../scripts/tabtivity-mcp.cmd"))?;
-        // brand-check: allow — an include path is a literal; the script file is renamed at the flip
-        write_script(dir, concat!(crate::app_slug!(), "-mcp.ps1"), include_bytes!("../../../../scripts/tabtivity-mcp.ps1"))?;
-        // brand-check: allow — an include path is a literal; the script file is renamed at the flip
-        write_script(dir, concat!(crate::app_slug!(), "-send.cmd"), include_bytes!("../../../../scripts/tabtivity-send.cmd"))?;
-        // brand-check: allow — an include path is a literal; the script file is renamed at the flip
-        write_script(dir, concat!(crate::app_slug!(), "-send.ps1"), include_bytes!("../../../../scripts/tabtivity-send.ps1"))?;
+        write_windows_helpers(dir)?;
+        // A `.ps1` beside its `.cmd` is what PowerShell runs for the bare
+        // name, and a machine at `AllSigned` refuses it unsigned: drop the
+        // ones earlier builds wrote here, the old send name's included.
+        let legacy_ps1 = crate::brand::PAIR.legacy(crate::brand::Name::SEND_CLI).map(|old| format!("{old}.ps1"));
+        for stale in [SEND_PS1, MCP_PS1].into_iter().chain(legacy_ps1.as_deref()) {
+            let _ = fs::remove_file(dir.join(stale));
+        }
     }
     // After a rename the old name of the send command stays for one release,
     // as an alias that runs the current one and is counted — on an install
@@ -219,6 +283,84 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(fs::metadata(script).unwrap().permissions().mode() & 0o777, 0o755);
         }
+    }
+
+    /// A machine at `AllSigned` refuses the unsigned `.ps1`, and PowerShell
+    /// picks a `.ps1` in a PATH folder over the `.cmd` beside it: each body
+    /// lives in `lib`, which the `.cmd` runs with the policy bypassed. The
+    /// send body finds `live_sessions` two folders up from there.
+    #[test]
+    fn the_cmd_launchers_run_their_powershell_body_from_lib() {
+        // brand-check: allow — include paths are literals; the script files are renamed at the flip
+        let send = include_str!("../../../../scripts/tabtivity-send.cmd");
+        // brand-check: allow — include paths are literals; the script files are renamed at the flip
+        let mcp = include_str!("../../../../scripts/tabtivity-mcp.cmd");
+        for (cmd, ps1) in [(send, SEND_PS1), (mcp, MCP_PS1)] {
+            assert!(cmd.contains(&format!("-ExecutionPolicy Bypass -File \"%~dp0{PS_DIR}\\{ps1}\" %*")), "{cmd}");
+        }
+        // brand-check: allow — an include path is a literal; the script file is renamed at the flip
+        let body = include_str!("../../../../scripts/tabtivity-send.ps1");
+        assert!(body.contains(r#"Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) "live_sessions\$tab.from""#));
+    }
+
+    /// The home's copy: send and MCP for every Windows shell, bodies off
+    /// PATH, no agent shim; a file planted at the folder's name is replaced,
+    /// and a second run leaves it as it was.
+    #[test]
+    fn home_helpers_hold_send_and_mcp_with_no_ps1_on_path() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join(HOME_HELPER_DIR);
+        fs::write(&dir, "planted").unwrap();
+        install_home_helpers(home.path()).unwrap();
+        install_home_helpers(home.path()).unwrap();
+        let send_cmd = concat!(crate::app_slug!(), "-send.cmd");
+        let mcp_cmd = concat!(crate::app_slug!(), "-mcp.cmd");
+        let mut names: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        let mut want = vec![crate::brand::SEND_CLI, MCP_CLI, send_cmd, mcp_cmd, PS_DIR];
+        want.sort();
+        assert_eq!(names, want);
+        // brand-check: allow — include paths are literals; the script files are renamed at the flip
+        assert_eq!(fs::read(dir.join(PS_DIR).join(SEND_PS1)).unwrap(), include_bytes!("../../../../scripts/tabtivity-send.ps1"));
+        // brand-check: allow — include paths are literals; the script files are renamed at the flip
+        assert_eq!(fs::read(dir.join(PS_DIR).join(MCP_PS1)).unwrap(), include_bytes!("../../../../scripts/tabtivity-mcp.ps1"));
+        // brand-check: allow — include paths are literals; the script files are renamed at the flip
+        assert_eq!(fs::read(dir.join(send_cmd)).unwrap(), include_bytes!("../../../../scripts/tabtivity-send.cmd"));
+    }
+
+    #[test]
+    fn home_helpers_go_right_after_the_shared_bin_on_path() {
+        let shims = Path::new("state").join("bin");
+        let helpers = Path::new("home").join(HOME_HELPER_DIR);
+        let other = Path::new("usr").join("bin");
+        let run = |dirs: &[&PathBuf]| {
+            let path = std::env::join_paths(dirs).unwrap();
+            std::env::split_paths(&path_with_home_helpers(&path, &shims, &helpers)).collect::<Vec<_>>()
+        };
+        assert_eq!(run(&[&other, &shims, &helpers]), [other.clone(), shims.clone(), helpers.clone()], "moved, not doubled");
+        let upper = PathBuf::from(shims.to_string_lossy().to_uppercase());
+        assert_eq!(run(&[&upper, &other]), [upper.clone(), helpers.clone(), other.clone()], "case as Windows compares");
+        assert_eq!(run(&[&other]), [helpers.clone(), other.clone()], "no shared bin: in front");
+    }
+
+    /// An earlier build's `.ps1` beside its `.cmd` (the old send name's
+    /// too) would still win PowerShell's lookup: it is removed, and the
+    /// bodies are written under `lib`.
+    #[cfg(windows)]
+    #[test]
+    fn windows_moves_the_powershell_bodies_off_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = crate::brand::PAIR.legacy(crate::brand::Name::SEND_CLI).map(|old| format!("{old}.ps1"));
+        for stale in [SEND_PS1, MCP_PS1].into_iter().chain(legacy.as_deref()) {
+            fs::write(dir.path().join(stale), "old").unwrap();
+        }
+        install_in(dir.path(), None, &[]).unwrap();
+        for stale in [SEND_PS1, MCP_PS1].into_iter().chain(legacy.as_deref()) {
+            assert!(!dir.path().join(stale).exists(), "{stale}");
+        }
+        assert!(dir.path().join(PS_DIR).join(SEND_PS1).is_file());
+        assert!(dir.path().join(PS_DIR).join(MCP_PS1).is_file());
+        assert!(dir.path().join(concat!(crate::app_slug!(), "-send.cmd")).is_file());
     }
 
     #[test]

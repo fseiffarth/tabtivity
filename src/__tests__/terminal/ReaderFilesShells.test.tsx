@@ -27,7 +27,7 @@ describe("Reader Data: Shell commands section", () => {
   it("groups the commands by what they did, under its own heading with the count", () => {
     const { container } = render(<TerminalReaderFiles {...base} files={[file]} shells={[newest, older]} />);
     const headings = [...container.querySelectorAll(".terminal-files-heading")].map((el) => el.textContent?.replace(/(untested)+$/, ""));
-    expect(headings).toEqual(["Mentioned in its answers (1)", "Shell commands (2)"]);
+    expect(headings).toEqual(["Files (1)", "Shell commands (2)"]);
     expect(kinds(container)).toEqual(["Scripts & tools run", "Git"]);
     // Folded, a kind previews its targets.
     expect(container.querySelector(".terminal-files-shell-preview")?.textContent).toBe("cargo test");
@@ -52,7 +52,7 @@ describe("Reader Data: Shell commands section", () => {
     expect(container.querySelector(".terminal-changes-head .terminal-changes-path")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Copy command" }));
     expect(copied).toHaveBeenCalledWith("cargo test -q\n# then lint");
-    fireEvent.click(within(screen.getByRole("listbox", { name: "Mentioned in its answers (1)" })).getByRole("option"));
+    fireEvent.click(within(screen.getByRole("group", { name: "Mentioned" })).getByRole("button", { name: "a.md" }));
     expect(onPick).toHaveBeenCalledWith(entry);
     expect(screen.getByTestId("file-viewer")).toBeTruthy();
   });

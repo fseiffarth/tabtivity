@@ -21,7 +21,7 @@ import { agentRosterFacts, type AgentRosterState } from "../../lib/agents/agentR
 import { turnDurationOf } from "../../../shared/turnDuration";
 import { turnLabel } from "../cockpit/cockpitFormat";
 import { useFileSourcesStore } from "../../stores/viewers/fileSources";
-import type { InternalViewer } from "../../lib/viewers/fileUtils";
+import { type InternalViewer, currentViewerId } from "../../lib/viewers/fileUtils";
 import { TAB_ACCENT } from "../../lib/tabs/newTabItems";
 import { useI18nStore, useT, type TranslationKey } from "../../lib/i18n";
 import { relativeToNow } from "../../lib/agents/agentSchedule";
@@ -74,18 +74,22 @@ const VIEWER_LABEL_KEY: Record<InternalViewer, TranslationKey> = {
   gitmerge: "viewerLabel.gitmerge",
   odt: "viewerLabel.odt",
   media: "viewerLabel.media",
+  model: "viewerLabel.model",
   html: "viewerLabel.html",
   sqlite: "viewerLabel.sqlite",
   yaml: "viewerLabel.yaml",
   bib: "viewerLabel.bib",
-  eldeck: "viewerLabel.eldeck",
+  tabdeck: "viewerLabel.tabdeck",
 };
 
 /** The word for what a tab is: its viewer for a file tab ("PDF viewer"),
  *  else its kind ("Shell"). Also the Archive rows' kind word. */
 export function tabKindLabelKey(tab: { kind?: TabKind; viewer?: InternalViewer }): TranslationKey {
-  return tab.kind === "embed" && tab.viewer
-    ? VIEWER_LABEL_KEY[tab.viewer] ?? KIND_LABEL_KEY.embed
+  // `currentViewerId`: an Archive row is a saved tab, which an older build may
+  // have written under a legacy viewer id.
+  const viewer = currentViewerId(tab.viewer);
+  return tab.kind === "embed" && viewer
+    ? VIEWER_LABEL_KEY[viewer] ?? KIND_LABEL_KEY.embed
     : KIND_LABEL_KEY[tab.kind ?? "shell"] ?? KIND_LABEL_KEY.shell;
 }
 
@@ -181,7 +185,9 @@ function cardPath(tab: TabEntry): string {
 
 /**
  * Hover card for a tab — the tab-bar counterpart to `ProjectHoverCard`. Reuses
- * the project popup's row classes so the two hovers look identical. Rendered
+ * the project popup's row classes and the shared `.hover-card` sections (who
+ * it is · the last prompt · how it runs · where it lives, split by hairlines)
+ * so the two hovers look identical. Rendered
  * into a portal by BOTH tab strips (the main window's `TabBar` and the detached
  * popout's `DetachedCenterPanel`), which is why it takes the whole `TabEntry`
  * and derives everything itself — the stores it reads (agent task title, file
@@ -242,8 +248,8 @@ export function TabHoverCard({
   // The name the tab's first prompt gave it: on the desktop it shows here
   // only, the tab itself keeps its CLI's name (`lib/agents/autoTabName`).
   const taskName = tabTaskName(tab);
-  // When the agent tab was last used, in words: what its age bar
-  // (`TabAgeBar`) draws as a length. Read at hover, which is when it is read.
+  // When the agent tab was last used, in words. Read at hover, which is when
+  // it is read.
   const lang = useI18nStore((s) => s.lang);
   const lastUsed = tabKindHasAge(tab.kind) && tab.lastUsedAt !== undefined
     ? relativeToNow(new Date(Math.min(tab.lastUsedAt, Date.now())), new Date(), lang)
@@ -404,10 +410,6 @@ export function TabHoverCard({
   const costInfo = tabCost(scope, tab);
   const cost = costInfo ? describeTabCost(costInfo, t) : null;
 
-  const names = (list: string[]) =>
-    list.length > MAX_SHOWN_NAMES
-      ? `${list.slice(0, MAX_SHOWN_NAMES).join(", ")} ${t("tabHoverCard.moreNames", { count: list.length - MAX_SHOWN_NAMES })}`
-      : list.join(", ");
   const featureRows: { label: string; value: ReactNode }[] = [];
   if (features?.sandbox) {
     featureRows.push({ label: t("tabHoverCard.sandboxLabel"), value: t(`tabHoverCard.sandbox.${features.sandbox}`) });
@@ -423,19 +425,33 @@ export function TabHoverCard({
     featureRows.push({
       label: t("tabHoverCard.mcpLabel"),
       value: (
-        <>
-          {shown.map((s, i) => (
-            <span key={s.name}>
-              {i > 0 && ", "}
-              <span className={`tab-popup-mcp ${s.on ? "on" : "off"}`}>{s.name}</span>
-            </span>
+        <span className="hover-card-chips">
+          {shown.map((s) => (
+            <span key={s.name} className={`pill-popup-tag tab-popup-mcp ${s.on ? "on" : "off"}`}>{s.name}</span>
           ))}
-          {mcp.length > shown.length && ` ${t("tabHoverCard.moreNames", { count: mcp.length - shown.length })}`}
-        </>
+          {mcp.length > shown.length && (
+            <span className="pill-popup-tag no-lamp">{t("tabHoverCard.moreNames", { count: mcp.length - shown.length })}</span>
+          )}
+        </span>
       ),
     });
   }
-  if (features?.skills?.length) featureRows.push({ label: t("tabHoverCard.skillsLabel"), value: names(features.skills) });
+  if (features?.skills?.length) {
+    const skills = features.skills;
+    featureRows.push({
+      label: t("tabHoverCard.skillsLabel"),
+      value: (
+        <span className="hover-card-chips">
+          {skills.slice(0, MAX_SHOWN_NAMES).map((name) => (
+            <span key={name} className="pill-popup-tag no-lamp">{name}</span>
+          ))}
+          {skills.length > MAX_SHOWN_NAMES && (
+            <span className="pill-popup-tag no-lamp">{t("tabHoverCard.moreNames", { count: skills.length - MAX_SHOWN_NAMES })}</span>
+          )}
+        </span>
+      ),
+    });
+  }
   if (features?.apiKeys?.length) {
     const providers = features.apiKeys.map((p) => t(`tabHoverCard.provider.${p}`)).join(", ");
     featureRows.push({ label: t("tabHoverCard.apiKeyLabel"), value: t("tabHoverCard.apiKeyValue", { providers }) });
@@ -456,10 +472,15 @@ export function TabHoverCard({
     setPos({ left, top });
   }, [anchorX, anchorY, tab, summary, fileSource, activity, restart, path, cost, launch.program, launch.input, features, memberInfo?.kind, memberInfo?.name, facts?.model, lastPrompt, hint, unreadMessages, lastUsed]);
 
+  // The grid's rows: what the tab is and how it runs, one label per row.
+  const hasRows =
+    !!taskName || !!memberInfo || !!(activity && !agentState) || !!lastUsed || !!facts?.model || unreadMessages > 0
+    || !!restart || featureRows.length > 0 || !!launch.program || !!launch.input || !!cost;
+
   return createPortal(
     <div
       ref={ref}
-      className="project-pill-popup tab-popup"
+      className="project-pill-popup tab-popup hover-card"
       style={{
         left: pos?.left ?? anchorX,
         top: pos?.top ?? anchorY,
@@ -469,123 +490,138 @@ export function TabHoverCard({
         visibility: pos && settled ? "visible" : "hidden",
       }}
     >
-      <span className="tab-popup-header">
-        <span className="tab-popup-dot" style={{ color: TAB_ACCENT[tab.kind] }}>
-          <DotIcon />
+      <span className="hover-card-section">
+        <span className="tab-popup-header">
+          <span className="tab-popup-dot" style={{ color: TAB_ACCENT[tab.kind] }}>
+            <DotIcon />
+          </span>
+          <span className="tab-popup-label">{tab.label}</span>
+          {/* An agent's turn as a chip beside its name ("Working · 4m so far"). */}
+          {agentState && activity && (
+            <span className={`pill-popup-tag tab-popup-meta tab-popup-state${activityTone}`}>{activity}</span>
+          )}
         </span>
-        <span className="tab-popup-label">{tab.label}</span>
+        <span className="tab-popup-kind">
+          {kindBits.join(" · ")}
+          {hostModel && <UntestedTag id="localRuntime.hostTab" />}
+          <UntestedTag id="hoverCards.sections" />
+        </span>
+        {summary && <span className="pill-popup-description">{summary}</span>}
       </span>
-      {summary && <span className="pill-popup-description">{summary}</span>}
-      <span className="tab-popup-kind">
-        {kindBits.join(" · ")}
-        {hostModel && <UntestedTag id="localRuntime.hostTab" />}
-      </span>
-      {taskName && (
-        <span className="pill-popup-path-row">
-          <span className="pill-popup-path-label">
-            {t("tabHoverCard.taskLabel")} <UntestedTag id="agents.autoTabName" />
-          </span>
-          <span className="tab-popup-meta">{taskName}</span>
-        </span>
-      )}
-      {memberInfo && (
-        <span className="pill-popup-path-row">
-          <span className="pill-popup-path-label">
-            {t("tabHoverCard.memberLabel")} <UntestedTag id="tabHoverCard.memberLabel" />
-          </span>
-          <span className="tab-popup-meta tab-popup-member">
-            <span className={`tab-member-mark${memberInfo.kind === "box" ? " box" : ""}`} style={{ background: memberInfo.color }} aria-hidden="true" />
-            {tabMemberTitle(memberInfo, t)}
-          </span>
-        </span>
-      )}
-      {activity && (
-        <span className="pill-popup-path-row">
-          <span className="pill-popup-path-label">{t("tabHoverCard.activityLabel")}</span>
-          <span className={`tab-popup-meta${activityTone}`}>{activity}</span>
-        </span>
-      )}
-      {lastUsed && (
-        <span className="pill-popup-path-row">
-          <span className="pill-popup-path-label">
-            {t("tabHoverCard.lastUsedLabel")} <UntestedTag id="tabs.ageBar" />
-          </span>
-          <span className="tab-popup-meta">{lastUsed}</span>
-        </span>
-      )}
-      {facts?.model && (
-        <span className="pill-popup-path-row">
-          <span className="pill-popup-path-label">
-            {t("tabHoverCard.modelLabel")} <UntestedTag id="tabHoverCard.agentTurn" />
-          </span>
-          <span className="tab-popup-meta">{facts.model}</span>
-        </span>
-      )}
       {lastPrompt && (
-        <span className="pill-popup-path-row">
-          <span className="pill-popup-path-label">
+        <span className="hover-card-section">
+          <span className="hover-card-label">
             {t("tabHoverCard.lastPromptLabel")}
             {!facts?.model && <> <UntestedTag id="tabHoverCard.agentTurn" /></>}
           </span>
           <span className="tab-popup-prompt">{lastPrompt}</span>
         </span>
       )}
-      {unreadMessages > 0 && (
-        <span className="pill-popup-path-row">
-          <span className="pill-popup-path-label">
-            {t("tabsMcp.hoverLabel")} <UntestedTag id="tabs.mcp.traffic" />
-          </span>
-          <span className="tab-popup-meta">{t("tabsMcp.unreadCount", { count: unreadMessages })}</span>
+      {hasRows && (
+        <span className="hover-card-section hover-card-grid">
+          {taskName && (
+            <span className="pill-popup-path-row">
+              <span className="pill-popup-path-label">
+                {t("tabHoverCard.taskLabel")} <UntestedTag id="agents.autoTabName" />
+              </span>
+              <span className="tab-popup-meta">{taskName}</span>
+            </span>
+          )}
+          {memberInfo && (
+            <span className="pill-popup-path-row">
+              <span className="pill-popup-path-label">
+                {t("tabHoverCard.memberLabel")} <UntestedTag id="tabHoverCard.memberLabel" />
+              </span>
+              <span className="tab-popup-meta tab-popup-member">
+                <span className={`tab-member-mark${memberInfo.kind === "box" ? " box" : ""}`} style={{ background: memberInfo.color }} aria-hidden="true" />
+                {tabMemberTitle(memberInfo, t)}
+              </span>
+            </span>
+          )}
+          {activity && !agentState && (
+            <span className="pill-popup-path-row">
+              <span className="pill-popup-path-label">{t("tabHoverCard.activityLabel")}</span>
+              <span className={`tab-popup-meta${activityTone}`}>{activity}</span>
+            </span>
+          )}
+          {lastUsed && (
+            <span className="pill-popup-path-row">
+              <span className="pill-popup-path-label">
+                {t("tabHoverCard.lastUsedLabel")} <UntestedTag id="tabs.ageBar" />
+              </span>
+              <span className="tab-popup-meta">{lastUsed}</span>
+            </span>
+          )}
+          {facts?.model && (
+            <span className="pill-popup-path-row">
+              <span className="pill-popup-path-label">
+                {t("tabHoverCard.modelLabel")} <UntestedTag id="tabHoverCard.agentTurn" />
+              </span>
+              <span className="tab-popup-meta">{facts.model}</span>
+            </span>
+          )}
+          {unreadMessages > 0 && (
+            <span className="pill-popup-path-row">
+              <span className="pill-popup-path-label">
+                {t("tabsMcp.hoverLabel")} <UntestedTag id="tabs.mcp.traffic" />
+              </span>
+              <span className="tab-popup-meta">{t("tabsMcp.unreadCount", { count: unreadMessages })}</span>
+            </span>
+          )}
+          {restart && (
+            <span className="pill-popup-path-row">
+              <span className="pill-popup-path-label">{t("tabHoverCard.restartLabel")}</span>
+              <span className="tab-popup-meta">{restart}</span>
+            </span>
+          )}
+          {featureRows.map((row, i) => (
+            <span key={row.label} className="pill-popup-path-row">
+              <span className="pill-popup-path-label">
+                {row.label}
+                {i === 0 && <> <UntestedTag id="tabHoverCard.agentFeatures" /></>}
+              </span>
+              <span className="tab-popup-meta">{row.value}</span>
+            </span>
+          ))}
+          {launch.program && (
+            <span className="pill-popup-path-row">
+              <span className="pill-popup-path-label">
+                {t("tabHoverCard.programLabel")} <UntestedTag id="tabHoverCard.shellLaunch" />
+              </span>
+              <span className="tab-popup-command">{launch.program}</span>
+            </span>
+          )}
+          {launch.input && (
+            <span className="pill-popup-path-row">
+              <span className="pill-popup-path-label">
+                {t("tabHoverCard.commandLabel")}
+                {!launch.program && <> <UntestedTag id="tabHoverCard.shellLaunch" /></>}
+              </span>
+              <span className="tab-popup-command">{launch.input}</span>
+            </span>
+          )}
+          {cost && (
+            <span className="pill-popup-path-row">
+              <span className="pill-popup-path-label">
+                {t("tabCost.label")} <UntestedTag id="tabCost.hover" />
+              </span>
+              <span className="tab-popup-meta">{cost}</span>
+            </span>
+          )}
         </span>
       )}
-      {restart && (
-        <span className="pill-popup-path-row">
-          <span className="pill-popup-path-label">{t("tabHoverCard.restartLabel")}</span>
-          <span className="tab-popup-meta">{restart}</span>
+      {(path || tab.sessionId || hint) && (
+        <span className="hover-card-section hover-card-foot">
+          {path && <span className="pill-popup-path">{path}</span>}
+          {tab.sessionId && (
+            <span className="pill-popup-path-row">
+              <span className="pill-popup-path-label">{t("tabHoverCard.sessionLabel")}</span>
+              <span className="pill-popup-path">{tab.sessionId}</span>
+            </span>
+          )}
+          {hint && <span className="tab-popup-kind">{hint}</span>}
         </span>
       )}
-      {featureRows.map((row, i) => (
-        <span key={row.label} className="pill-popup-path-row">
-          <span className="pill-popup-path-label">
-            {row.label}
-            {i === 0 && <> <UntestedTag id="tabHoverCard.agentFeatures" /></>}
-          </span>
-          <span className="tab-popup-meta">{row.value}</span>
-        </span>
-      ))}
-      {launch.program && (
-        <span className="pill-popup-path-row">
-          <span className="pill-popup-path-label">
-            {t("tabHoverCard.programLabel")} <UntestedTag id="tabHoverCard.shellLaunch" />
-          </span>
-          <span className="tab-popup-command">{launch.program}</span>
-        </span>
-      )}
-      {launch.input && (
-        <span className="pill-popup-path-row">
-          <span className="pill-popup-path-label">
-            {t("tabHoverCard.commandLabel")}
-            {!launch.program && <> <UntestedTag id="tabHoverCard.shellLaunch" /></>}
-          </span>
-          <span className="tab-popup-command">{launch.input}</span>
-        </span>
-      )}
-      {cost && (
-        <span className="pill-popup-path-row">
-          <span className="pill-popup-path-label">
-            {t("tabCost.label")} <UntestedTag id="tabCost.hover" />
-          </span>
-          <span className="tab-popup-meta">{cost}</span>
-        </span>
-      )}
-      {path && <span className="pill-popup-path">{path}</span>}
-      {tab.sessionId && (
-        <span className="pill-popup-path-row">
-          <span className="pill-popup-path-label">{t("tabHoverCard.sessionLabel")}</span>
-          <span className="pill-popup-path">{tab.sessionId}</span>
-        </span>
-      )}
-      {hint && <span className="tab-popup-kind">{hint}</span>}
     </div>,
     document.body,
   );

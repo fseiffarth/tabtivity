@@ -62,7 +62,9 @@ pub async fn set_project_agent_privacy(
     // setting wrote reaches a tab of the new one. Running tabs keep their
     // class; every call re-reads the setting.
     if before != Some(stored) {
-        crate::services::tabs_mcp::purge_scope(&project_id);
+        // Off the async worker: the purge takes the store's lock and patches the file.
+        let id = project_id.clone();
+        let _ = app_core::rt::spawn_blocking(move || crate::services::tabs_mcp::purge_scope_and_claims(&id)).await;
     }
     let mut change = AgentPrivacyChange {
         local_models_only: stored.local_models_only,

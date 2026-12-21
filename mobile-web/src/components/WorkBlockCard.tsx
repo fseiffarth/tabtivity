@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useT, type TranslationKey } from "../../../src/lib/i18n";
 import { workingElapsed } from "../terminal/subagents";
+import type { StepOutput } from "../api";
 import type { TurnStep } from "../terminal/transcriptTurns";
 import { callSubject, hasDetail, stepDuration, stepKind, type StepKind, type WorkBlock, type WorkItem } from "../terminal/workSteps";
 
@@ -8,9 +9,13 @@ import { callSubject, hasDetail, stepDuration, stepKind, type StepKind, type Wor
  * A local-model turn's work as one card (`workSteps`), shared by the desktop
  * Reader and the phone's Chat: a header that sums it up (time, calls, files
  * edited with +/−, failures) and a timeline of its calls, reasoning and the
- * words between them. Open while the turn works, folded once it is done; a
- * fold the reader chose by hand stays. A row opens its detail (a shell's
- * command and output tail, a search's hits, an error, a folded run's calls).
+ * words between them. Folded by default, working or done; a fold the reader
+ * chose by hand stays, and one chosen while a turn works carries to the next
+ * turns' blocks. A tap anywhere on a row opens its
+ * detail (the reasoning that led to the call, a shell's command and output
+ * tail, a search's hits, an error, a folded run's calls).
+ * The header's "N failed" shows only the failed calls, opened, and "N
+ * edited" only the edits; a second press (or Show all) brings the rest back.
  * With `keys`, j/k (↑/↓) walk the rows, Enter opens one and Esc hands the
  * keyboard back (`onLeave`).
  */
@@ -57,8 +62,6 @@ export interface WorkBlockCardProps {
   block: WorkBlock;
   /** The turn this block belongs to is still at work. */
   live: boolean;
-  /** Now (epoch ms), for a live block's time. */
-  now: number;
   /** Draws words the agent wrote between calls (the chat's answer text). */
   renderText: (text: string, cut: boolean) => ReactNode;
   /** Draws a call's subject: a file link where the chat has one. */
@@ -72,14 +75,48 @@ export interface WorkBlockCardProps {
   jump?: number;
   /** The untested pill, drawn in the header. */
   untested?: ReactNode;
+  /** Reads a call's whole output by its `full` id (desktop): a row whose
+   * detail was cut offers "Show full output". */
+  loadOutput?: (call: string) => Promise<StepOutput | null>;
+  /** The untested pill beside "Show full output". */
+  wholeUntested?: ReactNode;
+  /** The untested pill beside "Show all" while only failed or edit calls show. */
+  failedUntested?: ReactNode;
 }
 
-export function WorkBlockCard({ block, live, now, renderText, renderSubject, onDiff, keys = false, onLeave, jump = 0, untested }: WorkBlockCardProps) {
+/** A row's whole output, as far as it was asked for. */
+type WholeOutput = { state: "loading" } | { state: "missing" } | { state: "shown"; output: StepOutput } | { state: "hidden"; output: StepOutput };
+
+/** The fold the reader last chose on a block still at work: a new block starts
+ * the same way. Folded until they open one, then open until they fold one. */
+let liveFolded = true;
+
+/** Back to the folded default (tests). */
+export function resetLiveFold() {
+  liveFolded = true;
+}
+
+export function WorkBlockCard({ block, live, renderText, renderSubject, onDiff, keys = false, onLeave, jump = 0, untested, loadOutput, wholeUntested, failedUntested }: WorkBlockCardProps) {
   const t = useT();
   /** The reader's own fold, once chosen: it outlasts the turn's end. */
   const [chosen, setChosen] = useState<boolean | null>(null);
-  const open = chosen ?? live;
+  const open = chosen ?? (live && !liveFolded);
   const [details, setDetails] = useState<ReadonlySet<string>>(() => new Set());
+  /** Only the failed calls or the edits show (the header's "N failed" or
+   * "N edited" pressed). */
+  const [only, setOnly] = useState<"failed" | "edited" | null>(null);
+  /** Rows whose whole output was asked for, by row key. */
+  const [wholes, setWholes] = useState<ReadonlyMap<string, WholeOutput>>(() => new Map());
+  const setWhole = (key: string, whole: WholeOutput) => setWholes((was) => new Map(was).set(key, whole));
+  const toggleWhole = (key: string, call: string) => {
+    const was = wholes.get(key);
+    if (was?.state === "loading") return;
+    if (was?.state === "shown") return setWhole(key, { state: "hidden", output: was.output });
+    if (was?.state === "hidden") return setWhole(key, { state: "shown", output: was.output });
+    if (!loadOutput) return;
+    setWhole(key, { state: "loading" });
+    void loadOutput(call).catch(() => null).then((output) => setWhole(key, output ? { state: "shown", output } : { state: "missing" }));
+  };
   const rootRef = useRef<HTMLElement>(null);
   const jumped = useRef(jump);
   useEffect(() => {
@@ -91,11 +128,12 @@ export function WorkBlockCard({ block, live, now, renderText, renderSubject, onD
   }, [jump]);
 
   const { summary } = block;
-  const time = live
-    ? (summary.startedAt !== undefined ? workingElapsed(new Date(summary.startedAt).toISOString(), now) : undefined)
-    : (summary.startedAt !== undefined && summary.endedAt !== undefined ? workingElapsed(new Date(summary.startedAt).toISOString(), summary.endedAt) : undefined);
+  // A live block names no time: the working row under it counts the turn's,
+  // and two clocks side by side read as one counting wrong.
+  const time = !live && summary.startedAt !== undefined && summary.endedAt !== undefined
+    ? workingElapsed(new Date(summary.startedAt).toISOString(), summary.endedAt) : undefined;
   const headline = live
-    ? (time ? t("terminal.reader.work.working", { time }) : t("terminal.reader.work.workingNoTime"))
+    ? t("terminal.reader.work.workingNoTime")
     : (time ? t("terminal.reader.work.worked", { time }) : t("terminal.reader.work.workedNoTime"));
   const openable = block.items.filter((item): item is CallItem | Extract<WorkItem, { kind: "thinking" }> =>
     (item.kind === "calls" && hasDetail(item)) || item.kind === "thinking");
@@ -106,6 +144,28 @@ export function WorkBlockCard({ block, live, now, renderText, renderSubject, onD
     else next.add(key);
     return next;
   });
+  // Errors never fold into a run (`workSteps`), so a failed row is one call.
+  const failedKeys = block.items.flatMap((item) => item.kind === "calls" && item.steps.some((step) => step.error) ? [item.key] : []);
+  // The edits the header's "N edited" counts (`workSteps`): done, not failed.
+  const editedKeys = block.items.flatMap((item) => item.kind === "calls" && item.stepKind === "edit"
+    && item.steps.some((step) => !step.error && !step.running) ? [item.key] : []);
+  const onlyKeys = only === "failed" ? failedKeys : only === "edited" ? editedKeys : [];
+  const filter = open && onlyKeys.length > 0 ? only : null;
+  const filtered = filter !== null;
+  const showOnly = (which: "failed" | "edited") => {
+    if (filter === which) {
+      // Pressed again: fold the block back, not open it to every call.
+      if (live) liveFolded = true;
+      setOnly(null);
+      setChosen(false);
+      return;
+    }
+    if (live && !open) liveFolded = false;
+    setChosen(true);
+    setOnly(which);
+    // A failure's error is what the reader came for: open it.
+    if (which === "failed") setDetails((was) => new Set([...was, ...failedKeys]));
+  };
   const shell = summary.lastShell;
   const shellExit = shell?.facts?.exit;
 
@@ -136,6 +196,8 @@ export function WorkBlockCard({ block, live, now, renderText, renderSubject, onD
     const facts = step.facts;
     const detail = hasDetail(item);
     const shown = details.has(item.key);
+    const whole = wholes.get(item.key);
+    const fullCall = facts?.full;
     const meta: ReactNode[] = [];
     if (step.error) meta.push(<span key="failed" className="work-block-meta bad">{t("terminal.reader.stepFailed")}</span>);
     else if (!step.running && !many) {
@@ -151,7 +213,12 @@ export function WorkBlockCard({ block, live, now, renderText, renderSubject, onD
     const edited = item.stepKind === "edit" && !step.error && !step.running && subject.text;
     return (
       <li key={item.key} className={`work-block-item${step.error ? " error" : ""}${step.running ? " running" : ""}`} {...(step.running ? { "data-work-live": "" } : {})}>
-        <div className="work-block-row" data-work-row="" tabIndex={keys ? 0 : -1}
+        <div className={detail ? "work-block-row openable" : "work-block-row"} data-work-row="" tabIndex={keys ? 0 : -1}
+          onClick={detail ? (event) => {
+            // The whole row opens its detail; its own links and buttons act.
+            if ((event.target as HTMLElement).closest("button, a")) return;
+            toggle(item.key);
+          } : undefined}
           onKeyDown={keys && detail ? (event) => {
             if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
             event.preventDefault();
@@ -159,6 +226,11 @@ export function WorkBlockCard({ block, live, now, renderText, renderSubject, onD
           } : undefined}>
           <Icon kind={item.stepKind} running={step.running} error={step.error} />
           <span className="work-block-verb">{verb}</span>
+          {item.thought && (
+            <span className="work-block-thought-mark" title={t("terminal.reader.work.thought")} aria-label={t("terminal.reader.work.thought")}>
+              <svg viewBox="0 0 24 24" width="11" height="11" aria-hidden="true"><path d={ICONS.thinking} /></svg>
+            </span>
+          )}
           {subject.text && (
             <span className="work-block-subject">
               {many || !renderSubject ? subject.text : renderSubject(step, subject.text)}
@@ -176,7 +248,10 @@ export function WorkBlockCard({ block, live, now, renderText, renderSubject, onD
               onClick={() => toggle(item.key)}>{shown ? "▾" : "▸"}</button>
           )}
         </div>
-        {detail && shown && (
+        {detail && shown && item.thought && (
+          <p className="work-block-thinking">{item.thought.text}{item.thought.cut && "…"}</p>
+        )}
+        {detail && shown && (many || facts?.detail || facts?.command || facts?.full) && (
           many ? (
             <ol className="work-block-group">
               {item.steps.map((one, index) => (
@@ -186,10 +261,26 @@ export function WorkBlockCard({ block, live, now, renderText, renderSubject, onD
               ))}
             </ol>
           ) : (
-            <pre className="work-block-detail">
-              {facts?.command && <span className="work-block-command">$ {facts.command}{"\n"}</span>}
-              {facts?.detail}
-            </pre>
+            <>
+              <pre className={whole?.state === "shown" ? "work-block-detail whole" : "work-block-detail"}>
+                {facts?.command && <span className="work-block-command">$ {facts.command}{"\n"}</span>}
+                {whole?.state === "shown" ? whole.output.text : facts?.detail}
+              </pre>
+              {fullCall && loadOutput && (
+                <div className="work-block-whole">
+                  {whole?.state === "shown" && whole.output.cut && <span className="work-block-meta">{t("terminal.reader.work.wholeCut")}</span>}
+                  {whole?.state === "missing"
+                    ? <span className="work-block-meta">{t("terminal.reader.work.wholeMissing")}</span>
+                    : (
+                      <button type="button" className="work-block-whole-toggle" disabled={whole?.state === "loading"} aria-expanded={whole?.state === "shown"}
+                        onClick={() => toggleWhole(item.key, fullCall)}>
+                        {t(whole?.state === "loading" ? "terminal.reader.work.wholeLoading" : whole?.state === "shown" ? "terminal.reader.work.wholeLess" : "terminal.reader.work.wholeShow")}
+                      </button>
+                    )}
+                  {wholeUntested}
+                </div>
+              )}
+            </>
           )
         )}
       </li>
@@ -197,19 +288,33 @@ export function WorkBlockCard({ block, live, now, renderText, renderSubject, onD
   };
 
   return (
-    <section ref={rootRef} className={`work-block${open ? " open" : ""}${live ? " live" : ""}`} aria-label={t("terminal.reader.work.region")} onKeyDown={keys ? onKey : undefined}>
+    <section ref={rootRef} data-work-block={block.key} className={`work-block${open ? " open" : ""}${live ? " live" : ""}`} aria-label={t("terminal.reader.work.region")} onKeyDown={keys ? onKey : undefined}>
       <div className="work-block-head">
-        <button type="button" className="work-block-toggle" aria-expanded={open} onClick={() => setChosen(!open)}>
+        <button type="button" className="work-block-toggle" aria-expanded={open} onClick={() => {
+          if (live) liveFolded = open;
+          if (open) setOnly(null);
+          setChosen(!open);
+        }}>
           <span className="work-block-chevron" aria-hidden="true">{open ? "▾" : "▸"}</span>
           <span className={`work-block-state${live ? " live" : summary.failed ? " bad" : ""}`} aria-hidden="true" />
           <b>{headline}</b>
         </button>
         <span className="work-block-facts">
           <span>{t("terminal.reader.work.calls", { count: summary.calls })}</span>
-          {summary.files > 0 && (
+          {summary.files > 0 && (editedKeys.length > 0 ? (
+            <button type="button" className="work-block-only" aria-pressed={filter === "edited"}
+              title={t(filter === "edited" ? "terminal.reader.work.showAll" : "terminal.reader.work.onlyEdited")}
+              onClick={() => showOnly("edited")}>
+              {t("terminal.reader.work.edited", { count: summary.files })} <span className="added">+{summary.added}</span> <span className="removed">−{summary.removed}</span>
+            </button>
+          ) : (
             <span>{t("terminal.reader.work.edited", { count: summary.files })} <span className="added">+{summary.added}</span> <span className="removed">−{summary.removed}</span></span>
-          )}
-          {summary.failed > 0 && <span className="bad">{t("terminal.reader.work.failed", { count: summary.failed })}</span>}
+          ))}
+          {summary.failed > 0 && (failedKeys.length > 0 ? (
+            <button type="button" className="work-block-only bad" aria-pressed={filter === "failed"}
+              title={t(filter === "failed" ? "terminal.reader.work.showAll" : "terminal.reader.work.onlyFailed")}
+              onClick={() => showOnly("failed")}>{t("terminal.reader.work.failed", { count: summary.failed })}</button>
+          ) : <span className="bad">{t("terminal.reader.work.failed", { count: summary.failed })}</span>)}
           {!open && !live && shellExit !== undefined && <span className={shellExit === 0 ? undefined : "bad"}>{t("terminal.reader.work.exit", { code: shellExit })}</span>}
         </span>
         {untested}
@@ -217,7 +322,13 @@ export function WorkBlockCard({ block, live, now, renderText, renderSubject, onD
         {!open && live && summary.running && (
           <span className="work-block-now">{t(VERBS[stepKind(summary.running.tool)].running, { tool: summary.running.tool })} {callSubject([summary.running]).text}</span>
         )}
-        {open && openable.length > 0 && (
+        {filtered && (
+          <button type="button" className="work-block-all" onClick={() => setOnly(null)}>
+            {t("terminal.reader.work.showAll")}
+          </button>
+        )}
+        {filtered && failedUntested}
+        {open && !filtered && openable.length > 0 && (
           <button type="button" className="work-block-all" onClick={() => setDetails(allOpen ? new Set() : new Set(openable.map((item) => item.key)))}>
             {t(allOpen ? "terminal.reader.work.collapseAll" : "terminal.reader.work.expandAll")}
           </button>
@@ -226,6 +337,7 @@ export function WorkBlockCard({ block, live, now, renderText, renderSubject, onD
       {open && (
         <ol className="work-block-items">
           {block.items.map((item) => {
+            if (filtered && !onlyKeys.includes(item.key)) return null;
             if (item.kind === "calls") return callRow(item);
             if (item.kind === "dropped") {
               return <li key={item.key} className="work-block-dropped">{t("terminal.reader.work.dropped", { count: item.count })}</li>;
@@ -234,7 +346,11 @@ export function WorkBlockCard({ block, live, now, renderText, renderSubject, onD
             const shown = details.has(item.key);
             return (
               <li key={item.key} className="work-block-item thinking">
-                <div className="work-block-row" data-work-row="" tabIndex={keys ? 0 : -1}
+                <div className="work-block-row openable" data-work-row="" tabIndex={keys ? 0 : -1}
+                  onClick={(event) => {
+                    if ((event.target as HTMLElement).closest("button, a")) return;
+                    toggle(item.key);
+                  }}
                   onKeyDown={keys ? (event) => {
                     if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
                     event.preventDefault();

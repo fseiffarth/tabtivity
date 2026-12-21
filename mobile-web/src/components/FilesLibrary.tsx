@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type FormEvent, type ReactNode } from "react";
+import { MarkupDot } from "./MarkupDot";
 import { CloseIcon } from "../glyphs";
 import { ArrowUpRightIcon } from "../../../src/components/common/icons/Icon";
 import { useI18nStore, useT, type Language, type TranslationKey } from "../../../src/lib/i18n";
@@ -22,6 +23,8 @@ import { goBack, useBackLayer } from "../backStack";
 import { useTapHolds } from "../newTabDefault";
 import { useModalFocus } from "../modalFocus";
 import { useMediaQuery } from "../useMediaQuery";
+import { useDocumentScanner } from "../scan/useDocumentScanner";
+import { modelFormatOf } from "../../../shared/model3d/formats";
 
 /** One folder on the way down: its sealed token (none for the project root)
  * and the name the reader tapped. */
@@ -610,6 +613,15 @@ export function FilesLibrary({ projectId, label, onClose, markup: markupOffer, s
     ),
   });
 
+  /** **Scan here**: the PDF lands as an upload row of the folder the tap was
+   * in, with its Undo, wherever the library stands when Save is pressed. */
+  const scanTarget = useRef<Pick<FolderUpload, "folder" | "place" | "visit">>({ place: "", visit: 0 });
+  const scanner = useDocumentScanner({
+    testId: "project-files-scan",
+    maxBytes: MAX_UPLOAD_FILE,
+    onDone: (file) => uploads.add([file], scanTarget.current),
+  });
+
   const undo = (row: FolderUpload) => {
     const landed = row.landed;
     if (!landed || row.undoing) return;
@@ -1038,7 +1050,7 @@ export function FilesLibrary({ projectId, label, onClose, markup: markupOffer, s
     if (entry.kind === "dir") actions.push({ key: "color", label: t("mobile.files.item.color"), run: () => setSheet({ kind: "color", place: savedPlace(item), name: entry.name }) });
     if (hit) actions.push({ key: "show", label: t("mobile.files.item.show"), run: () => showHit(hit) });
     if (saved) actions.push({ key: "show", label: t("mobile.files.item.show"), run: () => showSaved(saved) });
-    if ((markup || showTab) && markable(entry.kind)) {
+    if ((markup || showTab) && (markable(entry.kind) || modelFormatOf(entry.name))) {
       actions.push({ key: "markup", label: t("mobile.markup.open"), run: () => saved ? openSaved(saved, true) : open(entry, at, true) });
     }
     if (entry.kind === "dir" && !onHost && !saved) {
@@ -1056,7 +1068,8 @@ export function FilesLibrary({ projectId, label, onClose, markup: markupOffer, s
   const place = placeOf(trail);
   const viewer = fileOpen && <OutboxViewer key={fileOpen.ref} scope={scope} file={fileOpen} pictures={pictures} startMarking={markOnOpen} paned={paned}
     onStep={(next) => { setMarkOnOpen(false); setFileOpen(next); }} onClose={() => setFileOpen(null)}
-    markup={markup && { ...markup, projectId, place, folder: here.token, refresh }} newTab={showTab && { projectId, place, folder: here.token, refresh, show: showTab, linked }} />;
+    markup={markup && { ...markup, projectId, place, folder: here.token, refresh }} newTab={showTab && { projectId, place, folder: here.token, refresh, show: showTab, linked }}
+    deck={!onHost && !searching && !showRecents && listing?.decks ? { editable: listing.uploads === true } : undefined} />;
 
   const openLabel = (entry: ProjectFileEntry) =>
     entry.kind === "dir" ? t("mobile.files.openFolder", { name: entry.name }) : t("mobile.files.openFile", { name: entry.name });
@@ -1110,7 +1123,7 @@ export function FilesLibrary({ projectId, label, onClose, markup: markupOffer, s
         aria-pressed={pickedState(entry, hit, saved)} aria-current={shownBeside(entry) || undefined}>
         <FileGlyph kind={entry.kind} color={colorOf(entry, atOf(hit, saved))} />
         <span>
-          <strong>{entry.name}{docBadge(doc)}</strong>
+          <strong>{entry.name}{docBadge(doc)}<MarkupDot markup={entry.markup} /></strong>
           {above && hitPlace(above)}
           {saved?.from !== "favorite" && <small>{rowMeta(entry, t, lang)}</small>}
         </span>
@@ -1141,7 +1154,7 @@ export function FilesLibrary({ projectId, label, onClose, markup: markupOffer, s
       <button className="files-tile-open" {...pressOf(entry, hit, saved)} aria-label={ticks(entry, hit, saved) ? t("mobile.files.select.pick", { name: entry.name }) : openLabel(entry)}
         aria-pressed={pickedState(entry, hit, saved)} aria-current={shownBeside(entry) || undefined}>
         <LibraryCover projectId={projectId} entry={entry} place={placeOf(at)} thumbs={thumbs} color={colorOf(entry, at)} side={side} />
-        <strong>{entry.name}{docBadge(doc)}</strong>
+        <strong>{entry.name}{docBadge(doc)}<MarkupDot markup={entry.markup} /></strong>
         {above && hitPlace(above)}
         {meta && <small>{meta}</small>}
       </button>
@@ -1420,6 +1433,7 @@ export function FilesLibrary({ projectId, label, onClose, markup: markupOffer, s
     || isUntested("mobile.files.colors") || isUntested("mobile.files.share") || isUntested("mobile.files.sections")
     || isUntested("mobile.files.remember") || isUntested("mobile.files.keepPlace") || isUntested("mobile.files.pathBar")
     || isUntested("mobile.files.refresh") || isUntested("mobile.files.longPress") || isUntested("mobile.files.searchScope") || isUntested("mobile.files.wide") || isUntested("mobile.files.stream") || isUntested("mobile.files.split") || isUntested("mobile.files.keys") || isUntested("mobile.files.drop") || isUntested("mobile.files.newFolder") || isUntested("mobile.files.zip") || isUntested("mobile.files.select") || isUntested("mobile.files.bigUpload") || isUntested("mobile.files.search") || isUntested("mobile.files.searchButton") || isUntested("mobile.files.upload") || isUntested("mobile.files.docs")
+    || (listing?.uploads === true && isUntested("mobile.scan"))
     || ((onSide !== undefined || onHost) && isUntested("mobile.files.host"));
 
   return <><section ref={host} className={paned ? "files-library files-split" : "files-library"} role="dialog" aria-modal={!paned && !docked} data-docked={docked && !paned ? "" : undefined} aria-label={t("mobile.files.title")}>
@@ -1476,6 +1490,10 @@ export function FilesLibrary({ projectId, label, onClose, markup: markupOffer, s
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5M5 20h14" /></svg>
         <span><strong>{t("mobile.files.upload.button")}</strong><small>{t("mobile.files.upload.hint")}</small></span>
       </button>}
+      {!searching && listing?.uploads && <button className="new-tab-file files-upload" onClick={() => { scanTarget.current = { folder: here.token, place: here.name, visit }; scanner.open(); }}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16" /></svg>
+        <span><strong>{t("mobile.scan.here")}{isUntested("mobile.scan") && <span className="untested">{t("mobile.newTab.untested")}</span>}</strong><small>{t("mobile.scan.hereHint")}</small></span>
+      </button>}
       {uploads.input}
       {uploads.rows.map(uploadRow)}
       <p className="sheet-note files-note">{t(!searching && listing?.uploads ? "mobile.files.addOnly" : "mobile.files.readOnly")}</p>
@@ -1530,7 +1548,10 @@ export function FilesLibrary({ projectId, label, onClose, markup: markupOffer, s
     {sheet && sheetOver(sheet)}
     <ShareSizeSheet files={sharing.asking} onShare={sharing.confirm} onClose={sharing.cancel} />
     <ShareSizeSheet files={shareMany.asking} onShare={shareMany.confirm} onClose={shareMany.cancel} />
-  </section>{viewer}</>;
+  </section>{viewer}
+    {/* Beside the library, not inside it: a corner dragged to the right is
+        not the library's "up a folder" swipe, nor its keys the library's. */}
+    {scanner.view}</>;
 }
 
 /** The folders from the project root down to the one shown, as a row under

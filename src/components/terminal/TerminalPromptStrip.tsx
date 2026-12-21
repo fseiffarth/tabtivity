@@ -7,9 +7,10 @@ import { useUse24h } from "../../lib/timeFormat";
 import { buildPromptTrail, type TrailPrompt } from "../../lib/agents/prompt/trail";
 import { useAgentPromptsStore } from "../../stores/agents/agentPrompts";
 import { usePromptTrailStore } from "../../stores/agents/promptTrail";
-import { useTabsStore } from "../../stores/tabs";
 import { useSettingsStore } from "../../stores/settings";
-import { useMarkupLinksStore } from "../../stores/viewers/markupLinks";
+import { markupsForTab, useProjectMarkups } from "../../stores/viewers/markups";
+import { openMarkup } from "../../lib/viewers/markups";
+import { usePaneVisible } from "../../lib/files/fileAccess";
 import { usePaneTab } from "../tabs/paneTabContext";
 import { UntestedTag } from "../common/UntestedTag";
 import { TerminalReaderChats } from "./TerminalReaderChats";
@@ -46,7 +47,7 @@ function clockTime(at: number, use24h: boolean): string {
 
 /**
  * The switch for the chat in the side panel (`reader_side_chat`, remembered),
- * beside the view tabs and drawn as one of them: pressed, Diffs, Data and
+ * before the view tabs and drawn as one of them: pressed, Diffs, Data and
  * Terminal put the tab's conversation in the side panel
  * (`components/layout/ReaderSideChat`); on Chat it stays where it is, so the
  * switch is left out there and returns once another view is picked.
@@ -131,9 +132,13 @@ export function TerminalPromptStrip({
   const history = useAgentPromptsStore((state) => state.historyByProject[scope]);
   const typed = usePromptTrailStore((state) => state.typedByPty[ptyId]);
   const trail = useMemo(() => (tab ? buildPromptTrail(history ?? [], typed ?? [], tab) : []), [history, typed, tab]);
-  // A PDF whose marks this tab is working on (`stores/viewers/markupLinks`):
-  // one click back to it, as its markup strip's Go to tab came here.
-  const markupLink = useMarkupLinksStore((state) => state.byPty[ptyId]);
+  // A markup this tab works on — its newest round went here and is out, or
+  // waits on the reader (`markupsForTab`): one click opens the file in Mark
+  // up, as its markup strip's Go to tab came here.
+  const markupProject = projectIdOfScope(scope);
+  const paneVisible = usePaneVisible();
+  const tabMarkups = useProjectMarkups(markupProject, paneVisible);
+  const markupLink = useMemo(() => markupsForTab(tabMarkups, tab?.scheduleTargetId)[0] ?? null, [tabMarkups, tab?.scheduleTargetId]);
   // The prompt picked with ‹ ›, by identity so a new prompt does not move
   // it; none = follow the newest.
   const [picked, setPicked] = useState<{ at: number; text: string } | null>(null);
@@ -384,10 +389,10 @@ export function TerminalPromptStrip({
             type="button"
             className="prompt-strip-reader prompt-strip-markup"
             onMouseDown={keepFocus}
-            onClick={() => useTabsStore.getState().setActive(markupLink.tabKey)}
-            title={`${t("terminal.promptStrip.markupHint")} — ${markupLink.name}`}
+            onClick={() => markupProject && void openMarkup(markupProject, markupLink.file)}
+            title={`${t("terminal.promptStrip.markupHint")} — ${markupLink.fileName}`}
           >
-            <span>{t("terminal.promptStrip.markup", { name: markupLink.name })}</span>
+            <span>{t("terminal.promptStrip.markup", { name: markupLink.fileName })}</span>
             <UntestedTag id="desktop.markup.link" />
           </button>
         )}
@@ -402,7 +407,14 @@ export function TerminalPromptStrip({
           <span className="reader-topbar-actions" ref={actionSlot} />
         </>}
         {topBar && reader ? <>
-          <div className="reader-view-tabs" role="tablist" aria-label={t("terminal.reader.views")} onKeyDown={(event) => {
+          {/* Before the view tabs: the row is flush right, so a switch that
+              comes and goes on their right would push Chat ⇄ Terminal along.
+              On Chat the chat stays where it is, so it has nothing to do. */}
+          {reader.sideChat && !(reader.open && !reader.changes?.open && !reader.files?.open) && <SideChatSwitch />}
+          <div className="reader-view-tabs" role="tablist" aria-label={t("terminal.reader.views")}
+            // Which of Chat or Terminal the pill stands on: the "Prefer a
+            // chat?" hint points here only while it is Terminal.
+            data-view={reader.open ? "chat" : "terminal"} onKeyDown={(event) => {
             if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
             event.preventDefault();
             event.stopPropagation();
@@ -413,8 +425,12 @@ export function TerminalPromptStrip({
             tabs[next]?.click();
           }}>
             {/* Chat and Terminal share one pill: picked, a click flips it to
-                the other; from Data or Diffs, a click comes back to it. */}
+                the other; from Data or Diffs, a click comes back to it. Both
+                words always show, the current one in ink, so a newcomer on
+                Terminal sees there is a Chat to flip to. Its name is the
+                current one alone. */}
             <button type="button" role="tab" className="reader-view-flip"
+              aria-label={t(reader.open ? "terminal.reader.showReader" : "terminal.reader.showTerminal")}
               aria-selected={!reader.changes?.open && !reader.files?.open}
               tabIndex={!reader.changes?.open && !reader.files?.open ? 0 : -1}
               title={reader.changes?.open || reader.files?.open ? undefined : t(reader.open ? "terminal.reader.showTerminalHint" : "terminal.reader.showReaderHint")}
@@ -426,11 +442,9 @@ export function TerminalPromptStrip({
                 }
                 reader.onToggle();
               }}>
-              <span className="prompt-strip-mode">
-                <span aria-hidden={!reader.open}>{t("terminal.reader.showReader")}</span>
-                <span aria-hidden={reader.open}>{t("terminal.reader.showTerminal")}</span>
-              </span>
+              <span className={reader.open ? "reader-view-flip-word current" : "reader-view-flip-word"} aria-hidden="true" data-word={t("terminal.reader.showReader")}>{t("terminal.reader.showReader")}</span>
               <span className="reader-view-flip-mark" aria-hidden="true">⇄</span>
+              <span className={reader.open ? "reader-view-flip-word" : "reader-view-flip-word current"} aria-hidden="true" data-word={t("terminal.reader.showTerminal")}>{t("terminal.reader.showTerminal")}</span>
             </button>
             {reader.files && <button type="button" role="tab" aria-selected={reader.files.open}
               tabIndex={reader.files.open ? 0 : -1}
@@ -457,8 +471,6 @@ export function TerminalPromptStrip({
             {reader.onHost === "copilot" && <UntestedTag id="terminal.reader.hostTab.copilot" />}
             {reader.onHost === "opencode" && <UntestedTag id="terminal.reader.hostTab.opencode" />}
           </div>
-          {/* On Chat the chat stays where it is, so the switch has nothing to do. */}
-          {reader.sideChat && !(reader.open && !reader.changes?.open && !reader.files?.open) && <SideChatSwitch />}
         </> : <>
         {reader?.changes && (
           <button

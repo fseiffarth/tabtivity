@@ -9,9 +9,11 @@
  * `StrokeBuilder`'s `preview()`.
  *
  * **The canvas** is the host's: one, laid over the page's layer canvas with
- * the same size and placement, `pointer-events: none`, and asked for with
- * `getContext("2d", { desynchronized: true })` — a hint for a low-latency
- * path, ignored where unsupported (feature-test nothing; just ask). Keep it
+ * the same size and placement, `pointer-events: none`, and asked for with a
+ * plain `getContext("2d")`. Never with `{ desynchronized: true }`: Chrome on
+ * Android presents such a canvas as an opaque front-buffer overlay, so its
+ * transparent pixels show black and the page under it vanishes the moment a
+ * stroke sizes the canvas (2026-12-17, a picture gone black on the phone). Keep it
  * bounded (one per view, the active page's or the viewport's size at the
  * device's pixel ratio): Safari caps the canvas memory a page may hold. The
  * context's own transform must stay the identity: `WetInk` sets its own

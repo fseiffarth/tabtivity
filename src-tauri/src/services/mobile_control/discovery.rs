@@ -52,6 +52,10 @@ struct ProjectRecord {
     /// (a malformed value counts as Local models only).
     #[serde(default)]
     agent_privacy: Option<Value>,
+    /// The project's tags, the entry's flattened `categories` key. Lenient: a
+    /// value that is not a list of strings is no tags, never a parse error.
+    #[serde(default, deserialize_with = "lenient_tags")]
+    categories: Vec<String>,
     // brand-check: allow — a serde key must be a literal; a test pins it to brand::MOBILE_ACCESS_KEY
     #[serde(default, rename = "tabtivity_mobile_access")]
     app_mobile_access: bool,
@@ -88,6 +92,30 @@ fn lenient_string<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<O
     Ok(Value::deserialize(deserializer)?.as_str().map(str::to_string))
 }
 
+/// How many tags a phone row carries, and how long each may be: tags are
+/// short labels, and a hand-edited file must not swell every list response.
+const MAX_PHONE_TAGS: usize = 12;
+const MAX_PHONE_TAG_CHARS: usize = 40;
+
+/// A project's tags (`categories`) as the phone gets them: the string entries
+/// of a list, whitespace collapsed, blanks and case-insensitive repeats
+/// dropped (the desktop's `cleanTags`), capped. Anything else reads as none.
+fn lenient_tags<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    let mut out: Vec<String> = Vec::new();
+    for raw in value.as_array().into_iter().flatten().filter_map(Value::as_str) {
+        let tag: String = raw.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_PHONE_TAG_CHARS).collect();
+        if tag.is_empty() || out.iter().any(|seen| seen.to_lowercase() == tag.to_lowercase()) {
+            continue;
+        }
+        out.push(tag);
+        if out.len() == MAX_PHONE_TAGS {
+            break;
+        }
+    }
+    Ok(out)
+}
+
 /// The slice of `boxes.json` the catalog reads (#31aa). A box is listed as a
 /// scope of its own — its `box:<id>` scope has its own session file and tmux
 /// names, and its tabs run locally whatever its members are — so it needs the
@@ -121,6 +149,10 @@ struct SessionFile {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SavedTab {
+    /// The tab's id in the saved layout (`workspace`'s key): what the tab
+    /// messages file names a sender or recipient by.
+    #[serde(default)]
+    id: Option<String>,
     label: String,
     cmd: String,
     cwd: String,
@@ -185,6 +217,11 @@ struct SavedTab {
     /// scope is resolved ([`assistant_chat`]).
     #[serde(default)]
     assistant: Option<Value>,
+    /// The paired phone a chat of the assistant scope belongs to
+    /// (`assistant::DEVICE_KEY`); absent on the desktop's chats. Loose, read
+    /// only in that scope ([`chat_device`]).
+    #[serde(default)]
+    assistant_device: Option<Value>,
     /// The label Tabtivity gave an agent tab and the name its first prompt
     /// gave it (`src/lib/agents/autoTabName.ts`): see [`public_label_of`].
     /// Loose, so an odd shape never drops the file.
@@ -197,6 +234,17 @@ struct SavedTab {
     /// Loose, so an odd shape never drops the file ([`saved_last_used_at`]).
     #[serde(default)]
     last_used_at: Option<Value>,
+}
+
+/// The phone a saved chat belongs to: a string in a paired device id's shape
+/// (`assistant::device_ok`), else `None`, the desktop's chat (the layout
+/// sanitiser drops anything else on the desktop's next save).
+fn chat_device(tab: &SavedTab) -> Option<String> {
+    tab.assistant_device
+        .as_ref()
+        .and_then(Value::as_str)
+        .filter(|id| crate::services::assistant::device_ok(id))
+        .map(str::to_string)
 }
 
 /// A saved last-use mark the phone may be shown: a positive whole number of
@@ -237,6 +285,13 @@ fn fresh_since(tab: &SavedTab) -> Option<i64> {
         return None;
     }
     tab.launched_at.as_ref().and_then(|at| at.as_i64().or_else(|| at.as_f64().map(|ms| ms as i64)))
+}
+
+/// [`fresh_since`] for a saved tab record read straight from the workspace
+/// (tab messaging's changed-files read).
+pub(crate) fn fresh_since_of(tab: &crate::schema::project::TabEntry) -> Option<i64> {
+    let saved: SavedTab = serde_json::from_value(serde_json::to_value(tab).ok()?).ok()?;
+    fresh_since(&saved)
 }
 
 #[derive(Debug, Clone)]
@@ -329,6 +384,11 @@ pub struct PublicProject {
     /// a count, never a name. Detail response only; omitted at zero.
     #[serde(skip_serializing_if = "is_zero_usize")]
     pub places_hidden: usize,
+    /// A project's tags (its `categories`), for Home's tag dots and tag filter
+    /// and the search. User-written labels like the name; capped. Absent when
+    /// none, and for every scope that is not a project.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 fn is_zero_usize(value: &usize) -> bool {
@@ -574,6 +634,9 @@ pub struct ResolvedTab {
     /// The tab's `agent_tasks.json` binding, for answering its schedules with
     /// no window open (`headless`). Never crosses the browser API.
     pub schedule_target_id: Option<String>,
+    /// The tab's id in the saved layout, which the tab messages file
+    /// (`services::tabs_mcp`) names its tabs by. Never crosses the browser API.
+    pub saved_id: Option<String>,
     /// The command the tab runs (`claude`, `codex`, `bash`, …) and the folder
     /// it runs in — what reading its transcript with no window needs. The
     /// folder is a raw path and never crosses the browser API.
@@ -603,6 +666,11 @@ pub struct ResolvedTab {
     /// The index into [`ResolvedProject::members`] of the member whose root
     /// [`Self::home`] is, `None` for the box folder and every project scope.
     pub member: Option<usize>,
+    /// The phone a chat of the assistant scope belongs to, by its paired
+    /// device id; `None` for the desktop's chats and every other tab. Tabby
+    /// is one chat per device: [`Catalog::for_device`] lists a phone its own
+    /// chats only. Never crosses the browser API.
+    pub assistant_device: Option<String>,
 }
 
 /// One member of a box as the sidecar resolved it ([`ResolvedProject::members`]).
@@ -777,6 +845,8 @@ struct ScopeSource {
     members_hidden: usize,
     /// The project's Local models only / Cut network setting; off for every other scope.
     privacy: crate::services::agent_privacy::Privacy,
+    /// The project's tags ([`PublicProject::tags`]); empty for every other scope.
+    tags: Vec<String>,
 }
 
 /// One member of a box before its root is resolved ([`ResolvedMember`]).
@@ -1931,6 +2001,7 @@ fn scope_sources(state_dir: &Path, root: &RootEnv) -> Result<Vec<ScopeSource>, S
             members: Vec::new(),
             members_hidden: 0,
             privacy: Default::default(),
+            tags: Vec::new(),
         });
     }
     if assistant_open(state_dir) {
@@ -1955,6 +2026,7 @@ fn scope_sources(state_dir: &Path, root: &RootEnv) -> Result<Vec<ScopeSource>, S
             members: Vec::new(),
             members_hidden: 0,
             privacy: Default::default(),
+            tags: Vec::new(),
         });
     }
     for project in &projects {
@@ -1996,6 +2068,7 @@ fn scope_sources(state_dir: &Path, root: &RootEnv) -> Result<Vec<ScopeSource>, S
             members: Vec::new(),
             members_hidden: 0,
             privacy: crate::services::agent_privacy::privacy_of_value(project.agent_privacy.as_ref()),
+            tags: project.categories.clone(),
         });
     }
     for b in &boxes {
@@ -2053,6 +2126,7 @@ fn scope_sources(state_dir: &Path, root: &RootEnv) -> Result<Vec<ScopeSource>, S
             members,
             members_hidden,
             privacy: Default::default(),
+            tags: Vec::new(),
         });
     }
     Ok(sources)
@@ -2176,15 +2250,18 @@ impl Catalog {
     /// filters its own copy.
     pub fn for_device(mut self, device_id: &str, shells: bool) -> Self {
         self.projects.retain(|project| project.reaches(device_id));
-        if !shells {
-            for project in &mut self.projects {
-                if project.tabs.iter().any(|tab| tab.public.kind == "shell") {
-                    project.tabs.retain(|tab| tab.public.kind != "shell");
-                    // The row's counts were the shells' too.
-                    project.public.live_sessions = project.tabs.iter().filter(|t| t.public.available).count();
-                    project.public.inactive_sessions = project.tabs.len() - project.public.live_sessions;
-                    project.public.last_activity = project.tabs.iter().filter_map(|t| t.public.last_activity).max();
-                }
+        for project in &mut self.projects {
+            // Tabby is one chat per device: the assistant scope lists this
+            // phone's own chats, never the desktop's or another phone's.
+            let assistant = project.public.kind == ScopeKind::Assistant;
+            let theirs = |tab: &ResolvedTab| assistant && tab.assistant_device.as_deref() != Some(device_id);
+            let shell = |tab: &ResolvedTab| !shells && tab.public.kind == "shell";
+            if project.tabs.iter().any(|tab| theirs(tab) || shell(tab)) {
+                project.tabs.retain(|tab| !theirs(tab) && !shell(tab));
+                // The row's counts were the dropped tabs' too.
+                project.public.live_sessions = project.tabs.iter().filter(|t| t.public.available).count();
+                project.public.inactive_sessions = project.tabs.len() - project.public.live_sessions;
+                project.public.last_activity = project.tabs.iter().filter_map(|t| t.public.last_activity).max();
             }
         }
         self
@@ -2278,6 +2355,7 @@ pub(super) fn fixture_scope(tab_id: &str, tmux_name: &str, devices: Option<Vec<S
             members: None,
             places: Vec::new(),
             places_hidden: 0,
+            tags: Vec::new(),
         },
         raw_id: "raw-p".into(),
         root: PathBuf::from("/"),
@@ -2287,6 +2365,7 @@ pub(super) fn fixture_scope(tab_id: &str, tmux_name: &str, devices: Option<Vec<S
             tmux_name: tmux_name.into(),
             session_id: None,
             schedule_target_id: None,
+            saved_id: None,
             cmd: "claude".into(),
             cwd: "/".into(),
             since: None,
@@ -2295,6 +2374,7 @@ pub(super) fn fixture_scope(tab_id: &str, tmux_name: &str, devices: Option<Vec<S
             location: "local".into(),
             home: PathBuf::from("/"),
             member: None,
+            assistant_device: None,
         }],
         devices,
         host: ProjectHost::Local,
@@ -2572,6 +2652,7 @@ fn resolve_scope(
             tmux_name: tmux.to_string(),
             session_id: tab.session_id.clone(),
             schedule_target_id: tab.schedule_target_id.clone(),
+            saved_id: tab.id.clone(),
             cmd: transcript_cmd_of(&tab).to_string(),
             cwd,
             since: fresh_since(&tab),
@@ -2583,6 +2664,7 @@ fn resolve_scope(
             location,
             home,
             member,
+            assistant_device: if assistant { chat_device(&tab) } else { None },
         });
     }
     let last_activity = tabs.iter().filter_map(|t| t.public.last_activity).max();
@@ -2610,6 +2692,7 @@ fn resolve_scope(
             .map(|member| PublicPlace { id: member.id.clone(), name: member.name.clone(), copy: member.copy })
             .collect(),
         places_hidden,
+        tags: source.tags,
     };
     Some(ResolvedProject {
         public,

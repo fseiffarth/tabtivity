@@ -2037,7 +2037,12 @@ mod platform {
         parent_map().get(&pid).copied()
     }
 
-    /// Creation time in 100-ns units since 1601, via `GetProcessTimes`.
+    /// Creation time in 100-ns units since 1601, via `GetProcessTimes`; `None`
+    /// once the process has exited. A dead process stays openable, with its
+    /// creation time, for as long as anything holds a handle to it (WER after
+    /// a hang kill, a parent that never closed it), so an exit time is what
+    /// tells it from a live one. Without that check the heartbeat took every
+    /// hung-and-killed run for alive and never reported it.
     pub fn process_start(pid: u32) -> Option<u64> {
         with_process(pid, |handle| {
             let mut creation = FILETIME::default();
@@ -2047,7 +2052,7 @@ mod platform {
             // SAFETY: all four FILETIME out-params are valid for the call.
             unsafe { GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) }
                 .ok()?;
-            Some(filetime_units(creation))
+            (filetime_units(exit) == 0).then(|| filetime_units(creation))
         })
     }
 
@@ -2892,6 +2897,27 @@ pub(crate) fn lock_cache_for_test() -> std::sync::MutexGuard<'static, ()> {
 
 #[cfg(test)]
 mod tests {
+    /// A process that exited has no start time, even while a handle to it is
+    /// still held (`child` is not dropped until the end): on Windows such a
+    /// process stays openable with its creation time, and the heartbeat took
+    /// it for a live run.
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    #[test]
+    fn an_exited_process_has_no_start_time() {
+        assert!(super::process_start(std::process::id()).is_some(), "own start time");
+        let exe = std::env::current_exe().expect("test binary path");
+        let mut child = std::process::Command::new(exe)
+            .args(["--list", "no_test_has_this_name_0f3c"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn the test binary");
+        let pid = child.id();
+        child.wait().expect("wait for it");
+        assert_eq!(super::process_start(pid), None, "exited pid {pid} still has a start time");
+        drop(child);
+    }
+
     #[test]
     fn procargs2_yields_argv_without_the_environment() {
         let mut buf = Vec::new();

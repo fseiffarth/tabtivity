@@ -4,6 +4,7 @@ import { useFileScope, readFileBytes } from "../../lib/files/fileAccess";
 import { basename } from "../../lib/paths";
 import { useT } from "../../lib/i18n";
 import { usePaneSleepHold } from "../../lib/sleepWhenHidden";
+import { VIDEO_EXTS, VIDEO_MIME_BY_EXT } from "../../lib/viewers/mediaKinds";
 
 /**
  * Audio/video player viewer (Dev D). Plays `.mp3`/`.mp4`/`.webm`/… in-tab via
@@ -31,17 +32,8 @@ const MIME_BY_EXT: Record<string, string> = {
   m4a: "audio/mp4",
   aac: "audio/aac",
   // video
-  mp4: "video/mp4",
-  m4v: "video/mp4",
-  webm: "video/webm",
-  mov: "video/quicktime",
-  mkv: "video/x-matroska",
-  ogv: "video/ogg",
+  ...VIDEO_MIME_BY_EXT,
 };
-
-/** Extensions that should render in a <video> element; everything else routed
- *  here plays as <audio>. */
-const VIDEO_EXTS = new Set(["mp4", "m4v", "webm", "mov", "mkv", "ogv"]);
 
 /** Lowercased extension (no dot) of a path, or "" when it has none. */
 function extOf(path: string): string {

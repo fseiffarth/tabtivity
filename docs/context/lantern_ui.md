@@ -1,7 +1,7 @@
 # Lantern — the alternative interface
 
 Lantern sits beside Classic behind one setting. It **reskins** the existing
-app through tokens and mounts its own chrome (lamps, Quay, Tide, Beam,
+app through tokens and mounts its own chrome (lamps, Quay, Beam,
 Threads) **only in Lantern mode**; panes, viewers, terminals, dialogs and the
 layout tree stay as they are. Spec: `docs/lantern_ui_plan.md` (its Fixed
 decisions win over everything, including this page); look and words:
@@ -18,7 +18,10 @@ CSS scoping of every Lantern stylesheet).
 
 **Setting → attributes.** `Settings.ui_style` (`"classic" | "lantern"`) and
 `Settings.lantern_calm` (bool), Rust `schema::settings`, both absent by
-default. `stores/settings.applyUiStyle` puts `data-ui="lantern"` and, with
+default. Lantern is the default interface (2026-12-17): only an explicit
+`"classic"` is Classic, here, on the phone (`readDesktopUiStyle`) and in the
+sidecar's `/status`; the pre-paint cache holds only `"classic"`, and
+`useUiStyle` follows the pre-painted root until settings load. `stores/settings.applyUiStyle` puts `data-ui="lantern"` and, with
 calm on, `data-calm="on"` on `<html>`; called on load, on a write, and in
 other windows through `UI_STYLE_CHANGED_EVENT` (`useCrossWindowAppearance`).
 `index.html` pre-paints both from localStorage (`storageDashKey("ui"/"calm")`).
@@ -65,16 +68,19 @@ the phone bundles it):
   (`lib/agents/agentRoster.ts` `deriveAgentRosterState`, the phone API's same
   union) or `"shell-busy" | "shell-idle"`; `cli` a registry id, `LOCAL_CLI`
   or `SHELL_CLI`. `stateKey` is `lantern.state.<kind>` for the aria label.
-- `tideEvents(inputs, now, window?)` → time-ordered `TideEvent[]` with a
+- `tideEvents(inputs, now, window?)` (the phone's Tide pill; the desktop
+  strip was removed 2026-12-19) → time-ordered `TideEvent[]` with a
   `target` (`tab` / `schedule` / `calendar` / `todo`). Inputs: turns,
   milestones, `comingUp` (`ComingUpItem` fits), calendar events, to-dos.
   `tideNowIndex` finds Now. Lists and jumps only; no re-lighting.
 - `threadPairs(messages, handoffs, now, window?)` → undirected pairs (`TabMessage`
-  fits; messages ≤ 10 min, hand-offs any age, `fresh` for the one dot).
+  fits; messages ≤ 10 min, hand-offs any age, `fresh` for the one dot,
+  `toA`/`toB` for the ends that received: the arrowheads); `threadStrength`
+  (0.9 fresh, else 0.6 → 0.25 across the window).
   Hand-offs come from `stores/lanternHandoffs` (desktop, in memory, written by
   `CliHandoffDialog`).
 - Desktop-only pure models sit beside them, not re-exported from `index.ts`:
-  `quay`, `bloom`, `beam`, `tideScrub`, `threadLayout`, `rollup`. The phone
+  `quay`, `bloom`, `beam`, `threadLayout`, `rollup`. The phone
   keeps its own (`mobile-web/src/components/lantern/`: `quayOrder`, `bloom`,
   `tidePhone`) because its inputs are the phone API's rows; both feed the
   shared `lanternLook`/`tideEvents`.
@@ -99,14 +105,25 @@ Desktop (step B), each a branch inside an existing component:
   (`components/lantern/tabLantern.ts` `isLampTab`, `useTabLantern`). The
   lamp carries `data-ln-pty`, which Surfacing and Threads find it by.
 - Project lamp: `ProjectPill` mounts `ProjectLamp` (`rollupLantern`).
-- `AppShell`: `LanternQuay` after `<HeaderBar />`; `LanternTide` and
-  `LanternThreads` after `.app-body`. All three hold their reads while the
+- `AppShell`: `LanternQuay` after `<HeaderBar />`;
+  `LanternThreads` after `.app-body`. Both hold their reads while the
   document is hidden (`useDocumentVisible`).
-- The Tide is a fixed 20 px strip: never hide or resize it with its content
-  (a height change reflows every terminal above). Count chips show only with
-  something on their side; a pick's caption and Go live in one pill floated
-  over the marker (absolute, so the track keeps its width), and a jump,
-  Escape or focus leaving the strip returns to Now.
+- Threads are an under-rail (2026-12-20 redesign; canvas
+  <https://claude.ai/artifact/UiUDPwrLtFPAXJTASfMMjo>). The arc it replaced
+  climbed by 12 % of its span and so crossed the Quay row as if it joined
+  those chips, struck through text, had no direction and landed every thread
+  on one lamp centre. Now `threadLayout.layoutRails`: risers from 1 px under
+  each lamp to lanes 4 px apart under the strip's bottom edge (`lampPlacement`
+  `base`; the upper strip when the ends sit in different rows). The shortest
+  span takes the lane nearest the tabs, so nested threads never cross, and a
+  shared lamp gives each rail its own port 4 px apart. A lamp scrolled out of
+  its strip is stood in for by that side's `.tab-scroll-btn` (the counted
+  chevron); the thread is skipped when both ends are hidden. Hover: pointing at
+  a `.tab` focuses its threads (`data-focus`/`data-focused`, others at
+  15 %) and sets `data-ln-thread-partner` on the partner lamps (a static
+  ring). The rails' 5 px transparent `.ln-thread-hit` strokes are the
+  overlay's only pointer target (they swallow clicks in that band) and open
+  `ThreadCard`, which uses the tab hover card's frame.
 - The Quay is one ~30 px row on the header's surface (the header hands it its
   seam): each item a chip with its lamp, one line, the age and one action
   (`quay.ts` `quayPrimary`); the line opens the whole card as a
@@ -117,6 +134,14 @@ Desktop (step B), each a branch inside an existing component:
 - Shared actions the chrome reuses: `AlertsMenu` `openAlertTarget`,
   `RootRail` `RootRailPopover` (the Quay's full rail), `CockpitRoster`
   `jumpToRow`, `CliHandoffDialog` (also writes `lanternHandoffs`).
+- The side panel's dock is shared by both styles (`styles/side-dock.css`): the
+  edge rail is the one view switcher and the heading holds the view's name and
+  actions. Lantern joins heading and project row into one header and rounds the
+  rows (`lantern-chrome.css`).
+- Pane focus (`components/layout/paneWorkspace.ts`,
+  `tabs/PaneLayoutButton.tsx`) is shared by both styles, Lantern look in
+  `lantern-chrome.css`; only the narrow-window dock borrowing (`compact`) is
+  Classic-only. Focus leaves the Quay (window chrome) in place.
 - The bloom (`useLanternBloom`) spreads handlers on a lamp and renders its
   surface beside it; calm opens the same rows as a `ContextMenuPortal` menu.
 

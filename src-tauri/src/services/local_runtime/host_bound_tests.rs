@@ -378,7 +378,7 @@ fn the_key_is_never_sent_to_a_runtime_on_this_computer() {
 // ── The key store (step 1e) ─────────────────────────────────────────────────
 
 #[test]
-fn a_key_is_kept_only_for_a_runtime_on_a_connected_machine() {
+fn a_key_is_refused_for_a_kind_here_that_takes_none_and_kept_on_a_connected_machine() {
     let rec = bound("rt-key00001", GLOBAL_KEY, 8000);
     let here = runtime_for_with(false, Some(&settings_with(json!([{ "id": "rt-here0002", "kind": "openai_compat", "base_url": "127.0.0.1:8000" }]))), &machines, "rt-here0002").unwrap();
     assert!(runtime_key::set_for(&here, "sk-abc").unwrap_err().starts_with(runtime_key::KEY_REFUSED));

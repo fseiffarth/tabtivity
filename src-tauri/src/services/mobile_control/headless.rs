@@ -319,9 +319,11 @@ pub fn transcript(
     transcript_with(project_id, tab, subagent, version, limit, false)
 }
 
-/// [`transcript`], with a local-model OpenCode tab's reasoning as `thinking`
-/// entries when `thinking` is set — the phone chat's read, as the window's
-/// bridge asks for it; a next-prompt suggestion reads without.
+/// [`transcript`], with each turn's tool calls as `step` entries and the
+/// reasoning the CLI writes out as `thinking` ones when `thinking` is set
+/// (`agent_transcript::agent_session_transcript_with`) — the phone chat's
+/// read, as the window's bridge asks for it; a next-prompt suggestion reads
+/// without.
 pub fn transcript_with(
     project_id: &str,
     tab: &ResolvedTab,
@@ -355,16 +357,30 @@ pub fn transcript_with(
         let reason = if TRANSCRIPT_AGENTS.contains(&tab.cmd.as_str()) { "no_session" } else { "unsupported" };
         return AgentTranscript::unavailable(reason);
     };
-    agent_transcript::agent_session_transcript(
+    // Helpers the tab asked for (`tabs_helper`), read off their file: with no
+    // window every one of them is over (`tab_helpers::transcript`).
+    use crate::services::tab_helpers::transcript::{known_here, Source};
+    let helpers = known_here(Some(project_id), session_id, Source::Stored);
+    let limit = limit.unwrap_or(DEFAULT_LIMIT);
+    if let Some(token) = subagent {
+        if let Some(read) = helpers.read(Some(project_id), token, version, limit) {
+            return read;
+        }
+    }
+    let own_read = subagent.is_none() && !helpers.is_empty();
+    let inner_version = if own_read { helpers.inner_version(version) } else { version.map(str::to_string) };
+    let read = agent_transcript::agent_session_transcript_with(
         &tab.cmd,
         Some(project_id),
         Some(&tab.cwd),
         tab.since,
         session_id,
         subagent,
-        version,
-        limit.unwrap_or(DEFAULT_LIMIT),
-    )
+        inner_version.as_deref(),
+        limit,
+        thinking,
+    );
+    if own_read { helpers.apply(read) } else { read }
 }
 
 // ── Catalog, activity, git dots and create (H1b) ────────────────────────────
@@ -817,7 +833,7 @@ async fn create_chat(
     let chosen = super::assistant::resolve(choices, handle).ok_or(CreateRefusal::UnknownAgent)?;
     let request_hash = key_id(host_key, "request", &[&request.idempotency_key]);
     let uid = crate::storage::uuid_v4();
-    let record = crate::services::assistant::new_chat_record(state_dir, &chosen, &uid, Some(&request_hash))
+    let record = crate::services::assistant::new_chat_record(state_dir, &chosen, &uid, Some(&request_hash), request.assistant_device.as_deref())
         .map_err(|refusal| CreateRefusal::Assistant(refusal.code()))?;
     let path = session_file(state_dir, &project.raw_id);
     let created = crate::services::workspace::create_tab_in(&path, &project.raw_id, record, Some(&request_hash))
@@ -2365,6 +2381,7 @@ mod tests {
             tmux_name: concat!(crate::app_slug!(), "-x").into(),
             session_id: session_id.map(str::to_string),
             schedule_target_id: None,
+            saved_id: None,
             cmd: cmd.into(),
             // Absolute on each OS: OpenCode's reader takes no relative folder.
             cwd: if cfg!(windows) { r"C:\nowhere" } else { "/nowhere" }.into(),
@@ -2374,6 +2391,7 @@ mod tests {
             location: "local".into(),
             home: std::path::PathBuf::from(if cfg!(windows) { r"C:\nowhere" } else { "/nowhere" }),
             member: None,
+            assistant_device: None,
         }
     }
 
@@ -2514,7 +2532,7 @@ mod tests {
     const CHAT: &str = "0b9d8f3e-2c1a-4e7b-9a55-3f6d1c2b7a10";
 
     fn chat_record(state: &Path, launch: &crate::services::assistant::AssistantLaunch) -> TabEntry {
-        let mut record = crate::services::assistant::new_chat_record(state, launch, CHAT, Some("h")).expect("chat record");
+        let mut record = crate::services::assistant::new_chat_record(state, launch, CHAT, Some("h"), None).expect("chat record");
         record.extra.insert("tmuxSession".into(), serde_json::json!(format!("{}assistant--agent-1", crate::brand::TMUX_PREFIX)));
         record
     }
@@ -2600,6 +2618,7 @@ mod tests {
                 members: None,
                 places: Vec::new(),
                 places_hidden: 0,
+                tags: Vec::new(),
             },
             raw_id: "assistant".into(),
             root: state.path().to_path_buf(),
@@ -2834,6 +2853,7 @@ mod tests {
                 members: None,
                 places: Vec::new(),
                 places_hidden: 0,
+                tags: Vec::new(),
             },
             raw_id: raw_id.into(),
             root: root.to_path_buf(),

@@ -136,7 +136,6 @@ describe("the popout's NewTabMenu in a box", () => {
           projectCwd={target?.cwd ?? ""}
           target={target}
           boxSeed={{ box, members: projects }}
-          projectName=""
           anchor={{ x: 0, y: 0 }}
           onPick={onPick}
           onClose={vi.fn()}
@@ -199,7 +198,7 @@ describe("the popout's NewTabMenu in a box", () => {
     const onPick = vi.fn();
     await act(async () => {
       render(
-        <NewTabMenu scope="p1" projectCwd="/w/api" projectName="" anchor={{ x: 0, y: 0 }} onPick={onPick} onClose={vi.fn()} onManageAgents={vi.fn()} />,
+        <NewTabMenu scope="p1" projectCwd="/w/api" anchor={{ x: 0, y: 0 }} onPick={onPick} onClose={vi.fn()} onManageAgents={vi.fn()} />,
       );
     });
     expect(document.querySelector(".tab-new-menu-target")).toBeNull();

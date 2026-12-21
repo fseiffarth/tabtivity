@@ -52,7 +52,7 @@ export function PdfMarkupAgentPanel({
   const reloadLeads = markup.stale && !markup.reloaded;
   const anything =
     !!round || markup.stale || markup.outdated !== null || markup.autoReloaded || markup.storage === "unsaved" || markup.changed || markup.leftOut > 0
-    || !!markup.askElsewhere || !!roundUndo.note || roundUndo.noUndo !== null || markup.ticks.marks.length > 0
+    || !!roundUndo.note || roundUndo.noUndo !== null || markup.ticks.marks.length > 0
     || markup.questions.asks.length > 0 || !!markup.questions.failure || markup.rounds.length > 0;
   return (
     <aside className="file-viewer-pdf-markup-panel" aria-label={t("pdfMarkup.agent")} style={{ width: AGENT_PANEL_PX }}>
@@ -198,20 +198,6 @@ export function PdfMarkupAgentPanel({
               </div>
             ))}
           </section>
-        )}
-        {markup.askElsewhere && (
-          <p>
-            {t("pdfMarkup.questions.elsewhere", { tab: markup.askElsewhere.label })}{" "}
-            <button
-              type="button"
-              className="file-viewer-zoom-btn file-viewer-zoom-text"
-              onClick={() => markup.askElsewhere && markup.chooseTarget(markup.askElsewhere.scheduleTargetId)}
-              disabled={busy}
-            >
-              {t("pdfMarkup.questions.elsewhereShow")}
-            </button>
-            <UntestedTag id="desktop.markup.questions" />
-          </p>
         )}
         {markup.storage === "unsaved" && <p>{t(said("pdfMarkup.unsaved", "pdfMarkup.picture.unsaved"))}</p>}
         {markup.changed && <p>{t("mobile.markup.changed")}</p>}

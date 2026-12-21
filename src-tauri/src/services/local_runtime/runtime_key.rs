@@ -1,10 +1,11 @@
-//! The API key of a runtime on a connected machine
-//! (`docs/remote_runtime_chat_plan.md` decision 9; part 1, step 1e).
+//! The saved API key of a runtime: one on a connected machine
+//! (`docs/remote_runtime_chat_plan.md` decision 9; part 1, step 1e), or an
+//! oMLX on this computer (`RuntimeRecord::saves_key`).
 //!
 //! The key lives in the OS keychain only, under `remote_credentials`' service
 //! and the account `runtime-key:<rt-id>` ([`account`]): never in
 //! `settings.json`, argv, an env file, a log, the renderer or the phone. Keys
-//! exist for host-bound records only ([`set_for`] refuses another record);
+//! exist for those two only ([`set_for`] refuses another record);
 //! removing the runtime removes its key (`local_runtime::remove_at`).
 //! `http_local` reads it per request and sends it as `Authorization: Bearer`;
 //! `RuntimeInfo` carries only whether one is saved.
@@ -19,7 +20,7 @@
 
 use super::RuntimeRecord;
 
-/// [`set_for`] was asked for a runtime that is not on a connected machine.
+/// [`set_for`] was asked for a runtime that takes no saved key.
 pub const KEY_REFUSED: &str = "local_runtime_key_refused";
 /// The key is not 1 to [`MAX_KEY_BYTES`] visible ASCII characters.
 pub const INVALID_KEY: &str = "local_runtime_invalid_key";
@@ -42,18 +43,18 @@ pub fn key_shape_ok(key: &str) -> bool {
     (1..=MAX_KEY_BYTES).contains(&key.len()) && key.bytes().all(|b| b.is_ascii_graphic())
 }
 
-/// Save `key` for the saved runtime `id`, which must be a usable runtime on a
-/// connected machine (`runtime_for`). Blocking.
+/// Save `key` for the saved runtime `id`, which must be usable
+/// (`runtime_for`) and take one ([`set_for`]). Blocking.
 pub fn set(id: &str, key: &str) -> Result<(), String> {
     set_for(&super::runtime_for(id)?, key)
 }
 
-/// Save `key` for `record`: refused unless it is host-bound
+/// Save `key` for `record`: refused unless it is host-bound or an oMLX here
 /// ([`KEY_REFUSED`]) or the key has the wrong shape ([`INVALID_KEY`]; the
 /// key is not repeated). Surrounding space is trimmed. Blocking.
 pub fn set_for(record: &RuntimeRecord, key: &str) -> Result<(), String> {
-    if record.host.is_none() {
-        return Err(format!("{KEY_REFUSED}: only a runtime on a connected machine has a key here"));
+    if record.host.is_none() && !record.saves_key() {
+        return Err(format!("{KEY_REFUSED}: this runtime takes no saved key"));
     }
     let key = key.trim();
     if !key_shape_ok(key) {

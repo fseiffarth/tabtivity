@@ -314,14 +314,28 @@ pane refuses the scope. Escape inside the chat is the chat's
 selects it and opens the window on the view; it works with no project open. A
 popout has no cockpit window, so there it does nothing.
 
-**One chat**, on both surfaces (the user's call, 2026-10-20: no chat list).
-The view shows the scope's newest chat (or the one a jump named), resumed by
-`startAssistantChat`; with none it starts one on the default CLI at once
-(`defaultCliOf`), and a blocked default waits behind its card until the
-options poll sees it clear. The head's CLI dropdown and Relaunch start a
-fresh chat (`assistant_new_chat`) and then remove every other chat of the
-scope, so the scope holds the chat both surfaces show. A pick whose CLI is
-blocked shows its card and leaves the chat alone.
+**One chat per device** (the user's calls: no chat list, 2026-10-20; a
+separate Tabby per device, 2026-12-18). A chat a phone made carries that
+phone's paired device id (`assistantDevice`, `assistant::DEVICE_KEY`); the
+desktop's carry none. The sidecar stamps it from the authenticated phone
+(`CreateTabRequest::assistant_device`, refused in a phone's body), the window
+passes it to `assistant_new_chat`'s `device`, the headless create to
+`new_chat_record`, and the layout sanitiser drops one not shaped like a
+paired id (the chat is then the desktop's). The phone's catalog lists each
+phone its own chats alone (`Catalog::for_device`), so every phone route
+(detail, activate, terminal, close, model) reaches only those. The desktop
+works on its own (`isDesktopAssistantChat`, `desktopAssistantTabs`): the view,
+the warm start and the Beam's `?`. Phone chats sit in the window's store as
+records like any restored chat (lazy spawn: nothing starts them but their
+phone), and the existing chats from before the split are the desktop's.
+
+The view shows the desktop's newest chat (or the one a jump named, if it is
+the desktop's), resumed by `startAssistantChat`; with none it starts one on
+the default CLI at once (`defaultCliOf`), and a blocked default waits behind
+its card until the options poll sees it clear. The head's CLI dropdown and
+Relaunch start a fresh chat (`assistant_new_chat`) and then remove every other
+desktop chat; the phone's head does the same for that phone's chats. A pick
+whose CLI is blocked shows its card and leaves the chat alone.
 
 **Clear is Relaunch.** `/clear` typed into the CLI would go nowhere, so in a
 Tabby chat the Reader's Clear chip and a typed `/clear` call
@@ -393,7 +407,7 @@ same picker (`setAssistantReach`); turning the switch off drops the list.
   host's runtime serves the lane. Window up, the window creates the tab
   (`assistant_new_chat`); down, the owner does.
 - Tabby is no Home row: Home filters the `assistant` kind out of its list and
-  its FAB opens `TabbyOpen`, which shows the newest chat (activated first when
+  its FAB opens `TabbyOpen`, which shows this phone's newest chat (activated first when
   it has no process) or creates one on the default ready launch
   (`assistantChat.ts`), then hands over to the Focus chat. The Project screen
   sends a landing on the scope (a restored place, a notification's back) back
@@ -412,7 +426,7 @@ same picker (`setAssistantReach`); turning the switch off drops the list.
   replaced chat leaves its folder). Its head is `TabbyHead`: the
   CLI dropdown (catalog rows carry `assistant_launch`, the chat's launch id,
   matched against `launch-options`) and Relaunch, both a create plus a close
-  of every other chat. Every other folder-shaped route (git, files,
+  of this phone's other chats. Every other folder-shaped route (git, files,
   uploads, worktrees, the project inbox, outbox, markup, uncommitted,
   schedules, collected prompts) answers `404 not_a_project` for the scope.
 - A chat restored with the desktop has no process under lazy spawn, so the

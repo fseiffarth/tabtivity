@@ -77,12 +77,12 @@ export function NewTabKeys({
           add({ label: tr("newTabMenu.itemSystemMonitor"), cmd: MONITOR_TAB_CMD, cwd, kind: "monitor" }, groupId, beside);
           return true;
         case "shell":
-          add(buildStaticTabSpec(SHELL_ITEM, cwd, "", tr), groupId, beside);
+          add(buildStaticTabSpec(SHELL_ITEM, cwd, tr), groupId, beside);
           return true;
         case "agent": {
           const item = agentSlots()[request.slot]?.item;
           if (!item) return false;
-          add(buildStaticTabSpec(onOwnLogin(item), cwd, "", tr), groupId, beside);
+          add(buildStaticTabSpec(onOwnLogin(item), cwd, tr), groupId, beside);
           return true;
         }
       }

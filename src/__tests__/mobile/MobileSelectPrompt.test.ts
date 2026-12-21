@@ -491,6 +491,58 @@ describe(`${BRAND.display} Mobile select dialog`, () => {
     expect(dialogFooterShown(lines("  tab to amend · esc to cancel"))).toBe(false);
   });
 
+  it("reads 2.1.349's approval of `git status` in an untrusted repository, its warning as context", () => {
+    // Captured on 2.1.351 (repo_trust.py, VERIFY_REPO_MODE=default) through readableScreen: the warning's
+    // frame stripped, a blank over the question, and three rows (no `don't ask again`).
+    const screen = [
+      { text: " Bash command", afterRule: true },
+      { text: " git status", afterRule: true },
+      { text: "" },
+      { text: "This project's git repository isn't trusted. Its settings can make git run programs. If you trust it," },
+      { text: "start Claude Code there once and accept the trust dialog, or name it with --add-dir at the start, which" },
+      { text: "also loads its skills and commands. Its folder:" },
+      { text: "\"/work/repo\"" },
+      { text: "" },
+      { text: " Do you want to proceed?" },
+      { text: " ❯ 1. Yes" },
+      { text: "   2. Yes, and switch to auto mode · auto mode handles these prompts for you" },
+      { text: "   3. No" },
+      { text: "" },
+      { text: " tab to amend · esc to cancel" },
+    ];
+    const prompt = readSelectPrompt(screen, "Claude Code");
+    expect(prompt?.title).toBe("Do you want to proceed?");
+    expect(prompt?.options.map((option) => option.label)).toEqual(["Yes", "Yes, and switch to auto mode · auto mode handles these prompts for you", "No"]);
+    expect(prompt?.current).toBe(0);
+    expect(prompt?.question).toBe(8);
+  });
+
+  it("reads 2.1.352's reworded approval of `git status`, a longer warning naming the trust command", () => {
+    // Captured on 2.1.352 (repo_trust.py `home`, VERIFY_REPO_MODE=default): the folder sits below a home
+    // folder that is a git repository; the warning is one line longer, the three rows are the same.
+    const screen = [
+      { text: " Bash command", afterRule: true },
+      { text: " git status", afterRule: true },
+      { text: "" },
+      { text: "The git repository this project is in isn't trusted. Its settings can make git run programs. If you trust" },
+      { text: "it, run claude --permission-mode manual in this project and accept the trust dialog, or name it with" },
+      { text: "--add-dir at the start, which also loads its skills and commands. Its folder:" },
+      { text: "\"/home/me\"" },
+      { text: "" },
+      { text: " Do you want to proceed?" },
+      { text: " ❯ 1. Yes" },
+      { text: "   2. Yes, and switch to auto mode · auto mode handles these prompts for you" },
+      { text: "   3. No" },
+      { text: "" },
+      { text: " tab to amend · esc to cancel" },
+    ];
+    const prompt = readSelectPrompt(screen, "Claude Code");
+    expect(prompt?.title).toBe("Do you want to proceed?");
+    expect(prompt?.options.map((option) => option.label)).toEqual(["Yes", "Yes, and switch to auto mode · auto mode handles these prompts for you", "No"]);
+    expect(prompt?.current).toBe(0);
+    expect(prompt?.question).toBe(8);
+  });
+
   it("tells a dialog on screen by its footer, read or not", () => {
     expect(dialogFooterShown(lines("❯ 1. A", "  2. B", "", "Enter to select · ↑/↓ to navigate · n to add notes ·", "Esc to cancel", ""))).toBe(true);
     expect(dialogFooterShown(lines("Accessing workspace:", "❯ No, exit", "", "Enter to confirm · Esc to cancel"))).toBe(true);

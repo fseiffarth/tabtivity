@@ -16,7 +16,11 @@ import type { OutboxFile, TranscriptEntry } from "../api";
  * answer and before the next prompt — not between the "I'll send it" and the
  * "sent" the agent wrote around its `tabtivity-send` call, where it would split
  * the answer's output. While the turn runs, the post moves down with its newest
- * record. A record without a time stands at the one before it.
+ * record. A record without a time stands at the one before it, and so does
+ * one stamped earlier than a record before it: OpenCode stamps a message's
+ * words and reasoning with the message's creation but its tool calls with
+ * their own start, so a record after the next prompt can carry a time before
+ * the file, and would pull it past that prompt into the turn after.
  *
  * A file older than the first shown record is left to the gallery: it belongs
  * to a turn not shown (the answer was truncated) or to another session in the
@@ -57,7 +61,14 @@ export function outboxPosts(entries: readonly TranscriptEntry[], files: readonly
   let last: number | null = null;
   // A prompt still queued on the desktop stands at the end with its send's
   // time: nothing the agent sent meanwhile belongs below it.
-  const times = entries.map((entry) => (entry.queued ? null : (last = entrySeconds(entry) ?? last)));
+  // Never earlier than a record before it (see above): a prompt stamped
+  // after the file bounds every record that follows it.
+  const times = entries.map((entry) => {
+    if (entry.queued) return null;
+    const own = entrySeconds(entry);
+    last = own === null ? last : last === null ? own : Math.max(last, own);
+    return last;
+  });
   // The last record of each record's turn: the one before the next prompt.
   const turnEnd: number[] = new Array(entries.length);
   for (let i = entries.length - 1, next = entries.length; i >= 0; i -= 1) {
@@ -88,4 +99,25 @@ export function outboxPosts(entries: readonly TranscriptEntry[], files: readonly
     open = { after, post, last: file.modified };
   }
   return posts;
+}
+
+/** `posts` (by record index) by the turn each record is drawn in, keyed by
+ * that turn's record index: a record folded into an earlier turn (a step
+ * run's later calls join its first) or not drawn at all hands its posts to the
+ * turn before it, where they would otherwise never show. `turnIndices`: the
+ * drawn turns' record indices, ascending. */
+export function postsByTurn(turnIndices: readonly number[], posts: ReadonlyMap<number, readonly OutboxPost[]>): Map<number, OutboxPost[]> {
+  const byTurn = new Map<number, OutboxPost[]>();
+  if (turnIndices.length === 0) return byTurn;
+  for (const index of [...posts.keys()].sort((a, b) => a - b)) {
+    let turn = turnIndices[0];
+    for (const at of turnIndices) {
+      if (at > index) break;
+      turn = at;
+    }
+    const list = byTurn.get(turn);
+    if (list) list.push(...(posts.get(index) ?? []));
+    else byTurn.set(turn, [...(posts.get(index) ?? [])]);
+  }
+  return byTurn;
 }

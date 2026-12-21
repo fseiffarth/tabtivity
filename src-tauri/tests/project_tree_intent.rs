@@ -53,6 +53,10 @@ const DEFINING_FILES: &[&str] = &[
     // The shared tab set's owner (headless owner plan, H1): it reads and writes
     // the state-dir session by project id and never a project tree.
     "services/workspace.rs",
+    // Those two files' own unit tests, which sat inside them until the tests
+    // moved to sibling files: the same lines, exempt as they were before.
+    "services/terminal_service/tests.rs",
+    "services/workspace/tests.rs",
 ];
 
 /// Put this on (or directly above) a line that names an intent field for a reason

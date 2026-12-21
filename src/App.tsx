@@ -1,7 +1,7 @@
 import { Suspense, lazy } from "react";
 import { AppShell } from "./components/layout/AppShell";
 import { parseDetachedParam } from "./stores/detached";
-import { parsePresentParam } from "./lib/viewers/deck/present";
+import { isSpeakerLabel, parsePresentParam } from "./lib/viewers/deck/present";
 import { isPdfPresentLabel } from "./lib/viewers/pdfPresent";
 import { TooltipHost } from "./components/common/TooltipHost";
 
@@ -10,6 +10,12 @@ import { TooltipHost } from "./components/common/TooltipHost";
 // EVERY window, though only the `?present=` audience window renders this.
 const DeckAudienceApp = lazy(() =>
   import("./components/embed/deck/DeckAudienceApp").then((m) => ({ default: m.DeckAudienceApp })),
+);
+
+// A deck talk's speaker window (notes, timer, next slide) beside the editor:
+// the deck presenter in a window of its own, so the project stays usable.
+const DeckSpeakerApp = lazy(() =>
+  import("./components/embed/deck/DeckSpeakerApp").then((m) => ({ default: m.DeckSpeakerApp })),
 );
 
 // The other kind of `?present=` window: one PDF, fullscreen, and nothing else
@@ -56,6 +62,8 @@ function AppContent() {
       <Suspense fallback={null}>
         {isPdfPresentLabel(present) ? (
           <PdfPresentApp label={present} />
+        ) : isSpeakerLabel(present) ? (
+          <DeckSpeakerApp label={present} />
         ) : (
           <DeckAudienceApp label={present} />
         )}

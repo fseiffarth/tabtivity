@@ -30,9 +30,16 @@ pub mod agent_features;
 pub mod agent_fence;
 pub mod agent_global;
 pub mod agent_hint;
+// The deck skill, beside the send skill while the deck experiment is on.
+pub mod deck_skill;
+// The tabs, markup and git lanes' routine, out of their servers' instructions.
+pub mod lane_skills;
 // Where each CLI keeps its conversations in an agent home, for export/import.
 pub mod agent_history;
 pub mod agent_home;
+// What each CLI's sessions take up in a scope's agent homes, and deleting
+// them (Disk Usage pane).
+pub mod agent_storage;
 // The first-start question a fresh install is asked before this computer's
 // agent logins and config are copied.
 pub mod agent_import_offer;

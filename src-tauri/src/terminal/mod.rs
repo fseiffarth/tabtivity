@@ -1583,6 +1583,11 @@ impl PtyRegistry {
         let crash_times = match self.entries.remove(&id) {
             Some(mut old) => {
                 old.dead.store(true, Ordering::SeqCst);
+                crate::services::pty_log::record("replace", &id, &[
+                    ("old_seq", old.seq.to_string()),
+                    ("seq", seq.to_string()),
+                    ("old_pid", old.child.process_id().map_or_else(|| "-".to_string(), |p| p.to_string())),
+                ]);
                 // A respawn under the same id replaces the old child; reap its
                 // whole subtree, not just the leader, so a process it spawned
                 // does not survive the tab it belonged to.
@@ -1854,10 +1859,29 @@ impl PtyRegistry {
     /// down under it — a `/proc` walk per closed tab — stalled typing in every
     /// other tab for as long as a tab (or a whole project's tabs, one walk
     /// each) took to close.
+    ///
+    /// Records its caller's file and line, which the teardown logs
+    /// (`services::pty_log`): which path ended the tab.
+    #[track_caller]
     pub fn take(&mut self, id: &str) -> Option<TakenPty> {
+        let at = std::panic::Location::caller();
         let entry = self.entries.remove(id)?;
         entry.dead.store(true, Ordering::SeqCst);
-        Some(TakenPty { id: id.to_string(), entry })
+        Some(TakenPty { id: id.to_string(), entry, at })
+    }
+
+    /// Whether `id` was spawned before in this run (a later spawn of it is a
+    /// respawn: a remount, a restart, a reload).
+    pub fn seen(&self, id: &str) -> bool {
+        self.seen.contains(id)
+    }
+
+    /// Spawn `seq` of `id`'s exit code: `None` once the registry no longer
+    /// holds that spawn (killed or replaced), `Some(None)` while its program
+    /// has not been reaped yet.
+    pub fn exit_code_of(&mut self, id: &str, seq: u64) -> Option<Option<u32>> {
+        let entry = self.entries.get_mut(id).filter(|e| e.seq == seq)?;
+        Some(entry.child.try_wait().ok().flatten().map(|status| status.exit_code()))
     }
 
     /// Abort every live PTY and its process subtree. Called once at app exit so
@@ -1912,6 +1936,8 @@ impl PtyRegistry {
 pub struct TakenPty {
     id: String,
     entry: PtyEntry,
+    /// Where [`PtyRegistry::take`] was called, for the kill's log line.
+    at: &'static std::panic::Location<'static>,
 }
 
 impl TakenPty {
@@ -1948,7 +1974,12 @@ fn teardown_with(taken: Vec<TakenPty>, mode: ReapMode) {
     if !leaders.is_empty() {
         reap_pids(doomed_subtree(&leaders), mode);
     }
-    for TakenPty { id, mut entry } in taken {
+    for TakenPty { id, mut entry, at } in taken {
+        crate::services::pty_log::record("kill", &id, &[
+            ("seq", entry.seq.to_string()),
+            ("pid", entry.child.process_id().map_or_else(|| "-".to_string(), |p| p.to_string())),
+            ("at", format!("{}:{}", at.file(), at.line())),
+        ]);
         let _ = entry.child.kill();
         // An attach PTY (a server client's own tmux client onto a tab) is a
         // viewer: the tab's cleanups below belong to the tab's own PTY.
@@ -2388,6 +2419,7 @@ fn launch_opened(
     seq: u64,
 ) -> Result<(), String> {
     let Opened { master, mut reader, writer, child, on_refused } = opened;
+    let started = Instant::now();
     // The id the frontend knows this PTY by: the tab's, for an attach PTY too.
     let payload_id = meta.attach_of.clone().unwrap_or_else(|| id.to_string());
     let dead = Arc::new(AtomicBool::new(false));
@@ -2471,6 +2503,8 @@ fn launch_opened(
             .filter_map(|var| opts.env.get(*var).map(|token| (*var, token.clone())))
             .collect())
         .unwrap_or_default();
+    // Read once the output ends, for the exit's code (`log_exit`).
+    let exit_registry = registry;
     tokio::spawn(async move {
         let emitter = ctx.clone();
         batch_output(rx, |bytes| match route_chunk(&id, bytes, route_seq) {
@@ -2497,6 +2531,7 @@ fn launch_opened(
         // (Strict Mode/HMR and mode switches all reuse its PTY id). That old
         // task must not announce its own exit into the replacement terminal.
         let current_spawn_ended = route_close(&id, route_seq);
+        tokio::spawn(log_exit(exit_registry, id.clone(), route_seq, started, current_spawn_ended));
         // The child exited on its own; its subtree is gone, so the next CPU
         // sample must rebuild rather than count dead pids.
         invalidate_proc_tree_cache();
@@ -2527,6 +2562,34 @@ fn launch_opened(
     });
 
     Ok(())
+}
+
+/// Log the end of spawn `seq` of `id` (`services::pty_log`): its exit code
+/// once the registry sees it (an exit is often reaped a moment after the
+/// output ends, so it is asked a few times), how long it ran, and whether it
+/// was still the tab's current spawn. A spawn that was killed or replaced was
+/// already taken out of the registry, so its code reads `-`; the `kill` or
+/// `replace` line before it says why.
+async fn log_exit(registry: Arc<Mutex<PtyRegistry>>, id: String, seq: u64, started: Instant, current: bool) {
+    let ran = started.elapsed();
+    let mut code = None;
+    for _ in 0..10 {
+        match registry.lock_ok().exit_code_of(&id, seq) {
+            Some(Some(c)) => code = Some(c),
+            Some(None) => {}
+            None => break,
+        }
+        if code.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    crate::services::pty_log::record("exit", &id, &[
+        ("seq", seq.to_string()),
+        ("code", code.map_or_else(|| "-".to_string(), |c| c.to_string())),
+        ("ran_s", format!("{:.1}", ran.as_secs_f64())),
+        ("current", current.to_string()),
+    ]);
 }
 
 /// Drain a PTY's output channel into batched `flush` calls.
@@ -2640,16 +2703,21 @@ fn command_for_resolved(path: std::path::PathBuf) -> CommandBuilder {
         .and_then(|e| e.to_str())
         .map(|e| e.to_ascii_lowercase());
     match ext.as_deref() {
-        // An npm global shim just runs `node <script>.js %*`. Going through
-        // `cmd.exe /C` re-parses every argument's quotes, which mangles the JSON
-        // an agent is launched with (`--mcp-config {"mcpServers":…}`), so run
-        // node on the script itself and the argv arrives exactly as built.
-        Some("cmd") if npm_shim_target(&path).is_some() => {
-            let (node, script) = npm_shim_target(&path).expect("checked above");
-            let mut c = CommandBuilder::new(node);
-            c.arg(script);
-            c
-        }
+        // An npm global shim just runs `node <script>.js %*`, or the package's
+        // native `<bin>.exe %*`. Going through `cmd.exe /C` re-parses every
+        // argument's quotes, which mangles the JSON an agent is launched with
+        // (`--mcp-config {"mcpServers":…}`), and the Windows session host
+        // refuses a batch file outright (`session_host::route::host_argv`), so a
+        // phone could never attach to the tab. Run what the shim runs, and the
+        // argv arrives exactly as built.
+        Some("cmd") if npm_shim_target(&path).is_some() => match npm_shim_target(&path).expect("checked above") {
+            NpmShim::Node { node, script } => {
+                let mut c = CommandBuilder::new(node);
+                c.arg(script);
+                c
+            }
+            NpmShim::Native(exe) => CommandBuilder::new(exe),
+        },
         Some("cmd") | Some("bat") => {
             let mut c = CommandBuilder::new("cmd.exe");
             c.arg("/D");
@@ -2670,30 +2738,45 @@ fn command_for_resolved(path: std::path::PathBuf) -> CommandBuilder {
     }
 }
 
-/// The script an npm-generated `*.cmd` shim runs, as `(node, script)`. The shim's
-/// last line is `… "%_prog%" "%dp0%\node_modules\<pkg>\<entry>.js" %*`, with
-/// `_prog` the `node.exe` beside the shim when there is one and `node` from PATH
-/// otherwise. `None` for any other batch file, or when the script is missing, so
-/// those keep their `cmd.exe /C` launch.
-fn npm_shim_target(shim: &std::path::Path) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+/// What an npm-generated `*.cmd` shim runs ([`npm_shim_target`]).
+#[derive(Debug, PartialEq, Eq)]
+enum NpmShim {
+    /// `node <script>`: a package whose bin is a JavaScript entry.
+    Node { node: std::path::PathBuf, script: std::path::PathBuf },
+    /// The package's own executable, run directly (OpenCode's `@opencode/cli`).
+    Native(std::path::PathBuf),
+}
+
+/// What an npm-generated `*.cmd` shim runs. The shim's last line is
+/// `… "%_prog%" "%dp0%\node_modules\<pkg>\<entry>.js" %*`, with `_prog` the
+/// `node.exe` beside the shim when there is one and `node` from PATH otherwise;
+/// for a package whose bin is a native program it is just
+/// `"%dp0%\node_modules\<pkg>\<bin>.exe" %*`. `None` for any other batch file,
+/// or when the target is missing, so those keep their `cmd.exe /C` launch.
+fn npm_shim_target(shim: &std::path::Path) -> Option<NpmShim> {
     let text = std::fs::read_to_string(shim).ok()?;
     let line = text.lines().rev().find(|l| l.contains("%*") && (l.contains("%dp0%") || l.contains("%~dp0")))?;
     let after = line.split_once("%dp0%").or_else(|| line.split_once("%~dp0"))?.1;
     let rel = after.trim_start_matches(['\\', '/']).split('"').next()?;
     let lower = rel.to_ascii_lowercase();
-    if !(lower.ends_with(".js") || lower.ends_with(".mjs") || lower.ends_with(".cjs")) || rel.contains("..") {
+    let script_entry = lower.ends_with(".js") || lower.ends_with(".mjs") || lower.ends_with(".cjs");
+    let native_entry = lower.ends_with(".exe");
+    if !(script_entry || native_entry) || rel.contains("..") {
         return None;
     }
     let dir = shim.parent()?;
     // One component at a time: a `\` inside a single `join` is a separator on
     // Windows only, and the shim is read (and tested) on every OS.
-    let script = rel.split(['\\', '/']).filter(|part| !part.is_empty()).fold(dir.to_path_buf(), |path, part| path.join(part));
-    if !script.is_file() {
+    let target = rel.split(['\\', '/']).filter(|part| !part.is_empty()).fold(dir.to_path_buf(), |path, part| path.join(part));
+    if !target.is_file() {
         return None;
+    }
+    if native_entry {
+        return Some(NpmShim::Native(target));
     }
     let local_node = dir.join("node.exe");
     let node = if local_node.is_file() { local_node } else { crate::paths::resolve_executable("node")? };
-    Some((node, script))
+    Some(NpmShim::Node { node, script: target })
 }
 
 /// The command an in-process spawn of `opts` would run — program, args, cwd
@@ -4988,7 +5071,7 @@ mod client_tests {
 
 #[cfg(test)]
 mod npm_shim_tests {
-    use super::npm_shim_target;
+    use super::{npm_shim_target, NpmShim};
 
     /// What `cmd-shim` writes for `npm install -g @openai/codex`.
     const SHIM: &str = r#"@ECHO off
@@ -5021,12 +5104,31 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\node_
         std::fs::create_dir_all(&script_dir).unwrap();
         std::fs::write(script_dir.join("codex.js"), "").unwrap();
         std::fs::write(dir.path().join("node.exe"), "").unwrap();
-        let (node, script) = npm_shim_target(&shim).expect("an npm shim");
-        assert_eq!(node, dir.path().join("node.exe"));
-        assert_eq!(script, script_dir.join("codex.js"));
+        assert_eq!(
+            npm_shim_target(&shim),
+            Some(NpmShim::Node { node: dir.path().join("node.exe"), script: script_dir.join("codex.js") })
+        );
         // A hand-written batch file is not an npm shim.
         let other = dir.path().join("tool.cmd");
         std::fs::write(&other, "@echo off\r\necho hi\r\n").unwrap();
         assert!(npm_shim_target(&other).is_none());
+    }
+
+    /// What `cmd-shim` writes for a package whose bin is a native program
+    /// (`npm install -g opencode-ai`: `@opencode/cli`'s `opencode.exe`).
+    const NATIVE_SHIM: &str = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\"%dp0%\\node_modules\\@opencode\\cli\\bin\\opencode.exe\"   %*\r\n";
+
+    /// Run directly: through `cmd.exe /C` the Windows session host refuses the
+    /// launch, and a phone never finds the tab's session to attach to.
+    #[test]
+    fn an_npm_shim_of_a_native_program_resolves_to_that_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let shim = dir.path().join("opencode.cmd");
+        std::fs::write(&shim, NATIVE_SHIM).unwrap();
+        assert!(npm_shim_target(&shim).is_none(), "the program is missing");
+        let bin = dir.path().join("node_modules").join("@opencode").join("cli").join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("opencode.exe"), "").unwrap();
+        assert_eq!(npm_shim_target(&shim), Some(NpmShim::Native(bin.join("opencode.exe"))));
     }
 }

@@ -19,7 +19,9 @@
 //! blocks, attachments, the reminders the CLI attaches to a prompt and the
 //! notes it leaves for itself are not the conversation and are stepped over —
 //! on a phone the answer is what is wanted, not the edit-by-edit status the
-//! terminal shows beside it. Everything is bounded: a tail of the file, a cap
+//! terminal shows beside it — except in the chats' own read
+//! ([`agent_session_transcript_with`]), which adds each tool call as a `step`
+//! and written-out reasoning as `thinking` ([`steps`]). Everything is bounded: a tail of the file, a cap
 //! on the number of entries, a cap on the text of each. The file is written
 //! by the agent and read onto a phone.
 //!
@@ -132,9 +134,10 @@ pub struct TranscriptEntry {
     /// subagent it spawned; `text` is what it was sent to do),
     /// `interrupted` (the user cut the turn off; `text` is the CLI's own words)
     /// `thinking` (the model's reasoning, only in a read that asks for it:
-    /// a local-model OpenCode tab's Chat, [`local_opencode_transcript`]) or
-    /// `step` (one tool call of such a read: `role` the tool, `text` what it
-    /// worked on, `running`/`error` its state).
+    /// the chats', [`local_opencode_transcript`] and
+    /// [`agent_session_transcript_with`]) or `step` (one tool call of such a
+    /// read: `role` the tool in OpenCode's vocabulary, `text` what it worked
+    /// on, `running`/`error` its state).
     pub kind: String,
     pub text: String,
     /// The record's own timestamp, as written (RFC 3339), when it has one.
@@ -178,6 +181,19 @@ pub struct TranscriptEntry {
     /// typed to it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub workflow: bool,
+    /// On an `agent` entry: a helper subagent the tab asked for through
+    /// `tabs_helper` (`services::tab_helpers`): a real session on another CLI or
+    /// model that the app adds to the parent's reading, not one its own CLI
+    /// spawned. Its handle reads that helper's own conversation through its own
+    /// CLI's reader; nothing of the parent CLI's footer applies to it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub helper: bool,
+    /// On a `helper` entry: its turn waits on the user's decision (its CLI's
+    /// own hook said `decision`, `agent_turn`), so the row says so. Absent
+    /// when the helper is not live or its CLI reports no turn state: a missing
+    /// reading is never "fine" and never "waiting".
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub decision: bool,
     /// On an `answer` entry: the questions the agent asked the user (Claude's
     /// `AskUserQuestion`), each with the answer it got. Claude's entry is
     /// written where the call has its result; a call still waiting is the
@@ -221,7 +237,7 @@ pub struct TranscriptEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// On a `step` entry: what the call came to, where its store says
-    /// (`opencode_store::step_facts`). Its command line and detail are raw:
+    /// (`opencode_store::step_facts`, [`steps`]). Its command line and detail are raw:
     /// the phone's API masks them (`mobile_control::host::mask_steps`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step: Option<StepFacts>,
@@ -239,6 +255,11 @@ pub struct StepFacts {
     pub added: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub removed: Option<u64>,
+    /// An edit or write that made a new file, where the CLI's record says so
+    /// (Claude's `create`, Codex's `add`, Gemini's `isNewFile`): the chat
+    /// overview lists the file under Created, not Changed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub created: bool,
     /// How many hits a search found (matches, or files a glob listed).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matches: Option<u64>,
@@ -261,11 +282,27 @@ pub struct StepFacts {
     /// that run it left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dropped: Option<u64>,
+    /// On a step whose `detail` is not all of what the call gave back (cut
+    /// to its lines, or left out by a read's detail budget): the CLI's call
+    /// id, which the desktop Chat's "Show full output" reads the whole
+    /// output of (`agent_tab_step_output`, [`steps::step_output`]). The
+    /// phone's API drops it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full: Option<String>,
+    /// A message to another tab (`tabs_send`): where it went, `all` for the
+    /// board, else the tab's label as the reply named it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    /// The call id of a step with output, kept until [`steps::bound_steps`]
+    /// knows whether its detail stays; never sent.
+    #[serde(skip)]
+    pub call: Option<String>,
 }
 
 impl StepFacts {
+    /// Nothing to show: the unsent call id alone does not count.
     pub fn is_empty(&self) -> bool {
-        *self == StepFacts::default()
+        *self == StepFacts { call: self.call.clone(), ..StepFacts::default() }
     }
 }
 
@@ -572,6 +609,27 @@ pub fn agent_session_transcript(
     version: Option<&str>,
     limit: usize,
 ) -> AgentTranscript {
+    agent_session_transcript_with(cmd, project_id, tab_dir, since, launch_id, subagent, version, limit, false)
+}
+
+/// [`agent_session_transcript`], with each turn's tool calls as `step`
+/// entries and the reasoning the CLI writes out as `thinking` ones when
+/// `steps` is set: the chats' read (desktop Chat, phone), drawn as one work
+/// block per turn. Claude and Codex read them off their own records
+/// ([`steps`]); a local-model OpenCode tab reads them through
+/// [`local_opencode_transcript`]; the other CLIs' records carry none here.
+#[allow(clippy::too_many_arguments)]
+pub fn agent_session_transcript_with(
+    cmd: &str,
+    project_id: Option<&str>,
+    tab_dir: Option<&str>,
+    since: Option<i64>,
+    launch_id: &str,
+    subagent: Option<&str>,
+    version: Option<&str>,
+    limit: usize,
+    steps: bool,
+) -> AgentTranscript {
     let limit = limit.clamp(1, MAX_LIMIT);
     if subagent.is_some_and(|token| !is_subagent_token(token)) {
         return AgentTranscript::unavailable("no_subagent");
@@ -592,9 +650,9 @@ pub fn agent_session_transcript(
         let home = crate::services::agent_home::scope_home(project_id);
         if cmd == "agy" {
             // The tab's hook record, where it is authoritative (`google_chat::tab_choice`).
-            return crate::services::google_chat::antigravity_tab(&home, directory, project_id, launch_id, since, version, limit);
+            return crate::services::google_chat::antigravity_tab(&home, directory, project_id, launch_id, since, version, limit, steps);
         }
-        return crate::services::google_chat::transcript(cmd, &home, directory, since, None, version, limit);
+        return crate::services::google_chat::transcript(cmd, &home, directory, since, None, version, limit, steps);
     }
     if cmd == "muse" {
         if subagent.is_some() { return AgentTranscript::unavailable("no_subagent"); }
@@ -606,7 +664,7 @@ pub fn agent_session_transcript(
         }
         let home = crate::services::agent_home::scope_home(project_id);
         let own = crate::services::muse_session::recorded(project_id, launch_id);
-        return crate::services::muse_session::transcript(&home, directory, since, own.as_ref(), version, limit);
+        return crate::services::muse_session::transcript(&home, directory, since, own.as_ref(), version, limit, steps);
     }
     if cmd == "cursor-agent" {
         if subagent.is_some() { return AgentTranscript::unavailable("no_subagent"); }
@@ -618,14 +676,14 @@ pub fn agent_session_transcript(
         }
         let home = crate::services::agent_home::scope_home(project_id);
         let own = crate::services::cursor_session::recorded(project_id, launch_id);
-        return crate::services::cursor_session::transcript(&home, directory, since, own.as_ref(), version, limit);
+        return crate::services::cursor_session::transcript(&home, directory, since, own.as_ref(), version, limit, steps);
     }
     if cmd == "copilot" {
-        return copilot_transcript(project_id, launch_id, subagent, version, limit);
+        return copilot_transcript(project_id, launch_id, subagent, version, limit, steps);
     }
     let read = match cmd {
-        "claude" => claude_transcript(project_id, launch_id, subagent, version, limit),
-        "codex" => codex_transcript(project_id, launch_id, subagent, version, limit),
+        "claude" => claude_transcript(project_id, launch_id, subagent, version, limit, steps),
+        "codex" => codex_transcript(project_id, launch_id, subagent, version, limit, steps),
         _ => None,
     };
     if subagent.is_some() {
@@ -656,6 +714,7 @@ pub fn stored_chat_transcript(
     subagent: Option<&str>,
     version: Option<&str>,
     limit: usize,
+    steps: bool,
 ) -> AgentTranscript {
     let limit = limit.clamp(1, MAX_LIMIT);
     if subagent.is_some_and(|token| !is_subagent_token(token)) {
@@ -672,12 +731,12 @@ pub fn stored_chat_transcript(
             }
             let home = crate::services::agent_home::scope_home(project_id);
             if cmd == "muse" {
-                return crate::services::muse_session::chat(&home, dir, chat, version, limit);
+                return crate::services::muse_session::chat(&home, dir, chat, version, limit, steps);
             }
             if cmd == "cursor-agent" {
-                return crate::services::cursor_session::chat(&home, dir, chat, version, limit);
+                return crate::services::cursor_session::chat(&home, dir, chat, version, limit, steps);
             }
-            return crate::services::google_chat::antigravity_chat(&home, dir, chat, version, limit);
+            return crate::services::google_chat::antigravity_chat(&home, dir, chat, version, limit, steps);
         }
         let db = crate::services::opencode_store::db_path_for(project_id);
         let reader = crate::services::opencode_session::ReaderSession { own: Some(chat.to_string()), ..Default::default() };
@@ -687,12 +746,40 @@ pub fn stored_chat_transcript(
         return AgentTranscript::unavailable("no_transcript");
     };
     let read = match cmd {
-        "claude" => claude_transcript_at(&main, subagent, version, limit),
-        "codex" => codex_transcript_at(project_id, &main, chat, subagent, version, limit),
-        "copilot" if subagent.is_none() => read_transcript(&main, TranscriptKind::Copilot, version, limit),
+        "claude" => claude_transcript_at(&main, subagent, version, limit, steps),
+        "codex" => codex_transcript_at(project_id, &main, chat, subagent, version, limit, steps),
+        "copilot" if subagent.is_none() => read_transcript_in(&main, TranscriptKind::Copilot, &Spawns::None, false, version, limit, steps),
         _ => None,
     };
     read.unwrap_or_else(|| AgentTranscript::unavailable(if subagent.is_some() { "no_subagent" } else { "read_failed" }))
+}
+
+/// The whole output of the call `call` in the tab's conversation — or in the
+/// earlier conversation `chat`, or `subagent`'s — for the desktop Chat's
+/// "Show full output" ([`StepFacts::full`]). Claude and Codex only (the CLIs
+/// whose steps carry the id); `None` for anything it cannot find.
+pub(crate) fn tab_step_output(
+    cmd: &str,
+    project_id: Option<&str>,
+    tab_dir: Option<&str>,
+    launch_id: &str,
+    chat: Option<&str>,
+    subagent: Option<&str>,
+    call: &str,
+) -> Option<steps::StepOutput> {
+    let kind = match cmd {
+        "claude" => TranscriptKind::Claude,
+        "codex" => TranscriptKind::Codex,
+        _ => return None,
+    };
+    if subagent.is_some_and(|token| !is_subagent_token(token)) || !steps::call_id_ok(call) {
+        return None;
+    }
+    let file = match chat {
+        Some(chat) => stored_chat_file(cmd, project_id, tab_dir, launch_id, chat, subagent)?,
+        None => conversation_file(cmd, project_id, launch_id, subagent)?,
+    };
+    steps::step_output(&file, kind, call)
 }
 
 /// What a Reader of the stored chat `chat` watches ([`watch_targets`] for it).
@@ -895,9 +982,10 @@ fn claude_transcript(
     subagent: Option<&str>,
     version: Option<&str>,
     limit: usize,
+    steps: bool,
 ) -> Option<AgentTranscript> {
     let main = session_file("claude", project_id, launch_id)?;
-    let mut read = claude_transcript_at(&main, subagent, version, limit)?;
+    let mut read = claude_transcript_at(&main, subagent, version, limit, steps)?;
     if subagent.is_none() {
         apply_window(&mut read, agent_session::read_live_window_for(project_id, launch_id));
     }
@@ -921,13 +1009,13 @@ fn apply_window(read: &mut AgentTranscript, window: Option<agent_session::Contex
 
 /// [`claude_transcript`] of the session stored in `main` — a host tab's
 /// local copy too (`services::remote_transcript`).
-pub(crate) fn claude_transcript_at(main: &Path, subagent: Option<&str>, version: Option<&str>, limit: usize) -> Option<AgentTranscript> {
+pub(crate) fn claude_transcript_at(main: &Path, subagent: Option<&str>, version: Option<&str>, limit: usize, steps: bool) -> Option<AgentTranscript> {
     let folder = main.with_extension("").join("subagents");
     let spawns = Spawns::Claude(&folder);
     match subagent {
-        None => read_transcript_in(main, TranscriptKind::Claude, &spawns, false, version, limit),
+        None => read_transcript_in(main, TranscriptKind::Claude, &spawns, false, version, limit, steps),
         Some(token) => match claude_subagent_file(&folder, token) {
-            Some(file) => read_transcript_in(&file, TranscriptKind::Claude, &spawns, true, version, limit),
+            Some(file) => read_transcript_in(&file, TranscriptKind::Claude, &spawns, true, version, limit, steps),
             None => workflow_transcript(&claude_workflow_dir(&folder, token)?, version, limit),
         },
     }
@@ -1183,10 +1271,11 @@ fn codex_transcript(
     subagent: Option<&str>,
     version: Option<&str>,
     limit: usize,
+    steps: bool,
 ) -> Option<AgentTranscript> {
     let main = session_file("codex", project_id, launch_id)?;
     let thread = agent_session::read_live_session_for(project_id, launch_id)?;
-    codex_transcript_at(project_id, &main, &thread, subagent, version, limit)
+    codex_transcript_at(project_id, &main, &thread, subagent, version, limit, steps)
 }
 
 /// [`codex_transcript`] of the thread `thread`, stored in `main`.
@@ -1197,12 +1286,13 @@ fn codex_transcript_at(
     subagent: Option<&str>,
     version: Option<&str>,
     limit: usize,
+    steps: bool,
 ) -> Option<AgentTranscript> {
     let home = crate::services::agent_home::scope_home(project_id);
     let stores = crate::services::codex_store::state_dbs(Some(project_id.unwrap_or("root")));
     let Some(token) = subagent else {
         let spawns = Spawns::Codex { stores: &stores, home: &home, thread };
-        return read_transcript_in(main, TranscriptKind::Codex, &spawns, false, version, limit);
+        return read_transcript_in(main, TranscriptKind::Codex, &spawns, false, version, limit, steps);
     };
     let child = stores.iter().find_map(|db| {
         crate::services::codex_store::descendant_threads(db, thread, MAX_SUBAGENT_DEPTH)
@@ -1211,14 +1301,14 @@ fn codex_transcript_at(
     })?;
     let rollout = codex_rollout(project_id, &child)?;
     let spawns = Spawns::Codex { stores: &stores, home: &home, thread: &child.id };
-    read_transcript_in(&rollout, TranscriptKind::Codex, &spawns, false, version, limit)
+    read_transcript_in(&rollout, TranscriptKind::Codex, &spawns, false, version, limit, steps)
 }
 
 /// A host Codex tab's rollout, from its local copy `main`
 /// (`services::remote_transcript::codex`). Its spawned threads are listed in
 /// the host's state store, which is not copied: no subagent cards.
 pub(crate) fn codex_host_transcript_at(main: &Path, version: Option<&str>, limit: usize) -> Option<AgentTranscript> {
-    read_transcript_in(main, TranscriptKind::Codex, &Spawns::None, false, version, limit)
+    read_transcript_in(main, TranscriptKind::Codex, &Spawns::None, false, version, limit, false)
 }
 
 /// Where a Codex subagent's own records start in its rollout `file` at `path`,
@@ -1336,7 +1426,7 @@ fn codex_rollout_in(root: &Path, thread: &crate::services::codex_store::SpawnedT
 /// prompt, so a tab before it is available and empty. A remote tab's Copilot
 /// keeps its store on the far host. Its subagents' events ride in the same
 /// log, tagged with their call, but have no conversation of their own to open.
-fn copilot_transcript(project_id: Option<&str>, launch_id: &str, subagent: Option<&str>, version: Option<&str>, limit: usize) -> AgentTranscript {
+fn copilot_transcript(project_id: Option<&str>, launch_id: &str, subagent: Option<&str>, version: Option<&str>, limit: usize, steps: bool) -> AgentTranscript {
     if subagent.is_some() {
         return AgentTranscript::unavailable("no_subagent");
     }
@@ -1347,7 +1437,7 @@ fn copilot_transcript(project_id: Option<&str>, launch_id: &str, subagent: Optio
         return AgentTranscript::unavailable("no_session");
     };
     match crate::services::copilot_session::events_file(project_id, &live) {
-        Some(path) => read_transcript(&path, TranscriptKind::Copilot, version, limit).unwrap_or_else(|| AgentTranscript::unavailable("read_failed")),
+        Some(path) => read_transcript_in(&path, TranscriptKind::Copilot, &Spawns::None, false, version, limit, steps).unwrap_or_else(|| AgentTranscript::unavailable("read_failed")),
         None => AgentTranscript { available: true, version: Some(format!("new:{live}")), ..Default::default() },
     }
 }
@@ -1503,13 +1593,14 @@ pub fn read_transcript(
     version: Option<&str>,
     limit: usize,
 ) -> Option<AgentTranscript> {
-    read_transcript_in(path, kind, &Spawns::None, false, version, limit)
+    read_transcript_in(path, kind, &Spawns::None, false, version, limit, false)
 }
 
 /// [`read_transcript`], with the subagents it spawned as `agent` entries.
 /// `sidechain` reads a Claude subagent's own file, every record of which is
 /// flagged as one — the flag that keeps them out of the session's
-/// conversation is what they all share there.
+/// conversation is what they all share there. `steps` adds the tool calls and
+/// written-out reasoning ([`steps`]); `limit` counts neither.
 fn read_transcript_in(
     path: &Path,
     kind: TranscriptKind,
@@ -1517,6 +1608,7 @@ fn read_transcript_in(
     sidechain: bool,
     version: Option<&str>,
     limit: usize,
+    steps: bool,
 ) -> Option<AgentTranscript> {
     // The agent writes its transcript: never a link, a FIFO or another special
     // file (threat model gap 29).
@@ -1561,7 +1653,7 @@ fn read_transcript_in(
         Spawns::Codex { home, thread, .. } => Some((*home, *thread)),
         _ => None,
     };
-    let (mut entries, calls, mut shell_calls) = parse_entries(&lines, kind, sidechain, history);
+    let (mut entries, calls, mut shell_calls) = parse_entries(&lines, kind, sidechain, history, steps);
     let waiting_tools = shell_calls.tools.clone();
     let shells_run = std::mem::take(&mut shell_calls.ran);
     let shells = running_shells(path, &current, shell_calls);
@@ -1605,11 +1697,16 @@ fn read_transcript_in(
     let running_cwds = running_cwds(&entries);
     let cwd = newest_cwd(&text, kind, sidechain);
     let mut cut_prompt = None;
-    if entries.len() > limit {
-        let drop = entries.len() - limit;
+    // Tool calls and reasoning ride along: `limit` counts the conversation.
+    let drop = steps::conversation_cut(&entries, limit);
+    if drop > 0 {
         cut_prompt = prompt_cut_off(&entries, drop);
         entries.drain(..drop);
         truncated = true;
+    }
+    if steps {
+        steps::bound_steps(&mut entries);
+        steps::relativize(&mut entries, cwd.as_deref());
     }
     let agents_earlier = if truncated { agents_unlisted(&entries, &spawned_tokens) } else { 0 };
     Some(AgentTranscript {
@@ -2129,6 +2226,7 @@ fn parse_entries(
     kind: TranscriptKind,
     sidechain: bool,
     codex_history: Option<(&Path, &str)>,
+    steps: bool,
 ) -> (Vec<TranscriptEntry>, Vec<(usize, String)>, ShellCalls) {
     // Branches Claude left: nothing on them is in its conversation any more.
     let rewound = if kind == TranscriptKind::Claude && !sidechain { claude_rewound(lines) } else { Default::default() };
@@ -2173,6 +2271,9 @@ fn parse_entries(
     let mut async_open: Vec<String> = Vec::new();
     let mut unrecorded_turn = None;
     let history = std::cell::OnceCell::new();
+    // With `steps`: each Claude or Copilot call's step entry, by call id,
+    // until its result comes.
+    let mut step_at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for line in lines {
         let line = line.trim();
         if line.is_empty() {
@@ -2187,6 +2288,13 @@ fn parse_entries(
         if sidechain {
             if let Some(record) = value.as_object_mut() {
                 record.remove("isSidechain");
+            }
+        }
+        if kind == TranscriptKind::Claude && steps {
+            for (call, block) in steps::claude_results(&value) {
+                if let Some(at) = step_at.remove(&call) {
+                    steps::claude_result(&mut entries[at], block, &value);
+                }
             }
         }
         if kind == TranscriptKind::Claude {
@@ -2245,9 +2353,19 @@ fn parse_entries(
             .and_then(Value::as_str)
             .map(str::to_string);
         let typed = matches!(value.get("type").and_then(Value::as_str), Some("user" | "user.message"));
+        // A record's blocks come thinking, words, calls: the reasoning goes
+        // before what the record says, its calls after.
+        if steps && kind == TranscriptKind::Claude {
+            entries.extend(steps::claude_thinking(&value, at.as_deref()));
+        }
         if kind == TranscriptKind::Copilot {
             if let Some(call) = crate::services::copilot_session::finished_call(&value) {
                 returned.insert(call.to_string());
+            }
+        }
+        if kind == TranscriptKind::Copilot && steps {
+            if let Some(at) = steps::copilot_finished(&value).and_then(|call| step_at.remove(&call)) {
+                steps::copilot_result(&mut entries[at], &value);
             }
         }
         for record in records {
@@ -2360,6 +2478,28 @@ fn parse_entries(
                 }
             }
         }
+        if steps {
+            match kind {
+                TranscriptKind::Claude => {
+                    for (call, entry) in steps::claude_calls(&value, at.as_deref()) {
+                        step_at.insert(call, entries.len());
+                        entries.push(entry);
+                    }
+                }
+                TranscriptKind::Codex => entries.extend(steps::codex_item(&value)),
+                TranscriptKind::Copilot => {
+                    if let Some((call, entry)) = steps::copilot_call(&value, at.as_deref()) {
+                        step_at.insert(call, entries.len());
+                        entries.push(entry);
+                    }
+                }
+            }
+        }
+    }
+    // A call with no result is at work in the turn going on; one an earlier
+    // turn never got a result for (the CLI was killed mid-call) is not.
+    for at in step_at.into_values() {
+        entries[at].running = at >= turn_start;
     }
     for (index, call) in &calls {
         // A workflow's handle is its run's, known from the launch result.
@@ -2572,24 +2712,47 @@ fn claude_messaged(value: &Value) -> Vec<String> {
 
 /// A Claude `user` record's shell results that went to the background
 /// (`toolUseResult.backgroundTaskId`): the call, and the output file the
-/// result names — `<…>/<task id>.output`, written to while it runs.
+/// result names — `<…>/<task id>.output`, written to while it runs. The
+/// record's `backgroundOutputPath` names it where the CLI writes one;
+/// otherwise the result's text does: a POSIX path, or on Windows a drive
+/// path (`C:\…\tasks\<id>.output`), which may hold spaces.
 fn claude_backgrounded(value: &Value) -> Option<(String, String)> {
-    let task = value.get("toolUseResult")?.get("backgroundTaskId")?.as_str()?;
+    let result_meta = value.get("toolUseResult")?;
+    let task = result_meta.get("backgroundTaskId")?.as_str()?;
     let Some(Value::Array(blocks)) = value.get("message").and_then(|m| m.get("content")) else {
         return None;
     };
     let result = blocks.iter().find(|b| b.get("type").and_then(Value::as_str) == Some("tool_result"))?;
     let call = result.get("tool_use_id")?.as_str()?;
+    let name = format!("{task}.output");
+    let names_task = |path: &str| path.strip_suffix(&name).is_some_and(|dir| dir.ends_with(['/', '\\']));
+    if let Some(path) = result_meta.get("backgroundOutputPath").and_then(Value::as_str).filter(|path| names_task(path)) {
+        return Some((call.to_string(), path.to_string()));
+    }
     let text = match result.get("content")? {
         Value::String(text) => text.clone(),
         Value::Array(parts) => parts.iter().filter_map(|p| p.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n"),
         _ => return None,
     };
-    let name = format!("/{task}.output");
-    let output = text
-        .split_whitespace()
-        .map(|word| word.trim_end_matches('.'))
-        .find(|word| word.starts_with('/') && word.ends_with(&name))?;
+    let output = text.match_indices(&name).find_map(|(at, _)| {
+        let head = &text[..at + name.len()];
+        if !names_task(head) {
+            return None;
+        }
+        let word = head.rsplit(char::is_whitespace).next()?;
+        if word.starts_with('/') {
+            return Some(word);
+        }
+        // A drive path: from the last `X:\` (or `X:/`) that starts a word.
+        let bytes = head.as_bytes();
+        let start = (0..bytes.len().saturating_sub(2)).rev().find(|&i| {
+            bytes[i].is_ascii_alphabetic()
+                && bytes[i + 1] == b':'
+                && matches!(bytes[i + 2], b'\\' | b'/')
+                && (i == 0 || bytes[i - 1].is_ascii_whitespace())
+        })?;
+        Some(&head[start..])
+    })?;
     Some((call.to_string(), output.to_string()))
 }
 
@@ -2656,10 +2819,20 @@ fn claude_tasks_ended(line: &str) -> Vec<String> {
 /// read the transcript watch fires on the record that started a shell comes
 /// within a second of that start: before an output is called closed, the
 /// processes a fresh walk adds are looked at too.
+///
+/// On Windows there is no `/proc`, but an open handle holds a sharing mode:
+/// the shell writing an output keeps it open for writing until it exits
+/// ([`outputs_held_for_writing`]).
 fn running_outputs(outputs: &[&str]) -> std::collections::HashSet<String> {
     use crate::services::proc_table;
     let mut open = std::collections::HashSet::new();
-    if outputs.is_empty() || !cfg!(target_os = "linux") {
+    if outputs.is_empty() {
+        return open;
+    }
+    if cfg!(windows) {
+        return outputs_held_for_writing(outputs);
+    }
+    if !cfg!(target_os = "linux") {
         return open;
     }
     // Each output under the name it was written down as and, where that runs
@@ -2686,6 +2859,45 @@ fn running_outputs(outputs: &[&str]) -> std::collections::HashSet<String> {
         .map(|p| p.pid);
     holders_of(new, &names, outputs.len(), &mut open);
     open
+}
+
+/// Which of `outputs` some process holds open for writing, on Windows: an
+/// open asking for read access that refuses to share write access fails
+/// with a sharing violation exactly while a writer's handle is open — the
+/// background shell's, inherited by whatever it runs (measured 2026-12-15 on
+/// Windows 11: held while the shell ran, free once it ended or was stopped). A
+/// reader's handle (the CLI tailing the output) shares reading and does not
+/// count. The paths come from a file the agent writes, so only a regular
+/// file on a drive path (`X:\…\<id>.output`) is opened: never a share
+/// (`\\host\…`, which would reach the network) or a device.
+#[cfg(windows)]
+fn outputs_held_for_writing(outputs: &[&str]) -> std::collections::HashSet<String> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 0x1;
+    const FILE_SHARE_DELETE: u32 = 0x4;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    let on_a_drive = |path: &str| {
+        let bytes = path.as_bytes();
+        bytes.len() > 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/')
+    };
+    outputs
+        .iter()
+        .filter(|output| on_a_drive(output) && output.ends_with(".output"))
+        .filter(|output| std::fs::symlink_metadata(output).is_ok_and(|meta| meta.is_file()))
+        .filter(|output| {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+                .open(output)
+                .is_err_and(|err| err.raw_os_error() == Some(ERROR_SHARING_VIOLATION))
+        })
+        .map(|output| output.to_string())
+        .collect()
+}
+
+#[cfg(not(windows))]
+fn outputs_held_for_writing(_outputs: &[&str]) -> std::collections::HashSet<String> {
+    std::collections::HashSet::new()
 }
 
 /// Add to `open` each output one of `pids` holds open under one of its
@@ -3439,6 +3651,8 @@ fn codex_entry(value: &Value) -> Option<(&'static str, String)> {
         _ => None,
     }
 }
+
+pub(crate) mod steps;
 
 #[cfg(test)]
 mod tests;

@@ -178,11 +178,10 @@ export function hostModelTabSpec(opts: {
   model: string;
   runtimeId: string;
   cwd: string;
-  projectName: string;
 }): Omit<TabEntry, "key"> {
   const { hostId, driver, driverLabel, model, runtimeId } = opts;
   const item = AGENT_ITEMS.find((row) => row.cmd === driver) ?? { label: driverLabel, cmd: driver, kind: "agent" as const };
-  const base = buildStaticTabSpec(item, opts.cwd, opts.projectName, () => driverLabel);
+  const base = buildStaticTabSpec(item, opts.cwd, () => driverLabel);
   const hostModel: HostModel = { driver, model, runtimeId };
   return {
     ...base,

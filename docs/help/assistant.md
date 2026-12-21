@@ -16,15 +16,16 @@ that need no project ("what does this error mean", "find me the paper on X",
 
 1. Tabby is on in a new install. If it was switched off, switch it on
    again at the top of **Settings → Agents → Tabby**.
-2. A **Tabby** button (a hexagon with a face) appears in the top bar, the
+2. A **Tabby** button (a hexagon with a face) appears in the status bar at the bottom of the window, the
    Cockpit window's title bar gets a **Tabby** tab before Mail, and
    **Settings → Agents** gets a **Tabby** page.
 3. Click the button to open the Cockpit window on Tabby, or press
    **Ctrl+Shift+Y** from anywhere, a focused terminal included (rebind it in
    **Settings → Shortcuts**); with the window already open, click its **Tabby**
    tab. The command palette (Ctrl+K) lists it as **Open / close Tabby**. Tabby
-   is one chat: it opens on your last chat (resumed where you left it), or
-   starts a new one on your default CLI straight away. Click the button or
+   is one chat per device: on the desktop it opens on your last desktop chat
+   (resumed where you left it), or starts a new one on your default CLI
+   straight away. Chats you started on a phone stay on that phone. Click the button or
    press the shortcut again, or close the window, to put it away; the chat
    keeps running.
 
@@ -114,9 +115,10 @@ the logins of your signed-in agent CLIs. **On Windows there is no sandbox**, so
 
 With the experimental switch on, **Settings → Mobile → Tabby from the phone**
 (on by default) puts a round Tabby button (the same icon) just above the
-phone's tab bar on Home; Tabby is not listed among the projects. Tap it for the
-same one chat as on the desktop: the last chat, started again if the desktop
-restarted, or a new one on the default CLI. In the chat, tap the CLI name at the
+phone's tab bar on Home; Tabby is not listed among the projects. Tap it for
+this phone's own chat: each phone has a Tabby chat of its own, apart from the
+desktop's and from every other phone's. It opens on the phone's last chat,
+started again if the desktop restarted, or a new one on the default CLI. In the chat, tap the CLI name at the
 top to pick another CLI (dimmed when not signed in on the desktop), the model
 name under it to switch the chat's model, or the ↻ button to relaunch a fresh
 session. The phone's chat has no
@@ -128,7 +130,7 @@ off removes the button. There is no phone chat on Windows (it needs tmux).
 ## Troubleshooting
 
 - **No Tabby button or tab**: its switch (Settings → Agents → Tabby) was turned
-  off, or the button was folded behind the top bar's ‹ chevron. On a narrow window the tabs fold into the ▾ menu.
+  off, or the button was folded behind the status bar's › chevron. On a narrow window the tabs fold into the ▾ menu.
   Tabby is no longer in the side panel.
 - **A model says it cannot search**: local models need a search service set up.
 - **`not_public` on a page you can open in your browser**: the address is on

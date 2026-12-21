@@ -14,7 +14,8 @@ import { useT } from "../../../lib/i18n";
 import { useUse24h } from "../../../lib/timeFormat";
 import { ArrowLeftIcon, ArrowRightIcon, CloseIcon, LaserIcon, NextScreenIcon, PauseIcon, PlayIcon, SkipBackIcon, SkipForwardIcon, TimerIcon, WindowIcon } from "../../common/icons/Icon";
 import { UntestedTag } from "../../common/UntestedTag";
-import { type TalkClock, clockElapsed, clockTone, formatClock } from "../../../lib/viewers/pdfPresent";
+import { clockElapsed, clockTone, formatClock } from "../../../lib/viewers/talkClock";
+import type { TalkTimer } from "../present/useTalkTimer";
 
 export type PresentBlank = "black" | "white" | null;
 
@@ -22,22 +23,14 @@ export interface PdfPresentBarProps {
   fileName: string;
   page: number;
   count: number;
-  /** Epoch ms of the last tick — the bar re-renders on it. */
-  now: number;
-  clock: TalkClock;
-  /** Target talk length in minutes; 0 = none. */
-  target: number;
-  /** When the sheet on screen was turned to (epoch ms). */
-  sheetSince: number;
+  /** The talk timer; the bar re-renders on its tick. */
+  timer: TalkTimer;
   blank: PresentBlank;
   laser: boolean;
   fullscreen: boolean;
   onStep: (delta: number) => void;
   onFirst: () => void;
   onLast: () => void;
-  onToggleClock: () => void;
-  onResetClock: () => void;
-  onCycleTarget: () => void;
   onBlank: (mode: "black" | "white") => void;
   onToggleLaser: () => void;
   onToggleFullscreen: () => void;
@@ -83,11 +76,12 @@ function BarButton({
 export function PdfPresentBar(p: PdfPresentBarProps) {
   const t = useT();
   const use24h = useUse24h();
-  const elapsed = clockElapsed(p.clock, p.now);
-  const paused = p.clock.since === null;
-  const tone = clockTone(elapsed, p.target, paused);
-  const left = p.target * 60_000 - elapsed;
-  const wall = new Date(p.now).toLocaleTimeString(undefined, {
+  const { clock, target, now, sheetSince } = p.timer;
+  const elapsed = clockElapsed(clock, now);
+  const paused = clock.since === null;
+  const tone = clockTone(elapsed, target, paused);
+  const left = target * 60_000 - elapsed;
+  const wall = new Date(now).toLocaleTimeString(undefined, {
     hour: "2-digit",
     minute: "2-digit",
     hour12: !use24h,
@@ -117,6 +111,7 @@ export function PdfPresentBar(p: PdfPresentBarProps) {
         <UntestedTag id="pdfPresent.barLabel" />
         <UntestedTag id="pdfPresent.autoReload" />
         <UntestedTag id="pdfPresent.nextScreen" />
+        {p.laser && <UntestedTag id="presentationOverlay.laserLine" />}
       </div>
 
       <div className="pdf-present-bar-group is-nav">
@@ -136,7 +131,7 @@ export function PdfPresentBar(p: PdfPresentBarProps) {
           <SkipForwardIcon />
         </BarButton>
         <span className="pdf-present-bar-dim" title={t("pdfPresent.sheetTimeTitle")}>
-          {formatClock(p.now - p.sheetSince)}
+          {formatClock(now - sheetSince)}
         </span>
       </div>
 
@@ -147,22 +142,22 @@ export function PdfPresentBar(p: PdfPresentBarProps) {
         >
           {formatClock(elapsed)}
         </span>
-        {p.target > 0 && (
+        {target > 0 && (
           <span className={`pdf-present-bar-dim is-${tone}`} title={t("pdfPresent.remainingTitle")}>
             {left >= 0 ? `−${formatClock(left)}` : `+${formatClock(-left)}`}
           </span>
         )}
         <BarButton
           title={paused ? t("pdfPresent.resumeTimerTitle") : t("pdfPresent.pauseTimerTitle")}
-          onClick={p.onToggleClock}
+          onClick={p.timer.toggle}
         >
           {paused ? <PlayIcon /> : <PauseIcon />}
         </BarButton>
-        <BarButton title={t("pdfPresent.resetTimerTitle")} onClick={p.onResetClock}>
+        <BarButton title={t("pdfPresent.resetTimerTitle")} onClick={p.timer.reset}>
           ↺
         </BarButton>
-        <BarButton title={t("pdfPresent.targetTitle")} onClick={p.onCycleTarget} active={p.target > 0}>
-          {p.target > 0 ? t("pdfPresent.targetMinutes", { n: p.target }) : <TimerIcon />}
+        <BarButton title={t("pdfPresent.targetTitle")} onClick={p.timer.cycleTarget} active={target > 0}>
+          {target > 0 ? t("pdfPresent.targetMinutes", { n: target }) : <TimerIcon />}
         </BarButton>
         <span className="pdf-present-bar-wall" title={t("pdfPresent.wallClockTitle")}>
           {wall}

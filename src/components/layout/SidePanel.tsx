@@ -30,13 +30,15 @@ import {
 // Single source of truth for the displayed version: package.json is kept in
 // lockstep with the Tauri manifests on each version bump.
 import { version as APP_VERSION } from "../../../package.json";
-import { CloseIcon, PencilIcon, UndoIcon } from "../common/icons/Icon";
+import { ChevronDownIcon, CloseIcon, PencilIcon, UndoIcon, WindowIcon } from "../common/icons/Icon";
 import { UntestedTag } from "../common/UntestedTag";
 import { usePoll, type PollRun } from "../../lib/usePoll";
 import { ReaderSideChat } from "./ReaderSideChat";
 
 interface Props {
   open: boolean;
+  /** Only omit the view tabs when this host supplies its own rail. */
+  railViewSwitcher?: boolean;
   /** Auto-hide mode: the panel is an overlay that slides in, instead of docked. */
   overlay?: boolean;
   /** Which edge the panel docks against; drives the mirrored slide/border/resize
@@ -165,10 +167,11 @@ function RendererRssDisplay() {
  * renders, so the two can never drift. This host owns only what is panel-specific:
  * the active-project identity it forwards, the browsed-folder in the projects
  * store, and the three window-chrome fragments (pin, resize border, the "Hidden
- * subwindows" list) it injects as slots — none of which a tab has.
+ * subwindows" bar) it injects as slots — none of which a tab has.
  */
 export function SidePanel({
   open,
+  railViewSwitcher,
   overlay,
   side = "right",
   width,
@@ -221,8 +224,8 @@ export function SidePanel({
   // `project.json`, and the root folder has none.
   const folderKey = activeId ?? (isRootScope ? ROOT_SCOPE : null);
   const sidePanelFolder = folderKey ? sidePanelFolderByProject[folderKey] ?? "" : "";
-  // Subwindows the user has hidden in the current scope, surfaced as an
-  // auto-pinned section above the toolbar, one named row each ("Hidden <n>"
+  // Subwindows the user has hidden in the current scope, surfaced as a
+  // collapsed bar at the panel's foot, one named row each ("Hidden <n>"
   // until renamed). Their tabs still live in `tabsByScope[scope]` (PTYs
   // mounted, hidden); the row's tooltip names them from there. `unhideGroup`/`closeHiddenGroup` restore or discard them.
   const hiddenGroups = useTabsStore((s) => s.hiddenGroupsByScope[s.scope]);
@@ -283,7 +286,8 @@ export function SidePanel({
   const unhideGroup = useTabsStore((s) => s.unhideGroup);
   const closeHiddenGroup = useTabsStore((s) => s.closeHiddenGroup);
   const renameHiddenGroup = useTabsStore((s) => s.renameHiddenGroup);
-  const [hiddenCollapsed, setHiddenCollapsed] = useState(false);
+  // Collapsed until the user opens it: a parked window is not news.
+  const [hiddenOpen, setHiddenOpen] = useState(false);
   // The hidden row whose name is an <input>. Escape sets the ref so the blur
   // that follows the input's removal doesn't commit what was typed.
   const [renamingHidden, setRenamingHidden] = useState<string | null>(null);
@@ -343,34 +347,14 @@ export function SidePanel({
     />
   ) : null;
 
+  // The hidden subwindows: one collapsed line at the panel's foot, "N hidden
+  // windows" with the rolled-up status dot, opening upward into its rows
+  // (rename / restore / close). At the foot so the list does not jump the
+  // panel's content when one is hidden.
   const hidden =
     hiddenGroups && hiddenGroups.length > 0 ? (
-      <div className="hidden-subwindows">
-        <button
-          type="button"
-          className="hidden-sw-header"
-          onClick={() => setHiddenCollapsed((c) => !c)}
-          title={t(hiddenCollapsed ? "sidePanel.showHidden" : "sidePanel.collapse")}
-        >
-          <span className="hidden-sw-caret">{hiddenCollapsed ? "▸" : "▾"}</span>
-          {t("sidePanel.hiddenCount", { count: hiddenGroups.length })}
-          <UntestedTag id="sidePanel.hiddenRename" />
-          {hiddenStatus.overall && (
-            <span
-              className={`hidden-sw-status-dot ${hiddenStatus.overall}`}
-              title={t(
-                hiddenStatus.overall === "needs-decision"
-                  ? "sidePanel.hiddenWaiting"
-                  : hiddenStatus.overall === "working"
-                    ? "sidePanel.hiddenWorking"
-                    : hiddenStatus.overall === "interrupted"
-                      ? "sidePanel.hiddenInterrupted"
-                      : "sidePanel.hiddenFinished",
-              )}
-            />
-          )}
-        </button>
-        {!hiddenCollapsed && (
+      <div className={`hidden-subwindows${hiddenOpen ? " open" : ""}`}>
+        {hiddenOpen && (
           <div className="hidden-sw-list">
             {hiddenGroups.map((h, hi) => {
               const rowStatus = hiddenStatus.rows[hi].status;
@@ -380,7 +364,7 @@ export function SidePanel({
                 .join(", ");
               return (
                 <div key={h.id} className="hidden-sw-row">
-                  <span className={`hidden-sw-icon${rowStatus ? ` ${rowStatus}` : ""}`}>⊞</span>
+                  <span className={`hidden-sw-icon${rowStatus ? ` ${rowStatus}` : ""}`}><WindowIcon /></span>
                   {renamingHidden === h.id ? (
                     <input
                       className="tab-label-edit hidden-sw-name-edit"
@@ -438,24 +422,49 @@ export function SidePanel({
             })}
           </div>
         )}
+        <button
+          type="button"
+          className="hidden-sw-header"
+          aria-expanded={hiddenOpen}
+          onClick={() => setHiddenOpen((o) => !o)}
+          title={t(hiddenOpen ? "sidePanel.collapse" : "sidePanel.showHidden")}
+        >
+          <WindowIcon />
+          <span className="hidden-sw-title">
+            {hiddenGroups.length === 1
+              ? t("sidePanel.hiddenWindowsOne")
+              : t("sidePanel.hiddenWindows", { count: hiddenGroups.length })}
+          </span>
+          <UntestedTag id="sidePanel.hiddenRename" />
+          {hiddenStatus.overall && (
+            <span
+              className={`hidden-sw-status-dot ${hiddenStatus.overall}`}
+              title={t(
+                hiddenStatus.overall === "needs-decision"
+                  ? "sidePanel.hiddenWaiting"
+                  : hiddenStatus.overall === "working"
+                    ? "sidePanel.hiddenWorking"
+                    : hiddenStatus.overall === "interrupted"
+                      ? "sidePanel.hiddenInterrupted"
+                      : "sidePanel.hiddenFinished",
+              )}
+            />
+          )}
+          <ChevronDownIcon className="hidden-sw-caret" />
+        </button>
       </div>
     ) : null;
 
-  const versionFooter = (
+  // Release builds have no footer row: the version is the ⋯ menu's last line.
+  // A dev build keeps its meters (terminal output rate, renderer memory, DEBUG).
+  const devFooter = import.meta.env.DEV ? (
     <div className="side-panel-frame-footer">
-      {import.meta.env.DEV && (
-        <>
-          <TerminalOutputRate ptyIds={scopePtyIds} />
-          <RendererRssDisplay />
-          <span className="debug-badge">DEBUG</span>
-        </>
-      )}
-      <span className="app-version-label">
-        v{APP_VERSION}
-        {buildCommit && <span className="app-version-commit"> · {buildCommit}</span>}
-      </span>
+      <TerminalOutputRate ptyIds={scopePtyIds} />
+      <RendererRssDisplay />
+      <span className="debug-badge">DEBUG</span>
     </div>
-  );
+  ) : undefined;
+  const version = `v${APP_VERSION}${buildCommit ? ` · ${buildCommit}` : ""}`;
 
   return (
     <ProjectFilesView
@@ -491,7 +500,9 @@ export function SidePanel({
       resizeHandle={resizeHandle}
       hidden={hidden}
       cover={<ReaderSideChat />}
-      footer={versionFooter}
+      railViewSwitcher={railViewSwitcher}
+      footer={devFooter}
+      version={version}
       view={panelView}
       downloadsHost="sidePanel"
       takeReveals

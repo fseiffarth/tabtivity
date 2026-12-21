@@ -72,7 +72,7 @@ fn the_runtime_allowlist_accepts_exactly_the_new_forms() {
     assert!(!runtime_launch_line_ok(ID, "opencode", MODEL, "/usr/bin/opencode", &line), "the plain command only");
     assert!(!runtime_launch_line_ok(ID, "vibe", MODEL, "vibe", &[]), "vibe keeps no launch line");
     // Not offered at all.
-    for driver in ["pi", "droid", "openclaw", "cline"] {
+    for driver in ["pi", "droid", "openclaw", "cline", "copilot"] {
         for cmd in [driver, "ollama"] {
             assert!(!runtime_launch_line_ok(ID, driver, MODEL, cmd, &v(&["--model", MODEL])), "{driver} via {cmd}");
             assert!(!runtime_launch_line_ok(ID, driver, MODEL, cmd, &v(&["launch", driver, "--model", MODEL])), "{driver} via {cmd}");
@@ -191,7 +191,7 @@ fn the_runtime_wiring_table() {
     assert_eq!((claude.cmd.as_str(), claude.args), ("claude", v(&["--model", MODEL])));
     let codex = drivers::runtime_launch_spec(driver("codex"), ID, MODEL).unwrap();
     assert_eq!((codex.cmd.as_str(), codex.args), ("codex", v(&["-c", "model_provider=\"rt-abcd1234\"", "--model", MODEL])));
-    for id in ["pi", "cline", "droid", "openclaw"] {
+    for id in ["pi", "cline", "droid", "openclaw", "copilot"] {
         assert_eq!(wiring_needs(wiring(id)), Err(drivers::WHY_NOT_OFFERED_ON_RUNTIME), "{id}");
     }
     let spec = drivers::runtime_launch_spec(LOCAL_DRIVERS.iter().find(|d| d.id == "opencode").unwrap(), ID, MODEL).unwrap();
@@ -353,7 +353,7 @@ fn a_runtime_vibe_spawn_gets_the_runtime_home_and_drops_the_renderers_vibe_env()
     assert!(home.join("hooks.toml").exists());
 }
 
-/// Vibe sends its own tools whatever its config says (3.1.5 to 3.2.3), so a
+/// Vibe sends its own tools whatever its config says (3.1.5 to 3.2.7), so a
 /// runtime that says the model has none gets no Mistral tab: the spawn is
 /// refused with the code the menus word, and nothing is written. A runtime that
 /// cannot say (a generic server) and a model that has tools both start.
@@ -390,6 +390,7 @@ fn a_runtime_opencode_spawn_gets_the_runtime_provider_and_drops_the_renderers() 
     assert_eq!(cfg["provider"][ID]["options"]["baseURL"], "http://127.0.0.1:13305/v1");
     assert_eq!(cfg["provider"][ID]["name"], "My LM");
     assert_eq!(cfg["provider"][ID]["models"][MODEL]["limit"]["context"], 32768);
+    assert_eq!(cfg["compaction"]["reserved"], 4915, "not OpenCode's flat 16 000");
     assert!(o.local_model);
 }
 
@@ -477,6 +478,42 @@ fn a_runtime_tab_gets_the_key_of_the_runtime_this_run_started() {
     let mut o = on_kid(opts("codex", &["-c", &provider, "--model", MODEL]));
     assert_eq!(spawn(&mut o).codex.unwrap().env_key, None, "stopped: no key to name");
     assert!(!o.env.contains_key(RUNTIME_TOKEN_CARRIER));
+}
+
+/// The key the user saved for an oMLX on this computer rides the same way.
+#[test]
+fn a_tab_on_an_omlx_gets_the_saved_key_and_no_file_or_argv_holds_it() {
+    use super::super::runtime_key;
+    use crate::services::api_proxy::{RUNTIME_TOKEN_CARRIER, RUNTIME_TOKEN_ENV};
+    const KID: &str = "rt-omlx5678";
+    let key = "sk-omlx-SECRET-42";
+    let rec = record(KID, "omlx", "http://127.0.0.1:8000");
+    let share = tempfile::tempdir().unwrap();
+    let lookup = |_: &str| Ok(rec.clone());
+    let spawn = |cmd: &str, args: &[&str]| {
+        let mut o = opts(cmd, args);
+        o.local_runtime = Some(KID.into());
+        let s = prepare_spawn_with(&mut o, false, &lookup, false, share.path(), &|_, _| None).unwrap().unwrap();
+        (o, s)
+    };
+    let model_arg = format!("{KID}/{MODEL}");
+    let (o, _) = spawn("opencode", &["--model", &model_arg]);
+    assert!(!o.env.values().any(|v| v.contains(key)), "none saved");
+
+    runtime_key::set_for(&rec, key).unwrap();
+    for (cmd, args, carrier) in [
+        ("claude", vec!["--model", MODEL], crate::services::agent_api_keys::ANTHROPIC_CARRIER),
+        ("opencode", vec!["--model", model_arg.as_str()], RUNTIME_TOKEN_CARRIER),
+    ] {
+        let (o, s) = spawn(cmd, &args);
+        let holders: Vec<&str> = o.env.iter().filter(|(_, v)| v.contains(key)).map(|(k, _)| k.as_str()).collect();
+        assert_eq!(holders, [secret_var(carrier)], "{cmd}");
+        assert!(o.args.iter().all(|a| !a.contains(key)), "{cmd}: never on the argv");
+        if let Some(config) = s.opencode_config {
+            assert!(config.contains(&format!("{{env:{RUNTIME_TOKEN_ENV}}}")) && !config.contains(key));
+        }
+    }
+    runtime_key::clear(KID).unwrap();
 }
 
 #[test]

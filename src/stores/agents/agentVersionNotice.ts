@@ -70,14 +70,14 @@ export interface NewerAgentVersion {
 // hot-reload. Keep this checked release here too so an already-running window
 // stops showing its old backend's card when the frontend hot-reloads.
 const FRONTEND_VERIFIED: Readonly<Record<string, string>> = {
-  claude: "2.1.345",
-  codex: "0.177.1",
-  opencode: "2.5.1",
-  antigravity: "1.5.29",
-  copilot: "1.0.125",
-  muse: "1.4.28",
-  "cursor-agent": "2026.12.10-bbb5732",
-  vibe: "3.2.3",
+  claude: "2.1.354",
+  codex: "0.179.0",
+  opencode: "2.6.6",
+  antigravity: "1.6.1",
+  copilot: "1.0.129",
+  muse: "1.5.1",
+  "cursor-agent": "2026.12.15-99da7c2",
+  vibe: "3.2.7",
 };
 
 interface AgentVersionNoticeStore {

@@ -1067,6 +1067,14 @@ fn pairing_collisions_only_flags_files_that_actually_differ() {
     assert!(pairing_collisions(&source, &HashMap::new()).is_empty());
 }
 
+/// A confirmed pairing logs what it overwrote on whichever side was the dest: the
+/// host's files when the mirror seeds it, the mirror's when the host seeds it.
+#[test]
+fn a_confirmed_pairing_logs_the_overwrite_on_the_dest_side() {
+    assert_eq!(pair_overwrite_loss_kind(true), local_loss::LossKind::OverwrittenOnHost);
+    assert_eq!(pair_overwrite_loss_kind(false), local_loss::LossKind::Overwritten);
+}
+
 #[test]
 fn pairing_collisions_treat_an_unprovable_match_as_a_difference() {
     // Same size but the dest's hash couldn't be computed: `reset --hard` is

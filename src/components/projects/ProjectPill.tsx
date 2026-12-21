@@ -18,8 +18,6 @@ import {
 import { useTimerStore } from "../../stores/timer";
 import { PillStatusBars } from "./PillStatusBars";
 import { PillTabMarks } from "./PillTabMarks";
-import { ProjectLamp } from "../lantern/ProjectLamp";
-import { ProjectPhoneMark } from "../mobile/PhoneHereMark";
 import { stopClosedProjectScope, useProjectsStore } from "../../stores/projects";
 import { useSettingsStore } from "../../stores/settings";
 import { adoptSyncOutcome, isResumableAgentTab, syncWorkspace, useTabsStore } from "../../stores/tabs";
@@ -56,7 +54,6 @@ import { basename, dirname } from "../../lib/paths";
 import { AsyncConfirmDialog, useDialogs } from "../common/PromptDialogs";
 import { RemoteConnMenu } from "../header/RemoteConnMenu";
 import { VmSettingsDialog } from "./VmSettingsDialog";
-import { categoryColor, primaryCategoryColor, projectCategories } from "../../lib/theme/categoryColor";
 import { usePillDragStore } from "../../stores/drag/pillDrag";
 import { usePillSelectionStore } from "../../stores/drag/pillSelection";
 import { useBoxSliceStore } from "../../stores/boxSlice";
@@ -65,7 +62,8 @@ import { BoxMemberChecklist } from "./BoxMemberChecklist";
 import { useQuickCreateBox } from "./useQuickCreateBox";
 import { bindDragRelease, dragPlatform } from "../../lib/window/dragPlatform";
 import { useT } from "../../lib/i18n";
-import { BoxSwatch, CheckIcon, CloseIcon, LockIcon, PauseIcon, UnlockIcon } from "../common/icons/Icon";
+import { BoxSwatch, CheckIcon, CloseIcon, PauseIcon, UnlockIcon } from "../common/icons/Icon";
+import { PillFolderIcon } from "./PillFolderIcon";
 import {
   agentFenceInstallCommand,
   agentFenceMarkLevel,
@@ -107,6 +105,9 @@ interface Props {
    *  mode is active). Renders a small overlay chip — absolutely positioned so
    *  showing it never shifts the strip. Absent outside steering mode. */
   station?: number;
+  /** The pill did not fit the strip and stands in the "+N" pill's list instead
+   *  (`lib/projects/pillFold`): laid out out of sight, still measured. */
+  folded?: boolean;
   /** The project is hidden from the "All projects" strip (`lib/projects/barHidden`).
    *  Absent = the View group offers no hide/show row. */
   barHidden?: boolean;
@@ -873,6 +874,7 @@ export function ProjectPill({
   shiftPx,
   groupHintActive,
   station,
+  folded = false,
   barHidden,
   onToggleBarHidden,
   solo,
@@ -946,8 +948,6 @@ export function ProjectPill({
   const [movePickerInitial, setMovePickerInitial] = useState<string | null>(null);
   const pillRef = useRef<HTMLDivElement>(null);
   const dir = resolveProjectDirectory(project);
-  const categories = projectCategories(project);
-  const catColor = primaryCategoryColor(categories);
 
   const timerPaused = useTimerStore((s) => s.paused);
   const gitDirty = useGitDirtyStore((s) => s.byId[project.id]);
@@ -1440,7 +1440,7 @@ export function ProjectPill({
         const selfLeft = selfRect?.left ?? 0;
         projectRects = container
           ? Array.from(container.querySelectorAll<HTMLElement>("[data-pill-id]"))
-              .filter((el) => el.dataset.pillId !== project.id)
+              .filter((el) => el.dataset.pillId !== project.id && !el.classList.contains("is-folded"))
               .map((el) => {
                 const r = el.getBoundingClientRect();
                 return { id: el.dataset.pillId!, left: r.left, width: r.width };
@@ -1533,7 +1533,7 @@ export function ProjectPill({
   return (
     <>
       {/* Hover popup — hidden while context menu is open (which calls hover.close). */}
-      {!contextMenu && !fastMode && <ProjectHoverCard project={project} state={hover} />}
+      {!contextMenu && !fastMode && <ProjectHoverCard project={project} state={hover} vmRunning={isVmProject ? vmRunning : undefined} />}
       {pillDialogs}
       {quickCreateDialogs}
 
@@ -2615,9 +2615,9 @@ export function ProjectPill({
       <div
         ref={pillRef}
         data-pill-id={project.id}
-        className={`project-pill${active ? " active" : ""}${isSelected ? " is-selected" : ""}${timerPaused ? " timer-paused" : ""}${groupHintActive ? " drag-group" : ""}${isDragged ? " dragging" : ""}${!isDragged && shiftPx ? " reorder-parting" : ""}${catColor ? " has-category" : ""}`}
+        className={`project-pill${active ? " active" : ""}${isSelected ? " is-selected" : ""}${timerPaused ? " timer-paused" : ""}${groupHintActive ? " drag-group" : ""}${isDragged ? " dragging" : ""}${!isDragged && shiftPx ? " reorder-parting" : ""}${folded ? " is-folded" : ""}`}
+        aria-hidden={folded || undefined}
         style={{
-          ...(catColor ? { "--cat-color": catColor } : {}),
           ...(isDragged
             ? { transform: `translateX(${dragDx ?? 0}px) scale(0.94)` }
             : shiftPx
@@ -2642,26 +2642,17 @@ export function ProjectPill({
           onClick={onClick}
           title={fastMode ? project.name : undefined}
         >
-          {/* The folder + its git color are shown ALWAYS — the git dirty state
-              must never be hidden by an unrelated concern. Under Lantern the
-              project's lamp draws its state ring around it (the folder sits
-              in the lamp's core); Classic shows the folder alone. A paused
-              time-tracking timer is signalled non-destructively: a small ⏸
-              overlay badge (plus the pill's own `.timer-paused` dimming),
-              never by swapping the icon out, which used to erase every pill's
-              git colour the moment you paused the timer. */}
-          <ProjectLamp
-            scope={project.id}
-            name={project.name}
-            folder={
-              <span className={`pill-folder-icon git-${gitDirty ?? "clean"}`} aria-hidden>
-                <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor">
-                  <path d="M1.75 1A1.75 1.75 0 0 0 0 2.75v10.5C0 14.216.784 15 1.75 15h12.5A1.75 1.75 0 0 0 16 13.25v-8.5A1.75 1.75 0 0 0 14.25 3H7.5a.25.25 0 0 1-.2-.1l-.9-1.2C6.07 1.26 5.55 1 5 1H1.75Z" />
-                </svg>
-                {timerPaused && <span className="pill-folder-pause"><PauseIcon /></span>}
-              </span>
-            }
-          />
+          {/* The folder and its git dot are shown ALWAYS — the git state must
+              never be hidden by an unrelated concern. The folder is neutral (the
+              accent on the current project); the state is the dot in its corner
+              (`PillFolderIcon`, top-bar.css). A paused time-tracking timer is a
+              small ⏸ badge on the other corner plus the pill's own
+              `.timer-paused` dimming, never a swapped icon. The tab states are
+              the dots along the bottom edge (`PillStatusBars`), so the Lantern
+              lamp ring no longer circles the folder here. */}
+          <PillFolderIcon git={gitDirty}>
+            {timerPaused && <span className="pill-folder-pause"><PauseIcon /></span>}
+          </PillFolderIcon>
           <span className="project-pill-label">{project.name}</span>
           {boxTags && boxTags.length > 0 && (
             <span
@@ -2698,50 +2689,12 @@ export function ProjectPill({
             </span>
           )}
         </button>
-        {categories.length > 0 && (
-          <span className="pill-category-dots" title={t("pill.categoriesLabel", { list: categories.join(", ") })}>
-            {categories.map((cat) => (
-              <span
-                key={cat.toLowerCase()}
-                className="pill-category-dot"
-                style={{ background: categoryColor(cat) }}
-              />
-            ))}
-          </span>
-        )}
         {/* Important / Urgent tabs of this project (tab right-click menu). */}
         <PillTabMarks scope={project.id} />
-        {/* A paired phone is in this project (stores/phonePresence). */}
-        <ProjectPhoneMark scope={project.id} />
-        {/* VM state glyph (`docs/vm_projects_plan.md`): the standard remote
-            lamps already say "connected" — this adds the one thing they can't,
-            whether the machine itself is up. Click opens the VM dialog. */}
-        {isVmProject && (
-          <button
-            className="pill-vm-glyph"
-            title={vmRunning ? t("pill.vmGlyphRunning") : t("pill.vmGlyphOff")}
-            onClick={(e) => {
-              e.stopPropagation();
-              setShowVmSettings(true);
-            }}
-          >
-            {vmRunning ? "▣" : "▢"}
-          </button>
-        )}
-        {/* Local models only: a lock on the pill, opening the switch. */}
-        {isLocalModelsOnly(project) && (
-          <button
-            className="pill-vm-glyph pill-local-only-glyph"
-            title={t("agentPrivacy.badgeTitle")}
-            aria-label={t("agentPrivacy.badgeLabel")}
-            onClick={(e) => {
-              e.stopPropagation();
-              setShowAgentPrivacy(true);
-            }}
-          >
-            <LockIcon size={12} />
-          </button>
-        )}
+        {/* Tags, a paired phone, the VM's state and "local models only" describe
+            the project without asking anything of you, so they sit in the hover
+            card (`ProjectHoverCard`), not on the pill; the VM and privacy
+            switches stay in the right-click menu. */}
         {/* Agent-fence marker: red while agents of this project run outside
             the fence right now (measured, so a tab started before the fence
             became the only mode counts). Opens the pill menu, whose fence row

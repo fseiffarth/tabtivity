@@ -42,8 +42,13 @@ interface CockpitState {
    *  instead of the roster (Tonight's "Show"). Now takes the request when it
    *  mounts and clears it. */
   detailAsked: boolean;
+  /** The project whose Board the Projects view should open (the Messages
+   *  fold's "Open board"): a one-shot the matching row takes when it mounts
+   *  and clears. */
+  boardAsked: string | null;
   select: (ptyId: string | null) => void;
   askDetail: () => void;
+  askBoard: (scope: string | null) => void;
   setRosterMode: (mode: CockpitRosterMode) => void;
   setStateFilter: (filter: CockpitStateFilter) => void;
   setSort: (sort: AgentSort) => void;
@@ -64,8 +69,10 @@ export const useCockpitStore = create<CockpitState>((set) => ({
   scopeFilter: null,
   lastClosedAt: null,
   detailAsked: false,
+  boardAsked: null,
   select: (selected) => set({ selected }),
   askDetail: () => set({ detailAsked: true }),
+  askBoard: (boardAsked) => set({ boardAsked }),
   setRosterMode: (rosterMode) => set({ rosterMode }),
   setStateFilter: (stateFilter) => set({ stateFilter }),
   setSort: (sort) => set({ sort }),

@@ -7,9 +7,9 @@
  * Three ideas are worth internalising before reading the types.
  *
  * **The PDF is a background plate, not the document.** A deck lives in its own
- * `*.eldeck.json` sidecar beside the base PDF. TeX regenerates that PDF on every
- * compile, so anything stored *inside* it dies the next time the author fixes a
- * typo. The sidecar survives arbitrarily many recompiles — and, being tracked
+ * `*.tabdeck.json` sidecar beside the base PDF (older decks: `*.eldeck.json`).
+ * TeX regenerates that PDF on every compile, so anything stored *inside* it dies
+ * the next time the author fixes a typo. The sidecar survives arbitrarily many recompiles — and, being tracked
  * text, it diffs, merges, and rides git lockstep to a remote host like any source
  * file.
  *
@@ -28,6 +28,8 @@
  * separate, purely cosmetic axis) and not an object (it never composites onto a
  * page).
  */
+
+import { isVideoPath } from "../mediaKinds";
 
 /** Bumped only for a change old readers cannot survive. `sidecar.ts` migrates. */
 export const DECK_VERSION = 1;
@@ -260,8 +262,9 @@ export type ObjectList = DeckObject[];
 /**
  * How an interstitial ends.
  *
- * `manual` loops until the presenter advances — the right default for a clip the
- * speaker talks over. `end` plays once and advances itself, for a short sting.
+ * `manual` waits for the presenter to advance — the right default for a clip the
+ * speaker talks over; it loops meanwhile unless `Interstitial.loop` is `false`.
+ * `end` plays once and advances itself, for a short sting.
  */
 export type InterstitialAdvance =
   | { on: "manual" }
@@ -269,8 +272,10 @@ export type InterstitialAdvance =
   | { on: "end-after"; loops: number };
 
 /**
- * A GIF that plays **between** the slide carrying it and the next one, as its own
- * step in the presentation sequence.
+ * A GIF or a video that plays **between** the slide carrying it and the next
+ * one, as its own step in the presentation sequence. The `src` extension decides
+ * which (`isVideoInterstitial`): there is no kind field, so an older build keeps
+ * the entry through a save.
  *
  * This exists because a TeX-generated PDF cannot carry animation at all: without
  * it the author has to alt-tab to a video player mid-talk. It hangs off a slide
@@ -279,7 +284,7 @@ export type InterstitialAdvance =
  */
 export interface Interstitial {
   id: string;
-  /** Project-relative path to the `.gif`. */
+  /** Project-relative path to the `.gif`, or to a video (see `isVideoInterstitial`). */
   src: string;
   /** `contain` letterboxes; `cover` fills and crops. */
   fit: "contain" | "cover";
@@ -287,18 +292,115 @@ export interface Interstitial {
   background: string;
   advance: InterstitialAdvance;
   /**
-   * 0-based frame used as the rail thumbnail, and written as a still page by the
+   * The still used as the rail thumbnail, and written as a still page by the
    * PDF export — a handout should show a placeholder where the animation was,
-   * not an unexplained jump.
+   * not an unexplained jump. For a GIF it is a 0-based frame index; for a video
+   * it is **milliseconds** into the clip. Always an integer, so an older build's
+   * `Math.round` keeps it.
    */
   poster: number;
+  /** Video only: trim start, ms into the file. Absent = 0. */
+  start?: number;
+  /** Video only: trim end, ms into the file (always after `start`). Absent = the file's end. */
+  end?: number;
+  /** Video only: play the clip's own sound. Absent = silent. */
+  sound?: boolean;
+  /**
+   * `false`: a `manual` clip plays once and holds its last frame until the
+   * presenter advances. Absent = it loops. Written only when off, so an older
+   * build reads the same file as looping. `end`/`end-after` ignore it.
+   */
+  loop?: false;
+}
+
+/**
+ * Passes a clip plays before it stops: `Infinity` = until the presenter
+ * advances. Only an `end`/`end-after` clip advances the talk when they are done.
+ */
+export function clipPasses(a: Pick<Interstitial, "advance" | "loop">): number {
+  const adv = a.advance;
+  if (adv.on === "end") return 1;
+  if (adv.on === "end-after") return Math.max(1, adv.loops);
+  return a.loop === false ? 1 : Infinity;
+}
+
+/**
+ * The colour of the words drawn on a clip's background while it loads or when
+ * it cannot play: dark on a light background, white on a dark one. Always
+ * white, they vanished on a white clip, and a projector showing "Loading
+ * animation" or the file that failed looked like an empty white screen.
+ */
+export function clipTextColor(background: string): string {
+  const m = /^#?([0-9a-f]{6})$/i.exec(background.trim());
+  if (!m) return "#fff";
+  const n = parseInt(m[1], 16);
+  const lum = (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+  return lum > 0.6 ? "#222" : "#fff";
+}
+
+/** True when the interstitial is a video, by its file extension. */
+export const isVideoInterstitial = (a: Pick<Interstitial, "src">): boolean =>
+  isVideoPath(a.src);
+
+/** A file that can play between two slides: a GIF or a video. */
+export const isClipPath = (path: string): boolean => /\.gif$/i.test(path) || isVideoPath(path);
+
+/**
+ * The clip a slide has once the file `src` is picked or dropped for it. A
+ * replacement keeps the interstitial's id, look and ending (so its identity
+ * survives), but a poster means a frame for a GIF and milliseconds for a video,
+ * and a trim belongs to one file: those start afresh.
+ */
+export function clipFromFile(prev: Interstitial | undefined, src: string): Interstitial {
+  const video = isVideoPath(src);
+  const keepPoster = prev != null && !video && !isVideoInterstitial(prev);
+  return {
+    id: prev?.id ?? newInterstitialId(),
+    src,
+    fit: prev?.fit ?? "contain",
+    background: prev?.background ?? "#000000",
+    advance: prev?.advance ?? { on: "manual" },
+    poster: keepPoster ? prev.poster : 0,
+    ...(video && prev?.sound ? { sound: true as const } : {}),
+  };
+}
+
+/** Give the slide `slideId` the file `src` as the clip that plays after it. */
+export function assignClip(slides: Slide[], slideId: string, src: string): Slide[] {
+  if (!slides.some((s) => s.id === slideId)) return slides;
+  return slides.map((s) => (s.id === slideId ? { ...s, after: clipFromFile(s.after, src) } : s));
+}
+
+/**
+ * Move the clip that plays after slide `fromId` to play after slide `toId`. A
+ * clip already there changes places with it, so a drop never loses one.
+ * Returns `slides` itself when there is nothing to move.
+ */
+export function moveClip(slides: Slide[], fromId: string, toId: string): Slide[] {
+  const from = slides.find((s) => s.id === fromId);
+  const to = slides.find((s) => s.id === toId);
+  if (!from?.after || !to || from === to) return slides;
+  const moved = from.after;
+  const back = to.after;
+  return slides.map((s) => {
+    if (s.id === toId) return { ...s, after: moved };
+    return s.id === fromId ? { ...s, after: back } : s;
+  });
 }
 
 // ---------------------------------------------------------------------------
 // Slides
 // ---------------------------------------------------------------------------
 
-/** Purely cosmetic page-replacement effect. Distinct from an interstitial. */
+/**
+ * Purely cosmetic page-replacement effect. Distinct from an interstitial.
+ *
+ * Every effect plays the new page OVER the page it replaces (`PresentedStop`
+ * keeps the outgoing one up until the new one is drawn and its effect is done):
+ * `fade` is a crossfade, so the parts two pages share stay perfectly still —
+ * which is what makes a Beamer overlay step, or an algorithm drawn as one PDF
+ * page per step, animate instead of blinking.
+ */
 export type Transition = "none" | "fade" | "push" | "wipe";
 
 /**
@@ -320,6 +422,16 @@ export interface SlideAnchor {
   page: number;
   line?: number;
   print?: string;
+  /**
+   * The Beamer frame (1-based, in the plate's order) this page belongs to, read
+   * from the `.nav` file the build leaves beside the PDF (`deckBase.loadBase`)
+   * and refreshed on every load, like `line`. Pages of one frame (`\pause`,
+   * `\only<2>`, `\uncover<3->`, an overlay-built algorithm) share it, which is
+   * what lets the presenter treat them as the steps of one slide rather than as
+   * slides of their own ({@link overlayLeads}). Absent for a PDF without a
+   * `.nav` (not Beamer, imported, or a stale `.nav`).
+   */
+  frame?: number;
 }
 
 export interface Slide {
@@ -670,6 +782,45 @@ export function lowerObjects(list: ObjectList, ids: readonly string[]): ObjectLi
   return out;
 }
 
+/**
+ * A new text box with the deck theme's type, in the middle of the page — what
+ * the desktop's Add text and the phone's ＋ Text both place. `id` is passed in
+ * so the caller can select the object it just added.
+ */
+export function textObjectAt(theme: DeckTheme, id: string): TextObject {
+  return {
+    id,
+    kind: "text",
+    text: "Text",
+    style: { ...theme.text },
+    padding: 2,
+    x: 0.3,
+    y: 0.45,
+    w: 0.4,
+    h: 0.1,
+    rot: 0,
+    opacity: 1,
+  };
+}
+
+/** A new rectangle in the theme's shape colours, as {@link textObjectAt}. */
+export function shapeObjectAt(theme: DeckTheme, id: string): ShapeObject {
+  return {
+    id,
+    kind: "shape",
+    shape: "rect",
+    fill: theme.shapeFill,
+    stroke: theme.shapeStroke,
+    strokeWidth: theme.shapeStrokeWidth,
+    x: 0.35,
+    y: 0.4,
+    w: 0.3,
+    h: 0.2,
+    rot: 0,
+    opacity: 1,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Align & distribute
 // ---------------------------------------------------------------------------
@@ -868,6 +1019,43 @@ export function moveSlides(
   return [...rest.slice(0, at), ...selected, ...rest.slice(at)];
 }
 
+/**
+ * A fresh-ided copy of `src` that backs the SAME base page: its own objects and
+ * its own interstitial. The caller inserts it right after the original.
+ */
+export function duplicateSlideOf(src: Slide): Slide {
+  return {
+    ...src,
+    id: newSlideId(),
+    objects: src.objects.map((o) => ({ ...o, id: newObjectId() })),
+    ...(src.after ? { after: { ...src.after, id: newInterstitialId() } } : {}),
+  };
+}
+
+/**
+ * Remove a slide from the deck the way the module's non-destructive contract
+ * wants ({@link DetachedLayer}): a slide with any content goes to
+ * `deck.detached` rather than into the bin, and its base page's fingerprint is
+ * pushed on `skippedPrints`, or `reconcile`'s "cover every base page" pass
+ * re-adds a blank slide for it on the next load. An unknown id is a no-op.
+ */
+export function removeSlideDurably(deck: Deck, slideId: string): Deck {
+  const victim = deck.slides.find((s) => s.id === slideId);
+  if (!victim) return deck;
+  const hasContent =
+    victim.objects.length > 0 || victim.notes.trim() !== "" || victim.after != null;
+  return {
+    ...deck,
+    slides: removeSlides(deck.slides, [victim.id]),
+    detached: hasContent
+      ? [...deck.detached, { from: victim.anchor, objects: victim.objects, notes: victim.notes }]
+      : deck.detached,
+    ...(victim.anchor.print
+      ? { skippedPrints: [...(deck.skippedPrints ?? []), victim.anchor.print] }
+      : {}),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Presentation sequence
 // ---------------------------------------------------------------------------
@@ -883,8 +1071,95 @@ export function moveSlides(
  * slide.
  */
 export type Stop =
-  | { kind: "slide"; slide: number; step: number }
-  | { kind: "interstitial"; slide: number };
+  | { kind: "slide"; slide: number; step: number; lead?: number }
+  | { kind: "interstitial"; slide: number; lead?: number };
+
+/**
+ * The slide a stop counts as, for "which slide are we on": the first slide of
+ * its Beamer frame when the stop's slide is a later overlay page of one
+ * (`Stop.lead`, set by {@link sequence} only then), else its own slide.
+ */
+export function stopGroup(stop: Stop): number {
+  return stop.lead ?? stop.slide;
+}
+
+/**
+ * For every slide, the index of the slide that **leads** its overlay run: the
+ * first of the consecutive talk slides showing pages of one Beamer frame
+ * (`anchor.frame`). A slide outside any run leads itself.
+ *
+ * Consecutive in the TALK: a skipped slide between two pages of a frame is not
+ * shown, so it does not split them. An interstitial does: a GIF between two
+ * pages makes them two moments of the talk. Skipped slides lead themselves.
+ */
+export function overlayLeads(deck: Pick<Deck, "slides">): number[] {
+  const out = deck.slides.map((_, i) => i);
+  let prev = -1;
+  deck.slides.forEach((s, i) => {
+    if (s.skip) return;
+    const p = prev >= 0 ? deck.slides[prev] : undefined;
+    if (
+      p &&
+      p.after == null &&
+      p.anchor.frame != null &&
+      p.anchor.frame === s.anchor.frame &&
+      // A duplicated slide shares its original's page: a copy, not a step.
+      p.anchor.page !== s.anchor.page
+    ) {
+      out[i] = out[prev];
+    }
+    prev = i;
+  });
+  return out;
+}
+
+/**
+ * For every slide, its step within its Beamer frame's overlay run — `{ step,
+ * steps }`, 1-based — or null when it is a frame of its own or kept out of the
+ * talk. What the editor's rail brackets and badges.
+ */
+export function overlaySteps(deck: Pick<Deck, "slides">): Array<{ step: number; steps: number } | null> {
+  const leads = overlayLeads(deck);
+  const count = new Map<number, number>();
+  const step = deck.slides.map((s, i) => {
+    if (s.skip) return 0;
+    const n = (count.get(leads[i]) ?? 0) + 1;
+    count.set(leads[i], n);
+    return n;
+  });
+  return deck.slides.map((s, i) => {
+    const steps = count.get(leads[i]) ?? 0;
+    return s.skip || steps < 2 ? null : { step: step[i], steps };
+  });
+}
+
+/**
+ * Where slide `slideIndex` sits in the talk, counted the way the speaker paces
+ * it: in **frames**, so a Beamer frame's overlay pages are one slide, and the
+ * page's place within its frame as `step` of `steps` (1-based; `steps` 1 for a
+ * slide outside any overlay run). `pos` is 0-based, `total` the frame count.
+ */
+export function talkFrame(
+  deck: Pick<Deck, "slides">,
+  slideIndex: number,
+): { pos: number; total: number; step: number; steps: number } {
+  const leads = overlayLeads(deck);
+  let pos = -1;
+  let total = 0;
+  let step = 0;
+  let steps = 0;
+  const lead = leads[slideIndex];
+  deck.slides.forEach((s, i) => {
+    if (s.skip) return;
+    if (leads[i] === i) total += 1;
+    if (i === lead) pos = total - 1;
+    if (leads[i] === lead) {
+      steps += 1;
+      if (i === slideIndex) step = steps;
+    }
+  });
+  return { pos, total, step, steps: Math.max(1, steps) };
+}
 
 /** The highest build step on a slide; 0 when nothing is animated. */
 export function maxBuildStep(slide: Slide): number {
@@ -900,13 +1175,15 @@ export function maxBuildStep(slide: Slide): number {
  */
 export function sequence(deck: Deck): Stop[] {
   const out: Stop[] = [];
+  const leads = overlayLeads(deck);
   deck.slides.forEach((s, i) => {
     if (s.skip) return;
+    const lead = leads[i] !== i ? { lead: leads[i] } : {};
     const steps = maxBuildStep(s);
     for (let step = 0; step <= steps; step += 1) {
-      out.push({ kind: "slide", slide: i, step });
+      out.push({ kind: "slide", slide: i, step, ...lead });
     }
-    if (s.after) out.push({ kind: "interstitial", slide: i });
+    if (s.after) out.push({ kind: "interstitial", slide: i, ...lead });
   });
   return out;
 }

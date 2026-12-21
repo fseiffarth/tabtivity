@@ -94,6 +94,7 @@ vi.mock("../../stores/timer", () => ({
 }));
 
 vi.mock("../../components/layout/HeaderBar", () => ({ HeaderBar: () => null }));
+vi.mock("../../components/layout/StatusBar", () => ({ StatusBar: () => null }));
 vi.mock("../../components/layout/CenterPanel", () => ({ CenterPanel: () => null }));
 vi.mock("../../components/layout/ProjectSwitcher", () => ({ ProjectSwitcher: () => null }));
 vi.mock("../../components/layout/SidePanel", () => ({ SidePanel: () => null }));

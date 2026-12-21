@@ -1672,6 +1672,7 @@ label.settings-toggle-card-row {
    identically in a dialog or a menu. New menus with a form: add `menu-form` to
    the form container. */
 .project-dialog label,
+.project-dialog .project-tags-field,
 .menu-form label {
   display: flex;
   flex-direction: column;

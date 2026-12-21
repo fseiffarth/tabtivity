@@ -10,7 +10,7 @@ export interface AttachTile {
   /** What the tile adds, in a sentence: the tile's tooltip. */
   hint: string;
   /** Picks the tile's colour (`.attach-tile-<tone>`). */
-  tone: "camera" | "gallery" | "files" | "desktop" | "project";
+  tone: "camera" | "gallery" | "scan" | "files" | "desktop" | "project";
   icon: ReactNode;
   /** Its row in the untested register (`src/lib/untested.ts`). */
   untested?: string;

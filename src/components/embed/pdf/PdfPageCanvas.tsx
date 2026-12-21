@@ -20,6 +20,7 @@ import { loadPageFields, paintStoredValues, type FormValue, type PdfFormField } 
 import type { FieldFocus } from "./usePdfForm";
 import type { PdfWordPhrase } from "../../../lib/viewers/tex/reverseWord";
 import { glyphsAtPoint } from "../../../lib/viewers/tex/reverseMath";
+import { renderOffFrames } from "../../../lib/viewers/pdfRender";
 import { clickedPdfWord } from "./clickedWord";
 import { PdfTextLayer } from "./PdfTextLayer";
 import { PdfSelectionBar, selectionBarPos } from "./PdfSelectionBar";
@@ -521,7 +522,7 @@ export function PdfPageCanvas({
       if (off && offCtx) {
         off.width = w;
         off.height = h;
-        task = page.render({ canvas: off, canvasContext: offCtx, viewport, annotationMode: ANNOT_MODE });
+        task = renderOffFrames(page, { canvas: off, canvasContext: offCtx, viewport, annotationMode: ANNOT_MODE });
         try {
           await task.promise;
         } catch {
@@ -549,7 +550,7 @@ export function PdfPageCanvas({
         canvas.height = h;
         canvas.style.width = `${viewport.width / dpr}px`;
         canvas.style.height = `${viewport.height / dpr}px`;
-        task = page.render({ canvas, canvasContext: ctx, viewport, annotationMode: ANNOT_MODE });
+        task = renderOffFrames(page, { canvas, canvasContext: ctx, viewport, annotationMode: ANNOT_MODE });
         try {
           await task.promise;
         } catch {

@@ -2,7 +2,7 @@ use super::{
     AgentTabPrompt, AgentTabPrompts, AgentTabSchedules, AgentTabStatus, AgentTabTiming, ClosedAgentTab, DesktopRequest,
     DesktopResponse, git_dot, MobileAlertItem,
     MobileAlertsSnapshot, MobileMarkupAnswer,
-    MobileMailView, MobilePromptInput, MobileScheduleInput, PromptMutation, ScheduleMutation, SyncOp,
+    MobileMailView, MobilePromptInput, MobileScheduleInput, PresentAction, PromptMutation, ScheduleMutation, SyncOp,
 };
 use crate::schema::AgentScheduleRule;
 use serde_json::json;
@@ -1336,4 +1336,105 @@ fn an_api_key_row_carries_its_budget_flag_and_nothing_more() {
         serde_json::to_value(&api_key).expect("serialize"),
         json!([{"agent_id": "a1"}, {"agent_id": "a2", "budget_reached": true}])
     );
+}
+
+/// The Mobile host asks the window for the markup asks it holds: by raw
+/// project ids (an internal socket, never the browser API), the markup
+/// handle left out for a whole project; the answer carries the window's
+/// `AskView`s as they are, which the sidecar filters before anything crosses.
+#[test]
+fn markup_asks_ask_the_window_by_project_and_read_its_views() {
+    let whole = DesktopRequest::MarkupAsks { request_id: "r-asks".into(), project_ids: vec!["raw-project".into()], markup_id: None };
+    assert_eq!(whole.request_id(), "r-asks");
+    assert!(!whole.is_mutation());
+    let json = serde_json::to_value(&whole).expect("serialize");
+    assert_eq!(json, serde_json::json!({ "type": "markup_asks", "request_id": "r-asks", "project_ids": ["raw-project"] }));
+    let one: DesktopRequest = serde_json::from_value(serde_json::json!({
+        "type": "markup_asks", "request_id": "r", "project_ids": [], "markup_id": "mk-0123abcd",
+    }))
+    .expect("decode");
+    assert!(matches!(one, DesktopRequest::MarkupAsks { markup_id: Some(ref id), .. } if id == "mk-0123abcd"));
+    assert!(serde_json::from_value::<DesktopRequest>(serde_json::json!({ "type": "markup_asks", "request_id": "r", "project_ids": [], "path": "x" })).is_err());
+    let answer: DesktopResponse = serde_json::from_value(serde_json::json!({
+        "status": "markup_asks",
+        "projects": { "raw-project": [{
+            "id": "ask-0123456789abcdef", "markup": "mk-0123abcd", "file": "docs/draft.pdf", "fileName": "draft.pdf",
+            "createdAt": "2026-12-16T10:00:00+01:00", "asker": { "scheduleTargetId": "t-1" },
+            "questions": [{ "question": "Which?", "options": [{ "label": "a" }, { "label": "b" }], "multiSelect": false }],
+        }] },
+    }))
+    .expect("decode the answer");
+    let DesktopResponse::MarkupAsks { projects } = answer else { panic!("asks") };
+    assert_eq!(projects["raw-project"][0].asker.schedule_target_id, "t-1");
+    let empty: DesktopResponse = serde_json::from_value(serde_json::json!({ "status": "markup_asks" })).expect("none");
+    assert!(matches!(empty, DesktopResponse::MarkupAsks { ref projects } if projects.is_empty()));
+}
+
+#[test]
+fn the_clicker_kinds_round_trip_with_the_short_deadlines_and_one_mutation() {
+    let state = DesktopRequest::PresentState { request_id: "r1".into(), project_id: "raw-project".into() };
+    assert_eq!(state.request_id(), "r1");
+    let json = serde_json::to_value(&state).expect("serialize state");
+    assert_eq!(json, serde_json::json!({ "type": "present_state", "request_id": "r1", "project_id": "raw-project" }));
+    // A read, polled each second while the clicker is open.
+    assert!(!state.is_mutation());
+    assert_eq!(state.response_timeout(), std::time::Duration::from_secs(3));
+    assert_eq!(state.desktop_timeout(), std::time::Duration::from_secs(2));
+
+    let step = DesktopRequest::PresentStep {
+        request_id: "r2".into(),
+        project_id: "raw-project".into(),
+        talk: "0b9e6f9a-1c2d-4e3f-8a4b-5c6d7e8f9a0b".into(),
+        action: PresentAction::NextSlide,
+        from: Some(4),
+    };
+    assert_eq!(step.request_id(), "r2");
+    assert!(step.is_mutation(), "a press changes what the presenter shows");
+    assert_eq!(step.response_timeout(), std::time::Duration::from_secs(3));
+    assert_eq!(step.desktop_timeout(), std::time::Duration::from_secs(2));
+    let json = serde_json::to_value(&step).expect("serialize step");
+    assert_eq!(json["type"], "present_step");
+    assert_eq!(json["action"], "next_slide");
+    assert_eq!(json["from"], 4);
+    let restored: DesktopRequest = serde_json::from_value(json.clone()).expect("round-trip step");
+    assert!(matches!(restored, DesktopRequest::PresentStep { action: PresentAction::NextSlide, from: Some(4), .. }));
+    // No stop named: the key is left out, and read back as none.
+    let unnamed = DesktopRequest::PresentStep {
+        request_id: "r3".into(), project_id: "p".into(), talk: "t".into(), action: PresentAction::Black, from: None,
+    };
+    let json = serde_json::to_value(&unnamed).expect("serialize unnamed");
+    assert!(json.get("from").is_none(), "{json}");
+    assert!(serde_json::from_value::<DesktopRequest>(json).is_ok());
+    // Only the five actions, and nothing else on the request.
+    for action in ["next", "prev", "next_slide", "prev_slide", "black"] {
+        let ok = serde_json::json!({ "type": "present_step", "request_id": "r", "project_id": "p", "talk": "t", "action": action });
+        assert!(serde_json::from_value::<DesktopRequest>(ok).is_ok(), "{action}");
+    }
+    for action in ["end", "goto", "grid", "escape", "Next"] {
+        let bad = serde_json::json!({ "type": "present_step", "request_id": "r", "project_id": "p", "talk": "t", "action": action });
+        assert!(serde_json::from_value::<DesktopRequest>(bad).is_err(), "{action}");
+    }
+    let mut hostile = serde_json::to_value(&step).unwrap();
+    hostile["path"] = "talks/x.tabdeck.json".into();
+    assert!(serde_json::from_value::<DesktopRequest>(hostile).is_err());
+
+    // The window's answer: camelCase talks; fields an older window leaves out
+    // read as zero, and one it adds is dropped.
+    let answer: DesktopResponse = serde_json::from_value(serde_json::json!({
+        "status": "present_state",
+        "talks": [{ "id": "abc", "name": "talk.tabdeck.json", "slide": 2, "total": 9, "step": 1, "steps": 3, "overlay": 2, "overlays": 4,
+                    "stop": 5, "notes": "say hi", "black": true, "elapsedMs": 61000, "paused": false, "future": 1 },
+                   { "id": "bare" }]
+    }))
+    .expect("present_state");
+    let DesktopResponse::PresentState { talks } = &answer else { panic!("{answer:?}") };
+    assert_eq!((talks[0].slide, talks[0].total, talks[0].overlay, talks[0].elapsed_ms, talks[0].black), (2, 9, Some(2), 61000, true));
+    assert_eq!((talks[1].total, talks[1].overlay, talks[1].notes.as_str()), (0, None, ""));
+    let shown = serde_json::to_value(&talks[0]).unwrap();
+    assert_eq!(shown["elapsedMs"], 61000);
+    assert!(shown.get("elapsed_ms").is_none());
+    let bare = serde_json::to_value(&talks[1]).unwrap();
+    assert!(bare.get("overlay").is_none() && bare.get("overlays").is_none(), "{bare}");
+    let refused: DesktopResponse = serde_json::from_value(serde_json::json!({ "status": "error", "code": "not_presenting", "message": "gone" })).expect("error");
+    assert!(matches!(refused, DesktopResponse::Error { ref code, .. } if code == "not_presenting"));
 }

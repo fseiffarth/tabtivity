@@ -5,7 +5,7 @@
  * text size. Nothing here touches React.
  */
 import { useT } from "../../../lib/i18n";
-import { LEADING, markBox, noteAt, textBox, type PageLayer, type StepInfo, type TextMark } from "../../../../mobile-web/src/markup/layer";
+import { LEADING, markBox, noteAt, textBox, type Mark, type PageLayer, type StepInfo, type TextMark } from "../../../../mobile-web/src/markup/layer";
 
 /** The font a note is drawn in (`rasterize.ts` `drawMark`). */
 export function noteFont(size: number): string {
@@ -58,6 +58,13 @@ export function noteBox(mark: TextMark): [number, number, number, number] {
   return [x, y, noteWidth(mark), h];
 }
 
+/** One mark's corners, a note taken as drawn: `[x0, y0, x1, y1]` — not
+ * `markBox`'s `[x, y, w, h]`. */
+export function markOutline(mark: Mark): [number, number, number, number] {
+  const [x, y, w, h] = mark.kind === "text" ? noteBox(mark) : markBox(mark);
+  return [x, y, x + w, y + h];
+}
+
 /** The selected marks' box together (`selectionBox`), with each note taken as
  * drawn: `[x0, y0, x1, y1]`, or `null`. */
 export function outlineBox(page: PageLayer | undefined, indices: readonly number[]): [number, number, number, number] | null {
@@ -65,8 +72,8 @@ export function outlineBox(page: PageLayer | undefined, indices: readonly number
   for (const i of indices) {
     const mark = page?.marks[i];
     if (!mark) continue;
-    const [x, y, w, h] = mark.kind === "text" ? noteBox(mark) : markBox(mark);
-    x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x + w); y1 = Math.max(y1, y + h);
+    const [mx0, my0, mx1, my1] = markOutline(mark);
+    x0 = Math.min(x0, mx0); y0 = Math.min(y0, my0); x1 = Math.max(x1, mx1); y1 = Math.max(y1, my1);
   }
   return x0 <= x1 ? [x0, y0, x1, y1] : null;
 }

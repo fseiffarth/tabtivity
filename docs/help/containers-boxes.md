@@ -75,7 +75,7 @@ box's projects and takes the box's colour, and the selected pill shows a ✕.
 The ✕, **All projects** in the ▣ list, and the first row of the header search
 all leave again, back to the project you were on. In the list a ✓ marks the
 box you are in and bold marks the box the strip shows. On a narrow window the
-pills fold into the logo's list, and its ▾ counts them as **▾ +N**. Ctrl+Shift+PageDown/PageUp
+pills fold into the logo's list, and its ▾ counts them as **+N ▾**. Ctrl+Shift+PageDown/PageUp
 walk home → each box → back to the project you came from. Clicking a coloured
 swatch on a project's pill opens that box.
 
@@ -96,7 +96,7 @@ swatch on a project's pill opens that box.
   The `⋯` on a header offers Files/Git, the file manager, project settings,
   **Open as tab**, **Fold the other projects** and **Open all projects**; the search field above the sections searches every open
   project; drag a header's grip to reorder the projects.
-- The box pill's status bars count the agents of the box and of its member
+- The box pill's status dots count the agents of the box and of its member
   projects.
 
 **Find and manage.** Focusing the header search lists your boxes (and, inside a
@@ -105,7 +105,8 @@ Ctrl+K has a **Boxes** group, **New box…**, **Show all projects** (inside a
 box) and **Add (current project) to (box)**. Right-click a box pill for Open, Rename,
 **Edit box…** (the box sheet: name, colour, projects, folder, phone access, and
 **Dissolve box…**), Members, **Hide its projects from All projects** (the box's
-own row still shows them) or **Dissolve box…**. A popout window that shows a
+own row still shows them), **Export box…** (the box, its projects, folder files,
+tabs and conversations in one file; see `project-transfer`) or **Dissolve box…**. A popout window that shows a
 box carries its name and colour in the title bar. With four or more projects
 and no box, a hint points at the **+ Box** pill; the lesson "Group projects
 into a box" (Help → Lessons) walks through all of this.

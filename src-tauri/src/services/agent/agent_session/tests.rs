@@ -1040,6 +1040,19 @@ fn the_powershell_hook_records_background_task_ids() {
     assert!(body[at..].contains("-Tail 15"));
 }
 
+/// The PowerShell twin holds the conversation's open dialog over a subagent's
+/// `working` like the POSIX one; its text checked on every OS.
+#[test]
+fn the_powershell_hook_holds_the_question_over_a_subagents_work() {
+    let body = powershell_hook_script_body(r"C:\live", "app.exe");
+    let flag = body.find("$sub = $head.Contains('\"agent_id\"')").expect("the subagent flag");
+    let at = body.find("$asking = $rec + '.asking'").expect("the asking block");
+    let turn_write = body.rfind("[IO.File]::WriteAllText(($rec + '.turn')").unwrap();
+    assert!(flag < at && at < turn_write, "read before, and decided before the turn record");
+    assert!(body[..at].rfind("switch ($event) {").is_some_and(|switch| switch < at), "after the turn word");
+    assert!(body[at..turn_write].contains("if (($turn -eq 'working') -and (Test-Path -LiteralPath $asking)) { $turn = '' }"));
+}
+
 #[cfg(windows)]
 #[test]
 fn the_powershell_hook_writes_the_bg_record() {
@@ -1075,6 +1088,64 @@ fn the_powershell_hook_writes_the_bg_record() {
         std::fs::read_to_string(live.join(format!("{uid}.turn"))).unwrap().split(' ').next(),
         Some("working")
     );
+}
+
+/// Codex's "Approve for me" picked in the session lives only in its rollout
+/// (0.177.4 on Windows, 2026-12-15): its approval requests go to the reviewer
+/// agent, so they must not light the tab as a question; the rollout's last
+/// word outranks the config, and the JSON-escaped Windows path is read.
+#[cfg(windows)]
+#[test]
+fn the_powershell_hook_reads_codex_auto_review_from_the_rollout() {
+    let dir = tempfile::tempdir().unwrap();
+    let live = dir.path().join("live");
+    let codex_home = dir.path().join("codex-home");
+    std::fs::create_dir_all(&codex_home).unwrap();
+    let script = dir.path().join("hook.ps1");
+    std::fs::write(&script, powershell_hook_script_body(&live.to_string_lossy(), "app.exe")).unwrap();
+    let uid = "88888888-8888-4888-8888-888888888888";
+    let sid = "01a279cc-2d2b-7f13-b1af-f6d2f040b87c";
+    let rollout = dir.path().join("rollout.jsonl");
+    let json_path = rollout.to_string_lossy().replace('\\', "\\\\");
+    let run = |event: &str, extra: &str| {
+        use std::io::Write;
+        let mut child = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+            .arg(&script)
+            .env(crate::app_env!("TAB_UID"), uid)
+            .env(crate::app_env!("TAB_AGENT"), "codex")
+            .env("CODEX_HOME", &codex_home)
+            // Set when the tests run under Claude Code: the hook then drops a
+            // Codex tab's events as a nested Claude's.
+            .env_remove("CLAUDECODE")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let payload = format!(r#"{{"session_id":"{sid}","hook_event_name":"{event}"{extra}}}"#);
+        child.stdin.take().unwrap().write_all(payload.as_bytes()).unwrap();
+        assert!(child.wait().unwrap().success());
+    };
+    let turn = || {
+        std::fs::read_to_string(live.join(format!("{uid}.turn"))).unwrap_or_default().split(' ').next().unwrap_or("").to_string()
+    };
+    let context = |reviewer: &str| format!(r#"{{"type":"turn_context","payload":{{"approvals_reviewer":"{reviewer}"}}}}"#);
+    let quoted = r#"{"type":"response_item","payload":{"output":"{\"approvals_reviewer\":\"auto_review\"}"}}"#;
+    let ask = format!(r#","tool_name":"Bash","transcript_path":"{json_path}""#);
+    run("SessionStart", r#","source":"startup""#);
+    for (config, rows, asks) in [
+        ("", vec![context("auto_review")], false),
+        ("approvals_reviewer = \"auto_review\"\n", vec![context("auto_review"), context("user")], true),
+        ("", vec![context("auto_review"), quoted.to_string()], false),
+        ("", vec![quoted.to_string()], true),
+        ("approvals_reviewer = \"auto_review\"\n", vec![quoted.to_string()], false),
+    ] {
+        std::fs::write(codex_home.join("config.toml"), config).unwrap();
+        std::fs::write(&rollout, rows.join("\n") + "\n").unwrap();
+        run("UserPromptSubmit", "");
+        run("PermissionRequest", &ask);
+        assert_eq!(turn(), if asks { "decision" } else { "working" }, "{config} {rows:?}");
+    }
 }
 
 /// `/fork` starts a thread with no `SessionStart` the matcher lets through, so
@@ -1207,6 +1278,45 @@ fn phone_hint_only_reaches_a_scoped_claude_or_codex_session_start() {
         let out = child.wait_with_output().unwrap();
         assert!(out.status.success());
         assert_eq!(String::from_utf8_lossy(&out.stdout).contains(concat!(crate::app_slug!(), "-send <file>")), expected, "{agent} {scoped} {sid} {event}");
+    }
+}
+
+/// A container tab whose route to the tab messages lane works (the socket
+/// variable is set only then) is told how to use it at `SessionStart`, in Claude
+/// and Codex too: the fixed sentence of `agent_hint`, after the usual hint, and
+/// nowhere else (not without the variable, not outside a scoped tab, not on
+/// another event).
+#[cfg(unix)]
+#[test]
+fn the_container_sentence_rides_session_start_only_where_the_route_works() {
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("hook.sh");
+    std::fs::write(&script, posix_hook_script_body(&dir.path().join("live").to_string_lossy())).unwrap();
+    let container = crate::services::agent_hint::CONTAINER_TABS_HINT;
+    let send = concat!(crate::app_slug!(), "-send <file>");
+    assert!(!container.contains('\''), "it sits in a single-quoted literal");
+    for agent in ["claude", "codex"] {
+        for (socket, scoped, event, expect_send, expect_container) in [
+            (Some("/run/x-tabs/tabs.sock"), true, "SessionStart", true, true),
+            (None, true, "SessionStart", true, false),
+            (Some(""), true, "SessionStart", true, false),
+            (Some("/run/x-tabs/tabs.sock"), false, "SessionStart", false, false),
+            (Some("/run/x-tabs/tabs.sock"), true, "Stop", false, false),
+        ] {
+            let mut cmd = std::process::Command::new("sh");
+            cmd.arg(&script).env_clear().env("PATH", std::env::var_os("PATH").unwrap_or_default())
+                .env(crate::app_env!("TAB_UID"), "aaaa").env(crate::app_env!("TAB_AGENT"), agent)
+                .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped());
+            if scoped { cmd.env(crate::app_env!("PROJECT_DIR"), dir.path()); }
+            if let Some(socket) = socket { cmd.env(crate::app_env!("TABS_MCP_SOCKET"), socket); }
+            let mut child = cmd.spawn().unwrap();
+            write!(child.stdin.take().unwrap(), "{{\"session_id\":\"aaaa\",\"hook_event_name\":\"{event}\",\"source\":\"startup\"}}").unwrap();
+            let out = child.wait_with_output().unwrap();
+            assert!(out.status.success());
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert_eq!((text.contains(send), text.contains(container)), (expect_send, expect_container), "{agent} {socket:?} {scoped} {event}: {text}");
+        }
     }
 }
 
@@ -1728,6 +1838,26 @@ fn hook_script_records_the_turn_state_for_the_tabs_own_session_only() {
     assert_eq!(turn().as_deref(), Some("decision"));
     run_hook(&script, &live, uid, claude, true, &ev(uid, "PostToolUse", r#","tool_name":"AskUserQuestion""#));
     assert_eq!(turn().as_deref(), Some("working"));
+    // A background subagent's tool calls fire the tab's hook too (its payload
+    // names its `agent_id` before the event): they must not write over the
+    // question the tab's own conversation has open, only its answer ends it.
+    let sub = |event: &str, extra: &str| {
+        format!(r#"{{"session_id":"{uid}","agent_id":"a615","agent_type":"general-purpose","hook_event_name":"{event}"{extra}}}"#)
+    };
+    let asking = live.join(format!("{uid}{}", crate::services::agent_turn::ASKING_SUFFIX));
+    run_hook(&script, &live, uid, claude, true, &ev(uid, "PermissionRequest", ask));
+    assert!(asking.exists());
+    run_hook(&script, &live, uid, claude, true, &sub("PostToolUse", r#","tool_name":"Bash""#));
+    assert_eq!(turn().as_deref(), Some("decision"), "a subagent's work leaves the question standing");
+    run_hook(&script, &live, uid, claude, true, &ev(uid, "PostToolUse", r#","tool_name":"AskUserQuestion""#));
+    assert_eq!(turn().as_deref(), Some("working"));
+    assert!(!asking.exists());
+    // A subagent's own approval is a decision too, and its answer is work again.
+    run_hook(&script, &live, uid, claude, true, &sub("PermissionRequest", r#","tool_name":"Bash""#));
+    assert_eq!(turn().as_deref(), Some("decision"));
+    assert!(!asking.exists());
+    run_hook(&script, &live, uid, claude, true, &sub("PostToolUse", r#","tool_name":"Bash""#));
+    assert_eq!(turn().as_deref(), Some("working"));
     // Claude's other dialog notices that wait on the user.
     for ntype in ["elicitation_dialog", "elicitation_url_dialog", "agent_needs_input"] {
         run_hook(&script, &live, uid, claude, true, &ev(uid, "PostToolUse", ""));
@@ -1869,6 +1999,34 @@ fn hook_script_records_the_turn_state_for_the_tabs_own_session_only() {
         run_hook_with(&script, &live, codex_uid, Some("codex"), false, &home_env, &ev(codex_id, "PermissionRequest", approval));
         assert_eq!(cturn().as_deref(), Some(if asks { "decision" } else { "working" }), "{config}");
     }
+    // "Approve for me" picked in the session (at its start or in
+    // /permissions) never reaches the config, only the rollout's rows
+    // (0.177.4, 2026-12-15): their last word wins over the config either way,
+    // and a field quoted in a tool's output (escaped there) is no word.
+    let rollout = tmp.join("rollout.jsonl");
+    let with_rollout = format!(r#"{approval},"transcript_path":"{}""#, rollout.to_str().unwrap());
+    let context = |reviewer: &str| {
+        format!(r#"{{"type":"turn_context","payload":{{"approval_policy":"on-request","approvals_reviewer":"{reviewer}"}}}}"#)
+    };
+    let settings = |reviewer: &str| {
+        format!(r#"{{"type":"event_msg","payload":{{"type":"thread_settings_applied","thread_settings":{{"approvals_reviewer":"{reviewer}"}}}}}}"#)
+    };
+    let quoted = r#"{"type":"response_item","payload":{"type":"function_call_output","output":"{\"approvals_reviewer\":\"auto_review\"}"}}"#;
+    for (config, rows, asks) in [
+        ("approvals_reviewer = \"user\"\n", vec![context("auto_review")], false),
+        ("", vec![context("auto_review"), quoted.to_string()], false),
+        ("", vec![context("auto_review"), settings("user")], true),
+        ("approvals_reviewer = \"auto_review\"\n", vec![context("user")], true),
+        ("", vec![r#"{"type":"turn_context","payload":{}}"#.to_string(), quoted.to_string()], true),
+        ("approvals_reviewer = \"auto_review\"\n", vec![quoted.to_string()], false),
+    ] {
+        std::fs::write(codex_home.join("config.toml"), config).unwrap();
+        std::fs::write(&rollout, rows.join("\n") + "\n").unwrap();
+        run_hook(&script, &live, codex_uid, Some("codex"), false, &ev(codex_id, "UserPromptSubmit", ""));
+        run_hook_with(&script, &live, codex_uid, Some("codex"), false, &home_env, &ev(codex_id, "PermissionRequest", &with_rollout));
+        assert_eq!(cturn().as_deref(), Some(if asks { "decision" } else { "working" }), "{config} {rows:?}");
+    }
+    std::fs::write(codex_home.join("config.toml"), "").unwrap();
     run_hook(&script, &live, codex_uid, Some("codex"), false, &ev(codex_id, "PostToolUse", r#","tool_name":"Bash""#));
     // An async question (`request_user_input_async`, the shapes 0.169.0 sent):
     // the turn works on, but reads as a question until the reply names the
@@ -3349,11 +3507,14 @@ fn the_probe_home_never_counts_in_the_codex_hook_state() {
 }
 
 /// A sibling tab's message (`tabs_mcp`) leaves an empty `.mail` marker; the
-/// next real prompt of a Claude tab holding the tabs lane carries the fixed
-/// notice and spends it. A session command does not; no lane, no notice.
+/// next real prompt of a Claude or Codex tab holding the tabs lane carries the
+/// fixed notice and spends it, and so does the next finished tool (PostToolUse,
+/// as a JSON reply: the bare word is not taken there). A session command does
+/// not; no lane, no notice; no marker, no output; a subagent's own tool leaves
+/// the marker for the tab's agent.
 #[cfg(unix)]
 #[test]
-fn mail_notice_rides_the_next_prompt_once_and_spends_the_marker() {
+fn mail_notice_rides_the_next_prompt_or_tool_once_and_spends_the_marker() {
     use std::io::Write;
     let dir = tempfile::tempdir().unwrap();
     let live = dir.path().join("live");
@@ -3363,7 +3524,9 @@ fn mail_notice_rides_the_next_prompt_once_and_spends_the_marker() {
     let uid = "22222222-2222-4222-8222-222222222222";
     let marker = live.join(format!("{uid}{}", crate::services::agent_turn::MAIL_SUFFIX));
     let notice = crate::services::tabs_mcp::NOTICE;
-    let run = |agent: &str, lane: bool, payload: String| -> bool {
+    let mid = crate::services::agent_turn::mail_hook_json_post_tool();
+    // The hook's whole stdout.
+    let run = |agent: &str, lane: bool, payload: String| -> String {
         let mut cmd = std::process::Command::new("sh");
         cmd.arg(&script).env_clear().env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env(crate::app_env!("TAB_UID"), uid).env(crate::app_env!("TAB_AGENT"), agent)
@@ -3373,21 +3536,53 @@ fn mail_notice_rides_the_next_prompt_once_and_spends_the_marker() {
         child.stdin.take().unwrap().write_all(payload.as_bytes()).unwrap();
         let out = child.wait_with_output().unwrap();
         assert!(out.status.success());
-        String::from_utf8_lossy(&out.stdout).contains(notice)
+        String::from_utf8_lossy(&out.stdout).into_owned()
     };
     let prompt = |text: &str| format!(r#"{{"session_id":"{uid}","hook_event_name":"UserPromptSubmit","prompt":"{text}"}}"#);
     let stop = format!(r#"{{"session_id":"{uid}","hook_event_name":"Stop"}}"#);
+    let tool = format!(r#"{{"session_id":"{uid}","hook_event_name":"PostToolUse","tool_name":"Bash"}}"#);
+    let sub_tool = format!(r#"{{"session_id":"{uid}","agent_id":"a1","agent_type":"x","hook_event_name":"PostToolUse","tool_name":"Bash"}}"#);
+    let sub_early = format!(r#"{{"session_id":"{uid}","hook_event_name":"PostToolUse","tool_name":"Task","tool_response":"\"agent_id\""}}"#);
+    let says = |out: &str| out.contains(notice);
 
-    assert!(!run("claude", true, prompt("no mail yet")));
+    // No marker, no output: for every event and CLI.
+    for agent in ["claude", "codex"] {
+        for payload in [prompt("no mail yet"), tool.clone(), stop.clone()] {
+            assert_eq!(run(agent, true, payload), "", "{agent}");
+        }
+    }
     std::fs::write(&marker, b"").unwrap();
-    assert!(!run("claude", true, stop.clone()), "only a prompt carries it");
-    assert!(!run("claude", true, prompt("/clear")), "a session command does not spend it");
-    assert!(!run("claude", false, prompt("no lane")), "no lane, no notice");
-    assert!(!run("codex", true, prompt("not claude")));
+    assert!(!says(&run("claude", true, stop.clone())), "only a prompt or a tool carries it");
+    assert!(!says(&run("claude", true, prompt("/clear"))), "a session command does not spend it");
+    assert!(!says(&run("claude", false, prompt("no lane"))), "no lane, no notice");
+    assert!(!says(&run("claude", false, tool.clone())), "no lane, no notice mid-turn");
+    assert!(!says(&run("vibe", true, prompt("not a hint CLI"))), "a CLI whose probe did not pass");
+    assert!(!says(&run("gemini", true, tool.clone())));
+    assert!(!says(&run("claude", true, sub_tool.clone())), "a subagent's tool");
     assert!(marker.exists());
-    assert!(run("claude", true, prompt("next task")));
+    // The next prompt (Claude), once per marker.
+    assert_eq!(run("claude", true, prompt("next task")), format!("{notice}\n"));
     assert!(!marker.exists(), "spent");
-    assert!(!run("claude", true, prompt("and again")), "once per marker");
+    assert_eq!(run("claude", true, prompt("and again")), "");
+    // The next finished tool: the JSON reply, byte for byte, once.
+    std::fs::write(&marker, b"").unwrap();
+    assert_eq!(run("claude", true, tool.clone()), format!("{mid}\n"));
+    assert!(!marker.exists());
+    assert_eq!(run("claude", true, tool.clone()), "");
+    // Codex takes both too.
+    std::fs::write(&marker, b"").unwrap();
+    assert_eq!(run("codex", true, tool.clone()), format!("{mid}\n"));
+    std::fs::write(&marker, b"").unwrap();
+    assert_eq!(run("codex", true, prompt("next task")), format!("{notice}\n"));
+    // `agent_id` anywhere but the header (here a tool's own text) is not a subagent.
+    std::fs::write(&marker, b"").unwrap();
+    assert_eq!(run("claude", true, sub_early), format!("{mid}\n"));
+    // The JSON is the one fixed sentence and nothing else.
+    let v: serde_json::Value = serde_json::from_str(&mid).unwrap();
+    assert_eq!(v["hookSpecificOutput"]["additionalContext"], notice);
+    assert_eq!(v["hookSpecificOutput"]["hookEventName"], "PostToolUse");
+    assert_eq!(v.as_object().unwrap().len(), 1);
+    assert_eq!(v["hookSpecificOutput"].as_object().unwrap().len(), 2);
 }
 
 #[test]
@@ -3401,9 +3596,21 @@ fn both_hook_twins_carry_the_mail_block() {
     for body in [posix, ps] {
         assert!(body.contains("tabs_mcp::NOTICE") && body.contains("agent_turn::MAIL_SUFFIX"), "{body}");
         assert!(body.contains("_TABS_MCP_URL") && body.contains("{mail_suffix}") && body.contains("'{notice}'"));
+        // The mid-turn reply, from the one builder both twins share, in both CLIs' branches.
+        assert!(body.contains("'{mid_turn}'") && body.contains("mail_hook_json_post_tool()"), "{body}");
+        assert!(body.contains("'PostToolUse'") || body.contains("PostToolUse)"), "{body}");
+        assert!(body.contains("claude") && body.contains("codex") && body.contains("agent_id"), "{body}");
     }
+    // The twins print the same two strings: both are single-quoted literals made from one builder.
     let notice = crate::services::tabs_mcp::NOTICE;
+    let mid = crate::services::agent_turn::mail_hook_json_post_tool();
     assert!(!notice.contains('\'') && !notice.contains('\n'));
+    assert!(!mid.contains('\'') && !mid.contains('\n'), "{mid}");
+    // The rendered PowerShell body holds both literals verbatim.
+    let rendered = powershell_hook_script_body(r"C:\state\live", "app.exe");
+    assert!(rendered.contains(&format!("Write-Output '{notice}'")) && rendered.contains(&format!("Write-Output '{mid}'")));
+    let rendered = posix_hook_script_body("/state/live");
+    assert!(rendered.contains(&format!("printf '%s\\n' '{notice}'")) && rendered.contains(&format!("printf '%s\\n' '{mid}'")));
 }
 
 /// Writes the app's hook script and Vibe's `hooks.toml` for an offline probe

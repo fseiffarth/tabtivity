@@ -39,12 +39,12 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Shell::{IVirtualDesktopManager, VirtualDesktopManager};
 use windows::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, EnumWindows, GetAncestor, GetCursorPos, GetForegroundWindow, GetParent,
-    GetWindow, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
-    IsWindowVisible, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    WindowFromPoint, GA_ROOT, GWL_STYLE, GW_OWNER, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWMINNOACTIVE, WS_MAXIMIZEBOX,
-    WS_THICKFRAME,
+    EnumWindows, GetAncestor, GetCursorPos, GetForegroundWindow, GetParent, GetWindow,
+    GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
+    IsWindowVisible, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindowAsync,
+    WindowFromPoint, GA_ROOT, GWL_STYLE, GW_OWNER, HWND_TOP, SHOW_WINDOW_CMD, SWP_ASYNCWINDOWPOS,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_RESTORE,
+    SW_SHOW, SW_SHOWMINNOACTIVE, WS_MAXIMIZEBOX, WS_THICKFRAME,
 };
 
 pub struct WindowsBackend {
@@ -161,9 +161,7 @@ impl WorkspaceBackend for WindowsBackend {
         if !self.is_parkable(window_id) && self.is_protected(hwnd) {
             return Ok(());
         }
-        unsafe {
-            let _ = ShowWindow(hwnd, SW_HIDE);
-        }
+        show_async(hwnd, SW_HIDE);
         self.state.lock_ok().mark_parked(window_id);
         Ok(())
     }
@@ -284,12 +282,42 @@ pub fn activate_window(window_id: u64) -> Result<(), String> {
     }
     unsafe {
         if IsIconic(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_RESTORE);
+            show_async(hwnd, SW_RESTORE);
         }
-        let _ = BringWindowToTop(hwnd);
+        raise_async(hwnd);
         let _ = SetForegroundWindow(hwnd);
     }
     Ok(())
+}
+
+/// `ShowWindowAsync`: posts the change to the window's own thread instead of
+/// waiting for it. `ShowWindow` and `BringWindowToTop` on another thread's
+/// window block until that thread answers — forever for a hung app, and for
+/// a window of Tabtivity's own main thread while that thread waits on the
+/// caller (the project-switch freeze, 2026-12-14).
+fn show_async(hwnd: HWND, cmd: SHOW_WINDOW_CMD) {
+    // SAFETY: the callers checked `hwnd` with `IsWindow`; a window gone since
+    // only makes the call fail.
+    unsafe {
+        let _ = ShowWindowAsync(hwnd, cmd);
+    }
+}
+
+/// `BringWindowToTop` without the wait: the same top-of-z-order move, posted
+/// to the window's thread (`SWP_ASYNCWINDOWPOS`). See [`show_async`].
+fn raise_async(hwnd: HWND) {
+    // SAFETY: as in `show_async`; SWP_NOMOVE | SWP_NOSIZE ignore the zeros.
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOP),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_ASYNCWINDOWPOS,
+        );
+    }
 }
 
 /// Ensure the main window participates in Aero Snap (drag to the top edge →
@@ -521,11 +549,11 @@ fn restore_and_raise(hwnd: HWND) {
         // minimized stays minimized (`SW_HIDE` keeps `WS_MINIMIZE`): shown as
         // its taskbar button, not activated or raised.
         if IsIconic(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+            show_async(hwnd, SW_SHOWMINNOACTIVE);
             return;
         }
-        let _ = ShowWindow(hwnd, SW_SHOW);
-        let _ = BringWindowToTop(hwnd);
+        show_async(hwnd, SW_SHOW);
+        raise_async(hwnd);
         let _ = SetForegroundWindow(hwnd);
     }
 }

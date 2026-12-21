@@ -16,7 +16,7 @@ import { useRunHostPrefStore } from "../../stores/remote/runHostPref";
 import { UntestedTag } from "../common/UntestedTag";
 import { ContextMenuPortal } from "../common/ContextMenuPortal";
 import { useT } from "../../lib/i18n";
-import { ChevronLeftIcon, CloudIcon, DotIcon, HomeIcon, PlayMark, WorkingDots } from "../common/icons/Icon";
+import { ChevronDownIcon, ChevronLeftIcon, CloudIcon, DotIcon, HomeIcon, PlayMark, WorkingDots } from "../common/icons/Icon";
 import { useAgentModelsStore, agentTabLabel, tabModeMarks } from "../../stores/agents/agentModels";
 import { screenModeMarks } from "../../lib/agents/agentModel";
 import { terminalFor } from "../../lib/terminal/terminalRegistry";
@@ -333,6 +333,7 @@ export function RunHostPicker({
   pinned = false,
   primaryHost,
   computeHosts,
+  strip = false,
 }: {
   projectId: string;
   /** The project lives only on its host (`isHostPinned`): no "this computer"
@@ -340,6 +341,9 @@ export function RunHostPicker({
   pinned?: boolean;
   primaryHost?: string;
   computeHosts?: LocalityHost[];
+  /** The side panel's connection strip: a ▶ glyph, the machine's name and a ▾
+   *  instead of the "Run: <machine>" sentence, which stays the tooltip. */
+  strip?: boolean;
 }) {
   const t = useT();
   const pref = useRunHostPrefStore((s) => s.byProject[projectId]);
@@ -355,7 +359,7 @@ export function RunHostPicker({
     <>
       <button
         type="button"
-        className="side-panel-run-host"
+        className={`side-panel-run-host${strip ? " side-panel-run-host--strip" : ""}`}
         // The label ellipsizes in a narrow (docked subwindow) row, so the full
         // machine name has to survive somewhere — the tooltip names it.
         title={`${t("tabLocality.runHostTitle", { label })}\n${t("tabLocality.runHostSubtitle")}`}
@@ -369,8 +373,18 @@ export function RunHostPicker({
           });
         }}
       >
-        <span aria-hidden="true">{onRemote ? <CloudIcon /> : <HomeIcon />}</span>
-        <span className="run-host-label">{t("tabLocality.runLabel", { label })}</span>
+        {strip ? (
+          <>
+            <span aria-hidden="true"><PlayMark /></span>
+            <span className="run-host-label">{label}</span>
+            <ChevronDownIcon />
+          </>
+        ) : (
+          <>
+            <span aria-hidden="true">{onRemote ? <CloudIcon /> : <HomeIcon />}</span>
+            <span className="run-host-label">{t("tabLocality.runLabel", { label })}</span>
+          </>
+        )}
       </button>
       {menu && (
         <LocalityMenu
@@ -430,7 +444,7 @@ export function TabStatusMark({ stateClass, slots }: { stateClass: string; slots
     state === "working"
       ? "tabBar.statusWorking"
       : state === "decision"
-        ? "tabBar.statusDecision"
+        ? stateClass.includes("helper-waits") ? "tabHelper.waitingTab" : "tabBar.statusDecision"
         : state === "interrupted"
           ? "tabBar.statusInterrupted"
           : "tabBar.statusDone",

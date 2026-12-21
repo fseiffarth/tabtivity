@@ -8,6 +8,7 @@
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { phoneMarkups, resetPhoneMarkups } from "../helpers/phoneMarkupsFake";
 
 import { EMPTY_LAYER, addMark, type Layer } from "../../../mobile-web/src/markup/layer";
 import { SETTLE_MS, type AgentSignal } from "../../../mobile-web/src/markup/submitState";
@@ -23,6 +24,12 @@ const store = vi.hoisted(() => ({
 vi.mock("../../../mobile-web/src/markup/store", async (original) => ({
   ...(await original<typeof import("../../../mobile-web/src/markup/store")>()),
   ...store,
+  ...(await import("../helpers/phoneMarkupsFake")).legacyStoreBridge(store),
+}));
+// The file's markup object, on an in-memory host (`phoneMarkupsFake.ts`).
+vi.mock("../../../mobile-web/src/api", async (original) => ({
+  ...(await original<typeof import("../../../mobile-web/src/api")>()),
+  ...(await import("../helpers/phoneMarkupsFake")).markupApiFakes(),
 }));
 vi.mock("../../../mobile-web/src/markup/rasterize", async (original) => ({
   ...(await original<typeof import("../../../mobile-web/src/markup/rasterize")>()),
@@ -55,7 +62,8 @@ function desktop(ids: (string | null)[]) {
     if (url.includes("/inbox?name=")) return json(201, { attachment: { name: "x", reference: `${NAMES.inboxDir}/x`, size: 6 } });
     if (url.endsWith("/markup")) {
       const id = ids[submits++] ?? null;
-      return json(200, { prompt: `Round ${submits}`, marked: null, mode: id ? "apply" : "list", undo: id, noUndo: id ? null : "not_git" });
+      // The host records the round (and the object after it) in the markup.
+      return json(200, phoneMarkups.current.submitted("t1", JSON.parse(String(init?.body)), { prompt: `Round ${submits}`, marked: null, mode: id ? "apply" : "list", undo: id, noUndo: id ? null : "not_git" }));
     }
     if (url.includes("/markup/undo/")) {
       if (url.endsWith("/settle")) return json(200, {});
@@ -118,6 +126,7 @@ const lastSaved = () => {
 };
 
 beforeEach(() => {
+  resetPhoneMarkups();
   localStorage.clear();
   writeFlag("markupAutoReload", false);
 });

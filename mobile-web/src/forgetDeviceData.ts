@@ -19,6 +19,7 @@
 import { forgetDrafts } from "./drafts";
 import { forgetFiles } from "./filesPlace";
 import { forgetLastPlace } from "./lastPlace";
+import { forgetMarkupPages } from "./markup/lastPage";
 import { forgetLayers } from "./markup/store";
 import { forgetNewTabPlaces } from "./newTabDefault";
 import { forgetSlashCommands } from "./slashCommands";
@@ -29,6 +30,7 @@ import { forgetLinkedDesktops } from "./shell/linkedDesktops";
 import { forgetProjectSorting } from "./projectGroups";
 import { forgetRecentProjects } from "./wheel/recentProjects";
 import { forgetWheelData } from "./wheel/wheelCache";
+import { forgetScreenCache } from "./screenCache";
 
 export async function forgetDeviceData(): Promise<void> {
   forgetLastPlace();
@@ -41,5 +43,7 @@ export async function forgetDeviceData(): Promise<void> {
   forgetNewTabPlaces();
   forgetRecentProjects();
   forgetWheelData();
+  forgetScreenCache();
+  forgetMarkupPages();
   await Promise.allSettled([forgetCovers(), forgetLayers(), forgetOffline()]);
 }

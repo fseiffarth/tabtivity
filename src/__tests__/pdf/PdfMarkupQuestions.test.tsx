@@ -1,9 +1,11 @@
 /**
  * The agent's markup questions on the desktop (`markup_ask`,
- * `docs/done/markup_questions_mcp_plan.md` P2): `usePdfMarkup` lists the target
- * tab's open ask for the file on `markup-mcp-changed` while the pane is on
- * screen, `PdfMarkupQuestions` renders it as the reader's question card, and an
- * answer goes out the Submit's way (`queuePromptForTab` + `holdPhonePrompt`).
+ * `docs/done/markup_questions_mcp_plan.md` P2, `docs/markup_objects_plan.md`
+ * §2.4): `usePdfMarkup` lists every tab's open asks on the file's markup on
+ * `markup-mcp-changed` while the pane is on screen, `PdfMarkupQuestions`
+ * renders each as the reader's question card naming the tab that asked, and an
+ * answer goes to that tab the Submit's way (`queuePromptForTab` +
+ * `holdPhonePrompt`).
  * A prompt that cannot be queued reopens the ask with the answer's receipt —
  * the card stays and a retry is taken. The pin placement is pure
  * (`lib/viewers/markupQuestions.ts`) and tested on text runs.
@@ -43,7 +45,8 @@ import { ARRIVAL_GUARD_MS } from "../../lib/viewers/markupQuestionPicks";
 import { usePdfMarkup } from "../../components/embed/pdf/usePdfMarkup";
 import {
   answersOf,
-  listMarkupTicks,
+  listTabMarkupAsks,
+  listTabMarkupTicks,
   NO_PICK,
   pagePins,
   quoteRects,
@@ -57,6 +60,21 @@ import type { TextItemBox } from "../../lib/viewers/tex/tex";
 import { useActivityStore } from "../../stores/activity";
 import { useSettingsStore } from "../../stores/settings";
 import { useTabsStore, type TabEntry } from "../../stores/tabs";
+import { markupsFake } from "../helpers/markupsFake";
+import { useMarkupsStore } from "../../stores/viewers/markups";
+
+import { addMark, EMPTY_LAYER } from "../../../mobile-web/src/markup/layer";
+
+/** The `markups_*` commands: the file has a markup (asks hang on it). */
+const MARKED = addMark(EMPTY_LAYER, 1, [612, 792], { kind: "box", color: "red", rect: [10, 10, 40, 20] });
+const bridged = () => {
+  const fake = markupsFake();
+  fake.seed(PATH_OF_FILE, MARKED);
+  return fake;
+};
+const PATH_OF_FILE = "/home/u/paper/paper.pdf";
+let markups = bridged();
+const markupId = () => markups.objects.get(PATH_OF_FILE)!.id;
 
 const PATH = "/home/u/paper/paper.pdf";
 
@@ -74,8 +92,8 @@ const multi: MarkupQuestion = {
   multiSelect: true,
 };
 
-function ask(questions: MarkupQuestion[], id = "ask-1"): MarkupAsk {
-  return { id, file: "paper/paper.pdf", fileName: "paper.pdf", createdAt: "2026-10-03T12:00:00+02:00", questions };
+function ask(questions: MarkupQuestion[], id = "ask-1", by = "s1"): MarkupAsk {
+  return { id, file: "paper/paper.pdf", fileName: "paper.pdf", createdAt: "2026-10-03T12:00:00+02:00", questions, asker: { scheduleTargetId: by } };
 }
 
 let open: MarkupAsk[] = [];
@@ -110,13 +128,15 @@ beforeEach(() => {
   mocks.listeners.clear();
   mocks.invoke.mockReset();
   mocks.invoke.mockImplementation(async (command: string, args: Record<string, unknown>) => {
+    const fromMarkups = markups.handle(command, args as Record<string, unknown> | undefined);
+    if (fromMarkups) return fromMarkups;
     if (command === "file_mtime") return 1_790_000_000;
     if (command === "markup_mcp_list") return open;
     if (command === "markup_mcp_answer") {
       const taken = open.find((entry) => entry.id === args.askId);
       if (!taken) throw "gone";
       open = open.filter((entry) => entry !== taken);
-      return { prompt: "My answers to your markup questions on `paper/paper.pdf`:\n1. … → …", receipt: "r-1" };
+      return { prompt: "My answers to your markup questions on `paper/paper.pdf`:\n1. … → …", receipt: "r-1", scheduleTargetId: taken.asker?.scheduleTargetId ?? "s1" };
     }
     if (command === "markup_mcp_dismiss") {
       open = open.filter((entry) => entry.id !== args.askId);
@@ -128,6 +148,7 @@ beforeEach(() => {
   mocks.queuePromptForTab.mockResolvedValue({ pruned: 0, id: "sched-1" });
   mocks.holdPhonePrompt.mockReset();
   mocks.loadLayer.mockReset();
+  markups = bridged();
   mocks.loadLayer.mockResolvedValue(null);
   useTabsStore.setState({ tabsByScope: { p1: [agentTab("t1", "s1", "Claude")] } });
   useActivityStore.setState({ busyByTab: {}, attentionByTab: {} });
@@ -155,12 +176,13 @@ async function answerWith(row: RegExp) {
 }
 
 describe("desktop markup questions card", () => {
-  it("lists the target tab's ask for this file and renders it as the reader's question card", async () => {
+  it("lists the markup's asks and renders each as the reader's question card, naming the tab", async () => {
     open = [ask([single])];
     render(<Harness />);
     expect(await screen.findByText(single.question)).toBeTruthy();
-    expect(calls("markup_mcp_list")[0][1]).toEqual({ projectId: "p1", scheduleTargetId: "s1", path: PATH });
+    expect(calls("markup_mcp_list")[0][1]).toEqual({ projectId: "p1", markupId: markupId() });
     expect(screen.getByText("The agent asks about paper.pdf")).toBeTruthy();
+    expect(screen.getByText("asked by “Claude”")).toBeTruthy();
     expect(screen.getByText("Arrow")).toBeTruthy();
     // The Recommended mark is a tag beside the label, not part of it.
     const figure = screen.getByRole("button", { name: /The figure/ });
@@ -185,7 +207,7 @@ describe("desktop markup questions card", () => {
     expect(calls("markup_mcp_answer")).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "Send answers" }));
     await waitFor(() => expect(mocks.holdPhonePrompt).toHaveBeenCalledWith("sched-1"));
-    expect(calls("markup_mcp_answer")[0][1]).toEqual({ projectId: "p1", scheduleTargetId: "s1", askId: "ask-1", answers: [{ options: [1] }] });
+    expect(calls("markup_mcp_answer")[0][1]).toEqual({ projectId: "p1", askId: "ask-1", answers: [{ options: [1] }] });
     expect(mocks.queuePromptForTab).toHaveBeenCalledWith("p1", "s1", expect.stringMatching(/^My answers to your markup questions/));
     expect(mocks.queuePromptForTab.mock.invocationCallOrder[0]).toBeLessThan(mocks.holdPhonePrompt.mock.invocationCallOrder[0]);
     await waitFor(() => expect(screen.queryByText(single.question)).toBeNull());
@@ -250,7 +272,7 @@ describe("desktop markup questions card", () => {
     settle();
     fireEvent.click(inChat);
     await waitFor(() => expect(screen.queryByText(single.question)).toBeNull());
-    expect(calls("markup_mcp_dismiss")[0][1]).toEqual({ projectId: "p1", scheduleTargetId: "s1", askId: "ask-1" });
+    expect(calls("markup_mcp_dismiss")[0][1]).toEqual({ projectId: "p1", askId: "ask-1" });
     expect(mocks.queuePromptForTab).not.toHaveBeenCalled();
   });
 
@@ -258,6 +280,8 @@ describe("desktop markup questions card", () => {
     open = [ask([single])];
     const original = mocks.invoke.getMockImplementation()!;
     mocks.invoke.mockImplementation(async (command: string, args: Record<string, unknown>) => {
+      const fromMarkups = markups.handle(command, args as Record<string, unknown> | undefined);
+      if (fromMarkups) return fromMarkups;
       if (command === "markup_mcp_reopen") {
         open = [ask([single])];
         return null;
@@ -269,7 +293,7 @@ describe("desktop markup questions card", () => {
     await answerWith(/The paragraph/);
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toContain("The questions are still open");
-    expect(calls("markup_mcp_reopen")[0][1]).toEqual({ projectId: "p1", scheduleTargetId: "s1", askId: "ask-1", receipt: "r-1" });
+    expect(calls("markup_mcp_reopen")[0][1]).toEqual({ projectId: "p1", askId: "ask-1", receipt: "r-1" });
     expect(mocks.holdPhonePrompt).not.toHaveBeenCalled();
     ring();
     const retry = screen.getByRole("button", { name: "Send answers" }) as HTMLButtonElement;
@@ -284,6 +308,8 @@ describe("desktop markup questions card", () => {
     open = [ask([single])];
     const original = mocks.invoke.getMockImplementation()!;
     mocks.invoke.mockImplementation(async (command: string, args: Record<string, unknown>) => {
+      const fromMarkups = markups.handle(command, args as Record<string, unknown> | undefined);
+      if (fromMarkups) return fromMarkups;
       if (command === "markup_mcp_reopen") throw "superseded";
       return original(command, args);
     });
@@ -300,6 +326,8 @@ describe("desktop markup questions card", () => {
     open = [ask([single])];
     const original = mocks.invoke.getMockImplementation()!;
     mocks.invoke.mockImplementation(async (command: string, args: Record<string, unknown>) => {
+      const fromMarkups = markups.handle(command, args as Record<string, unknown> | undefined);
+      if (fromMarkups) return fromMarkups;
       if (command === "markup_mcp_answer") throw "answered";
       return original(command, args);
     });
@@ -310,23 +338,26 @@ describe("desktop markup questions card", () => {
   });
 
   it("reads only while the pane is on screen and catches up on show", async () => {
-    const { rerender } = render(<Harness visible={false} />);
-    await waitFor(() => expect(mocks.listeners.has("markup-mcp-changed")).toBe(true));
     open = [ask([single])];
-    ring();
+    const { rerender } = render(<Harness visible={false} />);
     await act(async () => {});
     expect(calls("markup_mcp_list")).toHaveLength(0);
     rerender(<Harness visible />);
     expect(await screen.findByText(single.question)).toBeTruthy();
-    // Withdrawn by the agent: the event takes the card away.
+    // Withdrawn by the agent while the pane is hidden: read once it shows.
+    rerender(<Harness visible={false} />);
+    const before = calls("markup_mcp_list").length;
     open = [];
     ring();
+    await act(async () => {});
+    expect(calls("markup_mcp_list")).toHaveLength(before);
+    expect(screen.getByText(single.question)).toBeTruthy();
+    rerender(<Harness visible />);
     await waitFor(() => expect(screen.queryByText(single.question)).toBeNull());
   });
 
   it("an open ask reads as the agent asking on the round's pill and holds back Make these changes", async () => {
     open = [ask([single])];
-    mocks.loadLayer.mockResolvedValue(null);
     render(<Harness />);
     await screen.findByText(single.question);
     // A round follows an agent seen asking.
@@ -341,64 +372,48 @@ describe("desktop markup questions card", () => {
   });
 });
 
-describe("an ask waiting while marking is off", () => {
+describe("asks from every tab of the project", () => {
   let seen: ReturnType<typeof usePdfMarkup> | null = null;
   function Idle({ active = false, visible = true }: { active?: boolean; visible?: boolean }) {
     seen = usePdfMarkup({ projectId: "p1", scope: "p1", path: PATH, active, visible, pageCount: 3, docSize: 9_000, docVersion: 0 });
     return null;
   }
+  let listedAsks = 0;
   beforeEach(() => {
     seen = null;
+    listedAsks = 0;
+    useMarkupsStore.setState({ byProject: {}, stale: {} });
     useTabsStore.setState({ tabsByScope: { p1: [agentTab("t1", "s1", "Claude"), agentTab("t2", "s2", "Codex")] } });
+    const original = mocks.invoke.getMockImplementation()!;
     mocks.invoke.mockImplementation(async (command: string, args: Record<string, unknown>) => {
-      if (command === "markup_mcp_list") return args.scheduleTargetId === "s2" ? open : [];
-      return null;
+      if (command === "markups_list") {
+        const rows = (await markups.handle(command, args)) as { asks: number }[];
+        return rows.map((row) => ({ ...row, asks: listedAsks }));
+      }
+      return original(command, args);
     });
   });
 
-  it("names the asking tab of the project, whichever is chosen, and only while the pane shows", async () => {
-    open = [ask([single])];
-    const { rerender } = render(<Idle visible={false} />);
-    await waitFor(() => expect(mocks.listeners.has("markup-mcp-changed")).toBe(true));
-    await act(async () => {});
-    expect(calls("markup_mcp_list")).toHaveLength(0);
-    rerender(<Idle />);
-    await waitFor(() => expect(seen?.askWaiting).toBe("s2"));
-    expect(calls("markup_mcp_list").map(([, args]) => args)).toEqual(
-      expect.arrayContaining([
-        { projectId: "p1", scheduleTargetId: "s1", path: PATH },
-        { projectId: "p1", scheduleTargetId: "s2", path: PATH },
-      ]),
-    );
-    // Answered elsewhere: the event takes the hint away.
-    open = [];
-    ring();
-    await waitFor(() => expect(seen?.askWaiting).toBeNull());
-  });
-
-  it("is not read again when the project's tabs change but its agent tabs stay", async () => {
-    open = [ask([single])];
+  it("the Mark up button's dot reads the project's markup list, while marking is off", async () => {
+    listedAsks = 1;
     render(<Idle />);
-    await waitFor(() => expect(seen?.askWaiting).toBe("s2"));
-    const before = calls("markup_mcp_list").length;
-    // A relabel (or any other tab's change) hands the hook a new tab list.
-    act(() => useTabsStore.setState({ tabsByScope: { p1: [agentTab("t1", "s1", "Claude ✳"), agentTab("t2", "s2", "Codex")] } }));
-    await act(async () => {});
-    expect(calls("markup_mcp_list")).toHaveLength(before);
-    expect(seen?.askWaiting).toBe("s2");
+    await waitFor(() => expect(seen?.waiting).toBe(true));
+    // The asks themselves are read only while marking.
+    expect(calls("markup_mcp_list")).toHaveLength(0);
   });
 
-  it("names another tab that asks while marking for the chosen one, and switches to it", async () => {
-    open = [ask([single])];
+  it("lists another tab's ask while the chosen one is quiet, and answers that tab", async () => {
+    open = [ask([single], "ask-9", "s2")];
     render(<Idle active />);
-    await waitFor(() => expect(seen?.askElsewhere?.scheduleTargetId).toBe("s2"));
-    expect(seen?.target?.scheduleTargetId).toBe("s1");
-    expect(seen?.askWaiting).toBeNull();
-    expect(seen?.questions.asks).toEqual([]);
-    act(() => seen?.chooseTarget("s2"));
     await waitFor(() => expect(seen?.questions.asks).toHaveLength(1));
-    // Now the chosen tab: no other one asks.
-    await waitFor(() => expect(seen?.askElsewhere).toBeNull());
+    expect(seen?.target?.scheduleTargetId).toBe("s1");
+    expect(seen?.questions.asker(seen.questions.asks[0])).toBe("Codex");
+    await act(async () => {
+      await seen?.questions.answer(seen.questions.asks[0], [{ options: [0] }]);
+    });
+    expect(mocks.queuePromptForTab).toHaveBeenCalledWith("p1", "s2", expect.stringMatching(/^My answers/));
+    // The answered tab's round: the pill follows it.
+    expect(seen?.roundTarget?.scheduleTargetId).toBe("s2");
   });
 });
 
@@ -448,6 +463,7 @@ describe("question pins", () => {
       dismiss: vi.fn(),
       focus: null,
       show: vi.fn(),
+      asker: () => null,
     };
     const { rerender } = render(<PdfMarkupQuestions questions={questions} pinned={new Set()} />);
     expect(screen.getByText(single.question)).toBeTruthy();
@@ -477,21 +493,23 @@ describe("card picks", () => {
   });
 });
 
-describe("markup ticks", () => {
-  it("lists the target's ticks for a file, keeping only well-formed rows", async () => {
-    mocks.invoke.mockImplementationOnce(async () => [
-      { round: "k3x9a0b1", page: 2, mark: 1 },
-      { round: "k3x9a0b1", page: 0, mark: 1 },
-      { round: "k3x9a0b1", page: 1, mark: 1.5 },
-      { round: 7, page: 1, mark: 1 },
-      null,
-      { round: "k3x9a0b1", page: 3, mark: 4, file: "docs/draft.pdf" },
-    ]);
-    expect(await listMarkupTicks("p1", "s1", PATH)).toEqual([{ round: "k3x9a0b1", page: 2, mark: 1 }, { round: "k3x9a0b1", page: 3, mark: 4 }]);
-    expect(mocks.invoke).toHaveBeenLastCalledWith("markup_mcp_ticks", { projectId: "p1", scheduleTargetId: "s1", path: PATH });
-    mocks.invoke.mockImplementationOnce(async () => null);
-    expect(await listMarkupTicks("p1", "s1")).toEqual([]);
-    mocks.invoke.mockImplementationOnce(async () => { throw "Command markup_mcp_ticks not found"; });
-    await expect(listMarkupTicks("p1", "s1")).rejects.toBe("Command markup_mcp_ticks not found");
+describe("a tab's asks and ticks, off the project's markups", () => {
+  it("keeps the tab's own, well-formed ticks of the file's markup, and the asks it made", async () => {
+    const object = markups.objects.get(PATH_OF_FILE)!;
+    const by = (who: string, round: unknown, page: number, mark: number) => ({ round, page, mark, by: who, at: "2026-12-16T10:00:00Z" });
+    object.ticks = [
+      by("s1", "k3x9a0b1", 2, 1),
+      by("s1", "k3x9a0b1", 0, 1),
+      by("s1", "k3x9a0b1", 1, 1.5),
+      by("s1", 7, 1, 1),
+      by("s2", "k3x9a0b1", 3, 4),
+    ] as typeof object.ticks;
+    open = [ask([single], "ask-1", "s1"), ask([multi], "ask-2", "s2")];
+    // The list names the file project-relative.
+    const file = markups.handle("markups_list", { projectId: "p1" }) as Promise<{ file: string }[]>;
+    const rel = (await file)[0].file;
+    expect(await listTabMarkupTicks("p1", "s1", rel)).toEqual([{ round: "k3x9a0b1", page: 2, mark: 1 }]);
+    expect(await listTabMarkupTicks("p1", "s1", "elsewhere.pdf")).toEqual([]);
+    expect((await listTabMarkupAsks("p1", "s2")).map((one) => one.id)).toEqual(["ask-2"]);
   });
 });

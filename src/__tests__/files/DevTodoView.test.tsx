@@ -53,13 +53,19 @@ beforeEach(() => {
 });
 
 describe("DevTodoView", () => {
-  it("lists every group as a folding head with its open and done counts", async () => {
+  it("lists every group as a folding head with a progress bar and its done of all", async () => {
     render(<DevTodoView active />);
     const head = await screen.findByRole("button", { name: /Group A/ });
     expect(head.className).toContain("sp-head");
     expect(head.getAttribute("aria-expanded")).toBe("false");
-    expect(within(head).getByTestId("dev-todo-counts").textContent).toBe("2 open · 0 done");
-    expect(within(screen.getByRole("button", { name: /^Done/ })).getByTestId("dev-todo-counts").textContent).toBe("0 open · 1 done");
+    expect(within(head).getByTestId("dev-todo-counts").textContent).toBe("0 of 2 done");
+    expect(head.querySelector(".sp-bar--progress > span")?.getAttribute("style")).toContain("0%");
+    const done = screen.getByRole("button", { name: /^Done/ });
+    expect(within(done).getByTestId("dev-todo-counts").textContent).toBe("1 of 1 done");
+    expect(done.querySelector(".sp-bar--progress > span")?.getAttribute("style")).toContain("100%");
+    // The view's title row carries the sum.
+    expect(screen.getByRole("heading", { name: "To-do" })).toBeTruthy();
+    expect(screen.getByTestId("dev-todo-total").textContent).toBe("2 open · 1 done");
   });
 
   it("reads nothing while hidden", () => {
@@ -72,7 +78,7 @@ describe("DevTodoView", () => {
     await act(async () => { fireEvent.click(boxes()[1]); });
     await waitFor(() => expect(disk).toBe("## Group A\n- [ ] first\n- [x] second\n"));
     await waitFor(() => expect(boxes()[1].checked).toBe(true));
-    expect(screen.getByRole("button", { name: /Group A/ }).textContent).toContain("1 open · 1 done");
+    expect(screen.getByRole("button", { name: /Group A/ }).textContent).toContain("1 of 2 done");
   });
 
   it("re-applies the click to the same task after an agent edit", async () => {

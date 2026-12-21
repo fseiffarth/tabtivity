@@ -245,7 +245,7 @@ export function FileBrowser({ projectDir, projectId, active }: Props) {
   }
 
   /**
-   * Create an empty `.eldeck.json` in the browsed folder and open it in the
+   * Create an empty `.tabdeck.json` in the browsed folder and open it in the
    * deck editor — the tree's from-blank path (`FileTree.createDeck`), offered
    * here too so the browser isn't the one file view where a presentation can't
    * be started. The write itself is the shared `createDeckFile`: "New File"
@@ -501,7 +501,7 @@ export function FileBrowser({ projectDir, projectId, active }: Props) {
                   onDoubleClick={(e) => activate(entry, e)}
                   onContextMenu={(e) => showEntryContextMenu(e, entry)}
                 >
-                  <span><b><FileIcon ext={entry.extension} isDir={entry.is_dir} /></b>{entry.name}</span>
+                  <span><b><FileIcon ext={entry.extension} name={entry.name} isDir={entry.is_dir} /></b>{entry.name}</span>
                   <span>{entry.is_dir ? t("fileBrowser.folder") : entry.extension || entry.mime || t("fileBrowser.file")}</span>
                   <span>{entry.is_dir ? "" : fmtSize(entry.size)}</span>
                   <span>{fmtModified(entry.modified_secs)}</span>
@@ -518,7 +518,7 @@ export function FileBrowser({ projectDir, projectId, active }: Props) {
                   onDoubleClick={(e) => activate(entry, e)}
                   onContextMenu={(e) => showEntryContextMenu(e, entry)}
                 >
-                  <span><FileIcon ext={entry.extension} isDir={entry.is_dir} /></span>
+                  <span><FileIcon ext={entry.extension} name={entry.name} isDir={entry.is_dir} /></span>
                   <b>{entry.name}</b>
                 </button>
               );
@@ -569,7 +569,7 @@ export function FileBrowser({ projectDir, projectId, active }: Props) {
                 <>
                   <button onClick={() => runContextAction(() => createEntry("file"))}>{t("fileBrowser.newFile")}</button>
                   <button onClick={() => runContextAction(() => createEntry("folder"))}>{t("fileBrowser.newFolder")}</button>
-                  {/* Tabtivity's own formats get their own caption: a `.eldeck.json`
+                  {/* Tabtivity's own formats get their own caption: a `.tabdeck.json`
                       is not a file "New File" can make (it must be written with
                       real contents to parse), so it reads as a separate thing to
                       create rather than a variant of the generic one. */}

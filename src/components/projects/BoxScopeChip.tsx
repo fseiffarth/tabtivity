@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import type { ProjectBox } from "../../types";
 import { BOX_SCOPE_PREFIX, useBoxesStore } from "../../stores/boxes";
@@ -8,6 +8,7 @@ import { useBoxEditorStore } from "../../stores/boxEditor";
 import { usePillDragStore } from "../../stores/drag/pillDrag";
 import { headerMenuCloseDelay, useHeaderHoverMenuStore } from "../../stores/headerHoverMenu";
 import { boxColor } from "../../lib/theme/boxColor";
+import { BRAND } from "../../lib/brand";
 import { boxPillBudget, type HeaderWidthTier } from "../../lib/headerPins";
 import { useT } from "../../lib/i18n";
 import { startWindowDrag } from "../../lib/window/startWindowDrag";
@@ -21,8 +22,8 @@ import { useRootOverlayStore } from "../../stores/rootOverlay";
 import { BoxColorPicker } from "./BoxColorPicker";
 import { BoxMemberChecklist } from "./BoxMemberChecklist";
 import { useBoxNameCheck, useQuickCreateBox } from "./useQuickCreateBox";
-import { BoxSwatch, CheckboxIcon, CheckIcon, ChevronLeftIcon, CloseIcon, MoreIcon, PlusIcon, SquareIcon } from "../common/icons/Icon";
-import { setBoxBarHidden, useBarHidden } from "../../lib/projects/barHidden";
+import { BoxStackIcon, BoxSwatch, CheckboxIcon, CheckIcon, ChevronLeftIcon, CloseIcon, EyeIcon, MoreIcon, PlusIcon, SquareIcon } from "../common/icons/Icon";
+import { setBarSolo, setBoxBarHidden, useBarHidden } from "../../lib/projects/barHidden";
 import { BarHiddenSection, BarSoloToggle, type BarHiddenSet } from "./BarHiddenList";
 
 /** This chip's entry in the shared header hover-menu id (stores/headerHoverMenu). */
@@ -50,6 +51,32 @@ export function BoxStatusBars({
     [box.id, memberKey],
   );
   return <ScopeSetStatusBars scopes={scopes} interactive={interactive} className={className} />;
+}
+
+/**
+ * A box pill's name: capped in CSS, and faded at the end instead of an
+ * ellipsis — but only when it is really cut, so a short name keeps its last
+ * letter crisp. `data-clipped` is set from the span's own overflow, re-read on
+ * a rename and whenever the cap changes (width tier) through ResizeObserver.
+ */
+function FadingLabel({ text }: { text: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [clipped, setClipped] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const read = () => setClipped(el.scrollWidth > el.clientWidth + 1);
+    read();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [text]);
+  return (
+    <span ref={ref} className="box-chip-label" data-clipped={clipped || undefined}>
+      {text}
+    </span>
+  );
 }
 
 /**
@@ -106,6 +133,9 @@ interface Props {
   /** "Dissolve box…" from a pill's menu: the caller asks the confirm question,
    *  leaves the box first when it is the one being looked at, and deletes. */
   onDissolve: (boxId: string) => void;
+  /** "Export box…" from a pill's menu: the caller opens the project-set export
+   *  dialog in box mode. The entry shows only when the caller offers it. */
+  onExport?: (boxId: string) => void;
   /** The selected box's scope is the current one — the `active` treatment on
    *  the box's own pill, driven off `scope` exactly as every project pill
    *  beside it is. */
@@ -160,6 +190,7 @@ export function BoxScopeChip({
   widthTier = 0,
   onRename,
   onDissolve,
+  onExport,
   active,
   rootActive,
   onSelectRoot,
@@ -284,7 +315,10 @@ export function BoxScopeChip({
   // The boxes in row order, and the ones that get a pill under the width
   // tier's budget (`boxPillsShown`: the selected box always among them).
   const ordered = useMemo(() => [...boxes].sort((a, b) => a.position - b.position), [boxes]);
-  const budget = boxPillBudget(widthTier);
+  // Hide mode (`bar_solo`) clears the box pills off the row too, as the
+  // narrowest header does: only the box being looked at keeps its pill, the
+  // rest are counted on the caret and wait in the list.
+  const budget = barHidden.solo ? 1 : boxPillBudget(widthTier);
   const shown = useMemo(
     () => boxPillsShown(ordered, selectedId, budget),
     [ordered, selectedId, budget],
@@ -413,7 +447,7 @@ export function BoxScopeChip({
     <>
       <div
         ref={chipRef}
-        className={`box-chip${rootActive ? " active" : ""}${
+        className={`box-chip box-brand-chip${rootActive ? " active" : ""}${
           naming ? " filtering" : ""
         }`}
       >
@@ -424,6 +458,7 @@ export function BoxScopeChip({
           type="button"
           className="box-chip-main"
           title={chipTitle()}
+          aria-label={chipTitle()}
           draggable={false}
           onMouseDown={onLogoMouseDown}
           onClick={(e) => {
@@ -436,14 +471,13 @@ export function BoxScopeChip({
             onSelectRoot();
           }}
         >
-          {/* The logo alone, root scope included: root is reached by clicking
-              it (or Ctrl+Shift+R), not named here. */}
           <LogoIcon className="box-chip-icon" />
+          <span className="box-brand-label" aria-hidden="true" hidden>{BRAND.display}</span>
         </button>
         {/* The list's ONE trigger: hover or keyboard focus opens it, a click
             pins it open (a second click, a pick, Escape or a press elsewhere
             closes). The count of boxes with no pill on the row rides it as
-            `▾ +N` (a bare `N` when no pill is shown at all). */}
+            `+N ▾` (a bare `N ▾` when no pill is shown at all). */}
         <button
           type="button"
           className="box-chip-caret-btn"
@@ -462,18 +496,36 @@ export function BoxScopeChip({
             toggle();
           }}
         >
+          {/* The count leads, the caret follows ("+3 ▾"): the number is what
+              the button holds, the caret only says it opens. */}
+          {overflow > 0 && (
+            <span className="box-chip-overflow">
+              {shown.length > 0 ? t("boxChip.moreBoxes", { count: overflow }) : overflow}
+            </span>
+          )}
           <span className="box-chip-caret" aria-hidden>
             ▾
           </span>
-          {overflow > 0 && (
-            <>
-              <span className="box-chip-overflow">
-                {shown.length > 0 ? t("boxChip.moreBoxes", { count: overflow }) : overflow}
-              </span>
-              <UntestedTag id="boxChip.foldPill" />
-            </>
-          )}
+          {overflow > 0 && <UntestedTag id="boxChip.foldPill" />}
         </button>
+        {/* Hide mode's way out on the row itself: while it is on, an eye
+            beside the caret turns it off, so the hidden projects and boxes
+            come back without opening the list. */}
+        {barHidden.solo && (
+          <button
+            type="button"
+            className="box-chip-caret-btn box-chip-unhide-btn"
+            title={t("barHidden.unhideTitle")}
+            aria-label={t("barHidden.unhide")}
+            onClick={(e) => {
+              e.stopPropagation();
+              void setBarSolo(false);
+            }}
+          >
+            <EyeIcon className="box-chip-unhide-icon" />
+            <UntestedTag id="barHidden.unhide" />
+          </button>
+        )}
         {/* Steering-mode station number, for the built-in scope the chip is
             naming — the root pill used to carry its own. */}
         {station != null && (
@@ -580,11 +632,15 @@ export function BoxScopeChip({
                       else (onEnter ?? onSelect)(b.id);
                     }}
                   >
-                    {/* The members' filled swatch, not the chip's outline
-                        hexagon: the pill and its members' project pills wear
-                        the same mark. */}
-                    <BoxSwatch className="project-pill-box-swatch" />
-                    <span className="box-chip-label">{b.name}</span>
+                    {/* The box colour rides on the pill's left edge (CSS
+                        ::before), the same colour as its members' swatches;
+                        the glyph says "holds projects" and the badge how many
+                        (the title names the count in words). */}
+                    <BoxStackIcon className="box-pill-glyph" />
+                    <FadingLabel text={b.name} />
+                    <span className="box-pill-count" aria-hidden="true">
+                      {b.member_ids.length}
+                    </span>
                   </button>
                 )}
                 {!isSelected && renamingId !== b.id && <UntestedTag id="boxChip.landOnMember" />}
@@ -851,6 +907,17 @@ export function BoxScopeChip({
           >
             {t("boxPill.editBoxEllipsis")}
           </button>
+          {onExport && (
+            <button
+              onClick={() => {
+                setContextMenu(null);
+                onExport(menuBox.id);
+              }}
+              title={t("boxPill.exportBoxTitle")}
+            >
+              {t("boxPill.exportBox")} <UntestedTag id="transfer.exportBox" />
+            </button>
+          )}
           <button
             className="danger"
             onClick={() => {

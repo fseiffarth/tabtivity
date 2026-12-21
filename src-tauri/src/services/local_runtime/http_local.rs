@@ -54,8 +54,15 @@ pub const BAD_RESPONSE: &str = "local_runtime_bad_response";
 pub const TUNNEL_DOWN: &str = "local_runtime_tunnel_down";
 
 /// A runtime on a connected machine answered its listing with 401: it wants a
-/// key, or another one.
+/// key, or another one. An oMLX on this computer: it wants one, and none is saved.
 pub const NEEDS_KEY: &str = "local_runtime_needs_key";
+
+/// An oMLX on this computer answered 401 to the key saved for it.
+pub const KEY_REJECTED: &str = "local_runtime_key_rejected";
+
+/// What listens at an oMLX's address does not answer as one, so the key saved
+/// for it was not sent.
+pub const NOT_OMLX: &str = "local_runtime_not_omlx";
 
 /// Open a connection to a resolved `host:port` within `timeout`. Every failure,
 /// resolution included, is [`NOT_RUNNING`].
@@ -125,8 +132,9 @@ fn connect_target(target: &Target) -> Result<TcpStream, String> {
 
 /// Write one HTTP/1.0 request. Bodies are always JSON. A connection to a
 /// runtime on a connected machine adds its key as `Authorization: Bearer`, and
-/// so does one to a runtime this run started (its per-start key, gap 163)
-/// ([`Wire::auth_header`]); no other connection ever carries one.
+/// so does one to a runtime on this computer that has one (its per-start key,
+/// gap 163, or an oMLX's saved one) ([`Wire::auth_header`]); no other
+/// connection ever carries one.
 fn write_request(stream: &mut impl Wire, addr: &str, method: &str, path: &str, json_body: Option<&str>) -> Result<(), String> {
     let auth = stream.auth_header();
     let req = match json_body {
@@ -160,7 +168,8 @@ fn send_bounded(stream: &mut (impl Wire + Read), addr: &str, method: &str, path:
 /// Who a request goes to: the dialled `host:port`, the uid the user named as
 /// running the server (`listener_uid`), and the processes this app started
 /// itself, whose listener passes the owner gate's namespace test. `runtime_key`:
-/// the key of a runtime this run started, sent on every request (gap 163).
+/// the key of a runtime on this computer, sent on every request (gap 163;
+/// `RuntimeRecord::local_key`).
 ///
 /// `tunnel` is `Some` only for a runtime on a connected machine: its bytes go
 /// to the forward's socket, never to `addr` (which is then only the `Host:`
@@ -428,7 +437,7 @@ fn dechunk(mut rest: &[u8]) -> Option<Vec<u8>> {
 /// A stream a request is written to: what it may add to the request head.
 pub(crate) trait Wire: Write {
     /// An `Authorization: Bearer …\r\n` line, or nothing. Only a
-    /// [`Conn`] to a runtime on a connected machine has one.
+    /// [`Conn`] to a runtime with a key has one.
     fn auth_header(&self) -> String {
         String::new()
     }
@@ -444,9 +453,9 @@ pub struct Conn {
     /// [`dial`] for a [`Tunnel`] target. The key itself is read per request
     /// and never held here.
     key_of: Option<String>,
-    /// The per-start key of a runtime this run started (gap 163), held in
-    /// memory beside its process entry; set only by [`dial`] for a TCP target
-    /// whose [`Target::runtime_key`] is `Some`.
+    /// The key of a runtime on this computer (gap 163; the per-start one, or
+    /// an oMLX's saved one); set only by [`dial`] for a TCP target whose
+    /// [`Target::runtime_key`] is `Some`.
     started_key: Option<super::process::RuntimeKey>,
 }
 
@@ -494,7 +503,7 @@ impl Write for Conn {
 }
 
 impl Wire for Conn {
-    /// A started runtime's key (gap 163), or a connected machine's runtime's
+    /// The key of a runtime on this computer (gap 163), or a connected machine's runtime's
     /// key from the keychain, read now (a blocking, bounded read: callers are
     /// `*_blocking` bodies, never async workers). No key saved: no line, and
     /// the server's 401 says [`NEEDS_KEY`].

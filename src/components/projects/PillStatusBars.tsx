@@ -7,7 +7,7 @@ import { useFastMode } from "../../lib/agents/fastMode";
 import { TabHoverCard } from "../tabs/TabHoverCard";
 import { useHoverAnchorGuard } from "../../lib/useHoverAnchorGuard";
 
-/** Most status bars the strip will draw. A scope with more busy tabs than this
+/** Most status dots the strip will draw. A scope with more busy tabs than this
  *  would overflow a narrow pill, so the strip stops here and the tooltip carries
  *  the true tally. */
 const MAX_STATUS_BARS = 6;
@@ -163,18 +163,7 @@ function StatusStrip({
               leave(item);
               jumpToTab(item.scope, item.key);
             }}
-          >
-            {/* An agent's turn: the tab mark's three dots, a light walking
-                through them (`button.pill-status-bar.working` in
-                projects-tabs.css). A shell command's bar stays plain dots. */}
-            {item.state === "working" && !item.shell && (
-              <>
-                <i className="pill-bar-dot" />
-                <i className="pill-bar-dot" />
-                <i className="pill-bar-dot" />
-              </>
-            )}
-          </button>
+          />
         );
       })}
       {cards && hovered && !gone && (
@@ -217,11 +206,13 @@ function itemsForScope(
 }
 
 /**
- * One little bar per non-idle tab along the bottom edge of a pill, so a glance
- * at the switcher says how many tabs of each scope are working (green dots),
- * finished unseen (green, solid), waiting on a decision (amber) or cut off
- * mid-turn (the interrupted colour) — nothing
- * animated, the tab ring's own vocabulary (`--status-*`).
+ * One dot per non-idle tab along the bottom edge of a pill, so a glance at the
+ * switcher says how many tabs of each scope are working (a hollow ring whose
+ * fill swells and empties; a shell command's ring holds still), finished unseen
+ * (green, solid), waiting on a decision (amber) or cut off mid-turn (the
+ * interrupted colour) — the tab ring's own vocabulary (`--status-*`), readable
+ * with the motion off. The names (`PillStatusBars`, `.pill-status-bar`) are
+ * from when they were bars.
  *
  * Each bar is a **button that opens its own tab** — the strip already knows
  * which tab it is drawing (`statusTabsByScope`), and "an agent over there wants

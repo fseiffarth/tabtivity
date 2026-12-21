@@ -185,6 +185,24 @@ describe("readAgentList", () => {
     expect(readAgentList(["  ↓ 3 more"])).toBeNull();
   });
 
+  it("reads past the rows a list draws under its agents, indented past main's marker", () => {
+    const rows = [
+      "  ● main",
+      "  ◯ general-purpose  Pause menu spike, localisation      50m 31s · ↓ 91.1k tokens",
+      "                waiting on 1 shell · Pause menu spike, localisation · since 11:11",
+      "  ◯ general-purpose  Waiting for imp_Grid4573.run.txt    50m 31s · ↓ 234.2k tokens",
+      "",
+    ];
+    expect(readAgentList(rows)?.map((row) => [row.main, row.task])).toEqual([
+      [true, ""],
+      [false, "Pause menu spike, localisation"],
+      [false, "Waiting for imp_Grid4573.run.txt"],
+    ]);
+    // Output indented under a `● main` it is not past is no list.
+    expect(readAgentList(["    ● main", "    some output"])).toBeNull();
+    expect(readAgentList(["  ● main", "plain output"])).toBeNull();
+  });
+
   it("is null when the bottom of the screen is a dialog, not the list", () => {
     expect(readAgentList([" Do you want to proceed?", " ❯ 1. Yes", "   2. No", " Esc to cancel · Tab to amend"])).toBeNull();
     expect(readAgentList(["❯ ", "  ⏸ manual mode on"])).toBeNull();
@@ -219,6 +237,29 @@ describe("readTasksDialog", () => {
   });
 
   it("reads 2.1.341's lower-case footer (captured on 2.1.345)", () => {
+    expect(readTasksDialog([
+      "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔",
+      "  Background",
+      "    Completed",
+      "  ❯ ✔ probe   done · Sonnet 5.5",
+      "      Earlier in this session (0)",
+      "  ↑/↓ to navigate · enter to view · esc to close",
+    ])).toEqual([{ cursor: true, task: "probe" }]);
+  });
+
+  it("reads the finished row of 2.1.351 and nothing of a running task's details (captured on 2.1.348 and 2.1.351)", () => {
+    // A single running task: `/tasks` opens its details at once, with no list to read.
+    expect(readTasksDialog([
+      "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔",
+      "  probe",
+      "  general-purpose · 14s · 110 tokens · 1 tool · Sonnet 5.5",
+      "  Progress",
+      "  › Bash(python3 -c 'import time; time.sleep(30)')",
+      "  Prompt",
+      "  STUB:CALL Bash {\"command\": \"python3 -c 'import time; time.sleep(30)'\", \"description\": \"probe\"}",
+      "  ← to go back · x to stop · f to foreground · enter/space to close · esc to close",
+    ])).toBeNull();
+    // The same task once it finished: the list, its `Earlier in this session` line not a row.
     expect(readTasksDialog([
       "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔",
       "  Background",

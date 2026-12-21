@@ -1154,6 +1154,7 @@ fn with_cut_network_on_the_verified_drivers_start_and_the_rest_are_refused_by_na
         ("ollama", vec!["launch", "droid", "--model", "qwen3:8b"], "Droid"),
         ("ollama", vec!["launch", "cline", "--model", "qwen3:8b"], "Cline"),
         ("ollama", vec!["launch", "openclaw", "--model", "qwen3:8b"], "OpenClaw"),
+        ("ollama", vec!["launch", "copilot", "--model", "qwen3:8b"], "Copilot"),
     ] {
         let err = World::healthy().gate(opts(cmd, &line, Some("lock"), &cwd), &projects, tmp.path()).unwrap_err();
         assert!(err.starts_with(REFUSAL) && err.contains(label) && err.contains("has not been verified with the network cut"), "{label}: {err}");

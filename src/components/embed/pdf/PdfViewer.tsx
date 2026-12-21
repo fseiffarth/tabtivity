@@ -113,6 +113,7 @@ import { usePdfOutline } from "./usePdfOutline";
 import { usePdfTextSelection } from "./usePdfTextSelection";
 import { usePdfFind } from "./usePdfFind";
 import { usePageJump } from "./usePageJump";
+import { PdfPageTools, usePageTurn } from "./PdfPageTools";
 import { usePdfLinks } from "./usePdfLinks";
 import { usePdfPresent } from "./usePdfPresent";
 import { usePdfMetadata } from "./usePdfMetadata";
@@ -564,7 +565,7 @@ function PdfCanvas({
   // ── Mark up (`useMarkupHost`, `docs/done/pdf_markup_rounds_plan.md` §2.6) ────────
   // Marks drawn over the pages and sent, as a prompt with a marked copy, to an
   // agent tab of this project. Offered only where the sheets are the file's own
-  // pages (`markupGate`), one viewer per file per window. The third mode that
+  // pages (`markupGate`); two viewers of one file both write its markup. The third mode that
   // owns the plain drag, so it excludes the page rail's and the blackout tool's.
   /** The loaded file's size: the gate's 24 MB bound and the layer's fingerprint. */
   const [docBytes, setDocBytes] = useState<number | null>(null);
@@ -572,8 +573,6 @@ function PdfCanvas({
   const host = useMarkupHost({
     kind: "pdf",
     path,
-    name: basename(path),
-    tabKey,
     size: docBytes,
     pristine: doc != null && pages.length > 0 && isPristineExceptNotes(pages, doc.numPages),
     dirty,
@@ -1075,6 +1074,7 @@ function PdfCanvas({
     closePageJump,
     commitPageJump,
   } = usePageJump({ pages, pagesRef, contentRef, scrollRef, visiblePage, visiblePageRef });
+  const turnPages = usePageTurn({ pagesRef, visiblePageRef, applyEdit, scrollRef, contentRef });
 
   const {
     linkBack,
@@ -1550,7 +1550,9 @@ function PdfCanvas({
     const el = scrollRef.current;
     if (!el) return;
     const page = await d.getPage(1);
-    const vp = page.getViewport({ scale: 1 });
+    // As it stands in the arrangement: a turned first page is fitted turned.
+    const turn = pagesRef.current.find((r) => r.src === SELF && r.page === 1)?.rot;
+    const vp = page.getViewport(turn ? { scale: 1, rotation: (page.rotate + turn) % 360 } : { scale: 1 });
     const avail = el.clientWidth - 24; // leave room for page margins
     if (avail > 0 && vp.width > 0) {
       const availH = el.clientHeight - 24;
@@ -2006,6 +2008,7 @@ function PdfCanvas({
               blocked={gate.blocked}
               disabled={!doc}
               onToggle={marking ? leaveMarkup : enterMarkup}
+              endedNote={host.endedNote}
             />
             <UntestedTag id="desktop.markup" />
           </>
@@ -2063,29 +2066,14 @@ function PdfCanvas({
         {/* ── Page arranging (#page-arrange) ────────────────────────────────
             Edits live in memory until Save, so a stray delete is always one Ctrl+Z
             away and never touches the file. */}
-        <button
-          className={`file-viewer-zoom-btn${railOpen ? " active" : ""}`}
-          onClick={() => setRailOpen((v) => !v)}
+        <PdfPageTools
           disabled={!doc || marking}
-          title={t("pdfViewer.arrangePagesTitle")}
-          aria-label={t("pdfViewer.arrangePagesTitle")}
-          aria-pressed={railOpen}
-        >
-          ▤
-        </button>
-        <button
-          className="file-viewer-zoom-btn"
-          onClick={() => setPickerOpen(true)}
-          disabled={!doc || !pdfProjectDir || marking}
-          title={
-            pdfProjectDir
-              ? t("pdfViewer.insertPdfTitle")
-              : t("pdfViewer.insertPdfNoProjectTitle")
-          }
-          aria-label={t("pdfViewer.insertPdfLabel")}
-        >
-          ⊕
-        </button>
+          railOpen={railOpen}
+          onToggleRail={() => setRailOpen((v) => !v)}
+          canInsert={!!pdfProjectDir}
+          onInsert={() => setPickerOpen(true)}
+          onTurn={turnPages}
+        />
         <button
           className="file-viewer-zoom-btn"
           onClick={marking ? markup.undo : undo}

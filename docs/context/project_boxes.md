@@ -71,7 +71,10 @@ rest follows from:
    names) is gone; membership is edited afterwards, where you are, by one
    checklist (`BoxMemberChecklist`) that closed projects can join too. Names are
    unique case-insensitively on *new* writes only (import joins by name and
-   folders derive from names); legacy empties and duplicates still load.
+   folders derive from names); legacy empties and duplicates still load. A
+   single project's import never creates a box; a project set exported from a
+   box may, with the user's consent on the import dialog (`project_transfer.md`,
+   "A whole box").
 3. **A new tab starts in the active tab's member.** The member is read from the
    tab's cwd (`memberOfCwd`), never stored: a stored field would go stale when
    a tab is renamed or its member leaves, and the old " — name" label suffix
@@ -195,9 +198,11 @@ Two reviewers read the feature end to end; what changed, and why it must stay:
 - **Every box writer edits under the file's lock** (`box_store::update_boxes`).
   Box commands run concurrently (browser clients on the blocking pool, the
   Mobile sidecar, an async import); a read taken before the lock lost updates.
-- **`folder` is an authority root, written only by `ensure_box_folder`.** The
-  whole-list `save_boxes` keeps the file's folder, and the root builders drop a
-  folder that is empty or relative (`box_folder_root`).
+- **`folder` is an authority root, written only by `ensure_box_folder` and
+  `claim_new_box_folder`** (the import of a box set's folder files, which makes
+  the folder exclusively and only for a box that has none). The whole-list
+  `save_boxes` keeps the file's folder, and the root builders drop a folder that
+  is empty or relative (`box_folder_root`).
 - **Inside a box `activeId` is not "the project on screen".** It stays on the
   project the box was entered from. The side panel, tab jumps, the steering
   ring and the header search each compare against the tabs scope instead.

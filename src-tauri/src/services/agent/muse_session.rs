@@ -9,8 +9,9 @@
 //! (the folder the session began in: Muse's `resume --last` looks for that
 //! exact folder, not the git root), a top-level `run` whose event `started`
 //! with a `prompt` (the user's turn) and `assistant_message_committed` text
-//! (an answer). Tool calls, reasoning and the memory-reminder children in
-//! `<id>/subagent/` never become chat.
+//! (an answer). A chat read (`steps`) adds tool calls and reasoning
+//! ([`chat_entries`]); the memory-reminder children in `<id>/subagent/` never
+//! become chat.
 //!
 //! Which session is a tab's own. Each tab's live-session record names it:
 //! written by the session hook ([`hook`]) at every prompt the tab's own Muse
@@ -38,6 +39,7 @@ mod hook;
 
 pub use hook::{register_in_home, write_script as write_hook};
 
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 
@@ -45,7 +47,11 @@ use serde_json::Value;
 
 use crate::services::agent_chats::FolderChat;
 use crate::services::agent_session::{is_uuid_shaped, live_sessions_dir, project_live_sessions_dir, TAB_AGENT_ENV};
-use crate::services::agent_transcript::{AgentTranscript, prompt_cut_off, transcript_entry};
+use crate::services::agent_transcript::steps::{
+    bound_steps, conversation_cut, first_line, head_lines, one_line, relativize, short_tool, step_entry, tail_lines, with_facts, DETAIL_LINES,
+    SUBJECT_CHARS,
+};
+use crate::services::agent_transcript::{AgentTranscript, StepFacts, TranscriptEntry, prompt_cut_off, tool_name_ok, transcript_entry};
 use crate::services::home_io::{HomeDir, HomeFile};
 use crate::terminal::PtyOptions;
 
@@ -182,21 +188,34 @@ struct Turn {
     at: Option<i64>,
 }
 
+/// What a record that [`turns`] reads holds; most records are runtime
+/// chatter, parsed only when a line holds one of these.
+const TURN_MARKS: &[&str] = &["\"prompt\"", "assistant_message_committed", "\"model_id\""];
+
+/// A record of the session `id`'s own stream, with its time (epoch ms). A
+/// partial last append, or a damaged line, is `None`.
+fn own_record(line: &str, id: &str) -> Option<(Value, Option<i64>)> {
+    let record = serde_json::from_str::<Value>(line).ok()?;
+    if record.get("stream").and_then(|s| s.get("id")).and_then(Value::as_str) != Some(id) { return None; }
+    let at = record.get("recorded_at").and_then(Value::as_i64).map(|us| us / 1000);
+    Some((record, at))
+}
+
+/// The model a record names, if it names one.
+fn model_of(payload: &Value) -> Option<String> {
+    payload.get("record").and_then(|r| r.get("model_id")).and_then(Value::as_str).map(str::to_string)
+}
+
 /// The session's prompts and answers, and the model it last ran on.
 fn turns(raw: &str, id: &str) -> (Vec<Turn>, Option<String>) {
     let mut turns = Vec::new();
     let mut model = None;
     for line in raw.lines() {
-        // Most records are runtime chatter; parse only the few that matter.
-        let wanted = line.contains("\"prompt\"") || line.contains("assistant_message_committed") || line.contains("\"model_id\"");
-        if !wanted { continue; }
-        // A partial last append, or a damaged line, is skipped.
-        let Ok(record) = serde_json::from_str::<Value>(line) else { continue };
-        if record.get("stream").and_then(|s| s.get("id")).and_then(Value::as_str) != Some(id) { continue; }
+        if !TURN_MARKS.iter().any(|mark| line.contains(mark)) { continue; }
+        let Some((record, at)) = own_record(line, id) else { continue };
         let Some(payload) = record.get("payload") else { continue };
-        let at = record.get("recorded_at").and_then(Value::as_i64).map(|us| us / 1000);
-        if let Some(found) = payload.get("record").and_then(|r| r.get("model_id")).and_then(Value::as_str) {
-            model = Some(found.to_string());
+        if let Some(found) = model_of(payload) {
+            model = Some(found);
         }
         if payload.get("kind").and_then(Value::as_str) != Some("run") { continue; }
         let Some(event) = payload.get("event") else { continue };
@@ -217,6 +236,217 @@ fn turns(raw: &str, id: &str) -> (Vec<Turn>, Option<String>) {
     (turns, model)
 }
 
+/// What a record that only a `steps` read reads holds: tool calls, their
+/// results, reasoning, a run's end.
+const STEP_MARKS: &[&str] = &["assistant_tool_calls_committed", "tool_result", "reasoning_", "\"terminal\""];
+
+/// A Muse tool's shared name (`steps`' OpenCode vocabulary), any other by its
+/// own short name (`mcp__srv__x`, `ns.x` → `x`). `None` for a name that is no
+/// tool name. Muse's names: the tool tables in its 1.5.1 binary.
+fn muse_tool(name: &str, args: &Value) -> Option<String> {
+    if !tool_name_ok(name) {
+        return None;
+    }
+    let own = short_tool(name.rsplit('.').next().unwrap_or(name));
+    let shared = match own.as_str() {
+        "read_file" => "read",
+        // Its batch form (`BatchEditArgs`): a list of edits to one file.
+        "edit_file" if args.get("edits").is_some_and(Value::is_array) => "multiedit",
+        "edit_file" | "apply_patch" => "edit",
+        "write_file" => "write",
+        "search" => "grep",
+        "bash" | "shell" | "exec_command" | "powershell" => "bash",
+        "web_fetch" => "webfetch",
+        "web_search" => "websearch",
+        "write_todos" => "todowrite",
+        _ => return Some(own),
+    };
+    Some(shared.to_string())
+}
+
+/// A call's `args`: an object, or one written as a JSON string.
+fn call_args(call: &Value) -> Value {
+    match call.get("args") {
+        Some(Value::String(raw)) => serde_json::from_str::<Value>(raw).ok().filter(Value::is_object).unwrap_or(Value::Null),
+        Some(args) if args.is_object() => args.clone(),
+        _ => Value::Null,
+    }
+}
+
+fn arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+    args.get(key).and_then(Value::as_str).filter(|value| !value.trim().is_empty())
+}
+
+/// A shell call's command line (`ShellArgs.command`, `exec_command`'s `cmd`).
+fn shell_command(args: &Value) -> Option<&str> {
+    arg(args, "command").or_else(|| arg(args, "cmd"))
+}
+
+/// The file an `apply_patch` patch names first.
+fn patch_target(patch: &str) -> Option<&str> {
+    patch.lines().find_map(|line| ["*** Add File: ", "*** Update File: ", "*** Delete File: "].iter().find_map(|head| line.strip_prefix(*head)))
+}
+
+/// What a Muse call works on, by its shared tool name.
+fn muse_subject(tool: &str, args: &Value) -> Option<String> {
+    let raw = match tool {
+        "read" | "edit" | "multiedit" | "write" => arg(args, "path").or_else(|| arg(args, "patch").and_then(patch_target)),
+        "grep" => arg(args, "pattern"),
+        "bash" => arg(args, "description").or_else(|| shell_command(args).and_then(|c| c.lines().map(str::trim).find(|l| !l.is_empty()))),
+        "webfetch" => arg(args, "url"),
+        "websearch" => arg(args, "query"),
+        _ => None,
+    }?;
+    one_line(raw, SUBJECT_CHARS)
+}
+
+/// The lines an edit or write call asks to add (and remove), from its
+/// arguments: `find`/`replace`, a batch's `edits`, a patch's `+`/`-` lines,
+/// a write's `content` (what it replaced is not recorded).
+fn asked_lines(tool: &str, args: &Value) -> Option<(u64, Option<u64>)> {
+    let lines = |text: Option<&str>| text.map_or(0, |text| text.lines().count() as u64);
+    let pair = |edit: &Value| (lines(edit.get("replace").and_then(Value::as_str)), lines(edit.get("find").and_then(Value::as_str)));
+    match tool {
+        "write" => args.get("content").and_then(Value::as_str).map(|content| (lines(Some(content)), None)),
+        "multiedit" => {
+            let edits = args.get("edits")?.as_array()?;
+            let (added, removed) = edits.iter().map(pair).fold((0, 0), |(a, r), (added, removed)| (a + added, r + removed));
+            Some((added, Some(removed)))
+        }
+        "edit" if args.get("find").is_some() || args.get("replace").is_some() => {
+            let (added, removed) = pair(args);
+            Some((added, Some(removed)))
+        }
+        "edit" => {
+            let patch = args.get("patch")?.as_str()?;
+            let (added, removed) = patch.lines().filter(|line| !line.starts_with("***")).fold((0, 0), |(a, r), line| match line.as_bytes().first() {
+                Some(b'+') => (a + 1, r),
+                Some(b'-') => (a, r + 1),
+                _ => (a, r),
+            });
+            Some((added, Some(removed)))
+        }
+        _ => None,
+    }
+}
+
+/// What a Muse call came to: how long it took, a shell's output tail or a
+/// search's first hits, the lines an edit asked for. The record says no exit
+/// code and no error, so neither is set.
+fn muse_result(entry: &mut TranscriptEntry, text: &str, ms: Option<u64>, asked: Option<(u64, Option<u64>)>) {
+    let mut facts = entry.step.take().unwrap_or_default();
+    facts.ms = ms;
+    match entry.role.as_deref() {
+        Some("bash") => facts.detail = Some(tail_lines(text, DETAIL_LINES)),
+        Some("grep") => facts.detail = Some(head_lines(text, DETAIL_LINES)),
+        _ => {}
+    }
+    if let Some((added, removed)) = asked {
+        (facts.added, facts.removed) = (Some(added), removed);
+    }
+    entry.running = false;
+    with_facts(entry, facts);
+}
+
+/// A tool call still without its result: its entry, record time (epoch ms)
+/// and the lines it asks to change ([`asked_lines`]).
+struct OpenCall {
+    index: usize,
+    at: Option<i64>,
+    asked: Option<(u64, Option<u64>)>,
+}
+
+/// The session's chat with its tool calls and reasoning (a `steps` read), and
+/// the model it last ran on. Read as the session-log reader Muse 1.5.1 ships
+/// in its binary reads them: an `assistant_tool_calls_committed` event's
+/// `tool_calls` (`name`, `args`, `call_id` or `id`) are steps, each completed
+/// by the `tool_result` (or a batch's `results` entry) naming it in
+/// `call_id`/`tool_call_id`, its text in `text`, `output` or `result`; a
+/// `reasoning_summary_committed` `text` is thinking, and a
+/// `reasoning_committed` `text` where its message had no summary. Prompts and
+/// answers as [`turns`] reads them.
+fn chat_entries(raw: &str, id: &str) -> (Vec<TranscriptEntry>, Option<String>) {
+    let mut entries: Vec<TranscriptEntry> = Vec::new();
+    let mut model = None;
+    let mut open: HashMap<String, OpenCall> = HashMap::new();
+    let mut summarized: HashSet<String> = HashSet::new();
+    // Where the turn going on began, and whether its run has ended.
+    let (mut turn_start, mut ended) = (0, false);
+    for line in raw.lines() {
+        if !TURN_MARKS.iter().chain(STEP_MARKS).any(|mark| line.contains(mark)) { continue; }
+        let Some((record, at)) = own_record(line, id) else { continue };
+        let Some(payload) = record.get("payload") else { continue };
+        if let Some(found) = model_of(payload) {
+            model = Some(found);
+        }
+        let run = payload.get("kind").and_then(Value::as_str) == Some("run");
+        let body = payload.get("event").filter(|event| event.is_object()).unwrap_or(payload);
+        let stamp = at.map(crate::services::prompt_blame::epoch_ms_to_iso);
+        match body.get("kind").and_then(Value::as_str) {
+            Some("started") if run => {
+                if let Some(text) = body.get("prompt").and_then(Value::as_str) {
+                    (turn_start, ended) = (entries.len(), false);
+                    entries.extend(transcript_entry("prompt", text, stamp));
+                }
+            }
+            Some("assistant_message_committed") if run => {
+                if let Some(text) = body.get("text").and_then(Value::as_str) {
+                    entries.extend(transcript_entry("answer", text, stamp));
+                }
+            }
+            Some("terminal") if run => ended = true,
+            Some("assistant_tool_calls_committed") => {
+                for call in body.get("tool_calls").and_then(Value::as_array).into_iter().flatten() {
+                    let args = call_args(call);
+                    let Some(tool) = call.get("name").and_then(Value::as_str).and_then(|name| muse_tool(name, &args)) else { continue };
+                    let Some(mut entry) = step_entry(&tool, muse_subject(&tool, &args).as_deref(), stamp.clone()) else { continue };
+                    if tool == "bash" {
+                        with_facts(&mut entry, StepFacts { command: shell_command(&args).and_then(first_line), ..Default::default() });
+                    }
+                    if let Some(call_id) = call.get("call_id").or_else(|| call.get("id")).and_then(Value::as_str) {
+                        open.insert(call_id.to_string(), OpenCall { index: entries.len(), at, asked: asked_lines(&tool, &args) });
+                    }
+                    entries.push(entry);
+                }
+            }
+            Some("tool_result" | "tool_result_batch_committed" | "tool_results_committed" | "tool_result_committed") => {
+                let results: Vec<&Value> = match body.get("results").and_then(Value::as_array) {
+                    Some(results) => results.iter().collect(),
+                    None => vec![body],
+                };
+                for result in results {
+                    let Some(call_id) = result.get("tool_call_id").or_else(|| result.get("call_id")).and_then(Value::as_str) else { continue };
+                    let Some(call) = open.remove(call_id) else { continue };
+                    let text = ["text", "output", "result"].iter().find_map(|key| result.get(*key).and_then(Value::as_str)).unwrap_or_default();
+                    let ms = call.at.zip(at).and_then(|(called, done)| u64::try_from(done - called).ok());
+                    muse_result(&mut entries[call.index], text, ms, call.asked);
+                }
+            }
+            Some("reasoning_summary_committed") => {
+                if let Some(message) = body.get("message_id").and_then(Value::as_str) {
+                    summarized.insert(message.to_string());
+                }
+                if let Some(text) = body.get("text").and_then(Value::as_str) {
+                    entries.extend(transcript_entry("thinking", text, stamp));
+                }
+            }
+            Some("reasoning_committed") => {
+                let had_summary = body.get("message_id").and_then(Value::as_str).is_some_and(|message| summarized.contains(message));
+                if let Some(text) = body.get("text").and_then(Value::as_str).filter(|_| !had_summary) {
+                    entries.extend(transcript_entry("thinking", text, stamp));
+                }
+            }
+            _ => {}
+        }
+    }
+    // A call with no result is at work in the turn going on until its run
+    // ends; one of an earlier turn, or of an ended run, is not.
+    for call in open.into_values() {
+        entries[call.index].running = call.index >= turn_start && !ended;
+    }
+    (entries, model)
+}
+
 fn stamp(file: &HomeFile) -> Option<String> {
     let meta = file.open_read()?.metadata().ok()?;
     let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
@@ -228,13 +458,29 @@ fn empty(version: String, previous: Option<&str>) -> AgentTranscript {
 }
 
 /// The session's chat; `went_by` is what else the read went by, part of its
-/// version.
-fn read(session: &Session, went_by: &str, version: Option<&str>, limit: usize) -> Option<AgentTranscript> {
+/// version. `steps` (the chats'): with its tool calls and reasoning, `limit`
+/// counting only prompts and answers.
+fn read(session: &Session, went_by: &str, version: Option<&str>, limit: usize, steps: bool) -> Option<AgentTranscript> {
     let file = session.log()?;
-    let current = format!("muse:{}:{}:{}:{limit}", session.id, stamp(&file)?, crate::digest::sha256_hex(went_by.as_bytes()));
+    let mut current = format!("muse:{}:{}:{}:{limit}", session.id, stamp(&file)?, crate::digest::sha256_hex(went_by.as_bytes()));
+    if steps {
+        current.push_str(":steps");
+    }
     let mut out = empty(current, version);
     if out.unchanged { return Some(out); }
     let raw = bounded(&file, MAX_BYTES)?;
+    if steps {
+        (out.entries, out.model) = chat_entries(&raw, &session.id);
+        let drop = conversation_cut(&out.entries, limit);
+        if drop > 0 {
+            out.truncated = true;
+            out.cut_prompt = prompt_cut_off(&out.entries, drop);
+            out.entries.drain(..drop);
+        }
+        bound_steps(&mut out.entries);
+        relativize(&mut out.entries, workspace_of(session).as_deref());
+        return Some(out);
+    }
     let (turns, model) = turns(&raw, &session.id);
     out.model = model;
     for turn in turns {
@@ -287,20 +533,22 @@ fn tab_session<'a>(found: &'a [Session], since: Option<i64>, own: Option<&Record
         .or_else(|| own.and_then(|own| found.iter().find(|s| s.id == own.id)))
 }
 
-/// The tab's chat in `directory`: see [`tab_session`].
-pub fn transcript(home: &Path, directory: &str, since: Option<i64>, own: Option<&Recorded>, version: Option<&str>, limit: usize) -> AgentTranscript {
+/// The tab's chat in `directory`: see [`tab_session`]. `steps`: the chats'
+/// read, with tool calls and reasoning.
+pub fn transcript(home: &Path, directory: &str, since: Option<i64>, own: Option<&Recorded>, version: Option<&str>, limit: usize, steps: bool) -> AgentTranscript {
     let found = folder_sessions(home, directory);
     let read = match tab_session(&found, since, own) {
-        Some(session) => read(session, &format!("{since:?}:{own:?}"), version, limit),
+        Some(session) => read(session, &format!("{since:?}:{own:?}"), version, limit, steps),
         None => Some(empty(format!("muse:new:{}:{since:?}:{limit}", crate::digest::sha256_hex(directory.as_bytes())), version)),
     };
     read.unwrap_or_else(|| AgentTranscript::unavailable("no_transcript"))
 }
 
-/// The folder's earlier session `id`, picked in the Resume menu.
-pub fn chat(home: &Path, directory: &str, id: &str, version: Option<&str>, limit: usize) -> AgentTranscript {
+/// The folder's earlier session `id`, picked in the Resume menu; `steps` as
+/// in [`transcript`].
+pub fn chat(home: &Path, directory: &str, id: &str, version: Option<&str>, limit: usize, steps: bool) -> AgentTranscript {
     folder_session(home, directory, id)
-        .and_then(|session| read(&session, "chat", version, limit))
+        .and_then(|session| read(&session, "chat", version, limit, steps))
         .unwrap_or_else(|| AgentTranscript::unavailable("no_transcript"))
 }
 
@@ -309,7 +557,7 @@ pub fn chat(home: &Path, directory: &str, id: &str, version: Option<&str>, limit
 /// Which session is the tab's was decided there.
 pub(crate) fn copy_transcript(dir: &Path, id: &str, version: Option<&str>, limit: usize) -> AgentTranscript {
     HomeDir::open_existing(dir, "")
-        .and_then(|dir| read(&Session { id: id.to_string(), dir }, "host", version, limit))
+        .and_then(|dir| read(&Session { id: id.to_string(), dir }, "host", version, limit, false))
         .unwrap_or_else(|| AgentTranscript::unavailable("no_transcript"))
 }
 
@@ -517,17 +765,167 @@ mod tests {
         std::fs::create_dir_all(&work).unwrap();
         let work = work.to_string_lossy().into_owned();
         put(home.path(), ID, &(log(ID, &work, &[("remember the word pelican", "echo: remember the word pelican"), ("and now?", "pelican")]) + r#"{"partial"#));
-        let read = transcript(home.path(), &work, None, None, None, 50);
+        let read = transcript(home.path(), &work, None, None, None, 50, false);
         assert!(read.available);
         let got: Vec<(&str, &str)> = read.entries.iter().map(|e| (e.kind.as_str(), e.text.as_str())).collect();
         assert_eq!(got, [("prompt", "remember the word pelican"), ("answer", "echo: remember the word pelican"), ("prompt", "and now?"), ("answer", "pelican")]);
         assert_eq!(read.model.as_deref(), Some("muse-spark"));
         assert!(read.entries[0].at.as_deref().is_some_and(|at| at.starts_with("2026-11-11T")));
         // Unchanged while the log is.
-        let again = transcript(home.path(), &work, None, None, read.version.as_deref(), 50);
+        let again = transcript(home.path(), &work, None, None, read.version.as_deref(), 50, false);
         assert!(again.unchanged && again.entries.is_empty());
         // Another folder's session is not this folder's.
-        assert!(transcript(home.path(), "/elsewhere", None, None, None, 50).entries.is_empty());
+        assert!(transcript(home.path(), "/elsewhere", None, None, None, 50, false).entries.is_empty());
+    }
+
+    /// One `run` event of the session `id` at `us`, in the record shape the
+    /// prompts and answers above have; the events' own fields as the
+    /// session-log reader in Muse 1.5.1's binary reads them.
+    fn run_event(id: &str, us: i64, event: Value) -> String {
+        serde_json::json!({
+            "schema_version": 1,
+            "stream": {"kind": "session", "id": id},
+            "recorded_at": us,
+            "payload_type": "runtime.session",
+            "payload": {"event": event, "kind": "run", "run_id": "r"},
+        })
+        .to_string()
+    }
+
+    /// A turn that reads, runs, edits and calls an MCP tool, then answers and
+    /// ends; and a second turn whose search is still going.
+    fn tool_log(work: &str, file: &str) -> String {
+        use serde_json::json;
+        let base = 1_794_425_194_000_000_i64;
+        let lines = [
+            run_event(ID, base, json!({"kind": "started", "prompt": "fix it"})),
+            run_event(ID, base + 1_000, json!({"kind": "reasoning_summary_committed", "message_id": "m1", "summary_index": 0, "text": "Looking at the file"})),
+            run_event(ID, base + 2_000, json!({"kind": "reasoning_committed", "message_id": "m1", "text": "raw reasoning"})),
+            run_event(ID, base + 3_000, json!({"kind": "assistant_tool_calls_committed", "message_id": "m1", "tool_calls": [
+                {"call_id": "c1", "name": "read_file", "args": {"path": file}},
+                {"call_id": "c2", "name": "exec_command", "args": "{\"cmd\":\"cargo test\\n--quiet\",\"description\":\"Run the tests\"}"},
+                {"id": "c3", "name": "edit_file", "args": {"path": "src/lib.rs", "find": "a\nb", "replace": "c"}},
+                {"call_id": "c4", "name": "mcp__srv__Tab_Rename", "args": {"label": "secret label"}},
+            ]})),
+            run_event(ID, base + 1_503_000, json!({"kind": "tool_result", "call_id": "c1", "text": "fn main() {}"})),
+            run_event(ID, base + 2_003_000, json!({"kind": "tool_result_batch_committed", "batch_id": "b", "results": [
+                {"tool_call_id": "c2", "text": "running 3 tests\ntest result: ok"},
+                {"tool_call_id": "c3", "text": "edited"},
+            ]})),
+            run_event(ID, base + 2_500_000, json!({"kind": "assistant_message_committed", "message_id": "m2", "text": "done"})),
+            run_event(ID, base + 2_600_000, json!({"kind": "terminal", "terminal": "completed"})),
+            run_event(ID, base + 9_000_000, json!({"kind": "started", "prompt": "again"})),
+            run_event(ID, base + 9_100_000, json!({"kind": "assistant_tool_calls_committed", "tool_calls": [
+                {"call_id": "c5", "name": "search", "args": {"pattern": "TODO", "paths": ["src"]}},
+            ]})),
+        ];
+        log(ID, work, &[]) + &lines.join("\n") + "\n"
+    }
+
+    #[test]
+    fn a_steps_read_carries_tool_calls_and_reasoning_in_order_and_a_plain_read_does_not() {
+        let home = tempfile::tempdir().unwrap();
+        let work = home.path().join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let file = work.join("src").join("main.rs").to_string_lossy().into_owned();
+        let work = work.to_string_lossy().into_owned();
+        put(home.path(), ID, &tool_log(&work, &file));
+
+        let plain = transcript(home.path(), &work, None, None, None, 50, false);
+        let got: Vec<(&str, &str)> = plain.entries.iter().map(|e| (e.kind.as_str(), e.text.as_str())).collect();
+        assert_eq!(got, [("prompt", "fix it"), ("answer", "done"), ("prompt", "again")]);
+
+        let read = transcript(home.path(), &work, None, None, None, 50, true);
+        assert_ne!(read.version, plain.version, "a steps read is versioned apart");
+        let got: Vec<(&str, &str, &str)> =
+            read.entries.iter().map(|e| (e.kind.as_str(), e.role.as_deref().unwrap_or_default(), e.text.as_str())).collect();
+        let main = Path::new("src").join("main.rs").to_string_lossy().into_owned();
+        assert_eq!(
+            got,
+            [
+                ("prompt", "", "fix it"),
+                ("thinking", "", "Looking at the file"),
+                ("step", "read", main.as_str()),
+                ("step", "bash", "Run the tests"),
+                ("step", "edit", "src/lib.rs"),
+                ("step", "tab_rename", "tab_rename"),
+                ("answer", "", "done"),
+                ("prompt", "", "again"),
+                ("step", "grep", "TODO"),
+            ]
+        );
+        let facts = |at: usize| read.entries[at].step.clone().unwrap_or_default();
+        assert_eq!(facts(2).ms, Some(1500));
+        assert_eq!(facts(3).command.as_deref(), Some("cargo test"));
+        assert_eq!(facts(3).detail.as_deref(), Some("running 3 tests\ntest result: ok"));
+        assert_eq!(facts(3).exit, None, "the record says no exit code");
+        assert_eq!((facts(4).added, facts(4).removed), (Some(1), Some(2)));
+        // The MCP call's arguments are never its subject or its detail.
+        assert!(read.entries[5].step.is_none());
+        // Only the turn going on has a call at work: the ended run's
+        // unanswered call is not.
+        let running: Vec<bool> = read.entries.iter().map(|e| e.running).collect();
+        assert_eq!(running, [false, false, false, false, false, false, false, false, true]);
+        assert!(read.entries.iter().all(|e| !e.error));
+    }
+
+    #[test]
+    fn a_steps_read_counts_only_prompts_and_answers_toward_its_limit() {
+        let home = tempfile::tempdir().unwrap();
+        let work = home.path().join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let file = work.join("a.rs").to_string_lossy().into_owned();
+        let work = work.to_string_lossy().into_owned();
+        put(home.path(), ID, &tool_log(&work, &file));
+        let read = transcript(home.path(), &work, None, None, None, 2, true);
+        let got: Vec<(&str, &str)> = read.entries.iter().map(|e| (e.kind.as_str(), e.text.as_str())).collect();
+        assert_eq!(got, [("answer", "done"), ("prompt", "again"), ("step", "TODO")]);
+        assert!(read.truncated);
+        assert_eq!(read.cut_prompt.as_deref().map(|p| p.text.as_str()), Some("fix it"));
+        // The Resume menu's read of the same chat carries them too.
+        assert_eq!(chat(home.path(), &work, ID, None, 50, true).entries.len(), 9);
+        assert_eq!(chat(home.path(), &work, ID, None, 50, false).entries.len(), 3);
+    }
+
+    #[test]
+    fn muse_tools_take_the_shared_names_and_only_their_subjects() {
+        use serde_json::json;
+        let none = Value::Null;
+        let name = |raw: &str, args: &Value| muse_tool(raw, args);
+        for (raw, shared) in [
+            ("read_file", "read"),
+            ("edit_file", "edit"),
+            ("apply_patch", "edit"),
+            ("write_file", "write"),
+            ("search", "grep"),
+            ("bash", "bash"),
+            ("shell", "bash"),
+            ("exec_command", "bash"),
+            ("powershell", "bash"),
+            ("web_fetch", "webfetch"),
+            ("web_search", "websearch"),
+            ("write_todos", "todowrite"),
+            ("functions.read_file", "read"),
+            ("mcp__srv__Tab_Rename", "tab_rename"),
+            ("subagent_spawn", "subagent_spawn"),
+        ] {
+            assert_eq!(name(raw, &none).as_deref(), Some(shared), "{raw}");
+        }
+        assert_eq!(name("edit_file", &json!({"edits": []})).as_deref(), Some("multiedit"));
+        assert_eq!(name("not a tool!", &none), None);
+
+        let patch = json!({"patch": "*** Begin Patch\n*** Update File: src/a.rs\n@@\n-x\n+y\n+z\n*** End Patch"});
+        assert_eq!(muse_subject("edit", &patch).as_deref(), Some("src/a.rs"));
+        assert_eq!(asked_lines("edit", &patch), Some((2, Some(1))));
+        let batch = json!({"path": "b.rs", "edits": [{"find": "a", "replace": "b\nc"}, {"find": "d\ne", "replace": ""}]});
+        assert_eq!(asked_lines("multiedit", &batch), Some((2, Some(3))));
+        assert_eq!(asked_lines("write", &json!({"path": "n.rs", "content": "1\n2\n3\n"})), Some((3, None)));
+        assert_eq!(muse_subject("bash", &json!({"command": "\n  ls -la\nmore"})).as_deref(), Some("ls -la"));
+        assert_eq!(muse_subject("webfetch", &json!({"url": "https://example.com/x", "prompt": "p"})).as_deref(), Some("https://example.com/x"));
+        assert_eq!(muse_subject("websearch", &json!({"query": "rust serde"})).as_deref(), Some("rust serde"));
+        assert_eq!(muse_subject("tab_rename", &json!({"label": "x"})), None);
+        // Arguments written as a string that is no JSON object say nothing.
+        assert_eq!(call_args(&json!({"args": "not json"})), Value::Null);
     }
 
     #[test]
@@ -536,13 +934,13 @@ mod tests {
         let work = "/w";
         put(home.path(), ID, &log(ID, work, &[("old", "a")]));
         let launched = started_ms(ID).unwrap() + 1;
-        assert!(transcript(home.path(), work, Some(launched), None, None, 50).entries.is_empty());
+        assert!(transcript(home.path(), work, Some(launched), None, None, 50, false).entries.is_empty());
         put(home.path(), OTHER, &log(OTHER, work, &[("new", "b")]));
-        let read = transcript(home.path(), work, Some(launched), None, None, 50);
+        let read = transcript(home.path(), work, Some(launched), None, None, 50, false);
         assert_eq!(read.entries[0].text, "new");
         // The Resume menu's pick is read until the tab begins another.
         let pick = Recorded { id: ID.into(), at: started_ms(OTHER).unwrap() + 1, noted: false };
-        let picked = transcript(home.path(), work, Some(launched), Some(&pick), None, 50);
+        let picked = transcript(home.path(), work, Some(launched), Some(&pick), None, 50, false);
         assert_eq!(picked.entries[0].text, "old");
     }
 
@@ -553,12 +951,12 @@ mod tests {
         put(home.path(), ID, &log(ID, work, &[("mine", "a")]));
         put(home.path(), OTHER, &log(OTHER, work, &[("a sibling's", "b")]));
         let mut own = Recorded { id: ID.into(), at: started_ms(ID).unwrap() + 1, noted: true };
-        let read = transcript(home.path(), work, Some(started_ms(ID).unwrap()), Some(&own), None, 50);
+        let read = transcript(home.path(), work, Some(started_ms(ID).unwrap()), Some(&own), None, 50, false);
         assert_eq!(read.entries[0].text, "mine");
         assert_eq!(recorded_among(&folder_sessions(home.path(), work), &own).as_deref(), Some(ID));
         // Before the hook, a session begun since the record was taken for the tab's.
         own.noted = false;
-        let read = transcript(home.path(), work, Some(started_ms(ID).unwrap()), Some(&own), None, 50);
+        let read = transcript(home.path(), work, Some(started_ms(ID).unwrap()), Some(&own), None, 50, false);
         assert_eq!(read.entries[0].text, "a sibling's");
         assert_eq!(recorded_among(&folder_sessions(home.path(), work), &own), None);
     }
@@ -743,8 +1141,8 @@ mod tests {
         assert!(next.is_none());
         assert!(folder_chat(home.path(), "/w", ID));
         assert!(!folder_chat(home.path(), "/other", ID));
-        assert_eq!(chat(home.path(), "/w", ID, None, 50).entries.len(), 4);
-        assert!(!chat(home.path(), "/other", ID, None, 50).available);
+        assert_eq!(chat(home.path(), "/w", ID, None, 50, false).entries.len(), 4);
+        assert!(!chat(home.path(), "/other", ID, None, 50, false).available);
     }
 
     #[test]
@@ -761,15 +1159,17 @@ mod tests {
 
     /// A store a real Muse wrote: `MUSE_PROBE_HOME=<home> MUSE_PROBE_DIR=<the
     /// folder it ran in>` (scripts/verify-cli/README.md, Muse). Prints what the
-    /// Reader and the Resume menu would show; fails on an empty read.
+    /// Reader (the chats' read, its steps and reasoning too) and the Resume
+    /// menu would show; fails on an empty read.
     #[test]
     #[ignore = "needs a store a real Muse wrote"]
     fn reads_a_real_muse_store() {
         let home = std::env::var("MUSE_PROBE_HOME").expect("MUSE_PROBE_HOME");
         let dir = std::env::var("MUSE_PROBE_DIR").expect("MUSE_PROBE_DIR");
-        let read = transcript(Path::new(&home), &dir, None, None, None, 200);
+        let read = transcript(Path::new(&home), &dir, None, None, None, 200, true);
         for entry in &read.entries {
-            println!("{:>6}  {}", entry.kind, entry.text);
+            let tool = entry.role.as_deref().unwrap_or_default();
+            println!("{:>8} {tool:<10} {}  {:?}{}", entry.kind, entry.text, entry.step, if entry.running { " running" } else { "" });
         }
         assert!(read.entries.iter().any(|e| e.kind == "prompt") && read.entries.iter().any(|e| e.kind == "answer"), "{read:?}");
         let (chats, _) = folder_chats(Path::new(&home), &dir, 0, 30, 200).unwrap();

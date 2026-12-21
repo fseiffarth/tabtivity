@@ -20,15 +20,18 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { serializeDeck } from "../../lib/viewers/deck/sidecar";
 import { emptyDeck, blankSlide } from "../../lib/viewers/deck/model";
 import { BRAND, NAMES } from "../../lib/brand";
+import { recallDeckSlide, rememberDeckSlide } from "../../lib/viewers/deck/lastSlide";
 
 /** Files this fake backend holds, by absolute path. */
 const files = new Map<string, string>();
 /** Every `write_file_bytes` this test run saw, in order. */
 const writes: Array<{ path: string; text: string }> = [];
+/** What `file_mtime` reports; a test bumps it to stand in for a write on disk. */
+let mtime = 1;
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(
@@ -58,7 +61,7 @@ vi.mock("@tauri-apps/api/core", () => ({
       case "read_file_bytes":
         throw new Error("No such file or directory"); // no base plate in these tests
       case "file_mtime":
-        return 1;
+        return mtime;
       case "synctex_page_lines":
         return [];
       case "tex_capability":
@@ -82,7 +85,10 @@ vi.mock("../../components/embed/deck/deckBase", () => ({
   renderPdfPageToPng: vi.fn(async () => null),
 }));
 
-const DECK_PATH = "/p/talks/talk.eldeck.json";
+const askPopoutRepaint = vi.fn(() => () => {});
+vi.mock("../../lib/window/popoutRepaint", () => ({ askPopoutRepaint: () => askPopoutRepaint() }));
+
+const DECK_PATH = "/p/talks/talk.tabdeck.json";
 
 /** A deck with one slide carrying one text object, as it sits on disk. */
 function seedDeck(over: Record<string, unknown> = {}): string {
@@ -125,6 +131,7 @@ async function mountDeck() {
 beforeEach(() => {
   files.clear();
   writes.length = 0;
+  mtime = 1;
   vi.useFakeTimers({ shouldAdvanceTime: true });
 });
 
@@ -132,6 +139,74 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.resetModules();
+});
+
+describe("the deck in a popout", () => {
+  it("asks for the window's repaint once the deck replaces the loading line", async () => {
+    askPopoutRepaint.mockClear();
+    files.set(DECK_PATH, seedDeck());
+    await mountDeck();
+    expect(screen.queryByText("Opening presentation…")).toBeNull();
+    expect(askPopoutRepaint).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("reopening a deck", () => {
+  function twoSlides(): string {
+    const d = JSON.parse(seedDeck()) as { slides: Array<Record<string, unknown>> };
+    d.slides.push({ ...blankSlide(2), id: "s2" });
+    return `${JSON.stringify(d, null, 2)}\n`;
+  }
+
+  it("opens on the slide it was last left on, and remembers a new one", async () => {
+    localStorage.clear();
+    files.set(DECK_PATH, twoSlides());
+    rememberDeckSlide(DECK_PATH, null, "s2");
+    await mountDeck();
+    expect(screen.getByText("2 / 2")).toBeTruthy();
+
+    const prev = screen.getByLabelText("Previous slide (Page Up)");
+    await act(async () => {
+      prev.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(screen.getByText("1 / 2")).toBeTruthy();
+    expect(recallDeckSlide(DECK_PATH, null)).toBe("s1");
+  });
+
+  it("goes to a slide number typed into the toolbar's counter", async () => {
+    localStorage.clear();
+    files.set(DECK_PATH, twoSlides());
+    await mountDeck();
+    await act(async () => {
+      fireEvent.click(screen.getByText("1 / 2"));
+    });
+    const field = screen.getByLabelText("Slide number to go to (as in the overview)") as HTMLInputElement;
+    expect(field.value).toBe("1");
+    await act(async () => {
+      fireEvent.change(field, { target: { value: "9" } });
+      fireEvent.keyDown(field, { key: "Enter" });
+    });
+    // Out of range: the field closes and the slide stays.
+    expect(screen.getByText("1 / 2")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByText("1 / 2"));
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText("Slide number to go to (as in the overview)"), { target: { value: "2" } });
+      fireEvent.keyDown(screen.getByLabelText("Slide number to go to (as in the overview)"), { key: "Enter" });
+    });
+    expect(screen.getByText("2 / 2")).toBeTruthy();
+    expect(recallDeckSlide(DECK_PATH, null)).toBe("s2");
+  });
+
+  it("opens on the first slide when the remembered one is gone", async () => {
+    localStorage.clear();
+    files.set(DECK_PATH, twoSlides());
+    rememberDeckSlide(DECK_PATH, null, "deleted");
+    await mountDeck();
+    expect(screen.getByText("1 / 2")).toBeTruthy();
+  });
 });
 
 describe("the deck autosave (V #93 / #94)", () => {
@@ -213,6 +288,31 @@ describe("the deck autosave (V #93 / #94)", () => {
     });
     // The banner is gone and the label is back to the ordinary state — the write
     // is now the author's decision rather than Tabtivity's.
+    expect(screen.queryByText("Not saving")).toBeNull();
+  });
+
+  it("keeps the override across a reload that meets the same hold", async () => {
+    // A reload (the disk poll, a rebuild) re-reads the file and meets the same
+    // blockers; re-raising them undid "Edit anyway" moments after the click.
+    files.set(DECK_PATH, seedDeck({ version: 99 }));
+    await mountDeck();
+    const override = [...document.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Edit anyway"),
+    );
+    await act(async () => {
+      override!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await Promise.resolve();
+    });
+    mtime = 2; // the poll's next stat sees the file moved, and reloads it
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(screen.queryByText("Not saving")).toBeNull();
   });
 

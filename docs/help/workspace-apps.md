@@ -1,7 +1,7 @@
 ---
 id: workspace-apps
 title: Print manager, skills library, daily recap, system monitor and browser
-keywords: [print, printer, print manager, queue, cups, test page, skills, skills library, skill.md, claude skills, recap, daily recap, usage stats, statistics, tokens, time, system monitor, cpu, gpu, memory, disk usage, network, machines, browser, reader mode, live pages, downloads, global apps]
+keywords: [print, printer, print manager, queue, cups, test page, skills, skills library, skill.md, claude skills, recap, daily recap, usage stats, statistics, tokens, time, system monitor, cpu, gpu, memory, disk usage, agent sessions, delete sessions, network, machines, browser, reader mode, live pages, downloads, global apps]
 related: [mail-calendar, settings-and-appearance, remote-projects, pdf-and-markup]
 ---
 
@@ -55,9 +55,26 @@ row in **Machines**). The header can
 also show live CPU, RAM and GPU meters (Settings → System → Resource
 monitor).
 
+Disk Usage's start screen in the root console shows your drives and lists
+your **Projects** by how much disk their folders take, largest first, with a
+bar showing each one's share. Local project folders are measured while the
+pane is open and remembered until you press **Measure again**. Click a project
+to scan it in detail. A remote project is measured on its host only when you
+click it while connected.
+
+Opened inside a project, Disk Usage shows that project only: its folder, and
+**Agent sessions** — how much each agent CLI's saved conversations and session
+caches take for this project on this computer. **Delete…** next to a CLI
+removes its sessions for this project after asking; they can no longer be
+resumed. Sign-in, settings, skills and the agent's memory stay. Close the
+project's tabs of that CLI first: the button waits while one is open.
+
+In a scan, right-click a folder or file and choose **Open … here** to start
+your default agent in that folder.
+
 ## Machines
 
-The header's **Machines** indicator lists your SSH machines that belong to no
+The status bar's **Machines** indicator lists your SSH machines that belong to no
 single project, with their state and a live load bar. Click it for the
 Machines view: this machine's meters on top, then one list of every SSH host
 your projects use and every machine you added, merged by host name and sorted
@@ -88,9 +105,11 @@ page can reach services on this computer, so leave it off unless you need it.
 ## Downloads
 
 The file panel can show your download folders: files modified recently, to
-drag onto a project folder or copy into the project with →. Add folders under
-**Settings → Workspace & apps → Downloads**. Tabtivity never changes another
-browser's download settings.
+drag onto a project folder or copy into the project with →. Click a PDF or a
+picture to view it in Tabtivity's own viewer without copying it in; other files
+open in the app your system uses for them, after Tabtivity asks. Add folders
+under **Settings → Workspace & apps → Downloads**. Tabtivity never changes
+another browser's download settings.
 
 ## Global apps
 

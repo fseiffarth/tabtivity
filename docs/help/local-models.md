@@ -11,7 +11,7 @@ autocomplete and the mail assistant.
 
 ## 1. Install Ollama
 
-1. Click the **Models & agents** button in the header (chip icon) and pick
+1. Click the **Models & agents** button in the status bar (chip icon) and pick
    the **Ollama** tile (hovering it and picking **Install Ollama…** lands on
    the same section) — or open **Settings → Agents → Ollama Models**.
 2. Click **Run in terminal** to run the installer in a visible terminal tab:
@@ -140,11 +140,17 @@ rates, time to first token, load time and when it was tested. The result
 survives a restart, and the `+` menu's Local Model group shows the tested speed
 beside the model.
 
-## Other runtimes (llama.cpp, LM Studio, Lemonade)
+## Other runtimes (llama.cpp, LM Studio, Lemonade, oMLX)
 
-Ollama is not the only server. In the Models view, **Add runtime…** (after the
+Only Ollama has been tested so far, so the other runtimes are hidden until you
+turn on **Settings → System → Experimental → Other local runtimes**. Turning it
+off hides them again, on the phone too; saved runtimes are kept, and a tab
+already open on one keeps running.
+
+With it on, Ollama is not the only server. In the Models view, **Add runtime…** (after the
 Ollama tab) saves another server that runs models on this machine: a **llama.cpp
-server**, **LM Studio**, **Lemonade** or any **OpenAI-compatible server**. Pick
+server**, **LM Studio**, **Lemonade**, on a Mac **oMLX**, or any
+**OpenAI-compatible server**. Pick
 the kind, type the address (it is pre-filled with the kind's usual port), press
 **Probe** to see whether it answers (engine, version, model count) and **Add**.
 Each saved runtime gets a tab beside Ollama and its own block in the Models &
@@ -170,9 +176,25 @@ page also offers **Install** cards for the three that Tabtivity can install.
   **Delete** after a confirmation (only models the runtime itself downloaded).
   **Download a model** takes `user/repo` or `user/repo:quant` (Hugging Face) for
   llama.cpp and LM Studio, or a catalog name for Lemonade, with progress.
+- **Parallel requests** (LM Studio, and a llama.cpp server Tabtivity starts)
+  is how many requests one loaded model answers at the same time, 1 to 8. With
+  1, two agent tabs on the same model take turns. Each request keeps its full
+  context window, so memory use grows with the number: try 2 first on a small
+  GPU. It applies when the model is next loaded from here (LM Studio: unload it
+  first) or the server next started from here (llama.cpp: **Stop**, then
+  **Start**). An LM Studio model with a small maximum context gets fewer. For many
+  people on one GPU machine, use a shared vLLM server (below).
+- **oMLX** (Macs with Apple Silicon) is only connected to: install it, start it
+  and download or delete its models in its own app, then add it here (it usually
+  listens on port 8000). oMLX's app has you set an API key when you first open
+  it. Create a **sub key** in its security settings and save that one in the
+  **API key** field of the runtime's tab; it goes into your keychain. Agent tabs
+  on this runtime get the key too, and the main key could also change oMLX's
+  settings. Its rows have **Load**, **Unload**, **Test speed** and **Open
+  with …**.
 - **Open with …** on a model row lists the coding agents that can run on that
   runtime and model; one that cannot is greyed with its reason (for example
-  Pi, Cline, Droid and OpenClaw run on Ollama only for now, or the model lacks
+  Pi, Cline, Droid, OpenClaw and Copilot run on Ollama only for now, or the model lacks
   tool calls). A pick opens the tab in the current project, the root console or
   the box, loading the model first when needed. In a **Local models only**
   project only Ollama models are offered for now.
@@ -184,8 +206,8 @@ page also offers **Install** cards for the three that Tabtivity can install.
 
 ## A model server on another machine (vLLM)
 
-A runtime can also be a server on a machine you reach over SSH: a remote
-project's host or one of the header's **Machines** entries. It is made for a
+This needs **Other local runtimes** (above) turned on. A runtime can also be a server on a machine you reach over SSH: a remote
+project's host or one of the status bar's **Machines** entries. It is made for a
 shared **vLLM**: one account runs the server and several people use it, each
 through their own SSH login.
 
@@ -235,7 +257,7 @@ through their own SSH login.
 2. Click `+` on a tab bar. The **Local Model · <model>** group lists the
    agents that can drive your Tabs/default model: **OpenCode** and **Pi**
    first, then **Mistral**, then any installed Claude Code, Codex, Droid,
-   OpenClaw or Cline (through `ollama launch`) — every one only when the model
+   OpenClaw, Cline or Copilot (through `ollama launch`) — every one only when the model
    supports tool calling. A ⚠ marks the agents built around hosted frontier
    models, which a local model may answer badly.
    The group's **Model:** row picks which local model the tabs use (a model
@@ -276,6 +298,17 @@ through their own SSH login.
   press **Restart Ollama**, then open a new agent tab. It applies to the
   server Tabtivity starts; `OLLAMA_CONTEXT_LENGTH` set in your environment, or
   on a system service, wins.
+- **The agent compacts or fails on the first message** ("the prompt is longer
+  than the context length"): Ollama was started by something other than
+  Tabtivity, usually its own app after a login or an update, and runs with
+  4,096 tokens. Opening a local agent from **+** then asks to restart Ollama
+  under Tabtivity. An agent tab that was already open keeps the small size:
+  open a new one after the restart.
+- **Ollama behaves oddly after you tried some settings**: **Reset Ollama
+  settings** in the Ollama panel puts **Context window**, **Keep a model
+  loaded after its last use** and **Context and prompt cache precision** back
+  to automatic and restarts Ollama under Tabtivity. Your models, their folder
+  and Ollama's own settings stay as they are.
 - **Two subagents or several tabs on one model re-read their prompts on every
   switch**: Ollama keeps recent conversations in a cache that is too small at
   full precision. **Context and prompt cache precision** in the Ollama panel
@@ -298,6 +331,11 @@ through their own SSH login.
   safety check runs on the same local model and gets no usable answer. The tab
   shows a card while its last turn ended in auto mode; press **Shift+Tab** in
   the terminal to switch to another mode (Tabtivity never picks the mode).
+  Where Claude stops on **Auto mode can't check actions in this session**, the
+  Chat and the phone show it as a question: **Stay in auto mode** makes Claude
+  ask you for each such action, **Cancel** drops this one. Its third choice,
+  accept edits mode, runs commands with no safety check and is only in the
+  terminal (Shift+Tab).
 - **Integrated GPU ignored**: some Ollama versions need `OLLAMA_IGPU_ENABLE=1`
   in the server's environment; the Models & agents menu offers the fix.
 - **Server won't start**: run `ollama serve` in a terminal to see its error.
@@ -308,7 +346,7 @@ through their own SSH login.
 ## Local models only projects
 
 A project can be set to **Local models only** (the project pill's menu →
-**Local models only…**; a lock then shows on the pill). Then no cloud model
+**Local models only…**; the pill's hover card then says so). Then no cloud model
 reads it: only agent tabs on an installed local Ollama model start in it, the
 **+** menu offers only the local-model rows, other projects' and boxes'
 agents see an empty folder where it is, and a file of the project cannot be
@@ -326,7 +364,7 @@ OpenCode cannot be kept on the local model while the project keeps its network
 a cloud provider): its local row is not offered there and an OpenCode tab is
 refused with a message naming the local agents that can run. It starts again when
 **Cut network** is on (below). With the network on, the other local agents run
-(Pi, Claude Code on Linux, Codex, Droid, OpenClaw, Cline, Mistral).
+(Pi, Claude Code on Linux, Codex, Droid, OpenClaw, Cline, Copilot, Mistral).
 
 It does not stop what a local agent does with its own network (a fetch tool, a
 `curl`, a `git push`, switching to an Ollama cloud model mid-session), and
@@ -343,7 +381,7 @@ an Ollama cloud model fails. The model lists the agent sees show local models
 only. The cockpit, help and markup tools and sending a file to your phone keep
 working; the web tool, git push and release, the schedule and the mail tools do
 not. Only **OpenCode, Claude Code and Codex** have been run with the network
-cut: Pi, Droid, Cline, OpenClaw and Mistral are refused in such a project,
+cut: Pi, Droid, Cline, OpenClaw, Copilot and Mistral are refused in such a project,
 naming themselves. The sandbox is built when a tab starts, so changing the
 switch asks whether to restart the project's running local tabs and never does
 it by itself. On macOS and Windows the switch cannot be turned on.

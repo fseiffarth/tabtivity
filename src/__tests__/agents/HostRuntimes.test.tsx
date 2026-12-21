@@ -121,6 +121,7 @@ beforeEach(() => {
   __resetLocalRuntimesForTests();
   __resetHostRuntimesForTests();
   resetTunnelConfirmations();
+  useSettingsStore.setState({ settings: { other_runtimes: true }, loaded: true } as never);
   useRuntimeDialogsStore.setState({ find: null });
   useModelsOverlayStore.setState({ addRuntime: null });
   useMachineConnectionsStore.setState({ ids: [], busy: {} });
@@ -272,7 +273,7 @@ describe("the tab of a runtime on a connected machine", () => {
   it("the key field never shows a stored key, only that one is saved", async () => {
     backend({ list_runtime_models: () => listing(["m-a"]), probe_local_runtime: () => null });
     panel(hostRuntime({ hasKey: true }));
-    const field = (await screen.findByLabelText(new RegExp(en("localRuntime.host.key").replace(/[()]/g, "\\$&")))) as HTMLInputElement;
+    const field = (await screen.findByLabelText(new RegExp(en("localRuntime.host.key").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))) as HTMLInputElement;
     expect(field.type).toBe("password");
     expect(field.value).toBe("");
     expect(field.placeholder).toBe(en("localRuntime.host.keySaved"));
@@ -293,7 +294,6 @@ function openMenu(props: { localModelsOnly?: boolean } = {}) {
       <NewTabMenu
         scope="p1"
         projectCwd="/w/p1"
-        projectName=""
         anchor={{ x: 0, y: 0 }}
         onPick={onPick}
         onClose={onClose}
@@ -434,7 +434,7 @@ describe("Find models on <machine>", () => {
 
   it("added but the server wants a key: the key field", async () => {
     await find(() => ({ found: "added", runtime: hostRuntime({ state: "needs_key" }), problem: "local_runtime_needs_key" }));
-    expect(await screen.findByLabelText(new RegExp(en("localRuntime.host.key").replace(/[()]/g, "\\$&")))).toBeTruthy();
+    expect(await screen.findByLabelText(new RegExp(en("localRuntime.host.key").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))).toBeTruthy();
   });
 
   it("other_account: whose server, and asking again with its uid", async () => {
@@ -510,7 +510,7 @@ describe("user_started", () => {
 
 describe("the unattended machine connection", () => {
   beforeEach(() => {
-    useSettingsStore.setState({ settings: { machines_enabled: true }, loaded: true } as never);
+    useSettingsStore.setState({ settings: { machines_enabled: true, other_runtimes: true }, loaded: true } as never);
     useGlobalMachinesStore.setState({ machines: [{ id: "m1", host: "lab.example", auto_connect: true }], loaded: true } as never);
     useLocalRuntimesStore.setState({ runtimes: [hostRuntime({ state: "host_disconnected" })], loaded: true });
   });
@@ -545,9 +545,16 @@ describe("the unattended machine connection", () => {
     expect(calls("machine_connection_open")).toEqual([]);
   });
 
+  it("does nothing while the other runtimes are switched off", async () => {
+    backend();
+    useSettingsStore.setState({ settings: { machines_enabled: true }, loaded: true } as never);
+    await sweepMachineConnections();
+    expect(calls("machine_connection_open")).toEqual([]);
+  });
+
   it("does nothing while the Machines feature is off", async () => {
     backend();
-    useSettingsStore.setState({ settings: { machines_enabled: false }, loaded: true } as never);
+    useSettingsStore.setState({ settings: { machines_enabled: false, other_runtimes: true }, loaded: true } as never);
     await sweepMachineConnections();
     expect(calls("machine_connection_open")).toEqual([]);
   });

@@ -448,6 +448,193 @@
   background: var(--accent);
 }
 
+/* ── Home screen: per-project sizes ──────────────────────────────────────── */
+
+.du-projects {
+  max-width: 900px;
+  margin-top: 28px;
+  padding: var(--space-4) var(--space-4) var(--space-2);
+  background: var(--control-bg);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+}
+
+.du-projects-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.du-projects-title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.du-projects-summary {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Composition bar: each project's share of every measured project. */
+.du-stack {
+  display: flex;
+  gap: 2px;
+  height: 14px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--bg-main);
+}
+
+.du-stack-seg {
+  flex-basis: 0;
+  min-width: 3px;
+}
+
+.du-project-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.du-project-list li + li {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.du-project-row {
+  display: grid;
+  grid-template-columns: 10px minmax(150px, 1.1fr) minmax(100px, 1.6fr) 68px 44px;
+  align-items: center;
+  column-gap: 12px;
+  width: 100%;
+  padding: 8px 6px;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  cursor: var(--cur-pointer, pointer);
+}
+
+.du-project-row:hover:not(:disabled) {
+  background: var(--control-hover-bg);
+}
+
+.du-project-row:disabled {
+  cursor: var(--cur-default, default);
+}
+
+.du-project-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+}
+
+.du-project-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.du-project-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.du-project-chip {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: 15px;
+}
+
+.du-project-path {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.du-project-bar {
+  display: block;
+  height: 8px;
+  background: var(--bg-main);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.du-project-bar-fill {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.du-project-size,
+.du-project-share {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.du-project-size {
+  font-weight: 600;
+}
+
+.du-project-share {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.du-project-note {
+  grid-column: 3 / -1;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-style: italic;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.du-project-row.failed .du-project-note {
+  color: var(--danger);
+  font-style: normal;
+}
+
+/* Agent sessions (inside a project): the project rows' columns, with a
+   Delete button where the share sits. Not a button itself. */
+.du-agent-row {
+  display: grid;
+  grid-template-columns: 10px minmax(150px, 1.1fr) minmax(100px, 1.6fr) 68px auto;
+  align-items: center;
+  column-gap: 12px;
+  padding: 8px 6px;
+}
+
+.du-agents-note {
+  margin: 0 0 10px;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
 /* ── Scanning ────────────────────────────────────────────────────────────── */
 
 .du-scanning-title {
@@ -492,6 +679,19 @@
 
 .du-btn:hover {
   background: var(--control-hover-bg);
+}
+
+.du-btn.danger {
+  color: var(--danger);
+}
+
+.du-btn:disabled {
+  opacity: 0.5;
+  cursor: var(--cur-default, default);
+}
+
+.du-btn:disabled:hover {
+  background: var(--control-bg);
 }
 
 .du-btn.active {

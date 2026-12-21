@@ -24,7 +24,7 @@ What a reader would get wrong:
   (`source: measured`): generation from the first text chunk to the last, and
   **no prompt rate**, since the wait before the first token holds a JIT load too.
   Reasoning chunks count as output.
-- **A nonce leads the prompt** so no KV cache or checkpoint holds any of it: a
+- **A fresh run mark leads the prompt** so no KV cache or checkpoint holds any of it: a
   cached prefix would report thousands of prompt tokens per second.
 - **No keep-alive is sent**: the server's own applies, a test pins nothing. A
   held (user-unloaded) model is not released by a test.
@@ -84,7 +84,10 @@ What a later reader would get wrong (code: `local_runtime/launch.rs`,
 - **Tools and windows come from the seam, never a guess.** vibe keeps its tools
   unless the runtime says the model has none (a generic server cannot say);
   OpenCode's `limit.context` is the runtime's reported window, omitted when it
-  reports none.
+  reports none. Below 65 536 the config also carries a `compaction` block
+  (`local_drivers::opencode_compaction`, Ollama's config too): OpenCode 2.5.1
+  reserves a flat 16 000 tokens from a 32 000 window up and keeps 15 000
+  through a compaction, so at 32 768 a tab compacted on every message.
 
 ## Claude Code and Codex on a runtime (step C2)
 
@@ -142,7 +145,7 @@ What a reader of the measurements below would not expect from the code
   per-load context to send.
 - **Load context** for LM Studio and Lemonade: `min(32768, trained maximum)`
   (`load_context`; the smaller window a spawned Ollama gets). LM Studio also
-  sends `parallel: 1`; Lemonade sends `ctx_size` only for a `llamacpp` model.
+  sends `parallel` (next section); Lemonade sends `ctx_size` only for a `llamacpp` model.
 - **Lemonade lists only downloaded `chat` models** (an unlabelled entry stays);
   its `unload` refuses an empty name before any request and only sends a model
   the health says is loaded. LM Studio's unload takes the `instance_id`s from the
@@ -150,6 +153,57 @@ What a reader of the measurements below would not expect from the code
   downloaded model from a local `source` with every required checkpoint present
   and no `cloud_provider`, llama-server only for `source` `models_dir`/`cache`
   with `/props` identified.
+
+## oMLX (macOS)
+
+`local_runtime/omlx.rs`, tests in `native_tests.rs` `omlx_tests`. **Read from oMLX's
+source at 0.8.6rc1 (2026-12-12), not measured**: no Mac was at hand, so the test bodies
+are synthetic. Measure it on a Mac before building more on it. What a reader would get
+wrong:
+
+- **Connect-only, offered on a Mac only** (`OFFERED_KINDS`; a saved one is shown
+  anywhere). It ships as a signed app (a 400 MB `.dmg`) or a Homebrew formula, neither
+  of which the install fence was shown to confine: `no_install`, `no_start`.
+- **Two listings are joined.** `/v1/models/status` has the details and the real ids,
+  but also hidden models, drafters and GGUF files nothing can serve; `/v1/models` has
+  what is offered, under aliases, which load and unload do not take.
+- **It is the one runtime on this computer with a saved key**
+  (`RuntimeRecord::saves_key`, loopback only; keychain, `runtime_key.rs`): its app's
+  setup demands one, so without it nothing answers. `RuntimeRecord::local_key` is the
+  one place that picks between that and a started server's key (gap 163); the app's
+  requests and the agent tabs both take it from there.
+- **The key goes out only after a greeting** (`Omlx::greet`, and `vet_for_tab` before an
+  agent tab gets it): off Linux nothing judges who listens on a port, 8000 is a common
+  one, and this key outlives a run. A keyless `GET /health` must answer in oMLX's shape.
+  A program that *poses* as oMLX, or takes the port after a tab started, still gets it
+  (threat model 174).
+- **A settings patch cannot change `local_runtimes`** (`commands/settings.rs`), or it
+  could re-aim a runtime that has a key; only the runtime commands can.
+- **The admin API is never asked**, so there is no download or delete here. It takes
+  only the main key and also changes the server's settings; agent tabs hold the saved
+  key, so the UI asks for a *sub key*, which that API refuses.
+- **Locality is not attested.** A Prefill Accelerator (another Mac or a CUDA machine)
+  may compute part of a prompt, and no `/v1` answer says so.
+
+## Parallel requests
+
+`local_runtime/parallel.rs`, `LocalRuntimeSetting.parallel` (unset = 1, at most
+8), command `set_local_runtime_parallel`, UI `RuntimeParallelRow.tsx`.
+
+- **The context grows with the slots.** Both engines take one context for all of
+  them. llama-server without a unified cache (any explicit `-np`) gives each slot
+  `-c / -np` (b12952 source, `llama-context.cpp`, `server.cpp`), so a start
+  passes `-c 32768·N -np N`. LM Studio's docs say its slots share one unified
+  cache; a load sends `context_length: window·n, parallel: n`, with `n` cut until
+  the product fits the model's `max_context_length`.
+- **An agent is told one request's window.** llama-server's `meta.n_ctx` and
+  `/props` are already one slot's (`slot_n_ctx`). LM Studio lists the whole
+  context, so `parallel::share` divides it, only for a runtime set above 1 and
+  never below `min(context, 32768)` (a model the user loaded there has 4 slots
+  by default and would otherwise be reported at 8192).
+- **Not live-measured:** LM Studio with `parallel` above 1 at these sizes, and
+  a llama-server start with `-np` above 1 (read from the source only).
+- A llama.cpp server this app cannot start shows no row: `-np` is a start flag.
 
 ## Install, start and download (step D)
 
@@ -250,7 +304,7 @@ methods of the three adapters, `http_local::open_lines`):
   running when the process ends can leave its program behind (not measured).
 - **Start argv** (built in `process::plan`, ports from the saved record, never a
   default): llama-server `--models-dir <state>/local-runtimes/<id>/models --host
-  127.0.0.1 --port <p> -c 32768 -np 1` (router mode; without `-c` a model loads at its
+  127.0.0.1 --port <p> -c 32768 -np 1` (router mode; more with Parallel requests; without `-c` a model loads at its
   trained window); Lemonade `lemond --port <p> --host 127.0.0.1 --no-broadcast
   <state>/local-runtimes/<id>/cache <…>/config` (it also opens a WebSocket port, 9000
   here, and a `llama-server` child port per loaded model on 127.0.0.1, neither of them the

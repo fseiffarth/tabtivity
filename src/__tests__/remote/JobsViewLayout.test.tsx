@@ -22,7 +22,10 @@ const JOBS = [
   { id: "48213", name: "render_case", state: "RUNNING", time: "1:12:04", nodes: "1", reason: "(None)" },
   { id: "48220", name: "build_matrix", state: "PENDING", time: "0:00", nodes: "1", reason: "Priority" },
 ];
-const WORKSPACES = [{ id: "scratch-data", path: "/ws/scratch-data", filesystem: "scratch", remaining_days: 23 }];
+const WORKSPACES = [
+  { id: "scratch-data", path: "/ws/scratch-data", filesystem: "scratch", remaining_days: 23 },
+  { id: "old-runs", path: "/ws/old-runs", filesystem: "scratch", remaining_days: 5 },
+];
 
 beforeEach(() => {
   cleanup();
@@ -82,5 +85,28 @@ describe("Jobs view layout", () => {
     expect(SLURM_STATE_CODE.RUNNING).toBe("R");
     expect(SLURM_STATE_CODE.PENDING).toBe("PD");
     expect(SLURM_STATE_CODE.COMPLETING).toBe("CG");
+  });
+});
+
+describe("Jobs view title row and workspace rows", () => {
+  it("starts with the view title and the queue count, Pull logs at the end", async () => {
+    const c = await mountJobsView();
+    await screen.findByText("render_case");
+    const bar = c.querySelector(".jobs-view .sp-toolbar")!;
+    expect(bar.querySelector("h2.sp-view-title")!.textContent).toBe("Jobs2");
+    expect(bar.querySelector(".sp-count")!.textContent).toBe("2");
+  });
+
+  it("shows remaining days as a bar and tints a workspace in its last week with Extend…", async () => {
+    const c = await mountJobsView();
+    await screen.findByText("old-runs");
+    const ws = (name: string) => screen.getByText(name).closest(".sp-row") as HTMLElement;
+    expect(ws("scratch-data").querySelector(".sp-bar > span")!.getAttribute("style")).toContain("77%");
+    expect(ws("scratch-data").className).not.toContain("expiring");
+    expect(ws("old-runs").className).toContain("expiring");
+    expect(ws("old-runs").querySelector(".sp-bar > span")!.getAttribute("style")).toContain("17%");
+    expect(ws("old-runs").textContent).toContain("5 days left");
+    expect(ws("old-runs").querySelector("button")!.textContent).toBe("Extend…");
+    expect(c.querySelectorAll(".jobs-view .jobs-ws-row")).toHaveLength(2);
   });
 });

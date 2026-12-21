@@ -5,7 +5,7 @@
  *
  * The answer is fixed for a running session (the backend is picked once at
  * startup), so it is fetched once per session and shared by every reader:
- * Settings → Layout's parking note and the side panel's Apps view.
+ * Settings → Appearance & layout's parking note and the side panel's Apps view.
  *
  * `null` means "don't know, say nothing": the command is missing (a backend
  * older than this frontend — routine, `src/` hot-reloads ahead of

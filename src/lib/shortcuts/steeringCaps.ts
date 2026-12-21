@@ -54,11 +54,11 @@ const FOCUSED = ".subwindow.focused";
 
 const ANCHORS: Record<CapAnchor, AnchorDef> = {
   addProject: { find: () => first('[data-hint-anchor="add-project"]'), align: "start" },
-  mail: { find: () => first(".app-header .mail-indicator-btn"), align: "center" },
-  calendar: { find: () => first(".app-header .calendar-indicator-btn"), align: "center" },
-  todo: { find: () => first(".app-header .todo-indicator-btn"), align: "center" },
-  cockpit: { find: () => first(".app-header .cockpit-indicator-btn"), align: "center" },
-  settings: { find: () => first('.app-header [data-hint-anchor="settings"]'), align: "center" },
+  mail: { find: () => first(".app-statusbar .mail-indicator-btn"), align: "center" },
+  calendar: { find: () => first(".app-statusbar .calendar-indicator-btn"), align: "center" },
+  todo: { find: () => first(".app-statusbar .todo-indicator-btn"), align: "center" },
+  cockpit: { find: () => first(".app-statusbar .cockpit-indicator-btn"), align: "center" },
+  settings: { find: () => first('.app-statusbar [data-hint-anchor="settings"]'), align: "center" },
   sidePanel: { find: () => first('.side-panel-reveal-rail [data-rail-action="open"]'), align: "center" },
   panels: { find: () => first(".side-panel-reveal-rail"), align: "center", edge: "bottom" },
   tab: { find: () => first(`${FOCUSED} .tab.active`), align: "end" },

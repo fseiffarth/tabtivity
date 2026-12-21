@@ -29,6 +29,7 @@ import {
   type DetachedLayer,
   type FontFamily,
   type Slide,
+  type SlideAnchor,
   blankSlide,
   defaultFooter,
   defaultTheme,
@@ -46,19 +47,47 @@ import {
   DEFAULT_PAGE_HEIGHT,
 } from "./model";
 import { BRAND } from "../../brand";
+import { DECK_SUFFIX, DECK_SUFFIXES, stripDeckSuffix } from "../fileUtils";
+import { isVideoPath } from "../mediaKinds";
 
 // ---------------------------------------------------------------------------
 // Paths
 // ---------------------------------------------------------------------------
 
-/** The deck sidecar beside a base PDF: `talk.pdf` → `talk.eldeck.json`. */
+/** The deck sidecar a base PDF gets when it has none yet: `talk.pdf` →
+ *  `talk.tabdeck.json`. To open the deck a PDF already has, use
+ *  {@link resolveDeckPathForPdf}, which also finds an older `talk.eldeck.json`. */
 export function deckPathForPdf(pdfPath: string): string {
-  return `${pdfPath.replace(/\.pdf$/i, "")}.eldeck.json`;
+  return `${pdfPath.replace(/\.pdf$/i, "")}${DECK_SUFFIX}`;
+}
+
+/** Every sidecar name a base PDF's deck may have on disk, in the order they
+ *  are preferred: the current suffix, then each legacy one. */
+export function deckPathCandidatesForPdf(pdfPath: string): string[] {
+  const stem = pdfPath.replace(/\.pdf$/i, "");
+  return DECK_SUFFIXES.map((suffix) => `${stem}${suffix}`);
+}
+
+/**
+ * The deck a base PDF opens as: the first candidate that exists (a
+ * `talk.tabdeck.json`, else an older `talk.eldeck.json`, which is then opened
+ * and saved in place under its own name — never renamed or copied), else the
+ * current-suffix path to create. `exists` is the caller's I/O, so this stays
+ * pure; it must answer "is something there" (a stat), not "can I read it".
+ */
+export async function resolveDeckPathForPdf(
+  pdfPath: string,
+  exists: (path: string) => Promise<boolean>,
+): Promise<{ path: string; exists: boolean }> {
+  for (const candidate of deckPathCandidatesForPdf(pdfPath)) {
+    if (await exists(candidate)) return { path: candidate, exists: true };
+  }
+  return { path: deckPathForPdf(pdfPath), exists: false };
 }
 
 /** The base PDF a deck sidecar names by convention, when it records none. */
 export function pdfPathForDeck(deckPath: string): string {
-  return `${deckPath.replace(/\.eldeck\.json$/i, "")}.pdf`;
+  return `${stripDeckSuffix(deckPath)}.pdf`;
 }
 
 // ---------------------------------------------------------------------------
@@ -336,6 +365,11 @@ function normalizeInterstitial(v: unknown): Interstitial | null {
   if (typeof o.src !== "string" || !o.src) return null;
   const adv = (o.advance ?? {}) as Record<string, unknown>;
   const on = oneOf(adv.on, ["manual", "end", "end-after"] as const, "manual");
+  // Trim and sound belong to a video only: a GIF entry never gains them. `end`
+  // must come after `start`, else the trim is dropped (the whole clip plays).
+  const video = isVideoPath(o.src);
+  const start = video ? Math.max(0, Math.round(num(o.start, 0))) : 0;
+  const end = video && typeof o.end === "number" ? Math.round(num(o.end, 0)) : 0;
   return {
     id: str(o.id, "") || `g${Math.random().toString(36).slice(2, 8)}`,
     src: o.src,
@@ -346,6 +380,10 @@ function normalizeInterstitial(v: unknown): Interstitial | null {
         ? { on, loops: Math.max(1, Math.round(num(adv.loops, 1))) }
         : { on },
     poster: Math.max(0, Math.round(num(o.poster, 0))),
+    ...(start > 0 ? { start } : {}),
+    ...(end > start ? { end } : {}),
+    ...(video && o.sound === true ? { sound: true } : {}),
+    ...(o.loop === false ? { loop: false as const } : {}),
   };
 }
 
@@ -387,6 +425,9 @@ function normalizeSlide(
         ? { line: Math.max(1, Math.round(anchorRaw.line)) }
         : {}),
       ...(typeof anchorRaw.print === "string" ? { print: anchorRaw.print } : {}),
+      ...(typeof anchorRaw.frame === "number" && Number.isFinite(anchorRaw.frame)
+        ? { frame: Math.max(1, Math.round(anchorRaw.frame)) }
+        : {}),
     },
     objects: normalizeObjects(o.objects, seen, report, lose),
     notes: str(o.notes, ""),
@@ -545,6 +586,11 @@ export interface BasePage {
    * `.tex`. This is the *good* anchor — see {@link SlideAnchor}.
    */
   lines?: number[];
+  /**
+   * The Beamer frame this page belongs to, from the build's `.nav` file — see
+   * `SlideAnchor.frame`. Absent when the plate has no usable `.nav`.
+   */
+  frame?: number;
 }
 
 /** How many characters of page text each half of the fingerprint covers. Enough
@@ -573,9 +619,30 @@ export const FINGERPRINT_CHARS = 200;
  *
  * Both are chosen for that asymmetry: they separate overlays without making an
  * ordinary edit invalidate every page's anchor.
+ *
+ * **Digits are left out.** A Beamer footline prints the frame number and often
+ * the total ("5 / 42"), so one inserted frame changed every later page's text,
+ * and a total changed every page's. Every fingerprint went stale on an ordinary
+ * recompile. Without digits, two pages that differ only in a number share a
+ * fingerprint, and step 3 does not trust a shared one, so that costs a match,
+ * never a wrong one. The run count still separates them in most cases.
+ *
+ * Prints written before this rule (no `v2:` prefix) still match through
+ * {@link printMatches}.
  */
 export function fingerprint(p: Pick<BasePage, "width" | "height" | "text" | "items">): string {
-  const collapsed = p.text.replace(/\s+/g, " ").trim().toLowerCase();
+  return `${PRINT_V2}${printBody(p, true)}`;
+}
+
+const PRINT_V2 = "v2:";
+
+function printBody(
+  p: Pick<BasePage, "width" | "height" | "text" | "items">,
+  dropDigits: boolean,
+): string {
+  let collapsed = p.text.toLowerCase();
+  if (dropDigits) collapsed = collapsed.replace(/\d+/g, " ");
+  collapsed = collapsed.replace(/\s+/g, " ").trim();
   const head = collapsed.slice(0, FINGERPRINT_CHARS);
   const tail = collapsed.slice(-FINGERPRINT_CHARS);
   return [
@@ -584,6 +651,18 @@ export function fingerprint(p: Pick<BasePage, "width" | "height" | "text" | "ite
     hash(head),
     hash(tail),
   ].join(":");
+}
+
+/** The fingerprint as builds before `v2:` wrote it, digits included. Only for
+ *  matching prints already stored in a deck; never written. Exported for tests. */
+export function legacyFingerprint(p: Pick<BasePage, "width" | "height" | "text" | "items">): string {
+  return printBody(p, false);
+}
+
+/** Does a stored print name this page? `print` and `legacy` are the page's
+ *  current and pre-`v2:` fingerprints. */
+function printMatches(stored: string, print: string, legacy: string): boolean {
+  return stored.startsWith(PRINT_V2) ? stored === print : stored === legacy;
 }
 
 /** FNV-1a, 32-bit, hex. Not cryptographic — it only has to be stable and cheap. */
@@ -607,8 +686,9 @@ export interface ReconcileResult {
   /** True when nothing had to change — the overwhelmingly common case. */
   unchanged: boolean;
   /**
-   * More than one slide **carrying content** was placed by the order fallback
-   * alone — i.e. with no line and no unique fingerprint to go on.
+   * More than one slide **carrying content** was placed by order alone (step 4,
+   * or step 3b's source order) — i.e. with no line, no shared line shift and no
+   * unique fingerprint to go on.
    *
    * The order fallback hands out uncovered pages in *deck* order, so on a deck
    * the author has manually reordered it can re-anchor layers onto the wrong
@@ -631,10 +711,16 @@ function hasContent(s: Slide): boolean {
  *
  *  1. **Nothing moved** — same page count and every recorded fingerprint still
  *     matches its page. Returns untouched (bar refreshed fingerprints).
+ *  1b. **Still in place** — a slide whose recorded page still carries its
+ *     print (and line) keeps it, so a deck with a deleted or duplicated slide
+ *     reloads unchanged.
  *  2. **SyncTeX line** — a slide anchored to source line *L* claims the page
  *     whose `lines` contain *L*. Survives insertion/deletion/reordering of other
  *     slides, because it is anchored to the author's own source.
+ *  2b. **Shifted line** — an edit above a frame moves its line; lines that
+ *     moved together are matched by their shared shift (see {@link alignLines}).
  *  3. **Fingerprint** — for an imported PDF with no source.
+ *  3b. **Source order** — 2b's matches with no shared shift behind them.
  *  4. **Order** — remaining slides fill remaining pages front to back.
  *
  * Slides with content that still find no page go to `deck.detached`; empty ones
@@ -651,6 +737,7 @@ export function reconcile(deck: Deck, pages: BasePage[]): ReconcileResult {
   }
 
   const prints = pages.map((p) => fingerprint(p));
+  const legacyPrints = pages.map((p) => legacyFingerprint(p));
 
   /**
    * Record a page's own box on a slide, but **only when it differs from the
@@ -669,7 +756,7 @@ export function reconcile(deck: Deck, pages: BasePage[]): ReconcileResult {
     sameCount &&
     deck.slides.every((s, i) => {
       if (s.anchor.page !== i + 1) return false;
-      return s.anchor.print == null || s.anchor.print === prints[i];
+      return s.anchor.print == null || printMatches(s.anchor.print, prints[i], legacyPrints[i]);
     });
   if (allMatch) {
     return {
@@ -681,10 +768,11 @@ export function reconcile(deck: Deck, pages: BasePage[]): ReconcileResult {
           ...s,
           ...boxOf(pages[i]),
           anchor: {
-            ...s.anchor,
+            ...withoutFrame(s.anchor),
             page: i + 1,
             print: prints[i],
             ...lineOf(pages[i]),
+            ...frameOf(pages[i]),
           },
         })),
       },
@@ -709,14 +797,6 @@ export function reconcile(deck: Deck, pages: BasePage[]): ReconcileResult {
     covered.add(idx);
   };
 
-  // 2 — SyncTeX line.
-  //
-  // A line is not a unique key: a Beamer frame with `\pause`/overlays emits
-  // SEVERAL pages from the same source lines, so a line names a *frame*, not a
-  // page. Matching therefore happens **within the group** — the k-th slide
-  // anchored to line L claims the k-th page L produced. That is exactly the
-  // author's own mental model, and it survives inserting a frame above (every
-  // other frame keeps its own lines) in a way no content heuristic can.
   const pagesOfLine = new Map<number, number[]>();
   pages.forEach((p, i) => {
     const l = firstLine(p);
@@ -726,30 +806,147 @@ export function reconcile(deck: Deck, pages: BasePage[]): ReconcileResult {
     else pagesOfLine.set(l, [i]);
   });
   const takenOfLine = new Map<number, number>();
+
+  // 1b — still in place. A slide whose recorded page still carries its print
+  // (and its line, when both sides have one) keeps that page. A deck with a
+  // deleted or duplicated slide never takes the fast path again, and without
+  // this every reload re-derived each page: a deleted page was handed to the
+  // next slide by order, and within a frame the k-th slide took the k-th page,
+  // so every later layer shifted by one and the autosave was held on a PDF
+  // that had not changed. A matching print on a page whose line moved is a
+  // different frame, so that case is left to the line steps.
   for (const s of deck.slides) {
-    if (s.anchor.line == null) continue;
+    const idx = s.anchor.page - 1;
+    if (idx < 0 || idx >= pages.length || s.anchor.print == null) continue;
+    if (!printMatches(s.anchor.print, prints[idx], legacyPrints[idx])) continue;
+    const pageLine = firstLine(pages[idx]);
+    if (s.anchor.line != null && pageLine != null && s.anchor.line !== pageLine) continue;
+    place(s, idx);
+    // The line matched: it splits the source for step 2b like a step-2 match.
+    if (pageLine != null && !takenOfLine.has(pageLine)) takenOfLine.set(pageLine, 0);
+  }
+
+  // 2 — SyncTeX line.
+  //
+  // A line is not a unique key: a Beamer frame with `\pause`/overlays emits
+  // SEVERAL pages from the same source lines, so a line names a *frame*, not a
+  // page. Matching therefore happens **within the group** — the k-th slide
+  // anchored to line L claims the k-th page L produced that step 1b left free.
+  // That is exactly the author's own mental model, and it survives inserting a
+  // frame above (every other frame keeps its own lines) in a way no content
+  // heuristic can.
+  for (const s of deck.slides) {
+    if (placed.has(s.id) || s.anchor.line == null) continue;
     const list = pagesOfLine.get(s.anchor.line);
     if (!list) continue;
-    const k = takenOfLine.get(s.anchor.line) ?? 0;
+    let k = takenOfLine.get(s.anchor.line) ?? 0;
+    while (k < list.length && covered.has(list[k])) k += 1;
     if (k >= list.length) continue;
     takenOfLine.set(s.anchor.line, k + 1);
     place(s, list[k]);
   }
 
+  // 2b — shifted lines. Adding or removing source lines above a frame moves its
+  // `\begin{frame}` line, so step 2 misses every frame below the edit. Lines
+  // that still matched split the source into gaps; within a gap, the old lines
+  // left over are aligned with the new lines no slide claimed. A match backed
+  // only by its position waits for the fingerprint (step 3) in `byOrder`.
+  let guessed = 0;
+  const byOrder: LinePair[] = [];
+  /** Put the slides anchored to `pair.from` on the pages of `pair.to`, the k-th
+   *  slide on the k-th page as in step 2. */
+  const placePair = (pair: LinePair, guess: boolean): void => {
+    const list = pagesOfLine.get(pair.to) ?? [];
+    let k = 0;
+    for (const s of deck.slides) {
+      if (k >= list.length) break;
+      if (s.anchor.line !== pair.from) continue;
+      if (!placed.has(s.id) && !(guess && covered.has(list[k]))) {
+        if (guess && hasContent(s)) guessed += 1;
+        place(s, list[k]);
+      }
+      k += 1;
+    }
+  };
+  {
+    const fixed = [...takenOfLine.keys()].sort((a, b) => a - b);
+    const gapOf = (l: number): number => {
+      let g = 0;
+      while (g < fixed.length && fixed[g] < l) g += 1;
+      return g;
+    };
+    const oldByGap = new Map<number, Set<number>>();
+    for (const s of deck.slides) {
+      const l = s.anchor.line;
+      if (placed.has(s.id) || l == null || pagesOfLine.has(l)) continue;
+      const g = gapOf(l);
+      const set = oldByGap.get(g) ?? new Set<number>();
+      set.add(l);
+      oldByGap.set(g, set);
+    }
+    const newByGap = new Map<number, number[]>();
+    for (const l of pagesOfLine.keys()) {
+      if (takenOfLine.has(l)) continue;
+      const g = gapOf(l);
+      const list = newByGap.get(g) ?? [];
+      list.push(l);
+      newByGap.set(g, list);
+    }
+    const pairs: LinePair[] = [];
+    for (const [g, olds] of oldByGap) {
+      const news = newByGap.get(g);
+      if (!news) continue;
+      alignLines(
+        [...olds].sort((a, b) => a - b),
+        news.sort((a, b) => a - b),
+        pairs,
+      );
+    }
+    for (const pair of pairs) {
+      if (pair.byOrder) byOrder.push(pair);
+      else placePair(pair, false);
+    }
+  }
+
   // 3 — fingerprint. Only unique fingerprints are trusted: two identical pages
   // (a repeated section divider, say) carry no information about which slide is
   // which, and guessing there would shuffle layers between them.
-  const printIdx = new Map<string, number[]>();
-  prints.forEach((p, i) => {
-    const list = printIdx.get(p);
-    if (list) list.push(i);
-    else printIdx.set(p, [i]);
-  });
+  const indexOf = (list: string[]): Map<string, number[]> => {
+    const idx = new Map<string, number[]>();
+    list.forEach((p, i) => {
+      const at = idx.get(p);
+      if (at) at.push(i);
+      else idx.set(p, [i]);
+    });
+    return idx;
+  };
+  const printIdx = indexOf(prints);
+  const legacyIdx = indexOf(legacyPrints);
+  // The converse holds on the deck's side: a print several slides recorded on
+  // DIFFERENT pages (identical pages of the old base: GIF placeholders, a
+  // repeated divider) says nothing about which of them a page that still
+  // carries it belongs to. Trusting it put all of them on that one page and
+  // shifted every later slide (a duplicated slide shares its page, so it
+  // still counts as one).
+  const pagesOfPrint = new Map<string, Set<number>>();
+  for (const s of deck.slides) {
+    if (s.anchor.print == null) continue;
+    const set = pagesOfPrint.get(s.anchor.print) ?? new Set<number>();
+    set.add(s.anchor.page);
+    pagesOfPrint.set(s.anchor.print, set);
+  }
   for (const s of deck.slides) {
     if (placed.has(s.id) || s.anchor.print == null) continue;
-    const hits = printIdx.get(s.anchor.print);
+    const stored = s.anchor.print;
+    if ((pagesOfPrint.get(stored)?.size ?? 0) > 1) continue;
+    const hits = (stored.startsWith(PRINT_V2) ? printIdx : legacyIdx).get(stored);
     if (hits?.length === 1) place(s, hits[0]);
   }
+
+  // 3b — the source-order matches of step 2b that the fingerprint did not
+  // settle. Still a guess, but bounded by matched frames on both sides, so a
+  // better one than step 4's deck order.
+  for (const pair of byOrder) placePair(pair, true);
 
   // 4 — order. Remaining slides take remaining UNCOVERED pages, front to back,
   // preserving their relative order so a deck that merely gained a page at the end
@@ -761,14 +958,38 @@ export function reconcile(deck: Deck, pages: BasePage[]): ReconcileResult {
   // content-bearing ones at once means the base changed in a way nothing above
   // could match, and that is reported as `ambiguous` so the caller can hold the
   // autosave instead of persisting a guess.
+  //
+  // A slide that lands back on its recorded page, whose fingerprint still
+  // matches, is no guess: that is a page whose print is shared (an overlay
+  // step, a repeated divider) on a deck whose page count changed, and counting
+  // it held the autosave on every load after the author had already saved.
+  //
+  // Nor is one left on its own page number when the base kept its page count
+  // and every slide placed above kept its page: the base kept its order, and
+  // the order is then the evidence. That is a rebuilt plate whose pages were
+  // all reworded (an edited source, a build without SyncTeX); counting each
+  // reworded page held the autosave on every load, since only a save can
+  // record the new prints. An insertion plus a deletion that keep the count
+  // shift the matched slides between them, so that case still holds.
+  const recordedPages = deck.slides.reduce((m, s) => Math.max(m, s.anchor.page), 0);
+  const orderKept =
+    placed.size > 0 &&
+    recordedPages === pages.length &&
+    deck.slides.every((s) => {
+      const idx = placed.get(s.id);
+      return idx == null || idx + 1 === s.anchor.page;
+    });
   let cursor = 0;
   const orphans: Slide[] = [];
-  let guessed = 0;
+  const confirms = (s: Slide, idx: number): boolean =>
+    s.anchor.page === idx + 1 &&
+    (orderKept ||
+      (s.anchor.print != null && printMatches(s.anchor.print, prints[idx], legacyPrints[idx])));
   for (const s of deck.slides) {
     if (placed.has(s.id)) continue;
     while (cursor < pages.length && covered.has(cursor)) cursor += 1;
     if (cursor < pages.length) {
-      if (hasContent(s)) guessed += 1;
+      if (hasContent(s) && !confirms(s, cursor)) guessed += 1;
       place(s, cursor);
     } else orphans.push(s);
   }
@@ -788,7 +1009,13 @@ export function reconcile(deck: Deck, pages: BasePage[]): ReconcileResult {
     slides.push({
       ...s,
       ...boxOf(pages[idx]),
-      anchor: { ...s.anchor, page: idx + 1, print: prints[idx], ...lineOf(pages[idx]) },
+      anchor: {
+        ...withoutFrame(s.anchor),
+        page: idx + 1,
+        print: prints[idx],
+        ...lineOf(pages[idx]),
+        ...frameOf(pages[idx]),
+      },
     });
   }
 
@@ -806,7 +1033,7 @@ export function reconcile(deck: Deck, pages: BasePage[]): ReconcileResult {
   const skipped = new Set(deck.skippedPrints ?? []);
   for (let i = 0; i < pages.length; i += 1) {
     if (covered.has(i)) continue;
-    if (skipped.has(prints[i])) continue;
+    if (skipped.has(prints[i]) || skipped.has(legacyPrints[i])) continue;
     added += 1;
     let at = slides.length;
     for (let j = 0; j < slides.length; j += 1) {
@@ -818,7 +1045,7 @@ export function reconcile(deck: Deck, pages: BasePage[]): ReconcileResult {
     slides.splice(at, 0, {
       ...blankSlide(i + 1),
       ...boxOf(pages[i]),
-      anchor: { page: i + 1, print: prints[i], ...lineOf(pages[i]) },
+      anchor: { page: i + 1, print: prints[i], ...lineOf(pages[i]), ...frameOf(pages[i]) },
     });
   }
 
@@ -842,6 +1069,97 @@ export function reconcile(deck: Deck, pages: BasePage[]): ReconcileResult {
   };
 }
 
+/** An old anchor line matched to a line of the new build. */
+interface LinePair {
+  from: number;
+  to: number;
+  /** No neighbouring match moved by the same amount: placed by position in its
+   *  gap alone, so it waits for the fingerprint step and counts as a guess. */
+  byOrder: boolean;
+}
+
+/**
+ * Align a gap's old anchor lines with its unclaimed new lines (both sorted,
+ * distinct), appending the matches to `out` in source order.
+ *
+ * An edit adds or removes lines, so every frame below it moves by the same
+ * amount until the next edit. The alignment kept is the order-preserving one
+ * with the most matches **plus** the most neighbouring matches that share a
+ * shift — so a run of frames that moved together wins over pairs whose shifts
+ * agree only by chance, and an inserted or deleted frame is skipped where the
+ * runs on either side say it should be.
+ *
+ * A match whose shift no neighbour shares has nothing but its position behind
+ * it (a frame whose own first line moved, or a deleted frame paired with an
+ * inserted one) and is marked `byOrder`.
+ *
+ * Quadratic in the gap: a deck has tens to hundreds of frames.
+ */
+function alignLines(olds: number[], news: number[], out: LinePair[]): void {
+  const a = olds.length;
+  const b = news.length;
+  if (a === 0 || b === 0) return;
+  // score[i*b+j]: the best alignment whose last match is olds[i] → news[j];
+  // from[]: that match's predecessor (-1 for none). best[] / bestAt[]: prefix
+  // maximum of score over i' <= i, j' <= j.
+  const score = new Float64Array(a * b);
+  const from = new Int32Array(a * b).fill(-1);
+  const best = new Float64Array(a * b);
+  const bestAt = new Int32Array(a * b).fill(-1);
+  // Best match so far per shift, from rows already finished. Lines strictly
+  // increase on both sides, so an earlier row's match with the same shift also
+  // sits in an earlier column: always a valid predecessor.
+  const byShift = new Map<number, { score: number; at: number }>();
+  for (let i = 0; i < a; i += 1) {
+    for (let j = 0; j < b; j += 1) {
+      const at = i * b + j;
+      let s = 1;
+      let f = -1;
+      if (i > 0 && j > 0) {
+        const k = (i - 1) * b + (j - 1);
+        if (bestAt[k] >= 0 && best[k] + 1 > s) {
+          s = best[k] + 1;
+          f = bestAt[k];
+        }
+      }
+      const same = byShift.get(news[j] - olds[i]);
+      if (same && same.score + 2 > s) {
+        s = same.score + 2;
+        f = same.at;
+      }
+      score[at] = s;
+      from[at] = f;
+      best[at] = s;
+      bestAt[at] = at;
+      if (i > 0 && best[at - b] > best[at]) {
+        best[at] = best[at - b];
+        bestAt[at] = bestAt[at - b];
+      }
+      if (j > 0 && best[at - 1] > best[at]) {
+        best[at] = best[at - 1];
+        bestAt[at] = bestAt[at - 1];
+      }
+    }
+    for (let j = 0; j < b; j += 1) {
+      const at = i * b + j;
+      const d = news[j] - olds[i];
+      const cur = byShift.get(d);
+      if (!cur || score[at] > cur.score) byShift.set(d, { score: score[at], at });
+    }
+  }
+  const chain: number[] = [];
+  for (let at = bestAt[a * b - 1]; at >= 0; at = from[at]) chain.push(at);
+  chain.reverse();
+  const shiftOf = (at: number) => news[at % b] - olds[Math.floor(at / b)];
+  chain.forEach((at, n) => {
+    const d = shiftOf(at);
+    const shared =
+      (n > 0 && shiftOf(chain[n - 1]) === d) ||
+      (n + 1 < chain.length && shiftOf(chain[n + 1]) === d);
+    out.push({ from: olds[Math.floor(at / b)], to: news[at % b], byOrder: !shared });
+  });
+}
+
 /**
  * The source line a page's slide is anchored to: the **lowest** line SyncTeX
  * attributed to it.
@@ -856,6 +1174,20 @@ function firstLine(p: BasePage): number | null {
   let min = Infinity;
   for (const l of lines) if (l > 0 && l < min) min = l;
   return Number.isFinite(min) ? min : null;
+}
+
+/** `{ frame }` for a page the build's `.nav` places in a Beamer frame, `{}`
+ *  otherwise. Paired with {@link withoutFrame}: unlike `line`, a frame number
+ *  the plate no longer backs must go, or a recompile that split a frame (or
+ *  dropped Beamer) would keep grouping pages that are no longer one frame. */
+function frameOf(p: BasePage): { frame?: number } {
+  return p.frame != null ? { frame: p.frame } : {};
+}
+
+function withoutFrame(a: SlideAnchor): SlideAnchor {
+  if (a.frame == null) return a;
+  const { frame: _drop, ...rest } = a;
+  return rest;
 }
 
 /** `{ line }` for a page SyncTeX could place, `{}` otherwise — spreadable into

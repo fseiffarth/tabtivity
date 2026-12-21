@@ -54,6 +54,12 @@ describe(`${BRAND.display} OpenCode status line: full TUI footer`, () => {
     expect(openCodeFullFooter(" C:\\work   ctrl+p commands")).toMatchObject({ path: "C:\\work" });
   });
 
+  it("reads 2.6's cache and subagent-spend groups beside the context", () => {
+    // Captured from 2.6.1 after a subagent turn (cache hits reported): both groups sit between the context and the key.
+    const row = " ~/work:develop                                             110 (0%) · $0.00 · 80% cache · $0.00 sub  ctrl+p commands";
+    expect(openCodeFullFooter(row)).toEqual({ busy: false, context: "100%", path: "~/work", branch: "develop" });
+  });
+
   it("reads a narrow footer the same, and no context where the window is unknown", () => {
     const screen = lines("", ...box(), " ~/work:develop        110  ctrl+p commands");
     expect(sessionStatus(screen, "OpenCode")).toEqual({ path: "~/work", branch: "develop", mode: "build", model: "stub" });
@@ -62,6 +68,21 @@ describe(`${BRAND.display} OpenCode status line: full TUI footer`, () => {
   it("names no folder while the footer shows the spinner, and still reads the rest", () => {
     const screen = lines("", ...box(), BUSY_FOOTER);
     expect(sessionStatus(screen, "OpenCode")).toEqual({ mode: "build", model: "stub", context: "100%" });
+  });
+
+  it("reads a footer too narrow for the palette key, and never takes it for mini's row", () => {
+    // A phone-width pane: the background shell's ` · ` once read as mini's
+    // groups, the spinner and the hint as the model, and the mode went unread.
+    const busy = " ⬝⬝⬝⬝⬝■■■ esc interrupt     ↓ 1 shell · 36.0K (28%)";
+    expect(sessionStatus(lines("", ...box(), busy), "OpenCode")).toEqual({ mode: "build", model: "stub", context: "72%" });
+    expect(openCodeFullFooter(busy)).toEqual({ busy: true, context: "72%" });
+    expect(openCodeFullFooter(" ⬝⬝⬝⬝⬝⬝⬝■ esc again to interrupt   ↓ 1 shell")).toEqual({ busy: true });
+    const idle = " ~/work:develop      36.0K (28%)";
+    expect(sessionStatus(lines("", ...box(), idle), "OpenCode"))
+      .toEqual({ path: "~/work", branch: "develop", mode: "build", model: "stub", context: "72%" });
+    // Without the composer over it, neither row is a frame.
+    expect(sessionStatus(lines("stub answer done", "", busy), "OpenCode")).toBeNull();
+    expect(sessionStatus(lines("stub answer done", "", idle), "OpenCode")).toBeNull();
   });
 
   it("does not read a folder out of output above the frame", () => {

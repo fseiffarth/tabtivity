@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The local mirror of .github/workflows/ci-cd.yml: before a push, run what its
-# Linux jobs run (privacy, brand, secrets, lint, test-ubuntu), fail-fast, plus the
+# The local mirror of .github/workflows/ci-cd.yml: for a full local check, run
+# what its Linux jobs run (privacy, brand, secrets, lint, test-ubuntu), fail-fast, plus the
 # Windows and macOS cross-checks AGENTS.md asks for — the jobs on those
 # runners cannot run here, but their compile errors can be caught.
 #
@@ -73,6 +73,7 @@ STEPS=(
   "brand|brand|Check that only the brand modules spell the app's name|ci|always"
   "toolchain|lint|CI's Rust is the pinned one|ci|always"
   "drift|lint|ci-local.sh mirrors this workflow|ci|always"
+  "size|lint|Source files stay within the size budget|ci|always"
   "privacy|privacy|Scan pushed changes for secrets / personal data|local:privacy@4197511463-1112|always"
   "gitleaks|secrets|Scan history for secrets|local:gitleaks@2296324494-115|always"
   "npm-deps|lint,test-ubuntu,package-linux,package-server|Install frontend dependencies|local:npm_deps@4016385107-81|always"

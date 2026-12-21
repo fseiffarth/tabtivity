@@ -4,7 +4,7 @@
 pub mod agent;
 pub use agent::{
     agent_api_keys, agent_artifacts, agent_auth, agent_bin, agent_changes, agent_cli_handoff, agent_chats, agent_defaults, agent_exec,
-    agent_features, agent_fence, agent_global, agent_hint, agent_history, agent_home,
+    agent_features, agent_fence, agent_global, agent_hint, agent_history, agent_home, agent_storage,
     agent_import_offer, agent_install, install_fence, agent_latest, agent_privacy, agent_prompts, agent_registry, agent_relocate, agent_resume_pinned, agent_session, agent_shim,
     agent_sqlite, agent_tasks, agent_transcript, agent_turn, agent_versions, antigravity_line, antigravity_login, antigravity_session, assistant,
     assistant_attach, assistant_model_probe, claude_doctor, claude_otel, claude_token, cli_overview, codex_bind, codex_store, copilot_auth, copilot_session, cursor_session, google_chat,
@@ -25,7 +25,7 @@ pub use mail::{
     mail_thunderbird,
 };
 pub mod mcp;
-pub use mcp::{cockpit_mcp, git_push_mcp, help_mcp, markup_mcp, print_mcp, project_lanes, schedule_mcp, tabs_mcp, web_lane};
+pub use mcp::{cockpit_mcp, git_push_mcp, help_mcp, markup_mcp, print_mcp, project_lanes, schedule_mcp, tab_helpers, tabs_mcp, web_lane};
 // One shared, at-most-a-second-old reading of the process table for the
 // background loops that each walked `/proc` on their own timer.
 pub mod proc_table;
@@ -35,6 +35,7 @@ pub use app_core::services::agent_usage;
 // snapshots of the work tree in the round's own object store under the state
 // dir, reverse-applied only when nothing changed since.
 pub mod markup_rounds;
+pub mod markups;
 // Landlock's abstract-socket scope (X11, D-Bus) the fence enters before bwrap.
 #[cfg(target_os = "linux")]
 pub use app_core::services::fence_scope;
@@ -131,6 +132,8 @@ pub mod local_runtime;
 pub mod openvpn;
 pub mod process_lease;
 pub mod project_runtime;
+// `<state_dir>/pty.log`: one line per PTY spawn, replace, kill and exit.
+pub mod pty_log;
 // The projects.json write side: serialized read-modify-write + entry patches.
 pub mod project_registry;
 // The project scaffold catalog: the root docs a project can hold, their

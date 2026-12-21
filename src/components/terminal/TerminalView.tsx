@@ -40,7 +40,7 @@ import { unfencedPlatformRefusal } from "../../lib/agents/agentFence";
 import { remoteOnlyRefusal } from "../../lib/projectTabHost";
 import { isAiOffRefusal, useAiOff, whenAiOn } from "../../lib/aiSwitch";
 import { useUnfencedPlatformStore } from "../../stores/unfencedPlatformPrompt";
-import { CSI_U_SHIFT_TAB, FORCE_SELECTION_MODIFIER, SILENT_START_MS, agentMouseDownAction, altArrowWordJump, bufferTail, claimInitialInput, decodeOsc52Clipboard, initialInputForPty, claudeLaunchName, isClaudeCommand, isCodexCommand, isTerminalAutoReply, isTerminalIdentityResponse, isTerminalReport, showsAgentTrustDialog, silentStartNotice, stripTerminalQueries, suppressNativeContextMenu, terminalProgramLabel, type SilentStartNotice } from "../../lib/terminal/terminalControl";
+import { CSI_U_SHIFT_TAB, FORCE_SELECTION_MODIFIER, SILENT_START_MS, agentMouseDownAction, altArrowWordJump, bufferTail, claimInitialInput, decodeOsc52Clipboard, initialInputForPty, isClaudeCommand, isCodexCommand, isTerminalAutoReply, isTerminalIdentityResponse, isTerminalReport, showsAgentTrustDialog, silentStartNotice, stripTerminalQueries, suppressNativeContextMenu, terminalProgramLabel, type SilentStartNotice } from "../../lib/terminal/terminalControl";
 import { registerTerminal, unregisterTerminal } from "../../lib/terminal/terminalRegistry";
 // Aliased: the component has its own `copyText` (a link copy with its toast).
 import { copyText as writeClipboard, readClipboardText } from "../../lib/terminal/copyText";
@@ -69,7 +69,7 @@ import { openPathLink, revealInSidePanel, sidePanelRevealOf } from "../../lib/te
 import { registerPathLinkProvider } from "../../lib/terminal/pathLinkProvider";
 import { usePathLinkContext } from "../../lib/terminal/usePathLinkContext";
 import { relativePathWithin } from "../../lib/paths";
-import { PathLinkHint, type PathLinkHover } from "./PathLinkHint";
+import { hintPictureOf, PathLinkHint, type PathLinkHover } from "./PathLinkHint";
 import { SIGN_IN_CARD_CLASS, TerminalSignInCard, TerminalSignInDoneCard } from "./TerminalSignInCard";
 import { SERVER_CHIPS_CLASS, TerminalServerChips } from "./TerminalServerChips";
 import { DEFAULT_PHONE_PORT, isLoopbackServerHost, localPageUrl, forwardedUrl, withoutOwnServers, type ServerUrl } from "../../lib/terminal/serverUrls";
@@ -801,7 +801,9 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
           const ctx = pathLinkContextRef.current;
           const name = relativePathWithin(ctx.projectDir || cwd, entry.path) || entry.path;
           const sidePanel = sidePanelRevealOf(entry, { scope: splitPtyId(id)?.scope ?? ROOT_SCOPE, projectId, projectDir: ctx.projectDir }) !== null;
-          setPathHover({ left: event.clientX, top: event.clientY - 4, name, line: at.line, isDir: entry.is_dir, sidePanel });
+          // A local project routes the picture's read; elsewhere it is a plain local read.
+          const picture = hintPictureOf(entry, ctx.projectDir ? projectId ?? null : null);
+          setPathHover({ left: event.clientX, top: event.clientY - 4, name, line: at.line, isDir: entry.is_dir, sidePanel, picture });
         },
         leave: () => {
           hoveredLink = null;
@@ -1312,25 +1314,18 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
       writePtyInput(id, PTY_ENCODER.encode(data)).catch(console.error);
     };
 
-    // An agent tab's auto-typed line (Claude's `/rename <project>`, which also
-    // names the Remote Control session) is typed a second or more after launch,
-    // once the TUI has booted. Anything the user typed in that window landed in
-    // the same input box and the two ran together — `/rename Projhello`. So the
-    // user's keystrokes are held until that line has been submitted and then
-    // replayed in order; the program's own terminal replies (DA, cursor
-    // position, focus) still pass straight through, since its boot waits on them.
-    // A launch that types nothing after all (trust dialog, already claimed)
-    // DROPS what was held: flushed into Claude's trust dialog, an Enter would
-    // answer `No, exit`. `HOLD_INPUT_MAX_MS` bounds the hold for a spawn that
-    // never reports ready, so the pane can never lock the keyboard for good.
+    // An agent tab's auto-typed line (a flow's opening prompt or slash
+    // command) is typed a second or more after launch, once the TUI has booted.
+    // Anything the user typed in that window landed in the same input box and
+    // the two ran together. So the user's keystrokes are held until that line
+    // has been submitted and then replayed in order; the program's own terminal
+    // replies (DA, cursor position, focus) still pass straight through, since
+    // its boot waits on them. A launch that types nothing after all (trust
+    // dialog, already claimed) DROPS what was held: flushed into Claude's trust
+    // dialog, an Enter would answer `No, exit`. `HOLD_INPUT_MAX_MS` bounds the
+    // hold for a spawn that never reports ready, so the pane can never lock the
+    // keyboard for good.
     //
-    // A Claude whose version takes `--name` never gets the line typed at all:
-    // `pty_spawn` puts the name on the launch argv and answers `named`, and the
-    // hold lifts the moment it does. Only a Claude Tabtivity cannot vouch for (a
-    // container's or a remote host's, an old or not-yet-probed host CLI) is
-    // still typed at. `launchNamed` is null until the spawn has answered.
-    const launchName = attachOnly || waking ? null : claudeLaunchName(cmd, initialInput);
-    let launchNamed: boolean | null = launchName ? null : false;
     // A browser page that opened a tab another page already runs is attached
     // to the running program (`pty_spawn` answers `attached`, TODO #2347):
     // nothing is typed into it on the launch's behalf.
@@ -1736,7 +1731,6 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
           const elapsed = Date.now() - scheduledAt;
           const firstOut = firstOutputAt.current;
           const ready =
-            launchNamed !== null &&
             firstOut !== null &&
             Date.now() - firstOut >= READY_CUSHION_MS &&
             Date.now() - ptySizeAt.current.at >= SIZE_SETTLE_MS;
@@ -1744,9 +1738,9 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
             initialEnterTimer.current = setTimeout(typeWhenReady, 100);
             return;
           }
-          if (launchNamed || launchAttached) {
+          if (launchAttached) {
             initialInputPending.current = false;
-            return; // named at launch, or joined a running one — nothing to type
+            return; // joined a running one — nothing to type
           }
           // Last look before typing, for every agent: a CLI asking whether to
           // trust the folder must be answered by the user, never by our Enter
@@ -1775,7 +1769,7 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
             const enteredAt = Date.now();
             writePtyInput(id, new Uint8Array([0x0d])).catch(console.error);
             // A Claude or OpenCode still starting can drop this Enter (`freshSubmit.ts`).
-            // A slash command (`/rename`) begins no turn for a hook to confirm.
+            // A slash command (`/hooks`) begins no turn for a hook to confirm.
             if (kind === "agent" && dropsFreshEnter(cmd) && !initialInput.trimStart().startsWith("/")) {
               void confirmFreshSubmit(
                 id,
@@ -1797,8 +1791,7 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
         // on launch with nothing but `[process exited]`. Every box folder is
         // new, which is where this surfaced, but a freshly created project hits
         // it just as hard. The trust decision is the user's alone: when the
-        // question is coming, leave the tab entirely alone and skip the rename
-        // (the next tab in that folder gets it, once they have answered).
+        // question is coming, leave the tab entirely alone and type nothing.
         const submittableTab = async (): Promise<boolean> => {
           if (!isClaudeCommand(cmd)) return true;
           try {
@@ -1818,7 +1811,7 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
             });
           } catch {
             // An older backend does not expose the probe — preserve the
-            // previous behavior rather than silently dropping the rename.
+            // previous behavior rather than silently dropping the line.
             return true;
           }
         };
@@ -1966,18 +1959,21 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
         // A new attempt: whatever the session host said about the last one is over.
         clearSessionHostState(id);
         clearContainerNotice(id);
-        if ((kind === "agent" || kind === "local_agent") && !attachOnly && (tmuxSession || tmuxAttach)) {
+        if ((kind === "agent" || kind === "local_agent") && !attachOnly) {
           const owner = splitPtyId(id)?.scope;
-          // A workspace identity is required for self-targeted MCP grants.
-          // An older backend can still launch the agent without that lane.
+          // A workspace identity is required for self-targeted MCP grants
+          // (cockpit, tabs): the backend binds only a tab already in the saved
+          // session, by its tmux session or else its launch uid. The layout's
+          // own save is debounced and restarts on every tab change, so a new
+          // tab is saved here or its first launch gets neither lane (and never
+          // names itself). An older backend can still launch without them.
           if (owner) await useTabsStore.getState().persistScope(owner, "").catch(() => {});
           if (cancelled) return;
         }
-        const spawned = await invoke<{ named?: boolean; interrupted?: boolean; attached?: boolean; resting?: boolean; turn?: "working" | "decision"; checkpointKey?: string; mcpStale?: boolean } | null>("pty_spawn", {
+        const spawned = await invoke<{ interrupted?: boolean; attached?: boolean; resting?: boolean; turn?: "working" | "decision"; checkpointKey?: string; mcpStale?: boolean } | null>("pty_spawn", {
           // A pane not shown yet has no terminal: xterm's own default size, the
           // one an unfitted terminal reported here before; the first fit resizes.
           opts: { id, cmd, args, env, cwd, cols: term?.cols ?? 80, rows: term?.rows ?? 24, local_only: localOnly, sandbox, agent: kind === "agent" || kind === "local_agent", project_id: projectId ?? null, schedule_target_id: scheduleTargetId ?? null, remote_host_id: remoteHostId ?? null, tmux_session: tmuxSession ?? null, tmux_attach: tmuxAttach ?? null, host_bound_uid: hostBoundUid ?? null, local_model: kind === "local_agent", local_runtime: localRuntime, ...(userStarted ? { user_started: true } : {}), ...hostRuntimeOpts(hostRuntimeKey), host_session: hostSession, api_key: apiKey, assistant: JSON.parse(assistantKey) as AssistantLaunch | null, login: JSON.parse(loginKey) as LoginTarget | null },
-          sessionName: launchName,
         });
         // The view went while `pty_spawn` was out. Its cleanup's `pty_kill` ran
         // before this PTY existed, so a CLOSED tab (gone from the store — not a
@@ -1996,10 +1992,8 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
           }
           return;
         }
-        // An older backend answers nothing: `named` absent types the line as before.
         launchAttached = spawned?.attached === true;
-        launchNamed = spawned?.named === true || launchAttached;
-        if (launchNamed) releaseHeldInput(true);
+        if (launchAttached) releaseHeldInput(true);
         // A reattach whose agent kept the earlier run's MCP port and tokens
         // (`stores/agents/mcpStale`); a joined PTY answers nothing about it.
         if (!launchAttached && !attachOnly) noteMcpStale(id, spawned?.mcpStale === true);

@@ -313,7 +313,7 @@ export function TexStructureSidebar({
           title={node.path}
           onClick={() => onSelect(node.path)}
         >
-          <span className="tex-structure-icon" aria-hidden="true"><FileIcon ext={extOf(node.label)} /></span>
+          <span className="tex-structure-icon" aria-hidden="true"><FileIcon ext={extOf(node.label)} name={node.label} /></span>
           <span className="tex-structure-label">{node.label}</span>
         </button>
         {diag && (

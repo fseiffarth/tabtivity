@@ -190,7 +190,7 @@ export function cssFontFor(family: FontFamily, stacks: Record<string, string>): 
 /** The `@font-face` family name a custom font file is installed under. Derived
  *  from the path so the renderer and the installer cannot disagree. */
 export function cssFontName(path: string): string {
-  return `eldeck-${fontKey({ custom: path }).replace(/[^A-Za-z0-9]+/g, "-")}`;
+  return `tabdeck-${fontKey({ custom: path }).replace(/[^A-Za-z0-9]+/g, "-")}`;
 }
 
 // ---------------------------------------------------------------------------

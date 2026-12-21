@@ -1,7 +1,8 @@
 // Review an agent's print request (`services::print_mcp`) in the shared print
 // preview: the PDF is the snapshot the backend took at the agent's call (never
 // re-read from disk), shown as page images like the PDF viewer's print, laid
-// out as a vector PDF and handed to the system print dialog on Approve.
+// out as a vector PDF and handed to the system print dialog on Approve — or,
+// where there is no native PDF print (Windows), printed as those images.
 
 import { basename } from "../paths";
 import { translateNow } from "../i18n";
@@ -11,13 +12,14 @@ import { layoutPrintPdf } from "./pdfPrintLayout";
 import {
   PDF_PREVIEW_SCALE,
   PDF_PRINT_CSS,
+  PDF_PRINT_SCALE,
   printHtmlBody,
   renderPdfPagesToImages,
   type NativePrint,
   type PrintOptions,
 } from "./print";
 import { NUP_CHOICES, type NUp } from "./printImposition";
-import { nativePresets, printPdfNative } from "../window/printing";
+import { hasNativePdfPrint, nativePresets, printPdfNative } from "../window/printing";
 import {
   decidePrintRequest,
   printRequestPdf,
@@ -62,10 +64,12 @@ export async function reviewPrintRequest(request: PrintRequest, requester: strin
   const doc = await loadPdf(bytes.slice());
   try {
     const sheets = initialPages(doc.numPages);
-    const images = await renderPdfPagesToImages(sheets, () => doc, PDF_PREVIEW_SCALE);
+    // Shown only where the vector PDF prints; printed themselves elsewhere.
+    const hasNative = hasNativePdfPrint();
+    const images = await renderPdfPagesToImages(sheets, () => doc, hasNative ? PDF_PREVIEW_SCALE : PDF_PRINT_SCALE);
     const body = images.map((src) => `<div class="print-page"><img src="${src}" alt=""></div>`).join("");
     const title = basename(request.file);
-    const native: NativePrint = async (sequence, opts) => {
+    const native: NativePrint | undefined = !hasNative ? undefined : async (sequence, opts) => {
       const laidOut = await layoutPrintPdf(bytes, sequence, opts, { bakeGrayscale: !nativePresets().grayscale });
       return printPdfNative(laidOut, title, { paper: opts.paper, grayscale: opts.grayscale, duplex: opts.duplex });
     };

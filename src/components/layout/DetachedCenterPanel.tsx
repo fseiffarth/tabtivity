@@ -114,10 +114,9 @@ import { dividerFraction, stepOrderedTab } from "../../stores/tabs/layoutTree";
 import { attentionStateClass, busyStateClass, useActivityStore } from "../../stores/activity";
 import { resolveLocalMirror, resolveProjectDirectory } from "../../types";
 import { detachedNewTabCwd, detachedNewTabTarget, type DetachedRemoteInfo } from "../../stores/detached";
-import { TabAgeBar } from "../tabs/TabAgeBar";
 import { useUiStyle } from "../../hooks/useUiStyle";
 import { TabLamp } from "../lantern/TabLamp";
-import { isLampTab } from "../lantern/tabLantern";
+import { wearsTabLamp } from "../lantern/tabLantern";
 import {
   TabAgentModeMarks,
   TabSourceBadge,
@@ -1603,8 +1602,7 @@ export function DetachedCenterPanel({
                       : undefined
                   }
                 >
-                  {lantern && isLampTab(tab.kind) ? <TabLamp scope={scope} tab={tab} /> : <TabStatusMark stateClass={stateClass} />}
-                  <TabAgeBar tab={tab} />
+                  {lantern && wearsTabLamp(tab) ? <TabLamp scope={scope} tab={tab} /> : <TabStatusMark stateClass={stateClass} />}
                   <span className="tab-label">{tab.label}</span>
                   <TabMemberChip info={tabMemberInfo(tab, memberTable)} label={tab.label} />
                   <TabMarkBadge tab={tab} inPopout />
@@ -2063,9 +2061,6 @@ export function DetachedCenterPanel({
               projectCwd={cwd}
               target={detachedNewTabTarget(scope, remoteInfo, groupCwds)}
               boxSeed={remoteInfo?.box ? { box: remoteInfo.box, members: remoteInfo.boxMembers ?? [] } : undefined}
-              // The detached window is inert to the projects store, so there's no
-              // project name to auto-name an agent session with — skip it.
-              projectName=""
               anchor={{ x: addMenu.x, y: addMenu.y }}
               onPick={(tab) =>
                 onAddTab(tab, addMenu.groupId, undefined, addMenu.besideActive ? { besideActive: true } : undefined)

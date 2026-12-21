@@ -16,6 +16,10 @@
 //!   Opus 5.5 and Sonnet 5.5 and 0.025× on Fable/Mythos 5.1, and the page now
 //!   lists Haiku 5.5 ($0.10/$0.50, $0.50/$2.50 for prompts over 100K) with the
 //!   cache rates this table already had. Re-read on 2026-10-22: unchanged.
+//!   Re-read on 2026-12-21 (Claude Code 2.1.354 made Opus 5.6 and Sonnet 5.6
+//!   its default Opus and Sonnet): Opus 5.6 and Sonnet 5.6 at 5.5's rates
+//!   (cache hits 0.05× input), and Fable/Mythos 5.2 ($8/$40, hits 0.025×),
+//!   which the table lacked.
 //! - Gemini: <https://ai.google.dev/gemini-api/docs/pricing> ("Last updated
 //!   2026-10-19 UTC", read 2026-10-22; paid tier, Standard — not batch, flex
 //!   or priority). That page no longer lists Gemini 3.5 and 3.7 Flash; their
@@ -50,7 +54,7 @@ use crate::services::agent_api_keys::Provider;
 
 /// The most recent update to the tables below (individual source dates above),
 /// (shown in Manage CLIs).
-pub const PRICES_DATE: &str = "2026-10-22";
+pub const PRICES_DATE: &str = "2026-12-21";
 
 /// OpenAI standard text rates, fetched 2026-10-22:
 /// https://developers.openai.com/api/docs/pricing . USD remains an estimate;
@@ -217,17 +221,26 @@ const OPUS_4X: AnthropicRates = anthropic(5.0, 6.25, 10.0, 0.50, 25.0);
 const OPUS_4_OLD: AnthropicRates = AnthropicRates { retired: true, ..anthropic(15.0, 18.75, 30.0, 1.50, 75.0) };
 const SONNET_5X: AnthropicRates = anthropic(2.0, 2.50, 4.0, 0.20, 10.0);
 const SONNET_4X: AnthropicRates = anthropic(3.0, 3.75, 6.0, 0.30, 15.0);
+const FABLE_5_2: AnthropicRates = anthropic(8.0, 10.0, 16.0, 0.20, 40.0);
 const FABLE_5_1: AnthropicRates = anthropic(10.0, 12.50, 20.0, 0.25, 50.0);
 const FABLE_5: AnthropicRates = anthropic(10.0, 12.50, 20.0, 1.0, 50.0);
 
-/// Anthropic first-party prices (2026-10-04), by the model id the Messages
-/// API reports.
+/// Opus 5.5 and 5.6: cache hits at 0.05× input.
+const OPUS_5_5: AnthropicRates = anthropic(4.0, 5.0, 8.0, 0.20, 20.0);
+/// Sonnet 5.5 and 5.6: cache hits at 0.05× input, Sonnet 5 at the usual 0.1×.
+const SONNET_5_5: AnthropicRates = AnthropicRates { cache_read: 0.10, ..SONNET_5X };
+
+/// Anthropic first-party prices (2026-10-04, 5.6 and 5.2 rows 2026-12-21), by
+/// the model id the Messages API reports.
 const ANTHROPIC: &[(&str, AnthropicRates)] = &[
+    ("claude-fable-5-2", FABLE_5_2),
+    ("claude-mythos-5-2", FABLE_5_2),
     ("claude-fable-5-1", FABLE_5_1),
     ("claude-mythos-5-1", FABLE_5_1),
     ("claude-fable-5", FABLE_5),
     ("claude-mythos-5", FABLE_5),
-    ("claude-opus-5-5", anthropic(4.0, 5.0, 8.0, 0.20, 20.0)),
+    ("claude-opus-5-6", OPUS_5_5),
+    ("claude-opus-5-5", OPUS_5_5),
     ("claude-opus-5", OPUS_4X),
     ("claude-opus-4-8", OPUS_4X),
     ("claude-opus-4-7", OPUS_4X),
@@ -236,8 +249,8 @@ const ANTHROPIC: &[(&str, AnthropicRates)] = &[
     ("claude-opus-4-1", OPUS_4_OLD),
     ("claude-opus-4", OPUS_4_OLD),
     ("claude-opus-4-0", OPUS_4_OLD),
-    // Cache hits at 0.05× input, Sonnet 5 at the usual 0.1×.
-    ("claude-sonnet-5-5", AnthropicRates { cache_read: 0.10, ..SONNET_5X }),
+    ("claude-sonnet-5-6", SONNET_5_5),
+    ("claude-sonnet-5-5", SONNET_5_5),
     ("claude-sonnet-5", SONNET_5X),
     ("claude-sonnet-4-6", SONNET_4X),
     ("claude-sonnet-4-5", AnthropicRates { long: Some(SONNET_4_LONG), ..SONNET_4X }),
@@ -839,6 +852,27 @@ mod tests {
         let u = AnthropicUsage { cache_read_input_tokens: 1_000_000, ..Default::default() };
         assert!(close(price_anthropic("claude-sonnet-5-5", &u).usd, 0.10));
         assert!(close(price_anthropic("claude-sonnet-5", &u).usd, 0.20));
+    }
+
+    #[test]
+    fn claude_code_2_1_354s_default_models_and_fable_5_2_are_priced() {
+        // 2.1.354 made Opus 5.6 and Sonnet 5.6 the default; unknown, they paid
+        // the dearest rate (Fable 5.1, $10/$50): 2.5× and 5× over.
+        let u = AnthropicUsage { input_tokens: 1_000_000, output_tokens: 1_000_000, cache_read_input_tokens: 1_000_000, ..Default::default() };
+        for (model, usd) in [
+            ("claude-opus-5-6", 4.0 + 20.0 + 0.20),
+            ("claude-sonnet-5-6", 2.0 + 10.0 + 0.10),
+            ("claude-fable-5-2", 8.0 + 40.0 + 0.20),
+            ("claude-mythos-5-2", 8.0 + 40.0 + 0.20),
+        ] {
+            let c = price_anthropic(model, &u);
+            assert!(c.known, "{model} falls back to the dearest rate");
+            assert!(close(c.usd, usd), "{model}: {}", c.usd);
+            assert_eq!(context_window(Provider::Anthropic, model), 1_000_000);
+        }
+        // Fast mode on Opus 5.6: $8/$40.
+        let fast = AnthropicUsage { input_tokens: 1_000_000, output_tokens: 1_000_000, fast: true, ..Default::default() };
+        assert!(close(price_anthropic("claude-opus-5-6", &fast).usd, 8.0 + 40.0));
     }
 
     #[test]

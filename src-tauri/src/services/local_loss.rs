@@ -26,6 +26,11 @@
 //! that moved on both sides rather than picking a winner. The exception is a project
 //! whose "take the newer copy" switch is on (`services::sync_take_newer`): there the
 //! reconcile does pick a winner, and records each loser here with its backup.
+//!
+//! The host side of a project is logged here too where Tabtivity overwrites it:
+//! that same switch, "Back up and replace" for untracked files blocking lockstep
+//! on the host, and a confirmed initial pairing that seeds the host from the
+//! mirror (`LossKind::OverwrittenOnHost`).
 
 use std::path::PathBuf;
 use app_core::sync::LockExt;
@@ -51,8 +56,10 @@ pub enum LossKind {
     /// The file is still there, but content that was only on the local side was
     /// overwritten by the host's.
     Overwritten,
-    /// The host's copy was overwritten by the local one (the "take the newer copy"
-    /// switch, `services::sync_take_newer`, which keeps a backup of it here).
+    /// The host's copy was overwritten by the local one: the "take the newer copy"
+    /// switch (`services::sync_take_newer`, which keeps a backup of it here), a
+    /// lockstep "Back up and replace" on the host (git stash), or a confirmed
+    /// initial pairing seeding the host (no backup).
     OverwrittenOnHost,
 }
 

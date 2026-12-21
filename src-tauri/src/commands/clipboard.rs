@@ -90,15 +90,23 @@ fn existing_files(paths: &[std::path::PathBuf]) -> Vec<ClipboardFile> {
 
 /// Read the clipboard image and write it as a PNG at `project_dir`/`rel_path`.
 /// The destination is confined to the project root and must not already exist.
+///
+/// Off the main thread: reading a delayed-rendered clipboard image is a
+/// synchronous call into the app that owns the clipboard, and a hung owner
+/// would hold the window still for as long as it hangs.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub fn save_clipboard_image(project_dir: String, rel_path: String) -> Result<(), String> {
+pub async fn save_clipboard_image(project_dir: String, rel_path: String) -> Result<(), String> {
+    app_core::rt::try_blocking("clipboard", move || save_clipboard_image_blocking(&project_dir, &rel_path)).await
+}
+
+fn save_clipboard_image_blocking(project_dir: &str, rel_path: &str) -> Result<(), String> {
     let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
     let img = cb
         .get_image()
         .map_err(|_| "no image on the clipboard".to_string())?;
 
-    let root = std::fs::canonicalize(&project_dir).map_err(|e| e.to_string())?;
-    let dest = root.join(&rel_path);
+    let root = std::fs::canonicalize(project_dir).map_err(|e| e.to_string())?;
+    let dest = root.join(rel_path);
     let dest_c = canonical_or_new(&dest)?;
     enforce_confinement(&root, &dest_c)?;
     if dest_c.exists() {

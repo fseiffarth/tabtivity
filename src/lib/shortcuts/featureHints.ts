@@ -1,4 +1,5 @@
 import type { TranslationKey } from "../i18n";
+import { otherRuntimesOn } from "../agents/otherRuntimes";
 
 /**
  * The feature-hint catalogue: one short tip per important control, shown only
@@ -47,7 +48,7 @@ export const FEATURE_HINTS = [
   { id: "header-models-roles", anchor: ".local-model-btn", ambient: true },
   { id: "header-models-manage", anchor: ".local-model-btn", ambient: true },
   { id: "header-models-agents", anchor: ".local-model-btn", ambient: true },
-  { id: "header-models-runtimes", anchor: ".local-model-btn", ambient: true },
+  { id: "header-models-runtimes", anchor: ".local-model-btn", ambient: true, when: () => otherRuntimesOn() },
   { id: "header-models-speed", anchor: ".local-model-btn", ambient: true },
   { id: "header-vpn", anchor: ".vpn-indicator-btn", ambient: true },
   { id: "header-vpn-config", anchor: ".vpn-indicator-btn", ambient: true },
@@ -95,7 +96,9 @@ export const FEATURE_HINTS = [
   { id: "tab-cross-window", anchor: ".tab-strip", ambient: true },
   { id: "tab-restore", anchor: ".tab-strip", ambient: true },
   { id: "tab-search", anchor: ".tab-strip", ambient: true },
-  { id: "tab-chat", anchor: ".reader-view-tabs", ambient: true },
+  // Only while the agent tab shows its terminal (where a newcomer starts), and
+  // not ambient: it is about the tab the user has open, so it comes up early.
+  { id: "tab-chat", anchor: ".reader-view-tabs[data-view=\"terminal\"]" },
   { id: "tab-attach", anchor: ".reader-view-tabs", ambient: true },
   { id: "tab-data", anchor: ".reader-view-tabs", ambient: true },
   { id: "prompt-strip", anchor: ".prompt-strip", ambient: true },
@@ -122,7 +125,6 @@ export const FEATURE_HINTS = [
   // --- Lantern (Settings → Interface); none of these exist in Classic --------
   { id: "lantern-quay", anchor: ".ln-quay", ambient: true },
   { id: "lantern-bloom", anchor: ".ln-tab-lamp", ambient: true },
-  { id: "lantern-tide", anchor: ".ln-tide", ambient: true },
   // --- File tree and side panel ----------------------------------------------
   { id: "tree-search", anchor: ".file-tree-search" },
   { id: "tree-search-mode", anchor: ".file-tree-search-modes" },

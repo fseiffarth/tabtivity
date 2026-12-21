@@ -5,6 +5,9 @@ import { createPortal } from "react-dom";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ProjectPill } from "../projects/ProjectPill";
 import { BoxScopeChip } from "../projects/BoxScopeChip";
+import { TagFilterPill } from "../projects/TagFilterPill";
+import { TagDialogsHost } from "../projects/TagDialogsHost";
+import { categoryColor } from "../../lib/theme/categoryColor";
 import { BoxMemberChecklist } from "../projects/BoxMemberChecklist";
 import { barHiddenReason, setBarSolo, setProjectBarHidden, useBarHidden } from "../../lib/projects/barHidden";
 import { dissolveBoxSpec } from "../projects/BoxEditorDialog";
@@ -38,8 +41,8 @@ import { boxColor } from "../../lib/theme/boxColor";
 import type { HeaderWidthTier } from "../../lib/headerPins";
 import { useT } from "../../lib/i18n";
 import { OPEN_PROJECT_DIALOG_EVENT } from "../../lib/projects/projectDialogEvent";
-import { observeStripResize } from "../../lib/observeStripResize";
-import { ChevronLeftIcon, ChevronRightIcon } from "../common/icons/Icon";
+import { foldPills } from "../../lib/projects/pillFold";
+import { PillOverflow } from "../projects/PillOverflow";
 
 // Re-exported for tests and any external callers that imported these scaffold
 // helpers from ProjectSwitcher before the dialog was extracted (the public
@@ -56,6 +59,9 @@ export {
 // graphs load on first open instead of with every window's startup chunk. The
 // fallback is nothing, the same nothing a closed dialog renders; steering's
 // settings region waits for the dialog to mount (`placeCursorSoon`).
+/** The "+N" pill's width before it has been drawn once (`foldPills`). */
+const MORE_PILL_PX = 44;
+
 const SettingsDialog = lazy(() =>
   import("./SettingsPanel").then((m) => ({ default: m.SettingsDialog })),
 );
@@ -167,6 +173,8 @@ export function ProjectSwitcher({
   // "clone" is the import dialog opened straight onto its GitHub/GitLab source —
   // the same dialog, so the source can still be switched back inside it.
   const [dialog, setDialog] = useState<"new" | "import" | "clone" | "bundle" | "exportSet" | null>(null);
+  // "Export box…" from a box pill's menu: the same export dialog, in box mode.
+  const [exportBoxId, setExportBoxId] = useState<string | null>(null);
   const addMenu = useHeaderMenu(ADD_MENU_ID);
   const showAddMenu = addMenu.open;
   const closeHeaderMenu = useHeaderHoverMenuStore((s) => s.close);
@@ -184,7 +192,9 @@ export function ProjectSwitcher({
   }, [open, closeHeaderMenu]);
 
   const pillsScrollRef = useRef<HTMLDivElement>(null);
-  const [pillOverflow, setPillOverflow] = useState({ left: false, right: false });
+  const overflowBtnRef = useRef<HTMLButtonElement>(null);
+  /** The pills folded into the "+N" pill (`foldPills`); the strip never scrolls. */
+  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
 
   // Allow other components (e.g. the header's Local Model button) to open the
   // settings dialog on a specific panel via a window event.
@@ -362,6 +372,12 @@ export function ProjectSwitcher({
   const selectBox = useBoxSliceStore((s) => s.selectBox);
   const leaveBox = useBoxSliceStore((s) => s.leaveBox);
   const enterBox = useBoxSliceStore((s) => s.enterBox);
+  // The tag filter: a view over the strip (every project, or the slice), not a
+  // scope. A tag no project carries any more takes its filter with it.
+  const sliceTag = useBoxSliceStore((s) => s.sliceTag);
+  useEffect(() => {
+    useBoxSliceStore.getState().dropTagIfGone(projects);
+  }, [projects, sliceTag]);
 
   // Entering a box scope by any other door (the search popover, a restored
   // scope at launch, a popout's stream) selects its slice. One-way: leaving the
@@ -440,10 +456,13 @@ export function ProjectSwitcher({
   const aliveProjectIds = useMemo(() => new Set(projects.map((p) => p.id)), [projects]);
   const aliveBoxIds = useMemo(() => new Set(boxes.map((b) => b.id)), [boxes]);
 
+  // A tag filter, like a slice, ignores the hidden lists: looking into a tag
+  // is where its hidden projects are found.
   const visibleProjects = useMemo<ProjectEntry[]>(() => {
+    if (sliceTag) return stripProjects(projects, currentBox, scope, sliceTag);
     if (!currentBox) return barHiddenSplit.shown;
     return stripProjects(projects, currentBox, scope);
-  }, [barHiddenSplit, currentBox, projects, scope]);
+  }, [barHiddenSplit, currentBox, projects, scope, sliceTag]);
 
   // On steering's projects level, every pill wears its station number
   // (the digit that jumps there — 1 is the root pill). Numbered from the SAME
@@ -504,44 +523,67 @@ export function ProjectSwitcher({
     [boxFilter, visibleProjects],
   );
 
-  // Drive the edge-fade affordance: mark which side(s) of the pill row have
-  // scrolled-off pills so CSS can fade only that edge. Re-checks on scroll,
-  // window resize, and whenever the set of active pills changes.
+  // Fold what does not fit into the "+N" pill (`foldPills`): measure every
+  // pill (a folded one keeps its size, laid out out of sight at the strip's
+  // start), the strip's width and the "+N" pill, and fold from the right end,
+  // never the current project. Re-checks when the strip or any pill resizes
+  // and when the slice changes. In jsdom nothing has a width, so nothing folds.
+  const activeOnStrip = visibleProjects.some((p) => p.id === scope) ? scope : null;
   useEffect(() => {
     const el = pillsScrollRef.current;
     if (!el) return;
     const update = () => {
-      const maxScroll = el.scrollWidth - el.clientWidth;
-      setPillOverflow({
-        left: el.scrollLeft > 1,
-        right: el.scrollLeft < maxScroll - 1,
+      const pills = Array.from(el.children).filter(
+        (child): child is HTMLElement => child instanceof HTMLElement && !!child.dataset.pillId,
+      );
+      // A name past the pill's width cap fades out (top-bar.css); CSS cannot
+      // tell a clipped name from one that just fits, so the measure marks it.
+      for (const pill of pills) {
+        const label = pill.querySelector<HTMLElement>(".project-pill-label");
+        label?.toggleAttribute("data-clipped", label.scrollWidth > label.clientWidth + 1);
+      }
+      const next = foldPills({
+        ids: pills.map((pill) => pill.dataset.pillId!),
+        widths: pills.map((pill) => pill.offsetWidth),
+        activeId: activeOnStrip,
+        available: el.clientWidth,
+        gap: parseFloat(getComputedStyle(el).columnGap) || 0,
+        moreWidth: overflowBtnRef.current?.offsetWidth || MORE_PILL_PX,
       });
+      setFolded((prev) => (prev.size === next.size && [...next].every((id) => prev.has(id)) ? prev : next));
+      // `overflow: hidden` still scrolls for a focused child; the strip never does.
+      el.scrollLeft = 0;
     };
-    // Redirect vertical wheel motion to horizontal scroll so the mouse wheel
-    // moves the pill row when hovering it (the webview doesn't do this on its
-    // own). Non-passive so preventDefault can suppress the no-op vertical scroll.
-    const onWheel = (e: WheelEvent) => {
-      if (e.deltaX !== 0) return;
-      if (el.scrollWidth <= el.clientWidth) return;
-      e.preventDefault();
-      el.scrollLeft += e.deltaY;
-    };
-    update();
     el.addEventListener("scroll", update, { passive: true });
-    el.addEventListener("wheel", onWheel, { passive: false });
-    // The row and each pill (a pill widening in a capped row resizes no row
-    // box); a no-op in jsdom, where the scroll/wheel/resize listeners still wire up.
-    const stopResize = observeStripResize(el, update);
-    window.addEventListener("resize", update);
+    update();
+    if (typeof ResizeObserver === "undefined") return () => el.removeEventListener("scroll", update);
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    for (const child of Array.from(el.children)) ro.observe(child);
+    // A pill added later (a project opened) is watched as well.
+    const mo =
+      typeof MutationObserver === "undefined"
+        ? null
+        : new MutationObserver((records) => {
+            for (const r of records) {
+              r.addedNodes.forEach((n) => n instanceof Element && ro.observe(n));
+              r.removedNodes.forEach((n) => n instanceof Element && ro.unobserve(n));
+            }
+            update();
+          });
+    mo?.observe(el, { childList: true });
     return () => {
       el.removeEventListener("scroll", update);
-      el.removeEventListener("wheel", onWheel);
-      stopResize();
-      window.removeEventListener("resize", update);
+      ro.disconnect();
+      mo?.disconnect();
     };
     // Re-run when the rendered bucket shape changes (count alone misses a
     // box ⇄ ungrouped regroup that keeps the same active-pill count) (S3).
-  }, [bucketSignature]);
+  }, [bucketSignature, activeOnStrip]);
+  const foldedProjects = useMemo(
+    () => visibleProjects.filter((p) => folded.has(p.id)),
+    [visibleProjects, folded],
+  );
 
   // Alt-drop one pill onto another: spin up a fresh box holding both projects
   // (phone-style "drag onto" grouping). Additive — neither project leaves any
@@ -579,32 +621,6 @@ export function ProjectSwitcher({
     getCurrentWindow().startDragging().catch(() => {});
   };
 
-  const scrollPills = (dir: -1 | 1) => {
-    const el = pillsScrollRef.current;
-    if (!el) return;
-    el.scrollBy({ left: dir * Math.max(120, el.clientWidth * 0.7), behavior: "smooth" });
-  };
-
-  // Continuous scroll while a chevron is hovered: rAF loop nudges the pill row
-  // each frame until the pointer leaves (or the component unmounts).
-  const hoverScrollRef = useRef<number | null>(null);
-  const stopHoverScroll = () => {
-    if (hoverScrollRef.current !== null) {
-      cancelAnimationFrame(hoverScrollRef.current);
-      hoverScrollRef.current = null;
-    }
-  };
-  const startHoverScroll = (dir: -1 | 1) => {
-    stopHoverScroll();
-    const step = () => {
-      const el = pillsScrollRef.current;
-      if (!el) return;
-      el.scrollLeft += dir * 6;
-      hoverScrollRef.current = requestAnimationFrame(step);
-    };
-    hoverScrollRef.current = requestAnimationFrame(step);
-  };
-  useEffect(() => stopHoverScroll, []);
 
   /**
    * Add a just-created/imported project and, for a **remote** one, ask about its
@@ -669,9 +685,15 @@ export function ProjectSwitcher({
           <ProjectSetExportDialog onClose={() => setDialog(null)} />
         </Suspense>
       )}
+      {exportBoxId && (
+        <Suspense fallback={null}>
+          <ProjectSetExportDialog boxId={exportBoxId} onClose={() => setExportBoxId(null)} />
+        </Suspense>
+      )}
 
       <div
         className="project-switcher"
+        onMouseDown={startWindowDrag}
         onClick={() => {
           setShowSettings(false);
           closeHeaderMenu(ADD_MENU_ID);
@@ -687,10 +709,14 @@ export function ProjectSwitcher({
           // A slice tints the whole strip in its box's colour (static tint, see
           // `.project-pills-region.is-sliced`), so "I am looking at a box" reads
           // across the row, not only on the one pill.
-          className={`project-pills-region${pillOverflow.left ? " overflow-left" : ""}${
-            pillOverflow.right ? " overflow-right" : ""
-          }${currentBox ? " is-sliced" : ""}`}
-          style={currentBox ? ({ "--slice-color": boxColor(currentBox) } as CSSProperties) : undefined}
+          className={`project-pills-region${currentBox || sliceTag ? " is-sliced" : ""}`}
+          style={
+            currentBox || sliceTag
+              ? ({
+                  "--slice-color": currentBox ? boxColor(currentBox) : categoryColor(sliceTag ?? ""),
+                } as CSSProperties)
+              : undefined
+          }
         >
           {/* The row's leading segment: ONE chip for every scope that is not a
               project pill — the root terminal and the boxes. It sits outside .project-pills-scroll, which is what pins
@@ -727,6 +753,7 @@ export function ProjectSwitcher({
                 }
               });
             }}
+            onExport={setExportBoxId}
             active={!!boxFilter && scope === `${BOX_SCOPE_PREFIX}${boxFilter}`}
             rootActive={scope === ROOT_SCOPE}
             onSelectRoot={selectRoot}
@@ -753,21 +780,8 @@ export function ProjectSwitcher({
               the root console's subject, so both live there and only there
               (RootOverlay's ⚿ chip and the ✓ button beside it); the project bar
               keeps its width for the projects. */}
+          <TagFilterPill />
           <div className="pills-lead-sep" aria-hidden />
-          <button
-            type="button"
-            className="pills-scroll-btn left"
-            tabIndex={-1}
-            aria-label={t("projectSwitcher.scrollLeft")}
-            onMouseEnter={() => startHoverScroll(-1)}
-            onMouseLeave={stopHoverScroll}
-            onClick={(e) => {
-              e.stopPropagation();
-              scrollPills(-1);
-            }}
-          >
-            <ChevronLeftIcon />
-          </button>
           <div
             className="project-pills-scroll"
             ref={pillsScrollRef}
@@ -776,7 +790,7 @@ export function ProjectSwitcher({
             onMouseDown={startWindowDrag}
           >
             {!projectsLoaded && <SkeletonRows count={3} className="project-pills-skeleton" />}
-            {projectsLoaded && currentBox && visibleProjects.length === 0 && (
+            {projectsLoaded && currentBox && !sliceTag && visibleProjects.length === 0 && (
               <BoxEmptyLine boxId={currentBox.id} className="box-empty-strip" />
             )}
             {visibleProjects.map((project) => {
@@ -824,6 +838,7 @@ export function ProjectSwitcher({
                   shiftPx={pillShifts.get(project.id)}
                   groupHintActive={pillDrag?.groupTargetId === project.id}
                   station={stationById?.get(project.id)}
+                  folded={folded.has(project.id)}
                   barHidden={barHidden.projects.has(project.id)}
                   onToggleBarHidden={(hide) => void setProjectBarHidden(project.id, hide, aliveProjectIds)}
                   solo={barHidden.solo}
@@ -840,21 +855,8 @@ export function ProjectSwitcher({
                 />
               );
             })}
+            <PillOverflow ref={overflowBtnRef} projects={foldedProjects} onOpen={(id) => void setActive(id)} />
           </div>
-          <button
-            type="button"
-            className="pills-scroll-btn right"
-            tabIndex={-1}
-            aria-label={t("projectSwitcher.scrollRight")}
-            onMouseEnter={() => startHoverScroll(1)}
-            onMouseLeave={stopHoverScroll}
-            onClick={(e) => {
-              e.stopPropagation();
-              scrollPills(1);
-            }}
-          >
-            <ChevronRightIcon />
-          </button>
         </div>
         <div className="project-switcher-separator" />
 
@@ -961,6 +963,7 @@ export function ProjectSwitcher({
       </div>
       {dialogs}
       {quickCreateDialogs}
+      <TagDialogsHost />
     </>
   );
 }

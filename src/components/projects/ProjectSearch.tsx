@@ -2,10 +2,11 @@ import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import { wrapStep } from "../../lib/wrapStep";
 import type { ProjectBox, ProjectEntry } from "../../types";
 import { useT } from "../../lib/i18n";
-import { BoxSwatch } from "../common/icons/Icon";
+import { BoxSwatch, SearchIcon } from "../common/icons/Icon";
 import { UntestedTag } from "../common/UntestedTag";
 import { memberNames, projectSearchRows, searchPaths, searchRowId, searchRowName, type SearchRow } from "../../lib/projects/projectSearchRows";
 import { boxColor } from "../../lib/theme/boxColor";
+import { categoryColor, projectCategories } from "../../lib/theme/categoryColor";
 import { useBoxSliceStore } from "../../stores/boxSlice";
 import { useTabsStore } from "../../stores/tabs";
 
@@ -22,6 +23,10 @@ const MEMBER_NAMES_SHOWN = 4;
  * by its name or a member's name; a project row wears its boxes' swatches.
  * Steering's jump key has its own box, `SteeringProjectJump`, over the same
  * rows (`projectSearchRows`).
+ *
+ * At rest it is one icon button on the bar (the strip's pills get the width a
+ * standing field took); a click opens the field at the top of the results
+ * popover, focused, and a pick, Escape or a press elsewhere closes it again.
  */
 export function ProjectSearch({
   projects,
@@ -39,6 +44,8 @@ export function ProjectSearch({
   const [selected, setSelected] = useState(0);
   /** The field has focus (or was clicked): the empty-query list is open. */
   const [focused, setFocused] = useState(false);
+  /** The field is out (the icon was clicked). */
+  const [open, setOpen] = useState(false);
   const sliceBoxId = useBoxSliceStore((s) => s.sliceBoxId);
   const leaveBox = useBoxSliceStore((s) => s.leaveBox);
   const listId = useId();
@@ -85,17 +92,26 @@ export function ProjectSearch({
         setQuery("");
         setSelected(0);
         setFocused(false);
+        setOpen(false);
       }
     };
     window.addEventListener("pointerdown", onPointerDown);
     return () => window.removeEventListener("pointerdown", onPointerDown);
   }, []);
 
-  const activateSearchResult = (row: SearchRow) => {
+  const close = () => {
     setQuery("");
+    setSelected(0);
     setFocused(false);
+    setOpen(false);
+  };
+
+  const activateSearchResult = (row: SearchRow) => {
+    close();
     if (row.kind === "all") {
       void leaveBox();
+    } else if (row.kind === "tag") {
+      useBoxSliceStore.getState().setSliceTag(row.tag);
     } else if (row.kind === "box") {
       onOpenBox(row.box.id);
     } else if (row.project.status !== "current" || useTabsStore.getState().scope.startsWith("box:")) {
@@ -107,149 +123,195 @@ export function ProjectSearch({
 
   return (
     <div
-      className="project-search-wrap"
+      className={`project-search-wrap${open ? " is-open" : ""}`}
       ref={searchRef}
       onClick={(e) => e.stopPropagation()}
-      // Tab (or any focus move) to another control closes the empty-field list.
+      // Tab (or any focus move) to another control closes the field.
       // A blur with no target (a click on blank space) is the pointer handler's.
       onBlur={(e) => {
-        if (e.relatedTarget instanceof Node && !searchRef.current?.contains(e.relatedTarget)) setFocused(false);
+        if (e.relatedTarget instanceof Node && !searchRef.current?.contains(e.relatedTarget)) close();
       }}
     >
-      <input
-        ref={inputRef}
-        className="project-search-entry"
-        type="search"
-        role="combobox"
+      <button
+        type="button"
+        className="project-search-btn"
         aria-label={t("projectSearch.label")}
-        aria-autocomplete="list"
-        aria-expanded={expanded}
-        aria-controls={expanded ? listId : undefined}
-        aria-activedescendant={expanded && selectedRow ? optionId(selectedRow) : undefined}
-        placeholder={t("projectSearch.placeholder")}
-        value={query}
-        onFocus={() => setFocused(true)}
-        // A pick leaves focus in the field; a click on it opens the list again.
-        onClick={() => setFocused(true)}
-        onChange={(e) => {
-          setQuery(e.target.value);
-          setSelected(0);
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "ArrowDown") {
-            e.preventDefault();
-            setSelected((index) => (results.length === 0 ? 0 : (index + 1) % results.length));
-          } else if (e.key === "ArrowUp") {
-            e.preventDefault();
-            setSelected((index) =>
-              results.length === 0 ? 0 : wrapStep(index, -1, results.length),
-            );
-          } else if (e.key === "Enter") {
-            e.preventDefault();
-            const row = results[selected];
-            if (row) activateSearchResult(row);
-          } else if (e.key === "Escape") {
-            e.preventDefault();
-            setQuery("");
-            setSelected(0);
-            setFocused(false);
-          }
-        }}
-      />
-      {expanded && (
+        title={t("projectSearch.label")}
+        aria-expanded={open}
+        onClick={() => (open ? close() : setOpen(true))}
+      >
+        <SearchIcon />
+      </button>
+      {open && (
         <div className="project-search-popover" ref={resultsRef}>
-          <div className="menu-scroll-region" id={listId} role="listbox" aria-label={t("projectSearch.resultsLabel")}>
-            {results.length === 0 ? (
-              <div className="project-search-empty">{t("projectSearch.noProjects")}</div>
-            ) : (
-              results.map((row, index) => {
-                const optionProps = {
-                  id: optionId(row),
-                  role: "option",
-                  "aria-selected": index === selected,
-                  "data-result-index": index,
-                  onMouseEnter: () => setSelected(index),
-                } as const;
-                // With nothing typed the boxes sit under a heading of their own.
-                const heading =
-                  !typed && row.kind === "box" && results[index - 1]?.kind !== "box" ? (
-                    <div className="project-search-group" role="presentation">
-                      {t("projectSearch.groupBoxes")} <UntestedTag id="projectSearch.boxes" />
-                    </div>
-                  ) : null;
-                if (row.kind === "all") {
-                  return (
-                    <button
-                      key="all"
-                      {...optionProps}
-                      className={`project-search-row is-all${index === selected ? " is-selected" : ""}`}
-                      onClick={() => activateSearchResult(row)}
-                    >
-                      <span className="project-search-name">{allProjectsLabel}</span>
-                      <small>{t("projectSearch.allProjectsHint")}</small>
-                    </button>
-                  );
-                }
-                if (row.kind === "box") {
-                  const names = memberNames(row.box, projectById);
-                  const count = t(
-                    row.box.member_ids.length === 1 ? "projectSearch.boxMemberOne" : "projectSearch.boxMemberMany",
-                    { count: row.box.member_ids.length },
-                  );
-                  const shown = names.slice(0, MEMBER_NAMES_SHOWN).join(", ") + (names.length > MEMBER_NAMES_SHOWN ? ", …" : "");
-                  return (
-                    <Fragment key={`box:${row.box.id}`}>
-                      {heading}
+          <input
+            ref={inputRef}
+            className="project-search-entry"
+            type="search"
+            role="combobox"
+            aria-label={t("projectSearch.label")}
+            aria-autocomplete="list"
+            aria-expanded={expanded}
+            aria-controls={expanded ? listId : undefined}
+            aria-activedescendant={expanded && selectedRow ? optionId(selectedRow) : undefined}
+            placeholder={t("projectSearch.placeholder")}
+            // Opened by the icon: the caret goes straight into the field.
+            autoFocus
+            value={query}
+            onFocus={() => setFocused(true)}
+            // A pick leaves focus in the field; a click on it opens the list again.
+            onClick={() => setFocused(true)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setSelected(0);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setSelected((index) => (results.length === 0 ? 0 : (index + 1) % results.length));
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setSelected((index) =>
+                  results.length === 0 ? 0 : wrapStep(index, -1, results.length),
+                );
+              } else if (e.key === "Enter") {
+                e.preventDefault();
+                const row = results[selected];
+                if (row) activateSearchResult(row);
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                close();
+              }
+            }}
+          />
+          {expanded && (
+            <>
+              <div className="menu-scroll-region" id={listId} role="listbox" aria-label={t("projectSearch.resultsLabel")}>
+                {results.length === 0 ? (
+                  <div className="project-search-empty">{t("projectSearch.noProjects")}</div>
+                ) : (
+                  results.map((row, index) => {
+                    const optionProps = {
+                      id: optionId(row),
+                      role: "option",
+                      "aria-selected": index === selected,
+                      "data-result-index": index,
+                      onMouseEnter: () => setSelected(index),
+                    } as const;
+                    // With nothing typed the boxes sit under a heading of their own.
+                    const heading =
+                      !typed && row.kind === "box" && results[index - 1]?.kind !== "box" ? (
+                        <div className="project-search-group" role="presentation">
+                          {t("projectSearch.groupBoxes")} <UntestedTag id="projectSearch.boxes" />
+                        </div>
+                      ) : null;
+                    if (row.kind === "all") {
+                      return (
+                        <button
+                          key="all"
+                          {...optionProps}
+                          className={`project-search-row is-all${index === selected ? " is-selected" : ""}`}
+                          onClick={() => activateSearchResult(row)}
+                        >
+                          <span className="project-search-name">{allProjectsLabel}</span>
+                          <small>{t("projectSearch.allProjectsHint")}</small>
+                        </button>
+                      );
+                    }
+                    if (row.kind === "box") {
+                      const names = memberNames(row.box, projectById);
+                      const count = t(
+                        row.box.member_ids.length === 1 ? "projectSearch.boxMemberOne" : "projectSearch.boxMemberMany",
+                        { count: row.box.member_ids.length },
+                      );
+                      const shown = names.slice(0, MEMBER_NAMES_SHOWN).join(", ") + (names.length > MEMBER_NAMES_SHOWN ? ", …" : "");
+                      return (
+                        <Fragment key={`box:${row.box.id}`}>
+                          {heading}
+                          <button
+                            {...optionProps}
+                            className={`project-search-row is-box${index === selected ? " is-selected" : ""}`}
+                            onClick={() => activateSearchResult(row)}
+                          >
+                            <span className="project-search-box-title">
+                              <BoxSwatch className="project-search-box-swatch" color={boxColor(row.box)} /> {row.box.name}
+                            </span>
+                            <small title={names.join(", ")}>{shown ? `${count}: ${shown}` : count}</small>
+                          </button>
+                        </Fragment>
+                      );
+                    }
+                    if (row.kind === "tag") {
+                      return (
+                        <button
+                          key={`tag:${row.tag.toLowerCase()}`}
+                          {...optionProps}
+                          className={`project-search-row is-tag${index === selected ? " is-selected" : ""}`}
+                          onClick={() => activateSearchResult(row)}
+                        >
+                          <span className="project-search-box-title">
+                            <span className="project-search-tag-dot" style={{ background: categoryColor(row.tag) }} />
+                            #{row.tag}
+                            <UntestedTag id="tags.search" />
+                          </span>
+                          <small>
+                            {t(row.count === 1 ? "projectSearch.tagCountOne" : "projectSearch.tagCountMany", {
+                              count: row.count,
+                            })}
+                          </small>
+                        </button>
+                      );
+                    }
+                    const memberOf = boxesOfProject.get(row.project.id) ?? [];
+                    const tags = projectCategories(row.project);
+                    return (
                       <button
+                        key={row.project.id}
                         {...optionProps}
-                        className={`project-search-row is-box${index === selected ? " is-selected" : ""}`}
+                        className={`project-search-row${index === selected ? " is-selected" : ""}`}
                         onClick={() => activateSearchResult(row)}
                       >
-                        <span className="project-search-box-title">
-                          <BoxSwatch className="project-search-box-swatch" color={boxColor(row.box)} /> {row.box.name}
+                        <span className="project-search-name">
+                          {row.project.name}
+                          {row.project.status !== "inactive" && (
+                            <span className="project-search-path-label">{t("projectSearch.openTag")}</span>
+                          )}
+                          {memberOf.length > 0 && (
+                            <span className="project-search-boxes" title={memberOf.map((b) => b.name).join(", ")}>
+                              {memberOf.map((b) => (
+                                <BoxSwatch key={b.id} className="project-search-box-swatch" color={boxColor(b)} />
+                              ))}
+                            </span>
+                          )}
+                          {tags.length > 0 && (
+                            <span className="project-search-tags" title={t("pill.categoriesLabel", { list: tags.join(", ") })}>
+                              {tags.map((tag) => (
+                                <span key={tag.toLowerCase()} className="project-search-tag">
+                                  <span className="project-search-tag-dot" style={{ background: categoryColor(tag) }} />
+                                  {tag}
+                                </span>
+                              ))}
+                            </span>
+                          )}
                         </span>
-                        <small title={names.join(", ")}>{shown ? `${count}: ${shown}` : count}</small>
+                        {searchPaths(row.project).map((loc) => (
+                          <small key={loc.label ?? "dir"} title={loc.path}>
+                            {loc.label && (
+                              <span className="project-search-path-label">{loc.label}</span>
+                            )}
+                            <span className="project-search-path">{loc.path}</span>
+                          </small>
+                        ))}
                       </button>
-                    </Fragment>
-                  );
-                }
-                const memberOf = boxesOfProject.get(row.project.id) ?? [];
-                return (
-                  <button
-                    key={row.project.id}
-                    {...optionProps}
-                    className={`project-search-row${index === selected ? " is-selected" : ""}`}
-                    onClick={() => activateSearchResult(row)}
-                  >
-                    <span className="project-search-name">
-                      {row.project.name}
-                      {row.project.status !== "inactive" && (
-                        <span className="project-search-path-label">{t("projectSearch.openTag")}</span>
-                      )}
-                      {memberOf.length > 0 && (
-                        <span className="project-search-boxes" title={memberOf.map((b) => b.name).join(", ")}>
-                          {memberOf.map((b) => (
-                            <BoxSwatch key={b.id} className="project-search-box-swatch" color={boxColor(b)} />
-                          ))}
-                        </span>
-                      )}
-                    </span>
-                    {searchPaths(row.project).map((loc) => (
-                      <small key={loc.label ?? "dir"} title={loc.path}>
-                        {loc.label && (
-                          <span className="project-search-path-label">{loc.label}</span>
-                        )}
-                        <span className="project-search-path">{loc.path}</span>
-                      </small>
-                    ))}
-                  </button>
-                );
-              })
-            )}
-          </div>
-          <span className="project-search-status" role="status" aria-live="polite">
-            {selectedName ? t("projectSearch.selectedResult", { name: selectedName }) : t("projectSearch.noProjects")}
-          </span>
+                    );
+                  })
+                )}
+              </div>
+              <span className="project-search-status" role="status" aria-live="polite">
+                {selectedName ? t("projectSearch.selectedResult", { name: selectedName }) : t("projectSearch.noProjects")}
+              </span>
+            </>
+          )}
         </div>
       )}
     </div>

@@ -155,6 +155,7 @@ function JumpBox({ onClose }: { onClose: (switched: boolean, landed?: Promise<un
     const switched = rowSwitches(row) || (row.kind === "project" && inBox);
     let landed: Promise<unknown> | undefined;
     if (row.kind === "all") landed = useBoxSliceStore.getState().leaveBox();
+    else if (row.kind === "tag") useBoxSliceStore.getState().setSliceTag(row.tag);
     else if (row.kind === "box") landed = useBoxSliceStore.getState().selectBox(row.box.id);
     else if (switched) {
       // A project outside the box the strip shows leaves the box, rather

@@ -10,6 +10,7 @@ import {
   isTerminalAutoReply,
   isTerminalIdentityResponse,
   isTerminalReport,
+  showsAgentTrustDialog,
   stripTerminalQueries,
   suppressNativeContextMenu,
 } from "../../lib/terminal/terminalControl";
@@ -44,6 +45,20 @@ describe("terminal control helpers", () => {
     expect(claimInitialInput("p:shell-1", "bash 'install.sh'")).toBe(false);
     expect(claimInitialInput("p:shell-2", "bash 'install.sh'")).toBe(true);
     expect(claimInitialInput("p:shell-1", "bash 'other.sh'")).toBe(true);
+  });
+});
+
+describe("showsAgentTrustDialog", () => {
+  it("knows Claude's trust questions, 2.1.352's long form and 2.1.353's short ones", () => {
+    expect(showsAgentTrustDialog("Accessing workspace:\nQuick safety check: Is this a project you created or one you trust?")).toBe(true);
+    expect(showsAgentTrustDialog("Trust this folder?\n❯ No, exit\n  Yes, I trust this folder")).toBe(true);
+    // 2.1.353, a trusted folder inside an untrusted repository: no "folder" anywhere on it.
+    expect(showsAgentTrustDialog("Trust this repository?\n❯ No, continue without trusting the repository\n  Yes, I trust this repository")).toBe(true);
+  });
+
+  it("stays quiet on the prompt and on a screen that only mentions a repository", () => {
+    expect(showsAgentTrustDialog("❯ \n  ⏵⏵ auto mode on (shift+tab to cycle)")).toBe(false);
+    expect(showsAgentTrustDialog("git status in this repository is untrusted")).toBe(false);
   });
 });
 

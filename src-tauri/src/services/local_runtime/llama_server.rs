@@ -21,7 +21,8 @@
 //!   ([`Settle`]), and answer [`NOT_SETTLED`] when the state did not arrive.
 //!   The router's own flags (`-c`, `-np`) decide the window: there is no
 //!   per-load context to send. Tabtivity starting the router (step D) must pass
-//!   `-c` and `-np 1`, or a model loads at its trained window.
+//!   `-c` and `-np` (`parallel`), or a model loads at its trained window.
+//!   `meta.n_ctx` is the window of one slot, not `-c`.
 //! * **Never returned:** `status.args`, `status.preset` and `/props`'s
 //!   `model_path` hold absolute paths; only the named fields below are read.
 

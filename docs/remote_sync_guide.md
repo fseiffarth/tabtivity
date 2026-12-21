@@ -274,7 +274,9 @@ every tracked file so the tree reads green. Before any of that,
 `pairing_conflicts` compares every file the reset would write against what is
 already there: a **differing** file on the empty side **refuses the pairing**
 and names the files; the *Overwrite* button (`git_peer_pair_confirm`) is the
-explicit consent. Identical files pair cleanly — that is the normal case when
+explicit consent; what it then overwrites is logged to `local_loss` on either
+side (*overwritten locally* / *overwritten on the host*), with no backup.
+Identical files pair cleanly — that is the normal case when
 byte-sync mirrored the tree first.
 
 A side whose git probe could not run is never treated as empty, and a check that
@@ -418,7 +420,7 @@ into the mirror.
 | `<state_dir>/remote-projects/<id>/sync.json` | byte-sync manifest |
 | `<state_dir>/remote-projects/<id>/git_peer.json` | lockstep state (enabled, status, last observed heads, early-out signatures) |
 | `<state_dir>/remote-projects/<id>/sync_settings.json`, `conflict-backups/<secs>/` | the *take the newer copy* switch; the copies it replaced (30 days) |
-| `<state_dir>/remote-projects/<id>/local_loss.json` | what lockstep/sync destroyed on the mirror, until acknowledged |
+| `<state_dir>/remote-projects/<id>/local_loss.json` | what lockstep/sync destroyed on the mirror or overwrote on the host, until acknowledged |
 | `<state_dir>/remote-projects/<id>/workers/<host>.json` | each worker's last pushed head |
 | `<mirror>/.git/tabtivity-lockstep.bundle`, `<host>/.git/tabtivity-lockstep.bundle` | transient bundle files, removed after each pass |
 | `refs/tabtivity/incoming/*` | transient fetch namespace on the receiving side |

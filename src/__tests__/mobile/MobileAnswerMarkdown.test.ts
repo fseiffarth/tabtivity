@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerHtml, promptHtml } from "../../../mobile-web/src/terminal/answerMarkdown";
+import { answerHtml, promptHtml, webAddressParts } from "../../../mobile-web/src/terminal/answerMarkdown";
 import { pendingPrompt, withPending } from "../../../mobile-web/src/terminal/pendingPrompts";
 import { transcriptTurns } from "../../../mobile-web/src/terminal/transcriptTurns";
 import { outboxPosts } from "../../../mobile-web/src/terminal/outboxPosts";
@@ -250,5 +250,20 @@ describe(`${BRAND.display} Mobile Focus holds a sent prompt in its place`, () =>
     const entries = withPending([...before, answer("Plot sent.", "2026-09-18T10:02:00Z")], [sent]);
     const file: OutboxFile = { name: "plot.png", kind: "image", size: 1, modified: Date.parse("2026-09-18T10:03:00Z") / 1000 };
     expect([...outboxPosts(entries, [file]).keys()]).toEqual([1]);
+  });
+});
+
+describe("webAddressParts", () => {
+  it("cuts bare web addresses out of plain text, punctuation after them left as text", () => {
+    expect(webAddressParts("See (https://example.com/a_b). Or www.example.org, then stop.")).toEqual([
+      "See (", { url: "https://example.com/a_b", shown: "https://example.com/a_b" }, "). Or ",
+      { url: "https://www.example.org/", shown: "www.example.org" }, ", then stop.",
+    ]);
+  });
+
+  it("leaves text with no address, and addresses chatLinkUrl refuses, as one string", () => {
+    expect(webAddressParts("no links $(here) at all")).toEqual(["no links $(here) at all"]);
+    expect(webAddressParts("go https://bank.example@evil.example/x now")).toEqual(["go https://bank.example@evil.example/x now"]);
+    expect(webAddressParts("")).toEqual([]);
   });
 });

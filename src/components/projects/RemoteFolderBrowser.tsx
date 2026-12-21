@@ -132,7 +132,7 @@ export function RemoteFolderBrowser({
               }}
             >
               <span className="remote-entry-icon file-icon">
-                <FileIcon ext={remoteEntryExt(entry.name)} isDir={entry.is_dir} />
+                <FileIcon ext={remoteEntryExt(entry.name)} name={entry.name} isDir={entry.is_dir} />
               </span>
               <span className="remote-entry-name">{entry.name}</span>
             </div>

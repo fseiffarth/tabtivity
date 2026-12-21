@@ -128,57 +128,57 @@ pub struct Verified {
 const VERIFIED: &[Verified] = &[
     Verified {
         agent: "opencode",
-        version: "2.5.1",
+        version: "2.6.6",
         surface: "§1.5 — launch flags, session plugin, stored messages and tools, TUI screens, Tabby's tool pin",
     },
     Verified {
         agent: "claude",
-        version: "2.1.345",
+        version: "2.1.354",
         surface: "§1.1 — SessionStart/Stop hook payload, --resume, /usage envelope",
     },
     Verified {
         agent: "codex",
-        version: "0.177.1",
+        version: "0.179.0",
         surface: "§1.2 — mobile mode lines and Shift+Tab (agentModes.ts)",
     },
     Verified {
         agent: "codex",
-        version: "0.177.1",
+        version: "0.179.0",
         surface: "§1.2 — decision lamp: title repaints, numbered approval rows",
     },
     Verified {
         agent: "codex",
-        version: "0.177.1",
+        version: "0.179.0",
         surface: "§1.2 — the two-step /model sheet read off the screen",
     },
     Verified {
         agent: "codex",
-        version: "0.177.1",
+        version: "0.179.0",
         surface: "§1.2 — resume writer lock: a second writer refused, a killed one released",
     },
     Verified {
         agent: "antigravity",
-        version: "1.5.29",
+        version: "1.6.1",
         surface: "§1.5 — footer model/effort and the /model dialog (antigravity.ts)",
     },
     Verified {
         agent: "copilot",
-        version: "1.0.125",
+        version: "1.0.129",
         surface: "§1.5 — -p/--session-id/--continue, session-state store, authTokens login layout",
     },
     Verified {
         agent: "muse",
-        version: "1.4.28",
+        version: "1.5.1",
         surface: "§1.5 — launcher's no-update switch, --model/--reasoning-effort, login file, the ⟩ menu lamp",
     },
     Verified {
         agent: "cursor-agent",
-        version: "2026.12.10-bbb5732",
+        version: "2026.12.15-99da7c2",
         surface: "§1.5 — --disable-auto-update, --continue/--resume <id>, chat store (store.db), beforeSubmitPrompt hook, Write/StrReplace diffs",
     },
     Verified {
         agent: "vibe",
-        version: "3.2.3",
+        version: "3.2.7",
         surface: "§1.5 — hooks.toml session hooks, --resume <id> and the unified store, VIBE_ACTIVE_MODEL, .vibe/AGENTS.md",
     },
 ];
@@ -304,8 +304,8 @@ pub fn parse_version(text: &str) -> Option<String> {
 /// Deliberately not a semver implementation — these strings come from other
 /// people's CLIs and are not promised to be semver. It words a drift
 /// ("newer"/"older"), where an exotic string it orders oddly costs an
-/// adjective, and picks a launch flag ([`claude_takes_name_flag`]), where it
-/// costs the typed fallback that flag replaces — never a launch.
+/// adjective, and picks a launch flag ([`codex_takes_no_daemon`]), where it
+/// costs that flag — never a launch.
 pub fn version_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     let split = |v: &str| {
@@ -647,22 +647,6 @@ impl VersionReport {
     }
 }
 
-/// First Claude Code release with `-n/--name <name>` — "Added `-n` /
-/// `--name <name>` CLI flag to set a display name for the session at startup"
-/// (Claude Code changelog, 2.1.76). An older CLI exits on the unknown option.
-pub const CLAUDE_NAME_FLAG_SINCE: &str = "2.1.76";
-
-/// Whether the Claude a probe last read accepts `--name` at launch.
-///
-/// Only a known version says yes: no probe, a failed one, or an unparsed line
-/// all answer no, and the caller keeps typing `/rename` instead. A stale entry
-/// still counts — an installed CLI moves forward, and 2.1.76 is far behind
-/// anything a daily probe has seen since.
-pub fn claude_takes_name_flag(seen: Option<&Seen>) -> bool {
-    seen.and_then(|seen| seen.version.as_deref())
-        .is_some_and(|v| version_cmp(v, CLAUDE_NAME_FLAG_SINCE) != std::cmp::Ordering::Less)
-}
-
 /// First Codex release with `--no-daemon`, which is also the first whose TUI
 /// may hand its threads to a detached, shared `app-server --managed-daemon`
 /// (`daemon_auto_start`, on by default). 0.155.x has neither and exits on the
@@ -670,8 +654,10 @@ pub fn claude_takes_name_flag(seen: Option<&Seen>) -> bool {
 /// 0.156.0.
 pub const CODEX_NO_DAEMON_SINCE: &str = "0.156.0";
 
-/// Whether the Codex a probe last read accepts `--no-daemon` at launch — the
-/// same rule as [`claude_takes_name_flag`]: only a known version says yes.
+/// Whether the Codex a probe last read accepts `--no-daemon` at launch.
+///
+/// Only a known version says yes: no probe, a failed one, or an unparsed line
+/// all answer no. A stale entry still counts — an installed CLI moves forward.
 pub fn codex_takes_no_daemon(seen: Option<&Seen>) -> bool {
     seen.and_then(|seen| seen.version.as_deref())
         .is_some_and(|v| version_cmp(v, CODEX_NO_DAEMON_SINCE) != std::cmp::Ordering::Less)
@@ -684,7 +670,7 @@ pub fn codex_takes_no_daemon(seen: Option<&Seen>) -> bool {
 pub const ANTIGRAVITY_USAGE_JSON_SINCE: &str = "1.5.29";
 
 /// Whether the Antigravity a probe last read has the quota JSON worth reading:
-/// only a known version says yes, as for [`claude_takes_name_flag`].
+/// only a known version says yes, as for [`codex_takes_no_daemon`].
 pub fn antigravity_usage_json(seen: Option<&Seen>) -> bool {
     seen.and_then(|seen| seen.version.as_deref())
         .is_some_and(|v| version_cmp(v, ANTIGRAVITY_USAGE_JSON_SINCE) != std::cmp::Ordering::Less)
@@ -698,7 +684,7 @@ pub fn antigravity_usage_json(seen: Option<&Seen>) -> bool {
 pub const ANTIGRAVITY_STATUS_LINE_SINCE: &str = "1.5.29";
 
 /// Whether the Antigravity a probe last read sends that payload: only a known
-/// version says yes, as for [`claude_takes_name_flag`].
+/// version says yes, as for [`codex_takes_no_daemon`].
 pub fn antigravity_status_line_json(seen: Option<&Seen>) -> bool {
     seen.and_then(|seen| seen.version.as_deref())
         .is_some_and(|v| version_cmp(v, ANTIGRAVITY_STATUS_LINE_SINCE) != std::cmp::Ordering::Less)
@@ -711,7 +697,7 @@ pub fn antigravity_status_line_json(seen: Option<&Seen>) -> bool {
 pub const VIBE_SESSION_ID_SINCE: &str = "3.2.3";
 
 /// Whether the Vibe a probe last read takes `--session-id` — the same rule as
-/// [`claude_takes_name_flag`]: only a known version says yes.
+/// [`codex_takes_no_daemon`]: only a known version says yes.
 pub fn vibe_takes_session_id(seen: Option<&Seen>) -> bool {
     seen.and_then(|seen| seen.version.as_deref())
         .is_some_and(|v| version_cmp(v, VIBE_SESSION_ID_SINCE) != std::cmp::Ordering::Less)
@@ -724,7 +710,7 @@ pub fn vibe_takes_session_id(seen: Option<&Seen>) -> bool {
 pub const ANTIGRAVITY_LOGIN_SINCE: &str = "1.5.28";
 
 /// Whether the Antigravity a probe last read has `agy login`: only a known
-/// version says yes, as for [`claude_takes_name_flag`]. The one decision the
+/// version says yes, as for [`codex_takes_no_daemon`]. The one decision the
 /// sign-in tab, the phone and the signed-in check all read.
 pub fn antigravity_has_login(seen: Option<&Seen>) -> bool {
     seen.and_then(|seen| seen.version.as_deref())
@@ -818,22 +804,6 @@ mod tests {
         assert!(!codex_runs_tui(&args(&["exec", "--skip-git-repo-check", "hi"])));
     }
 
-    #[test]
-    fn claude_takes_name_from_2_1_76_on() {
-        let seen = |v: Option<&str>| Seen {
-            version: v.map(str::to_string),
-            ..Seen::default()
-        };
-        assert!(claude_takes_name_flag(Some(&seen(Some("2.1.76")))));
-        // Numeric, not lexical: 2.1.276 is newer than 2.1.76.
-        assert!(claude_takes_name_flag(Some(&seen(Some("2.1.276")))));
-        assert!(claude_takes_name_flag(Some(&seen(Some("3.0.0")))));
-        assert!(!claude_takes_name_flag(Some(&seen(Some("2.1.75")))));
-        assert!(!claude_takes_name_flag(Some(&seen(Some("1.0.128")))));
-        // Nothing read, nothing claimed.
-        assert!(!claude_takes_name_flag(Some(&seen(None))));
-        assert!(!claude_takes_name_flag(None));
-    }
 
     /// The shapes the recipes were verified against, and the one that must
     /// not be read as a version: `copilot`'s trailing commit hash (0.0.x), then
@@ -934,13 +904,13 @@ mod tests {
         assert_eq!(state, DriftState::Moved);
         assert_eq!(stale.len(), 4);
         assert!(stale.iter().all(|note| note.direction == Direction::Older));
-        let (state, stale) = drift("codex", Some("0.177.1"));
+        let (state, stale) = drift("codex", Some("0.179.0"));
         assert_eq!(state, DriftState::Match);
         assert!(stale.is_empty());
-        let (state, stale) = drift("codex", Some("0.177.2"));
+        let (state, stale) = drift("codex", Some("0.179.1"));
         assert_eq!(state, DriftState::Moved);
         assert_eq!(stale.len(), 4);
-        assert!(stale.iter().all(|note| note.version == "0.177.1" && note.direction == Direction::Newer));
+        assert!(stale.iter().all(|note| note.version == "0.179.0" && note.direction == Direction::Newer));
     }
 
     #[test]
@@ -952,17 +922,17 @@ mod tests {
 
     #[test]
     fn matching_every_note_is_a_match_and_no_notes_is_unverified() {
-        assert_eq!(drift("claude", Some("2.1.345")).0, DriftState::Match);
+        assert_eq!(drift("claude", Some("2.1.354")).0, DriftState::Match);
         // A recipe with no recorded check — the honest answer is "nobody has
         // verified this", not a tick.
         assert_eq!(drift_in(&[], "muse", Some("1.3.0")).0, DriftState::Unverified);
-        // Muse's first check was 1.4.15 (now 1.4.28); the 1.3.0 many still run is older.
+        // Muse's first check was 1.4.15 (now 1.5.1); the 1.3.0 many still run is older.
         let (state, stale) = drift("muse", Some("1.3.0"));
         assert_eq!(state, DriftState::Moved);
         assert!(stale.iter().all(|note| note.direction == Direction::Older));
         assert_eq!(drift("claude", None).0, DriftState::Unknown);
         // Cursor's first check: its dated builds, `<year>.<month>.<day>-<hash>`.
-        assert_eq!(drift("cursor-agent", Some("2026.12.10-bbb5732")).0, DriftState::Match);
+        assert_eq!(drift("cursor-agent", Some("2026.12.15-99da7c2")).0, DriftState::Match);
         let (state, stale) = drift("cursor-agent", Some("2026.09.28-64d2043"));
         assert_eq!(state, DriftState::Moved);
         assert!(stale.iter().all(|note| note.direction == Direction::Older));

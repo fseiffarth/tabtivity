@@ -1,6 +1,6 @@
 ---
 id: lantern
-title: The Lantern interface (lamps, Quay, Tide and Beam)
+title: The Lantern interface (lamps, Quay and Beam)
 keywords: [lantern, interface, classic, lamp, quay, tide, beam, bloom, threads, calm motion, reduced motion, night, day, waiting on you, needs you, ctrl+k, palette, restyle, look]
 related: [settings-and-appearance, tabs-and-panels, root-console, mobile, assistant]
 ---
@@ -10,8 +10,8 @@ not what Tabtivity does: every control and shortcut is where it was.
 
 ## Switch it on
 
-**Settings → General → Interface**: **Classic** (the look Tabtivity has always
-had) or **Lantern**. It restyles the main window and every popped-out window at
+**Settings → Appearance & layout → Interface**: **Lantern** (the default) or **Classic**
+(the look Tabtivity had before Lantern). It restyles the main window and every popped-out window at
 once, in a night or day palette that follows your theme; a custom accent,
 corner style or Theme Customizer colour still wins. Back to Classic restores
 the old look. **Calm motion** (shown under Lantern) stills the turning rings,
@@ -19,13 +19,18 @@ breathing halos and flights; reduced motion in your system settings does the
 same. On the phone it is **This device → Interface** (**Same as desktop**,
 **Classic** or **Lantern**, and full or calm motion).
 
+**Focus pane** on each tab bar works as in Classic; Focus keeps the Quay in view (see
+`tabs-and-panels`).
+
 ## Lamps
 
 Agent, local-model and shell tabs, in the tab strip and in popped-out windows,
 show a lamp instead of the status mark: a turning dotted ring while the agent
 works, an amber flame while it asks, a green dot when it finished and you have
 not looked, a square core when its turn was interrupted, a square lamp for a
-shell. Each project pill shows the lamp of its most urgent agent.
+shell. A presentation (deck) tab shows a still lamp with a screen symbol, so
+it stands out in the strip; it has no states. Each project pill shows the
+lamp of its most urgent agent.
 
 **Hold a lamp** for a moment, or right-click it, to open its **bloom**: four
 choices around it — **Answer** (above), **Open** (right), **Stop** (below;
@@ -48,22 +53,23 @@ finishes again (it still counts); **N hidden** brings them back. With nothing
 waiting the row folds to "Nothing waits on you." When an agent starts asking
 while its tab is on screen, its lamp flies into the new card.
 
-## The Tide
-
-A 20 px strip along the window's bottom edge shows the last six hours and the
-next twelve as dots on a line: agent turns, milestones agents reported, enabled
-schedules and warm-ups ahead, timed calendar events and dated to-dos. A **Now**
-line marks the present; **N away** and **N ahead** chips jump to the nearest
-event on that side. Drag along the strip, or press ← / → on it, to step from
-event to event; a pill names the pick, and Enter or a click on it opens it (the
-tab, the calendar or the to-do card). **Go** does the same; Esc returns to Now.
-
 ## Threads
 
-A thin arc between the lamps of two agent tabs of the shown project means they
-messaged each other through the tab messaging tools in the last ten minutes, or
-that one was continued in another CLI in the last thirty. The receiving agent's
-Quay card shows a "from <tab>" chip. Threads never take a click.
+A thin line under the tab strip joining the lamps of two agent tabs of the
+shown project means they messaged each other through the tab messaging tools
+in the last ten minutes, or that one was continued in another CLI in the last
+thirty. A short line drops from each lamp to the rail, and a small arrowhead
+under a lamp marks the tab that received (both ends when both wrote). A
+hand-off is dashed. The rail fades as the messages age, and several threads
+run in separate lanes so they never cross. When one of the two tabs is
+scrolled out of the strip, the thread runs to the strip's counted arrow on
+that side.
+
+Point at a linked tab to bring its threads forward: the others dim and the
+partner tabs' lamps get a soft ring. Point at a thread itself for a card
+naming the two tabs, the way the messages went, how many and how long ago,
+the newest messages and the newest hand-off. The receiving agent's Quay card
+shows a "from <tab>" chip. Clicking a thread does nothing.
 
 ## The Beam (Ctrl+K)
 
@@ -78,7 +84,8 @@ palette ignores `>` and `?`.
 
 Under Lantern the phone's Home replaces the Needs you list with the Quay as a
 **card drum**: the front card whole, the others tilted above and below; swipe
-up or down, or tap a tilted card, to turn it. **Answer** and **Open** go to
+up or down, or tap a tilted card, to turn it. It rolls with your finger like a
+picker wheel and slows to a stop on the nearest card. **Answer** and **Open** go to
 the tab, **Later** sends a card to the back, **Show all** lays the deck out.
 Each project row shows a lamp per agent tab the desktop reports working,
 asking, cut off or done. The **Tide** pill under the deck names the time and
@@ -90,4 +97,6 @@ Tap a lamp (on Home, a Quay card or a chat's header) to bloom it: **Answer**,
 the bloom also names the tab, rings the lamp with the files the tab changed and
 the ones it sent with `tabtivity-send`, and shows the chat's latest turns (scroll
 up and earlier ones load as you go) with a field to message the tab: the words
-go in as a held prompt at the agent's next idle point. Calm motion lists the same rows in a sheet instead.
+go in as a held prompt at the agent's next idle point. While the tab is asking
+a question, **Answer in chat** takes the field's place and opens the question;
+in a chat's header, **Answer** scrolls to it. Calm motion lists the same rows in a sheet instead.

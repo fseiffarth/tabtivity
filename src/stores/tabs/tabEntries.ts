@@ -13,6 +13,7 @@ import { restoredTaskName } from "../../lib/agents/autoTabName";
 import { readCockpitMeta } from "../../lib/cockpit/agentNotes";
 import type { CwdMove, HostModel, SavedTabEntry, TabEntry, TabKind } from "./types";
 import { isPathWithin } from "../../lib/paths";
+import { currentViewerId } from "../../lib/viewers/fileUtils";
 import { nextKey } from "./ids";
 import { FILES_TAB_CMD, cmdToKind, isRelaunchableLocalTab, isResumableAgentTab, resumeArgsOf } from "./tabKinds";
 
@@ -286,7 +287,9 @@ export function restoreSavedTab(
     // and how to open it so the pane rebuilds exactly.
     embedPath: t.embedPath,
     embedExec: t.embedExec,
-    viewer: t.viewer,
+    // A viewer id an older build saved (the deck's `eldeck`) comes back as
+    // today's, so the tab reopens in the same viewer.
+    viewer: currentViewerId(t.viewer),
     viewerState: t.viewerState,
     // SSH-sync Phase 0: restore the persisted per-tab locality.
     location: t.location,
@@ -325,6 +328,8 @@ export function restoreSavedTab(
     // The launch of a Tabby chat; in any other scope the block is ignored (a
     // project's layout file is attacker-controlled).
     ...(ctx.scope === ASSISTANT_SCOPE ? { assistant: readAssistantLaunch(t.assistant) } : {}),
+    // The phone a chat belongs to (absent: the desktop's); only a string, only here.
+    ...(ctx.scope === ASSISTANT_SCOPE && typeof t.assistantDevice === "string" ? { assistantDevice: t.assistantDevice } : {}),
     // A Host session never auto-resumes after a restart: it comes back
     // paused and waits for an explicit Resume (only in the root scope,
     // the one place the marker means anything).

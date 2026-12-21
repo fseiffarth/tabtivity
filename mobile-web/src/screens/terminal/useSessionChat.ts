@@ -28,6 +28,7 @@ import { useInboxFiles } from "../../terminal/inboxRefs";
 import { answerTextsOf, promptLeavesOf, useChangedFiles, useNamedFiles } from "../../terminal/chatFiles";
 import { afterClear, type ClearMark } from "../../terminal/clearedSession";
 import { startVisiblePoll, type VisiblePoll } from "../../visiblePoll";
+import { forgetTranscript, rememberTranscript } from "../../screenCache";
 import { limitMeters, parseUsageReport, type LimitMeters } from "../../../../shared/usageReport";
 import { feedReading, leaveReading, MAX_SPOKEN_AT_ONCE, readAnswers, readingHeld, stopSpeaking } from "../../speechOutput";
 import { TRANSCRIPT_STEP, CODEX_AGENT, type InboxUpload, leafOfReference } from "./terminalShared";
@@ -142,9 +143,11 @@ export function useSessionTranscript({
   const staleHold = useRef<{ version: string; until: number } | null>(null);
   useEffect(() => { staleHold.current = null; }, [tab.id]);
   const holdStaleTranscript = useCallback(() => {
+    // The chat being left is not the one to open the tab with next time.
+    forgetTranscript(tab.id);
     const version = transcriptVersion.current;
     staleHold.current = version ? { version, until: Date.now() + STALE_HOLD_MS } : null;
-  }, []);
+  }, [tab.id]);
   /** What this chat changed and has not committed: the Commit chip's count
    * and its sheet's list, read again each time the sheet opens. */
   const [commitRefresh, setCommitRefresh] = useState(0);
@@ -155,9 +158,14 @@ export function useSessionTranscript({
    * that answers `unchanged` keeps what is shown; one that fails keeps it too
    * and the next read retries. An unavailable session (a shell, an agent
    * whose transcript is not read, no desktop) hands Focus to the screen. */
+  /** The limit the shown transcript was read at. A read at another limit
+   * ("Show earlier turns", or back to the first after a tab switch) asks
+   * without a version: the file has not moved, so `unchanged` would answer
+   * it and the turns further back would never come. */
+  const versionLimit = useRef(transcriptLimit);
   useEffect(() => {
     if (tab.kind !== "agent" || view !== "focus") return;
-    const poll = startVisiblePoll((signal) => getTranscript(tab.id, transcriptVersion.current, transcriptLimit, signal).then(
+    const poll = startVisiblePoll((signal) => getTranscript(tab.id, versionLimit.current === transcriptLimit ? transcriptVersion.current : undefined, transcriptLimit, signal).then(
       (next) => {
         if (signal.aborted) return;
         // A malformed answer is a failed read: keep what is shown.
@@ -169,8 +177,12 @@ export function useSessionTranscript({
         staleHold.current = null;
         // A forced full read (after an Undo) answers the same session: keep
         // what is shown, but ask by its version again from here on.
+        versionLimit.current = transcriptLimit;
         transcriptVersion.current = next.version;
         showTranscript(next);
+        // Kept for the next open of this tab at the limit it opens with; a
+        // longer read ("Show earlier turns") would leave the limit behind.
+        if (transcriptLimit === TRANSCRIPT_STEP) rememberTranscript(tab.id, next);
       },
       () => {},
     ), TRANSCRIPT_POLL);
@@ -340,11 +352,11 @@ export function useSubagentReader({
   const levelEntries = openStep ? (subTranscript?.entries ?? []) : sessionEntries;
   const levelEntriesRef = useRef(levelEntries);
   levelEntriesRef.current = levelEntries;
-  const openSubagentTurn = useCallback((turn: Pick<TranscriptTurn, "subagent" | "text" | "role" | "workflow">, fromList = false) => {
+  const openSubagentTurn = useCallback((turn: Pick<TranscriptTurn, "subagent" | "text" | "role" | "workflow" | "helper">, fromList = false) => {
     const token = turn.subagent;
     if (!token) return;
     const top = readableHost.current?.scrollTop ?? 0;
-    setSubagentPath((path) => openSubagent(path, { token, task: turn.text, role: turn.role, ...(turn.workflow ? { workflow: true } : {}) }, levelEntriesRef.current, top));
+    setSubagentPath((path) => openSubagent(path, { token, task: turn.text, role: turn.role, ...(turn.workflow ? { workflow: true } : {}), ...(turn.helper ? { helper: true } : {}) }, levelEntriesRef.current, top));
     if (!fromList) closeChatIndex();
     // A conversation opens on its newest turn, as the session does.
     atBottomRef.current = true;
@@ -376,7 +388,7 @@ export function useSubagentReader({
     setFollowing(null);
     // A Workflow run is no subagent the agent list views; a description
     // shared by two leaves Focus where it was.
-    const found = sessionEntries.filter((entry) => entry.kind === "agent" && entry.subagent && !entry.workflow
+    const found = sessionEntries.filter((entry) => entry.kind === "agent" && entry.subagent && !entry.workflow && !entry.helper
       && isViewedSubagent(following, { task: entry.text, role: entry.role }));
     const token = found.length === 1 ? found[0].subagent : undefined;
     if (!token) return;

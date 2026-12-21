@@ -53,6 +53,11 @@ const BG_SUFFIX: &str = ".bg";
 /// call id per line, written and read by the hook alone: while one is open the
 /// hook records `decision` for `working`. Removed with the turn record.
 pub const ASK_SUFFIX: &str = ".ask";
+/// Marks a dialog the tab's own Claude conversation has open (a question, an
+/// approval), written and read by the hook alone: while it stands, a
+/// subagent's `working` does not write over the `decision`. Removed with the
+/// turn record.
+pub const ASKING_SUFFIX: &str = ".asking";
 
 /// The third word of a turn record (`decision <secs> async`) whose question is
 /// only Codex's async one: it waits in Codex's queue, not on the pane, so a
@@ -70,6 +75,23 @@ pub fn record_asks_async(text: &str) -> bool {
 pub const FROM_SUFFIX: &str = ".from";
 /// The marker a sibling's message leaves (`note_mail`), spent by the hook.
 pub const MAIL_SUFFIX: &str = ".mail";
+
+/// What a Claude or Codex hook prints on `PostToolUse` so that
+/// [`crate::services::tabs_mcp::NOTICE`] reaches the model beside the tool's
+/// result (probed on both: `scripts/verify-cli/{claude,codex}/inject.py`; a
+/// bare word on stdout is not taken there). One line, no `'` (it sits in a
+/// single-quoted shell and PowerShell literal) and nothing but the fixed
+/// notice, so no label, count, path or message text can ride in it.
+pub fn mail_hook_json_post_tool() -> String {
+    serde_json::json!({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": crate::services::tabs_mcp::NOTICE}})
+        .to_string()
+}
+
+/// The same for Copilot's `userPromptSubmitted` and `postToolUse` hooks, which
+/// take a flat `additionalContext` (`scripts/verify-cli/copilot/inject.py`).
+pub fn mail_hook_json_flat() -> String {
+    serde_json::json!({"additionalContext": crate::services::tabs_mcp::NOTICE}).to_string()
+}
 
 /// The most task ids [`note_background_tasks`] takes from a record.
 const BG_TASKS_MAX: usize = 32;
@@ -259,6 +281,7 @@ pub fn on_tab_gone(pty_id: &str) {
     let mut ends = turn_ends().lock_ok();
     let mut bg = bg_tasks().lock_ok();
     let mut projects = bound_projects().lock_ok();
+    mail_marked().lock_ok().remove(pty_id);
     for uid in gone {
         crate::services::checkpoints::unbind(&uid);
         forget_codex(&uid);
@@ -336,8 +359,41 @@ fn note_input_from_in(live_root: &Path, pty_id: &str, from: InputFrom) -> std::i
 /// does the naming reminder. Written where [`note_input_from`] writes, through
 /// a directory handle (the slice is agent-writable), and empty: what a forged
 /// or deleted marker costs is a spurious or missed notice, nothing else.
+///
+/// At most once a minute per PTY ([`MAIL_MARK_GAP_MS`]): the hook spends the
+/// marker the host cannot see, so without a gap a busy sibling's tab would get
+/// a hint after every tool while mail keeps arriving. A message inside the gap
+/// leaves no new marker (its recipient still finds it on any inbox read, and
+/// the wake and Deliver do not depend on the marker); the next one after the
+/// gap does.
 pub fn note_mail(pty_id: &str) -> std::io::Result<()> {
-    note_mail_in(&live_sessions_dir(), pty_id)
+    note_mail_gated(&live_sessions_dir(), pty_id, crate::clock::now_ms(), mail_marked())
+}
+
+/// The shortest time between two markers left for one PTY.
+pub const MAIL_MARK_GAP_MS: u64 = 60_000;
+
+/// When each PTY's marker was last written (epoch ms), for [`note_mail`].
+fn mail_marked() -> &'static Mutex<HashMap<String, u64>> {
+    static MARKED: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
+    MARKED.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// [`note_mail_in`] unless `marked` says this PTY got one within the gap.
+fn note_mail_gated(live_root: &Path, pty_id: &str, now_ms: u64, marked: &Mutex<HashMap<String, u64>>) -> std::io::Result<()> {
+    {
+        let mut marked = marked.lock_ok();
+        if marked.get(pty_id).is_some_and(|at| now_ms.saturating_sub(*at) < MAIL_MARK_GAP_MS) {
+            return Ok(());
+        }
+        // A closed tab's entry would stay for good: drop the spent ones.
+        if marked.len() > 256 {
+            marked.retain(|_, at| now_ms.saturating_sub(*at) < MAIL_MARK_GAP_MS);
+        }
+    }
+    note_mail_in(live_root, pty_id)?;
+    marked.lock_ok().insert(pty_id.to_string(), now_ms);
+    Ok(())
 }
 
 fn note_mail_in(live_root: &Path, pty_id: &str) -> std::io::Result<()> {
@@ -403,6 +459,7 @@ fn clear_paths(paths: &[PathBuf]) {
     for p in paths {
         let _ = std::fs::remove_file(p.with_extension(&BG_SUFFIX[1..]));
         let _ = std::fs::remove_file(p.with_extension(&ASK_SUFFIX[1..]));
+        let _ = std::fs::remove_file(p.with_extension(&ASKING_SUFFIX[1..]));
         let _ = std::fs::remove_file(p.with_extension(&LIVE_WINDOW_SUFFIX[1..]));
         let _ = std::fs::remove_file(p);
     }
@@ -1934,6 +1991,38 @@ mod tests {
         on_tab_gone(pty);
         note_mail_in(&root, pty).unwrap();
         assert!(!root.join(&name).exists(), "an unbound PTY gets nothing");
+    }
+
+    /// One marker a minute per PTY: the hook spends it unseen by the host, so
+    /// a second message inside the gap leaves none, and the next one after it
+    /// does. An inbox read does not reopen the gap.
+    #[test]
+    fn the_mail_marker_is_left_at_most_once_a_minute_per_tab() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("live_sessions");
+        let (uid, other) = ("mail-gap-uid-1", "mail-gap-uid-2");
+        let (pty, pty2) = ("proj-gap:agent-1", "proj-gap:agent-2");
+        for (u, p) in [(uid, pty), (other, pty2)] {
+            bindings().lock().unwrap().insert(u.to_string(), p.to_string());
+        }
+        let marked = Mutex::new(HashMap::new());
+        let (name, name2) = (format!("{uid}{MAIL_SUFFIX}"), format!("{other}{MAIL_SUFFIX}"));
+        note_mail_gated(&root, pty, 1_000, &marked).unwrap();
+        assert!(root.join(&name).exists());
+        // The hook spent it; a message 59 s later leaves nothing.
+        std::fs::remove_file(root.join(&name)).unwrap();
+        note_mail_gated(&root, pty, 1_000 + MAIL_MARK_GAP_MS - 1, &marked).unwrap();
+        assert!(!root.join(&name).exists(), "inside the gap");
+        clear_mail_in(&root, pty);
+        note_mail_gated(&root, pty, 1_000 + MAIL_MARK_GAP_MS - 1, &marked).unwrap();
+        assert!(!root.join(&name).exists(), "an inbox read does not reopen it");
+        note_mail_gated(&root, pty, 1_000 + MAIL_MARK_GAP_MS, &marked).unwrap();
+        assert!(root.join(&name).exists(), "a minute on");
+        // Another tab has its own gap.
+        note_mail_gated(&root, pty2, 1_001, &marked).unwrap();
+        assert!(root.join(&name2).exists());
+        on_tab_gone(pty);
+        on_tab_gone(pty2);
     }
 
     #[test]

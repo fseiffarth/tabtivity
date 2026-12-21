@@ -16,7 +16,7 @@ import { useGitWorktreeSelectionStore } from "../../stores/gitWorktreeSelection"
 import { useT, type TranslationKey } from "../../lib/i18n";
 import { GitMergeBar, GitPullPanel, type FetchReceipt, type MergeState } from "./GitPullPanel";
 import { GitFoldSection } from "./GitFoldSection";
-import { ArrowDownIcon, BranchIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, LockIcon, RefreshIcon, UnlockIcon, WarningIcon } from "../common/icons/Icon";
+import { ArrowDownIcon, ArrowUpIcon, BranchIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, LockIcon, RefreshIcon, UnlockIcon, WarningIcon } from "../common/icons/Icon";
 import { gitWorktreeArgs, type GitWorktreeSelection } from "../../lib/gitWorktree";
 import { ErrorNote } from "../common/ErrorNote";
 import { basename } from "../../lib/paths";
@@ -28,7 +28,9 @@ import {
   type UntrackedBlock,
 } from "../../lib/gitLockstep";
 import { isHpcHost, targetOfSpec } from "../../lib/remote/hpc/hpcHost";
-import { NAMES, storageKey } from "../../lib/brand";
+import { NAMES } from "../../lib/brand";
+import { parseRefs, unpushedHashes } from "../../lib/gitTimeline";
+import { SidePanelViewTitle } from "./SidePanelViewTitle";
 
 interface GitCommit {
   hash: string;
@@ -157,9 +159,15 @@ interface Props {
   /** Bumped by the parent to open the pull preview for the checked-out branch
    *  (the git bar's Pull button). 0 = never asked. */
   pullRequest?: number;
-  /** The branch's upstream line ("origin/main · 1 outgoing · 0 incoming"),
-   *  read by the parent's status, shown beside the branch in the toolbar. */
-  upstream?: string;
+  /** The branch's upstream and its counts (`origin/main`, 1 outgoing, 0
+   *  incoming), read by the parent's status: the title row's ↑n ↓n, and the
+   *  ref the history's "not pushed" marker is measured against. */
+  upstream?: { destination: string; ahead: number; behind: number };
+  /** The Git view's next-step colour, drawn as the title's state dot. */
+  titleFlag?: string | null;
+  /** The clean-state line above the history ("Nothing to commit. …"), set by
+   *  the parent only when the status is known. */
+  cleanNote?: string | null;
   /** The change groups (Not staged, Staged, Outgoing), shown between the
    *  toolbar and the branches, above the history they will join. */
   changes?: React.ReactNode;
@@ -184,13 +192,6 @@ function worktreesRoot(worktrees: Worktree[]): string {
   const root = main.path.replace(/[/\\]+$/, "");
   const sep = /^[a-zA-Z]:[\\/]/.test(root) || root.includes("\\") ? "\\" : "/";
   return `${root}${sep}${NAMES.projectDir}${sep}worktrees`;
-}
-
-function parseRefs(refs: string): string[] {
-  return refs
-    .split(",")
-    .map((r) => r.trim().replace(/^HEAD -> /, ""))
-    .filter((r) => r && r !== "HEAD");
 }
 
 // ── Commit graph layout ─────────────────────────────────────────────────────
@@ -324,7 +325,7 @@ function computeGraph(commits: GitCommit[]): RowLayout[] {
 }
 
 const LANE_W = 14;
-const GRAPH_ROW_H = 26;
+const GRAPH_ROW_H = 40;
 const cx = (col: number) => col * LANE_W + LANE_W / 2;
 
 /**
@@ -348,12 +349,15 @@ function CommitGraphCell({
   lanes,
   head,
   tip,
+  unpushed,
 }: {
   row: RowLayout;
   height: number;
   lanes: number;
   head: boolean;
   tip: boolean;
+  /** The upstream lacks this commit: a hollow dot in `--success`. */
+  unpushed: boolean;
 }) {
   const mid = height / 2;
   const width = lanes * LANE_W;
@@ -394,13 +398,15 @@ function CommitGraphCell({
         {tip && (
           <circle cx={dotX} cy={mid} r={head ? 7 : 6} fill="none" stroke={laneColor(row.col)} strokeWidth={1.5} />
         )}
-        <circle cx={dotX} cy={mid} r={head ? 4.5 : 3.5} fill={laneColor(row.col)} stroke="var(--bg-panel)" strokeWidth={head ? 1.5 : 1} />
+        {unpushed ? (
+          <circle cx={dotX} cy={mid} r={head ? 4.5 : 3.5} fill="var(--bg-panel)" stroke="var(--success)" strokeWidth={1.5} />
+        ) : (
+          <circle cx={dotX} cy={mid} r={head ? 4.5 : 3.5} fill={laneColor(row.col)} stroke="var(--bg-panel)" strokeWidth={head ? 1.5 : 1} />
+        )}
       </g>
     </svg>
   );
 }
-
-const GRAPH_MODE_KEY = storageKey("gitHistoryGraph");
 
 /**
  * How many commits one page of history is. The list used to ask for exactly this
@@ -409,6 +415,10 @@ const GRAPH_MODE_KEY = storageKey("gitHistoryGraph");
  */
 const COMMIT_PAGE = 20;
 
+/** The share of the bottom row that counts as "in view". Not 1: a row a pixel
+ *  wider than the panel, or rounded at a fractional scale, never reaches it. */
+const FULLY_SHOWN = 0.9;
+
 /** Most matches one commit search returns. */
 const SEARCH_LIMIT = 200;
 
@@ -416,7 +426,7 @@ export function GitHistory(props: Props) {
   return <GitHistoryView key={props.projectDir} {...props} />;
 }
 
-function GitHistoryView({ projectDir, projectId, remote, hostPinned = false, site = "host", authProjectId, onChanged, pullRequest, upstream, changes, onWorktreeChanged, actionsBusy = false, selectionBusy = actionsBusy, connected = true }: Props) {
+function GitHistoryView({ projectDir, projectId, remote, hostPinned = false, site = "host", authProjectId, onChanged, pullRequest, upstream, titleFlag, cleanNote, changes, onWorktreeChanged, actionsBusy = false, selectionBusy = actionsBusy, connected = true }: Props) {
   const t = useT();
   // Every destructive git question below is asked in the panel's own dialog —
   // the native `confirm()` these used arrives themeless, titled with the page
@@ -504,25 +514,6 @@ function GitHistoryView({ projectDir, projectId, remote, hostPinned = false, sit
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<GitCommit[] | null>(null);
   const [searching, setSearching] = useState(false);
-  const [graphMode, setGraphMode] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(GRAPH_MODE_KEY) === "1";
-    } catch {
-      return false;
-    }
-  });
-
-  const toggleGraphMode = useCallback(() => {
-    setGraphMode((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem(GRAPH_MODE_KEY, next ? "1" : "0");
-      } catch {
-        /* ignore storage failures */
-      }
-      return next;
-    });
-  }, []);
 
   useEffect(() => {
     let live = true;
@@ -672,6 +663,9 @@ function GitHistoryView({ projectDir, projectId, remote, hostPinned = false, sit
       });
       if (version !== contextVersion.current) return;
       const page = more ?? [];
+      // Nothing new in a full page would ask for the same page for ever.
+      const known = new Set(commitsRef.current.map((c) => c.hash));
+      if (page.every((c) => known.has(c.hash))) setAutoPage(false);
       // A commit landing between two pages shifts every later one down by a row,
       // which `--skip` would hand us twice; hashes settle it.
       setCommits((prev) => {
@@ -697,18 +691,20 @@ function GitHistoryView({ projectDir, projectId, remote, hostPinned = false, sit
 
   // Keep paging while the button fits, including when the panel first opens or
   // grows. Observing again after each page fills the panel before scrolling starts.
+  // `loadingMore` is a dependency so a page a concurrent refresh discarded (same
+  // commit count, nothing else changed) is asked for again instead of stalling.
   useEffect(() => {
     const el = sentinelRef.current;
-    if (!el || !hasMore || !autoPage || typeof IntersectionObserver === "undefined") return;
+    if (!el || !hasMore || !autoPage || loadingMore || typeof IntersectionObserver === "undefined") return;
     const io = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.intersectionRatio === 1)) loadMore();
+        if (entries.some((entry) => entry.intersectionRatio >= FULLY_SHOWN)) loadMore();
       },
-      { threshold: 1 },
+      { threshold: FULLY_SHOWN },
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [hasMore, autoPage, loadMore, commits.length, searchActive]);
+  }, [hasMore, autoPage, loadingMore, loadMore, commits.length, searchActive]);
 
   // Load git-lockstep status + subscribe to backend status pushes (#28n).
   useEffect(() => {
@@ -1174,10 +1170,20 @@ function GitHistoryView({ projectDir, projectId, remote, hostPinned = false, sit
     }
   }
 
-  // The graph layout is computed regardless of view mode so the per-lane colors
-  // can also tint the branch selector and the ref labels in list view; only the
-  // SVG cell itself is gated on graphMode below.
+  // The graph layout is computed even while a search shows its flat match list,
+  // so the per-lane colors still tint the branch selector and the ref labels.
   const graph = useMemo(() => computeGraph(commits), [commits]);
+  // The commits the upstream lacks: the hollow "not pushed" dot and sub-line
+  // word. The parent's counts when it gave them, else the branch's own.
+  const currentBranchInfo = branches.find((b) => b.is_current && !b.is_remote);
+  const unpushed = useMemo(
+    () => unpushedHashes(
+      commits,
+      upstream?.destination ?? (currentBranchInfo?.upstream || undefined),
+      upstream?.ahead ?? currentBranchInfo?.ahead,
+    ),
+    [commits, upstream, currentBranchInfo],
+  );
   const graphLanes = useMemo(
     () => graph.reduce((max, r) => Math.max(max, r.laneCount), 1),
     [graph],
@@ -1228,31 +1234,33 @@ function GitHistoryView({ projectDir, projectId, remote, hostPinned = false, sit
   return (
     <div className="git-history">
       {dialogs}
-      {/* One row: the branch and the worktree it is checked out in share the
-          toolbar (the worktree had a row of its own above it until 2026-11-04). */}
+      {/* The view's one toolbar row: its title (with the next-step dot), the
+          branch as a chip, then ↑n ↓n against the upstream, the worktree it is
+          checked out in, and Fetch / Refresh at the end. */}
       <div className="sp-toolbar git-history-toolbar">
+        <SidePanelViewTitle view="git" flag={titleFlag} />
         <span
-          className="sp-toolbar-title git-history-branch"
+          className="git-history-branch"
           title={`${t("gitHistory.currentBranchTitle")}\n${t("gitHistory.selectedWorktree", { name: selectedWorktree?.path ?? projectDir })}`}
         >
-          <BranchIcon /> {current ?? t("gitHistory.detached")}
+          <BranchIcon /> <span className="git-history-branch-name">{current ?? t("gitHistory.detached")}</span>
         </span>
         <span className="sp-toolbar-meta git-history-meta">
-          {upstream && <span className="git-history-upstream">{upstream}</span>}
+          {upstream && (
+            <span
+              className="git-history-upstream"
+              title={t("projectFilesView.branchCounts", { destination: upstream.destination, ahead: upstream.ahead, behind: upstream.behind })}
+            >
+              <span className="git-history-count"><ArrowUpIcon />{upstream.ahead}</span>
+              <span className="git-history-count"><ArrowDownIcon />{upstream.behind}</span>
+            </span>
+          )}
           <span className="git-history-worktree">{basename(selectedWorktree?.path ?? projectDir)}</span>
           {remote && <span className="git-history-worktree">{t(wtSite === "host" ? "fileSourceSwitch.remote" : "fileSourceSwitch.local")}</span>}
         </span>
         <UntestedTag id="gitHistory.worktreeSelection" />
         {remote && !hostPinned && <UntestedTag id="gitHistory.followsSource" />}
         <span className="sp-toolbar-end">
-          <button
-            className={`toolbar-btn toolbar-btn--sm git-history-mode${graphMode ? " active" : ""}`}
-            onClick={toggleGraphMode}
-            aria-pressed={graphMode}
-            title={t(graphMode ? "gitHistory.switchToListView" : "gitHistory.switchToGraphView")}
-          >
-            {t(graphMode ? "gitHistory.graphModeGraph" : "gitHistory.graphModeList")}
-          </button>
           <button
             className="toolbar-btn toolbar-btn--sm git-history-mode"
             onClick={() => void fetchNow()}
@@ -1789,14 +1797,15 @@ function GitHistoryView({ projectDir, projectId, remote, hostPinned = false, sit
         </div>
       )}
 
+      {cleanNote && <p className="sp-note git-clean-note" role="status">{cleanNote}</p>}
       <div className="sp-head git-history-head">
         <span>{t("gitHistory.history")}</span>
       </div>
       <div
-        className={`git-commit-list${graphMode && !searchActive ? " graph" : ""}`}
+        className={`git-commit-list${!searchActive ? " graph" : ""}`}
         // The row grid's first two columns hold the graph; past three lanes
         // the second one widens so every subject still starts on one line.
-        style={graphMode && !searchActive
+        style={!searchActive
           ? ({ "--sp-row-cols": `16px ${Math.max(20, graphLanes * LANE_W - 22)}px minmax(0, 1fr) auto` } as React.CSSProperties)
           : undefined}
       >
@@ -1807,11 +1816,11 @@ function GitHistoryView({ projectDir, projectId, remote, hostPinned = false, sit
           return (
             <button
               key={c.hash}
-              className={`sp-row git-commit-row${c.is_head ? " head" : ""}`}
+              className={`sp-row sp-row--two git-commit-row${c.is_head ? " head" : ""}${unpushed.has(c.hash) ? " unpushed" : ""}`}
               onClick={() => setSelected(c)}
               title={[c.subject, ...refs].join("\n")}
             >
-              {graphMode && !searchActive ? (
+              {!searchActive ? (
                 <span className="git-commit-graph">
                   <CommitGraphCell
                     row={graph[i]}
@@ -1819,6 +1828,7 @@ function GitHistoryView({ projectDir, projectId, remote, hostPinned = false, sit
                     lanes={graphLanes}
                     head={c.is_head}
                     tip={isTip}
+                    unpushed={unpushed.has(c.hash)}
                   />
                 </span>
               ) : (
@@ -1828,20 +1838,30 @@ function GitHistoryView({ projectDir, projectId, remote, hostPinned = false, sit
                 </>
               )}
               <span className="sp-row-main">
-                <span className="git-commit-hash">{c.short}</span>
-                <span className="sp-row-name git-commit-subject">{c.subject}</span>
-                {refs.map((r) => {
-                  const color = branchColor.get(r);
-                  return (
-                    <span
-                      key={r}
-                      className="git-commit-ref"
-                      style={color ? { color } : undefined}
-                    >
-                      <span className="sp-row-name">{r}</span>
-                    </span>
-                  );
-                })}
+                <span className="sp-row-text">
+                  <span className="git-commit-line">
+                    <span className="sp-row-name git-commit-subject">{c.subject}</span>
+                    {refs.map((r) => {
+                      const color = branchColor.get(r);
+                      return (
+                        <span
+                          key={r}
+                          className="git-commit-ref"
+                          style={color ? { color } : undefined}
+                        >
+                          <span className="sp-row-name">{r}</span>
+                        </span>
+                      );
+                    })}
+                  </span>
+                  <span className="sp-row-sub git-commit-sub">
+                    <span className="git-commit-hash">{c.short}</span>
+                    {c.author && <> · {c.author}</>}
+                    {unpushed.has(c.hash) && (
+                      <> · <span className="git-commit-unpushed" title={t("gitHistory.notPushedTitle")}>{t("gitHistory.notPushed")}</span></>
+                    )}
+                  </span>
+                </span>
               </span>
               <span className="sp-row-meta git-commit-date">{c.date}</span>
             </button>

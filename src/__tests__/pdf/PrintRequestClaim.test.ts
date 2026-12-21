@@ -27,6 +27,8 @@ vi.mock("../../lib/viewers/print", async (importOriginal) => ({
 vi.mock("../../lib/window/printing", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/window/printing")>()),
   printPdfNative: (...args: unknown[]) => printNative(...args),
+  // The native path under test, whatever OS the tests run on.
+  hasNativePdfPrint: () => true,
 }));
 
 import { reviewPrintRequest } from "../../lib/viewers/printRequest";

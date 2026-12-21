@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { goBack } from "../backStack";
 import { FileImageIcon } from "../../../src/components/common/icons/Icon";
-import { ArchiveIcon, BranchIcon, ChevronLeftIcon, ClockIcon, DiffIcon, PlusIcon, SearchIcon, SidebarIcon, UndoIcon, WindowIcon } from "../glyphs";
+import { ArchiveIcon, BranchIcon, ChevronLeftIcon, ClockIcon, DiffIcon, ListIcon, PlusIcon, SearchIcon, SidebarIcon, UndoIcon, WindowIcon } from "../glyphs";
 import { AGENT_SORTS, DEFAULT_AGENT_SORT, isAgentSort, sortAgentTabs, type AgentSort } from "../../../shared/agentSort";
 import { DivergedSheet } from "./DivergedSheet";
+import { BoardSheet } from "./BoardSheet";
 import { GitSheet } from "./GitSheet";
-import { ApiError, TAB_CREATE_TIMEOUT, activateScope, api, archiveTab, clearOutbox, closeTab, restoreArchivedTab, deleteOutboxFile, getProjectDetail, PROJECT_DETAIL_POLL, listOutbox, lookUpFileRow, reopenTab, reorderTab, type AgentRow, type ArchivedTabRow, type ClosedTabRow, type CreateVerdict, type ProjectHost, type OutboxFile, type ProjectDetail, type TabPlace, type TabRow, type ViewerScope } from "../api";
+import { ApiError, MAX_INBOX_FILE, TAB_CREATE_TIMEOUT, activateScope, api, archiveTab, clearOutbox, closeTab, restoreArchivedTab, deleteOutboxFile, getProjectDetail, PROJECT_DETAIL_POLL, listOutbox, lookUpFileRow, reopenTab, reorderTab, type AgentRow, type ArchivedTabRow, type ClosedTabRow, type CreateVerdict, type ProjectHost, type OutboxFile, type ProjectDetail, type TabPlace, type TabRow, type ViewerScope } from "../api";
 import { OUTBOX_POLL, sameOutbox } from "../outbox";
 import { readChoice, readFlag, writeChoice, writeFlag, type MobileFlag } from "../prefs";
 import { useRowDrag } from "../rowDrag";
@@ -15,6 +16,7 @@ import { NewTabSheet, type NewTabLaunch } from "./NewTabSheet";
 import { newTabTarget, readNewTabAgent, readNewTabLabel, rememberedPlace, useTapHold, writeNewTabAgent, writeNewTabPlace } from "../newTabDefault";
 import { isAssistantScope, rememberScopeKind } from "../scopeKind";
 import { useProjectInbox } from "../components/ProjectInbox";
+import { useDocumentScanner } from "../scan/useDocumentScanner";
 import { PromptsSheet } from "./PromptsSheet";
 import { SubagentsSheet } from "./SubagentsSheet";
 import { TabFilesSheet } from "./TabFilesSheet";
@@ -33,10 +35,13 @@ import { markDoneSeen, markInterruptedSeen, readSeenDone, readSeenInterrupted, s
 import { OutboxGallery } from "../components/OutboxGallery";
 import { OutboxViewer, type MarkupBack, type MarkupNewTab } from "../components/OutboxViewer";
 import { ProjectFiles, asViewerFile } from "../components/ProjectFiles";
-import { closeFileTab, findFileTab, onFileTabs, readFileTabs, refreshFileTab, type FileTab } from "../filesPlace";
-import { recoverMarkupTabs } from "../markup/recoverCards";
-import { markCount } from "../markup/layer";
-import { layerKey, loadLayer } from "../markup/store";
+import { closeFileTab, onFileTabs, readFileTabs, refreshFileTab, type FileTab } from "../filesPlace";
+import { markupSections, needsYouCount, tabStateOf } from "../markup/markupRows";
+import { withOutboxRow, type MarkupOpen } from "../markup/openTarget";
+import { noteTabs, useProjectMarkups } from "../markup/projectMarkups";
+import { takeMarkupsRequest } from "../markup/markupsRequest";
+import { MarkupActionsSheet, MarkupCard, MarkupsSheet } from "../components/MarkupsSheet";
+import { PresentingCard } from "../components/deck/PresentingCard";
 import { useT, type TranslationKey } from "../../../src/lib/i18n";
 import { GripHint } from "./Home";
 import { isUntested } from "../../../src/lib/untested";
@@ -46,6 +51,7 @@ import { isOnServer } from "../hostKind";
 import { installFocusSwipe } from "../terminal/focusSwipe";
 import type { SubagentStep } from "../terminal/subagents";
 import { startVisiblePoll } from "../visiblePoll";
+import { rememberDetail, rememberedDetail } from "../screenCache";
 import { useTier } from "../useTier";
 
 /** The orders this list offers, in the words this screen can use for them. The
@@ -170,7 +176,11 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
   const split = tier === "split";
   const splitRef = useRef(split);
   splitRef.current = split;
-  const [detail, setDetail] = useState<ProjectDetail | null>(null);
+  /** What the screen shows, starting from what it showed when the reader
+   *  last left it (`screenCache.ts`): coming back from a tab drew the skeleton
+   *  for a whole desktop round trip. The poll's first read follows at once. */
+  const [detail, setDetail] = useState<ProjectDetail | null>(() => rememberedDetail(id));
+  useEffect(() => { if (detail) rememberDetail(id, detail); }, [id, detail]);
   useRestoreListScroll(listScrollKey(id), detail !== null);
   const [creating, setCreating] = useState(false);
   const [activating, setActivating] = useState(false);
@@ -198,6 +208,8 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
   const [seenInterrupted, setSeenInterrupted] = useState(() => readSeenInterrupted());
   /** The ＋ sheet's "Send a file": its picker and a row per pick. */
   const projectInbox = useProjectInbox(id);
+  /** The ＋ sheet's "Scan a document": its PDF goes through the inbox's rows. */
+  const scanner = useDocumentScanner({ testId: "project-scan", maxBytes: MAX_INBOX_FILE, onDone: (file) => projectInbox.add([file]) });
   /** The agent tab being renamed. The desktop owns the tab layout, so the sheet
    * writes through the bridge and the next poll brings the new label back. */
   const [renameTab, setRenameTab] = useState<TabRow | null>(null);
@@ -240,6 +252,8 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
   /** The read-only git overview (`GitSheet`), for a project scope only: a box
    * or the root console has no repo of its own. */
   const [gitOpen, setGitOpen] = useState(false);
+  /** The read-only tab-message Board (`BoardSheet`), offered with git: a project scope only. */
+  const [boardOpen, setBoardOpen] = useState(false);
   /** The Diverged list (`DivergedSheet`), for a remote project with a local copy. */
   const [divergedOpen, setDivergedOpen] = useState(false);
   const screenRef = useRef<HTMLElement | null>(null);
@@ -259,15 +273,6 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
    * which means it has one. */
   const folderless = detail?.folder === false;
   const filesOffered = !!detail?.files && !assistantScope && !folderless;
-  /** Markups whose card fell off get it back (`markup/recoverCards.ts`),
-   * once the screen knows whether project files may be read. */
-  const detailLoaded = detail !== null;
-  useEffect(() => {
-    if (!detailLoaded || assistantScope) return;
-    const stop = new AbortController();
-    void recoverMarkupTabs(id, filesOffered, stop.signal);
-    return () => stop.abort();
-  }, [id, detailLoaded, assistantScope, filesOffered]);
   /** The files drawer's remote side: a remote project's tree on its host,
    * read over the desktop's connection (`detail.host_files`). This
    * computer's file cards stay `filesOffered`'s. */
@@ -298,7 +303,33 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
   const fabOffered = !detail || creates || !folderless;
   /** Whether the drawer has anything to hold, once the host has answered:
    * no ☰ and no swipe else. */
-  const drawerOffered = !!detail && (outbox.length > 0 || filesOffered || hostFilesOffered || filesSwitchedOff || gitOffered || divergedOffered);
+  /** The project's open markups (`docs/markup_objects_plan.md` §6.1): the
+   * Markups strip among the cards, the drawer's row and its sheet. Read with
+   * the project's shared poll while the list is on screen; the tabs the rows
+   * name come from this screen's own list. */
+  const [markupOpen, setMarkupOpenState] = useState<MarkupOpen | null>(null);
+  const outboxRows = useRef(outbox);
+  outboxRows.current = outbox;
+  /** Opens a markup's file in Mark up, an outbox copy with its listed row. */
+  const setMarkupOpen = useCallback((open: MarkupOpen | null) => setMarkupOpenState(open && withOutboxRow(open, outboxRows.current)), []);
+  // Home asked for the list as it opened this project (`markupsRequest.ts`).
+  const [markupsOpen, setMarkupsOpen] = useState(() => takeMarkupsRequest(id));
+  const [markupActing, setMarkupActing] = useState<string | null>(null);
+  const viewerUp = fileTabOpen !== null || fileOpen !== null || markupOpen !== null || galleryOpen;
+  const markupsOn = !!detail && !assistantScope;
+  const markups = useProjectMarkups(markupsOn ? id : "", markupsOn && !viewerUp);
+  const detailTabs = detail?.tabs;
+  useEffect(() => { if (detailTabs) noteTabs(id, detailTabs); }, [id, detailTabs]);
+  const markupRows = useMemo(() => markupSections(markups.markups ?? [], tabStateOf(markups.tabs)).flatMap((group) => group.rows), [markups.markups, markups.tabs]);
+  const markupsWaiting = useMemo(() => needsYouCount(markups.markups ?? []), [markups.markups]);
+  /** Mark up's Reload on a markup's project file: looked up again in its
+   * folder for its fresh token, size and time. */
+  const refreshMarkupRow = useCallback(async (file: OutboxFile): Promise<OutboxFile | null> => {
+    if (!markupOpen || !("files" in markupOpen.scope)) return null;
+    const entry = await lookUpFileRow(id, markupOpen.folder, file.name);
+    return entry ? asViewerFile(entry) : null;
+  }, [id, markupOpen]);
+  const drawerOffered = !!detail && (outbox.length > 0 || markupRows.length > 0 || filesOffered || hostFilesOffered || filesSwitchedOff || gitOffered || divergedOffered);
   /** What a right→left swipe over a card (`data-swipe-close`) does, read at
    * the swipe: the listener below outlives the render that installed it, and
    * would otherwise close against that render's list. Set further down, once
@@ -330,19 +361,6 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
   /** The cards shown: a project file's only while the desktop's files switch
    * is on, as it gates the files they read; a file the agent sent always. */
   const shownFileTabs = useMemo(() => fileTabs.filter((file) => file.from === "outbox" || filesOffered), [fileTabs, filesOffered]);
-  /** Each card's marks not yet submitted, from the phone's layer store —
-   * read again whenever a viewer over this screen closes. */
-  const [unsentMarks, setUnsentMarks] = useState<Record<string, number>>({});
-  const viewerUp = fileTabOpen !== null || fileOpen !== null || drawerOpen || galleryOpen;
-  useEffect(() => {
-    if (viewerUp) return;
-    let live = true;
-    void Promise.all(shownFileTabs.map(async (file) => {
-      const stored = await loadLayer(layerKey(id, file.from === "outbox" ? { outbox: file.name } : { files: `${file.place}/${file.name}` }));
-      return [fileTabKey(file), stored && stored !== "unavailable" ? markCount(stored.layer).marks : 0] as const;
-    })).then((counts) => { if (live) setUnsentMarks(Object.fromEntries(counts)); });
-    return () => { live = false; };
-  }, [id, shownFileTabs, viewerUp]);
   /** The tab whose colour is being picked (#264), of any kind the phone lists —
    * colouring is how a row of look-alike sessions is told apart, which is as
    * true of five shells as of five agents. */
@@ -514,18 +532,15 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
   tabRows.current = detail?.tabs ?? [];
   /** Mark up from here has no chat to send to: its Submit opens a new tab of
    * the desktop's default agent, which its Open tab shows — offered once
-   * there is one. A file whose card names an agent tab still open sends
-   * there instead (`linked`). */
+   * there is one. A markup whose newest round went to an agent tab still
+   * open sends there instead (`linked`). */
   const markupNewTab = useMemo<MarkupNewTab | undefined>(
     () => detail?.agents.length && creates ? {
       projectId: id,
       // The tab opens with the view tucked away under its bar: the way back.
       show: (tab: TabRow, markupBack?: MarkupBack) => terminal(tab, { markupBack }),
-      linked: (file) => {
-        const tabId = findFileTab(id, file)?.tab;
-        // Never a tab on the remote host: it cannot read the marked pages.
-        return tabId ? tabRows.current.find((row) => row.id === tabId && row.kind === "agent" && !row.on_host) : undefined;
-      },
+      // Never a tab on the remote host: it cannot read the marked pages.
+      linked: (tabId) => tabRows.current.find((row) => row.id === tabId && row.kind === "agent" && !row.on_host),
     } : undefined,
     [detail?.agents.length, creates, id, terminal],
   );
@@ -838,11 +853,17 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
     file={file}
     swipeKey={fileTabKey(file)}
     swiped={swipedId === fileTabKey(file)}
-    unsent={unsentMarks[fileTabKey(file)] ?? 0}
-    linked={file.tab ? tabs.find((row) => row.id === file.tab && row.kind === "agent") : undefined}
     onOpen={() => setFileTabOpen(file)}
     onForget={() => closeFileTab(id, file)}
   />);
+  /** The strip shows the markups that need the reader most; the sheet all. */
+  const STRIP_ROWS = 3;
+  const markupCards = markupRows.slice(0, STRIP_ROWS).map((summary) => <MarkupCard key={summary.id} projectId={id} summary={summary} tabs={markups.tabs}
+    onOpen={setMarkupOpen} onActions={() => setMarkupActing(summary.id)} />);
+  const markupsAll = markupRows.length > 0 && <button className="markups-strip-all" onClick={() => setMarkupsOpen(true)}>
+    <strong>{t("mobile.markups.all")}</strong><small>{markupRows.length}</small>
+  </button>;
+  const acting = markupActing ? markupRows.find((row) => row.id === markupActing) : undefined;
   return <main className="screen project-screen" ref={screenRef} data-steer-pane={tier === "split" ? "detail" : undefined}>
     {/* One dense row, shaped like an agent tab's header: chevron, the name
         (ellipsized) with the order it sorts by under it, then the drawer's ☰
@@ -939,6 +960,7 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
         {isUntested("mobile.project.sortMenu") && <p className="project-menu-note"><span className="untested">{t("mobile.newTab.untested")}</span></p>}
       </div>
     </div>}
+    {boardOpen && detail && <BoardSheet projectId={id} label={detail.project.label} onClose={() => setBoardOpen(false)} />}
     {gitOpen && detail && <GitSheet projectId={id} label={detail.project.label} onClose={() => setGitOpen(false)} />}
     {divergedOpen && detail && <DivergedSheet projectId={id} label={detail.project.label} onClose={() => setDivergedOpen(false)} onChanged={() => void load()} />}
     {/* Only once the host has answered: `!detail?.desktop_available` was also
@@ -974,16 +996,20 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
     {detail && isUntested("mobile.design.icons") && <p className="project-hint"><span className="untested">{t("mobile.newTab.untested")}</span></p>}
     <HintQueue hints={tips} vars={{ agentHold: { agent: quickLabel ?? "" } }} />
     {projectInbox.view}
+    {scanner.view}
     {/* An inactive project is activated before anything else here is worth
         doing, so the button leads the list rather than trailing it. */}
     {detail?.project.status === "inactive" && <div className="project-activate"><button className="primary" disabled={activating} onClick={() => void activate()}>{t("mobile.project.activate")}</button></div>}
     {/* No tabs: say so once and point at the ＋ below, rather than drawing a
         second button that does the same. */}
-    {detail && tabs.length === 0 && shownFileTabs.length === 0 && <div className="project-empty">
+    {detail && tabs.length === 0 && shownFileTabs.length === 0 && markupRows.length === 0 && <div className="project-empty">
       <span className="project-empty-glyph" aria-hidden="true"><WindowIcon size="1em" /></span>
       <strong>{t("mobile.project.emptyTitle")}</strong>
       <p>{t(!fabOffered ? "mobile.project.emptyHintNone" : !creates ? (tablet ? "mobile.project.tabletEmptyHintFiles" : "mobile.project.emptyHintFiles") : createVerdict === "agents" ? (tablet ? "mobile.project.tabletEmptyHintAgents" : "mobile.project.emptyHintAgents") : tablet ? "mobile.project.tabletEmptyHint" : "mobile.project.emptyHint")}</p>
     </div>}
+    {/* A deck the desktop is presenting: its Clicker, above the lists (nothing
+        when none runs). */}
+    <PresentingCard projectId={id} enabled={!!detail && !assistantScope && !viewerUp} />
     {tablet
       ? <section className="cards project-sections">
         {/* A tablet's two sections, each with its headline and count: the
@@ -993,6 +1019,10 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
           <h2 className="project-group-head">{t("mobile.project.sectionAgents")}<span className="project-group-count">{tabs.length}</span></h2>
           <div className="project-group-body">{agentCards}</div>
         </div>}
+        {markupRows.length > 0 && <div className="project-group project-markups">
+          <h2 className="project-group-head">{t("mobile.markups.title")}<span className="project-group-count">{markupRows.length}</span></h2>
+          <div className="project-group-body">{markupCards}{markupRows.length > STRIP_ROWS && markupsAll}</div>
+        </div>}
         {shownFileTabs.length > 0 && <div className="project-group project-files">
           <h2 className="project-group-head">{t("mobile.project.sectionFiles")}<span className="project-group-count">{shownFileTabs.length}</span></h2>
           <div className="project-group-body">{fileCards}</div>
@@ -1000,6 +1030,10 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
       </section>
       : <section className="cards">
         {agentCards}
+        {/* The project's open markups, the most urgent first (the sheet has
+            them all). */}
+        {markupCards}
+        {markupRows.length > STRIP_ROWS && markupsAll}
         {/* The PDFs opened from the file drawer, after the sessions: the phone's
             own cards, so the desktop opens nothing and ✕ only forgets one. The
             drawer's switch gates them, as it gates the files they read. */}
@@ -1106,6 +1140,7 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
       onClose={() => setNewTabOpen(false)}
       onPick={(kind, agent, mode, launch) => { setNewTabOpen(false); void create(kind, agent, mode, launch); }}
       onSendFile={() => { projectInbox.open(); setNewTabOpen(false); }}
+      onScan={() => { scanner.open(); setNewTabOpen(false); }}
     />}
     {filesTab && !chatFile && <TabFilesSheet tab={filesTab} project={filesOffered ? id : undefined} onClose={() => setFilesTab(null)} onOpen={(row) => openChatFile(filesTab, row)} />}
     {subagentsTab && <SubagentsSheet tab={subagentsTab} onClose={() => setSubagentsTab(null)} onOpen={(step) => { const row = subagentsTab; setSubagentsTab(null); terminal(row, { subagent: step }); }} />}
@@ -1126,13 +1161,21 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
           : prev);
       }}
     />}
-    {renameTab && <RenameSheet tab={renameTab} onClose={() => setRenameTab(null)} onRenamed={() => { setRenameTab(null); void load(); }} />}
+    {renameTab && <RenameSheet tab={renameTab} onClose={() => setRenameTab(null)} onRenamed={(label) => {
+      // Shown at once: the reload is skipped while a poll is in flight, and
+      // that poll's answer can predate the rename.
+      const id = renameTab.id;
+      setDetail((prev) => prev ? { ...prev, tabs: prev.tabs.map((row) => row.id === id ? { ...row, label } : row) } : prev);
+      setRenameTab(null);
+      void load();
+    }} />}
     {scheduleTab && <ScheduleSheet tabId={scheduleTab.tab.id} label={scheduleTab.tab.label} initialMessage={scheduleTab.initialMessage} onClose={() => setScheduleTab(null)} />}
     {/* The viewer covers the phone; the gallery stays open behind it, so
         closing the file comes back to the list it was opened from. */}
     {galleryOpen && !fileOpen && <OutboxGallery scope={outboxScope} files={outbox} onOpen={openFile} onDetails={setFileOpen} onDelete={removeFile} onDeleteAll={removeAllFiles} onClose={() => setGalleryOpen(false)} />}
     {drawerOpen && detail && <ProjectFiles key={id} projectId={id} label={detail.project.label} onClose={() => { setDrawerOpen(false); setFilesSearch(false); }}
-      browse={filesOffered || hostFilesOffered} search={filesSearch} filesOff={filesSwitchedOff} here={filesOffered} host={hostFilesOffered} hostLabel={detail.host_label} showTab={markupNewTab?.show} linked={markupNewTab?.linked} menu={(outbox.length > 0 || gitOffered || divergedOffered) ? <div className="option-list drawer-menu" role="menu" aria-label={t("mobile.project.menu")}>
+      browse={filesOffered || hostFilesOffered} search={filesSearch} filesOff={filesSwitchedOff} here={filesOffered} host={hostFilesOffered} hostLabel={detail.host_label} showTab={markupNewTab?.show} linked={markupNewTab?.linked}
+      markups={markupRows.length ? { count: markupRows.length, waiting: markupsWaiting, open: () => { setDrawerOpen(false); setMarkupsOpen(true); } } : undefined} menu={(outbox.length > 0 || gitOffered || divergedOffered) ? <div className="option-list drawer-menu" role="menu" aria-label={t("mobile.project.menu")}>
         {outbox.length > 0 && <button
           role="menuitem"
           aria-label={t("mobile.outbox.galleryOpen", { count: outbox.length })}
@@ -1142,6 +1185,10 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
           role="menuitem"
           onClick={() => { setDrawerOpen(false); setGitOpen(true); }}
         ><span aria-hidden="true" className="project-menu-icon"><BranchIcon size="1em" /></span><span><strong>{t("mobile.gitSheet.menu")}</strong>{isUntested("mobile.project.gitOverview") && <span className="untested">{t("mobile.newTab.untested")}</span>}</span></button>}
+        {gitOffered && <button
+          role="menuitem"
+          onClick={() => { setDrawerOpen(false); setBoardOpen(true); }}
+        ><span aria-hidden="true" className="project-menu-icon"><ListIcon size="1em" /></span><span><strong>{t("mobile.board.menu")}</strong>{isUntested("mobile.project.board") && <span className="untested">{t("mobile.newTab.untested")}</span>}</span></button>}
         {divergedOffered && <button
           role="menuitem"
           onClick={() => { setDrawerOpen(false); setDivergedOpen(true); }}
@@ -1152,12 +1199,22 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
         way — and a PDF as the phone's "PDFs open in" says. */}
     {fileTabOpen && (fileTabOpen.from === "outbox" || filesOffered) && <OutboxViewer key={`${id}/${fileTabKey(fileTabOpen)}`}
       scope={fileTabOpen.from === "outbox" ? outboxScope : filesScope} file={cardViewerFile(fileTabOpen, outbox)} onClose={() => setFileTabOpen(null)}
+      onSwitch={(open) => { setFileTabOpen(null); setMarkupOpen(open); }}
       startMarking={fileTabOpen.kind.startsWith("image/")}
       newTab={markupNewTab && (fileTabOpen.from === "outbox" ? markupNewTab
         : { ...markupNewTab, place: fileTabOpen.place, folder: fileTabOpen.folder, refresh: refreshFileTabRow })} />}
+    {markupsOpen && markupsOn && <MarkupsSheet projectId={id} onClose={() => setMarkupsOpen(false)}
+      actions={{ onOpen: (open) => setMarkupOpen(open), onChat: (tab) => terminal(tab) }} />}
+    {acting && <MarkupActionsSheet projectId={id} summary={acting} tabs={markups.tabs}
+      actions={{ onOpen: (open) => setMarkupOpen(open), onChat: (tab) => terminal(tab) }} onClose={() => setMarkupActing(null)} />}
+    {/* A markup's file, in Mark up. */}
+    {markupOpen && <OutboxViewer key={`markup/${markupOpen.id}`} scope={markupOpen.scope} file={markupOpen.file} onClose={() => setMarkupOpen(null)} startMarking onSwitch={setMarkupOpen}
+      newTab={markupNewTab && ("files" in markupOpen.scope ? { ...markupNewTab, place: markupOpen.place, folder: markupOpen.folder, refresh: refreshMarkupRow } : markupNewTab)} />}
     {chatFile && <OutboxViewer key={`chat/${chatFile.file.ref ?? chatFile.file.name}`} scope={chatFile.scope} file={chatFile.file} onClose={() => setChatFile(null)}
+      onSwitch={(open) => { setChatFile(null); setMarkupOpen(open); }}
       newTab={"inbox" in chatFile.scope ? undefined : markupNewTab && { ...markupNewTab, place: chatFile.place, folder: chatFile.folder }} />}
     {fileOpen && <OutboxViewer key={`${id}/${fileOpen.name}`} scope={outboxScope} file={fileOpen} pictures={outboxPictures} onStep={setFileOpen} onClose={() => setFileOpen(null)}
+      onSwitch={(open) => { setFileOpen(null); setMarkupOpen(open); }}
       newTab={markupNewTab} />}
   </main>;
 }

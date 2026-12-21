@@ -243,6 +243,7 @@ fn new_chat_at(
     session_path: &Path,
     cli: &str,
     model: Option<&str>,
+    device: Option<&str>,
 ) -> Result<NewChat, String> {
     let cli = AssistantCli::from_id(cli.trim())
         .filter(|cli| assistant::is_offered(*cli))
@@ -250,7 +251,7 @@ fn new_chat_at(
     let model = model.map(str::trim).filter(|m| !m.is_empty()).map(str::to_string);
     let launch = AssistantLaunch { cli, model };
     let uid = crate::commands::projects::uuid_v4();
-    let record = assistant::new_chat_record(state_dir, &launch, &uid, None).map_err(refused)?;
+    let record = assistant::new_chat_record(state_dir, &launch, &uid, None, device).map_err(refused)?;
     let created = crate::services::workspace::create_tab_in(session_path, storage::ASSISTANT_SCOPE, record, None)?;
     let tab_id = crate::services::workspace::tab_id(&created.tab)
         .ok_or_else(|| "the owner minted no tab id".to_string())?
@@ -259,12 +260,15 @@ fn new_chat_at(
     Ok(NewChat { tab_id, uid, scope: storage::ASSISTANT_SCOPE, version })
 }
 
-/// `assistant_new_chat({ cli, model? })` → `{ tabId, uid, scope, version }`.
-/// `cli` is a `CliOption.id`; `model` is required for a local one. The tab is
-/// stored in the assistant scope and announced with `workspace:patch`, so the
-/// window mounts it as it does a phone-made tab.
+/// `assistant_new_chat({ cli, model?, device? })` → `{ tabId, uid, scope, version }`.
+/// `cli` is a `CliOption.id`; `model` is required for a local one. `device`
+/// is the paired phone a chat is made for (the window answering a phone's
+/// create passes the id the sidecar stamped, `CreateTabRequest::assistant_device`);
+/// absent is the desktop's own chat. The tab is stored in the assistant scope
+/// and announced with `workspace:patch`, so the window mounts it as it does a
+/// phone-made tab.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn assistant_new_chat(ctx: Ctx, cli: String, model: Option<String>) -> Result<NewChat, String> {
+pub async fn assistant_new_chat(ctx: Ctx, cli: String, model: Option<String>, device: Option<String>) -> Result<NewChat, String> {
     gate(enabled_now())?;
     crate::services::ai_switch::check()?;
     let chat = app_core::rt::spawn_blocking(move || {
@@ -273,6 +277,7 @@ pub async fn assistant_new_chat(ctx: Ctx, cli: String, model: Option<String>) ->
             &crate::services::terminal_service::state_session_path(storage::ASSISTANT_SCOPE),
             &cli,
             model.as_deref(),
+            device.as_deref(),
         )
     })
     .await
@@ -416,12 +421,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let session = dir.path().join("sessions").join("assistant").join("terminals.json");
         // Not a CLI id at all.
-        let err = new_chat_at(dir.path(), &session, "gemini", None).unwrap_err();
+        let err = new_chat_at(dir.path(), &session, "gemini", None, None).unwrap_err();
         assert!(err.starts_with("not_offered: "), "{err}");
         // Nothing was stored for either refusal.
         assert!(!session.exists(), "a refused chat wrote {session:?}");
         // A local CLI without a model is the service's `model_required`.
-        let err = new_chat_at(dir.path(), &session, "opencode_local", Some("  ")).unwrap_err();
+        let err = new_chat_at(dir.path(), &session, "opencode_local", Some("  "), None).unwrap_err();
         assert!(err.starts_with("model_required: "), "{err}");
         assert!(!session.exists());
     }
@@ -433,9 +438,9 @@ mod tests {
     fn a_new_chat_stores_one_assistant_tab_and_answers_with_its_ids() {
         let dir = tempfile::tempdir().unwrap();
         let session = dir.path().join("sessions").join("assistant").join("terminals.json");
-        let chat = new_chat_at(dir.path(), &session, " claude ", None).unwrap();
+        let chat = new_chat_at(dir.path(), &session, " claude ", None, None).unwrap();
         assert_eq!(chat.scope, "assistant");
-        assert!(crate::services::agent_session::is_uuid_shaped(&chat.uid), "{}", chat.uid);
+        assert!(crate::services::agent_session::is_uuid_shaped(&chat.uid), "the new chat's id is not uuid-shaped");
         assert!(chat.version > 0);
         let snapshot = crate::services::workspace::snapshot_in(&session).unwrap();
         assert_eq!(snapshot.version, chat.version);
@@ -449,10 +454,21 @@ mod tests {
         // The command creates no folder: the spawn gate is the one creator.
         assert!(!assistant::chat_dir(dir.path(), &chat.uid).unwrap().exists());
         // A second chat is a second tab with its own uid.
-        let other = new_chat_at(dir.path(), &session, "claude", None).unwrap();
+        let other = new_chat_at(dir.path(), &session, "claude", None, None).unwrap();
         assert_ne!((&other.uid, &other.tab_id), (&chat.uid, &chat.tab_id));
         // project-tree-read: ok — the assistant scope's own session, not a project tree
         assert_eq!(crate::services::workspace::snapshot_in(&session).unwrap().session.tab_layout.len(), 2);
+        // A phone's chat names its device; a malformed one is refused, nothing stored.
+        let phone = "abcdefghijklmnopqrstuvwxyz0";
+        let theirs = new_chat_at(dir.path(), &session, "claude", None, Some(phone)).unwrap();
+        // project-tree-read: ok — the assistant scope's own session, not a project tree
+        let stored = crate::services::workspace::snapshot_in(&session).unwrap().session.tab_layout;
+        let mine = stored.iter().find(|t| crate::services::workspace::tab_id(t) == Some(theirs.tab_id.as_str())).unwrap();
+        assert_eq!(mine.extra[assistant::DEVICE_KEY], phone);
+        let err = new_chat_at(dir.path(), &session, "claude", None, Some("../x")).unwrap_err();
+        assert!(err.starts_with("bad_device: "), "{err}");
+        // project-tree-read: ok — the assistant scope's own session, not a project tree
+        assert_eq!(crate::services::workspace::snapshot_in(&session).unwrap().session.tab_layout.len(), 3);
     }
 
     #[test]

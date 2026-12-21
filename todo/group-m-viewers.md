@@ -840,13 +840,13 @@ default-app resolution), `src/types/index.ts`, `README.md`.*
     animation at all).
 
     The structural decision is that the **sidecar is the document**: layers live
-    in `talk.eldeck.json` beside `talk.pdf`, never inside it, because `latexmk`
+    in `talk.tabdeck.json` beside `talk.pdf`, never inside it, because `latexmk`
     rewrites the PDF on every compile. Slides re-anchor across a recompile by
     SyncTeX source line (already emitted, previously thrown away) and fall back
     to a content fingerprint; anything that cannot be placed is set aside in a
     detached bin rather than dropped.
 
-    - [x] **Phase 0** — experimental flag (TS + Rust), `*.eldeck.json` viewer
+    - [x] **Phase 0** — experimental flag (TS + Rust), `*.tabdeck.json` viewer
       registration (matched on the *filename*: the backend's `extension` is only
       the last dotted component, so a deck arrives claiming to be `.json`).
     - [x] **Phase 1** — `lib/viewers/deck/model.ts` (pure object/slide ops, the
@@ -920,10 +920,25 @@ default-app resolution), `src/types/index.ts`, `README.md`.*
     > all of the above live in `DeckView`'s effects and `presenter.rs`, which
     > have no coverage. Fix #93–#100 before spending a projector session on the
     > two manual-test items.
-    - [ ] 🖐️ Manual test — open a `.eldeck.json` beside a compiled PDF; drag,
+    - [ ] 🖐️ Manual test — open a `.tabdeck.json` beside a compiled PDF; drag,
       resize and rotate objects and confirm the guides name the right reason;
       recompile the `.tex` with a slide inserted and confirm layers follow their
       slides; confirm the autosave lands (there is no save button by design).
+      - [ ] ✅ Works on Linux (X11)
+      - [ ] ❌ Doesn't work on Linux (X11)
+      - [ ] ✅ Works on Linux (Wayland)
+      - [ ] ❌ Doesn't work on Linux (Wayland)
+      - [ ] ✅ Works on Windows
+      - [ ] ❌ Doesn't work on Windows
+      - [ ] ✅ Works on macOS
+      - [ ] ❌ Doesn't work on macOS
+    - [ ] 🖐️ Manual test (legacy `.eldeck.json`) — with a `talk.pdf` and an older
+      `talk.eldeck.json` (and no `talk.tabdeck.json`) beside it: the file tree
+      opens the `.eldeck.json` in the deck editor; the PDF toolbar's Present
+      opens that same file (no `talk.tabdeck.json` appears); an edit autosaves
+      into `talk.eldeck.json`. A tab left on such a deck by an older build
+      reopens in the deck editor after a restart. Without any deck, Present
+      creates `talk.tabdeck.json`.
       - [ ] ✅ Works on Linux (X11)
       - [ ] ❌ Doesn't work on Linux (X11)
       - [ ] ✅ Works on Linux (Wayland)

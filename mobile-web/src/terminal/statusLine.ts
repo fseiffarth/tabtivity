@@ -44,6 +44,8 @@ import { isActionRow, isChatRow, isStrayListRow, isUnnumberedRow } from "./selec
 import { scanAgentList } from "./subagentInput";
 
 export interface SessionStatus {
+  /** Codex's reported permission preset or approval mode, separate from Plan. */
+  codexPermission?: string;
   /** Working directory, as printed (`~/…` or absolute). */
   path?: string;
   /** Git branch, from `(branch)` beside the path or a ⎇/🌿-marked token. */
@@ -123,16 +125,25 @@ function agentListStart(lines: readonly StatusLineLike[]): number {
   return found ? lines.length - tail.length + found.start : lines.length;
 }
 
+/** Codex's footer row: `  <model> <effort> · <dir>`, more segments after it
+ * on 0.177 (`· <thread title> · Main [default]`). */
+export function isCodexFooterRow(text: string): boolean {
+  const [model, directory = ""] = text.trim().split(/\s+·\s+/u, 2);
+  return /^ {2}\S/u.test(text) && codexModelSegment(model, {}, true) && PATH.test(directory.trim());
+}
+
+/** The full-width rule Codex 0.177 draws between its input box and footer. */
+export const CODEX_BOX_RULE = /^\s*─{8,}\s*$/u;
+
 /** Codex keeps its model and directory beneath even a draft taller than the
  * generic frame scan. Walk back from that footer through its indented rows. */
 export function codexComposerFrame(lines: readonly StatusLineLike[]): { start: number; footer: number } | null {
   let index = lines.length - 1;
   while (index >= 0 && !lines[index].text.trim()) index -= 1;
-  if (/^\s+(?:← for agents\b|\? for shortcuts\b|⚠.*\bf2 to view\b)/u.test(lines[index]?.text ?? "")) index -= 1;
+  if (/^\s+(?:← for agents\b|\? for shortcuts\b|tab to queue message\b|⚠.*\bf2 to view\b)/u.test(lines[index]?.text ?? "")) index -= 1;
   const footer = index;
-  const statusLine = lines[footer]?.text ?? "";
-  const [model, directory = ""] = statusLine.trim().split(/\s+·\s+/u, 2);
-  if (!/^ {2}\S/u.test(statusLine) || !codexModelSegment(model, {}, true) || !PATH.test(directory.trim())) return null;
+  if (!isCodexFooterRow(lines[footer]?.text ?? "")) return null;
+  if (CODEX_BOX_RULE.test(lines[index - 1]?.text ?? "")) index -= 1;
   for (index -= 1; index >= 0; index -= 1) {
     const { text } = lines[index];
     if (/^›(?:\s|$)/u.test(text)) return { start: index, footer };
@@ -179,7 +190,9 @@ const MODES: [RegExp, string][] = [
  * Auto switch. Both workspace reviewers are the phone's `auto` choice; they
  * differ in who reviews a risky action, not in the workspace access it grants. */
 const CODEX_AGENT = /codex/iu;
-const CODEX_PERMISSION_UPDATE = /\bPermissions updated to (Read Only|Ask for approval|Approve for me|Default|Auto|Workspace|Full Access)\s*$/iu;
+const CODEX_PERMISSION_UPDATE = /^•\s+Permissions updated to (\S.*)$/u;
+const CODEX_APPROVAL_MODE = /^(?:Ask for approval|Approve for me)$/iu;
+const CODEX_PERMISSION_PROFILE = /^(?:Read Only|Workspace|Full Access)$/iu;
 const CODEX_UPDATE_REACH = 6;
 
 function codexUpdatedMode(
@@ -195,20 +208,18 @@ function codexUpdatedMode(
     seen += 1;
     const match = CODEX_PERMISSION_UPDATE.exec(text);
     if (!match) continue;
-    const mode = match[1].toLowerCase();
-    return mode === "ask for approval"
-      || mode === "approve for me"
-      || mode === "default"
-      || mode === "workspace"
-      ? "auto"
-      : mode;
+    return match[1];
   }
   return undefined;
 }
 
-/** Model families the chip recognizes. A token, never a sentence. */
+/** Model families the chip recognizes. A token, never a sentence. A Claude
+ * id needs its suffix (`claude-opus-5-5`): bare `claude` is the CLI's own
+ * name, which footer notices print (`Try claude doctor`, `claude update`,
+ * `@anthropic-ai/claude-code`, a `\.claude\` path), and the chip said
+ * `claude` instead of the session's model. */
 const MODEL =
-  /\b(claude[\w.-]*|(?:opus|sonnet|haiku|fable|mythos)(?:[ -][\w.]+)?|gpt-[\w.-]+|codex(?:-[\w.-]+)?|o[134](?:-mini)?|gemini[\w.-]*|qwen[\w.:-]*|llama[\w.:-]*|deepseek[\w.:-]*|mistral[\w.:-]*)\b/giu;
+  /\b(claude-(?!code\b)[\w.-]+|(?:opus|sonnet|haiku|fable|mythos)(?:[ -][\w.]+)?|gpt-[\w.-]+|codex(?:-[\w.-]+)?|o[134](?:-mini)?|gemini[\w.-]*|qwen[\w.:-]*|llama[\w.:-]*|deepseek[\w.:-]*|mistral[\w.:-]*)\b/giu;
 
 /** An environment variable's name (`CLAUDE_CODE_USE_POWERSHELL_TOOL`, from
  * Claude Code 2.1.337's tip under its box), or a token set like one
@@ -228,7 +239,7 @@ function modelToken(text: string): string | undefined {
 /** A working directory as the CLIs print one: `~`, `~/…`, `/…` or `C:\…` — alone
  * or after the `user@host:` a custom statusline copied from a shell prompt
  * opens with (`me@box:~/proj (main*)`). */
-const PATH = /(?:^|\s|[\w.-]+@[\w.-]+:)(~(?:\/[^\s]*)?|\/[^\s]+|[A-Za-z]:\\[^\s]+)(?=\s|$)/u;
+const PATH = /(?:^|\s|[\w.-]+@[\w.-]+:)(~(?:[/\\][^\s]*)?|\/[^\s]+|[A-Za-z]:\\[^\s]+)(?=\s|$)/u;
 
 /** `(branch)` — no spaces inside, at least one letter, so "(shift+tab to
  * cycle)" and "(3)" stay unmatched. */
@@ -546,16 +557,20 @@ export function sessionStatus(
   }
   if (inputIndex < 0) return null;
   const status: SessionStatus = {};
+  let codexProfile: string | undefined;
+  let codexApproval: string | undefined;
   let read = 0;
   for (let index = composer?.footer ?? inputIndex + 1; index < bottom && read < MAX_STATUS_LINES; index += 1) {
     const text = lines[index].text.trim();
-    if (!text || isClaudeTmuxNotice(text) || (codex && codexOutputRow(text))) continue;
+    if (!text || isClaudeTmuxNotice(text) || (codex && (codexOutputRow(text) || CODEX_BOX_RULE.test(text)))) continue;
     read += 1;
     const effort = claudeEffortHint(text);
     if (effort) status.effort = effort;
     let column = 0;
     for (const segment of withoutEffortHint(text).split(SEGMENT_SPLIT)) {
       const fact = segment.trim();
+      if (codex && CODEX_PERMISSION_PROFILE.test(fact)) codexProfile = fact;
+      if (codex && CODEX_APPROVAL_MODE.test(fact)) codexApproval = fact;
       // Codex's footer opens with its model and effort, whatever the model is called.
       const modelColumn = codex && codexModelSegment(fact, status, read === 1 && column === 0);
       column += 1;
@@ -578,7 +593,17 @@ export function sessionStatus(
     const mode = geminiIndicatorAbove(lines, inputIndex)?.mode;
     if (mode) status.mode = mode;
   }
-  if (!status.mode) status.mode = codexUpdatedMode(lines, inputIndex, agentLabel);
+  if (codex) {
+    const updated = codexUpdatedMode(lines, inputIndex, agentLabel);
+    const permission = codexProfile && codexProfile.toLowerCase() !== "workspace"
+      ? codexProfile : codexApproval ?? codexProfile ?? updated;
+    if (permission) status.codexPermission = permission;
+    const mode = updated?.toLowerCase();
+    if (!status.mode && mode) {
+      if (CODEX_APPROVAL_MODE.test(mode) || mode === "default" || mode === "workspace") status.mode = "auto";
+      else if (mode === "auto" || mode === "read only" || mode === "full access") status.mode = mode;
+    }
+  }
   const switched = modelJustSet(lines, inputIndex);
   if (switched && switched !== status.model) status.model = switched;
   return status;

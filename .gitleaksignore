@@ -122,3 +122,13 @@ a7dcb91c0f97d9f323de230fe968ec67a39f645a:src-tauri/src/services/local_runtime/fi
 3c48dc754674c46cff3287203e620ceab15a8946:src-tauri/src/services/mobile_control/host/tests.rs:github-pat:1029
 # a made-up 16-hex runtime key in a launch test, not a secret
 2074f1514b52e1314834cad51cf4dcf609f5bdc8:src-tauri/src/services/local_runtime/launch/tests.rs:generic-api-key:393
+# a made-up oMLX key in a launch test, not a secret
+d3a111d45808625b32d0af81a910f48f54871dd1:src-tauri/src/services/local_runtime/launch/tests.rs:generic-api-key:489
+# a made-up idempotency_key ("tabby-forge-0123456789abcdef") in a forged-assistant mobile host test, not a secret
+8474df54d1eaa71e6a3812a3690f760539ff61c3:src-tauri/src/services/mobile_control/host/tests.rs:generic-api-key:2824
+# the placeholder tab-helper token "0123456789abcdef" in the helper UI test fixtures, not a secret
+35702681500cb5224efbe1f2d922ac9d4dbc420b:src/__tests__/cockpit/HelperDecisionMark.test.tsx:generic-api-key:45
+274d83d1492a00b964d0fa500626b9b1fb18fd8f:src/__tests__/cockpit/ProjectBoard.test.tsx:generic-api-key:127
+274d83d1492a00b964d0fa500626b9b1fb18fd8f:src/__tests__/layout/TabHelperHost.test.tsx:generic-api-key:46
+274d83d1492a00b964d0fa500626b9b1fb18fd8f:src/__tests__/cockpit/TabHelperRequests.test.tsx:generic-api-key:32
+274d83d1492a00b964d0fa500626b9b1fb18fd8f:src/__tests__/terminal/ReaderHelperDock.test.tsx:generic-api-key:38

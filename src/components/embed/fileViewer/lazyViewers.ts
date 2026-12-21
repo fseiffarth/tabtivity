@@ -21,6 +21,7 @@ export const SyncMergeView = lazy(() => import("../SyncMergeView").then((m) => (
 export const GitMergeView = lazy(() => import("../GitMergeView").then((m) => ({ default: m.GitMergeView })));
 export const OdtView = lazy(() => import("../OdtView").then((m) => ({ default: m.OdtView })));
 export const MediaView = lazy(() => import("../MediaView").then((m) => ({ default: m.MediaView })));
+export const ModelView = lazy(() => import("../ModelView").then((m) => ({ default: m.ModelView })));
 export const YamlTree = lazy(() => import("../YamlTree").then((m) => ({ default: m.YamlTree })));
 export const YamlGrid = lazy(() => import("../YamlGrid").then((m) => ({ default: m.YamlGrid })));
 export const BibCards = lazy(() => import("../BibCards").then((m) => ({ default: m.BibCards })));

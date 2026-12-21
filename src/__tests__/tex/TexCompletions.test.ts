@@ -6,7 +6,11 @@ import {
   insertTexEnvironment,
   parseTexDefinedCommands,
   parseTexDocumentEnvironments,
+  rankTexCompletions,
   texCompletionsFor,
+  texContextAt,
+  texDocumentUses,
+  texUseCounts,
   texEnvComplCommand,
   texKeyRefRanges,
   TEX_BEAMER_COMMANDS,
@@ -15,10 +19,16 @@ import {
   type TexComplContext,
 } from "../../lib/viewers/tex/tex";
 
+/** `src` without its one `|`, and the caret position that marks. */
+function splitCaret(src: string): { text: string; caret: number } {
+  const caret = src.indexOf("|");
+  if (caret < 0) throw new Error("the source needs a | for the caret");
+  return { text: src.slice(0, caret) + src.slice(caret + 1), caret };
+}
+
 /** The context the editor would build with the caret at `|` in `src`. */
 function ctxAt(src: string): { text: string; ctx: TexComplContext | null } {
-  const caret = src.indexOf("|");
-  const text = src.replace("|", "");
+  const { text, caret } = splitCaret(src);
   return { text, ctx: findTexComplAt(text, caret) };
 }
 
@@ -194,6 +204,29 @@ describe("insertTexEnvironment", () => {
     const out = insertTexEnvironment(text, ctx!, { name: "align" });
     expect(out.text).toBe("\\begin{align}\nx = y\n\\end{align}\n");
     expect(out.caret).toBe("\\begin{align}".length);
+  });
+
+  it("renames the \\end of an existing block instead of opening a second one", () => {
+    // Retyping an existing `\begin{itemize}` mirrored each keystroke into its
+    // `\end`, so the `\end` spells the half-typed name, not the completion.
+    const src = "\\begin{enu|}\n  \\item x\n\\end{enu}\n";
+    const { text, ctx } = ctxAt(src);
+    const out = insertTexEnvironment(text, ctx!, { name: "enumerate", item: "\\item " });
+    expect(out.text).toBe("\\begin{enumerate}\n  \\item x\n\\end{enumerate}\n");
+    expect(out.caret).toBe("\\begin{enumerate}".length);
+  });
+
+  it("renames the \\begin when completing a mirrored \\end", () => {
+    const { text, ctx } = ctxAt("\\begin{al}\nx\n\\end{al|}\n");
+    const out = insertTexEnvironment(text, ctx!, { name: "align" });
+    expect(out.text).toBe("\\begin{align}\nx\n\\end{align}\n");
+    expect(out.caret).toBe(out.text.length - 1);
+  });
+
+  it("renames a pair whose names were cleared before the completion", () => {
+    const { text, ctx } = ctxAt("\\begin{|}\nx\n\\end{}\n");
+    const out = insertTexEnvironment(text, { ...ctx!, query: "" }, { name: "center" });
+    expect(out.text).toBe("\\begin{center}\nx\n\\end{center}\n");
   });
 
   it("still opens a block when the only \\end ahead already belongs to a nested pair", () => {
@@ -434,5 +467,153 @@ describe("texCompletionsFor — the per-family live merge", () => {
 
   it("has nothing live for citations — the .bib is never the file being edited", () => {
     expect(texCompletionsFor(gathered, draft, "cite")).toBe(gathered.cites);
+  });
+});
+
+describe("texUseCounts", () => {
+  it("counts commands and environments, skipping comments and line breaks", () => {
+    const u = texUseCounts(
+      [
+        "\\section{A}\\label{a} \\section{B}",
+        "% \\section{commented}",
+        "x \\\\section y", // a break, then the word
+        "\\begin{itemize}\\item a\\item b\\end{itemize}",
+      ].join("\n"),
+    );
+    expect(u.cmd.get("section")).toBe(2);
+    expect(u.cmd.get("item")).toBe(2);
+    expect(u.cmd.get("label")).toBe(1);
+    expect(u.env.get("itemize")).toBe(1);
+  });
+});
+
+describe("rankTexCompletions", () => {
+  const cmds = TEX_STANDARD_COMMANDS;
+  const names = (xs: { name: string }[]) => xs.map((x) => x.name);
+
+  it("puts what the document uses most first", () => {
+    const doc = texUseCounts("\\subsection{a}\\subsection{b}\\subsection{c}\\section{d}");
+    const ranked = names(rankTexCompletions(cmds, "s", "cmd", "prefix", doc, null));
+    expect(ranked[0]).toBe("subsection");
+    expect(ranked[1]).toBe("section");
+  });
+
+  it("falls back on the writer's other documents, then on common names", () => {
+    const general = texUseCounts("\\sqrt{2} ".repeat(30));
+    expect(names(rankTexCompletions(cmds, "s", "cmd", "prefix", null, general))[0]).toBe("sqrt");
+    // With no evidence at all, a common name outranks the table's earlier ones.
+    const fresh = names(rankTexCompletions(cmds, "t", "cmd", "prefix", null, null));
+    expect(fresh.indexOf("textbf")).toBeLessThan(fresh.indexOf("textsc"));
+    expect(fresh.indexOf("textbf")).toBeLessThan(fresh.indexOf("tableofcontents"));
+  });
+
+  it("keeps an exact name on top however rare", () => {
+    const doc = texUseCounts("\\itemsep ".repeat(20));
+    const entries = [{ name: "itemsep" }, { name: "item" }];
+    expect(names(rankTexCompletions(entries, "item", "cmd", "prefix", doc, null))).toEqual(["item", "itemsep"]);
+  });
+
+  it("matches commands by prefix only, environments by substring with prefixes first", () => {
+    expect(names(rankTexCompletions(cmds, "ps", "cmd", "prefix"))).not.toContain("varepsilon");
+    const envs = names(rankTexCompletions(TEX_STANDARD_ENVIRONMENTS, "mat", "env", "substring"));
+    expect(envs[0]).toBe("matrix");
+    expect(envs).toContain("pmatrix");
+  });
+
+  it("ranks environments by how often they are opened", () => {
+    const doc = texUseCounts("\\begin{align}x\\end{align}".repeat(4));
+    expect(names(rankTexCompletions(TEX_STANDARD_ENVIRONMENTS, "", "env", "substring", doc))[0]).toBe("align");
+  });
+
+  it("keeps the table order between equals", () => {
+    const entries = [{ name: "zeta" }, { name: "zap" }];
+    expect(names(rankTexCompletions(entries, "z", "cmd", "prefix"))).toEqual(["zeta", "zap"]);
+  });
+});
+
+describe("texDocumentUses", () => {
+  it("replaces the file on screen's walked counts with its live draft", () => {
+    const gathered = {
+      labels: [],
+      cites: [],
+      commands: TEX_STANDARD_COMMANDS,
+      envs: TEX_STANDARD_ENVIRONMENTS,
+      usesByFile: new Map([
+        ["main.tex", texUseCounts("\\section{a}")],
+        ["ch1.tex", texUseCounts("\\section{old}\\section{old}")],
+      ]),
+      ownFile: "ch1.tex",
+    };
+    const u = texDocumentUses(gathered, "\\section{new}\\emph{x}");
+    expect(u.cmd.get("section")).toBe(2);
+    expect(u.cmd.get("emph")).toBe(1);
+  });
+});
+
+describe("texContextAt — where the caret is", () => {
+  const at = (src: string) => {
+    const { text, caret } = splitCaret(src);
+    return texContextAt(text, caret);
+  };
+
+  it("names the innermost environment, starless, and math or text", () => {
+    expect(at("\\begin{itemize}\\item a \\begin{enumerate} | ")).toEqual(["enumerate", "$text"]);
+    expect(at("\\begin{figure*} | \\end{figure*}")).toEqual(["figure", "$text"]);
+    expect(at("\\begin{align} x | \\end{align}")).toEqual(["align", "$math"]);
+    expect(at("\\begin{itemize}\\end{itemize} |")).toEqual(["$text"]);
+  });
+
+  it("treats an open formula as math, a closed one and a line break as not", () => {
+    expect(at("text $x + |")).toEqual(["$math"]);
+    expect(at("text $x$ |")).toEqual(["$text"]);
+    expect(at("\\[ a |")).toEqual(["$math"]);
+    expect(at("a \\\\[2mm] |")).toEqual(["$text"]);
+    expect(at("% $ in a comment\n|")).toEqual(["$text"]);
+  });
+});
+
+describe("rankTexCompletions — context is learned from the counts", () => {
+  const names = (xs: { name: string }[]) => xs.map((x) => x.name);
+  // A document that writes far more \int (in math) than \item (in lists).
+  const doc = texUseCounts(
+    "$\\int x$ ".repeat(30) + "\\begin{itemize}\\item a\\item b\\item c\\end{itemize}",
+  );
+
+  it("counts each use under its environment and mode", () => {
+    expect(doc.ctx?.get("itemize")?.cmd.get("item")).toBe(3);
+    expect(doc.ctx?.get("$math")?.cmd.get("int")).toBe(30);
+    expect(doc.ctx?.get("$text")?.cmd.get("int")).toBeUndefined();
+    expect(doc.ctx?.get("$text")?.env.get("itemize")).toBe(1);
+  });
+
+  it("puts what is used HERE first, over what is used more elsewhere", () => {
+    const rank = (ctx: string[]) =>
+      names(rankTexCompletions(TEX_STANDARD_COMMANDS, "i", "cmd", "prefix", doc, null, ctx));
+    expect(rank(["itemize", "$text"])[0]).toBe("item");
+    expect(rank(["$math"])[0]).toBe("int");
+  });
+
+  it("learns the same from the writer's other documents", () => {
+    const general = texUseCounts("\\begin{frame}\\frametitle{a}\\end{frame}".repeat(5));
+    const deck = [...TEX_STANDARD_COMMANDS, ...TEX_BEAMER_COMMANDS];
+    const rank = names(rankTexCompletions(deck, "f", "cmd", "prefix", null, general, ["frame", "$text"]));
+    expect(rank[0]).toBe("frametitle");
+  });
+
+  it("ranks the math half of the table up inside math with no counts at all", () => {
+    const inMath = rankTexCompletions(TEX_STANDARD_COMMANDS, "s", "cmd", "prefix", null, null, ["$math"]);
+    expect(inMath[0].math).toBe(true);
+    const inText = names(rankTexCompletions(TEX_STANDARD_COMMANDS, "s", "cmd", "prefix", null, null, ["$text"]));
+    expect(inText[0]).toBe("section");
+  });
+
+  it("ranks environments by what is opened in the same place", () => {
+    const d = texUseCounts(
+      "\\begin{frame}\\begin{columns}\\end{columns}\\end{frame}".repeat(3) +
+        "\\begin{center}\\end{center}".repeat(6),
+    );
+    const envs = [...TEX_STANDARD_ENVIRONMENTS];
+    expect(names(rankTexCompletions(envs, "c", "env", "substring", d, null, ["frame", "$text"]))[0]).toBe("columns");
+    expect(names(rankTexCompletions(envs, "c", "env", "substring", d, null, ["$text"]))[0]).toBe("center");
   });
 });

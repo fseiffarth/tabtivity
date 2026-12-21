@@ -10,7 +10,7 @@ import { describeFileErrorKey } from "../../lib/files/fileAccess";
 describe("describeFileErrorKey", () => {
   it("names a save refused because the file is a link", () => {
     expect(
-      describeFileErrorKey("'/p/deck.eldeck.json' is a link; viewers do not save through links"),
+      describeFileErrorKey("'/p/deck.tabdeck.json' is a link; viewers do not save through links"),
     ).toBe("fileError.link");
     // The refusal quotes the path; a folder named so is still a link refusal.
     expect(

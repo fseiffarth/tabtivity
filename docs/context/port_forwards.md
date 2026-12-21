@@ -64,9 +64,12 @@ is reached through a forward whose local end is a Unix socket, not a port.
   `-L`) and no `%`/`$`/`~`/whitespace (ssh expands or splits them).
 - **Out of every fence:** the control dir is under the state dir (masked
   whole), `$XDG_RUNTIME_DIR` (`/run` is a tmpfs in the fence) or a private
-  `/tmp` folder (`/tmp` is a tmpfs). On macOS the shared `/tmp` is writable to
-  a fenced agent but unix-socket connect and bind there are denied, so it can
-  at worst unlink the file. A test pins that no fence mount names it.
+  `/tmp` folder (`/tmp` is a tmpfs). A test pins that no fence mount names it.
+  **Not on macOS:** the folder is always `/tmp/<slug>-ssh-<uid>` there, the
+  shared `/tmp` is writable to a fenced agent, and only unix-socket connect
+  and bind are denied in it. Moving a file is neither, so an agent can put
+  its own socket in a forward's place, or move a master's socket to where it
+  may connect (`docs/threat_model.md` gaps 175 and 176, open).
 - **Remote end:** `127.0.0.1` or `::1` only, rendered from the `IpAddr` the
   remote owner check chose (`local_runtime::remote_owner`), never a name.
 - **Identity:** one row per (ssh target, runtime id), `Scope::Runtime`. It never

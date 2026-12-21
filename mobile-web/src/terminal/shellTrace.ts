@@ -59,11 +59,19 @@ const MAX_DEPTH = 3;
 
 function actsOfText(text: string, depth: number): ShellAct[] {
   const subs: string[] = [];
-  const segments = segmentsOf(dropHeredocBodies(text), subs);
+  const heredocs: Heredoc[] = [];
+  const segments = segmentsOf(dropHeredocBodies(text, heredocs), subs);
   const state: { cwd?: string } = {};
   const acts: ShellAct[] = [];
   for (const segment of segments) actsOfSegment(segment, state, acts, depth);
   if (depth < MAX_DEPTH) for (const sub of subs) acts.push(...actsOfText(sub, depth + 1));
+  for (const heredoc of heredocs) {
+    if (!pythonRunsHeredoc(heredoc.opener, text)) continue;
+    for (const target of pythonWrites(heredoc.body)) {
+      const act = pathAct("edit", target, state, { verb: "edit" });
+      if (act) acts.push(act);
+    }
+  }
   return acts;
 }
 
@@ -76,20 +84,75 @@ interface Segment {
   redirects: { op: string; target: string }[];
 }
 
+/** A heredoc's body and the line that opened it. */
+interface Heredoc {
+  opener: string;
+  body: string;
+}
+
 /** `text` without the bodies of its heredocs (`<<'EOF'` … `EOF`): they are
- *  data (a file being written, a script fed to an interpreter), not commands. */
-function dropHeredocBodies(text: string): string {
+ *  data (a file being written, a script fed to an interpreter), not commands.
+ *  Each body goes to `heredocs`, for `pythonWrites`. */
+function dropHeredocBodies(text: string, heredocs: Heredoc[]): string {
   const out: string[] = [];
-  const until: string[] = [];
+  const until: { tag: string; opener: string; lines: string[] }[] = [];
   for (const line of text.split("\n")) {
     if (until.length) {
-      if (line.trim() === until[0]) until.shift();
+      const open = until[0];
+      if (line.trim() === open.tag) {
+        until.shift();
+        heredocs.push({ opener: open.opener, body: open.lines.join("\n") });
+      } else open.lines.push(line);
       continue;
     }
     out.push(line);
-    for (const match of line.matchAll(/(?<!<)<<-?\s*(['"]?)([A-Za-z_][\w-]*)\1/gu)) until.push(match[2]);
+    for (const match of line.matchAll(/(?<!<)<<-?\s*(['"]?)([A-Za-z_][\w-]*)\1/gu)) until.push({ tag: match[2], opener: line, lines: [] });
   }
   return out.join("\n");
+}
+
+// ── Python heredoc scripts ──────────────────────────────────────────────────
+
+const PYTHON = /\b(?:python[\d.]*|pypy3)\b/u;
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+
+/** A heredoc whose body Python runs: fed to it (`python3 - <<'EOF'`), or
+ *  written to a `.py` file the command line then runs with Python (`cat >
+ *  t.py <<'EOF'` … `python3 t.py`). An agent that edits through such a
+ *  script changes files no edit step and no shell word names. */
+function pythonRunsHeredoc(opener: string, text: string): boolean {
+  const before = opener.slice(0, opener.search(/(?<!<)<<(?!<)/u));
+  const written = /(?:^|[^>&\d])>\s*(['"]?)([^\s'";|&<>]+\.py)\1/u.exec(before)?.[2];
+  if (written) return new RegExp(`${PYTHON.source}[^\\n;|&]*\\s['"]?${escapeRegExp(written)}(?![\\w.])`, "u").test(text);
+  return PYTHON.test(before.split(/[;|&]/u).pop() ?? "");
+}
+
+const PY_STRING = String.raw`(?:'([^'\n\\]*)'|"([^"\n\\]*)")`;
+/** `name = 'literal'`, `name = Path("literal")`: a name bound to a path. */
+const PY_ASSIGN = new RegExp(String.raw`^[ \t]*([A-Za-z_]\w*)[ \t]*=[ \t]*(?:(?:pathlib\.)?Path\(\s*)?${PY_STRING}\s*\)?[ \t]*(?:#.*)?$`, "gmu");
+/** `open(target, 'w')` (any mode that writes: w, a, x, +). */
+const PY_OPEN = new RegExp(String.raw`\bopen\(\s*([A-Za-z_]\w*|${PY_STRING})\s*,\s*(?:mode\s*=\s*)?['"]([a-z+]*)['"]`, "gu");
+/** `target.write_text(…)` / `Path('literal').write_bytes(…)`. */
+const PY_WRITE = new RegExp(String.raw`(?:\b([A-Za-z_]\w*)|(?:pathlib\.)?\bPath\(\s*${PY_STRING}\s*\))\.write_(?:text|bytes)\(`, "gu");
+
+/** The files a Python script writes, as its literals name them: an `open`
+ *  that writes or a `write_text` / `write_bytes`, on a string literal or a
+ *  name the script bound to one. A name bound to anything else names no file.
+ *  First write first, each once. */
+function pythonWrites(body: string): string[] {
+  const bound = new Map<string, string>();
+  for (const match of body.matchAll(PY_ASSIGN)) bound.set(match[1], match[2] ?? match[3]);
+  const found: { at: number; target: string }[] = [];
+  for (const match of body.matchAll(PY_OPEN)) {
+    if (!/[wax+]/u.test(match[4])) continue;
+    const target = match[2] ?? match[3] ?? bound.get(match[1]);
+    if (target) found.push({ at: match.index, target });
+  }
+  for (const match of body.matchAll(PY_WRITE)) {
+    const target = match[2] ?? match[3] ?? bound.get(match[1]);
+    if (target) found.push({ at: match.index, target });
+  }
+  return [...new Set(found.sort((a, b) => a.at - b.at).map((write) => write.target))];
 }
 
 /** The index of the `)` closing the `(` at `open`, quotes respected; the

@@ -56,7 +56,7 @@
 
 import type { SelectPrompt } from "./selectPrompt";
 
-interface AntigravityLineLike { text: string }
+interface AntigravityLineLike { text: string; spans?: readonly { text: string; className?: string }[] }
 
 /** The registry's label for the CLI is "Google Antigravity"; a tab renamed by
  * the reader still carries it (`agent_label`). */
@@ -93,11 +93,12 @@ const INPUT = /^\s*>(\s|$)/u;
 /** Non-blank rows looked through for it above the heading. */
 const INPUT_REACH = 2;
 /** What the opt-in `Usage Indicators` setting (1.5.28, `usageIndicators:
- * ["context"]`) draws into the rule under the input box: `──── ctx 420k/1M ──`.
+ * ["context"]`) draws into the rule under the input box: `──── ctx 420k/1M ──`,
+ * from 1.5.30 a rounded percentage, `──── ctx 42% ──`.
  * `readableScreen` keeps the label and drops the strokes, so the rule becomes a
  * text row between the box and a dialog drawn under it. It is the box's own
  * frame, not a row a dialog stands on. */
-const USAGE_DIVIDER = /^ctx\s+\d[\d.,]*[KMkm]?\/\d[\d.,]*[KMkm]?$/u;
+const USAGE_DIVIDER = /^ctx\s+\d[\d.,]*(?:[KMkm]?\/\d[\d.,]*[KMkm]?|%)$/u;
 /** Non-blank rows looked through under the list for its window note. */
 const BELOW_REACH = 8;
 /** The note 1.5.16 prints under the list while the highlight is on a model
@@ -107,6 +108,50 @@ const BELOW_REACH = 8;
  * stays up. The note names the model, so it is matched to the highlighted
  * row by its label. */
 const UNAVAILABLE = /^Unavailable\s+·\s+(\S.*)$/u;
+/** 1.6.0's wording of it, naming no model: `Paid plan · Available on paid
+ * plans. Not included with your current plan.` (a user's screenshot). */
+const PAID_PLAN = /^Paid plan\s+·\s.*\bnot included\b/iu;
+/** The dialog's key hint, the next row where a pane too narrow for the stop's
+ * description leaves that out. */
+const KEY_HINT = /^Keyboard:/u;
+
+/** The note under the list that says the highlighted model `label` is outside
+ * the account's plan, put back together where a narrow pane wrapped it. */
+function unavailableNote(lines: readonly AntigravityLineLike[], from: number, label: string): string | undefined {
+  for (let below = from, seen = 0; below < lines.length && seen < BELOW_REACH; below += 1) {
+    const text = lines[below].text.trim();
+    if (!text) continue;
+    seen += 1;
+    if (!/^(?:Unavailable|Paid plan)\s+·/u.test(text)) continue;
+    const parts = [text];
+    for (let next = below + 1; next < lines.length; next += 1) {
+      const more = lines[next].text.trim();
+      if (!more || KEY_HINT.test(more) || WINDOW_RANGE.test(more)) break;
+      parts.push(more);
+    }
+    const note = parts.join(" ");
+    return PAID_PLAN.test(note) || UNAVAILABLE.exec(note)?.[1].startsWith(`${label} `) ? note : undefined;
+  }
+  return undefined;
+}
+
+/** Whether a row's label is drawn dim, which is how the dialog greys a model
+ * the account's plan lacks, highlighted or not. A model it offers is drawn in
+ * the default colour (the highlighted one in blue); only the `(current)` note
+ * after the label is dim on those, so the label alone is asked. */
+function dimLabel(line: AntigravityLineLike, label: string): boolean {
+  // Past the two-column marker, which keeps its own colour.
+  let at = -2;
+  let seen = false;
+  for (const span of line.spans ?? []) {
+    const own = span.text.slice(Math.max(0, -at), Math.max(0, label.length - at));
+    at += span.text.length;
+    if (!own.trim()) continue;
+    if (!(span.className ?? "").split(" ").includes("d")) return false;
+    seen = true;
+  }
+  return seen;
+}
 
 export interface AntigravityPicker extends SelectPrompt {
   /** Index of the input line the dialog is drawn under. Antigravity puts the
@@ -176,31 +221,24 @@ export function readAntigravityPicker(lines: readonly AntigravityLineLike[]): An
   index = skipBlank(lines, index + 1);
 
   const start = index;
-  const rows: { label: string; current: boolean; marked: boolean }[] = [];
+  const rows: { label: string; current: boolean; marked: boolean; dim: boolean }[] = [];
   for (; index < lines.length && rows.length < MAX_ROWS; index += 1) {
     const match = ROW.exec(lines[index].text.replace(/\s+$/u, ""));
     if (!match) break;
     const [, marker, rest] = match;
     const label = rest.replace(CURRENT, "").trim();
     if (!label) break;
-    rows.push({ label: label.slice(0, MAX_LABEL), current: CURRENT.test(rest), marked: marker === "> " });
+    rows.push({ label: label.slice(0, MAX_LABEL), current: CURRENT.test(rest), marked: marker === "> ", dim: dimLabel(lines[index], label) });
   }
   // One highlight, always: a list drawn without one is a frame caught
   // mid-repaint, and walking from a highlight this cannot see is a guess.
   if (rows.length < 2 || rows.filter((row) => row.marked).length !== 1) return null;
 
   const marked = rows.find((row) => row.marked);
-  let unavailable: string | undefined;
-  for (let below = index, seen = 0; below < lines.length && seen < BELOW_REACH; below += 1) {
-    const text = lines[below].text.trim();
-    if (!text) continue;
-    seen += 1;
-    const note = UNAVAILABLE.exec(text);
-    if (note && marked && note[1].startsWith(`${marked.label} `)) {
-      unavailable = text;
-      break;
-    }
-  }
+  const unavailable = marked && unavailableNote(lines, index, marked.label);
+  // Dim tells rows apart only where some are not: a screen dimmed whole says
+  // nothing about the plan.
+  const greyed = rows.some((row) => !row.dim);
 
   let first = 1;
   let total = rows.length;
@@ -227,6 +265,7 @@ export function readAntigravityPicker(lines: readonly AntigravityLineLike[]): An
       number: first + at,
       label: row.label,
       ...(row.current ? { description: "(current)" } : {}),
+      ...(greyed && row.dim ? { unavailable: true as const } : {}),
       ...(row.marked && unavailable ? { description: unavailable, unavailable: true as const } : {}),
     })),
     current: rows.findIndex((row) => row.marked),
@@ -261,9 +300,6 @@ const EFFORT_ROW = /^\s{0,4}Effort\b/u;
 /** Its stops — `●` behind the handle, `◉` the handle, `○` ahead of it. */
 const EFFORT_STOPS = /[●◉○]/gu;
 const HANDLE = "◉";
-/** The dialog's key hint, the next row where a pane too narrow for the stop's
- * description leaves that out. */
-const KEY_HINT = /^Keyboard:/u;
 
 function nextNonBlank(lines: readonly AntigravityLineLike[], from: number): number {
   const index = skipBlank(lines, from + 1);
@@ -310,18 +346,142 @@ export function antigravityEffortKeys(current: number, target: number): string[]
   return Array.from({ length: Math.abs(target - current) }, () => key);
 }
 
+/** The key hint under a first-run step: `↑/↓ Navigate · enter Confirm`. The
+ * sign-in step's `enter Select` is read by `readSelectPrompt` (its rows are
+ * numbered), and `/model`'s `Keyboard: ↑/↓ Navigate …` starts with a word. */
+const FIRST_RUN_HINT = /^\s*↑\/↓ Navigate\s+·\s+enter\s+\p{L}+\s*$/u;
+/** How many non-blank rows may sit under the hint: the session's footer
+ * (`auto · Gemini 4 Hydrogen · high`) is drawn below it. */
+const FIRST_RUN_HINT_REACH = 3;
+/** How far above the hint the step's highlighted row may sit: eight schemes,
+ * a preview note, a `[Next]` button and the blanks between them. */
+const FIRST_RUN_REACH = 24;
+/** Where a row's own text ends at a wide pane: the step draws its preview in a
+ * box beside the list, on the same rows. */
+const PREVIEW_EDGE = /\s*[│┃┌┐└┘╭╮╰╯].*$/u;
+/** A row of the step's list: indented, the highlighted one marked `> `. */
+const FIRST_RUN_ROW = /^(\s*)(> )?(\S.*)$/u;
+/** A numbered row belongs to the sign-in step, which `readSelectPrompt` reads. */
+const NUMBERED_ROW = /^\d{1,2}[.)]\s/u;
+
+/**
+ * A first-run step of Antigravity's, which it draws in place of its input box
+ * before a session can start (1.4.5, and through 1.5.x by the user's
+ * screenshot, 2026-12-15) — the color scheme picker:
+ *
+ *   Welcome to Antigravity CLI!
+ *
+ *   Choose your color scheme:    ┌──────────────────────────┐
+ *                                │ > you: add a greeting …  │
+ *     > terminal                 │                          │
+ *       light                    │   Here's the change:     │
+ *       …                        │   …                      │
+ *       tokyo night              │                          │
+ *                                └──────────────────────────┘
+ *       [Next]
+ *
+ *     ↑/↓ Navigate · enter Confirm
+ *                               auto · Gemini 4 Hydrogen · high
+ *
+ * At a narrow pane the box is left out for `(widen the terminal to see a
+ * preview)` under the list. The rows carry no number and the highlight is the
+ * input box's own `>`, so neither `readSelectPrompt` nor `readStrayDialog`
+ * took it, and the Chat said only that the terminal shows something it can't
+ * draw. Found by its key hint, the list is the run of rows at the highlighted
+ * row's label column, each cut where the preview box starts; the heading right
+ * above it is its question. A row is answered by walking the highlight there
+ * and pressing Enter (`Confirm`).
+ */
+export function readAntigravityFirstRun(lines: readonly AntigravityLineLike[]): SelectPrompt | null {
+  let hint = -1;
+  for (let index = lines.length - 1, seen = 0; index >= 0 && seen < FIRST_RUN_HINT_REACH; index -= 1) {
+    const text = lines[index].text;
+    if (!text.trim()) continue;
+    seen += 1;
+    if (FIRST_RUN_HINT.test(text)) {
+      hint = index;
+      break;
+    }
+  }
+  if (hint < 0) return null;
+  const row = (index: number) => {
+    const match = FIRST_RUN_ROW.exec(lines[index].text.replace(PREVIEW_EDGE, "").trimEnd());
+    return match ? { column: match[1].length + (match[2]?.length ?? 0), marked: !!match[2], label: match[3] } : null;
+  };
+  let marked = -1;
+  for (let index = hint - 1; index >= Math.max(0, hint - FIRST_RUN_REACH); index -= 1) {
+    if (row(index)?.marked) {
+      marked = index;
+      break;
+    }
+  }
+  if (marked < 0) return null;
+  const column = row(marked)!.column;
+  const inRun = (index: number) => {
+    const at = row(index);
+    return !!at && !at.marked && at.column === column;
+  };
+  let start = marked;
+  while (start > 0 && inRun(start - 1)) start -= 1;
+  let end = marked;
+  while (end + 1 < hint && inRun(end + 1)) end += 1;
+  const rows = lines.slice(start, end + 1).map((_, at) => row(start + at)!.label.slice(0, MAX_LABEL));
+  if (rows.length < 2 || rows.length > MAX_ROWS || rows.some((label) => NUMBERED_ROW.test(label))) return null;
+  // The heading sits right above the list, or a row above it where the
+  // preview's first row (`> you: …`) shares the gap.
+  let question = start;
+  for (let above = start - 1; above >= 0 && start - above <= 2; above -= 1) {
+    const at = row(above);
+    if (!at) continue;
+    question = above;
+    break;
+  }
+  const title = question < start ? row(question)!.label : undefined;
+  return {
+    options: rows.map((label, at) => ({ index: at, number: at + 1, label })),
+    current: marked - start,
+    ...(title ? { title } : {}),
+    start,
+    question,
+    context: question,
+    // The heading row carries the preview box's top edge: the card asks
+    // with the heading as cut, and shows nothing of the screen behind it.
+    body: [],
+    untested: "agents.antigravity.firstRun",
+  };
+}
+
 /** The right-hand column of the row Antigravity keeps under its input box:
  * `? for shortcuts` on the left, the session's model on the right, with its
  * effort after a `·` where the model has one. A footer is right-aligned, so
  * the column is found by the run of spaces before it — the CLI's own key hints
  * are columned two spaces apart and are not one. */
-const FOOTER = /^(?:.*\S)? {4,}(\S.*)$/u;
+const FOOTER =/^(?:.*\S)? {4,}(\S.*)$/u;
 /** The hint the footer's left column carries: `? for shortcuts` idle,
  * `esc to cancel` mid-turn, `Press up to edit queued messages` while prompts
  * wait. The longer ones leave a narrow pane (the phone's) a two-space gap to
  * the model, or no room for the model at all; a hint is a known string, so the
  * model after it is told by that and not by the width of the gap. */
 const FOOTER_HINT = /^\s*(?:\? for shortcuts|esc to cancel|Press up to edit queued messages)(?:\s{2,}(\S.*))?$/u;
+/** What 1.6.0 appends to the footer while a conversation waits on the user (a
+ * tool's approval): `⚑ 1 needs you · alt+[ agents`, after the model
+ * (`Gemini 3.1 Pro · low · ⚑ 1 needs you · alt+[ agents`) or, where the pane
+ * has no room for the model, alone after the hint (`esc to cancel   ⚑ 1 needs
+ * you · alt+[ agents`). Neither belongs to the model, so both are cut off the
+ * row before it is read. The key hint alone (`alt+[ agents`) is cut too. */
+const AGENT_VIEW_TAIL = /(?:\s+·)?\s+(?:⚑\s*\d+\s+needs you(?:\s+·\s+alt\+\S+\s+agents)?|alt\+\S+\s+agents)\s*$/u;
+/** What the footer says while subagents run, after the model: 1.6.0 `1
+ * subagent(s)`, 1.6.1 `1 subagent · /agents` / `2 subagents · /agents` (and no
+ * count at all in a pane under about 50 columns). Not the model's, so it is
+ * cut like the Agent View's tail, in either order beside it. */
+const SUBAGENT_TAIL = /(?:\s+·)?\s+\d+\s+subagents?(?:\(s\))?(?:\s+·\s+\/agents)?\s*$/u;
+function withoutAgentViewTail(text: string): string {
+  for (let cut = text; ; ) {
+    const next = cut.replace(AGENT_VIEW_TAIL, "").replace(SUBAGENT_TAIL, "");
+    if (next === cut) return cut;
+    cut = next;
+  }
+}
 /** The effort levels `agy --effort` takes. `max` has its own gauge colour
  * since at least 1.2.14, 1.3 added `xhigh` and 1.5.27's `--help` added `none`
  * (a model without that stop clamps it to its lowest, so a footer says `low`);
@@ -347,7 +507,7 @@ function isNameLike(model: string): boolean {
  * what a pane too narrow for both draws (`Press up to edit queued messages`
  * alone). The session's model is then not on screen at all. */
 export function isAntigravityHintRow(text: string): boolean {
-  const match = FOOTER_HINT.exec(text.replace(/\s+$/u, ""));
+  const match = FOOTER_HINT.exec(withoutAgentViewTail(text.replace(/\s+$/u, "")));
   return !!match && match[1] === undefined;
 }
 
@@ -362,7 +522,7 @@ const MODE_WORD = /^[a-z][a-z-]{1,20}$/u;
  * right-hand column is `[mode · ]model[ · effort]`: `accept-edits · Gemini 3.1
  * Pro · low`. */
 export function antigravityFooter(text: string): { model: string; effort?: string; mode?: string } | null {
-  const row = text.replace(/\s+$/u, "");
+  const row = withoutAgentViewTail(text.replace(/\s+$/u, ""));
   const hinted = FOOTER_HINT.exec(row);
   const match = hinted?.[1] === undefined ? FOOTER.exec(row) : hinted;
   if (!match) return null;

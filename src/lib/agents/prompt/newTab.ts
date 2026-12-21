@@ -41,11 +41,10 @@ export function newAgentTabForDraft(input: {
   model?: string;
   customAgents?: readonly CustomAgent[];
   cwd: string;
-  projectName: string;
   t: (key: TranslationKey) => string;
 }): { tab: Omit<TabEntry, "key"> & { scheduleTargetId: string }; preface: string[] } {
   const item = typeof input.agent === "string" ? agentItemFor(input.agent, input.customAgents) : input.agent;
-  const spec = buildStaticTabSpec(item, input.cwd, input.projectName, input.t);
+  const spec = buildStaticTabSpec(item, input.cwd, input.t);
   return {
     tab: { ...spec, scheduleTargetId: crypto.randomUUID() },
     preface: buildPreface([], [], input.model),

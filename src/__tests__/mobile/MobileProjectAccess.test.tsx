@@ -11,7 +11,7 @@ import { useProjectsStore } from "../../stores/projects";
 import { useSettingsStore } from "../../stores/settings";
 import { useTabsStore } from "../../stores/tabs";
 import type { ProjectEntry, Settings } from "../../types";
-import { BRAND, MOBILE_ACCESS_KEY, MOBILE_DEVICES_KEY, MOBILE_HOST_KEY } from "../../lib/brand";
+import { MOBILE_ACCESS_KEY, MOBILE_DEVICES_KEY, MOBILE_HOST_KEY } from "../../lib/brand";
 
 const invokeMock = vi.mocked(invoke);
 
@@ -63,11 +63,11 @@ describe("Mobile project access in the file viewer", () => {
     useSettingsStore.setState({ settings: null, loaded: false });
   });
 
-  function phoneButton(pressed = false) {
-    return screen.findByRole("button", {
-      name: `${BRAND.display} Mobile access for ${project.name}`,
-      pressed,
-    });
+  /** The header's ⋯ menu, opened, and its Phone access… row (shown once the
+   *  Mobile host is up). A click on the row closes the menu and opens the picker. */
+  async function phoneRow(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await screen.findByRole("button", { name: `Project menu for ${project.name}` }));
+    return screen.findByRole("button", { name: "Phone access…" });
   }
 
   function withAccess(devices?: string[]) {
@@ -80,7 +80,7 @@ describe("Mobile project access in the file viewer", () => {
     const user = userEvent.setup();
     render(<SidePanel open />);
 
-    await user.click(await phoneButton());
+    await user.click(await phoneRow(user));
     // Opening the picker writes nothing.
     expect(invokeMock).not.toHaveBeenCalledWith("set_project_mobile_access", expect.anything());
     expect(screen.getByRole("menuitemradio", { name: "Only these phones" })).toBeTruthy();
@@ -106,7 +106,7 @@ describe("Mobile project access in the file viewer", () => {
     });
     render(<SidePanel open />);
 
-    await user.click(await phoneButton());
+    await user.click(await phoneRow(user));
     await waitFor(() => expect(screen.getByRole("menuitemradio", { name: "Only these phones" })).toHaveProperty("disabled", false));
     await user.click(screen.getByRole("menuitemradio", { name: "Only these phones" }));
     expect(screen.getByRole("menuitemcheckbox", { name: "iPad" })).toBeTruthy();
@@ -135,7 +135,7 @@ describe("Mobile project access in the file viewer", () => {
     withAccess([PIXEL]);
     render(<SidePanel open />);
 
-    await user.click(await phoneButton(true));
+    await user.click(await phoneRow(user));
     const pixel = await screen.findByRole("menuitemcheckbox", { name: "Pixel" });
     expect(pixel.getAttribute("aria-checked")).toBe("true");
     expect(screen.getByRole("menuitemradio", { name: "Only these phones" }).getAttribute("aria-checked")).toBe("true");
@@ -150,20 +150,24 @@ describe("Mobile project access in the file viewer", () => {
     });
   });
 
-  it("names the reach in the button's title, counting only phones still paired", async () => {
+  it("names the reach in the row's title, counting only phones still paired", async () => {
     withAccess([PIXEL, REVOKED]);
+    const user = userEvent.setup();
     const { unmount } = render(<SidePanel open />);
-    await waitFor(async () => expect((await phoneButton(true)).getAttribute("title")).toContain("1 phone can open"));
+    const first = await phoneRow(user);
+    // The paired phones are read after the first paint: the same row updates.
+    await waitFor(() => expect(first.getAttribute("title")).toContain("1 phone can open"));
     unmount();
 
     withAccess([REVOKED]);
     const second = render(<SidePanel open />);
-    await waitFor(async () => expect((await phoneButton(true)).getAttribute("title")).toContain("no phone reaches it"));
+    const none = await phoneRow(user);
+    await waitFor(() => expect(none.getAttribute("title")).toContain("no phone reaches it"));
     second.unmount();
 
     withAccess();
     render(<SidePanel open />);
-    expect((await phoneButton(true)).getAttribute("title")).toContain("every paired phone");
+    expect((await phoneRow(user)).getAttribute("title")).toContain("every paired phone");
   });
 
   it("offers only All phones while no phone is paired", async () => {
@@ -171,7 +175,7 @@ describe("Mobile project access in the file viewer", () => {
     paired = [];
     render(<SidePanel open />);
 
-    await user.click(await phoneButton());
+    await user.click(await phoneRow(user));
     await screen.findByText("Phones appear here once paired.");
     expect(screen.getByRole("menuitemradio", { name: "Only these phones" })).toHaveProperty("disabled", true);
     expect(screen.getByRole("menuitemradio", { name: "All phones" })).toHaveProperty("disabled", false);
@@ -187,7 +191,7 @@ describe("Mobile project access in the file viewer", () => {
     });
     render(<SidePanel open />);
 
-    await user.click(await phoneButton(true));
+    await user.click(await phoneRow(user));
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("mobile_paired_devices"));
     const only = screen.getByRole("menuitemradio", { name: "Only these phones" });
     expect(only.getAttribute("aria-checked")).toBe("true");
@@ -216,7 +220,7 @@ describe("Mobile project access in the file viewer", () => {
     });
     render(<SidePanel open />);
 
-    await user.click(await phoneButton(true));
+    await user.click(await phoneRow(user));
     const picker = document.querySelector(".mobile-access-picker") as HTMLElement;
     await user.click(within(picker).getByRole("button", { name: "Turn off Mobile access" }));
     await waitFor(() => {
@@ -230,7 +234,7 @@ describe("Mobile project access in the file viewer", () => {
     expect(useProjectsStore.getState().projects[0][MOBILE_DEVICES_KEY]).toBeUndefined();
   });
 
-  it("offers the phone button for a remote, container and VM project, naming what the phone reaches", async () => {
+  it("offers the phone row for a remote, container and VM project, naming what the phone reaches", async () => {
     const user = userEvent.setup();
     const remote = { host: "h.invalid", user: "u", remote_path: "/srv/p" } as ProjectEntry["remote"];
     const kinds: [Partial<ProjectEntry>, RegExp][] = [
@@ -241,7 +245,7 @@ describe("Mobile project access in the file viewer", () => {
     for (const [extra, sentence] of kinds) {
       useProjectsStore.setState({ projects: [{ ...project, ...extra }] });
       const { unmount } = render(<SidePanel open />);
-      const button = await phoneButton();
+      const button = await phoneRow(user);
       expect(button.getAttribute("title")).toMatch(sentence);
       await user.click(button);
       expect(within(document.querySelector(".mobile-access-picker") as HTMLElement).getByText(sentence)).toBeTruthy();
@@ -251,7 +255,7 @@ describe("Mobile project access in the file viewer", () => {
 
   it("says nothing extra for a plain local project", async () => {
     render(<SidePanel open />);
-    const title = (await phoneButton()).getAttribute("title") ?? "";
+    const title = (await phoneRow(userEvent.setup())).getAttribute("title") ?? "";
     expect(title).not.toMatch(/later version|local mirror/);
   });
 });

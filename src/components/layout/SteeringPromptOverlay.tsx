@@ -687,13 +687,13 @@ function PromptBox({ draftKey, target, onClose }: { draftKey: string; target: Op
                   role="option"
                   aria-selected={option.index === cursorRow}
                   className="terminal-reader-option"
-                  disabled={session.busy}
+                  disabled={session.busy || option.unavailable}
                   onClick={() => { session.choose(option.index); refocus(); }}
                 >
                   <span className="terminal-reader-option-number">{option.number}</span>
                   <span className="terminal-reader-option-label">
                     <span>{option.label}</span>
-                    {option.description && <small>{option.description}</small>}
+                    {(option.description || option.unavailable) && <small>{option.description ?? t("terminal.reader.modelUnavailable")}</small>}
                   </span>
                 </button>
                 ))}

@@ -185,7 +185,7 @@ pub struct CustomEndpoint {
 pub struct LocalRuntimeSetting {
     /// `rt-<random>`; never a reserved scope id, never `ollama`.
     pub id: String,
-    /// `llama_server`, `lmstudio`, `lemonade` or `openai_compat`.
+    /// `llama_server`, `lmstudio`, `lemonade`, `omlx` or `openai_compat`.
     pub kind: String,
     /// `http://host:port[/prefix]`: plain HTTP, loopback unless
     /// `ollama_allow_remote_host` is on.
@@ -197,6 +197,10 @@ pub struct LocalRuntimeSetting {
     /// What the user calls it; unset shows the kind's name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// How many requests one loaded model answers at once
+    /// (`local_runtime::parallel`; llama.cpp and LM Studio); unset is 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parallel: Option<u32>,
     #[serde(flatten)]
     pub extra: HashMap<String, Value>,
 }
@@ -925,10 +929,12 @@ pub struct Settings {
     pub python_run_debug: Option<bool>,
     /// EXPERIMENTAL, default OFF. The native presenter ("deck",
     /// `docs/deck_presenter_plan.md`): editable object layers over a base PDF, kept in
-    /// a `*.eldeck.json` sidecar, plus the animate mode and the fullscreen presenter.
-    /// Purely a frontend gate — a deck is an ordinary text file the existing fs
-    /// commands read and write, and its PDF export is built in the webview by pdf-lib,
-    /// so nothing in the backend reads this.
+    /// a `*.tabdeck.json` sidecar (older decks: `*.eldeck.json`), plus the animate
+    /// mode and the fullscreen presenter.
+    /// A frontend gate — a deck is an ordinary text file the existing fs
+    /// commands read and write, and its PDF export is built in the webview by pdf-lib.
+    /// The one backend reader is the phone's deck editor and clicker
+    /// (`mobile_control::deck::decks_open`, the same rule as raw JSON).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deck_presenter: Option<bool>,
     /// EXPERIMENTAL, default OFF. Paint terminals with xterm's WebGL renderer
@@ -985,6 +991,11 @@ pub struct Settings {
     /// receiver. Read via [`Settings::claude_otel_tokens`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude_otel_tokens: Option<bool>,
+    /// EXPERIMENTAL, default OFF. The local-model runtimes besides Ollama
+    /// (`services::local_runtime`). Purely a frontend gate: off hides every way
+    /// in, while the saved runtimes and a tab already open on one keep working.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_runtimes: Option<bool>,
     /// EXPERIMENTAL, default ON (`ON_BY_DEFAULT` in `src/lib/experimental.ts`:
     /// unset is on, an explicit `false` turns it off). The chat assistant
     /// (`docs/done/assistant_plan.md`,
@@ -1718,7 +1729,7 @@ impl Settings {
     }
 
     /// Whether the experimental native presenter ("deck") is offered — the
-    /// `*.eldeck.json` viewer and its fullscreen presenter. Off until ticked
+    /// `*.tabdeck.json` viewer and its fullscreen presenter. Off until ticked
     /// while the surface is still moving.
     pub fn deck_presenter(&self) -> bool {
         self.experimental(self.deck_presenter)
@@ -2628,7 +2639,7 @@ mod default_rule_tests {
         let want: Value = serde_json::from_str(json).unwrap();
         assert_eq!(back["local_runtimes"], want["local_runtimes"]);
         // An existing record writes back the same bytes.
-        let one = r#"{"id":"rt-abc123","kind":"lmstudio","base_url":"http://127.0.0.1:1234","listener_uid":7,"label":"LM"}"#;
+        let one = r#"{"id":"rt-abc123","kind":"lmstudio","base_url":"http://127.0.0.1:1234","listener_uid":7,"label":"LM","parallel":4}"#;
         let entry: LocalRuntimeEntry = serde_json::from_str(one).unwrap();
         assert_eq!(serde_json::to_string(&entry).unwrap(), one);
     }

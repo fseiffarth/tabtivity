@@ -317,6 +317,41 @@ describe("with no chat", () => {
   });
 });
 
+describe("one chat per device", () => {
+  const PHONE = "phoneAAAAAAAAAAAAAAAAAAAAAA";
+  const UID_D = "44444444-4444-4444-8444-444444444444";
+  beforeEach(() => {
+    snapshot = {
+      version: 4,
+      tabLayout: [
+        chat("a", UID_A, { label: "Old chat" }),
+        chat("b", UID_B, { label: "Newer chat", assistant: { cli: "codex" }, cmd: "codex" }),
+        chat("p", UID_D, { label: "Phone chat", assistantDevice: PHONE }),
+      ],
+    };
+  });
+
+  it("shows the desktop's newest chat, never a phone's, even one a jump names", async () => {
+    await show();
+    const desktop = assistantTabs().find((t) => t.id === "b")!;
+    const phone = assistantTabs().find((t) => t.id === "p")!;
+    expect(phone.assistantDevice).toBe(PHONE);
+    expect(attached()[0].getAttribute("data-testid")).toBe(`pane-attach-${desktop.key}`);
+    cleanup();
+    await show(phone.key);
+    expect(attached()[0].getAttribute("data-testid")).toBe(`pane-attach-${desktop.key}`);
+  });
+
+  it("a desktop CLI pick replaces the desktop's chats and keeps the phone's", async () => {
+    await show();
+    await waitFor(() => expect(screen.getByRole("button", { name: "CLI" }).textContent).toContain("Codex"));
+    fireEvent.click(screen.getByRole("button", { name: "CLI" }));
+    fireEvent.click(screen.getByRole("option", { name: "Claude" }));
+    await waitFor(() => expect(assistantTabs().map((t) => t.id)).toEqual(["p", "fresh"]));
+    expect(newChatCalls()).toEqual([{ cli: "claude", model: null }]);
+  });
+});
+
 describe("replacing the chat", () => {
   it("picking another CLI starts a chat on it and removes the others", async () => {
     await show();

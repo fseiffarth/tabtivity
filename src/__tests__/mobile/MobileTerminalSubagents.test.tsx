@@ -177,6 +177,18 @@ describe("the pure path through subagents", () => {
     expect(subagentAtWork({ background: true }, true)).toBe(false);
   });
 
+  it("carries a helper's flag and keeps it at work past the parent's turn, whatever CLI the parent is", () => {
+    const helper = { kind: "agent", text: "write the tests", role: "codex · gpt-sol", subagent: "00000000000000c3", running: true, background: true, helper: true } as TranscriptEntry;
+    const list = [...entries, helper];
+    expect(subagentsIn(list).find((ref) => ref.token === "00000000000000c3")).toMatchObject({ helper: true, running: true, background: true });
+    expect(subagentsIn(entries).some((ref) => ref.helper)).toBe(false);
+    const path = openSubagent([], { token: "00000000000000c3", task: "write the tests", helper: true }, list, 0);
+    expect(path[0].helper).toBe(true);
+    expect(openSubagentRunning(path, list, false)).toBe(true);
+    // Stepping to a sibling that is no helper drops the flag.
+    expect(stepSibling(path, -1)[0].helper).toBeUndefined();
+  });
+
   it("splits a subagent list into Running and Finished, each in its own order", () => {
     const list = [{ task: "a", running: true }, { task: "b" }, { task: "c", running: true, background: true }, { task: "d", running: true }];
     expect(splitByWork(list, true)).toEqual({ running: [list[0], list[2], list[3]], finished: [list[1]] });
@@ -407,6 +419,32 @@ describe(`${BRAND.display} Mobile Reader opens the subagents an agent spawned`, 
     expect(fetch.mock.calls.some(([url]) => String(url).includes("limit=240"))).toBe(true);
   });
 
+  it("shows earlier turns of a session whose file has not moved", async () => {
+    // As the desktop answers: `unchanged` for the version the file still has,
+    // whatever the limit; a longer read of the same file keeps its version.
+    const fetch = vi.fn((url: string) => {
+      if (url.endsWith("/outbox")) return Promise.resolve(jsonResponse(200, { files: [] }));
+      if (url.includes("/transcript")) {
+        const query = new URL(url, "http://phone").searchParams;
+        if (query.get("version") === "still:1") return Promise.resolve(jsonResponse(200, { transcript: { available: true, version: "still:1", unchanged: true, entries: [], truncated: false } }));
+        const expanded = query.get("limit") === "240";
+        return Promise.resolve(jsonResponse(200, { transcript: {
+          available: true, version: "still:1", truncated: !expanded,
+          entries: expanded ? MAIN.entries : MAIN.entries.slice(-1),
+        } }));
+      }
+      return Promise.resolve(jsonResponse(404, { error: "not_found" }));
+    });
+    vi.stubGlobal("fetch", fetch);
+    render(<Terminal tab={TAB} back={() => {}} />);
+    await settle();
+    expect(screen.queryByText("look around")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show earlier turns" }));
+    await settle();
+    screen.getByText("look around");
+    expect(screen.queryByRole("button", { name: "Show earlier turns" })).toBeNull();
+  });
+
   it("shows no index for a long session that never spawned a subagent", async () => {
     vi.stubGlobal("fetch", vi.fn((url: string) => {
       if (url.endsWith("/outbox")) return Promise.resolve(jsonResponse(200, { files: [] }));
@@ -448,6 +486,34 @@ describe(`${BRAND.display} Mobile Reader opens the subagents an agent spawned`, 
     fireEvent.click(within(bar()).getByRole("button", { name: "Back to Map the backend" }));
     await settle();
     within(bar()).getByText("Map the backend");
+  });
+
+  it("lists a helper like any subagent, reads it, and takes no words for it from the phone", async () => {
+    const HELPER = "00000000000000d4";
+    const main = { ...MAIN, entries: [...MAIN.entries, { kind: "agent", text: "write the tests", role: "codex · gpt-sol", subagent: HELPER, at: "2026-09-24T10:00:05Z", running: true, background: true, helper: true }] };
+    const fetch = vi.fn((url: string) => {
+      if (url.endsWith("/outbox")) return Promise.resolve(jsonResponse(200, { files: [] }));
+      if (url.includes("/transcript")) {
+        const token = new URL(url, "http://phone").searchParams.get("subagent");
+        return Promise.resolve(jsonResponse(200, { transcript: token === HELPER ? { available: true, version: "h:1", truncated: false, entries: [{ kind: "answer", text: "Tests are written.", at: "2026-09-24T10:03:00Z" }] } : main }));
+      }
+      return Promise.resolve(jsonResponse(404, { error: "not_found" }));
+    });
+    vi.stubGlobal("fetch", fetch);
+    render(<Terminal tab={TAB} back={() => {}} />);
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Subagent: codex · gpt-sol · write the tests" }));
+    await settle();
+    expect(fetch.mock.calls.some(([url]) => String(url).includes(`subagent=${HELPER}`))).toBe(true);
+    within(screen.getByTestId("subagent-transcript")).getByText("Tests are written.");
+    const field = screen.getByRole("textbox", { name: /message/i }) as HTMLTextAreaElement;
+    const typed = FakeWebSocket.instances.flatMap((socket) => socket.sent).length;
+    fireEvent.change(field, { target: { value: "also the edge case" } });
+    fireEvent.click(screen.getByRole("button", { name: /^send/i }));
+    await screen.findByText("A helper takes messages on the desktop only.");
+    // Nothing reached the parent's session, and the words stay in the box.
+    expect(FakeWebSocket.instances.flatMap((socket) => socket.sent).length).toBe(typed);
+    expect(field.value).toBe("also the edge case");
   });
 
   it("sends a Claude subagent's words to it alone, and keeps them when its list is not on screen", async () => {
@@ -579,6 +645,22 @@ describe("a tab card's subagent pill opens a subagent directly", () => {
     const step = onOpen.mock.calls[0][0];
     expect(step).toMatchObject({ token: "00000000000000a1", task: "Map the backend", role: "Explore", scrollTop: -1, at: "2026-09-24T10:00:02Z" });
     expect(siblingPosition(step)).toEqual({ index: 0, count: 2 });
+  });
+
+  it("marks a helper waiting on the user's decision with the decision mark, and no other row", async () => {
+    const HELPER = "00000000000000d4";
+    const main = { ...MAIN, entries: [...MAIN.entries.map((entry) => ({ ...entry, running: false })), { kind: "agent", text: "write the tests", role: "codex · gpt-sol", subagent: HELPER, at: "2026-09-24T10:00:05Z", running: true, background: true, helper: true, decision: true }, { kind: "agent", text: "check the docs", role: "gemini", subagent: "00000000000000d5", at: "2026-09-24T10:00:06Z", running: true, background: true, helper: true }] };
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(jsonResponse(200, { transcript: main }))));
+    render(<SubagentsSheet tab={{ ...TAB, agent_subagents: 2 }} onClose={() => {}} onOpen={() => {}} />);
+    await settle();
+    const dialog = screen.getByRole("dialog", { name: "Subagents of Claude" });
+    const waiting = within(dialog).getByRole("button", { name: /write the tests/ });
+    expect(waiting.textContent).toContain("This helper waits for your answer");
+    const other = within(dialog).getByRole("button", { name: /check the docs/ });
+    expect(other.textContent).toContain("at work");
+    expect(other.textContent).not.toContain("waits for your answer");
+    expect(subagentsIn(main.entries as TranscriptEntry[]).find((ref) => ref.token === HELPER)).toMatchObject({ helper: true, decision: true });
+    expect(subagentsIn(main.entries as TranscriptEntry[]).find((ref) => ref.token === "00000000000000d5")?.decision).toBeUndefined();
   });
 
   it("opens the session in Focus on that subagent, and back lands on the main chat", async () => {

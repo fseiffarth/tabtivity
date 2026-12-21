@@ -277,24 +277,6 @@ fn agent_remote_control_effective(
         .unwrap_or(global_default)
 }
 
-/// Append Claude's `--name=<name>` to a launch argv, unless there is no name
-/// or the argv already names the session. Returns whether the argv now does.
-///
-/// The `=` form, so a name that starts with `-` is still read as the value.
-/// Argv, never a shell line: this is only applied to a spawn that runs the
-/// host's own binary, after the ssh/docker wrap has had its turn.
-fn append_claude_name(args: &mut Vec<String>, name: Option<&str>) -> bool {
-    let named = |a: &String| a == "-n" || a == "--name" || a.starts_with("--name=");
-    if args.iter().any(named) {
-        return true;
-    }
-    let Some(name) = name.map(str::trim).filter(|n| !n.is_empty()) else {
-        return false;
-    };
-    args.push(format!("--name={name}"));
-    true
-}
-
 /// Whether `cwd` sits inside `allowed`, compared component-wise (`Path::starts_with`)
 /// so a sibling directory sharing a prefix (`…/proj2` vs `…/proj`) is never
 /// mistaken for nesting. O#149's hard gate: mirrors `services::sandbox::cwd_is_within`
@@ -710,8 +692,6 @@ fn local_tab_mirror(entry: &crate::schema::projects::ProjectEntry, state_dir: &s
 /// exists.
 pub struct PreparedLaunch {
     pub opts: PtyOptions,
-    /// The session name rode in on the launch argv (Claude's `--name`).
-    pub named: bool,
     /// The tab's previous process died mid-turn (`agent_turn::bind_tab`).
     pub interrupted: bool,
     /// The tab's previous process left its turn finished (`agent_turn::LeftTurn`).
@@ -888,6 +868,24 @@ fn mark_unfenced_agent(env: &mut std::collections::HashMap<String, String>) {
     env.extend(crate::services::agent_shim::unfenced_marker(cfg!(windows), &crate::services::agent_bin::bin_dir()));
 }
 
+/// Windows: give an unfenced agent the agent PATH (or the PATH the tab
+/// brought) with its home's copy of the send command
+/// (`agent_bin::HOME_HELPER_DIR`) right after the shared one, so a CLI whose
+/// own sandbox cannot read the state dir (Codex's elevated sandbox) still
+/// finds `tabtivity-send`. A home without the copy (the assistant's) is left
+/// on the PATH `build_command` gives it.
+fn add_home_helpers_to_path(env: &mut std::collections::HashMap<String, String>, home: &std::path::Path) {
+    let helpers = home.join(crate::services::agent_bin::HOME_HELPER_DIR);
+    if !cfg!(windows) || !helpers.is_dir() {
+        return;
+    }
+    let base = env.get("PATH").map(std::ffi::OsString::from).or_else(crate::paths::agent_launch_path);
+    if let Some(base) = base {
+        let path = crate::services::agent_bin::path_with_home_helpers(&base, &crate::services::agent_bin::bin_dir(), &helpers);
+        env.insert("PATH".into(), path.to_string_lossy().into_owned());
+    }
+}
+
 /// Whether a Pusher binding records that its tab runs unfenced on a
 /// fence-less platform the user accepted (Windows; 2442g): only a local agent
 /// whose decision is the "platform" one. Not the Host session (it gets no
@@ -1022,14 +1020,12 @@ fn keep_remote_codex_in_process(opts: &mut crate::terminal::PtyOptions) {
     opts.args.extend(["-c".to_string(), CODEX_NO_DAEMON_OVERRIDE.to_string()]);
 }
 
-/// Assemble a tab's launch from its `PtyOptions`. `session_name` is Claude's
-/// `--name` (the window's `TerminalView` supplies it; the sidecar has none).
-/// `pool` is the window's remote pool, which a remote project's ssh wrap
-/// dials through; `None` refuses such a spawn — the headless path only ever
-/// starts local tabs. Async only for that dial.
+/// Assemble a tab's launch from its `PtyOptions`. `pool` is the window's
+/// remote pool, which a remote project's ssh wrap dials through; `None`
+/// refuses such a spawn — the headless path only ever starts local tabs.
+/// Async only for that dial.
 pub async fn prepare(
     mut opts: PtyOptions,
-    session_name: Option<String>,
     pool: Option<&crate::services::remote::RemotePoolState>,
 ) -> Result<PreparedLaunch, String> {
     // The AI switch: no agent starts while it is off — the window's tabs and
@@ -1722,6 +1718,11 @@ pub async fn prepare(
         // spelled for the container by `sandbox::container_path`, so a `C:\`
         // project lands at `/c/…` inside the Linux container.
         crate::services::sandbox::wrap_pty_options_docker(&mut opts)?;
+        // A container tab's tabs-lane token is minted inside the wrap, after the
+        // guard above was taken: roll it back with the rest if the spawn fails.
+        if let Some(guard) = mcp_spawn_guard.as_mut() {
+            guard.absorb(&opts.env);
+        }
         docker_wrapped = true;
     } else if !opts.local_only {
         // `wrap_pty_options` below spawns a bare `ssh` with no BatchMode and no
@@ -1811,19 +1812,6 @@ pub async fn prepare(
             crate::services::local_runtime::launch::NOT_HERE
         ));
     }
-
-    // The tab's session name (the Remote Control title too), set at launch with
-    // Claude's `--name` rather than a `/rename` line typed a few seconds in —
-    // which is what anything the user typed meanwhile ran into. Only a spawn
-    // still running `claude` here reaches this, i.e. the host's own binary
-    // (fenced or not), the one whose version Tabtivity has read; a container or
-    // remote host has its own, and an older one exits on the unknown option.
-    // Those, and a host CLI that is too old or not read yet, keep the typed line.
-    let named = opts.cmd == "claude"
-        && session_name.is_some()
-        && !crate::services::agent_fence::runs_subcommand(&opts.args)
-        && crate::services::agent_registry::claude_takes_name_flag()
-        && append_claude_name(&mut opts.args, session_name.as_deref());
 
     // A compatible host Codex TUI stays in-process: its detached app-server
     // daemon would put a socket in this tab's private fence /tmp, which a
@@ -1940,6 +1928,7 @@ pub async fn prepare(
                 crate::services::agent_install::apply_unfenced_env(&opts.cmd, &mut opts.env);
                 opts.env.insert(crate::app_env!("HOST_SESSION").into(), "1".into());
                 mark_unfenced_agent(&mut opts.env);
+                add_home_helpers_to_path(&mut opts.env, &home.dir);
                 // Last: it may put `agent_exec` in front of the CLI.
                 inject_api_keys(&mut opts, &scope_id)?;
             }
@@ -1965,6 +1954,7 @@ pub async fn prepare(
                 crate::services::agent_auth::apply_fence_env(&opts.cmd, &mut opts.env);
                 crate::services::agent_install::apply_unfenced_env(&opts.cmd, &mut opts.env);
                 mark_unfenced_agent(&mut opts.env);
+                add_home_helpers_to_path(&mut opts.env, &home.dir);
                 inject_api_keys(&mut opts, &scope_id)?;
             }
             // Fail closed on a fence-less platform too: the tab that asked
@@ -2114,7 +2104,6 @@ pub async fn prepare(
 
     Ok(PreparedLaunch {
         opts,
-        named,
         interrupted,
         resting,
         live_turn,
@@ -2621,7 +2610,7 @@ mod tests {
             mcp_mark: None,
         };
         PreparedLaunch {
-            opts, named: false, interrupted: false, resting: false, live_turn: None, checkpoint_key: None, drop_dir: None, ai: true, host_attach_only: false, mcp_stale: false, mcp_adopted: false, mcp_stamped: None, mcp_record: None, mcp_spawn_guard: None,
+            opts, interrupted: false, resting: false, live_turn: None, checkpoint_key: None, drop_dir: None, ai: true, host_attach_only: false, mcp_stale: false, mcp_adopted: false, mcp_stamped: None, mcp_record: None, mcp_spawn_guard: None,
             resume_claim: None, fenced_scope, fence_view: None, host_agent_tab: None, features: None, privacy_check: None, spawned_tab_id: tab.into(), generation,
             tunnel_claim: TunnelClaim::of(false, tab),
         }.commit();
@@ -2883,6 +2872,38 @@ mod tests {
         assert_eq!(body.matches("mark_unfenced_agent(&mut opts.env);").count(), 2, "the Host session arm and the platform arm");
     }
 
+    /// Codex's elevated Windows sandbox cannot read the state dir's `bin`:
+    /// both unfenced arms put the home's copy of the send command on PATH,
+    /// right after the shared one, and only when the home has that copy.
+    #[test]
+    fn an_unfenced_agent_finds_the_homes_send_command_after_the_shared_one() {
+        let source = include_str!("launch_prep.rs");
+        let start = source.find("pub async fn prepare(").expect("prepare");
+        let body = &source[start..start + source[start..].find("\n}\n").expect("end of prepare")];
+        assert_eq!(body.matches("add_home_helpers_to_path(&mut opts.env, &home.dir);").count(), 2, "the Host session arm and the platform arm");
+
+        let home = tempfile::tempdir().unwrap();
+        let mut env = HashMap::from([("PATH".to_string(), "unchanged".to_string())]);
+        add_home_helpers_to_path(&mut env, home.path());
+        assert_eq!(env["PATH"], "unchanged", "no copy in the home, no change");
+
+        let helpers = home.path().join(crate::services::agent_bin::HOME_HELPER_DIR);
+        std::fs::create_dir_all(&helpers).unwrap();
+        let shims = crate::services::agent_bin::bin_dir();
+        let other = home.path().join("other");
+        let mut env = HashMap::from([(
+            "PATH".to_string(),
+            std::env::join_paths([&shims, &other]).unwrap().to_string_lossy().into_owned(),
+        )]);
+        add_home_helpers_to_path(&mut env, home.path());
+        let dirs: Vec<_> = std::env::split_paths(&env["PATH"]).collect();
+        if cfg!(windows) {
+            assert_eq!(dirs, [shims, helpers, other]);
+        } else {
+            assert_eq!(dirs, [shims, other], "Windows only");
+        }
+    }
+
     #[test]
     fn a_root_tab_gets_the_root_scope_and_no_project_dir() {
         let incoming = HashMap::from([(crate::app_env!("PROJECT_DIR").to_string(), "/elsewhere".to_string())]);
@@ -3135,28 +3156,6 @@ mod tests {
         let alias = tmp.path().join("alias");
         std::os::unix::fs::symlink(&root, &alias).unwrap();
         assert!(cwd_within(&s(alias.join("sub")), &alias));
-    }
-
-    #[test]
-    fn claude_name_rides_the_argv_once() {
-        let mut args = vec!["--session-id".to_string(), "u".to_string()];
-        assert!(append_claude_name(&mut args, Some(" Proj (feature) ")));
-        assert_eq!(args.last().map(String::as_str), Some("--name=Proj (feature)"));
-        // A respawn with the name already there does not stack a second one.
-        assert!(append_claude_name(&mut args, Some("Other")));
-        assert_eq!(args.iter().filter(|a| a.starts_with("--name")).count(), 1);
-        // A leading dash stays the flag's value.
-        let mut dashed = Vec::new();
-        assert!(append_claude_name(&mut dashed, Some("-x")));
-        assert_eq!(dashed, vec!["--name=-x".to_string()]);
-    }
-
-    #[test]
-    fn no_name_no_flag() {
-        let mut args = Vec::new();
-        assert!(!append_claude_name(&mut args, None));
-        assert!(!append_claude_name(&mut args, Some("   ")));
-        assert!(args.is_empty());
     }
 
     fn entry(id: &str, remote_control: Option<bool>) -> ProjectEntry {
@@ -3575,7 +3574,7 @@ mod tests {
         opts.assistant = None;
         opts.cmd = String::new();
         opts.cwd = "/tmp".into();
-        let err = prepare(opts, None, None).await.err().expect("refused");
+        let err = prepare(opts, None).await.err().expect("refused");
         assert!(err.contains("needs its launch"), "{err}");
     }
 

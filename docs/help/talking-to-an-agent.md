@@ -43,7 +43,7 @@ say from then on. It works the same on the phone, in the voice language you
 dictate in, and the English phrases work in every language.
 
 Only one tab listens at a time: starting the mic in another tab stops it in
-the first, and the red mic in the header shows which tab has it — a click
+the first, and the red mic in the status bar shows which tab has it — a click
 there stops it. A hidden tab's mic pauses until the tab is shown again.
 
 Settings → Voice also sets the language you dictate in (the app's language

@@ -92,6 +92,13 @@ pub struct PhoneChange {
     /// outside every checkout.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub moved_to: Option<String>,
+    /// Recorded around a shell command (`agent_changes::FileChange::shell`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub shell: bool,
+    /// The command does not name the file (`agent_changes::FileChange::unnamed`):
+    /// the phone's Files list leaves it out.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unnamed: bool,
     /// The file as the library rows it now, to open it by; absent for a file
     /// the library would not list (deleted since, in a worktree, a box's).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -128,7 +135,13 @@ pub fn for_tab(
             let reason = if matches!(tab.cmd.as_str(), "claude" | "codex" | "copilot") { "no_session" } else { "unsupported" };
             return ChatChanges::unavailable(reason);
         };
-        agent_changes::agent_session_changes(&tab.cmd, Some(project_id), Some(&tab.cwd), tab.since, session, subagent, version, limit)
+        // A helper's own handle (`tabs_helper`; none runs with no window): its
+        // conversation's changes through its own CLI.
+        let helpers = crate::services::tab_helpers::transcript::known_here(Some(project_id), session, crate::services::tab_helpers::transcript::Source::Stored);
+        match subagent.and_then(|token| helpers.target(token)) {
+            Some(t) => agent_changes::agent_session_changes(&t.cmd, Some(project_id), Some(&t.dir), Some(t.since), &t.uid, None, version, limit),
+            None => agent_changes::agent_session_changes(&tab.cmd, Some(project_id), Some(&tab.cwd), tab.since, session, subagent, version, limit),
+        }
     };
     for_phone(&checkouts_of(roots), read)
 }
@@ -174,6 +187,8 @@ pub fn for_phone(checkouts: &[(String, Option<TabWorktree>)], read: AgentChanges
             at: change.at,
             cut: change.cut,
             moved_to,
+            shell: change.shell,
+            unnamed: change.unnamed,
             file: None,
             absolute,
         });

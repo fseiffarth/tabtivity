@@ -343,6 +343,8 @@ describe("header project search", () => {
     const onActivateProject = vi.fn();
     const onOpenBox = vi.fn();
     render(<ProjectSearch projects={PROJECTS} boxes={boxes} onActivateProject={onActivateProject} onOpenBox={onOpenBox} />);
+    // At rest the search is an icon; its click opens the field.
+    fireEvent.click(document.querySelector<HTMLElement>(".project-search-btn")!);
     return { onActivateProject, onOpenBox, input: document.querySelector<HTMLInputElement>(".project-search-entry")! };
   }
   const rowNames = () =>
@@ -350,10 +352,8 @@ describe("header project search", () => {
       (el) => el.firstChild?.textContent,
     );
 
-  it("keeps an empty ordinary query closed and orders open projects, boxes, then inactive projects", () => {
+  it("orders open projects, boxes, then inactive projects, and a pick closes the field", () => {
     const { input, onActivateProject, onOpenBox } = renderSearch(BOXES);
-    expect(input.getAttribute("aria-expanded")).toBe("false");
-    expect(document.querySelector("[role=listbox]")).toBeNull();
 
     fireEvent.change(input, { target: { value: "be" } });
     expect(input.getAttribute("aria-expanded")).toBe("true");
@@ -375,7 +375,7 @@ describe("header project search", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onOpenBox).toHaveBeenCalledWith("lab");
     expect(onActivateProject).not.toHaveBeenCalled();
-    expect(input.getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelector(".project-search-entry")).toBeNull();
   });
 
 });

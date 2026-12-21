@@ -140,6 +140,7 @@ pub fn opencode_catalog(stdout: &str) -> Catalog {
                 label: clip(model, MAX_LABEL),
                 description: Some(clip(provider, MAX_DESCRIPTION)),
                 number: None,
+                unavailable: false,
             })
         })
         .take(MAX_ROWS)
@@ -195,7 +196,7 @@ pub fn codex_catalog(stdout: &str) -> Option<Catalog> {
         if !levels.is_empty() {
             efforts.push(ModelLevels { id: clip(slug, MAX_LABEL), label: label.clone(), levels });
         }
-        rows.push(Row { label, description, number: None });
+        rows.push(Row { label, description, number: None, unavailable: false });
         if rows.len() == MAX_ROWS {
             break;
         }

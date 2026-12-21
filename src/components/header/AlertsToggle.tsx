@@ -4,6 +4,7 @@ import { useSettingsStore } from "../../stores/settings";
 import { useHeaderStatusReport } from "../../stores/headerStatus";
 import { headerMenuCloseDelay, useHeaderHoverMenuStore } from "../../stores/headerHoverMenu";
 import { useT } from "../../lib/i18n";
+import { useBarHidden } from "../../lib/projects/barHidden";
 import { BellIcon } from "../common/BellIcon";
 import { useAlertsFeed } from "../files/useAlertsFeed";
 import { AlertsMenu } from "./AlertsMenu";
@@ -37,6 +38,8 @@ const MENU_ID = "alerts";
 export function AlertsToggle() {
   const enabled = useSettingsStore((s) => s.settings?.files_alerts ?? true);
   const t = useT();
+  // Hide mode is also the presenting switch: the list opens on a click only.
+  const hideMode = useBarHidden().solo;
   const label = t("filesAlerts.title");
   // Called here, not in the menu, so the list is already read when the pointer
   // arrives. Switched off in settings, the feed arms nothing (see `useAlertsFeed`).
@@ -114,7 +117,7 @@ export function AlertsToggle() {
     <div
       ref={wrapRef}
       className="global-apps-menu alerts-toggle no-drag"
-      onMouseEnter={reveal}
+      onMouseEnter={hideMode ? undefined : reveal}
       onMouseLeave={scheduleClose}
     >
       <button
@@ -135,7 +138,7 @@ export function AlertsToggle() {
             setMenuOpen(true);
           }
         }}
-        onFocus={reveal}
+        onFocus={hideMode ? undefined : reveal}
       >
         <BellIcon className="alerts-toggle-icon" />
       </button>

@@ -199,12 +199,9 @@ jobs:
           persist-credentials: false
 
       - name: Install Linux dependencies
+        # A stalled mirror fails an attempt and retries (the script says how).
         run: |
-          # The runner image's Microsoft apt repo can answer 403 and fail the
-          # update; nothing below comes from it.
-          grep -rl packages.microsoft.com /etc/apt/sources.list.d/ | xargs -r sudo rm -f
-          sudo apt-get update
-          sudo apt-get install -y \
+          bash scripts/ci-apt-install.sh \
             build-essential \
             libasound2-dev \
             libayatana-appindicator3-dev \
@@ -215,7 +212,7 @@ jobs:
             patchelf
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -248,6 +245,9 @@ jobs:
       - name: ci-local.sh mirrors this workflow
         run: bash scripts/ci-local.sh --check-drift
 
+      - name: Source files stay within the size budget
+        run: node scripts/size-budget.mjs
+
       - name: Lint frontend
         run: npm run lint
 
@@ -274,6 +274,10 @@ jobs:
   # or one the push's `CI-Only:` commit trailers leave out while it was green
   # on the commit before. Branch pushes other than main only. Anything this
   # job cannot work out, or its failure, leaves every OS to run.
+  # It also plans the package jobs: on a branch other than main each one
+  # skips when it already passed on the same packaging input (the script's
+  # header lists the paths); main always packages, since it is what
+  # release.yml releases.
   ci-plan:
     name: ci-plan
     if: github.event_name == 'push'
@@ -307,7 +311,7 @@ jobs:
           PUSH_BEFORE: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
           GITHUB_REPOSITORY_ID: ${{ github.repository_id }}
-        run: bash scripts/ci-skip.sh plan || echo "::warning::ci-skip.sh failed; every OS runs its tests"
+        run: bash scripts/ci-skip.sh plan || echo "::warning::ci-skip.sh failed; every OS runs its tests and every package job runs"
 
       # A carried verdict is recorded too, so a second fix on top of the first
       # still carries it.
@@ -368,12 +372,9 @@ jobs:
           persist-credentials: false
 
       - name: Install Linux dependencies
+        # A stalled mirror fails an attempt and retries (the script says how).
         run: |
-          # The runner image's Microsoft apt repo can answer 403 and fail the
-          # update; nothing below comes from it.
-          grep -rl packages.microsoft.com /etc/apt/sources.list.d/ | xargs -r sudo rm -f
-          sudo apt-get update
-          sudo apt-get install -y \
+          bash scripts/ci-apt-install.sh \
             build-essential \
             libasound2-dev \
             libayatana-appindicator3-dev \
@@ -388,7 +389,7 @@ jobs:
             tmux
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -520,7 +521,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -670,7 +671,7 @@ jobs:
           fi
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -787,8 +788,10 @@ jobs:
     name: package-windows
     runs-on: windows-2025
     timeout-minutes: 50
-    # A test job ci-plan skipped counts as passed (its verdict stands).
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.privacy.result == 'success' && needs.brand.result == 'success' && (needs.test-windows.result == 'success' || (needs.test-windows.result == 'skipped' && needs.ci-plan.outputs.skip_windows == 'true')) }}
+    # Main pushes only: release.yml releases main's own run, and a branch
+    # push's bundles were an hour-plus of runners nobody downloads (user's
+    # call, 2026-12-20). A test job ci-plan skipped counts as passed.
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.privacy.result == 'success' && needs.brand.result == 'success' && (needs.test-windows.result == 'success' || (needs.test-windows.result == 'skipped' && needs.ci-plan.outputs.skip_windows == 'true')) }}
     # `privacy` gates every package job: a build that leaks must never become a
     # downloadable artifact, let alone a release asset.
     needs: [ci-plan, test-windows, privacy, brand]
@@ -808,7 +811,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -870,8 +873,10 @@ jobs:
     name: package-linux
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    # A test job ci-plan skipped counts as passed (its verdict stands).
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.privacy.result == 'success' && needs.brand.result == 'success' && (needs.test-ubuntu.result == 'success' || (needs.test-ubuntu.result == 'skipped' && needs.ci-plan.outputs.skip_linux == 'true')) }}
+    # Main pushes only: release.yml releases main's own run, and a branch
+    # push's bundles were an hour-plus of runners nobody downloads (user's
+    # call, 2026-12-20). A test job ci-plan skipped counts as passed.
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.privacy.result == 'success' && needs.brand.result == 'success' && (needs.test-ubuntu.result == 'success' || (needs.test-ubuntu.result == 'skipped' && needs.ci-plan.outputs.skip_linux == 'true')) }}
     needs: [ci-plan, test-ubuntu, privacy, brand]
 
     steps:
@@ -881,12 +886,9 @@ jobs:
           persist-credentials: false
 
       - name: Install Linux dependencies
+        # A stalled mirror fails an attempt and retries (the script says how).
         run: |
-          # The runner image's Microsoft apt repo can answer 403 and fail the
-          # update; nothing below comes from it.
-          grep -rl packages.microsoft.com /etc/apt/sources.list.d/ | xargs -r sudo rm -f
-          sudo apt-get update
-          sudo apt-get install -y \
+          bash scripts/ci-apt-install.sh \
             build-essential \
             libasound2-dev \
             libayatana-appindicator3-dev \
@@ -907,7 +909,7 @@ jobs:
           echo "$RUNNER_TEMP/vulkan/$VULKAN_SDK_RELEASE.0/x86_64/bin" >> "$GITHUB_PATH"
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -960,8 +962,10 @@ jobs:
     name: package-server
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    # A test job ci-plan skipped counts as passed (its verdict stands).
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.privacy.result == 'success' && needs.brand.result == 'success' && (needs.test-ubuntu.result == 'success' || (needs.test-ubuntu.result == 'skipped' && needs.ci-plan.outputs.skip_linux == 'true')) }}
+    # Main pushes only: release.yml releases main's own run, and a branch
+    # push's bundles were an hour-plus of runners nobody downloads (user's
+    # call, 2026-12-20). A test job ci-plan skipped counts as passed.
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.privacy.result == 'success' && needs.brand.result == 'success' && (needs.test-ubuntu.result == 'success' || (needs.test-ubuntu.result == 'skipped' && needs.ci-plan.outputs.skip_linux == 'true')) }}
     needs: [ci-plan, test-ubuntu, privacy, brand]
 
     steps:
@@ -971,7 +975,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -1001,9 +1005,14 @@ jobs:
   package-macos:
     name: package-macos
     runs-on: macos-26
-    timeout-minutes: 90
-    # A test job ci-plan skipped counts as passed (its verdict stands).
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.privacy.result == 'success' && needs.brand.result == 'success' && (needs.test-macos.result == 'success' || (needs.test-macos.result == 'skipped' && needs.ci-plan.outputs.skip_macos == 'true')) }}
+    # Sized for a build with no cache (the step's limit below plus setup):
+    # warm it took 67 minutes (2026-12-12), cold it ran past the old 90 on
+    # both 2026-12-14 runs, and a cut-off job saved no cache for the next.
+    timeout-minutes: 160
+    # Main pushes only: release.yml releases main's own run, and a branch
+    # push's bundles were an hour-plus of runners nobody downloads (user's
+    # call, 2026-12-20). A test job ci-plan skipped counts as passed.
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.privacy.result == 'success' && needs.brand.result == 'success' && (needs.test-macos.result == 'success' || (needs.test-macos.result == 'skipped' && needs.ci-plan.outputs.skip_macos == 'true')) }}
     needs: [ci-plan, test-macos, privacy, brand]
 
     steps:
@@ -1013,7 +1022,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -1027,11 +1036,18 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: . -> target
+          # A cut-off build still compiled most dependencies of both
+          # architectures: save them, or every run after a miss starts cold.
+          cache-on-failure: true
 
       - name: Install frontend dependencies
         run: npm ci --ignore-scripts
 
+      # A step timeout inside the job's: running out here fails the step,
+      # so the cache above is still saved; the job's own limit cancels the
+      # run and skips that save.
       - name: Build release bundles
+        timeout-minutes: 140
         # Unsigned alpha .dmg (matches the unsigned Windows NSIS today). macOS
         # bundle/window overrides come from src-tauri/tauri.macos.conf.json,
         # which Tauri auto-merges on macOS. To ship a signed + notarized build

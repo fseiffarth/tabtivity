@@ -1,7 +1,7 @@
 ---
 id: pdf-and-markup
 title: PDF viewer, redaction and marking up PDFs for an agent
-keywords: [pdf, viewer, zoom, find, contents, chapters, arrange pages, insert pdf, merge, reorder, redact, black out, print, fullscreen, present, mark up, markup, pen, highlighter, submit, round, apply marks directly, undo, subagent, markup_ask, markup_done, tick, approve]
+keywords: [pdf, viewer, zoom, find, contents, chapters, arrange pages, rotate, turn page, insert pdf, merge, reorder, redact, black out, print, fullscreen, present, mark up, markup, pen, highlighter, submit, round, apply marks directly, undo, subagent, markup_ask, markup_done, tick, approve]
 related: [files-and-viewers, latex-and-presenter, mobile, workspace-apps]
 ---
 
@@ -16,7 +16,13 @@ and Shift+Enter step through matches, with **Match case**) and **Contents**
 (the PDF's chapters, when it has them). **Fullscreen** shows the PDF in a
 window of its own: ← and → turn the page, Esc closes it. With two or more
 screens, **S** (or the bar's screen button) moves it to the next screen; the
-screen it ends on is remembered for the next time. **Open in external app**
+screen it ends on is remembered for the next time. Switching to another
+project closes it; coming back opens it again on the page you left.
+**L** (or the bar's laser button) turns on a laser pointer; hold the left
+button and move to draw a laser line, which fades out slowly once you let go.
+A plain click still turns the page. The laser in the pen button's tools over
+any viewer, and in the deck presenter, draws the same lines.
+**Open in external app**
 hands the file to your system's PDF reader.
 
 Drag over the page's text to select it, across lines, columns and the gaps
@@ -39,7 +45,9 @@ keeps every value as part of the page.
 
 **Arrange pages** lets you reorder and delete pages, and **Insert PDF** adds
 the pages of another PDF from the same project (in a box, from any member —
-see `containers-boxes`). Undo and Redo work on these changes. Nothing is
+see `containers-boxes`). **Rotate pages** turns the page in view, or all pages,
+a quarter turn right or left; to turn several chosen pages, select them in the
+Arrange pages strip and right-click. Undo and Redo work on these changes. Nothing is
 written until you press **Save**.
 
 ## Blacking out text (redaction)
@@ -109,15 +117,40 @@ What Submit does:
 3. Markup mode stays open. Each Submit is a **round**; you can keep marking
    while the agent works.
 
-Your marks live only in this window until you submit — never in the project
-folder. When the agent rebuilds the PDF, Tabtivity loads the new pages under
-your marks (or offers **Reload PDF**, if you turned that off). Marking works
-on local projects in the main window, on the PDF as saved (save page changes
-first), one pane per file: **Mark up** in a second pane moves the marking
-there, and the first pane leaves the mode. Leaving the mode (**Done**, the
-**Mark up** button or Escape) keeps your marks, the message and the rounds;
-the agent panel, the marks list and a selection are put away, so coming back
-starts with the pages and the tools only.
+When the agent rebuilds the PDF, Tabtivity loads the new pages under your
+marks (or offers **Reload PDF**, if you turned that off). Marking works on
+local projects in the main window, on the PDF as saved (save page changes
+first). Leaving the mode (**Done**, the **Mark up** button or Escape) keeps
+your marks, the message and the rounds; the agent panel, the marks list and a
+selection are put away, so coming back starts with the pages and the tools
+only.
+
+### One markup per file, for the whole project
+
+The first mark on a file starts its **markup**: the marks, the message, the
+rounds and the agent's ticks, kept by Tabtivity for the project (never in the
+project folder) and saved as you draw. It stays until you finish it, whichever
+pane, window or phone shows the file: open the file in a second pane or on the
+phone and the same marks are there, and a change made in one shows up in the
+other (the bar says so; Undo then starts over from there). Every agent tab of
+the project can ask about it, and the question card names the tab that asked —
+the answer goes to that tab.
+
+- **Finish** (beside **Done**) ends the markup: every mark on the file goes,
+  sent or not, for every pane and agent tab. It asks first while marks are
+  left.
+- A markup also ends by itself once nothing is left in it — for example when
+  you approve the last ticked marks. Markup mode then closes with a short note
+  beside the **Mark up** button.
+- A file with an open markup has a pen beside its name in the **Files** tree
+  (in the accent colour while it waits on you), and the **Mark up** button
+  shows a dot while a question or ticked marks wait.
+- The **Markups** group in the root console's Needs-you rail lists every open
+  markup: the ones waiting on you first, the others folded below. Click a row to
+  open the file in markup mode; **Go to tab** brings up the agent tab of its
+  last round, **Finish** ends it there.
+- While an agent tab works on a markup, **↩ <file>** above its prompt opens the
+  file in markup mode.
 
 **Marks** in the bar lists every mark of the file: the ones not sent yet by
 page, then the sent ones by round. Click a row to jump to its page; the mark

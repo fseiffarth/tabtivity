@@ -1,0 +1,139 @@
+/* side-dock.css — the side panel's dock in both styles: the activity rail is
+   the one view switcher, and each view's own title row names it. Lantern's own
+   look for it is in lantern-chrome.css.
+   The resize math reads this width from the window root. */
+:root {
+  --side-rail-w: 48px;
+}
+
+@media (max-width: 640px) {
+  :root {
+    --side-rail-w: 40px;
+  }
+}
+
+:root .app-shell .side-panel-reveal-rail {
+  justify-content: flex-start;
+  align-items: center;
+  gap: var(--space-1);
+  padding-block: var(--space-2);
+}
+
+/* The view group can scroll on a short window, while the two utility
+   switches at the bottom stay within reach. */
+:root .app-shell .side-panel-reveal-rail .srr-group {
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 0;
+  width: 100%;
+  margin-bottom: auto;
+  border: 0;
+  overflow: auto;
+  scrollbar-width: none;
+}
+
+:root .app-shell .side-panel-reveal-rail .srr-group::-webkit-scrollbar {
+  display: none;
+}
+
+:root .app-shell .side-panel-reveal-rail .side-panel-reveal-handle {
+  position: relative;
+  inset: auto;
+  flex: 0 0 auto;
+  width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  box-shadow: none;
+}
+
+:root .app-shell .side-panel-reveal-rail .side-panel-reveal-handle:hover {
+  background: var(--bg-hover);
+}
+
+:root .app-shell .side-panel-reveal-rail .side-panel-reveal-handle.active {
+  color: var(--accent);
+  background: var(--pill-active-bg);
+}
+
+:root .app-shell .side-panel-reveal-rail .side-view-key {
+  display: inline-flex;
+  top: 0;
+  right: 0;
+}
+
+/* A rail button's marker (the Git button's next step: add, commit, push),
+   a static dot in the button's lower corner. */
+:root .app-shell .side-panel-reveal-rail .side-panel-rail-flag {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+/* The rail's groups (project, running, app-wide): a hairline between them. */
+:root .app-shell .side-panel-reveal-rail .srr-gap {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 1px;
+  margin-block: var(--space-1);
+  background: var(--side-panel-border);
+}
+
+/* A number to act on (diverged files, live sessions, queued jobs): a chip at
+   the button's top right, the same on the rail and on the Files-tab strip. The
+   steering key cap shares that corner while steering walks the panel, and sits
+   on top of it. */
+:root .app-shell .side-panel-reveal-rail .sp-view-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: var(--radius-full);
+  background: var(--warning);
+  color: var(--bg-main);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1;
+  pointer-events: none;
+}
+
+:root .app-shell .side-panel-reveal-rail .side-view-key {
+  z-index: 1;
+}
+
+/* Keep the closed dock's controls out of the window's tab order. */
+:root .app-shell .side-panel:not(.open) {
+  visibility: hidden;
+}
+
+:root .app-shell .side-panel.overlay:not(.resizing, .switching) {
+  transition: transform var(--transition-slow), visibility var(--transition-slow);
+}
+
+/* The dock's head is the project's two lines (`.side-panel-header`, in
+   files-panel.css) and nothing else: the view's name is not a row of its own,
+   each view's first `.sp-toolbar` starts with it (`SidePanelViewTitle`). */
+.side-dock-head {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+}
+
+:root .app-shell .side-panel .side-panel-header {
+  background: var(--bg-side-panel);
+}
+
+:root .app-shell .side-panel .file-tree .file-entry.file-grid {
+  min-height: 28px;
+}

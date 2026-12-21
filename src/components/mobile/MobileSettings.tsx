@@ -4,7 +4,7 @@ import { useSettingsStore } from "../../stores/settings";
 import { useExperimental } from "../../lib/experimental";
 import { useProjectsStore } from "../../stores/projects";
 import { useBoxesStore } from "../../stores/boxes";
-import { SettingsCard, SettingsList, ToggleRow } from "../layout/settingsUi";
+import { SettingsAdvanced, SettingsCard, SettingsList, ToggleCard, ToggleRow } from "../layout/settingsUi";
 import { UntestedTag } from "../common/UntestedTag";
 import { IS_HOST_WINDOWS } from "../../lib/platform";
 import { runInstallInTab, TMUX_INSTALL_CMD } from "../../lib/installCommand";
@@ -559,304 +559,417 @@ export function MobileSettings() {
   const setupShown = setupOpen ?? (checked && !setUpDone);
   const shownError = error ?? addDevice.error;
 
-  return (
-    <SettingsCard>
-      <ToggleRow
-        label={<Hint help={t("mobile.settingsHelp")}>{t("mobile.title")}</Hint>}
-        checked={stored?.enabled ?? false}
-        disabled={busy}
-        onChange={(event) => void apply(event.target.checked)}
-      />
-      <div className={`mobile-security-health ${securityHealth.tone}`} role="status" title={securityHealth.detail}>
-        <strong>{securityHealth.title}</strong>
-        <div className="mobile-security-health-actions">
-          {stored?.enabled && !status?.running && <button type="button" className="settings-btn sm" disabled={busy} onClick={() => void apply(true)}>{t("mobile.startHost")}</button>}
-          {status?.update_available && <button type="button" className="settings-btn sm" disabled={busy} onClick={() => void apply(true)}>{t("mobile.updateHost")}</button>}
-          <button
-            type="button"
-            className="settings-btn sm primary"
-            disabled={busy || addDevice.busy || !status?.running}
-            title={t("mobile.addDeviceHint")}
-            onClick={() => void addDevice.start()}
-          >
-            {addDevice.busy ? t("mobile.creatingCode") : t("mobile.addDevice")} <UntestedTag id="mobile.addDevice" />
+  // The setup fold: in the status card until the host works, then down in
+  // Advanced options, where it is out of the way but still reachable.
+  const setupFold = (
+    <details
+      className="mobile-settings-guide"
+      open={setupShown}
+      onToggle={(event) => setSetupOpen(event.currentTarget.open)}
+    >
+      <summary>{t("mobile.guideSummary")}</summary>
+      <div className="mobile-settings-guide-body">
+        <p>
+          {t("mobile.guideIntro")}
+        </p>
+        <ol>
+          <li>
+            {t("mobile.guideStep1a")} <code>tailscale serve status</code>{t("mobile.guideStep1b")}
+          </li>
+          <li>
+            {t("mobile.guideStep2a")}
+            <code className="mobile-settings-guide-command">tailscale serve --bg http://127.0.0.1:{guidePort}</code>
+            {t("mobile.guideStep2b")}
+          </li>
+          <li>
+            {t("mobile.guideStep3a")} <code>tailscale serve status</code> {t("mobile.guideStep3b")}{" "}
+            <em>{t("mobile.detectServe")}</em> {t("mobile.guideStep3c")}
+          </li>
+          <li>
+            {t("mobile.guideStep4a")} <code>http://127.0.0.1:{guidePort}</code>{t("mobile.guideStep4b")}{" "}
+            <em>{t("mobile.refreshStatus")}</em> {t("mobile.guideStep4c")}
+          </li>
+          <li>
+            {t("mobile.guideStep5")}
+          </li>
+        </ol>
+        <div className="mobile-settings-guide-actions">
+          <button type="button" className="settings-btn sm" title={t("mobile.setUpInTerminalHelp")} onClick={() => void setUpInTerminal()}>{t("mobile.setUpInTerminal")}</button>
+          <a href="https://tailscale.com/docs/features/tailscale-serve" target="_blank" rel="noreferrer" title={t("mobile.guideOutro")}>{t("mobile.serveDocs")}</a>
+        </div>
+        <div className="settings-card-row">
+          <label className="settings-card-label" htmlFor="mobile-display-name">{t("mobile.displayName")}</label>
+          <input
+            id="mobile-display-name"
+            value={displayName}
+            maxLength={64}
+            onChange={(event) => setDisplayName(event.target.value)}
+          />
+        </div>
+        <div className="settings-card-row">
+          <label className="settings-card-label" htmlFor="mobile-loopback-port">{t("mobile.loopbackPort")}</label>
+          <input
+            id="mobile-loopback-port"
+            value={port}
+            inputMode="numeric"
+            onChange={(event) => {
+              setPort(event.target.value);
+              setServeVerification(null);
+            }}
+          />
+        </div>
+        <div className="settings-card-row">
+          <label className="settings-card-label" htmlFor="mobile-serve-origin">{t("mobile.serveOrigin")}</label>
+          <input
+            id="mobile-serve-origin"
+            value={origin}
+            placeholder="https://workstation.example.ts.net"
+            onChange={(event) => {
+              setOrigin(event.target.value);
+              setServeVerification(null);
+            }}
+          />
+        </div>
+        <div className="settings-link-row">
+          <button type="button" className="settings-btn sm" disabled={busy || detectingServe} onClick={() => void detectServeSettings()}>
+            {detectingServe ? t("mobile.detecting") : t("mobile.detectServe")}
           </button>
+          <button type="button" className="settings-btn sm" disabled={busy || refreshing} onClick={() => void refresh()}>
+            {refreshing ? t("mobile.refreshing") : t("mobile.refreshStatus")}
+          </button>
+        </div>
+        <p className="settings-help" aria-live="polite">
+          {status?.running ? t("mobile.statusRunning", { port: status.port ?? "?" }) : t("mobile.statusStopped")}
+          {status?.installed_version ? ` ${t("mobile.statusSidecar", { version: status.installed_version })}` : ""}
+          {serveVerification?.verified
+            ? ` ${t("mobile.statusServeVerified", { port })}`
+            : serveStatus?.installed
+              ? ` ${t("mobile.statusServeReadable")}`
+              : ` ${t("mobile.statusServeUnavailable")}`}
+          {serveStatus?.error ? ` ${serveStatus.error}` : ""}
+          {serveVerification && !serveVerification.verified ? ` ${serveVerification.error}` : ""}
+        </p>
+      </div>
+    </details>
+  );
+
+  return (
+    <>
+      <SettingsCard>
+        <ToggleRow
+          label={<Hint help={t("mobile.settingsHelp")}>{t("mobile.title")}</Hint>}
+          checked={stored?.enabled ?? false}
+          disabled={busy}
+          onChange={(event) => void apply(event.target.checked)}
+        />
+        <div className={`mobile-security-health ${securityHealth.tone}`} role="status" title={securityHealth.detail}>
+          <strong>{securityHealth.title}</strong>
+          <div className="mobile-security-health-actions">
+            {stored?.enabled && !status?.running && <button type="button" className="settings-btn sm" disabled={busy} onClick={() => void apply(true)}>{t("mobile.startHost")}</button>}
+            {status?.update_available && <button type="button" className="settings-btn sm" disabled={busy} onClick={() => void apply(true)}>{t("mobile.updateHost")}</button>}
+            <button
+              type="button"
+              className="settings-btn sm primary"
+              disabled={busy || addDevice.busy || !status?.running}
+              title={t("mobile.addDeviceHint")}
+              onClick={() => void addDevice.start()}
+            >
+              {addDevice.busy ? t("mobile.creatingCode") : t("mobile.addDevice")} <UntestedTag id="mobile.addDevice" />
+            </button>
+            <button
+              type="button"
+              className="settings-btn sm danger"
+              disabled={busy || !status?.running}
+              title={status?.running ? t("mobile.lockdownTitle") : t("mobile.lockdownTitleStopped")}
+              onClick={() => void lockDownNow()}
+            >{t("mobile.lockdownNow")}</button>
+          </div>
+        </div>
+        {addDevice.pairing && <AddDevicePanel pairing={addDevice.pairing} />}
+        {/* Windows without the session host, or with persistent sessions off
+            (the phone then still gets `unsupported`): one click turns both on,
+            after a confirm (the host is experimental and moves new agent tabs
+            into another process). With both on the phone reaches agent tabs, so
+            there is nothing to say. */}
+        {IS_HOST_WINDOWS && !(sessionHostOn && settings?.persist_local_sessions !== false) && (
+          <p className="settings-help">
+            {t("mobile.windowsTerminalsNote")} <UntestedTag id="mobile.windowsTerminalsNote" />{" "}
+            <button
+              type="button"
+              className="settings-btn sm"
+              onClick={() => void turnOnSessionHost()}
+            >
+              {t("mobile.windowsTerminalsTurnOn")}
+            </button>
+          </p>
+        )}
+        {/* Linux/macOS without tmux: the phone lists agent tabs but cannot open
+            them (the sidecar attaches through tmux), so say so and offer the
+            one-click install. Re-probed on window focus. */}
+        {!IS_HOST_WINDOWS && tmuxAvailable === false && (
+          <p className="settings-help">
+            {t("mobile.noTmuxNote")} <UntestedTag id="mobile.noTmuxInstall" />{" "}
+            <button
+              type="button"
+              className="settings-btn sm"
+              onClick={() => runInstallInTab(t("settings.installTmux"), TMUX_INSTALL_CMD, "default")}
+            >
+              {t("settings.installTmux")}
+            </button>
+          </p>
+        )}
+        {!setUpDone && setupFold}
+        {refreshError && <ErrorNote className="project-dialog-error" error={refreshError} />}
+        {shownError && <ErrorNote className="project-dialog-error" error={shownError} />}
+        {isServerClient() && (
+          <div className="settings-link-row">
+            <button
+              type="button"
+              className="settings-btn sm"
+              onClick={() => {
+                invoke("desktop_logout")
+                  .catch(() => undefined)
+                  .then(() => window.location.replace("/desktop/"));
+              }}
+            >
+              <Hint help={t("mobile.browserClientSignOutHelp")}>{t("mobile.browserClientSignOut")}</Hint> <UntestedTag id="mobile.browserClientSignOut" />
+            </button>
+          </div>
+        )}
+      </SettingsCard>
+
+      {devices.length > 0 && (
+        <SettingsCard>
+          <div className="settings-subheader">{t("mobile.pairedDevices")}</div>
+          <SettingsList boxed>
+            {devices.map((device) => (
+              <div key={device.id} className="mobile-device">
+                <div className="settings-row">
+                  <span className="settings-list-label">{device.name}</span>
+                  <button
+                    type="button"
+                    className="settings-btn sm"
+                    onClick={() => {
+                      void (async () => {
+                        const name = await promptText({
+                          title: translateNow("mobile.renameDevice"),
+                          label: translateNow("mobile.renameDeviceLabel"),
+                          initial: device.name,
+                          unchanged: device.name,
+                          confirmLabel: translateNow("mobile.rename"),
+                          validate: (value) => (value.trim().length > 64 ? translateNow("mobile.renameDeviceTooLong") : null),
+                        });
+                        if (name === null) return;
+                        try {
+                          const response = await invoke<AdminResponse>("mobile_admin", {
+                            request: { type: "rename_device", device_id: device.id, name: name.trim() },
+                          });
+                          if (response.status === "error") throw new Error(response.message);
+                          refresh();
+                        } catch (reason) {
+                          setError(String(reason));
+                        }
+                      })();
+                    }}
+                  >{t("mobile.rename")} <UntestedTag id="mobile.renameDevice" /></button>
+                  <button
+                    type="button"
+                    className="settings-btn sm danger"
+                    onClick={() => {
+                      // A refused or failed revoke says so: the row staying put
+                      // is otherwise the only sign, and it reads as "revoked".
+                      void invoke<AdminResponse>("mobile_admin", { request: { type: "revoke", device_id: device.id } })
+                        .then((response) => {
+                          if (response.status === "error") throw new Error(response.message);
+                          refresh();
+                        })
+                        .catch((reason) => setError(String(reason)));
+                    }}
+                  >{t("mobile.revoke")}</button>
+                </div>
+                <PairedDeviceAccess
+                  device={device}
+                  pairedIds={(pairedPhones ?? devices).map((phone) => phone.id)}
+                  onChanged={() => void refresh()}
+                />
+              </div>
+            ))}
+          </SettingsList>
           <button
             type="button"
             className="settings-btn sm danger"
-            disabled={busy || !status?.running}
-            title={status?.running ? t("mobile.lockdownTitle") : t("mobile.lockdownTitleStopped")}
-            onClick={() => void lockDownNow()}
-          >{t("mobile.lockdownNow")}</button>
-        </div>
-      </div>
-      {addDevice.pairing && <AddDevicePanel pairing={addDevice.pairing} />}
-      {/* Windows without the session host, or with persistent sessions off
-          (the phone then still gets `unsupported`): one click turns both on,
-          after a confirm (the host is experimental and moves new agent tabs
-          into another process). With both on the phone reaches agent tabs, so
-          there is nothing to say. */}
-      {IS_HOST_WINDOWS && !(sessionHostOn && settings?.persist_local_sessions !== false) && (
-        <p className="settings-help">
-          {t("mobile.windowsTerminalsNote")} <UntestedTag id="mobile.windowsTerminalsNote" />{" "}
-          <button
-            type="button"
-            className="settings-btn sm"
-            onClick={() => void turnOnSessionHost()}
-          >
-            {t("mobile.windowsTerminalsTurnOn")}
-          </button>
-        </p>
-      )}
-      {/* Linux/macOS without tmux: the phone lists agent tabs but cannot open
-          them (the sidecar attaches through tmux), so say so and offer the
-          one-click install. Re-probed on window focus. */}
-      {!IS_HOST_WINDOWS && tmuxAvailable === false && (
-        <p className="settings-help">
-          {t("mobile.noTmuxNote")} <UntestedTag id="mobile.noTmuxInstall" />{" "}
-          <button
-            type="button"
-            className="settings-btn sm"
-            onClick={() => runInstallInTab(t("settings.installTmux"), TMUX_INSTALL_CMD, "default")}
-          >
-            {t("settings.installTmux")}
-          </button>
-        </p>
-      )}
-      <details
-        className="mobile-settings-guide"
-        open={setupShown}
-        onToggle={(event) => setSetupOpen(event.currentTarget.open)}
-      >
-        <summary>{t("mobile.guideSummary")}</summary>
-        <div className="mobile-settings-guide-body">
-          <p>
-            {t("mobile.guideIntro")}
-          </p>
-          <ol>
-            <li>
-              {t("mobile.guideStep1a")} <code>tailscale serve status</code>{t("mobile.guideStep1b")}
-            </li>
-            <li>
-              {t("mobile.guideStep2a")}
-              <code className="mobile-settings-guide-command">tailscale serve --bg http://127.0.0.1:{guidePort}</code>
-              {t("mobile.guideStep2b")}
-            </li>
-            <li>
-              {t("mobile.guideStep3a")} <code>tailscale serve status</code> {t("mobile.guideStep3b")}{" "}
-              <em>{t("mobile.detectServe")}</em> {t("mobile.guideStep3c")}
-            </li>
-            <li>
-              {t("mobile.guideStep4a")} <code>http://127.0.0.1:{guidePort}</code>{t("mobile.guideStep4b")}{" "}
-              <em>{t("mobile.refreshStatus")}</em> {t("mobile.guideStep4c")}
-            </li>
-            <li>
-              {t("mobile.guideStep5")}
-            </li>
-          </ol>
-          <div className="mobile-settings-guide-actions">
-            <button type="button" className="settings-btn sm" title={t("mobile.setUpInTerminalHelp")} onClick={() => void setUpInTerminal()}>{t("mobile.setUpInTerminal")}</button>
-            <a href="https://tailscale.com/docs/features/tailscale-serve" target="_blank" rel="noreferrer" title={t("mobile.guideOutro")}>{t("mobile.serveDocs")}</a>
-          </div>
-          <div className="settings-card-row">
-            <label className="settings-card-label" htmlFor="mobile-display-name">{t("mobile.displayName")}</label>
-            <input
-              id="mobile-display-name"
-              value={displayName}
-              maxLength={64}
-              onChange={(event) => setDisplayName(event.target.value)}
-            />
-          </div>
-          <div className="settings-card-row">
-            <label className="settings-card-label" htmlFor="mobile-loopback-port">{t("mobile.loopbackPort")}</label>
-            <input
-              id="mobile-loopback-port"
-              value={port}
-              inputMode="numeric"
-              onChange={(event) => {
-                setPort(event.target.value);
-                setServeVerification(null);
-              }}
-            />
-          </div>
-          <div className="settings-card-row">
-            <label className="settings-card-label" htmlFor="mobile-serve-origin">{t("mobile.serveOrigin")}</label>
-            <input
-              id="mobile-serve-origin"
-              value={origin}
-              placeholder="https://workstation.example.ts.net"
-              onChange={(event) => {
-                setOrigin(event.target.value);
-                setServeVerification(null);
-              }}
-            />
-          </div>
-          <div className="settings-link-row">
-            <button type="button" className="settings-btn sm" disabled={busy || detectingServe} onClick={() => void detectServeSettings()}>
-              {detectingServe ? t("mobile.detecting") : t("mobile.detectServe")}
-            </button>
-            <button type="button" className="settings-btn sm" disabled={busy || refreshing} onClick={() => void refresh()}>
-              {refreshing ? t("mobile.refreshing") : t("mobile.refreshStatus")}
-            </button>
-          </div>
-          <p className="settings-help" aria-live="polite">
-            {status?.running ? t("mobile.statusRunning", { port: status.port ?? "?" }) : t("mobile.statusStopped")}
-            {status?.installed_version ? ` ${t("mobile.statusSidecar", { version: status.installed_version })}` : ""}
-            {serveVerification?.verified
-              ? ` ${t("mobile.statusServeVerified", { port })}`
-              : serveStatus?.installed
-                ? ` ${t("mobile.statusServeReadable")}`
-                : ` ${t("mobile.statusServeUnavailable")}`}
-            {serveStatus?.error ? ` ${serveStatus.error}` : ""}
-            {serveVerification && !serveVerification.verified ? ` ${serveVerification.error}` : ""}
-          </p>
-        </div>
-      </details>
-      {refreshError && <ErrorNote className="project-dialog-error" error={refreshError} />}
-      {shownError && <ErrorNote className="project-dialog-error" error={shownError} />}
-
-
-      <div className="settings-subheader">{t("mobile.phoneMay")}</div>
-      <ToggleRow
-        label={<><Hint help={t("mobile.mailReadHelp")}>{t("mobile.mailRead")}</Hint> <UntestedTag id="mobile.mailRead" /></>}
-        checked={stored?.mail_read !== false}
-        disabled={busy}
-        onChange={(event) => void setMailGate("mail_read", event.target.checked)}
-      />
-      <ToggleRow
-        label={<><Hint help={t("mobile.mailActionsHelp")}>{t("mobile.mailActions")}</Hint> <UntestedTag id="mobile.mailActions" /></>}
-        checked={stored?.mail_actions ?? false}
-        disabled={busy}
-        onChange={(event) => void setMailGate("mail_actions", event.target.checked)}
-      />
-      <ToggleRow
-        label={<><Hint help={t("mobile.mailReplyHelp")}>{t("mobile.mailReply")}</Hint> <UntestedTag id="mobile.mailReply" /></>}
-        checked={stored?.mail_reply ?? false}
-        disabled={busy}
-        onChange={(event) => void setMailGate("mail_reply", event.target.checked)}
-      />
-      <ToggleRow
-        label={<><Hint help={t("mobile.rootAccessHelp")}>{t("mobile.rootAccess")}</Hint> <UntestedTag id="mobile.rootAccess" /></>}
-        checked={stored?.root_access ?? false}
-        disabled={busy}
-        onChange={(event) => void setMailGate("root_access", event.target.checked)}
-        aside={phoneScopeButton("root", "root", t("mobile.rootAccess"), stored?.root_access === true, stored?.root_devices ?? [])}
-      />
-      {stored?.root_access && rootGateClosed && (
-        <div className="project-dialog-error">{t("mobile.rootAccessClosed")}</div>
-      )}
-
-      <ToggleRow
-        label={<><Hint help={t("mobile.projectFilesHelp")}>{t("mobile.projectFiles")}</Hint> <UntestedTag id="mobile.projectFiles" /></>}
-        checked={stored?.project_files ?? false}
-        disabled={busy}
-        onChange={(event) => void setProjectFiles(event.target.checked)}
-      />
-      <ToggleRow
-        label={<><Hint help={t("mobile.projectUploadsHelp")}>{t("mobile.projectUploads")}</Hint> <UntestedTag id="mobile.files.upload" /></>}
-        checked={stored?.project_uploads ?? false}
-        disabled={busy || !stored?.project_files}
-        onChange={(event) => void setMailGate("project_uploads", event.target.checked)}
-      />
-      <ToggleRow
-        label={<><Hint help={t("mobile.projectSyncHelp")}>{t("mobile.projectSync")}</Hint> <UntestedTag id="mobile.project.sync" /></>}
-        checked={stored?.project_sync ?? false}
-        disabled={busy || !stored?.project_files}
-        onChange={(event) => void setMailGate("project_sync", event.target.checked)}
-      />
-      <ToggleRow
-        label={<><Hint help={t("mobile.projectRemarksHelp")}>{t("mobile.projectRemarks")}</Hint> <UntestedTag id="mobile.files.remarks" /></>}
-        checked={stored?.project_remarks ?? false}
-        disabled={busy || !stored?.project_files}
-        onChange={(event) => void setMailGate("project_remarks", event.target.checked)}
-      />
-      <ToggleRow
-        label={<><Hint help={t("mobile.noShellsHelp")}>{t("mobile.noShells")}</Hint> <UntestedTag id="mobile.noShells" /></>}
-        checked={stored?.shell_tabs !== true}
-        disabled={busy}
-        onChange={(event) => void setMailGate("shell_tabs", !event.target.checked)}
-      />
-      <ToggleRow
-        label={<><Hint help={t("mobile.desktopImagesGateHelp")}>{t("mobile.desktopImagesGate")}</Hint> <UntestedTag id="mobile.desktopImagesGate" /></>}
-        checked={stored?.desktop_images ?? false}
-        disabled={busy}
-        onChange={(event) => void setMailGate("desktop_images", event.target.checked)}
-      />
-      <ToggleRow
-        label={<><Hint help={t("mobile.localModelsGateHelp")}>{t("mobile.localModelsGate")}</Hint> <UntestedTag id="mobile.localModelsGate" /></>}
-        checked={stored?.local_models !== false}
-        disabled={busy}
-        onChange={(event) => void setMailGate("local_models", event.target.checked)}
-      />
-      {/* Tabby's phone switch. Meaningful only while the experimental switch is
-          on (the backend ignores it otherwise), so the row appears with it. */}
-      {assistantOn && (
-        <ToggleRow
-          label={<><Hint help={t("mobile.assistantGateHelp")}>{t("mobile.assistantGate")}</Hint> <UntestedTag id="settings.assistantPhone" /> <UntestedTag id="mobile.assistantPhones" /></>}
-          checked={stored?.assistant_access !== false}
-          disabled={busy}
-          onChange={(event) => void setMailGate("assistant_access", event.target.checked)}
-          aside={phoneScopeButton("assistant", "assistant", t("mobile.assistantGate"), stored?.assistant_access !== false, stored?.assistant_devices)}
-        />
-      )}
-
-      <div className="settings-subheader"><Hint help={t("mobile.projectAccessHelp")}>{t("mobile.projectAccess")}</Hint></div>
-      {projects.length > 0 && <input
-        className="mobile-project-access-search"
-        value={projectSearch}
-        placeholder={t("mobile.searchProjects")}
-        aria-label={t("mobile.searchProjectsAria")}
-        onChange={(event) => setProjectSearch(event.target.value)}
-      />}
-      <div className="mobile-project-access-list">
-        {matchingProjects.map((project) => (
-          <ToggleRow
-            key={project.id}
-            label={projectRowLabel(project)}
-            title={projectRowTitle(project)}
-            checked={project[MOBILE_ACCESS_KEY] ?? false}
-            onChange={(event) => {
-              setError(null);
-              touchRow(`project:${project.id}`);
-              // One click on = every phone; narrowing is the ▾ button's job.
-              const on = event.target.checked;
-              void (async () => {
-                if (on && !(await ensureMobileSessions(confirmAction))) return;
-                await setProjectMobileAccess(project.id, on, null);
-              })().catch((reason) => setError(String(reason)));
+            onClick={async () => {
+              const ok = await confirmAction({
+                title: translateNow("mobile.forgetAll"),
+                body: translateNow("mobile.forgetAllConfirm"),
+                confirmLabel: translateNow("mobile.forgetAll"),
+                danger: true,
+              });
+              if (!ok) return;
+              void invoke<AdminResponse>("mobile_admin", { request: { type: "forget_all" } })
+                .then((response) => {
+                  if (response.status === "error") throw new Error(response.message);
+                  addDevice.clear();
+                  refresh();
+                })
+                .catch((reason) => setError(String(reason)));
             }}
-            aside={phoneScopeButton("project", project.id, project.name, project[MOBILE_ACCESS_KEY] ?? false, project[MOBILE_DEVICES_KEY])}
-          />
-        ))}
-        {projects.length === 0 && <p className="settings-help">{t("mobile.noEligibleProjects")}</p>}
-        {hiddenProjects > 0 && <p className="settings-help">{t("mobile.hiddenProjects", { count: hiddenProjects })}</p>}
-        {normalizedProjectSearch && projects.length > 0 && matchingProjects.length === 0 && <p className="settings-help">{t("mobile.noProjectsMatch", { query: projectSearch.trim() })}</p>}
-      </div>
+          >{t("mobile.forgetAll")}</button>
+        </SettingsCard>
+      )}
 
-      {boxes.length > 0 && <>
-        <div className="settings-subheader"><Hint help={t("mobile.boxAccessHelp")}>{t("mobile.boxAccess")}</Hint> <UntestedTag id="mobile.boxAccess" /></div>
+      <SettingsCard>
+        <div className="settings-subheader">{t("mobile.groupMail")}</div>
+        <ToggleRow
+          label={<><Hint help={t("mobile.mailReadHelp")}>{t("mobile.mailRead")}</Hint> <UntestedTag id="mobile.mailRead" /></>}
+          checked={stored?.mail_read !== false}
+          disabled={busy}
+          onChange={(event) => void setMailGate("mail_read", event.target.checked)}
+        />
+        <ToggleRow
+          label={<><Hint help={t("mobile.mailActionsHelp")}>{t("mobile.mailActions")}</Hint> <UntestedTag id="mobile.mailActions" /></>}
+          checked={stored?.mail_actions ?? false}
+          disabled={busy}
+          onChange={(event) => void setMailGate("mail_actions", event.target.checked)}
+        />
+        <ToggleRow
+          label={<><Hint help={t("mobile.mailReplyHelp")}>{t("mobile.mailReply")}</Hint> <UntestedTag id="mobile.mailReply" /></>}
+          checked={stored?.mail_reply ?? false}
+          disabled={busy}
+          onChange={(event) => void setMailGate("mail_reply", event.target.checked)}
+        />
+      </SettingsCard>
+
+      <SettingsCard>
+        <div className="settings-subheader">{t("mobile.groupFiles")}</div>
+        <ToggleRow
+          label={<><Hint help={t("mobile.projectFilesHelp")}>{t("mobile.projectFiles")}</Hint> <UntestedTag id="mobile.projectFiles" /></>}
+          checked={stored?.project_files ?? false}
+          disabled={busy}
+          onChange={(event) => void setProjectFiles(event.target.checked)}
+        />
+        <ToggleRow
+          label={<><Hint help={t("mobile.projectUploadsHelp")}>{t("mobile.projectUploads")}</Hint> <UntestedTag id="mobile.files.upload" /></>}
+          checked={stored?.project_uploads ?? false}
+          disabled={busy || !stored?.project_files}
+          onChange={(event) => void setMailGate("project_uploads", event.target.checked)}
+        />
+        <ToggleRow
+          label={<><Hint help={t("mobile.projectSyncHelp")}>{t("mobile.projectSync")}</Hint> <UntestedTag id="mobile.project.sync" /></>}
+          checked={stored?.project_sync ?? false}
+          disabled={busy || !stored?.project_files}
+          onChange={(event) => void setMailGate("project_sync", event.target.checked)}
+        />
+        <ToggleRow
+          label={<><Hint help={t("mobile.projectRemarksHelp")}>{t("mobile.projectRemarks")}</Hint> <UntestedTag id="mobile.files.remarks" /></>}
+          checked={stored?.project_remarks ?? false}
+          disabled={busy || !stored?.project_files}
+          onChange={(event) => void setMailGate("project_remarks", event.target.checked)}
+        />
+        <ToggleRow
+          label={<><Hint help={t("mobile.desktopImagesGateHelp")}>{t("mobile.desktopImagesGate")}</Hint> <UntestedTag id="mobile.desktopImagesGate" /></>}
+          checked={stored?.desktop_images ?? false}
+          disabled={busy}
+          onChange={(event) => void setMailGate("desktop_images", event.target.checked)}
+        />
+      </SettingsCard>
+
+      <SettingsCard>
+        <div className="settings-subheader">{t("mobile.groupAgents")}</div>
+        <ToggleRow
+          label={<><Hint help={t("mobile.rootAccessHelp")}>{t("mobile.rootAccess")}</Hint> <UntestedTag id="mobile.rootAccess" /></>}
+          checked={stored?.root_access ?? false}
+          disabled={busy}
+          onChange={(event) => void setMailGate("root_access", event.target.checked)}
+          aside={phoneScopeButton("root", "root", t("mobile.rootAccess"), stored?.root_access === true, stored?.root_devices ?? [])}
+        />
+        {stored?.root_access && rootGateClosed && (
+          <div className="project-dialog-error">{t("mobile.rootAccessClosed")}</div>
+        )}
+        <ToggleRow
+          label={<><Hint help={t("mobile.noShellsHelp")}>{t("mobile.noShells")}</Hint> <UntestedTag id="mobile.noShells" /></>}
+          checked={stored?.shell_tabs !== true}
+          disabled={busy}
+          onChange={(event) => void setMailGate("shell_tabs", !event.target.checked)}
+        />
+        <ToggleRow
+          label={<><Hint help={t("mobile.localModelsGateHelp")}>{t("mobile.localModelsGate")}</Hint> <UntestedTag id="mobile.localModelsGate" /></>}
+          checked={stored?.local_models !== false}
+          disabled={busy}
+          onChange={(event) => void setMailGate("local_models", event.target.checked)}
+        />
+        {/* Tabby's phone switch. Meaningful only while the experimental switch is
+            on (the backend ignores it otherwise), so the row appears with it. */}
+        {assistantOn && (
+          <ToggleRow
+            label={<><Hint help={t("mobile.assistantGateHelp")}>{t("mobile.assistantGate")}</Hint> <UntestedTag id="settings.assistantPhone" /> <UntestedTag id="mobile.assistantPhones" /></>}
+            checked={stored?.assistant_access !== false}
+            disabled={busy}
+            onChange={(event) => void setMailGate("assistant_access", event.target.checked)}
+            aside={phoneScopeButton("assistant", "assistant", t("mobile.assistantGate"), stored?.assistant_access !== false, stored?.assistant_devices)}
+          />
+        )}
+      </SettingsCard>
+
+      <SettingsCard>
+        <div className="settings-subheader"><Hint help={t("mobile.projectAccessHelp")}>{t("mobile.projectAccess")}</Hint></div>
+        {projects.length > 0 && <input
+          className="mobile-project-access-search"
+          value={projectSearch}
+          placeholder={t("mobile.searchProjects")}
+          aria-label={t("mobile.searchProjectsAria")}
+          onChange={(event) => setProjectSearch(event.target.value)}
+        />}
         <div className="mobile-project-access-list">
-          {matchingBoxes.map((box) => (
+          {matchingProjects.map((project) => (
             <ToggleRow
-              key={box.id}
-              label={box.name}
-              checked={box[MOBILE_ACCESS_KEY] ?? false}
+              key={project.id}
+              label={projectRowLabel(project)}
+              title={projectRowTitle(project)}
+              checked={project[MOBILE_ACCESS_KEY] ?? false}
               onChange={(event) => {
                 setError(null);
-                touchRow(`box:${box.id}`);
+                touchRow(`project:${project.id}`);
+                // One click on = every phone; narrowing is the ▾ button's job.
                 const on = event.target.checked;
                 void (async () => {
                   if (on && !(await ensureMobileSessions(confirmAction))) return;
-                  await setBoxMobileAccess(box.id, on, null);
+                  await setProjectMobileAccess(project.id, on, null);
                 })().catch((reason) => setError(String(reason)));
               }}
-              aside={phoneScopeButton("box", box.id, box.name, box[MOBILE_ACCESS_KEY] ?? false, box[MOBILE_DEVICES_KEY])}
+              aside={phoneScopeButton("project", project.id, project.name, project[MOBILE_ACCESS_KEY] ?? false, project[MOBILE_DEVICES_KEY])}
             />
           ))}
-          {hiddenBoxes > 0 && <p className="settings-help">{t("mobile.hiddenBoxes", { count: hiddenBoxes })}</p>}
-          {normalizedProjectSearch && matchingBoxes.length === 0 && <p className="settings-help">{t("mobile.noBoxesMatch", { query: projectSearch.trim() })}</p>}
+          {projects.length === 0 && <p className="settings-help">{t("mobile.noEligibleProjects")}</p>}
+          {hiddenProjects > 0 && <p className="settings-help">{t("mobile.hiddenProjects", { count: hiddenProjects })}</p>}
+          {normalizedProjectSearch && projects.length > 0 && matchingProjects.length === 0 && <p className="settings-help">{t("mobile.noProjectsMatch", { query: projectSearch.trim() })}</p>}
         </div>
-      </>}
+
+        {boxes.length > 0 && <>
+          <div className="settings-subheader"><Hint help={t("mobile.boxAccessHelp")}>{t("mobile.boxAccess")}</Hint> <UntestedTag id="mobile.boxAccess" /></div>
+          <div className="mobile-project-access-list">
+            {matchingBoxes.map((box) => (
+              <ToggleRow
+                key={box.id}
+                label={box.name}
+                checked={box[MOBILE_ACCESS_KEY] ?? false}
+                onChange={(event) => {
+                  setError(null);
+                  touchRow(`box:${box.id}`);
+                  const on = event.target.checked;
+                  void (async () => {
+                    if (on && !(await ensureMobileSessions(confirmAction))) return;
+                    await setBoxMobileAccess(box.id, on, null);
+                  })().catch((reason) => setError(String(reason)));
+                }}
+                aside={phoneScopeButton("box", box.id, box.name, box[MOBILE_ACCESS_KEY] ?? false, box[MOBILE_DEVICES_KEY])}
+              />
+            ))}
+            {hiddenBoxes > 0 && <p className="settings-help">{t("mobile.hiddenBoxes", { count: hiddenBoxes })}</p>}
+            {normalizedProjectSearch && matchingBoxes.length === 0 && <p className="settings-help">{t("mobile.noBoxesMatch", { query: projectSearch.trim() })}</p>}
+          </div>
+        </>}
+      </SettingsCard>
 
       {phonePicker && phonePicker.kind === "assistant" && (
         <MobileAccessPicker
@@ -904,164 +1017,90 @@ export function MobileSettings() {
         );
       })()}
 
-      {devices.length > 0 && <div className="settings-subheader">{t("mobile.pairedDevices")}</div>}
-      {devices.length > 0 && (
-        <SettingsList boxed>
-          {devices.map((device) => (
-            <div key={device.id} className="mobile-device">
-              <div className="settings-row">
-                <span className="settings-list-label">{device.name}</span>
-                <button
-                  type="button"
-                  className="settings-btn sm"
-                  onClick={() => {
-                    void (async () => {
-                      const name = await promptText({
-                        title: translateNow("mobile.renameDevice"),
-                        label: translateNow("mobile.renameDeviceLabel"),
-                        initial: device.name,
-                        unchanged: device.name,
-                        confirmLabel: translateNow("mobile.rename"),
-                        validate: (value) => (value.trim().length > 64 ? translateNow("mobile.renameDeviceTooLong") : null),
-                      });
-                      if (name === null) return;
-                      try {
-                        const response = await invoke<AdminResponse>("mobile_admin", {
-                          request: { type: "rename_device", device_id: device.id, name: name.trim() },
-                        });
-                        if (response.status === "error") throw new Error(response.message);
-                        refresh();
-                      } catch (reason) {
-                        setError(String(reason));
-                      }
-                    })();
-                  }}
-                >{t("mobile.rename")} <UntestedTag id="mobile.renameDevice" /></button>
-                <button
-                  type="button"
-                  className="settings-btn sm danger"
-                  onClick={() => {
-                    // A refused or failed revoke says so: the row staying put
-                    // is otherwise the only sign, and it reads as "revoked".
-                    void invoke<AdminResponse>("mobile_admin", { request: { type: "revoke", device_id: device.id } })
-                      .then((response) => {
-                        if (response.status === "error") throw new Error(response.message);
-                        refresh();
-                      })
-                      .catch((reason) => setError(String(reason)));
-                  }}
-                >{t("mobile.revoke")}</button>
-              </div>
-              <PairedDeviceAccess
-                device={device}
-                pairedIds={(pairedPhones ?? devices).map((phone) => phone.id)}
-                onChanged={() => void refresh()}
-              />
-            </div>
-          ))}
-        </SettingsList>
-      )}
-      {devices.length > 0 && <button
-        type="button"
-        className="settings-btn sm danger"
-        onClick={async () => {
-          const ok = await confirmAction({
-            title: translateNow("mobile.forgetAll"),
-            body: translateNow("mobile.forgetAllConfirm"),
-            confirmLabel: translateNow("mobile.forgetAll"),
-            danger: true,
-          });
-          if (!ok) return;
-          void invoke<AdminResponse>("mobile_admin", { request: { type: "forget_all" } })
-            .then((response) => {
-              if (response.status === "error") throw new Error(response.message);
-              addDevice.clear();
-              refresh();
-            })
-            .catch((reason) => setError(String(reason)));
-        }}
-      >{t("mobile.forgetAll")}</button>}
+      <ToggleCard
+        label={t("settings.mobileIndicator")}
+        checked={settings?.mobile_indicator ?? true}
+        onChange={(e) => void updateSettings({ mobile_indicator: e.target.checked })}
+        help={t("settings.mobileIndicatorHelp")}
+      />
 
-      <div className="settings-subheader">{t("mobile.thisComputer")}</div>
-      <ToggleRow
-        label={<><Hint help={t("mobile.stayAfterQuitHelp")}>{t("mobile.stayAfterQuit")}</Hint> <UntestedTag id="mobile.stayAfterQuit" /></>}
-        checked={stored?.stay_after_quit ?? false}
-        disabled={busy}
-        onChange={(event) => void setMailGate("stay_after_quit", event.target.checked)}
-      />
-      <ToggleRow
-        label={<><Hint help={t("mobile.browserClientHelp")}>{t("mobile.browserClient")}</Hint> <UntestedTag id="mobile.browserClient" /></>}
-        checked={stored?.browser_client ?? false}
-        disabled={busy}
-        onChange={(event) => void setMailGate("browser_client", event.target.checked)}
-      />
-      {stored?.browser_client && (
-        <div className="settings-link-row">
-          <button
-            type="button"
-            className="settings-btn sm"
+      {/* Rarely touched once a phone is paired: kept out of the scroll. */}
+      <SettingsAdvanced>
+        {setUpDone && <SettingsCard>{setupFold}</SettingsCard>}
+        <SettingsCard>
+          <div className="settings-subheader">{t("mobile.thisComputer")}</div>
+          <ToggleRow
+            label={<><Hint help={t("mobile.stayAfterQuitHelp")}>{t("mobile.stayAfterQuit")}</Hint> <UntestedTag id="mobile.stayAfterQuit" /></>}
+            checked={stored?.stay_after_quit ?? false}
             disabled={busy}
-            onClick={() => {
-              setBrowserLinkError(null);
-              setBrowserLinkCopied(false);
-              invoke<string>("mobile_browser_client_link")
-                .then((link) => setBrowserLink(link))
-                .catch((reason) => setBrowserLinkError(String(reason)));
-            }}
-          >
-            <Hint help={t("mobile.browserClientLinkHelp")}>{t("mobile.browserClientLink")}</Hint> <UntestedTag id="mobile.browserClientLink" />
-          </button>
-          <button
-            type="button"
-            className="settings-btn sm"
+            onChange={(event) => void setMailGate("stay_after_quit", event.target.checked)}
+          />
+          <ToggleRow
+            label={<><Hint help={t("mobile.browserClientHelp")}>{t("mobile.browserClient")}</Hint> <UntestedTag id="mobile.browserClient" /></>}
+            checked={stored?.browser_client ?? false}
             disabled={busy}
-            onClick={() => {
-              setBrowserLinkError(null);
-              setBrowserLinkCopied(false);
-              invoke<string>("mobile_browser_client_rotate")
-                .then((link) => setBrowserLink(link))
-                .catch((reason) => setBrowserLinkError(String(reason)));
-            }}
-          >
-            <Hint help={t("mobile.browserClientRotateHelp")}>{t("mobile.browserClientRotate")}</Hint> <UntestedTag id="mobile.browserClientRotate" />
-          </button>
-          {browserLink && (
-            <>
-              <code className="settings-help" style={{ userSelect: "all" }}>{browserLink}</code>
+            onChange={(event) => void setMailGate("browser_client", event.target.checked)}
+          />
+          {stored?.browser_client && (
+            <div className="settings-link-row">
               <button
                 type="button"
                 className="settings-btn sm"
+                disabled={busy}
                 onClick={() => {
-                  invoke("copy_text_to_clipboard", { text: browserLink })
-                    .then(() => setBrowserLinkCopied(true))
+                  setBrowserLinkError(null);
+                  setBrowserLinkCopied(false);
+                  invoke<string>("mobile_browser_client_link")
+                    .then((link) => setBrowserLink(link))
                     .catch((reason) => setBrowserLinkError(String(reason)));
                 }}
               >
-                {browserLinkCopied ? t("mobile.browserClientCopied") : t("mobile.browserClientCopy")}
+                <Hint help={t("mobile.browserClientLinkHelp")}>{t("mobile.browserClientLink")}</Hint> <UntestedTag id="mobile.browserClientLink" />
               </button>
-            </>
+              <button
+                type="button"
+                className="settings-btn sm"
+                disabled={busy}
+                onClick={() => {
+                  setBrowserLinkError(null);
+                  setBrowserLinkCopied(false);
+                  invoke<string>("mobile_browser_client_rotate")
+                    .then((link) => setBrowserLink(link))
+                    .catch((reason) => setBrowserLinkError(String(reason)));
+                }}
+              >
+                <Hint help={t("mobile.browserClientRotateHelp")}>{t("mobile.browserClientRotate")}</Hint> <UntestedTag id="mobile.browserClientRotate" />
+              </button>
+              {browserLink && (
+                <>
+                  <code className="settings-help" style={{ userSelect: "all" }}>{browserLink}</code>
+                  <button
+                    type="button"
+                    className="settings-btn sm"
+                    onClick={() => {
+                      invoke("copy_text_to_clipboard", { text: browserLink })
+                        .then(() => setBrowserLinkCopied(true))
+                        .catch((reason) => setBrowserLinkError(String(reason)));
+                    }}
+                  >
+                    {browserLinkCopied ? t("mobile.browserClientCopied") : t("mobile.browserClientCopy")}
+                  </button>
+                </>
+              )}
+            </div>
           )}
-        </div>
-      )}
-      {browserLinkError && <ErrorNote className="project-dialog-error" error={browserLinkError} />}
-      {isServerClient() && (
-        <div className="settings-link-row">
-          <button
-            type="button"
-            className="settings-btn sm"
-            onClick={() => {
-              invoke("desktop_logout")
-                .catch(() => undefined)
-                .then(() => window.location.replace("/desktop/"));
-            }}
-          >
-            <Hint help={t("mobile.browserClientSignOutHelp")}>{t("mobile.browserClientSignOut")}</Hint> <UntestedTag id="mobile.browserClientSignOut" />
-          </button>
-        </div>
-      )}
-      <LinkedDesktops busy={busy} />
-      <ConnectToServer />
+          {browserLinkError && <ErrorNote className="project-dialog-error" error={browserLinkError} />}
+        </SettingsCard>
+        <SettingsCard>
+          <LinkedDesktops busy={busy} />
+        </SettingsCard>
+        {!isServerClient() && (
+          <SettingsCard>
+            <ConnectToServer />
+          </SettingsCard>
+        )}
+      </SettingsAdvanced>
       {dialogs}
-    </SettingsCard>
+    </>
   );
 }

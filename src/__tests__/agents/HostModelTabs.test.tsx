@@ -30,6 +30,7 @@ import type { LocalDriverInfo } from "../../lib/agents/localDrivers";
 import { translate } from "../../lib/i18n";
 import { tabTerminalSpawn, terminalSpawnKey } from "../../lib/terminal/terminalSpawn";
 import { __resetLocalRuntimesForTests, useLocalRuntimesStore } from "../../stores/localRuntimes";
+import { useSettingsStore } from "../../stores/settings";
 import { useModelsOverlayStore } from "../../stores/modelsOverlay";
 import { useProjectsStore } from "../../stores/projects";
 import { useConnectDialogStore } from "../../stores/remote/connectDialog";
@@ -137,7 +138,6 @@ function openMenu(props: { hostPinned?: boolean } = {}) {
       <NewTabMenu
         scope="p1"
         projectCwd="/w/p1"
-        projectName="P"
         anchor={{ x: 0, y: 0 }}
         onPick={onPick}
         onClose={onClose}
@@ -165,6 +165,7 @@ beforeEach(() => {
   mockInvoke.mockReset();
   __resetLocalRuntimesForTests();
   resetTunnelConfirmations();
+  useSettingsStore.setState({ settings: { other_runtimes: true }, loaded: true } as never);
   useRuntimeDialogsStore.setState({ find: null });
   useModelsOverlayStore.setState({ addRuntime: null });
   useProjectsStore.setState({ projects: [proj()] });
@@ -307,7 +308,7 @@ describe("the runtime group (U19) and agents not installed (U20)", () => {
 
 describe("the host tab", () => {
   const spec = (hostId = "primary") =>
-    hostModelTabSpec({ hostId, driver: "opencode", driverLabel: "OpenCode", model: "qwen-big", runtimeId: RT, cwd: "/w/p1", projectName: "P" });
+    hostModelTabSpec({ hostId, driver: "opencode", driverLabel: "OpenCode", model: "qwen-big", runtimeId: RT, cwd: "/w/p1" });
 
   it("runs on the project's host, or a worker", () => {
     expect(spec().location).toBe("remote");

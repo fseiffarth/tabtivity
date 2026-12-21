@@ -24,7 +24,12 @@ import {
   unencodableIn,
   wrapText,
 } from "../../lib/viewers/deck/fonts";
-import { exportDeck, exportPathFor } from "../../lib/viewers/deck/export";
+import {
+  exportDeck,
+  exportPathFor,
+  exportSlideIndices,
+  slidesExportPathFor,
+} from "../../lib/viewers/deck/export";
 import {
   type Deck,
   type DeckObject,
@@ -427,6 +432,7 @@ describe("exportDeck", () => {
 
 describe("exportPathFor", () => {
   it("names the output beside the deck", () => {
+    expect(exportPathFor("/p/talk.tabdeck.json")).toBe("/p/talk.export.pdf");
     expect(exportPathFor("/p/talk.eldeck.json")).toBe("/p/talk.export.pdf");
   });
 });
@@ -647,5 +653,141 @@ describe("embedded fonts (V #120)", () => {
     );
     deck.theme.text = style({ family: { custom: "/theme.otf" } });
     expect(customFontsOf(deck).sort()).toEqual(["/a.ttf", "/theme.otf"]);
+  });
+});
+
+describe("the slides export, like a PowerPoint PDF export", () => {
+  /** A base PDF whose page N is N×10 points wide, so a copied page names itself. */
+  async function numberedPdf(pages: number): Promise<Uint8Array> {
+    const doc = await PDFDocument.create();
+    for (let i = 1; i <= pages; i += 1) doc.addPage([i * 10, 200]);
+    return doc.save();
+  }
+  async function widths(bytes: Uint8Array): Promise<number[]> {
+    const doc = await PDFDocument.load(bytes);
+    return doc.getPages().map((p) => Math.round(p.getWidth()));
+  }
+  /** Slides on base pages 1..n; `frames[i]` is slide i's Beamer frame. */
+  function framed(frames: (number | undefined)[]): Deck {
+    const deck = deckWith([], frames.length);
+    frames.forEach((f, i) => {
+      if (f != null) deck.slides[i].anchor.frame = f;
+    });
+    return deck;
+  }
+  const gif = {
+    id: "g1",
+    src: "anim.gif",
+    fit: "contain" as const,
+    background: "#000000",
+    advance: { on: "manual" as const },
+    poster: 0,
+  };
+
+  it("collapses a Beamer frame's overlay pages to its last, complete page", async () => {
+    // Frame 1 is pages 1-3 (\pause twice), frame 2 page 4, frame 3 pages 5-6.
+    const deck = framed([1, 1, 1, 2, 3, 3]);
+    const r = await exportDeck({
+      deck,
+      kind: "slides",
+      baseBytes: await numberedPdf(6),
+      images: new Map(),
+      posters: new Map(),
+      metrics,
+    });
+    expect(await widths(r.bytes)).toEqual([30, 40, 60]);
+    expect(r.warnings).toEqual([]);
+  });
+
+  it("keeps every page in the layered export", async () => {
+    const r = await exportDeck({
+      deck: framed([1, 1, 2]),
+      baseBytes: await numberedPdf(3),
+      images: new Map(),
+      posters: new Map(),
+      metrics,
+    });
+    expect(r.pages).toBe(3);
+  });
+
+  it("writes no poster page for a GIF between slides, even when the theme asks", async () => {
+    const deck = deckWith([], 2);
+    deck.theme.exportInterstitials = true;
+    deck.slides[0].after = gif;
+    const r = await exportDeck({
+      deck,
+      kind: "slides",
+      baseBytes: await numberedPdf(2),
+      images: new Map(),
+      posters: new Map(),
+      metrics,
+    });
+    expect(await widths(r.bytes)).toEqual([10, 20]);
+    expect(r.warnings).toEqual([]);
+  });
+
+  it("leaves GIFs and videos on a slide out without a warning, but draws the other layers", async () => {
+    const deck = deckWith([
+      { ...common, id: "a", kind: "image", src: "media/anim.gif", fit: "contain" },
+      { ...common, id: "v", kind: "image", src: "clip.MP4", fit: "contain" },
+      { ...common, id: "m", kind: "image", src: "gone.png", fit: "contain" },
+    ]);
+    const r = await exportDeck({
+      deck,
+      kind: "slides",
+      baseBytes: await numberedPdf(1),
+      images: new Map(),
+      posters: new Map(),
+      metrics,
+    });
+    // Only the missing PNG is reported: it is still a layer to draw.
+    expect(r.warnings).toHaveLength(1);
+    expect(r.warnings[0]).toContain("gone.png");
+  });
+
+  it("draws the frame's last page's own layers", async () => {
+    const deck = framed([1, 1]);
+    deck.slides[0].objects = [{ ...common, id: "a", kind: "image", src: "first.png", fit: "contain" }];
+    deck.slides[1].objects = [{ ...common, id: "b", kind: "image", src: "last.png", fit: "contain" }];
+    const r = await exportDeck({
+      deck,
+      kind: "slides",
+      baseBytes: await numberedPdf(2),
+      images: new Map(),
+      posters: new Map(),
+      metrics,
+    });
+    expect(r.warnings.join(" ")).toContain("last.png");
+    expect(r.warnings.join(" ")).not.toContain("first.png");
+  });
+
+  describe("exportSlideIndices", () => {
+    it("leaves skipped slides out, and a skipped page does not split a frame", () => {
+      const deck = framed([1, 1, 1, 2]);
+      deck.slides[1].skip = true;
+      expect(exportSlideIndices(deck, "layers")).toEqual([0, 2, 3]);
+      expect(exportSlideIndices(deck, "slides")).toEqual([2, 3]);
+    });
+
+    it("keeps a duplicated slide, which is a copy and not an overlay step", () => {
+      const deck = framed([1, 1]);
+      deck.slides[1].anchor.page = deck.slides[0].anchor.page;
+      expect(exportSlideIndices(deck, "slides")).toEqual([0, 1]);
+    });
+
+    it("keeps a frame the author split with a GIF as two pages", () => {
+      const deck = framed([1, 1]);
+      deck.slides[0].after = gif;
+      expect(exportSlideIndices(deck, "slides")).toEqual([0, 1]);
+    });
+
+    it("keeps slides outside any frame", () => {
+      expect(exportSlideIndices(framed([undefined, undefined]), "slides")).toEqual([0, 1]);
+    });
+  });
+
+  it("names its file beside the deck, apart from the layered export", () => {
+    expect(slidesExportPathFor("/p/talk.tabdeck.json")).toBe("/p/talk.slides.pdf");
+    expect(slidesExportPathFor("/p/talk.eldeck.json")).toBe("/p/talk.slides.pdf");
   });
 });

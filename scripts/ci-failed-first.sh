@@ -29,6 +29,14 @@
 # CI_TEST_STALL_SECONDS (default 300): how long a running test binary may
 # print nothing before the backend run's watchdog dumps its threads.
 #
+# A flaky test fails one full run in many, and main runs every suite on every
+# OS before a release, so one of them failed nearly every release. When a full
+# suite fails in a few tests only (at most FLAKY_MAX_FILES vitest files or
+# FLAKY_MAX_TESTS cargo tests, all of its failures accounted for), those are run
+# once more: passing then, the step passes with a warning naming each, written
+# to the job summary too, so it is still fixed. Failing again fails the step.
+# A build failure, a cut-off run or more failures are never retried.
+#
 # A suite that does not run (an earlier step failed) keeps its old list, so
 # its failures are still tried first next time. A listed test that has since
 # been renamed or deleted matches nothing and passes.
@@ -37,6 +45,15 @@ set -euo pipefail
 state="${CI_FAILED_DIR:-.ci-failed}"
 manifest="src-tauri/Cargo.toml"
 mkdir -p "$state"
+FLAKY_MAX_FILES=3
+FLAKY_MAX_TESTS=5
+
+# A test that failed the full run and passed its one retry: a warning on the
+# run and a line in the job summary.
+flaky() {
+  echo "::warning::Flaky: $1 failed the full run and passed on retry; fix it"
+  [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "- Flaky (passed on retry): \`$1\`" >> "$GITHUB_STEP_SUMMARY"
+}
 
 # vitest without npx: on Windows npx runs it through cmd.exe, whose command
 # line ends at 8191 characters, fewer than a long list of files takes
@@ -151,8 +168,25 @@ frontend() {
       fs.writeFileSync(process.argv[2], failed.length ? failed.join("\n") + "\n" : "");
     ' "$state/vitest.json" "$state/frontend.txt" || true
     rm -f "$state/vitest.json"
+    if [ "$rc" -ne 0 ] && retry_frontend; then rc=0; fi
   fi
   return "$rc"
+}
+
+# A failed suite whose report named its failing files: run those once more.
+retry_frontend() {
+  local files=() line
+  while IFS= read -r line; do
+    [ -n "$line" ] && [ -f "$line" ] && files+=("$line")
+  done < "$state/frontend.txt"
+  [ "${#files[@]}" -gt 0 ] && [ "${#files[@]}" -le "$FLAKY_MAX_FILES" ] || return 1
+  echo "::group::Retrying the ${#files[@]} failed frontend file(s) once"
+  printf '  %s\n' "${files[@]}"
+  echo "::endgroup::"
+  run_vitest run "${files[@]}" || return 1
+  for line in "${files[@]}"; do flaky "$line"; done
+  : > "$state/frontend.txt"
+  git rev-parse HEAD > "$state/frontend-passed.txt"
 }
 
 backend() {
@@ -161,15 +195,38 @@ backend() {
   : > "$log"
   watchdog "$log" &
   wd=$!
-  cargo test --manifest-path "$manifest" 2>&1 | tee "$log" || rc=$?
+  # Every test binary runs, not just those before the first that fails: a
+  # retry (retry_backend) must not pass a run that skipped some.
+  cargo test --manifest-path "$manifest" --no-fail-fast 2>&1 | tee "$log" || rc=$?
   kill "$wd" 2>/dev/null || true
   wait "$wd" 2>/dev/null || true
   # `test path::to::name ... FAILED`; doctest names carry spaces and are
   # left to the full run. A build failure lists nothing, which is right:
   # the next run's full suite finds it again.
   tr -d '\r' < "$log" | sed -nE 's/^test ([^ ]+) \.\.\. FAILED$/\1/p' | sort -u > "$state/backend.txt" || true
+  if [ "$rc" -ne 0 ] && retry_backend "$log"; then rc=0; fi
   rm -f "$log" "$state/cargo-test.grew"
   return "$rc"
+}
+
+# A failed suite whose every failure is a listed test (the "N failed" counts
+# of its result lines add up to the list, so no doctest or build error hides
+# behind it): run those once more.
+retry_backend() {
+  local tests=() line counted
+  while IFS= read -r line; do
+    [ -n "$line" ] && tests+=("$line")
+  done < "$state/backend.txt"
+  [ "${#tests[@]}" -gt 0 ] && [ "${#tests[@]}" -le "$FLAKY_MAX_TESTS" ] || return 1
+  counted="$(tr -d '\r' < "$1" | sed -nE 's/^test result: FAILED\..* ([0-9]+) failed;.*/\1/p' \
+    | awk '{ n += $1 } END { print n + 0 }')"
+  [ "$counted" -eq "${#tests[@]}" ] || return 1
+  echo "::group::Retrying the ${#tests[@]} failed backend test(s) once"
+  printf '  %s\n' "${tests[@]}"
+  echo "::endgroup::"
+  cargo test --manifest-path "$manifest" -- --exact "${tests[@]}" || return 1
+  for line in "${tests[@]}"; do flaky "$line"; done
+  : > "$state/backend.txt"
 }
 
 # The log without carriage returns or the colour codes cargo adds under

@@ -12,15 +12,18 @@
 //! `pgp` depends on `rsa` unconditionally, and `rsa` is under
 //! **RUSTSEC-2023-0071** (Marvin timing oracle). `rsa` 0.10 fixes it, but every
 //! `pgp` release so far (0.22.0 included) requires `rsa` ^0.9 and no feature
-//! gates it out, so the `cargo audit` finding stays until `pgp` moves. What
-//! *can* be avoided is ever running the vulnerable code.
+//! gates it out, so the `cargo audit` finding stays until `pgp` moves.
 //!
-//! The oracle is in RSA PKCS#1 v1.5 **decryption**. Nobody can encrypt to a key
-//! we do not have — so if our own key is Curve25519, that path is never
-//! exercised for our mail, even though the crate is compiled in. Hence
-//! [`PgpKeyring::generate`] offers no RSA option at all. RSA keys stay
-//! *importable*, because a correspondent's key is only ever used to **verify**,
-//! which is signature checking and not the vulnerable operation.
+//! The oracle is in RSA PKCS#1 v1.5 **decryption**, which needs an RSA *private*
+//! key. Hence [`PgpKeyring::generate`] offers no RSA option at all: a user whose
+//! own keys were all made here never runs that code. A correspondent's public
+//! RSA key does not reach it either, being used only to verify and to encrypt.
+//!
+//! An **imported RSA private key does** reach it:
+//! [`PgpKeyring::decrypt_message`] tries every private key held. That residual
+//! is accepted rather than refused, because refusing would lock people out of
+//! mail encrypted to an older RSA key; the import says so instead
+//! ([`NOTE_IMPORTED_RSA_SECRET`]).
 //!
 //! The v4 (`Ed25519Legacy` + `ECDH(Curve25519Legacy)`) forms are generated
 //! rather than the RFC 9580 v6 ones, deliberately: interoperating with
@@ -158,7 +161,8 @@ pub struct PgpKeyInfo {
     pub expired: bool,
     /// Machine tokens for what an import or a bind just did to the key's
     /// trust, which the dialog turns into sentences: `identities-changed-
-    /// unverified`, `identities-changed-unbound`, `bound-imported-unverified`.
+    /// unverified`, `identities-changed-unbound`, `bound-imported-unverified`,
+    /// and [`NOTE_IMPORTED_RSA_SECRET`], which is about the key itself.
     /// Only the answer to that one call carries any; a later read has none.
     #[serde(default)]
     pub notes: Vec<String>,
@@ -173,6 +177,11 @@ impl PgpKeyInfo {
         }
     }
 }
+
+/// The note on an imported private key with an RSA part: decrypting with it runs
+/// the timing-leaky code of RUSTSEC-2023-0071 (see the module docs). Drop it once
+/// `pgp` is on `rsa` 0.10.
+const NOTE_IMPORTED_RSA_SECRET: &str = "imported-rsa-secret";
 
 // ── The keyring ─────────────────────────────────────────────────────────────
 
@@ -404,7 +413,11 @@ impl PgpKeyring {
                     .collect(),
             );
             let material = key.to_bytes().map_err(|e| e.to_string())?;
-            added.push(record_import(&mut file, fingerprint, &key.details, algorithm_label(key.algorithm()), &material, true));
+            let mut info = record_import(&mut file, fingerprint, &key.details, algorithm_label(key.algorithm()), &material, true);
+            if has_rsa_secret(&key) {
+                info.notes.push(NOTE_IMPORTED_RSA_SECRET.to_string());
+            }
+            added.push(info);
         }
 
         if added.is_empty() {
@@ -1848,10 +1861,21 @@ pub fn format_fingerprint(fp: &str) -> String {
         .join(" ")
 }
 
+fn is_rsa(alg: pgp::crypto::public_key::PublicKeyAlgorithm) -> bool {
+    use pgp::crypto::public_key::PublicKeyAlgorithm as A;
+    matches!(alg, A::RSA | A::RSAEncrypt | A::RSASign)
+}
+
+/// Whether the primary key or any private subkey is RSA. The subkeys count
+/// because decryption normally uses one, whatever the primary's algorithm.
+fn has_rsa_secret(key: &SignedSecretKey) -> bool {
+    is_rsa(key.algorithm()) || key.secret_subkeys.iter().any(|s| is_rsa(s.key.algorithm()))
+}
+
 fn algorithm_label(alg: pgp::crypto::public_key::PublicKeyAlgorithm) -> String {
     use pgp::crypto::public_key::PublicKeyAlgorithm as A;
     match alg {
-        A::RSA | A::RSAEncrypt | A::RSASign => "RSA".into(),
+        alg if is_rsa(alg) => "RSA".into(),
         A::EdDSALegacy | A::Ed25519 => "Curve25519".into(),
         A::ECDH | A::X25519 => "Curve25519".into(),
         other => format!("{other:?}"),
@@ -2123,6 +2147,40 @@ mod tests {
     fn foreign_secret(uid: &str) -> (String, Vec<u8>) {
         let key = generate_curve25519(uid).unwrap();
         (fingerprint_hex(&key.fingerprint()), key.to_bytes().unwrap())
+    }
+
+    /// An imported RSA private key is one `decrypt_message` will use, through the
+    /// code RUSTSEC-2023-0071 is about, so the import says so. The RSA part is a
+    /// subkey here: the primary's algorithm alone would miss it.
+    #[test]
+    fn importing_an_rsa_private_key_says_so_and_its_public_half_does_not() {
+        let mut encryption = SubkeyParamsBuilder::default();
+        encryption
+            .key_type(KeyType::Rsa(2048))
+            .can_sign(false)
+            .can_encrypt(EncryptionCaps::All)
+            .can_authenticate(false);
+        let mut params = SecretKeyParamsBuilder::default();
+        params
+            .key_type(KeyType::Ed25519Legacy)
+            .can_certify(true)
+            .can_sign(false)
+            .can_encrypt(EncryptionCaps::None)
+            .primary_user_id("Me <me@corp.example>".to_string())
+            .subkeys(vec![encryption.build().unwrap()]);
+        let key = params.build().unwrap().generate(rand::rngs::OsRng).unwrap();
+
+        let (_d, theirs) = keyring();
+        assert!(import_public(&theirs, &key).notes.is_empty(), "a public RSA key decrypts nothing");
+
+        let (_d2, mine) = keyring();
+        let info = import_secret(&mine, &key);
+        assert_eq!(info.notes, vec![NOTE_IMPORTED_RSA_SECRET]);
+        assert!(mine.get(&info.fingerprint).unwrap().unwrap().notes.is_empty(), "only the import's answer");
+
+        let (_d3, other) = keyring();
+        let (_, curve) = foreign_secret("Me <me@corp.example>");
+        assert!(other.import(&curve).unwrap()[0].notes.is_empty(), "Curve25519 is not affected");
     }
 
     /// Holding the private half proves nothing about whose the user ids are. An

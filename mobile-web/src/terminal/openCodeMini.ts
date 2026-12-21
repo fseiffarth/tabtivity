@@ -182,11 +182,15 @@ const MINI_COST = /^\$\d/u;
 /** The agent's name as OpenCode prints it (`Build`, `Plan`, `Default`). */
 const MINI_AGENT = /^[A-Z][\w-]*(?: [A-Z][\w-]*){0,2}$/u;
 const MINI_VARIANT = /^(.*?) \[([\w.-]+)\]$/u;
+const COLUMN_GAP = /\S\s{2,}\S/u;
 
 /** `mini`'s status row, or `null` when `text` is not one. */
 export function openCodeMiniRow(text: string): OpenCodeMiniRow | null {
   const row = text.trim();
-  if (!row || BANNER.test(row)) return null;
+  // Mini joins its groups with ` · ` alone; a two-space gap is the full TUI's
+  // footer, whose background-shell group carries a ` · ` too (`↓ 1 shell ·
+  // 36.0K (28%)`) and once read as the model.
+  if (!row || BANNER.test(row) || COLUMN_GAP.test(row)) return null;
   const busy = MINI_BUSY.exec(row);
   const rest = busy ? row.slice(busy[0].length) : row;
   if (busy && !rest) return { busy: true };
@@ -262,6 +266,11 @@ export function openCodeMiniRow(text: string): OpenCodeMiniRow | null {
  * is anchored to the row's end — a wide pane draws the session's sidebar to
  * the right of the composer. */
 const FULL_FOOTER = /\b(?:ctrl|alt|super|meta|shift)\+\S+\s+commands\b|\besc\s+exit shell mode\b/iu;
+/** The same row in a pane too narrow for the palette key (a phone's width):
+ * the spinner — a run of glyphs, where mini's is one — and the interrupt hint,
+ * or the folder column with the context after it. Loose on its own; the
+ * caller reads it only right under the composer. */
+const NARROW_FOOTER = /^\s*(?:[^\p{L}\p{N}\s]{2,}\s+esc (?:again to )?interrupt\b|(?:~|\/|[A-Za-z]:[\\/])\S*\s{2,}\d+(?:\.\d+)?[KM]?\s*\(\d{1,3}%\))/u;
 /** The composer's agent row: the agent in title case, `auto` in auto
  * permission mode, then ` · ` and the model phrase, and ` · ` and the variant.
  * Shell mode prints `Shell` alone. Only its first column is read: anything two
@@ -328,7 +337,7 @@ function footerFolder(text: string): { path?: string; branch?: string } {
 
 /** The row under the full TUI's composer, or `null` when the row is not it. */
 export function openCodeFullFooter(text: string): OpenCodeFooter | null {
-  if (!FULL_FOOTER.test(text)) return null;
+  if (!FULL_FOOTER.test(text) && !NARROW_FOOTER.test(text)) return null;
   const footer: OpenCodeFooter = { busy: /(?:^|\s)esc (?:again to )?interrupt\b/u.test(text) };
   const context = contextLeft(text);
   if (context) footer.context = context;
@@ -941,6 +950,16 @@ function walkKeys(page: OpenCodePickerPage): string[] {
   return Array.from({ length: Math.max(1, Math.floor(page.rows.length / 3)) }, () => WALK_DOWN);
 }
 
+/** What a walk needs to know of one CLI's picker: the list its rows make
+ * (`prompt`, of the frame alone when `rows` is left out) and the keys of one
+ * step down it. OpenCode's is the default; Copilot's is `COPILOT_WALK`. */
+export interface PickerWalkShape<P extends OpenCodePickerPage> {
+  prompt(page: P, rows?: readonly OpenCodePickerRow[]): SelectPrompt;
+  keys(page: P): string[];
+}
+
+const OPENCODE_WALK: PickerWalkShape<OpenCodePickerPage> = { prompt: openCodePickerPrompt, keys: walkKeys };
+
 /**
  * Lists the whole of OpenCode's picker, not the slice its frame shows: walks
  * the highlight down with ↓ — nothing is picked, and the search field never
@@ -949,8 +968,8 @@ function walkKeys(page: OpenCodePickerPage): string[] {
  * (`hold`) before its own keys go in, and keys sent before those are harmless:
  * typing into the search field moves the highlight to the first match.
  */
-export class OpenCodePickerWalk {
-  private page: OpenCodePickerPage | null = null;
+export class OpenCodePickerWalk<P extends OpenCodePickerPage = OpenCodePickerPage> {
+  private page: P | null = null;
   private rows: OpenCodeWalkRows | null = null;
   private seen = "";
   private still = 0;
@@ -966,14 +985,16 @@ export class OpenCodePickerWalk {
    * highlight off the match it typed, and Enter took the row below (`Claude
    * Opus 5.5` answered as `Claude Opus 5.5 Fast`). `changed` says the list
    * grew or the walk ended without a new frame (a caller that reads only on
-   * frames). */
+   * frames). `shape` is the picker's (`PickerWalkShape`), OpenCode's
+   * unless given. */
   constructor(
     private readonly send: (keys: string[], live: () => boolean) => void,
     private readonly changed: () => void = () => {},
+    private readonly shape: PickerWalkShape<P> = OPENCODE_WALK,
   ) {}
 
   /** The picker the screen shows now, or null when it shows none. */
-  read(page: OpenCodePickerPage | null): void {
+  read(page: P | null): void {
     if (!page) {
       this.reset();
       return;
@@ -995,10 +1016,10 @@ export class OpenCodePickerWalk {
   prompt(): SelectPrompt | null {
     const page = this.page;
     if (!page) return null;
-    if (!this.rows) return openCodePickerPrompt(page);
+    if (!this.rows) return this.shape.prompt(page);
     const rows = walkedRows(this.rows);
-    if (this.held && within(rows, page.rows) < 0) return openCodePickerPrompt(page);
-    const prompt = openCodePickerPrompt(page, rows);
+    if (this.held && within(rows, page.rows) < 0) return this.shape.prompt(page);
+    const prompt = this.shape.prompt(page, rows);
     return this.walking() ? { ...prompt, hidden: 1 } : prompt;
   }
 
@@ -1034,7 +1055,7 @@ export class OpenCodePickerWalk {
     }
     this.steps += 1;
     const epoch = this.epoch;
-    this.send(walkKeys(this.page), () => this.epoch === epoch);
+    this.send(this.shape.keys(this.page), () => this.epoch === epoch);
     this.timer = setTimeout(() => {
       this.timer = null;
       this.still += 1;
@@ -1160,6 +1181,7 @@ export function readOpenCodeNotice(lines: readonly PickerLine[]): SelectPrompt |
       current: 0,
       title,
       body,
+      untested: "agents.opencode.notice",
       start: footer,
       question: footer,
       context: footer,

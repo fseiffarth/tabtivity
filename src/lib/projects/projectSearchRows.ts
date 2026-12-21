@@ -1,23 +1,46 @@
 import type { ProjectBox, ProjectEntry } from "../../types";
 import { formatRemoteTarget, resolveLocalMirror } from "../../types";
 import { projectDirectory } from "./scaffold";
+import { projectCategories } from "../theme/categoryColor";
+import { parseTagQuery, tagCounts, tagsMatch } from "../../../shared/projectTags";
 
-/** One result of the project search: a project, a box, or "All projects" (the
- *  way out of a box slice, offered only while one is sliced). Shared by the
- *  header's `ProjectSearch` and steering's jump overlay. */
+/** One result of the project search: a project, a box, a tag (picking it
+ *  turns on the strip's tag filter), or "All projects" (the way out of a box
+ *  slice, offered only while one is sliced). Shared by the header's
+ *  `ProjectSearch` and steering's jump overlay. */
 export type SearchRow =
   | { kind: "project"; project: ProjectEntry }
   | { kind: "box"; box: ProjectBox }
+  | { kind: "tag"; tag: string; count: number }
   | { kind: "all" };
 
-/** A row's name as listed: the project's or box's, or `allProjectsLabel`. */
+/** A row's name as listed: the project's, box's or tag's (with its `#`), or
+ *  `allProjectsLabel`. */
 export function searchRowName(row: SearchRow, allProjectsLabel: string): string {
-  return row.kind === "all" ? allProjectsLabel : row.kind === "box" ? row.box.name : row.project.name;
+  switch (row.kind) {
+    case "all":
+      return allProjectsLabel;
+    case "box":
+      return row.box.name;
+    case "tag":
+      return `#${row.tag}`;
+    default:
+      return row.project.name;
+  }
 }
 
-/** A row's id within one list, unique across projects and boxes. */
+/** A row's id within one list, unique across projects, boxes and tags. */
 export function searchRowId(row: SearchRow): string {
-  return `${row.kind}-${row.kind === "box" ? row.box.id : row.kind === "project" ? row.project.id : "all"}`;
+  switch (row.kind) {
+    case "all":
+      return "all-all";
+    case "box":
+      return `box-${row.box.id}`;
+    case "tag":
+      return `tag-${row.tag.toLowerCase()}`;
+    default:
+      return `project-${row.project.id}`;
+  }
 }
 
 /** Location line(s) shown under a project's name — and the text the query is
@@ -36,7 +59,11 @@ export function searchPaths(project: ProjectEntry): { label?: string; path: stri
   return dir ? [{ path: dir }] : [];
 }
 
-function matchesQuery(project: ProjectEntry, q: string): boolean {
+/** Whether a project answers the query: by its tags alone after a `#`
+ *  (`tagOnly`), else by its name, a place it lives in, or a tag. */
+function matchesQuery(project: ProjectEntry, q: string, tagOnly = false): boolean {
+  if (tagsMatch(projectCategories(project), q)) return true;
+  if (tagOnly) return false;
   return (
     project.name.toLowerCase().includes(q) ||
     searchPaths(project).some((loc) => loc.path.toLowerCase().includes(q))
@@ -49,10 +76,12 @@ export function memberNames(box: ProjectBox, byId: ReadonlyMap<string, ProjectEn
 }
 
 /**
- * The search's rows for `query`. Typed: open projects, boxes (by name or a
- * member's name), inactive projects, then "All projects" while its name starts
- * with the query. Nothing typed: "All projects" and the boxes (steering's jump
- * box asks `jumpStartRows` instead).
+ * The search's rows for `query`. Typed: open projects, the tags whose name
+ * holds the query, boxes (by name or a member's name), inactive projects, then
+ * "All projects" while its name starts with the query. A query starting with
+ * `#` searches tags only: the tag rows lead, then the projects carrying a
+ * matching tag, and no box. Nothing typed: "All projects" and the boxes
+ * (steering's jump box asks `jumpStartRows` instead).
  */
 export function projectSearchRows({
   projects,
@@ -68,8 +97,24 @@ export function projectSearchRows({
   sliced: boolean;
   allProjectsLabel: string;
 }): SearchRow[] {
-  const q = query.trim().toLowerCase();
+  const { text: q, tagOnly } = parseTagQuery(query);
   const byId = new Map(projects.map((p) => [p.id, p]));
+  // Tags by name; a bare `#` lists every tag.
+  const tagRows: SearchRow[] =
+    q || tagOnly
+      ? tagCounts(projects.map((p) => projectCategories(p)))
+          .filter((row) => !q || row.tag.toLowerCase().includes(q))
+          .map(({ tag, count }) => ({ kind: "tag", tag, count }))
+      : [];
+  if (tagOnly) {
+    const tagged = (open: boolean): SearchRow[] =>
+      projects
+        .filter((p) => (p.status !== "inactive") === open && (!q || matchesQuery(p, q, true)))
+        .filter((p) => q || projectCategories(p).length > 0)
+        .sort((a, b) => a.position - b.position)
+        .map((project) => ({ kind: "project", project }));
+    return [...tagRows, ...tagged(true), ...tagged(false)];
+  }
   const openRows: SearchRow[] = q
     ? projects
         .filter((p) => p.status !== "inactive" && matchesQuery(p, q))
@@ -97,7 +142,7 @@ export function projectSearchRows({
     .filter((p) => p.status === "inactive" && matchesQuery(p, q))
     .sort((a, b) => a.position - b.position)
     .map((project) => ({ kind: "project", project }));
-  return [...openRows, ...boxRows, ...inactiveRows, ...allRows];
+  return [...openRows, ...tagRows, ...boxRows, ...inactiveRows, ...allRows];
 }
 
 /**

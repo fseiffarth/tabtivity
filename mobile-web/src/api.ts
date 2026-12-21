@@ -1,5 +1,6 @@
 import type { DocStatus } from "../../src/lib/projects/docStatus";
 import type { Mark, MarkTick } from "./markup/layer";
+import { MARKUP_ID, type MarkupChange, type MarkupObject, type MarkupSaved, type MarkupSummary, type MarkupTransport } from "./markup/object";
 import { appleTouchDevice } from "./platform";
 import { noteProjectLabels } from "./offline/labels";
 import { storageKey } from "../../src/lib/brand";
@@ -23,7 +24,7 @@ export type ProjectHost = "local" | "remote" | "container" | "vm";
  * agents alone (a remote project's shell would run on the remote host), or
  * nothing. Absent from an older desktop is `all`. */
 export type CreateVerdict = "all" | "agents" | "none";
-export interface ProjectRow { id: string; label: string; status: string; kind?: ScopeKind; host?: ProjectHost; /** A `remote` project that keeps no copy on the desktop: its tabs run and its files live on its machines alone. Absent otherwise. */ remote_only?: boolean; /** The project is set to Local models only: the ＋ sheet offers the local model's agents and shells, no cloud rows. Absent otherwise (and from an older host). */ local_models_only?: boolean; /** With `local_models_only`: Cut network is on. Absent otherwise. */ cut_network?: boolean; live_sessions: number; /** Its listed tabs whose session is not running (open on the desktop, ended or not started); absent at zero and from an older host. */ inactive_sessions?: number; /** How many of its agent tabs are working, waiting on a decision, or done; absent when none is. */ agents?: AgentCounts; last_activity?: number; /** Root only: staged root-agent proposals awaiting a decision — which is made at the desk, never here. */ pending_reviews?: number; git?: GitDot; /** A box row only: the row ids of its member projects this phone may list, in the box's order (Home's box layout); absent from an older host. */ members?: string[]; /** A box's detail only: the members a tab can start in (`places` — the opaque id a create names back as `place`, the member's name, `copy` for a local copy of a remote project), and how many other members are no place. Absent from the list, from a box with none and from an older host. */ places?: PlaceRow[]; places_hidden?: number }
+export interface ProjectRow { id: string; label: string; status: string; kind?: ScopeKind; host?: ProjectHost; /** A `remote` project that keeps no copy on the desktop: its tabs run and its files live on its machines alone. Absent otherwise. */ remote_only?: boolean; /** The project is set to Local models only: the ＋ sheet offers the local model's agents and shells, no cloud rows. Absent otherwise (and from an older host). */ local_models_only?: boolean; /** With `local_models_only`: Cut network is on. Absent otherwise. */ cut_network?: boolean; live_sessions: number; /** Its listed tabs whose session is not running (open on the desktop, ended or not started); absent at zero and from an older host. */ inactive_sessions?: number; /** How many of its agent tabs are working, waiting on a decision, or done; absent when none is. */ agents?: AgentCounts; last_activity?: number; /** Root only: staged root-agent proposals awaiting a decision — which is made at the desk, never here. */ pending_reviews?: number; git?: GitDot; /** A box row only: the row ids of its member projects this phone may list, in the box's order (Home's box layout); absent from an older host. */ members?: string[]; /** A box's detail only: the members a tab can start in (`places` — the opaque id a create names back as `place`, the member's name, `copy` for a local copy of a remote project), and how many other members are no place. Absent from the list, from a box with none and from an older host. */ places?: PlaceRow[]; places_hidden?: number; /** A project row only: its tags, for the tag dots, the tag filter and the search. Absent when none and from an older host. */ tags?: string[] }
 /** One member of a box a tab can start in (`ProjectRow.places`). */
 export interface PlaceRow { id: string; name: string; copy?: true }
 export type AgentStatus = "working" | "question" | "interrupted" | "done";
@@ -135,6 +136,46 @@ export async function getGitOverview(projectId: string, signal?: AbortSignal): P
     throw reason;
   }
 }
+/** A project's tab messages and file claims, read-only (`protocol::MobileBoard`):
+ * tabs are this phone's public tab ids (null: a tab it does not see), texts
+ * are already masked by the host. The round counter and Stop are the
+ * desktop's. */
+export interface BoardTab { id: string; label: string }
+export interface BoardEvent { event: string; tab: string | null; paths?: string[]; status?: string }
+export interface BoardMessage {
+  id: string;
+  kind: "tab" | "user" | "host";
+  from: string | null;
+  to: string | null;
+  board: boolean;
+  atMs: number;
+  replyTo: string | null;
+  text: string;
+  event?: BoardEvent;
+  readBy: string[];
+  read: boolean;
+}
+export interface BoardClaim { tab: string; paths: string[]; note?: string; atMs: number }
+export interface MobileBoard {
+  on: boolean;
+  available: boolean;
+  tabs: BoardTab[];
+  messages: BoardMessage[];
+  claims: BoardClaim[];
+}
+
+/** The project's Board, read by the phone host from the project's mailbox file
+ * (window open or not). A host older than the route answers a bodiless 404 —
+ * `{ outdated: true }`. */
+export async function getBoard(projectId: string, signal?: AbortSignal): Promise<MobileBoard | { outdated: true }> {
+  try {
+    return await api<MobileBoard>(`/api/v1/projects/${encodeURIComponent(projectId)}/board`, { signal });
+  } catch (reason) {
+    if (reason instanceof ApiError && reason.status === 404 && reason.code === "request_failed") return { outdated: true };
+    throw reason;
+  }
+}
+
 /** One file of the Diverged list. `id` names it to the routes below; `path`
  * is display text. */
 export interface DivergedRow {
@@ -1151,6 +1192,8 @@ export interface StepFacts {
   /** The lines an edit or write added and removed. */
   added?: number;
   removed?: number;
+  /** An edit or write that made a new file, where the CLI's record says so. */
+  created?: boolean;
   /** A search's hits (matches, or the files a glob listed). */
   matches?: number;
   /** A shell call's exit code. */
@@ -1166,15 +1209,31 @@ export interface StepFacts {
   /** On the first step a read kept of a long run: the earlier calls of that
    * run it left out. */
   dropped?: number;
+  /** On a step whose `detail` is not all it gave back: the CLI's call id the
+   * desktop Chat reads the whole output by (`agent_tab_step_output`). Never
+   * on the phone's reads. */
+  full?: string;
+  /** A message to another tab (`tabs_send`): where it went, `all` for every
+   * tab, else the tab's label. */
+  to?: string;
+}
+
+/** What `agent_tab_step_output` answers: a call's whole output, or its last
+ * 512 KiB when `cut`. */
+export interface StepOutput {
+  text: string;
+  cut: boolean;
 }
 
 export interface TranscriptEntry {
   /** `interrupted`: the user cut the turn off; `text` is the CLI's own words.
-   * `thinking`: the model's reasoning, only in the read of a local-model
-   * OpenCode tab (`agent_tab_transcript`'s `thinking`), drawn folded.
-   * `step`: one tool call of that same read — `role` the tool, `text` what it
-   * worked on (a project-relative path, a pattern, a shell call's own
-   * description, never its command), `running`/`error` its state. */
+   * `thinking`: the model's reasoning where the CLI writes it out (a
+   * local-model OpenCode tab, Claude, Codex's summaries), only in the chats'
+   * read (`agent_tab_transcript`'s `thinking`), drawn folded.
+   * `step`: one tool call of that same read — `role` the tool in OpenCode's
+   * vocabulary (`read`, `edit`, `bash`, …), `text` what it worked on (a
+   * project-relative path, a pattern, a shell call's description or first
+   * command line — masked on the phone), `running`/`error` its state. */
   kind: "prompt" | "answer" | "agent" | "interrupted" | "thinking" | "step";
   text: string;
   /** On a slash-command `prompt`: what it left set, as the CLI confirmed it
@@ -1223,6 +1282,13 @@ export interface TranscriptEntry {
   /** On an `agent`: a Claude `Workflow` run, not one subagent — its handle
    * opens the run's agents as entries, and nothing can be typed to it. */
   workflow?: boolean;
+  /** On an `agent`: a helper the tab asked for (`tabs_helper`): a session of
+   * another CLI or model that is no tab, read through its own CLI. It takes
+   * words on the desktop only. */
+  helper?: boolean;
+  /** On a `helper`: its turn waits on the user's decision (its CLI's own hook
+   * said so). Absent when it does not or its CLI reports no turn state. */
+  decision?: boolean;
   /** On an `agent`: the linked worktree it works in (Claude's
    * `isolation: "worktree"`, or the one the session was in when it spawned
    * it); absent in the project folder's own checkout. */
@@ -1451,6 +1517,12 @@ export interface ChatChange {
   at?: string;
   cut?: boolean;
   moved_to?: string;
+  /** Recorded around a shell command, not by an editing tool: another
+   * process's edit made meanwhile can be in it. */
+  shell?: boolean;
+  /** The shell command does not name the file: most likely another process's
+   * edit. The Files list leaves it out; Diffs lists it. */
+  unnamed?: boolean;
   /** The file as the library rows it now, to open it by; absent for one the
    * library would not list: deleted since, in a worktree, a box's. */
   file?: PhoneMarkupFile;
@@ -1682,6 +1754,9 @@ export interface OutboxFile {
    * only for a file it would list: the viewer then reads and marks up that
    * file itself, so its marks are the drawer's (`OutboxViewer`). */
   file_row?: PhoneMarkupFile;
+  /** The file has an open markup object: `needs` while a question or ticked
+   * marks wait on the reader (`docs/markup_objects_plan.md` §2.5). */
+  markup?: "open" | "needs";
 }
 
 /** The name a file is shown, saved and shared as: an outbox leaf without the
@@ -1804,14 +1879,21 @@ export interface ProjectFileEntry {
   token: string; name: string; kind: string; size: number; modified: number; created?: number; ignored?: boolean
   /** A folder's item count, `MAX_ENTRIES + 1` (501) meaning "500+"; missing = unknown (not counted, or an older host) — never render it as 0. */
   items?: number
+  /** The file has an open markup object: `needs` while a question or ticked
+   * marks wait on the reader (`docs/markup_objects_plan.md` §2.5). */
+  markup?: "open" | "needs"
 }
 /** `uploads`: whether **Upload here** may add files to this folder — the
  * desktop's "Phone may add files to projects" switch is on and no folder on
  * the way down starts with a dot. An older desktop omits it (no uploads).
  * `remarks`: whether the PDF reader's **Remarks** may write into a PDF of the
- * project ("Phone may write remarks into PDFs"); omitted by an older desktop. */
+ * project ("Phone may write remarks into PDFs"); omitted by an older desktop.
+ * `decks`: whether a deck sidecar (`*.tabdeck.json`) of this folder opens as
+ * the touch editor — the desktop's deck presenter experiment and the project
+ * files are on; omitted by an older desktop and always false on the remote
+ * side, where a deck stays its JSON text. Saving it also needs `uploads`. */
 export interface ProjectFileListing {
-  entries: ProjectFileEntry[]; truncated: boolean; uploads?: boolean; remarks?: boolean
+  entries: ProjectFileEntry[]; truncated: boolean; uploads?: boolean; remarks?: boolean; decks?: boolean
   /** git could not say which rows it ignores, so ignored ones sit among the rest. Missing when it could, or from an older desktop. */
   git_unread?: boolean
   /** The project root's catalog docs and the state each is in (the desktop tree's "Project docs" group; names only, in the catalog's order). Root of this computer's side only; missing in any folder, on the remote side, from an older desktop, or when the read timed out — the plain group then. A ghost row is `state === "missing" && creatable`. */
@@ -1995,6 +2077,113 @@ export async function saveRemarks(projectId: string, token: string, body: { size
   return answer.file;
 }
 
+/** `GET /api/v1/projects/{id}/files/deck?f=<token>` — a deck sidecar and what
+ * it draws (`deck.rs`). `text` is the file as written (the phone parses it
+ * with `parseDeck`); `version` is the SHA-256 hex of those bytes, which
+ * `saveDeckFile` hands back so the desktop saves only over the file the phone
+ * read. `base` is the base PDF's files row (null: none, not a PDF, or not
+ * found) and `assets` the images the deck's objects draw, keyed by the `src`
+ * the deck wrote — both are ordinary rows the phone loads through
+ * `viewerFileUrl`, never paths. Errors (`ApiError.code`): `files_off`,
+ * `project_not_found`, `files_unavailable`, `decks_off` (the experiment is off
+ * on the desktop), `file_not_found`, `unsupported` (not a deck's name; 415),
+ * `file_too_large` (over 4 MiB; 413 — show the text view), `timeout`. */
+export interface DeckFileRead {
+  text: string; version: string; base: ProjectFileEntry | null; assets: Record<string, ProjectFileEntry>
+}
+export async function readDeckFile(projectId: string, token: string, signal?: AbortSignal): Promise<DeckFileRead> {
+  const answer = await api<Partial<DeckFileRead>>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/files/deck?f=${encodeURIComponent(token)}`,
+    { signal },
+    MARKUP_TIMEOUT,
+  );
+  if (typeof answer.text !== "string" || typeof answer.version !== "string") throw new ApiError(200, "malformed_response");
+  return { text: answer.text, version: answer.version, base: answer.base ?? null, assets: answer.assets ?? {} };
+}
+
+/** The largest deck the desktop reads or writes (`deck::MAX_DECK`, bytes of
+ * UTF-8): a bigger text is not sent — the save would be refused with 413. */
+export const MAX_DECK_FILE = 4 * 1024 * 1024;
+
+/** What a deck save answers: the new `version` (the next save names it) and
+ * the file's fresh row (token, size, modified). */
+export interface DeckFileSaved { version: string; file: ProjectFileEntry }
+
+/** `POST /api/v1/projects/{id}/files/deck?f=<token>&version=<hex>` — saves the
+ * deck over its own file, the **raw deck text as the body** (what
+ * `serializeDeck` writes), provided the file's bytes still hash to `version`
+ * (the one `readDeckFile` or the last save answered). Needs the deck
+ * experiment and "Phone may add files to projects" (`listing.uploads`). Never
+ * creates a file and writes only a deck's own name. Errors (`ApiError.code`,
+ * status): `file_changed` (409 — the file changed since the phone read it: stop
+ * saving, offer Reload), `uploads_off` (403 — the switch is off, or a
+ * dot-folder), `decks_off` (404), `file_not_found` (404 — gone, or a link),
+ * `unsupported` (415), `invalid` (400 — not a deck object with a numeric
+ * `version` and a `slides` array, or a malformed version), `file_too_large`
+ * (413), `deck_failed` (500 — the write failed and the old bytes were put
+ * back), `invalid_origin` (403), `files_off`, `project_not_found`, `timeout`,
+ * `offline`. A failed save left the file as it was, so it may be retried. */
+export async function saveDeckFile(projectId: string, token: string, version: string, text: string): Promise<DeckFileSaved> {
+  const answer = await api<Partial<DeckFileSaved>>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/files/deck?f=${encodeURIComponent(token)}&version=${encodeURIComponent(version)}`,
+    { method: "POST", body: text, headers: { "Content-Type": "text/plain; charset=utf-8" } },
+    MARKUP_TIMEOUT,
+  );
+  if (typeof answer.version !== "string" || !answer.file?.token) throw new ApiError(200, "malformed_response");
+  return { version: answer.version, file: answer.file };
+}
+
+/** The five presses a clicker may send; never end, goto or the grid. `next` /
+ * `prev` are the presenter's Space / ← (a build step, else a slide);
+ * `next_slide` / `prev_slide` its ↓ / ↑; `black` its B. */
+export type PresentAction = "next" | "prev" | "next_slide" | "prev_slide" | "black"
+
+/** One talk a deck presenter runs on the desktop (`protocol::MobilePresentTalk`).
+ * `id` is opaque and lives as long as the presenter does; `name` is the deck's
+ * leaf name. `slide` / `total` count the talk's frames (what the presenter's
+ * header counts), `step` / `steps` the build step of the slide,
+ * `overlay` / `overlays` the Beamer overlay page (absent when the frame has
+ * none), `stop` the stop index to echo as `from`. `notes` is the current
+ * slide's speaker notes (at most 8 KiB, control characters stripped; newlines
+ * kept). `black`: the screen is blanked. `elapsedMs` / `paused`: the talk's
+ * clock as of the answer — tick it locally between polls. */
+export interface PresentingTalk {
+  /** `folder`: the deck's folder name, only when two running talks share `name`. */
+  id: string; name: string; folder?: string; slide: number; total: number; step: number; steps: number
+  overlay?: number; overlays?: number; stop: number; notes: string; black: boolean; elapsedMs: number; paused: boolean
+}
+
+/** `GET /api/v1/projects/{id}/presenting` — the talks of this project a deck
+ * presenter runs in the desktop window right now (none: `talks` is empty).
+ * Cheap while idle: the sidecar answers `{ talks: [] }` without asking the
+ * window whenever the deck experiment is off. `desktop_available: false`: no
+ * desktop window is open. Errors: `project_not_found`, `files_off`,
+ * `files_unavailable` (a box or the root console), `desktop_unavailable`
+ * (503). A caller that only decorates a screen treats any error as no talks.
+ * `deckToken` (the open deck's files token) narrows the answer to that very
+ * file's talks, so same-named decks in other folders never match. */
+export async function listPresenting(projectId: string, signal?: AbortSignal, deckToken?: string): Promise<{ talks: PresentingTalk[]; desktop_available?: boolean }> {
+  const only = deckToken ? `?f=${encodeURIComponent(deckToken)}` : "";
+  const answer = await api<{ talks?: PresentingTalk[]; desktop_available?: boolean }>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/presenting${only}`,
+    { signal },
+  );
+  return { talks: Array.isArray(answer.talks) ? answer.talks : [], desktop_available: answer.desktop_available };
+}
+
+/** `POST /api/v1/projects/{id}/presenting/{talk}/step` — one clicker press for
+ * a talk `listPresenting` named. `from` is the talk's `stop` as the phone saw it:
+ * the presenter then moves only if it still stands there, so a double tap or a
+ * retry moves one stop, not two. Errors: `not_presenting` (404 — the talk ended
+ * or is another project's: stop and say so), `desktop_unavailable` (503),
+ * `decks_off` (404), `invalid_request` (400), `invalid_origin`. */
+export async function stepPresenting(projectId: string, talk: string, action: PresentAction, from?: number): Promise<void> {
+  await api<{ seen: boolean }>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/presenting/${encodeURIComponent(talk)}/step`,
+    { method: "POST", body: JSON.stringify(from === undefined ? { action } : { action, from }) },
+  );
+}
+
 /** `DELETE …/outbox/{name}` — drop one of those files. The sidecar deletes
  * only a leaf its own listing handed out, and the route carries the
  * exact-origin check every mutating one does; the caller drops the row it
@@ -2076,7 +2265,14 @@ export interface MarkupPageBody { n: number; size: [number, number]; marks: Mark
  * ticks (`markup_done`, `docs/done/markup_tick_approve_plan.md`); `origin`
  * `viewer` when the markup view has no agent chat to send to, so the prompt
  * tells the agent to ask only through `markup_ask` (absent = `chat`). */
-export interface MarkupBody { source: MarkupSource; pages: MarkupPageBody[]; picture?: string; instruction?: string; ask?: number; mode?: MarkupMode; round?: string; origin?: MarkupOrigin }
+export interface MarkupBody {
+  source: MarkupSource; pages: MarkupPageBody[]; picture?: string; instruction?: string; ask?: number; mode?: MarkupMode; round?: string; origin?: MarkupOrigin;
+  /** The file's markup object as it is after this Submit (the marks moved to
+   * the sent side, the message gone): the host writes it with the round in
+   * one patch (`docs/markup_objects_plan.md` §2.3). `base` null for a file
+   * with no object yet. */
+  markup?: { base: number | null; change: MarkupChange };
+}
 /** Where a markup round was started: an agent tab's chat, or a viewer whose
  * reader is looking at the PDF rather than the chat (`markup::Origin`). */
 export type MarkupOrigin = "chat" | "viewer";
@@ -2088,7 +2284,14 @@ export type MarkupMode = "apply" | "list";
  * an `undo` snapshot id — and `noUndo` why an asked-for `apply` runs as
  * `list` (`not_git`, `no_git`, `too_big`, `filtered`, `git_failed`, `remote`,
  * `not_pdf`). An older desktop answers neither: a `list` round. */
-export interface MarkupAnswer { prompt: string; marked?: string | null; mode?: MarkupMode; undo?: string | null; noUndo?: string | null }
+export interface MarkupAnswer {
+  prompt: string; marked?: string | null; mode?: MarkupMode; undo?: string | null; noUndo?: string | null;
+  /** The round was recorded on the file's markup object `id` at `rev`;
+   * `saved` whether the Submit's `markup` change went in with it (false: the
+   * object moved on meanwhile — the view writes it again). Absent from an
+   * older host, or when the object could not be written (the Submit stands). */
+  markup?: { id: string; rev: number; saved: boolean };
+}
 /** A bake of a long PDF takes a while on the desktop (its own deadline is 20 s). */
 const MARKUP_TIMEOUT = 60_000;
 
@@ -2177,8 +2380,12 @@ export interface PhoneMarkupQuestion {
 /** The project file an ask is about, as the files drawer rows it — sealed by
  * the sidecar for the Focus banner (`protocol::MobileMarkupFile`). `place` is
  * its folder trail, `folder` its folder's token (none at the root). */
-export interface PhoneMarkupFile { token: string; name: string; kind: string; size: number; modified: number; folder?: string; place: string }
-export interface PhoneMarkupAsk { id: string; file_name?: string; file_row?: PhoneMarkupFile; questions: PhoneMarkupQuestion[] }
+export interface PhoneMarkupFile {
+  token: string; name: string; kind: string; size: number; modified: number; folder?: string; place: string;
+}
+/** `tab`: the public id of the agent tab that asked (a markup object's
+ * questions, `…/markups/{id}/questions`); absent from the tab-scoped route. */
+export interface PhoneMarkupAsk { id: string; file_name?: string; file_row?: PhoneMarkupFile; questions: PhoneMarkupQuestion[]; tab?: string | null }
 /** One question's answer: option indices and/or a typed **Other…**. */
 export interface PhoneMarkupAnswer { options: number[]; other?: string }
 
@@ -2232,6 +2439,146 @@ export function answerMarkupQuestions(tabId: string, askId: string, answers: Pho
 /** `POST /api/v1/tabs/{id}/markup/dismiss` — **Answer in chat instead**. */
 export function dismissMarkupQuestions(tabId: string, askId: string): Promise<unknown> {
   return api(`${markupBase(tabId)}/dismiss`, { method: "POST", body: JSON.stringify({ ask_id: askId }) });
+}
+
+// ── Markup objects (`docs/markup_objects_plan.md` §2.5) ─────────────────────
+// One project-wide object per marked file, kept on the desktop machine and
+// read and written by every view of the file, the phone's too. A file is
+// named only by its sealed files token or an outbox leaf (`source`); what
+// comes back is a handle (`mk-…`), a leaf and — where this phone may open
+// the file — its row.
+
+/** A markup object as the phone gets it: no paths, its own file row (or
+ * null where this phone may not open the file). */
+/** `file`: the drawer's row of a project file (null while the drawer is off,
+ * or for an outbox copy); `outbox`: an outbox copy's stamped leaf (else null),
+ * the `outbox:<leaf>` source it opens by. Ticks come without `by`. */
+export type MobileMarkupObject = MarkupObject<PhoneMarkupFile | null> & { fileName?: string; outbox?: string | null };
+/** A row of a project's open markups (`GET …/markups`), with `outbox` as the
+ * object's. */
+export type MobileMarkupSummary = MarkupSummary<PhoneMarkupFile | null> & { outbox: string | null };
+/** What `GET /api/v1/markups/attention` says per project: open questions and
+ * ticked marks waiting for approval. */
+export type MarkupAttentionCounts = { asks: number; ticked: number };
+
+/** The `source` query a markup route names its file by: `files:<token>` or
+ * `outbox:<leaf>`. */
+export function markupSourceParam(source: MarkupSource): string {
+  return "files" in source ? `files:${source.files}` : `outbox:${source.outbox}`;
+}
+
+function markupsBase(projectId: string): string {
+  return `/api/v1/projects/${encodeURIComponent(projectId)}/markups`;
+}
+
+const count = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0);
+
+/** One summary row as this build reads it, or null. A row naming no handle,
+ * no file name or no revision is dropped; counts default to zero. */
+function readSummary(value: unknown): MobileMarkupSummary | null {
+  if (!value || typeof value !== "object") return null;
+  const row = value as Partial<MobileMarkupSummary>;
+  if (typeof row.id !== "string" || !MARKUP_ID.test(row.id) || typeof row.fileName !== "string" || typeof row.rev !== "number") return null;
+  const rounds = Array.isArray(row.rounds)
+    ? row.rounds.filter((round): round is MobileMarkupSummary["rounds"][number] => !!round && typeof round === "object"
+      && typeof round.id === "string" && typeof round.at === "string" && (round.state === "out" || round.state === "done" || round.state === "undone"))
+      .map((round) => ({ id: round.id, at: round.at, state: round.state, tab: typeof round.tab === "string" ? round.tab : null }))
+    : [];
+  const file = row.file && typeof row.file === "object" && typeof row.file.token === "string" && typeof row.file.name === "string" ? row.file : null;
+  return {
+    id: row.id,
+    kind: row.kind === "image" || row.kind === "model" ? row.kind : "pdf",
+    file,
+    fileName: row.fileName,
+    missing: row.missing === true,
+    rev: row.rev,
+    updated: typeof row.updated === "string" ? row.updated : "",
+    unsent: count(row.unsent),
+    sent: count(row.sent),
+    ticked: count(row.ticked),
+    asks: count(row.asks),
+    rounds,
+    outbox: typeof row.outbox === "string" && row.outbox ? row.outbox : null,
+  };
+}
+
+/** `GET /api/v1/projects/{p}/markups` — the project's open markups. */
+export async function listMarkups(projectId: string, signal?: AbortSignal): Promise<MobileMarkupSummary[]> {
+  const { markups } = await api<{ markups?: unknown }>(markupsBase(projectId), signal ? { signal } : undefined);
+  return Array.isArray(markups) ? markups.map(readSummary).filter((row): row is MobileMarkupSummary => row !== null) : [];
+}
+
+/** `GET /api/v1/projects/{p}/markups/at?source=…` — the object of the file
+ * `source` names, or null when it has none. */
+export async function readMarkupAt(projectId: string, source: string, signal?: AbortSignal): Promise<MobileMarkupObject | null> {
+  const { markup } = await api<{ markup?: MobileMarkupObject | null }>(`${markupsBase(projectId)}/at?source=${encodeURIComponent(source)}`, signal ? { signal } : undefined);
+  if (!markup || typeof markup !== "object" || typeof markup.id !== "string" || typeof markup.rev !== "number") return null;
+  return markup;
+}
+
+/** `PUT /api/v1/projects/{p}/markups/at?source=…` — one write (§1.2), the
+ * pieces changed since `base`. Refused `409 conflict` when one moved on. */
+export async function saveMarkupAt(projectId: string, source: string, base: number | null, change: MarkupChange): Promise<MarkupSaved> {
+  return api<MarkupSaved>(`${markupsBase(projectId)}/at?source=${encodeURIComponent(source)}`, { method: "PUT", body: JSON.stringify({ base, change }) });
+}
+
+/** `POST /api/v1/projects/{p}/markups/{id}/finish` — **Finish**: the object
+ * and every mark in it go, for every view and agent tab. */
+export async function finishMarkup(projectId: string, id: string): Promise<void> {
+  await api(`${markupsBase(projectId)}/${encodeURIComponent(id)}/finish`, { method: "POST" });
+}
+
+/** `POST /api/v1/projects/{p}/markups/{id}/rounds/{round}` — a round
+ * finished (`done`) or was put back (`undone`). */
+export async function setMarkupRoundState(projectId: string, id: string, round: string, state: "done" | "undone"): Promise<{ rev: number; ended: boolean }> {
+  const answer = await api<{ rev?: unknown; ended?: unknown }>(`${markupsBase(projectId)}/${encodeURIComponent(id)}/rounds/${encodeURIComponent(round)}`, { method: "POST", body: JSON.stringify({ state }) });
+  return { rev: typeof answer.rev === "number" ? answer.rev : 0, ended: answer.ended === true };
+}
+
+/** `GET /api/v1/projects/{p}/markups/{id}/questions` — the markup's open asks
+ * from every agent tab, each naming the asking tab's public id (`tab`). */
+export async function readMarkupAsks(projectId: string, id: string, signal?: AbortSignal): Promise<PhoneMarkupAsk[]> {
+  const { asks } = await api<{ asks?: unknown }>(`${markupsBase(projectId)}/${encodeURIComponent(id)}/questions`, signal ? { signal } : undefined);
+  return !Array.isArray(asks) ? [] : asks.filter((ask): ask is PhoneMarkupAsk => !!ask && typeof ask === "object"
+    && typeof (ask as PhoneMarkupAsk).id === "string" && Array.isArray((ask as PhoneMarkupAsk).questions));
+}
+
+/** `POST /api/v1/projects/{p}/markups/{id}/answer` — as the tab-scoped
+ * route: one answer per question; the desktop queues the prompt for the tab
+ * that asked. */
+export function answerMarkupAsk(projectId: string, id: string, askId: string, answers: PhoneMarkupAnswer[]): Promise<unknown> {
+  return api(`${markupsBase(projectId)}/${encodeURIComponent(id)}/answer`, { method: "POST", body: JSON.stringify({ ask_id: askId, answers }) });
+}
+
+/** `POST /api/v1/projects/{p}/markups/{id}/dismiss` — **Answer in chat instead**. */
+export function dismissMarkupAsk(projectId: string, id: string, askId: string): Promise<unknown> {
+  return api(`${markupsBase(projectId)}/${encodeURIComponent(id)}/dismiss`, { method: "POST", body: JSON.stringify({ ask_id: askId }) });
+}
+
+/** `GET /api/v1/markups/attention` — per project (public id), the open
+ * questions and ticked marks its markups wait on, for Home. */
+export async function readMarkupAttention(signal?: AbortSignal): Promise<Record<string, MarkupAttentionCounts>> {
+  const { projects } = await api<{ projects?: unknown }>("/api/v1/markups/attention", signal ? { signal } : undefined);
+  const out: Record<string, MarkupAttentionCounts> = {};
+  if (!projects || typeof projects !== "object" || Array.isArray(projects)) return out;
+  for (const [id, value] of Object.entries(projects)) {
+    if (!value || typeof value !== "object") continue;
+    const { asks, ticked } = value as Record<string, unknown>;
+    if (count(asks) || count(ticked)) out[id] = { asks: count(asks), ticked: count(ticked) };
+  }
+  return out;
+}
+
+/** The phone's `MarkupTransport` (`mobile-web/src/markup/object.ts`) for one
+ * project: a file is named by its `source` (`markupSourceParam`). */
+export function markupsTransport(projectId: string): MarkupTransport<string, PhoneMarkupFile | null, PhoneMarkupFile | null> {
+  return {
+    list: () => listMarkups(projectId),
+    read: (source) => readMarkupAt(projectId, source),
+    save: (source, base, change) => saveMarkupAt(projectId, source, base, change),
+    finish: (id) => finishMarkup(projectId, id),
+    roundState: (id, round, state) => setMarkupRoundState(projectId, id, round, state),
+  };
 }
 
 /** A file the phone sent to the desktop's global inbox: its stored name and

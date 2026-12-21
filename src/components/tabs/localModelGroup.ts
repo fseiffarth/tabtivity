@@ -33,7 +33,7 @@ export interface InstalledLocalModel {
 }
 
 /** `/api/tags` names carry an explicit tag; a setting may omit `:latest`. */
-function sameModel(listed: string, wanted: string): boolean {
+export function sameModel(listed: string, wanted: string): boolean {
   return listed === wanted || (!wanted.includes(":") && listed === `${wanted}:latest`);
 }
 
@@ -168,6 +168,7 @@ export function useLocalModelPlacement(
 const DRIVER_UNTESTED: Record<string, Pick<AddMenuEntry, "untested">> = {
   pi: { untested: "localDriver.pi" },
   cline: { untested: "localDriver.cline" },
+  copilot: { untested: "localDriver.copilot" },
 };
 
 /** Ollama says this model only embeds: it cannot run an agent at all. */

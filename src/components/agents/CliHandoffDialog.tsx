@@ -207,7 +207,7 @@ export function CliHandoffDialog({
       // resumable (kept at restart) and the Reader can find its conversation. Auto tab names cover the label.
       const { tab: spec } = newAgentTabForDraft({
         agent: pick.bin, customAgents: useSettingsStore.getState().settings?.custom_agents,
-        cwd: source.cwd || cwd, projectName: "", t,
+        cwd: source.cwd || cwd, t,
       });
       const continued = useTabsStore.getState().addTabToScope(scope, {
         ...spec, location: source.location,

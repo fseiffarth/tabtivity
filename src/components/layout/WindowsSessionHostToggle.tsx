@@ -80,7 +80,7 @@ export function WindowsSessionHostToggle() {
 }
 
 /**
- * Settings → Terminal → Persistent local sessions, wherever a local session
+ * Settings → General → Persistent local sessions, wherever a local session
  * backend exists (the caller gates that: tmux, or the Windows session host).
  * On Windows with the host on, turning it off goes through
  * `useEndHostSessionsThenSave`; on Unix it only saves, as before (tmux sessions

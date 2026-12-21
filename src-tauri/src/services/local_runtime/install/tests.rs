@@ -62,8 +62,12 @@ fn a_platform_nobody_measured_gets_a_reason_and_package_managers_are_never_offer
             assert_eq!(plan_for(kind, Platform { os, x64: true }, &root()), Answer::unsupported(WHY_INSTALL_UNMEASURED), "{kind:?} {os:?}");
         }
     }
-    assert_eq!(plan_for(RuntimeKind::OpenAiCompat, LINUX, &root()), Answer::unsupported(WHY_NO_INSTALL));
-    assert_eq!(install_dir(RuntimeKind::OpenAiCompat, &root()), None);
+    for kind in [RuntimeKind::Omlx, RuntimeKind::OpenAiCompat] {
+        for os in [Os::Linux, Os::Macos, Os::Windows] {
+            assert_eq!(plan_for(kind, Platform { os, x64: false }, &root()), Answer::unsupported(WHY_NO_INSTALL));
+        }
+        assert_eq!(install_dir(kind, &root()), None);
+    }
 }
 
 #[test]

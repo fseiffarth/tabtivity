@@ -54,6 +54,8 @@ neutral() {
   esac
 }
 
+not_neutral() { ! neutral "$1"; }
+
 is_version_file() {
   local f
   for f in "${VERSION_FILES[@]}"; do [ "$1" = "$f" ] && return 0; done
@@ -80,12 +82,13 @@ normalized_blob() {
   esac
 }
 
-content_key() {
-  local rev="$1" mode type oid path
+# A hash of the paths at <rev> that <include> admits, version bumps blanked.
+tree_key() {
+  local rev="$1" include="$2" mode type oid path
   git rev-parse -q --verify "$rev^{commit}" >/dev/null || return 1
   {
     while IFS=$' \t' read -r -d '' mode type oid path; do
-      neutral "$path" && continue
+      "$include" "$path" || continue
       if is_version_file "$path"; then
         oid="$(normalized_blob "$rev" "$path" | git hash-object --stdin)" || return 1
       fi
@@ -93,6 +96,8 @@ content_key() {
     done < <(git ls-tree -r -z --full-tree "$rev")
   } | sha256sum | cut -c1-40
 }
+
+content_key() { tree_key "$1" not_neutral; }
 
 # 0 when <commit> changes only neutral or version files (a version bump, a
 # docs commit). A merge never counts as one.
@@ -140,14 +145,19 @@ trailer_carry() {
   printf '%s' "${out% }"
 }
 
-# 0 when a green verdict for <os> on <key> exists in this repo.
-passed() {
-  local os="$1" key="$2" count
-  [ -n "$key" ] || return 1
-  count="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=ci-passed-$os-$key&per_page=30" \
+# 0 when an unexpired artifact <name> of this repo's own runs exists.
+has_artifact() {
+  local count
+  count="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$1&per_page=30" \
     --jq "[.artifacts[] | select(.expired | not)
            | select(.workflow_run.head_repository_id == $GITHUB_REPOSITORY_ID)] | length")" || return 1
   [ "${count:-0}" -gt 0 ]
+}
+
+# 0 when a green verdict for <os> on <key> exists in this repo.
+passed() {
+  [ -n "$2" ] || return 1
+  has_artifact "ci-passed-$1-$2"
 }
 
 plan() {

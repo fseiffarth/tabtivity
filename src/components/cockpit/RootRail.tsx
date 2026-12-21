@@ -17,7 +17,7 @@ import {
   useCockpitScopes,
   useDecisionsFor,
   useLoadSchedules,
-  useMarkupAsks,
+  useMarkupRefs,
   usePushRequests,
   useScheduleProposals,
 } from "./useCockpitData";
@@ -77,7 +77,7 @@ function RootRailCollapsed({
 
 /**
  * The open rail: the real `CockpitRail`, with the groups that need a read (push
- * requests, schedule proposals, markup asks). Mounted only while open, so
+ * requests, schedule proposals, markups). Mounted only while open, so
  * those loads exist only then.
  */
 function RootRailFull({ focusGroup, onCollapse }: { focusGroup: DecisionGroupId | null; onCollapse: () => void }) {
@@ -86,7 +86,7 @@ function RootRailFull({ focusGroup, onCollapse }: { focusGroup: DecisionGroupId 
   useLoadSchedules(scopes);
   const push = usePushRequests(scopes);
   const schedules = useScheduleProposals(scopes);
-  const markup = useMarkupAsks(scopes);
+  const markup = useMarkupRefs(scopes);
   const extras = useMemo(() => ({ push, schedules, markup }), [push, schedules, markup]);
   const { decisions, alerts } = useDecisionsFor(scopes, extras);
   const width = useColumnWidth(WIDTH_KEY, WIDTH_DEFAULT, 1);
@@ -156,7 +156,7 @@ export function RootRailPopover({ anchor, onClose }: { anchor: NeedsYouAnchor; o
   useLoadSchedules(scopes);
   const push = usePushRequests(scopes);
   const schedules = useScheduleProposals(scopes);
-  const markup = useMarkupAsks(scopes);
+  const markup = useMarkupRefs(scopes);
   const extras = useMemo(() => ({ push, schedules, markup }), [push, schedules, markup]);
   const { decisions, alerts } = useDecisionsFor(scopes, extras);
   return <NeedsYouPopover anchor={anchor} decisions={decisions} alerts={alerts} selected={null} onPick={pickRow} onClose={onClose} />;

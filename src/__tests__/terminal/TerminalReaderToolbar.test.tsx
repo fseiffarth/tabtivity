@@ -113,8 +113,13 @@ describe("desktop conversation toolbar", () => {
     expect(screen.getByRole("tab", { name: "Chat" }).getAttribute("aria-selected")).toBe("true");
     expect(host.querySelector(".terminal-changes")).toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: "Chat" }));
-    expect(screen.getByRole("tab", { name: "Terminal" }).getAttribute("aria-selected")).toBe("true");
+    const pill = screen.getByRole("tab", { name: "Terminal" });
+    expect(pill.getAttribute("aria-selected")).toBe("true");
     expect(screen.queryByRole("tab", { name: "Chat" })).toBeNull();
+    // Both words show, so the other view can be found; the current one leads.
+    expect(pill.textContent).toContain("Chat");
+    expect(pill.querySelector(".reader-view-flip-word.current")?.textContent).toBe("Terminal");
+    expect(pill.closest(".reader-view-tabs")?.getAttribute("data-view")).toBe("terminal");
     await act(async () => fireEvent.click(screen.getByRole("tab", { name: "Terminal" })));
     expect(screen.getByRole("textbox")).toBe(box);
     expect(box.value).toBe("keep this draft");
@@ -148,9 +153,9 @@ describe("desktop conversation toolbar", () => {
     const filesTab = screen.getByRole("tab", { name: /^Data/ }) as HTMLButtonElement;
     await waitFor(() => expect(filesTab.disabled).toBe(false));
     fireEvent.click(filesTab);
-    const option = within(screen.getByRole("listbox", { name: "Mentioned in its answers (1)" })).getByRole("option", { name: "src/result.ts" });
+    const row = within(screen.getByRole("group", { name: "Mentioned" })).getByRole("button", { name: "result.ts" });
     // Nothing picked yet: the newest file is shown.
-    expect(option.getAttribute("aria-selected")).toBe("true");
+    expect(row.getAttribute("aria-current")).toBe("true");
     expect(screen.getByTestId("file-viewer").textContent).toBe("/project/src/result.ts");
     expect(host.querySelector(".terminal-reader")?.classList.contains("panel-open")).toBe(true);
     expect(host.querySelector(".terminal-reader")?.contains(host.querySelector(".terminal-files"))).toBe(true);
@@ -162,7 +167,7 @@ describe("desktop conversation toolbar", () => {
     expect(host.querySelector(".terminal-files")).toBeNull();
   });
 
-  it("groups the Data tab's files by who brought them, as the phone does", async () => {
+  it("groups the Data tab's files as the Chat's overview does", async () => {
     entries.push(
       { kind: "prompt", text: "Read src/input.ts and src/result.ts", at: "2026-10-25T09:01:00Z" },
       { kind: "answer", text: "Updated src/result.ts", at: "2026-10-25T09:02:00Z" },
@@ -171,11 +176,9 @@ describe("desktop conversation toolbar", () => {
     const filesTab = screen.getByRole("tab", { name: /^Data/ }) as HTMLButtonElement;
     await waitFor(() => expect(filesTab.disabled).toBe(false));
     fireEvent.click(filesTab);
-    // Your prompt names both; an answer names result.ts too, so it is the answers'.
-    const named = await screen.findByRole("listbox", { name: "Mentioned in its answers (1)" });
-    expect(within(named).getAllByRole("option").map((el) => el.textContent)).toEqual(["src/result.ts"]);
-    const yours = screen.getByRole("listbox", { name: "Sent by you (1)" });
-    expect(within(yours).getAllByRole("option").map((el) => el.textContent)).toEqual(["src/input.ts"]);
+    // No step read or edited either, so both are only mentioned, newest first.
+    const named = await screen.findByRole("group", { name: "Mentioned" });
+    expect(within(named).getAllByRole("button").map((el) => el.querySelector(".reader-overview-text")?.textContent).filter(Boolean)).toEqual(["result.ts", "input.ts"]);
   });
 
   it("enables the Files tab on a link alone and lists it, opening only through onOpenUrl", async () => {
@@ -218,16 +221,16 @@ describe("desktop conversation toolbar", () => {
   });
 
   it("links a sent file no viewer shows; it opens only in the Files tab, outside the app on a click there", async () => {
-    entries.push({ kind: "answer", text: "Sent to your desktop:\n\nblender/kb_top.stl", at: "2026-10-25T09:01:00Z" });
+    entries.push({ kind: "answer", text: "Sent to your desktop:\n\nblender/kb_top.blend", at: "2026-10-25T09:01:00Z" });
     invoke.mockImplementation((command: string, args?: { candidates?: string[]; path?: string }) => {
       if (command === "agent_tab_transcript") return Promise.resolve({ available: true, entries, truncated: false, version: "1" });
-      if (command === "resolve_text_paths") return Promise.resolve(args?.candidates?.map((path) => path === "blender/kb_top.stl"
-        ? { name: "kb_top.stl", path: "/project/blender/kb_top.stl", is_dir: false, size: 2048, extension: ".stl" } : null));
+      if (command === "resolve_text_paths") return Promise.resolve(args?.candidates?.map((path) => path === "blender/kb_top.blend"
+        ? { name: "kb_top.blend", path: "/project/blender/kb_top.blend", is_dir: false, size: 2048, extension: ".blend" } : null));
       return Promise.resolve([]);
     });
     render(<Pane host={host} />);
     const link = await waitFor(() => {
-      const found = host.querySelector<HTMLElement>('[data-path-link="blender/kb_top.stl"]');
+      const found = host.querySelector<HTMLElement>('[data-path-link="blender/kb_top.blend"]');
       expect(found).not.toBeNull();
       return found!;
     });
@@ -240,6 +243,26 @@ describe("desktop conversation toolbar", () => {
     expect(screen.queryByRole("button", { name: /^Open in a tab/ })).toBeNull();
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Show in folder" })));
     expect(invoke).toHaveBeenCalledWith("open_in_file_manager", { path: "/project/blender" });
+  });
+
+  it("opens a sent 3D model in the embedded viewer in the Data tab, not as a viewless file", async () => {
+    entries.push({ kind: "answer", text: "Sent to your desktop:\n\nparts/bracket.stl", at: "2026-10-25T09:01:00Z" });
+    invoke.mockImplementation((command: string, args?: { candidates?: string[]; path?: string }) => {
+      if (command === "agent_tab_transcript") return Promise.resolve({ available: true, entries, truncated: false, version: "1" });
+      if (command === "resolve_text_paths") return Promise.resolve(args?.candidates?.map((path) => path === "parts/bracket.stl"
+        ? { name: "bracket.stl", path: "/project/parts/bracket.stl", is_dir: false, size: 2048, extension: ".stl" } : null));
+      return Promise.resolve([]);
+    });
+    render(<Pane host={host} />);
+    const link = await waitFor(() => {
+      const found = host.querySelector<HTMLElement>('[data-path-link="parts/bracket.stl"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    fireEvent.click(link);
+    expect(screen.getByRole("tab", { name: /^Data/ }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByTestId("file-viewer").textContent).toBe("/project/parts/bracket.stl");
+    expect(screen.queryByText("No in-app viewer shows this file.")).toBeNull();
   });
 
   it("over Chat leaves the top bar without the menus: the dock stands for them", async () => {

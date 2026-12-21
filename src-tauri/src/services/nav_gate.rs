@@ -13,8 +13,7 @@
 //! system browser only on the user's yes; anything else is refused.
 //!
 //! Windows with a gate of their own are left to it: the live browser pages
-//! (`browser-*`, `commands::browser`) and the native print windows
-//! (`print-*`, `commands::print_native`).
+//! (`browser-*`, `commands::browser`).
 //!
 //! Pure: the Tauri glue (`nav_gate_plugin`, `app_new_window` in `lib.rs`)
 //! only asks these functions.
@@ -33,7 +32,7 @@ pub enum Gate {
 /// The rule for a webview by its label. Unknown labels get the app-origin
 /// rule: a new kind of window is gated until someone decides otherwise.
 pub fn gate_for(label: &str) -> Gate {
-    if label.starts_with("browser-") || label.starts_with("print-") {
+    if label.starts_with("browser-") {
         Gate::Own
     } else {
         Gate::AppOrigin
@@ -124,11 +123,10 @@ mod tests {
     }
 
     #[test]
-    fn only_live_pages_and_print_windows_keep_their_own_gate() {
-        for label in ["browser-1a2b", "print-77"] {
-            assert_eq!(gate_for(label), Gate::Own, "{label}");
-        }
-        for label in ["main", "detached-p1-g2", "present-deck", "connect", "anything-new", ""] {
+    fn only_live_pages_keep_their_own_gate() {
+        assert_eq!(gate_for("browser-1a2b"), Gate::Own);
+        // `print-*` was Windows' native print window, which no longer exists.
+        for label in ["main", "detached-p1-g2", "present-deck", "connect", "print-77", "anything-new", ""] {
             assert_eq!(gate_for(label), Gate::AppOrigin, "{label}");
         }
     }

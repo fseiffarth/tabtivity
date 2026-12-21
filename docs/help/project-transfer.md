@@ -20,7 +20,7 @@ and repair what Tabtivity set up in it.
      caches, which the other computer rebuilds,
    - **Open tabs**, re-pointed to the new folder on import.
 
-   Always carried: name, description, categories, git and remote settings,
+   Always carried: name, description, tags, git and remote settings,
    container setup, interpreter and time history. **Never carried**: saved
    passwords and access tokens (they stay in this computer's keyring) and sync
    state tied to this machine.
@@ -36,8 +36,9 @@ them out into a plain project first.
 ## Carry several projects at once
 
 `+` in the project bar → **Export Projects…** writes one file holding several
-projects. Tick the projects (or **Select all**); each is measured as you tick
-it, and the dialog shows the total. The switches (project files, git history,
+projects. Tick the projects (or **Select all**, or a tag chip to tick every
+project with that tag); each is measured as you tick it, and the dialog shows
+the total. The switches (project files, git history,
 rebuildable folders, open tabs, agent conversations) apply to every ticked
 project. A remote project without a local copy brings its files from the host
 only while it is connected. To leave a single rebuildable folder in, or to pack
@@ -47,6 +48,23 @@ On the other computer, **Import Project File** opens this file too: tick the
 projects to import, choose where local projects land (and, for remote ones,
 their working copies), and import. Each project is imported on its own; if one
 fails, the dialog names it and the others still arrive.
+
+## Carry a whole box
+
+Right-click a box pill (or its **⋯**) → **Export box…** opens the same dialog
+with the box's projects ticked and an extra section for the box itself: its
+folder's files, its open tabs and its agent conversations, each greyed while
+the switch that carries it (project files, open tabs, agent conversations) is
+off. Project links and the generated block in the box's agent docs are not
+carried; the import rebuilds them. Unticked projects are left out of the box.
+
+On the other computer, **Import Project File** shows a ticked row **Create box
+"X" with these projects**. The box is made after its projects landed, in the
+same order, with its colour, relations, folder files, tabs and (if switched on)
+conversations. Untick the row to import the projects only. If a box with that
+name already exists there, the projects join it and the file's folder, tabs and
+conversations are not applied to it. A file from an older version still
+imports its projects; it just cannot make the box.
 
 ## Import an existing folder instead
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -9,17 +9,18 @@ import { GitHistory } from "./GitHistory";
 import { GitChangeGroup } from "./GitChangeTree";
 import { GitPushProposals } from "../agents/GitPushMcp";
 import {
-  FileSourceSwitch,
   ProjectFilesPane,
   useBoxRoots,
   useRemoteBlocked,
 } from "./ProjectFilesPane";
-import { RunHostPicker } from "../tabs/TabLocalityBadges";
+import { ConnectionStrip } from "./ConnectionStrip";
+import { ProjectMenu } from "./ProjectMenu";
+import { SidePanelDockContext } from "./SidePanelViewTitle";
 import { ProjectFilesSettingsDialog, useProjectFileFilters } from "./ProjectFilesSettings";
 import { useImportDrop } from "./importDrop";
 import { logoutRemote, useProjectsStore } from "../../stores/projects";
 import { usePillMenuRequestStore } from "../../stores/pillMenuRequest";
-import { GIT_STATE_COLOR } from "../../lib/theme/gitColors";
+import { GIT_STATE_COLOR, dotFlagColor } from "../../lib/theme/gitColors";
 import { ContextMenuPortal } from "../common/ContextMenuPortal";
 import {
   useSyncStore,
@@ -41,7 +42,7 @@ import { openLinkedFile, viewerForPath } from "../embed/fileViewer/openLinked";
 import { useWindowsStore } from "../../stores/windows";
 import { rowStaysVisible, useWorkspaceCaps } from "../../lib/workspaceCaps";
 import { IS_LINUX } from "../../lib/platform";
-import { useGitDirtyStore, gitDirtyState, GIT_WATCH_COALESCE_MS, type GitDirtyState } from "../../stores/gitDirty";
+import { useGitDirtyStore, gitDirtyState, GIT_WATCH_COALESCE_MS } from "../../stores/gitDirty";
 import { coalescedRun, type CoalescedRun } from "../../lib/coalescedRun";
 import { usePoll, type PollRun } from "../../lib/usePoll";
 import { SyncHandoffButton } from "../embed/SyncHandoffButton";
@@ -57,11 +58,11 @@ import {
 import { basename, dirname } from "../../lib/paths";
 import { readDownloadsShown, writeDownloadsShown, type DownloadsHost } from "../../lib/projects/downloadsShown";
 import { projectTypeTags, providerName } from "../projects/projectTypeTags";
+import { primaryCategoryColor, projectCategories } from "../../lib/theme/categoryColor";
 import { ScaffoldTagPopover } from "./ScaffoldTagPopover";
 import { AgentPrivacyDialog } from "../projects/AgentPrivacyDialog";
 import { PublishWindow } from "../projects/PublishWindow";
 import { ProjectHoverCard, useProjectHoverCard } from "../projects/ProjectHoverCard";
-import { IdeHeaderButton } from "../projects/IdeMenuItems";
 import { useRemoteMachinesStore } from "../../stores/remote/remoteMachines";
 import { UntestedTag } from "../common/UntestedTag";
 import { FloatingBanners } from "../common/FloatingBanners";
@@ -118,7 +119,10 @@ import { RemarksPane } from "./RemarksPane";
 import { DevTodoView, useDevTodoAvailable } from "./DevTodoView";
 import { availableSidePanelViews, sidePanelViewAvailable, type SidePanelViewGates } from "./sidePanelViews";
 import { SideViewKey } from "./SideViewKey";
-import { ArrowDownIcon, ArrowsHorizontalIcon, ArrowUpIcon, ArrowUpRightIcon, CheckIcon, CloseIcon, DotIcon, GearIcon, HexagonIcon, InboxIcon, RefreshIcon, RingIcon, SearchIcon, TagIcon, TrashIcon, WindowIcon } from "../common/icons/Icon";
+import { sidePanelBadgeOf, withBadgeWord } from "./SidePanelViewBadge";
+import { useSidePanelCountsStore } from "../../stores/sidePanelCounts";
+import { useActivityStore } from "../../stores/activity";
+import { ArrowDownIcon, ArrowsHorizontalIcon, ArrowUpIcon, CheckIcon, CloseIcon, DotIcon, GearIcon, HexagonIcon, RefreshIcon, RingIcon, SearchIcon, TagIcon, TrashIcon, WindowIcon } from "../common/icons/Icon";
 import { ArrowLeftIcon, EyeIcon, MinusIcon, PlusIcon } from "../common/icons/Icon";
 import { ErrorNote } from "../common/ErrorNote";
 import { MOBILE_ACCESS_KEY, MOBILE_DEVICES_KEY, MOBILE_HOST_KEY } from "../../lib/brand";
@@ -131,6 +135,7 @@ import { tmuxSessionRest } from "../../lib/brandMigration";
 import { usePaneSleepHold } from "../../lib/sleepWhenHidden";
 import { useTabArchive } from "../../stores/tabArchive";
 import { TabArchiveList } from "../tabs/TabArchiveList";
+import { SidePanelViewTitle } from "./SidePanelViewTitle";
 
 /** How long the pointer must rest on a session row before its stats card opens
  *  (TODO #85) — same value and rationale as `FileTree`'s `TOOLTIP_DWELL_MS`:
@@ -139,23 +144,6 @@ const TOOLTIP_DWELL_MS = 400;
 /** Git view re-read cadence: nothing watches the repo while that view shows. */
 const GIT_VIEW_POLL_MS = 5_000;
 
-/** The Git button's flag colour for a pill-dot level; `undefined` for a level
- *  that says nothing about the counts (no reading, an errored or broken one). */
-function dotFlagColor(level: GitDirtyState | undefined): string | null | undefined {
-  switch (level) {
-    case "dirty":
-      return GIT_STATE_COLOR.modified;
-    case "staged":
-      return GIT_STATE_COLOR.staged;
-    case "unpushed":
-      return GIT_STATE_COLOR.unpushed;
-    case "clean":
-      return null;
-    default:
-      return undefined;
-  }
-}
-
 /** Whether an `fs-change` payload (the watched folder, as `FileTree` asked
  *  for it) lies in `dir`. A payload that is not a string is not filtered. */
 function fsChangeIsUnder(payload: unknown, dir: string): boolean {
@@ -163,52 +151,6 @@ function fsChangeIsUnder(payload: unknown, dir: string): boolean {
   if (payload === dir) return true;
   const base = dir.replace(/[/\\]+$/, "");
   return payload.startsWith(`${base}/`) || payload.startsWith(`${base}\\`);
-}
-
-/** Glyph for the header's hide-mode switch: a row of three pills, the middle
- *  one (this project) solid. While hide mode is on the two others are drawn
- *  dashed — still open, just off the All projects row. Inherits `currentColor`. */
-function HideOthersIcon({ on }: { on: boolean }) {
-  const side = on ? { strokeDasharray: "1.4 1.3", opacity: 0.75 } : {};
-  return (
-    <svg
-      className="side-panel-mobile-btn-icon"
-      viewBox="0 0 16 16"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-hidden="true"
-    >
-      <rect x="0.9" y="5.6" width="3.6" height="4.8" rx="1.2" stroke="currentColor" strokeWidth="1.2" {...side} />
-      <rect x="5.6" y="4.9" width="4.8" height="6.2" rx="1.4" fill="currentColor" />
-      <rect x="11.5" y="5.6" width="3.6" height="4.8" rx="1.2" stroke="currentColor" strokeWidth="1.2" {...side} />
-    </svg>
-  );
-}
-
-/** Phone glyph for the header's Mobile access button — the same silhouette as
- *  the header `MobileIndicator`'s icon, so the machine-wide host lamp and this
- *  per-project switch read as one feature. Off draws a slash through it: the
- *  button is a plain icon, and a dimmed tint alone would be a state you have to
- *  compare against something to read. Inherits `currentColor`. */
-function MobileAccessIcon({ on }: { on: boolean }) {
-  return (
-    <svg
-      className="side-panel-mobile-btn-icon"
-      viewBox="0 0 16 16"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-hidden="true"
-    >
-      <rect x="4.1" y="1.5" width="7.8" height="13" rx="1.6" stroke="currentColor" strokeWidth="1.4" />
-      <path d="M6.7 3.6H9.3" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-      <circle cx="8" cy="12.3" r="0.7" fill="currentColor" />
-      {on ? (
-        <circle cx="12.6" cy="3.4" r="2.25" fill="currentColor" />
-      ) : (
-        <path d="M2.6 14.2L13.4 1.8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-      )}
-    </svg>
-  );
 }
 
 /** The row's own name button shows a short, stable label rather than the raw
@@ -232,6 +174,10 @@ const SESSION_KIND_LABEL: Record<TmuxSessionKind, TranslationKey> = {
   shell: "projectFilesView.sessionKindShells",
   other: "projectFilesView.sessionKindOther",
 };
+
+/** A workspace's remaining-days bar is full from this many days up (the site
+ *  reports no total lifetime to measure the rest against). */
+const WS_BAR_DAYS = 30;
 
 /** Absolute local-time readout for a host-clock epoch timestamp, for the
  *  session-stats popup (the row itself only ever shows relative age). */
@@ -342,12 +288,20 @@ export interface ProjectFilesViewProps {
   /** Panel-only fragments interleaved with the shared DOM (undefined in a tab). */
   resizeHandle?: React.ReactNode;
   pin?: React.ReactNode;
+  /** Panel-only: the hidden-subwindows bar, drawn at the panel's foot above `footer`. */
   hidden?: React.ReactNode;
   /** Panel-only: drawn over the whole viewer, which stays mounted under it
    *  (the Reader's chat beside Diffs or Data, `ReaderSideChat`). */
   cover?: React.ReactNode;
   /** Panel-only bottom frame chrome, rendered outside the scrollable viewer. */
   footer?: React.ReactNode;
+  /** The side panel's views are switched on its activity rail: it takes the
+   *  place of the view strip, and each view's own title row names the view
+   *  (`SidePanelDockContext`). */
+  railViewSwitcher?: boolean;
+  /** `v<version> · <commit>`, the ⋯ menu's footer line. Only the docked side
+   *  panel passes it. */
+  version?: string;
 
   /** Host-owned view switcher selection. The side panel passes these so the view
    *  survives what remounts this component — a project switch (the panel is keyed
@@ -368,7 +322,16 @@ export interface ProjectFilesViewProps {
   takeReveals?: boolean;
 }
 
-export function ProjectFilesView({
+/** The viewer, with the dock flag its view titles read (`SidePanelViewTitle`). */
+export function ProjectFilesView(props: ProjectFilesViewProps) {
+  return (
+    <SidePanelDockContext.Provider value={!!props.railViewSwitcher}>
+      <ProjectFilesViewBody {...props} />
+    </SidePanelDockContext.Provider>
+  );
+}
+
+function ProjectFilesViewBody({
   scope,
   projectId,
   project,
@@ -389,6 +352,8 @@ export function ProjectFilesView({
   cover,
   footer,
   compact,
+  railViewSwitcher = false,
+  version,
   view: hostView,
   onViewChange,
   downloadsHost,
@@ -1045,6 +1010,9 @@ export function ProjectFilesView({
   // login node) also gets it. The session store carries just-submitted jobs so a
   // Watch can resolve their log path without a fresh scontrol.
   const [jobRows, setJobRows] = useState<SlurmJob[]>([]);
+  // Whether a queue reading ever came back: until then the rail's Jobs number
+  // stays what it last knew (`stores/sidePanelCounts`), never 0.
+  const [jobsKnown, setJobsKnown] = useState(false);
   const sessionJobs = useHpcJobsStore((s) =>
     projectId ? s.byProject[projectId] : undefined,
   );
@@ -1071,7 +1039,10 @@ export function ProjectFilesView({
     if (!projectDir) return;
     try {
       const jobs = await slurmQueue(projectDir);
-      if (!poll.stopped) setJobRows(jobs);
+      if (!poll.stopped) {
+        setJobRows(jobs);
+        setJobsKnown(true);
+      }
     } catch {
       if (!poll.stopped) setJobRows([]);
     }
@@ -1531,7 +1502,18 @@ export function ProjectFilesView({
   const gitCanRelease = !!gitStatus && !onNestedRepo && !project?.remote && gitStatus.has_remote && !gitStatus.head_tagged &&
     networkAhead === 0 && networkBehind === 0 && (!exchange || (!!networkBranch && destinations.length === 0 && !!networkBranch.upstream));
   const gitPrimary = gitCanCommit ? "commit" : gitCanPush ? "push" : gitCanAdd ? "add" : gitCanPull ? "pull" : gitCanRelease ? "release" : null;
-  const gitBtn = (action: NonNullable<typeof gitPrimary>) => `settings-btn sm git-action-btn${gitPrimary === action ? " primary" : ""}`;
+  // One solid primary (the next step); the other actions are quiet.
+  const gitBtn = (action: NonNullable<typeof gitPrimary>) => gitPrimary === action ? "settings-btn sm primary git-action-btn" : "btn-quiet git-action-btn";
+  // "Nothing to commit …" above the history, only once the status is known
+  // and names an upstream to compare with.
+  const gitCleanNote = gitStatus?.is_repo && networkBranch?.upstream
+    && gitStatus.unstaged + gitStatus.untracked + gitStatus.staged === 0
+    ? networkAhead > 0
+      ? t(networkAhead === 1 ? "projectFilesView.gitCleanAheadOne" : "projectFilesView.gitCleanAheadMany", { count: networkAhead, upstream: networkBranch.upstream })
+      : networkBehind === 0
+        ? t("projectFilesView.gitCleanInStep", { upstream: networkBranch.upstream })
+        : null
+    : null;
   // The inline change lists re-read whenever the status they summarise moves.
   const gitChangesKey = JSON.stringify([gitStatus, unpushedCommits]);
   const actionLabel = (dest: GitBranchDestination) => {
@@ -1765,11 +1747,63 @@ export function ProjectFilesView({
     </button>
   ) : null;
 
+  // The phone row's tooltip: what the phones reach, and on which machine.
+  const mobileTitle =
+    (mobileReach.kind === "all"
+      ? t("projectFilesView.mobileAccessAllTitle")
+      : mobileReach.kind === "some"
+        ? t("projectFilesView.mobileAccessSomeTitle", { phones: phoneReachLabel(mobileReach, t) })
+        : mobileReach.kind === "none"
+          ? t("projectFilesView.mobileAccessNoneTitle")
+          : t("projectFilesView.mobileAccessOffTitle"))
+    + (mobileHost === "local" ? "" : ` ${t(HOST_REACH_KEY[mobileHost])}`);
+
+  // The header's one ⋯ menu: the switches that used to sit beside the name.
+  // Only a project has them (a box and the root scope have no menu).
+  const projectMenu = !activeBox && project && projectId ? (
+    <ProjectMenu
+      projectName={project.name}
+      ideProjectId={hostPinned ? undefined : projectId}
+      phone={mobileHostConnected && mobileEligible
+        ? { title: mobileTitle, busy: mobileAccessBusy, onOpen: setMobilePicker }
+        : undefined}
+      solo={soloAvailable
+        ? {
+            on: barHidden.solo,
+            onToggle: () => {
+              // Hide mode keeps the project in scope, so turning it on from
+              // a view of another project switches there first (as the pill does).
+              if (!barHidden.solo && useTabsStore.getState().scope !== projectId) {
+                void useProjectsStore.getState().setActive(projectId);
+              }
+              void setBarSolo(!barHidden.solo);
+            },
+          }
+        : undefined}
+      remote={project.remote
+        ? {
+            host: project.remote.host,
+            connected: remoteSshState === "connected",
+            disconnectTitle: t("projectFilesView.logoutTitle", {
+              host: project.remote.host,
+              vpn: project.remote.openvpn ? t("projectFilesView.logoutVpnSuffix") : "",
+            }),
+            onMachines: () => openRemoteMachines(projectId),
+            onDisconnect: () => logoutRemote(project),
+          }
+        : undefined}
+      onSettings={() => setShowSettings(true)}
+      version={version}
+    />
+  ) : null;
+
   // The Files view's actions, at the right end of its one toolbar row (the
-  // tree draws the row: breadcrumb and folder total on its left). The search
-  // fold and ↻ act on the tree, which is only mounted in this view; import,
-  // open in the file manager and the Downloads toggle act on the browsed
-  // folder. Same chrome as every other toolbar button — see `toolbar-btn`.
+  // tree draws the row: breadcrumb and folder total on its left), in the dock
+  // as in the Files tab. The search fold and ↻ act on the tree, which is only
+  // mounted in this view; the + menu (import, open in the file manager, the
+  // Downloads section) acts on the browsed folder. Same chrome as every other
+  // toolbar button — see `toolbar-btn`.
+  const plusMenuHasRows = importDrop.canImport || (!!projectDir && !hostPinned) || (!activeBox && !!projectDir);
   const filesActions = (
     <>
       <button
@@ -1793,19 +1827,20 @@ export function ProjectFilesView({
       >
         <RefreshIcon />
       </button>
-      {importDrop.canImport && (
+      {plusMenuHasRows && (
         <button
           type="button"
           className="toolbar-btn toolbar-btn--sm toolbar-btn--icon"
           aria-haspopup="menu"
+          aria-expanded={importMenu !== null}
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
-            setImportMenu({ x: r.left, y: r.bottom + 2 });
+            setImportMenu(importMenu ? null : { x: r.left, y: r.bottom + 2 });
           }}
-          title={t("projectFilesView.importTitle")}
-          aria-label={t("projectFilesView.importTitle")}
+          title={t("projectFilesView.plusTitle")}
+          aria-label={t("projectFilesView.plusTitle")}
         >
-          <ArrowDownIcon />
+          <PlusIcon />
         </button>
       )}
       {importMenu && (
@@ -1813,50 +1848,86 @@ export function ProjectFilesView({
           x={importMenu.x}
           y={importMenu.y}
           onClose={() => setImportMenu(null)}
+          keepBelow
         >
+          {importDrop.canImport && (
+            <>
+              <button
+                onClick={() => {
+                  setImportMenu(null);
+                  void importDrop.importViaDialog();
+                }}
+              >
+                {t("projectFilesView.importFiles")}
+              </button>
+              <button
+                onClick={() => {
+                  setImportMenu(null);
+                  void importDrop.importFolderViaDialog();
+                }}
+              >
+                {t("projectFilesView.importFolder")}
+              </button>
+            </>
+          )}
+          {projectDir && !hostPinned && (
             <button
               onClick={() => {
                 setImportMenu(null);
-                void importDrop.importViaDialog();
+                openInOsBrowser();
               }}
             >
-              {t("projectFilesView.importFiles")}
+              {t("projectFilesView.openInFileManagerTitle")}
             </button>
+          )}
+          {!activeBox && projectDir && (
             <button
+              role="menuitemcheckbox"
+              aria-checked={showDownloads}
+              className="project-menu-check"
+              title={t("projectFilesView.showDownloadsTitle")}
               onClick={() => {
                 setImportMenu(null);
-                void importDrop.importFolderViaDialog();
+                setShowDownloads(!showDownloads);
               }}
             >
-              {t("projectFilesView.importFolder")}
+              <span className="project-menu-check-slot">{showDownloads && <CheckIcon />}</span>
+              {t("projectFilesView.showDownloads")}
             </button>
+          )}
         </ContextMenuPortal>
-      )}
-      {projectDir && !hostPinned && (
-        <button
-          type="button"
-          className="toolbar-btn toolbar-btn--sm toolbar-btn--icon"
-          onClick={openInOsBrowser}
-          title={t("projectFilesView.openInFileManagerTitle")}
-          aria-label={t("projectFilesView.openInFileManagerTitle")}
-        >
-          <ArrowUpRightIcon />
-        </button>
-      )}
-      {!activeBox && projectDir && (
-        <button
-          type="button"
-          className={`toolbar-btn toolbar-btn--sm toolbar-btn--icon${showDownloads ? " active" : ""}`}
-          aria-pressed={showDownloads}
-          onClick={() => setShowDownloads(!showDownloads)}
-          title={t("projectFilesView.showDownloadsTitle")}
-          aria-label={t("projectFilesView.showDownloadsTitle")}
-        >
-          <InboxIcon />
-        </button>
       )}
     </>
   );
+
+  const viewButtons = availableSidePanelViews(viewGates);
+  // The numbers the strip badges; Archive has none (its count is its own title
+  // row's). The same ones go to the edge rail through `stores/sidePanelCounts`.
+  const viewCount = (v: View) => {
+    switch (v) {
+      case "orange": return orangeFiles.length + newLocalFiles.length;
+      case "sessions": return sessionRows.length;
+      case "jobs": return jobRows.length;
+      default: return 0;
+    }
+  };
+  // Hand the rail the panel's last known counts. A reading that has not come
+  // back yet is left out (the store keeps the old one), never written as 0.
+  const sessionsReading = useHostSessionsStore((s) => (projectId ? s.byProject[projectId] : undefined));
+  const divergedKnown = !!project?.remote && syncMap !== undefined;
+  const sessionsKnown = !!project?.remote && active && sessionsReading !== undefined;
+  const divergedCount = orangeFiles.length + newLocalFiles.length;
+  const sessionsCount = sessionRows.length;
+  const jobsCount = jobRows.length;
+  useEffect(() => {
+    if (!scope) return;
+    useSidePanelCountsStore.getState().setCounts(scope, {
+      diverged: divergedKnown ? divergedCount : undefined,
+      sessions: sessionsKnown ? sessionsCount : undefined,
+      jobs: jobsKnown ? jobsCount : undefined,
+    });
+  }, [scope, divergedKnown, divergedCount, sessionsKnown, sessionsCount, jobsKnown, jobsCount]);
+  const agentsDecision = useActivityStore((s) => s.attentionByScope[scope] === "decision");
 
   return (
     <div
@@ -1869,24 +1940,34 @@ export function ProjectFilesView({
       {cover}
       {importDrop.conflictModal}
       {dialogs}
-      {/* Compact (docked subwindow) viewer: only the project-name/tags/source-
-          switch header row is stripped. The view strip and each view's own
-          toolbar row (the Files view's: breadcrumb, import, open-in-OS,
-          downloads) render in both modes, the settings button moving to the
-          strip's end, so a subwindow file viewer behaves identically to the
-          side panel / Files (Project) tab except for that header row. */}
+      <div className="side-dock-head">
+      {/* Compact (docked subwindow) viewer: only the project-name/status
+          header is stripped. The view strip and each view's own toolbar row
+          (the Files view's: breadcrumb, search, refresh, + menu) render in
+          both modes, the settings button moving to the strip's end, so a
+          subwindow file viewer behaves identically to the side panel / Files
+          (Project) tab except for that header. */}
       {!compact && (
       <div className="side-panel-header">
+        {/* Line 1: the project's mark and name, the ⋯ menu at the right end.
+            Line 2: its facts, quietly, as words. Nothing here is a switch: the
+            switches are the ⋯ menu's rows (`ProjectMenu`). */}
+        <div className="side-panel-head-line">
         {pin}
+        {!activeBox && project && (
+          <span
+            className="side-panel-mark"
+            aria-hidden="true"
+            style={(() => {
+              const tint = primaryCategoryColor(projectCategories(project));
+              return tint ? ({ "--mark-color": tint } as React.CSSProperties) : undefined;
+            })()}
+          >
+            {Array.from(project.name.trim())[0]?.toUpperCase() ?? ""}
+          </span>
+        )}
         <span
-          style={{
-            flexShrink: 1,
-            minWidth: 0,
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-            cursor: !activeBox && project ? "default" : undefined,
-          }}
+          className="side-panel-name"
           onMouseEnter={
             !activeBox && project
               ? (e) => void nameHover.open(
@@ -1929,118 +2010,55 @@ export function ProjectFilesView({
         {!activeBox && project && (
           <ProjectHoverCard project={project} state={nameHover} showTags={false} />
         )}
-        {/* Static project type tags (git / provider / SSH / scaffold). These are
-            labels only — no interactivity — so they deliberately look nothing
-            like the source switch below: a neutral chip whose kind colour is
-            only its lamp (`--tag-color`). */}
+        {projectMenu}
+        </div>
+        {/* The project's type tags (git / provider / SSH / scaffold) as one
+            status line: words joined by " · ", each keeping its tag's tooltip,
+            click and context menu. With a host (SSH) word the Git word goes
+            and the provider shortens (`headerTags`). */}
         {!activeBox && headerTags.length > 0 && (
-          <span className="side-panel-type-tags">
-            {headerTags.map((tag) => {
-              // The SSH tag carries a right-click menu (connect / manage · remote
-              // machines); the rest stay pure labels.
+          <div className="side-panel-status">
+            {headerTags.map((tag, i) => {
+              // The SSH word carries a right-click menu (connect / manage ·
+              // remote machines); the rest stay plain words.
               const isSsh = tag.key === "ssh" && !!project?.remote && !!projectId;
               const onTagClick = tag.onClick;
               return (
-                <span
-                  key={tag.key}
-                  className="pill-popup-tag"
-                  title={
-                    isSsh
-                      ? `${tag.title}\n${t("projectFilesView.sshTagContextHint")}`
-                      : tag.title
-                  }
-                  style={{
-                    "--tag-color": tag.color,
-                    cursor: isSsh ? "context-menu" : onTagClick ? "pointer" : undefined,
-                  } as React.CSSProperties}
-                  role={onTagClick ? "button" : undefined}
-                  tabIndex={onTagClick ? 0 : undefined}
-                  onClick={onTagClick}
-                  onKeyDown={onTagClick ? (e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      onTagClick(e);
+                <Fragment key={tag.key}>
+                  {i > 0 && <span className="side-panel-status-sep" aria-hidden="true">·</span>}
+                  <span
+                    className={`side-panel-status-word${onTagClick || isSsh ? " is-actionable" : ""}`}
+                    title={
+                      isSsh
+                        ? `${tag.title}\n${t("projectFilesView.sshTagContextHint")}`
+                        : tag.title
                     }
-                  } : undefined}
-                  onContextMenu={
-                    isSsh
-                      ? (e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setSshTagMenu({ x: e.clientX, y: e.clientY });
-                        }
-                      : undefined
-                  }
-                >
-                  {tag.label}
-                </span>
+                    role={onTagClick ? "button" : undefined}
+                    tabIndex={onTagClick ? 0 : undefined}
+                    onClick={onTagClick}
+                    onKeyDown={onTagClick ? (e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        onTagClick(e);
+                      }
+                    } : undefined}
+                    onContextMenu={
+                      isSsh
+                        ? (e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setSshTagMenu({ x: e.clientX, y: e.clientY });
+                          }
+                        : undefined
+                    }
+                  >
+                    {tag.label}
+                  </span>
+                </Fragment>
               );
             })}
-          </span>
+          </div>
         )}
-        {/* Per-project Tabtivity Mobile opt-in. Deliberately NOT shaped like the
-            tag chips beside it: those are static labels, this one is a live
-            switch, and a chip that looked like them would invite reading it as
-            another fact about the project. It is the header's own icon-button
-            family instead — square, hover-lit, phone slashed while off. */}
-        {/* Hide mode (`lib/projects/barHidden`): the pill menu's "Hide other
-            projects" / "Show other projects" as a header switch. Only where
-            the mode applies — a project on the unsliced strip; a box's slice
-            ignores it. */}
-        {soloAvailable && projectId && (
-          <>
-            <button
-              type="button"
-              className={`side-panel-mobile-btn side-panel-solo-btn${barHidden.solo ? " on" : ""}`}
-              aria-pressed={barHidden.solo}
-              aria-label={t(barHidden.solo ? "pill.showOtherProjects" : "pill.hideOtherProjects")}
-              title={t(barHidden.solo ? "pill.showOtherProjectsTitle" : "pill.hideOtherProjectsTitle")}
-              onClick={() => {
-                // Hide mode keeps the project in scope, so turning it on from
-                // a view of another project switches there first (as the pill does).
-                if (!barHidden.solo && useTabsStore.getState().scope !== projectId) {
-                  void useProjectsStore.getState().setActive(projectId);
-                }
-                void setBarSolo(!barHidden.solo);
-              }}
-            >
-              <HideOthersIcon on={barHidden.solo} />
-            </button>
-            <UntestedTag id="barHidden.solo" />
-          </>
-        )}
-        {/* "Open in <IDE>": only for a project whose tree carries IDE
-            markers; the same rows as the pill menu's View group. */}
-        {!activeBox && project && projectId && !isRootScope && !hostPinned && (
-          <IdeHeaderButton projectId={projectId} projectName={project.name} />
-        )}
-        {mobileHostConnected && mobileEligible && (
-          <button
-            type="button"
-            className={`side-panel-mobile-btn${mobileAccessOn ? " on" : ""}`}
-            disabled={mobileAccessBusy}
-            aria-pressed={mobileAccessOn}
-            aria-haspopup="menu"
-            aria-label={t("projectFilesView.mobileAccessAria", { name: project?.name ?? "" })}
-            title={
-              (mobileReach.kind === "all"
-                ? t("projectFilesView.mobileAccessAllTitle")
-                : mobileReach.kind === "some"
-                  ? t("projectFilesView.mobileAccessSomeTitle", { phones: phoneReachLabel(mobileReach, t) })
-                  : mobileReach.kind === "none"
-                    ? t("projectFilesView.mobileAccessNoneTitle")
-                    : t("projectFilesView.mobileAccessOffTitle"))
-              + (mobileHost === "local" ? "" : ` ${t(HOST_REACH_KEY[mobileHost])}`)
-            }
-            onClick={(e) => {
-              const r = e.currentTarget.getBoundingClientRect();
-              setMobilePicker({ x: r.left, y: r.bottom + 2 });
-            }}
-          >
-            <MobileAccessIcon on={mobileAccessOn} />
-          </button>
-        )}
-        {settingsButton}
         {mobilePicker && mobileHostConnected && mobileEligible && (
           <MobileAccessPicker
             x={mobilePicker.x}
@@ -2091,82 +2109,17 @@ export function ProjectFilesView({
               </div>
           </ContextMenuPortal>
         )}
-        {/* Remote/Local file-source switch (remote SSH projects only). A live
-            segmented control — NOT a tag — that flips the files view between the
-            host tree over SFTP ("Remote") and the synced mirror ("Local"). It's
-            right-aligned and styled as a switch so it never reads as one of the
-            static tags above. */}
-        {!activeBox && project?.remote && projectId && (
-          <>
-          {/* Breaker: drop the switch onto its own row so it left-aligns with the
-              pin/name (header padding edge) instead of trailing the tags. */}
-          <span style={{ flexBasis: "100%", width: 0, height: 0 }} />
-          {hostPinned ? <UntestedTag id="sidePanelViews.pinned" /> : <FileSourceSwitch source={source} onChange={setSource} />}
-          {/* Run-host picker — which REMOTE machine (primary or a worker) scripts
-              and shells launched from this project run on, distinct from the source
-              switch's read side. Deliberately absent on Local: there is only one
-              local machine, so the control would have nothing to choose, and
-              showing a machine name there would state the opposite of what happens
-              (a Local-side ▶ runs in a local shell and the preference cannot
-              overrule it — see `lib/terminal/pythonRun`'s `pythonRunPlan`). */}
-          {source === "remote" && (
-            <RunHostPicker
-              projectId={projectId}
-              pinned={hostPinned}
-              primaryHost={project.remote.label || project.remote.host}
-              computeHosts={project.compute_hosts}
-            />
-          )}
-          {/* One-click SSH logout, shown while connected. Lives here (not on the
-              project pill) so the pill stays status-only; the danger tint only
-              appears on hover. */}
-          {remoteSshState === "connected" && (
-            <button
-              type="button"
-              className="side-panel-conn-logout"
-              aria-label={t("projectFilesView.logoutAriaLabel", { host: project.remote.host })}
-              title={t("projectFilesView.logoutTitle", {
-                host: project.remote.host,
-                vpn: project.remote.openvpn ? t("projectFilesView.logoutVpnSuffix") : "",
-              })}
-              onClick={() => logoutRemote(project)}
-            >
-              <span aria-hidden="true">⏻</span> {t("projectFilesView.logout")}
-            </button>
-          )}
-          </>
-        )}
       </div>
       )}
+      </div>
 
-      {hidden}
-
-      {/* Compact (docked subwindow) viewer strips the whole header above, which
-          is where the Remote/Local source switch normally lives — but a remote
-          project still needs it here to flip the tree between host and mirror.
-          It gets its own row in the header's place: ABOVE the Files/Git/Search/
-          Apps toolbar, so the compact viewer stacks source-switch → view row →
-          content in the same order the side panel does. Deliberately NOT gated
-          on the files view — the side panel's switch is always up, and a row
-          that appeared only under "Files" would shove the toolbar up and down on
-          every view change. */}
-      {/* Not on a pinned project: it has no switch, so the row has no job. */}
-      {compact && !activeBox && project?.remote && !hostPinned && projectId && (
-        <div className="side-panel-source side-panel-source--compact">
-          <FileSourceSwitch source={source} onChange={setSource} />
-          {/* Remote side only, same reason as the full header's copy above — and
-              this is the compact (docked subwindow) viewer, where the switch and
-              the picker sit on one narrow row and a stale machine name beside a
-              Local tag is at its most misleading. */}
-          {source === "remote" && (
-            <RunHostPicker
-              projectId={projectId}
-              pinned={hostPinned}
-              primaryHost={project.remote.label || project.remote.host}
-              computeHosts={project.compute_hosts}
-            />
-          )}
-        </div>
+      {/* The remote connection, one row in every view: its state in words, the
+          Remote/Local switch, the run-host picker and, while not connected,
+          Connect. The compact (docked subwindow) viewer has no header, but a
+          remote project still needs the switch there, so it gets the same
+          strip; not on a host-pinned project, which has no switch to show. */}
+      {!activeBox && project?.remote && projectId && (!compact || !hostPinned) && (
+        <ConnectionStrip projectId={projectId} project={project} source={source} setSource={setSource} hostPinned={hostPinned} />
       )}
 
       {/* Row 1: every view the panel can switch to, one tab each — the same
@@ -2182,58 +2135,60 @@ export function ProjectFilesView({
           its label. A view's actions are not here: each view has at most one
           toolbar row of its own (the Files view's is the tree's breadcrumb
           row, `filesActions` at its end). */}
-      <div className="side-panel-toolbars">
+      {!railViewSwitcher && <div className="side-panel-toolbars">
       <div className="side-panel-toolbar side-panel-views">
-        {availableSidePanelViews(viewGates).map(({ view: v, labelKey, Icon }, i) => {
-          const count =
-            v === "orange"
-              ? orangeFiles.length + newLocalFiles.length
-              : v === "sessions"
-                ? sessionRows.length
-                : v === "archive"
-                  ? archivedTabs.length
-                  : v === "jobs"
-                    ? jobRows.length
-                    : 0;
-          const title =
+        {viewButtons.map(({ view: v, labelKey, group, Icon }, i) => {
+          const count = viewCount(v);
+          const badge = sidePanelBadgeOf(v, {
+            counts: { diverged: count, sessions: count, jobs: count },
+            gitFlag: gitPendingColor,
+            agentsDecision,
+          });
+          const baseTitle =
             v === "orange"
               ? t("projectFilesView.divergedFilesTitle", { count })
               : v === "sessions"
                 ? t("projectFilesView.persistentSessionsTitle", { count })
                 : v === "archive"
-                  ? t("tabArchive.viewTitle", { count })
+                  ? t("tabArchive.viewTitle", { count: archivedTabs.length })
                   : v === "jobs"
                     ? t("projectFilesView.slurmJobsTitle", { count })
-                    : undefined;
+                    : t(labelKey);
+          const title = v === "git" || v === "agents" ? withBadgeWord(baseTitle, badge, t) : baseTitle;
           return (
-            <button
-              key={v}
-              className={`toolbar-btn toolbar-btn--sm toolbar-btn--tab${view === v ? " active" : ""}${v === "git" && gitPendingColor ? " toolbar-btn--flagged" : ""}`}
-              aria-pressed={view === v}
-              data-view={v}
-              onClick={() => setView(v)}
-              title={title ?? t(labelKey)}
-              aria-label={title ?? t(labelKey)}
-            >
-              <Icon />
-              <span className="toolbar-btn-label">{t(labelKey)}</span>
-              <SideViewKey n={i} />
-              {count > 0 && <span className="side-panel-orange-count">{count}</span>}
-              {v === "git" && gitPendingColor && (
-                <span
-                  className="toolbar-btn-flag"
-                  style={{ backgroundColor: gitPendingColor }}
-                  aria-hidden="true"
-                />
+            <Fragment key={v}>
+              {i > 0 && viewButtons[i - 1].group !== group && (
+                <span className="sp-strip-gap" role="separator" aria-orientation="vertical" />
               )}
-            </button>
+              <button
+                className={`toolbar-btn toolbar-btn--sm toolbar-btn--tab${view === v ? " active" : ""}${badge?.kind === "dot" ? " toolbar-btn--flagged" : ""}`}
+                aria-pressed={view === v}
+                data-view={v}
+                data-view-group={group}
+                onClick={() => setView(v)}
+                title={title}
+                aria-label={title}
+              >
+                <Icon />
+                <span className="toolbar-btn-label">{t(labelKey)}</span>
+                <SideViewKey n={i} />
+                {badge?.kind === "count" && <span className="side-panel-orange-count">{badge.value}</span>}
+                {badge?.kind === "dot" && (
+                  <span
+                    className="toolbar-btn-flag"
+                    style={{ backgroundColor: badge.color }}
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+            </Fragment>
           );
         })}
         {/* The compact (docked) viewer has no header row: the project's
             settings ride at the end of the view strip there instead. */}
         {compact && settingsButton}
       </div>
-      </div>
+      </div>}
 
       {/* The workspace clock. A workspace expiry does not merely delete "some
           data" — for a project whose root lives in one it deletes the host tree,
@@ -2270,7 +2225,7 @@ export function ProjectFilesView({
 
       {view === "git" && (
         <>
-        <div className="side-panel-scroll" style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
+        <div className="side-panel-scroll" style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, overflowY: "auto" }}>
           {nestedRoot && (
             <div className="nested-repo-toggle" role="group" aria-label={t("projectFilesView.gitRepositoryAriaLabel")}>
               <button
@@ -2305,12 +2260,14 @@ export function ProjectFilesView({
             connected={active && !remoteBlocked}
             pullRequest={pullRequest}
             upstream={networkBranch && (networkBranch.ahead !== null || networkBranch.behind !== null)
-              ? t("projectFilesView.branchCounts", {
+              ? {
                   destination: networkBranch.upstream ?? networkBranch.branch,
                   ahead: networkBranch.ahead ?? 0,
                   behind: networkBranch.behind ?? 0,
-                })
+                }
               : undefined}
+            titleFlag={gitPendingColor}
+            cleanNote={gitCleanNote}
             // The files behind Add / Commit / Push, inline above the history
             // (they were popovers off the footer's carets until 2026-11-22).
             // Read only while the repo is reachable: a remote read over a dead
@@ -2353,36 +2310,36 @@ export function ProjectFilesView({
         {!activeBox && gitStatus?.is_repo && (
           <div className="sp-foot git-action-bar">
             {commitMsg !== null && (
-              <textarea
-                ref={commitRef}
-                value={commitMsg}
-                onChange={(e) => setCommitMsg(e.target.value)}
-                rows={7}
-                className="git-commit-input"
-                data-steering-field
-              />
+              <label className="git-commit-card">
+                <span className="git-commit-card-label">{t("projectFilesView.commitMessageLabel")}</span>
+                <textarea
+                  ref={commitRef}
+                  value={commitMsg}
+                  onChange={(e) => setCommitMsg(e.target.value)}
+                  rows={7}
+                  className="git-commit-input"
+                  data-steering-field
+                />
+              </label>
             )}
             {commitMsg !== null ? (
               <>
-                <button className="settings-btn sm primary git-action-btn" disabled={gitBusy} onClick={handleCommitConfirm} title={t("projectFilesView.confirmCommitTitle")}>
-                  <span data-testid="commit-bar" className="git-step-dot" style={{ background: GIT_STATE_COLOR.staged }} />
+                <button className="settings-btn sm primary git-action-btn" data-testid="commit-bar" disabled={gitBusy} onClick={handleCommitConfirm} title={t("projectFilesView.confirmCommitTitle")}>
                   <CheckIcon /><span className="git-btn-label">{t("projectFilesView.confirm")}</span>
                 </button>
-                <button className="settings-btn sm git-action-btn" disabled={gitBusy} onClick={() => setCommitMsg(null)} title={t("projectFilesView.goBackTitle")}>
+                <button className="btn-quiet git-action-btn" disabled={gitBusy} onClick={() => setCommitMsg(null)} title={t("projectFilesView.goBackTitle")}>
                   <ArrowLeftIcon /><span className="git-btn-label">{t("projectFilesView.back")}</span>
                 </button>
               </>
             ) : (
               <>
                 {gitCanAdd && (
-                  <button className={gitBtn("add")} disabled={gitBusy} onClick={handleAdd} title={t("projectFilesView.stageAllTitle", { count: gitStatus.unstaged + gitStatus.untracked })}>
-                    <span data-testid="add-bar" className="git-step-dot" style={{ background: GIT_STATE_COLOR.modified }} />
+                  <button className={gitBtn("add")} data-testid="add-bar" disabled={gitBusy} onClick={handleAdd} title={t("projectFilesView.stageAllTitle", { count: gitStatus.unstaged + gitStatus.untracked })}>
                     <PlusIcon /><span className="git-btn-label">{t("projectFilesView.add", { count: gitStatus.unstaged + gitStatus.untracked })}</span>
                   </button>
                 )}
                 {gitCanCommit && (
-                  <button className={gitBtn("commit")} disabled={gitBusy} onClick={handleCommitOpen} title={t("projectFilesView.commitStagedTitle", { count: gitStatus.staged })}>
-                    <span data-testid="commit-bar" className="git-step-dot" style={{ background: GIT_STATE_COLOR.staged }} />
+                  <button className={gitBtn("commit")} data-testid="commit-bar" disabled={gitBusy} onClick={handleCommitOpen} title={t("projectFilesView.commitStagedTitle", { count: gitStatus.staged })}>
                     <CheckIcon /><span className="git-btn-label">{t("projectFilesView.commit", { count: gitStatus.staged })}</span>
                   </button>
                 )}
@@ -2403,8 +2360,7 @@ export function ProjectFilesView({
                   </button>
                 )}
                 {gitCanPush && (
-                  <button className={gitBtn("push")} disabled={gitBusy || gitRecovery !== null} onClick={handlePush} title={exchange ? undefined : t(networkAhead === 1 ? "projectFilesView.pushCommitOneTitle" : "projectFilesView.pushCommitManyTitle", { count: networkAhead })}>
-                    <span data-testid="push-bar" className="git-step-dot" style={{ background: GIT_STATE_COLOR.unpushed }} />
+                  <button className={gitBtn("push")} data-testid="push-bar" disabled={gitBusy || gitRecovery !== null} onClick={handlePush} title={exchange ? undefined : t(networkAhead === 1 ? "projectFilesView.pushCommitOneTitle" : "projectFilesView.pushCommitManyTitle", { count: networkAhead })}>
                     <ArrowUpIcon />
                     <span className="git-btn-label">{destinations.length > 1
                       ? t("projectFilesView.choosePushTarget")
@@ -2470,7 +2426,59 @@ export function ProjectFilesView({
 
       {view === "orange" && (
         <div className="side-panel-scroll sp-list-view diverged-view" style={{ flex: 1, overflowY: "auto" }}>
-          <div className="sp-toolbar orange-take-newer">
+          {/* The title row: the view, how many files diverged, and the bulk
+              "take the newer copy" (it was an icon in the group head). */}
+          <div className="sp-toolbar">
+            <SidePanelViewTitle view="orange" />
+            {orangeFiles.length > 0 && (
+              <span className="sp-toolbar-meta">{t(orangeFiles.length === 1 ? "projectFilesView.divergedFilesMetaOne" : "projectFilesView.divergedFilesMetaMany", { count: orangeFiles.length })}</span>
+            )}
+            {orangeFiles.length > 0 && (
+              <span className="sp-toolbar-end">
+                <button
+                  type="button"
+                  className="toolbar-btn toolbar-btn--sm orange-take-newer-all"
+                  aria-label={t("projectFilesView.takeNewerAllAria")}
+                  title={t("projectFilesView.takeNewerAllTitle")}
+                  disabled={remoteBlocked || newerSplit.host.length + newerSplit.local.length === 0}
+                  onClick={() => {
+                    if (!projectId) return;
+                    void (async () => {
+                      // ONE confirmation for both directions, naming each
+                      // side's files: a second ask would only come up once the
+                      // first transfer finished — minutes later, maybe over
+                      // another project.
+                      const ok = await confirmSyncTransfer({
+                        projectId,
+                        relPath: "",
+                        isDir: true,
+                        label: project?.name ?? projectId,
+                        newer: newerSplit,
+                        force: true,
+                      });
+                      if (!ok) return;
+                      setOrangeError(null);
+                      const outcomes: SyncResolveOutcome[] = [];
+                      if (newerSplit.host.length > 0) {
+                        outcomes.push(
+                          await useSyncStore.getState().resolveAll(projectId, newerSplit.host, "host"),
+                        );
+                      }
+                      if (newerSplit.local.length > 0)
+                        outcomes.push(
+                          await useSyncStore.getState().resolveAll(projectId, newerSplit.local, "local"),
+                        );
+                      noteResolveFailures(...outcomes);
+                    })();
+                  }}
+                >
+                  <ArrowsHorizontalIcon /> {t("projectFilesView.takeNewerAllLabel")}
+                </button>
+                <UntestedTag id="projectFilesView.takeNewerAll" />
+              </span>
+            )}
+          </div>
+          <div className="orange-auto-row">
             <label className="tmux-scope-toggle" title={t("projectFilesView.takeNewerAutoTitle")}>
               <input
                 type="checkbox"
@@ -2550,7 +2558,7 @@ export function ProjectFilesView({
                       })();
                     }}
                   >
-                    <ArrowDownIcon />
+                    <ArrowDownIcon /> {t("projectFilesView.divergedBulkHost")}
                   </button>
                   <button
                     type="button"
@@ -2578,48 +2586,8 @@ export function ProjectFilesView({
                       })();
                     }}
                   >
-                    <ArrowUpIcon />
+                    <ArrowUpIcon /> {t("projectFilesView.divergedBulkLocal")}
                   </button>
-                  <button
-                    type="button"
-                    className="orange-file-act orange-file-act--icon"
-                    aria-label={t("projectFilesView.takeNewerAllAria")}
-                    title={t("projectFilesView.takeNewerAllTitle")}
-                    disabled={remoteBlocked || newerSplit.host.length + newerSplit.local.length === 0}
-                    onClick={() => {
-                      if (!projectId) return;
-                      void (async () => {
-                        // ONE confirmation for both directions, naming each
-                        // side's files: a second ask would only come up once the
-                        // first transfer finished — minutes later, maybe over
-                        // another project.
-                        const ok = await confirmSyncTransfer({
-                          projectId,
-                          relPath: "",
-                          isDir: true,
-                          label: project?.name ?? projectId,
-                          newer: newerSplit,
-                          force: true,
-                        });
-                        if (!ok) return;
-                        setOrangeError(null);
-                        const outcomes: SyncResolveOutcome[] = [];
-                        if (newerSplit.host.length > 0) {
-                          outcomes.push(
-                            await useSyncStore.getState().resolveAll(projectId, newerSplit.host, "host"),
-                          );
-                        }
-                        if (newerSplit.local.length > 0)
-                          outcomes.push(
-                            await useSyncStore.getState().resolveAll(projectId, newerSplit.local, "local"),
-                          );
-                        noteResolveFailures(...outcomes);
-                      })();
-                    }}
-                  >
-                    <ArrowsHorizontalIcon />
-                  </button>
-                  <UntestedTag id="projectFilesView.takeNewerAll" />
                   <SyncHandoffButton
                     projectId={projectId}
                     connected={!remoteBlocked}
@@ -2722,16 +2690,17 @@ export function ProjectFilesView({
                 // transfer, nothing to merge — the only sensible action left is
                 // to stop tracking the entry.
                 const goneBoth = noHostFile && noLocalFile;
-                // The row's chip: which side moved, as one letter (the cue's
-                // word is its title and the second line). Gone on both: D;
-                // only the host's copy moved or is left: R; the local one: L;
-                // both changed: B.
+                // The row's chip: which side moved, as a direction (the cue's
+                // word is its title and the second line). Newer here: up;
+                // newer on the host: down; only here (no host copy): plus;
+                // only on the host (no local copy): down; both changed: B;
+                // gone on both: D.
                 const chip = goneBoth ? "D"
-                  : noHostFile ? "L"
-                  : noLocalFile ? "R"
+                  : noHostFile ? "+"
+                  : noLocalFile ? "down"
                   : rowHostDiverged && rowLocalDiverged ? "B"
-                  : rowHostDiverged ? "R"
-                  : rowLocalDiverged ? "L"
+                  : rowHostDiverged ? "down"
+                  : rowLocalDiverged ? "up"
                   : "=";
                 const chipColor = chip === "B" ? "var(--warning)"
                   : mtimeCue.tone === "remote" ? "var(--warning)"
@@ -2740,7 +2709,9 @@ export function ProjectFilesView({
                 return (
                   <div key={rel} className="sp-row sp-row--two orange-file-row" title={rel}>
                     <span className="sp-row-state">
-                      <span className="sp-chip" style={{ color: chipColor }} title={mtimeCue.text}>{chip}</span>
+                      <span className="sp-chip" style={{ color: chipColor }} title={mtimeCue.text}>
+                        {chip === "up" ? <ArrowUpIcon /> : chip === "down" ? <ArrowDownIcon /> : chip === "+" ? <PlusIcon /> : chip}
+                      </span>
                     </span>
                     <span className="sp-row-act" />
                     <button
@@ -2951,7 +2922,7 @@ export function ProjectFilesView({
                   {newLocalFiles.map((rel) => (
                     <div key={rel} className="sp-row orange-file-row" title={rel}>
                       <span className="sp-row-state">
-                        <span className="sp-chip" title={t("projectFilesView.newLocalChipTitle")}>N</span>
+                        <span className="sp-chip" title={t("projectFilesView.newLocalChipTitle")}><PlusIcon /></span>
                       </span>
                       <span className="sp-row-act" />
                       <button
@@ -3019,22 +2990,33 @@ export function ProjectFilesView({
       )}
 
       {view === "sessions" && (
+        <>
         <div className="side-panel-scroll sp-list-view sessions-view" style={{ flex: 1, overflowY: "auto" }}>
-          {!remoteBlocked && (
-            <div className="sp-toolbar">
-              <label
-                className="tmux-scope-toggle"
-                title={t("projectFilesView.tmuxScopeOff") + t("projectFilesView.tmuxScopeOn")}
-              >
-                <input
-                  type="checkbox"
-                  checked={showAllSessions}
-                  onChange={(e) => setShowAllSessions(e.target.checked)}
-                />
-                {t("projectFilesView.allHostSessions")}
-              </label>
-            </div>
-          )}
+          <div className="sp-toolbar">
+            <SidePanelViewTitle view="sessions" count={sessionRows.length} />
+            {sessionRows.length > 0 && (
+              <span className="sp-toolbar-meta">
+                {sessionGroups.length === 1
+                  ? t("projectFilesView.sessionsLiveOn", { count: sessionRows.length, host: sessionGroups[0].hostLabel })
+                  : t("projectFilesView.sessionsLiveOnMany", { count: sessionRows.length, hosts: sessionGroups.length })}
+              </span>
+            )}
+            {!remoteBlocked && (
+              <span className="sp-toolbar-end">
+                <label
+                  className="tmux-scope-toggle"
+                  title={t("projectFilesView.tmuxScopeOff") + t("projectFilesView.tmuxScopeOn")}
+                >
+                  <input
+                    type="checkbox"
+                    checked={showAllSessions}
+                    onChange={(e) => setShowAllSessions(e.target.checked)}
+                  />
+                  {t("projectFilesView.allHostSessions")}
+                </label>
+              </span>
+            )}
+          </div>
           {sessionRows.length === 0 ? (
             <p className="sp-note">
               {t(
@@ -3052,40 +3034,15 @@ export function ProjectFilesView({
                 key={hostId}
                 aria-label={t("projectFilesView.persistentSessionsOnHostAria", { host: hostLabel })}
               >
-                {/* The machine is the group's head, its bulk kills at the end. */}
-                <div className="sp-head tmux-machine-head">
-                  <span className="tmux-machine-group-name">{hostLabel}</span>
-                  <span className="sp-count">{hostRows.length}</span>
-                  <UntestedTag id="projectFilesView.8" />
-                  <span className="sp-head-end tmux-machine-actions">
-                    <button
-                      type="button"
-                      className="btn-quiet is-danger"
-                      title={t("projectFilesView.killClosedSessionsTitle")}
-                      aria-label={t("projectFilesView.killClosedSessionsAria", { host: hostLabel })}
-                      disabled={!hostRows.some((r) => isClosedSession(hostId, r.session))}
-                      onClick={() =>
-                        void killHostSessions(
-                          hostId,
-                          hostLabel,
-                          hostRows.filter((r) => isClosedSession(hostId, r.session)),
-                          true,
-                        )
-                      }
-                    >
-                      {t("projectFilesView.killClosedSessions")}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-quiet is-danger"
-                      title={t("projectFilesView.killAllSessionsTitle")}
-                      aria-label={t("projectFilesView.killAllSessionsAria", { host: hostLabel })}
-                      onClick={() => void killHostSessions(hostId, hostLabel, hostRows, false)}
-                    >
-                      {t("projectFilesView.killAllSessions")}
-                    </button>
-                  </span>
-                </div>
+                {/* The machine is the group's head when there are several; the
+                    bulk kills live in the view's foot. */}
+                {sessionGroups.length > 1 && (
+                  <div className="sp-head tmux-machine-head">
+                    <span className="tmux-machine-group-name">{hostLabel}</span>
+                    <span className="sp-count">{hostRows.length}</span>
+                    <UntestedTag id="projectFilesView.8" />
+                  </div>
+                )}
                 {kindGroups.map(({ kind, rows }) => (
                   <div className="tmux-kind-group" key={kind}>
                     <div className="sp-head tmux-kind-head">
@@ -3166,6 +3123,43 @@ export function ProjectFilesView({
             ))
           )}
         </div>
+        {/* The bulk kills, one row per machine, under the scrolling list. */}
+        {sessionGroups.length > 0 && (
+          <div className="sp-foot sessions-foot">
+            {sessionGroups.map(({ hostId, hostLabel, rows: hostRows }) => (
+              <div key={hostId} className="sessions-foot-host">
+                {sessionGroups.length > 1 && <span className="sessions-foot-label">{hostLabel}</span>}
+                <button
+                  type="button"
+                  className="btn-quiet"
+                  title={t("projectFilesView.killClosedSessionsTitle")}
+                  aria-label={t("projectFilesView.killClosedSessionsAria", { host: hostLabel })}
+                  disabled={!hostRows.some((r) => isClosedSession(hostId, r.session))}
+                  onClick={() =>
+                    void killHostSessions(
+                      hostId,
+                      hostLabel,
+                      hostRows.filter((r) => isClosedSession(hostId, r.session)),
+                      true,
+                    )
+                  }
+                >
+                  {t("projectFilesView.endSessionsWithoutTab")}
+                </button>
+                <button
+                  type="button"
+                  className="btn-quiet is-danger"
+                  title={t("projectFilesView.killAllSessionsTitle")}
+                  aria-label={t("projectFilesView.killAllSessionsAria", { host: hostLabel })}
+                  onClick={() => void killHostSessions(hostId, hostLabel, hostRows, false)}
+                >
+                  {t("projectFilesView.endAllSessions")}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        </>
       )}
       {sessionTooltip && (() => {
         const statsRow = sessionRows.find(
@@ -3230,6 +3224,7 @@ export function ProjectFilesView({
       {view === "jobs" && (
         <div className="side-panel-scroll sp-list-view jobs-view" style={{ flex: 1, overflowY: "auto" }}>
           <div className="sp-toolbar">
+            <SidePanelViewTitle view="jobs" count={jobRows.length} />
             <UntestedTag id="projectFilesView.6" />
             {wsRows.length > 0 && project?.hpc?.logs_dir && (
               <span className="sp-toolbar-end">
@@ -3327,8 +3322,11 @@ export function ProjectFilesView({
               {wsRows.map((ws) => {
                 const here = projectWs !== undefined && sameWorkspace(projectWs, ws);
                 const sub = [here ? t("projectFilesView.thisProject") : "", ws.filesystem ?? ""].filter(Boolean).join(" · ");
+                // A workspace is deleted at expiry: the last week is tinted.
+                const tone = expiryTone(ws);
+                const expiring = tone === "warn" || tone === "urgent";
                 return (
-                  <div key={`${ws.filesystem ?? ""}/${ws.id}/${ws.path}`} className={`sp-row${sub ? " sp-row--two" : ""} orange-file-row`} title={ws.path}>
+                  <div key={`${ws.filesystem ?? ""}/${ws.id}/${ws.path}`} className={`sp-row${sub ? " sp-row--two" : ""} orange-file-row jobs-ws-row${expiring ? " expiring" : ""}`} title={ws.path}>
                     <span className="sp-row-state jobs-ws-here" aria-hidden="true">{here ? <DotIcon /> : <RingIcon />}</span>
                     <span className="sp-row-act" />
                     <span className="sp-row-main">
@@ -3338,7 +3336,12 @@ export function ProjectFilesView({
                       </span>
                     </span>
                     <span className="sp-row-meta">
-                      <span className={`hpc-ws-remaining tone-${expiryTone(ws)}`}>{remainingLabel(ws)}</span>
+                      {ws.remaining_days !== undefined && (
+                        <span className="sp-bar jobs-ws-bar" aria-hidden="true">
+                          <span style={{ width: `${Math.round(Math.min(Math.max(ws.remaining_days, 0), WS_BAR_DAYS) / WS_BAR_DAYS * 100)}%` }} />
+                        </span>
+                      )}
+                      <span className={`hpc-ws-remaining tone-${tone}`}>{remainingLabel(ws)}</span>
                       {!here && project?.remote && (
                         <button
                           type="button"
@@ -3356,7 +3359,7 @@ export function ProjectFilesView({
                         title={t("projectFilesView.extendWorkspaceTitle")}
                         onClick={() => void extendWs(ws)}
                       >
-                        {t("projectFilesView.extend")}
+                        {t("projectFilesView.extendEllipsis")}
                       </button>
                     </span>
                   </div>
@@ -3391,8 +3394,9 @@ export function ProjectFilesView({
           showDownloads={showDownloads}
           onCloseDownloads={() => setShowDownloads(false)}
           // The host's frame footer belongs to the panel; the files view places
-          // it under the tree, every other view renders it at the bottom.
-          frameFooter={footer}
+          // it under the tree, every other view renders it at the bottom. The
+          // hidden-subwindows bar rides above it, at the panel's foot.
+          frameFooter={<>{hidden}{footer}</>}
           // Right-click → "Open in a new tab": the same file view, on that
           // folder, as a Files (Project) tab in this project's scope.
           onOpenFolderTab={onOpenFolderTab}
@@ -3428,7 +3432,9 @@ export function ProjectFilesView({
         const appRow = (w: (typeof scopedWindows)[number]) => (
           <div key={w.id} className="sp-row sp-row--plain apps-row">
             <span className="sp-row-main" title={w.exec}>
-              <span className="apps-row-icon"><WindowIcon /></span>
+              <span className="apps-row-avatar" aria-hidden="true">
+                {(basename(w.exec) || w.exec).charAt(0).toUpperCase() || <WindowIcon />}
+              </span>
               <span className="sp-row-name apps-row-name">
                 {basename(w.exec) || w.exec}
                 {w.file && <span className="apps-row-file"> {basename(w.file)}</span>}
@@ -3456,6 +3462,10 @@ export function ProjectFilesView({
         return (
           <div className="side-panel-scroll sp-list-view apps-view" style={{ flex: 1, overflowY: "auto" }}>
             <div className="sp-toolbar">
+              <SidePanelViewTitle view="windows" />
+              {scopedWindows.length > 0 && (
+                <span className="sp-toolbar-meta">{t("projectFilesView.appsOpenMeta", { count: scopedWindows.length })}</span>
+              )}
               <UntestedTag id="projectFilesView.7" />
             </div>
             {/* A desktop that parks nothing is said once for the list; a
@@ -3501,7 +3511,7 @@ export function ProjectFilesView({
           </div>
         );
       })()}
-      {view !== "files" && footer}
+      {view !== "files" && <>{hidden}{footer}</>}
       {showSettings && project && localFile && (
         <ProjectFilesSettingsDialog
           localFile={localFile}

@@ -1,7 +1,19 @@
 /**
+ * The context left a chat shows, as "63%": the figure of the CLI's own status
+ * line (`line`), or the stored session's (`usage.contextLeft`) where the line
+ * has none. For Claude the stored one comes first: it is the share of the
+ * model's whole window, while the `remaining_percentage` Claude hands a status
+ * line counts down to its auto-compact window (2.1.352: 37k tokens of a 1M
+ * window read as 9% used, about 400k).
+ */
+export function shownContextLeft(agent: string, line: string | undefined, stored: number | undefined): string | undefined {
+  const own = stored != null ? `${stored}%` : undefined;
+  return agent === "claude" ? own ?? line : line ?? own;
+}
+
+/**
  * The share of the context window left, as a bar's fill: the number in a
- * "63%" the facts row prints (the CLI's own status line, or the record
- * `usage.contextLeft` fills where the line has none). Anything that is not a
+ * "63%" the facts row prints (`shownContextLeft`). Anything that is not a
  * percentage draws no bar: a missing reading is omitted, never a zero.
  */
 export function contextMeterPercent(contextLeft: string | undefined): number | null {

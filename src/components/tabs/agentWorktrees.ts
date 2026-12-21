@@ -49,23 +49,17 @@ import { useGitWorktreeSelectionStore } from "../../stores/gitWorktreeSelection"
 
 /**
  * The tab payload for an agent started in a linked worktree `wt`: cwd there,
- * and named after the branch on both the tab and the agent's own session so
- * two Claudes on two branches can be told apart at a glance. Shared with the
+ * and named after the branch on the tab so two Claudes on two branches can
+ * be told apart at a glance. Shared with the
  * phone's ＋ (`MobileBridgeHost`), which picks the worktree by opaque id.
  */
 export function worktreeAgentSpec(
   item: StaticMenuItem,
   wt: GitWorktree,
-  projectName: string,
   t: ReturnType<typeof useT>,
 ): Omit<TabEntry, "key"> {
   const branch = wt.branch || worktreeName(wt.path);
-  const spec = buildStaticTabSpec(
-    item,
-    wt.path,
-    projectName ? `${projectName} (${branch})` : branch,
-    t,
-  );
+  const spec = buildStaticTabSpec(item, wt.path, t);
   return { ...spec, label: t("newTabMenu.agentWorktreeLabel", { agent: spec.label, branch }) };
 }
 
@@ -81,11 +75,9 @@ export function worktreeAgentSpec(
  */
 export function useAgentWorktreePicker({
   projectCwd,
-  projectName,
   enabled,
 }: {
   projectCwd: string;
-  projectName: string;
   enabled: boolean;
 }) {
   const t = useT();
@@ -94,7 +86,7 @@ export function useAgentWorktreePicker({
 
   const specFor = useCallback(
     async (item: StaticMenuItem): Promise<Omit<TabEntry, "key"> | null> => {
-      const rootSpec = () => buildStaticTabSpec(item, projectCwd, projectName, t);
+      const rootSpec = () => buildStaticTabSpec(item, projectCwd, t);
       if (!enabled || !isAgentMenuKind(item.kind) || !projectCwd) return rootSpec();
       let choices: GitWorktree[] = [];
       try {
@@ -111,9 +103,9 @@ export function useAgentWorktreePicker({
       const picked = useGitWorktreeSelectionStore.getState().byRoot[projectCwd];
       const wt = picked ? choices.find((w) => w.path === picked) : undefined;
       if (!wt || wt.is_main) return rootSpec();
-      return worktreeAgentSpec(item, wt, projectName, t);
+      return worktreeAgentSpec(item, wt, t);
     },
-    [enabled, projectCwd, projectName, t],
+    [enabled, projectCwd, t],
   );
 
   /** A cloud launch (the "+" menu's "Cloud session" fly-out): asks for the

@@ -58,7 +58,22 @@ Two references, read as each step needs them:
    version reads right and the gates for the touched areas pass
    (`scripts/gates.sh`, backgrounded).
 
-7. **Bump the verified version, all copies in one change.** That means the
+7. **Simplify and improve what the CLI feeds.** A round leaves the app
+   better, not just still working. Read the code under the section's
+   **Where** paths and the features it serves (Chat card, phone, pickers,
+   lamps, resume, sign-in), with the new release's notes beside it:
+   - A workaround the new version makes unnecessary (a screen scrape, a
+     fallback, a retry) gives way to the new flag, hook event or store field;
+     delete the code only the workaround needed.
+   - Reader code the round touched gets simpler: duplicated parsing folded
+     into the shared helper, branches no supported version or stored state
+     reaches removed.
+   - A new user-visible capability a tab should surface (a command, a status
+     field, a session fact) is built, or written as a `todo/<group>.md` item.
+   Done when every candidate is built with a test or recorded in `todo/` with
+   the reason it waited, and a round that finds none names the areas it read.
+
+8. **Bump the verified version, all copies in one change.** That means the
    `VERIFIED` row(s) in `agent_versions.rs` (one row per checked surface:
    Codex has several), `FRONTEND_VERIFIED` in
    `src/stores/agents/agentVersionNotice.ts`, the `drift("<cli>", …)` test's
@@ -67,13 +82,14 @@ Two references, read as each step needs them:
    test ties `FRONTEND_VERIFIED` to `VERIFIED`. The rest drift silently. After
    backend edits, run `npm run backend:stale`.
 
-8. **Extend the harness when the round needed something new.** A probe script
+9. **Extend the harness when the round needed something new.** A probe script
    you wrote for this CLI goes into `scripts/verify-cli/<cli>/`, with a
    docstring, no hardcoded paths, and names from `common.py`. Add a line to
    the README for it. The next round starts from it.
 
-9. **Report.** Give every assumption's verdict, everything fixed (with the
-   test that holds it), everything left unverified and why, and the exact
+10. **Report.** Give every assumption's verdict, everything fixed (with the
+   test that holds it), every simplification and improvement (built or
+   ticketed), everything left unverified and why, and the exact
    steps the user should click through in a real tab. That covers what only
    a window shows: the Chat card, the phone, a sign-in, a restore after
    restart. Say plainly that the round ran outside the app and not live.
@@ -87,4 +103,4 @@ Two references, read as each step needs them:
   or use literal paths.
 - `/tmp` is a small tmpfs. Keep binaries and captures under `tmp/verify-cli/`.
 - A CLI with no deep probes and no checklist section still gets steps 1–5 and
-  7–9. Add its section to the checklist as part of the round.
+  7–10. Add its section to the checklist as part of the round.

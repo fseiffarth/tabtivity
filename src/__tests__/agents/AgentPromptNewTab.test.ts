@@ -30,8 +30,9 @@ describe("agentItemFor", () => {
 
 describe("newAgentTabForDraft", () => {
   it("builds the + menu's tab spec with a schedule target, and the model as a /model preface", () => {
-    const { tab, preface } = newAgentTabForDraft({ agent: "claude", model: "opus", cwd: "/p", projectName: "Proj", t });
-    expect(tab).toMatchObject({ label: "Claude", cmd: "claude", kind: "agent", cwd: "/p", initialInput: "/rename Proj" });
+    const { tab, preface } = newAgentTabForDraft({ agent: "claude", model: "opus", cwd: "/p", t });
+    expect(tab).toMatchObject({ label: "Claude", cmd: "claude", kind: "agent", cwd: "/p" });
+    expect(tab.initialInput).toBeUndefined();
     expect(tab.scheduleTargetId).toMatch(/[0-9a-f-]{36}/);
     expect(tab.sessionId).toBeTruthy();
     expect(tab.args).toEqual(["--session-id", tab.sessionId]);
@@ -39,7 +40,7 @@ describe("newAgentTabForDraft", () => {
   });
 
   it("types no model command when none is picked", () => {
-    expect(newAgentTabForDraft({ agent: "codex", model: "", cwd: "/p", projectName: "", t }).preface).toEqual([]);
-    expect(newAgentTabForDraft({ agent: "codex", cwd: "/p", projectName: "", t }).preface).toEqual([]);
+    expect(newAgentTabForDraft({ agent: "codex", model: "", cwd: "/p", t }).preface).toEqual([]);
+    expect(newAgentTabForDraft({ agent: "codex", cwd: "/p", t }).preface).toEqual([]);
   });
 });

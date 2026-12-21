@@ -7,6 +7,7 @@ import { useI18nStore, useT, dateLocale } from "../../lib/i18n";
 import { usePoll, type PollRun } from "../../lib/usePoll";
 import { useTabsStore } from "../../stores/tabs";
 import { UntestedTag } from "../common/UntestedTag";
+import { SidePanelViewTitle } from "../files/SidePanelViewTitle";
 import { RefreshIcon, TerminalIcon } from "../common/icons/Icon";
 
 /** The phone's pacing for a usage panel: often enough to watch a window fill,
@@ -34,7 +35,7 @@ function useOpenTabs(): Record<string, number> {
  *  toolbar fixed and its list scrolling. */
 export function CliOverviewView({ active }: { active: boolean }) {
   return <div className="cli-overview-view">
-    <CliOverviewBody active={active} />
+    <CliOverviewBody active={active} panelTitle />
   </div>;
 }
 
@@ -45,7 +46,12 @@ export function CliOverviewView({ active }: { active: boolean }) {
  * of its tabs are open (`docs/done/cli_overview_plan.md`). Account-wide, so the
  * same in every scope. Read while shown, every few minutes; Refresh asks again.
  */
-export function CliOverviewBody({ active }: { active: boolean }) {
+export function CliOverviewBody({ active, panelTitle = false }: {
+  active: boolean;
+  /** The side panel's view: its title row starts with the view's own title
+   *  (`SidePanelViewTitle`), not this section's heading. */
+  panelTitle?: boolean;
+}) {
   const t = useT();
   const lang = useI18nStore((state) => state.lang);
   const openTabs = useOpenTabs();
@@ -95,7 +101,11 @@ export function CliOverviewBody({ active }: { active: boolean }) {
 
   return <section className="cli-overview">
       <div className="sp-toolbar">
-        <span className="sp-toolbar-title">{t("cliOverview.title")}</span>
+        {panelTitle
+          ? <SidePanelViewTitle view="clis" />
+          : <span className="sp-toolbar-title">{t("cliOverview.title")}</span>}
+        <span className="cli-overview-scope" title={t("cliOverview.allProjectsTitle")}>{t("cliOverview.allProjects")}</span>
+        <span className="sp-toolbar-meta" data-testid="cli-read-time">{t("cliOverview.readAt", { time: timeFormat.format(readTime) })}</span>
         <UntestedTag id="clis.overview" />
         <div className="sp-toolbar-end">
           <button
@@ -135,18 +145,18 @@ export function CliOverviewBody({ active }: { active: boolean }) {
               </span>
               <span className="sp-row-meta">{tabs ? t(tabs === 1 ? "cliOverview.tabsOne" : "cliOverview.tabs", { count: tabs }) : null}</span>
             </div>
-            {meters.map((meter) => <div className="cli-overview-meter" key={meter.label}>
-              <div className="cli-overview-meter-head">
-                <span>{meter.label}</span>
-                <span>{t("cliOverview.used", { percent: Math.round(meter.percent) })}</span>
-              </div>
-              <span
-                className="sp-bar"
-                role="img"
-                aria-label={t("mobile.status.meterUsed", { label: meter.label, percent: Math.round(meter.percent) })}
-              ><span style={{ width: `${meter.percent}%` }} /></span>
-              {meter.resets && <small>{resetText(meter.resets, clock, readTime)}</small>}
-            </div>)}
+            {meters.length > 0 && <div className="cli-overview-meters">
+              {meters.map((meter) => <div className="cli-overview-meter" key={meter.label}>
+                <span className="cli-overview-meter-label">{meter.label}</span>
+                <span
+                  className="sp-bar"
+                  role="img"
+                  aria-label={t("mobile.status.meterUsed", { label: meter.label, percent: Math.round(meter.percent) })}
+                ><span style={{ width: `${meter.percent}%` }} /></span>
+                <span className="cli-overview-meter-pct">{t("cliOverview.used", { percent: Math.round(meter.percent) })}</span>
+                {meter.resets && <small>{resetText(meter.resets, clock, readTime)}</small>}
+              </div>)}
+            </div>}
             {row.limits && meters.length > 0 && <p className="cli-overview-facts">
               {t("cliOverview.asOf", { time: timeFormat.format(new Date(row.limits.readAt * 1000)) })}
             </p>}

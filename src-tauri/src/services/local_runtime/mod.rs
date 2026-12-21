@@ -10,7 +10,8 @@
 //! * [`openai_compat`] is the generic OpenAI-compatible server (and the sound
 //!   route probe every kind shares); [`llama_server`], [`lmstudio`] and
 //!   [`lemonade`] are the native adapters, each built from what that engine
-//!   answered when it was measured (`docs/context/local_runtimes.md`).
+//!   answered when it was measured (`docs/context/local_runtimes.md`);
+//!   [`omlx`] (macOS, connect-only) is built from oMLX's source.
 //! * [`http_local`] is the bounded plaintext transport they share with Ollama.
 //! * [`launch`] starts agent tabs on a runtime: the driver rows, the launch
 //!   lines and the spawn step for `PtyOptions.local_runtime`.
@@ -36,7 +37,9 @@ pub mod llama_server;
 pub mod lmstudio;
 mod native;
 pub mod ollama;
+pub mod omlx;
 pub mod openai_compat;
+pub mod parallel;
 pub mod process;
 pub mod remote_owner;
 pub mod runtime_key;
@@ -85,7 +88,7 @@ pub const MODEL_REQUIRED: &str = "local_runtime_model_required";
 pub const NOT_SETTLED: &str = "local_runtime_not_settled";
 /// The runtime says the model failed to load.
 pub const LOAD_FAILED: &str = "local_runtime_load_failed";
-pub use http_local::{BAD_RESPONSE, LISTENER_REFUSED, NEEDS_KEY, NOT_RUNNING, TUNNEL_DOWN};
+pub use http_local::{BAD_RESPONSE, KEY_REJECTED, LISTENER_REFUSED, NEEDS_KEY, NOT_OMLX, NOT_RUNNING, TUNNEL_DOWN};
 
 // ── Unsupported reasons (stable codes the UI words) ────────────────────────
 
@@ -157,12 +160,15 @@ pub enum RuntimeKind {
     LmStudio,
     #[serde(rename = "lemonade")]
     Lemonade,
+    #[serde(rename = "omlx")]
+    Omlx,
     #[serde(rename = "openai_compat")]
     OpenAiCompat,
 }
 
 impl RuntimeKind {
-    pub const ALL: [RuntimeKind; 4] = [RuntimeKind::LlamaServer, RuntimeKind::LmStudio, RuntimeKind::Lemonade, RuntimeKind::OpenAiCompat];
+    pub const ALL: [RuntimeKind; 5] =
+        [RuntimeKind::LlamaServer, RuntimeKind::LmStudio, RuntimeKind::Lemonade, RuntimeKind::Omlx, RuntimeKind::OpenAiCompat];
 
     /// The kind's token in `settings.json` and on the wire.
     pub fn as_str(self) -> &'static str {
@@ -170,6 +176,7 @@ impl RuntimeKind {
             RuntimeKind::LlamaServer => "llama_server",
             RuntimeKind::LmStudio => "lmstudio",
             RuntimeKind::Lemonade => "lemonade",
+            RuntimeKind::Omlx => "omlx",
             RuntimeKind::OpenAiCompat => "openai_compat",
         }
     }
@@ -497,6 +504,9 @@ pub struct RuntimeRecord {
     pub base: BaseUrl,
     pub listener_uid: Option<u32>,
     pub label: Option<String>,
+    /// How many requests one loaded model answers at once, at least 1
+    /// ([`parallel::of`]).
+    pub parallel: u32,
     /// `Some` for a runtime on a connected machine (`host_bound`): never local,
     /// no process control, reached only through its forward.
     pub host: Option<HostBinding>,
@@ -505,7 +515,8 @@ pub struct RuntimeRecord {
 impl RuntimeRecord {
     /// Where its requests go, with its own named uid for the owner gate and
     /// the pid of the process this run started for it, if it did, and the key
-    /// that process demands (`process::runtime_key`; gap 163). A runtime on
+    /// its server demands ([`Self::local_key`]; gap 163). Reading a saved key
+    /// can block on the keychain: never on an async worker. A runtime on
     /// a connected machine goes to its forward's socket
     /// ([`host_bound::host_target`]) with its key, or nowhere
     /// ([`TUNNEL_DOWN`]); never to an address.
@@ -522,9 +533,28 @@ impl RuntimeRecord {
         }
         http_local::Target {
             trusted_pids: process::trusted_pids(&self.id),
-            runtime_key: process::runtime_key(&self.id),
+            runtime_key: self.local_key(),
             ..target_of(&self.base, self.listener_uid)
         }
+    }
+
+    /// Whether the user can save a key for this runtime on this computer: oMLX,
+    /// whose app asks for one when it is set up, at a loopback address (a key
+    /// never crosses the network in plain HTTP).
+    pub fn saves_key(&self) -> bool {
+        self.host.is_none() && self.kind == RuntimeKind::Omlx && self.base.loopback
+    }
+
+    /// The key a runtime on this computer demands, sent with the app's requests
+    /// and handed to its agent tabs: the per-start one of a server this run
+    /// started, else the one the user saved ([`Self::saves_key`]; blocking, the
+    /// keychain). Never for a runtime on a connected machine.
+    pub fn local_key(&self) -> Option<process::RuntimeKey> {
+        if self.host.is_some() {
+            return None;
+        }
+        process::runtime_key(&self.id)
+            .or_else(|| self.saves_key().then(|| runtime_key::get(&self.id)).flatten().map(process::RuntimeKey::saved))
     }
 
     /// The server's address as the machine itself sees it — `ip` (the loopback
@@ -537,7 +567,7 @@ impl RuntimeRecord {
 
     /// The seam for this runtime.
     pub fn runtime(&self) -> Box<dyn LocalRuntime> {
-        runtime_with(self.kind, self.target(), self.base.prefix.clone())
+        runtime_with(self.kind, self.target(), self.base.prefix.clone(), self.parallel)
     }
 }
 
@@ -553,15 +583,17 @@ pub fn target_of(base: &BaseUrl, listener_uid: Option<u32>) -> http_local::Targe
 /// OpenAI-compatible one never claims locality or anything its listing does
 /// not carry.
 pub fn runtime_of(kind: RuntimeKind, base: &BaseUrl, listener_uid: Option<u32>) -> Box<dyn LocalRuntime> {
-    runtime_with(kind, target_of(base, listener_uid), base.prefix.clone())
+    runtime_with(kind, target_of(base, listener_uid), base.prefix.clone(), 1)
 }
 
-/// The seam of `kind` over a prepared target.
-fn runtime_with(kind: RuntimeKind, target: http_local::Target, prefix: String) -> Box<dyn LocalRuntime> {
+/// The seam of `kind` over a prepared target. `parallel` matters to the kind
+/// whose load names it (LM Studio); a llama.cpp server gets it at its start.
+fn runtime_with(kind: RuntimeKind, target: http_local::Target, prefix: String, parallel: u32) -> Box<dyn LocalRuntime> {
     match kind {
         RuntimeKind::LlamaServer => Box::new(llama_server::LlamaServer::new(target, prefix)),
-        RuntimeKind::LmStudio => Box::new(lmstudio::LmStudio::new(target, prefix)),
+        RuntimeKind::LmStudio => Box::new(lmstudio::LmStudio::new(target, prefix).with_parallel(parallel)),
         RuntimeKind::Lemonade => Box::new(lemonade::Lemonade::new(target, prefix)),
+        RuntimeKind::Omlx => Box::new(omlx::Omlx::new(target, prefix)),
         RuntimeKind::OpenAiCompat => Box::new(openai_compat::OpenAiCompat::new(kind, target, prefix)),
     }
 }
@@ -593,7 +625,8 @@ pub fn validate_record(record: &LocalRuntimeSetting, allow_remote: bool) -> Resu
         None => None,
         Some(raw) => Some(clean_label(raw).map_err(|e| (EntryStatus::Invalid, e))?),
     };
-    Ok(RuntimeRecord { id: record.id.clone(), kind, base, listener_uid: record.listener_uid, label, host: None })
+    let parallel = parallel::of(kind, &base, record.parallel);
+    Ok(RuntimeRecord { id: record.id.clone(), kind, base, listener_uid: record.listener_uid, label, parallel, host: None })
 }
 
 /// Whether `settings` allows a runtime on another machine.
@@ -711,6 +744,7 @@ pub fn kind_name(kind: RuntimeKind) -> &'static str {
         RuntimeKind::LlamaServer => "llama.cpp",
         RuntimeKind::LmStudio => "LM Studio",
         RuntimeKind::Lemonade => "Lemonade",
+        RuntimeKind::Omlx => "oMLX",
         RuntimeKind::OpenAiCompat => "OpenAI-compatible server",
     }
 }
@@ -743,6 +777,14 @@ pub struct RuntimeInfo {
     /// whether a key is saved. Absent from the wire otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub host: Option<HostInfo>,
+    /// Whether a key is saved, for a runtime on this computer that takes one
+    /// ([`RuntimeRecord::saves_key`]). Absent from the wire otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub has_key: Option<bool>,
+    /// How many requests one loaded model answers at once, for a runtime that
+    /// takes the setting ([`parallel::takes`]). Absent from the wire otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parallel: Option<u32>,
 }
 
 /// Cut `text` to at most `max` characters, for showing a saved string that
@@ -778,6 +820,8 @@ pub fn list_with(settings: &crate::schema::Settings, machines: &dyn Fn() -> Mach
                     let judged = if shared { Err(shared_problem()) } else { validate_record(record, remote_ok) };
                     match judged {
                         Ok(ok) => RuntimeInfo {
+                            has_key: ok.saves_key().then(|| runtime_key::has(&ok.id)),
+                            parallel: parallel::takes(ok.kind, &ok.base).then_some(ok.parallel),
                             id: ok.id,
                             kind: ok.kind.as_str().to_string(),
                             label: ok.label,
@@ -798,6 +842,8 @@ pub fn list_with(settings: &crate::schema::Settings, machines: &dyn Fn() -> Mach
                             status,
                             problem: Some(problem),
                             host: None,
+                            has_key: None,
+                            parallel: None,
                         },
                     }
                 }
@@ -815,6 +861,8 @@ pub fn list_with(settings: &crate::schema::Settings, machines: &dyn Fn() -> Mach
                     status: EntryStatus::Invalid,
                     problem: Some(format!("{INVALID_RECORD}: the saved entry is not a runtime record")),
                     host: None,
+                    has_key: None,
+                    parallel: None,
                 },
             })
         })
@@ -847,6 +895,8 @@ fn host_info_row(id: &str, record: &LocalRuntimeHostSetting, judged: Result<Runt
                 status: EntryStatus::Ok,
                 problem: None,
                 host,
+                has_key: None,
+                parallel: None,
                 id: ok.id,
             }
         }
@@ -860,6 +910,8 @@ fn host_info_row(id: &str, record: &LocalRuntimeHostSetting, judged: Result<Runt
             status,
             problem: Some(problem),
             host: None,
+            has_key: None,
+            parallel: None,
         },
     }
 }
@@ -911,6 +963,7 @@ pub fn add_at(path: &std::path::Path, draft: &Draft) -> Result<RuntimeInfo, Stri
             base_url: url.clone(),
             listener_uid: draft.listener_uid,
             label: draft.label.clone(),
+            parallel: None,
             extra: Default::default(),
         };
         list.push(LocalRuntimeEntry::Record(record));
@@ -925,6 +978,9 @@ pub fn add_at(path: &std::path::Path, draft: &Draft) -> Result<RuntimeInfo, Stri
             status: EntryStatus::Ok,
             problem: None,
             host: None,
+            // A fresh id: nothing is saved for it yet.
+            has_key: (draft.kind == RuntimeKind::Omlx && draft.base.loopback).then_some(false),
+            parallel: parallel::takes(draft.kind, &draft.base).then_some(1),
         })
     })
 }
@@ -1007,22 +1063,22 @@ pub fn set_remote_listener_uid_at(path: &std::path::Path, id: &str, uid: Option<
     })
 }
 
-/// Whether `entry` may belong to a runtime on a connected machine (whose key
-/// and notes go with it): anything but a plain address record.
-fn may_be_host_bound(entry: &LocalRuntimeEntry) -> bool {
-    !matches!(entry, LocalRuntimeEntry::Record(r) if !r.extra.contains_key("host"))
+/// Whether a key or notes may be kept for `entry`, to go with it: anything but
+/// a plain address record of a kind that takes no saved key.
+fn may_have_key(entry: &LocalRuntimeEntry) -> bool {
+    !matches!(entry, LocalRuntimeEntry::Record(r) if !r.extra.contains_key("host") && r.kind != RuntimeKind::Omlx.as_str())
 }
 
 /// Take every entry with id `id` out of `path` (an invalid one too: the user
 /// must be able to remove what cannot be used). Whether one was there; the
 /// revision moves only then, and an emptied list leaves the key absent. A
-/// runtime on a connected machine takes its key with it
+/// runtime on a connected machine, or an oMLX, takes its key with it
 /// ([`runtime_key::clear_for_removal`], before anything is written: a locked
 /// keyring keeps both) and its owner note.
 pub fn remove_at(path: &std::path::Path, id: &str) -> Result<bool, String> {
     crate::storage::patch_json(path, crate::schema::Settings::default(), |settings| {
         let Some(list) = settings.local_runtimes.as_mut() else { return Ok(false) };
-        if id_ok(id) && list.iter().any(|e| e.id() == Some(id) && may_be_host_bound(e)) {
+        if id_ok(id) && list.iter().any(|e| e.id() == Some(id) && may_have_key(e)) {
             runtime_key::clear_for_removal(id)?;
             host_note::clear(id);
         }

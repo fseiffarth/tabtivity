@@ -27,6 +27,10 @@ vi.mock("@tauri-apps/api/core", () => ({
       return [];
     case "tex_capability":
       return { available: false, engines: [], bibtex: false, latexmk: false };
+    case "open_presenter_window":
+      // No speaker window here: Present falls back to the in-tab presenter.
+      if (String(args.label).startsWith("present-spk-")) throw new Error("no window");
+      return null;
     default:
       return null;
     }
@@ -35,6 +39,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({
+    label: "main",
     isFullscreen: () => Promise.resolve(true),
     isMaximized: () => Promise.resolve(true),
     setFullscreen: () => Promise.resolve(),
@@ -53,7 +58,7 @@ vi.mock("../../components/embed/deck/deckBase", () => ({
   renderPdfPageToPng: vi.fn(async () => null),
 }));
 
-const DECK_PATH = "/p/talks/talk.eldeck.json";
+const DECK_PATH = "/p/talks/talk.tabdeck.json";
 
 beforeEach(() => {
   files.clear();
@@ -100,13 +105,14 @@ describe("DeckView sleep hold", () => {
     expect(held.size).toBe(0);
 
     const present = [...document.querySelectorAll("button")].find((b) =>
-      b.title.startsWith("Present fullscreen"),
+      b.title.startsWith("Present from this slide"),
     );
     expect(present).toBeTruthy();
     await act(async () => {
       present!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
       await Promise.resolve();
     });
+    await settle();
     expect(held.size).toBe(1);
     expect(document.querySelector(".deck-presenter")).toBeTruthy();
 

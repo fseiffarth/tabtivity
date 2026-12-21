@@ -3,15 +3,15 @@ import { useT } from "../../../src/lib/i18n";
 import type { RunningShell } from "../api";
 import { CopyCodeButton } from "./CodeCopy";
 
-/** The shells a chat shows under its working row: one the agent waits on only
- * while it is at work — a call the CLI never answered (killed mid-command) is
- * not a shell at work — a background one while the desktop sees it still
- * running, the agent at work or not. The desktop Reader's rule. */
-export function shownShells(shells: readonly RunningShell[] | undefined, waited: boolean): RunningShell[] {
-  return (shells ?? []).filter((shell) => shell.background || waited);
+/** The shells a chat shows under its working row: the background ones, while
+ * the desktop sees them still running, the agent at work or not. One the
+ * agent waits on is not repeated here: the live work block's running row
+ * already says it (`WorkBlockCard`). The desktop Reader's rule. */
+export function shownShells(shells: readonly RunningShell[] | undefined): RunningShell[] {
+  return (shells ?? []).filter((shell) => shell.background);
 }
 
-/** The desktop Reader's "Shell is running…" lines, one per shell: the agent's
+/** The desktop Reader's "Background shell running…" lines, one per shell: the agent's
  * own few words on what it does (else the command's first line), whether it
  * runs in the background, and on a tap the whole command, as the desktop
  * Reader's line opens it. The phone's command is the sidecar's masked copy

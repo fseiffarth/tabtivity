@@ -7,6 +7,9 @@
 //! ```text
 //! project-set.json             the set manifest (`SetManifest`)
 //! projects/01-<name>.<ext>     one whole project bundle per project
+//! box/box.<ext>                optional: the box the projects were exported
+//!                              from, its own state in one stored zip
+//!                              (`box_section`)
 //! ```
 //!
 //! It reuses the single-project bundle unchanged rather than defining a second
@@ -27,9 +30,10 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::box_section::{self, BoxContents};
 use super::{
     absolutize, export_project_excluding, inspect_bundle, BundleInfo, ExportProjectRequest,
-    ExportReport, MirrorSource, BUNDLE_EXTENSION, BUNDLE_MANIFEST,
+    ExportReport, MirrorSource, SkippedEntry, BUNDLE_EXTENSION, BUNDLE_MANIFEST,
 };
 use crate::commands::projects::{read_projects_list, sanitize_name, validate_project_id};
 use crate::storage;
@@ -43,6 +47,9 @@ pub const SET_FORMAT: u32 = 1;
 
 /// Where the members live inside the set.
 const MEMBER_DIR: &str = "projects";
+
+/// Where the box section lives inside the set (`box/box.<ext>`).
+pub(super) const BOX_DIR: &str = "box";
 
 /// Progress event name (payload: [`ExportSetProgress`]).
 pub(super) const SET_PROGRESS_EVENT: &str = "project-export-set";
@@ -61,6 +68,10 @@ pub struct SetManifest {
     pub app_version: String,
     pub exported_at: String,
     pub members: Vec<SetMemberRecord>,
+    /// The box the set was exported from (`box_section`). An older build reads
+    /// the key into `extra` and imports the members only.
+    #[serde(default, rename = "box", skip_serializing_if = "Option::is_none")]
+    pub box_entry: Option<SetBoxRecord>,
     /// A newer build's extra keys survive a round trip.
     #[serde(flatten)]
     pub extra: std::collections::HashMap<String, Value>,
@@ -77,6 +88,21 @@ pub struct SetMemberRecord {
     pub name: String,
     pub remote: bool,
     /// The member bundle's size.
+    pub bytes: u64,
+}
+
+/// The box section as the set manifest records it. Informational, like a
+/// member record: import trusts what the box's own manifest says.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetBoxRecord {
+    /// Entry name inside the set: always `box/box.<ext>`; import refuses
+    /// anything else.
+    pub file: String,
+    /// The exporting machine's box id (informational).
+    pub box_id: String,
+    pub name: String,
+    /// The box section's size.
     pub bytes: u64,
 }
 
@@ -105,6 +131,11 @@ pub struct ExportSetRequest {
     /// travels without its tree.
     #[serde(default)]
     pub host_copy: Vec<String>,
+    /// Export this box with the projects: its record, and its folder files,
+    /// tabs and conversations behind the switches above
+    /// (`include_files`, `include_session`, `include_agent_history`).
+    #[serde(default)]
+    pub box_id: Option<String>,
 }
 
 /// One project's outcome in a set export.
@@ -128,6 +159,24 @@ pub struct ExportSetReport {
     /// The set file's size on disk.
     pub bytes: u64,
     pub members: Vec<ExportSetMember>,
+    /// The box section's outcome; absent when no box was asked for.
+    #[serde(rename = "box", skip_serializing_if = "Option::is_none")]
+    pub box_report: Option<ExportBoxOutcome>,
+}
+
+/// How the box section of a set export went. A failure here leaves the
+/// members in the set.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportBoxOutcome {
+    pub name: String,
+    /// Files carried (folder files and conversation files).
+    pub files: u64,
+    pub skipped_count: u64,
+    /// What was left out, named (at most `SKIP_LIST_CAP`).
+    pub skipped: Vec<SkippedEntry>,
+    /// Why the box is not in the set.
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -150,7 +199,7 @@ pub enum InspectedBundle {
     /// A bundle of one project.
     Project { info: Box<BundleInfo> },
     /// A project set.
-    Set { set: SetInfo },
+    Set { set: Box<SetInfo> },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -163,6 +212,27 @@ pub struct SetInfo {
     /// Default landing folders: for local projects, and for remote mirrors.
     pub suggested_parent: String,
     pub suggested_mirror_parent: String,
+    /// The box the set was exported from.
+    #[serde(rename = "box", skip_serializing_if = "Option::is_none")]
+    pub box_info: Option<SetBoxInfo>,
+}
+
+/// The box section as the import dialog sees it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetBoxInfo {
+    pub name: String,
+    pub color: Option<String>,
+    /// Member entry names (`projects/…`) in box order.
+    pub members: Vec<String>,
+    pub contents: BoxContents,
+    /// Saved tabs in the box's session.
+    pub tabs: usize,
+    /// A box here with that name (case-insensitive): the projects join it and
+    /// none of the box's own state is applied.
+    pub existing_box_id: Option<String>,
+    /// The box section could not be read; the members still import.
+    pub error: Option<String>,
 }
 
 /// One member as the import dialog sees it: its bundle read, or why not.
@@ -291,25 +361,51 @@ pub fn member_window(path: &str, member: &str) -> Result<FileWindow, String> {
     if !manifest.members.iter().any(|m| m.file == member) {
         return Err(format!("not a project in this set: {member}"));
     }
+    stored_window(path, &mut zip, member)
+}
+
+/// `entry` of the set, read in place: stored, unencrypted and wholly inside
+/// the file, or refused.
+fn stored_window(path: &str, zip: &mut zip::ZipArchive<fs::File>, entry: &str) -> Result<FileWindow, String> {
     let (start, len) = {
-        let entry = zip
-            .by_name(member)
-            .map_err(|e| format!("read {member}: {e}"))?;
+        let entry = zip.by_name(entry).map_err(|e| format!("read {entry}: {e}"))?;
         if entry.compression() != zip::CompressionMethod::Stored || entry.encrypted() {
-            return Err(format!("{member} is not stored plainly in this set"));
+            return Err(format!("{} is not stored plainly in this set", entry.name().unwrap_or_default()));
         }
         let start = entry
             .data_start()
-            .ok_or_else(|| format!("read {member}: no data offset"))?;
+            .ok_or_else(|| format!("read {}: no data offset", entry.name().unwrap_or_default()))?;
         (start, entry.compressed_size())
     };
-    drop(zip);
     let total = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     if start.checked_add(len).is_none_or(|end| end > total) {
-        return Err(format!("{member} runs past the end of the set"));
+        return Err(format!("{entry} runs past the end of the set"));
     }
     let file = fs::File::open(path).map_err(|e| format!("open {path}: {e}"))?;
-    FileWindow::range(file, start, len).map_err(|e| format!("read {member}: {e}"))
+    FileWindow::range(file, start, len).map_err(|e| format!("read {entry}: {e}"))
+}
+
+/// The one entry name a set's box section may have: `box/box.<ext>`.
+fn box_name_ok(file: &str) -> bool {
+    file.strip_prefix(BOX_DIR)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .is_some_and(|leaf| leaf == format!("box.{BUNDLE_EXTENSION}"))
+}
+
+/// The box section of the set at `path` as a file of its own (an inner zip),
+/// with the set's manifest. Allows exactly `box/box.<ext>` and only the entry
+/// the manifest's `box` record lists, stored and unencrypted: [`member_window`]'s
+/// rules for the one other thing a set stores.
+pub(super) fn box_window(path: &str) -> Result<(FileWindow, SetManifest), String> {
+    let (mut zip, manifest) = open_set(path)?;
+    let Some(record) = &manifest.box_entry else {
+        return Err("this project set carries no box".to_string());
+    };
+    if !box_name_ok(&record.file) {
+        return Err(format!("not a box section of this set: {}", record.file));
+    }
+    let window = stored_window(path, &mut zip, &record.file)?;
+    Ok((window, manifest))
 }
 
 // ── Export ────────────────────────────────────────────────────────────────
@@ -329,7 +425,9 @@ fn stored_options(size: u64) -> zip::write::FileOptions<'static, 'static, ()> {
 }
 
 /// Write a project set. `progress(index, project_id, done, total)` reports
-/// the file count of the project being packed.
+/// the file count of the project being packed. The box section, when asked
+/// for, reports as one more step: `index` one past the last project and
+/// `box:<id>` as its id.
 pub fn export_project_set_blocking(
     req: ExportSetRequest,
     progress: &mut dyn FnMut(usize, &str, u64, u64),
@@ -378,6 +476,7 @@ pub fn export_project_set_blocking(
 
     let mut members: Vec<ExportSetMember> = Vec::new();
     let mut records: Vec<SetMemberRecord> = Vec::new();
+    let mut box_report: Option<ExportBoxOutcome> = None;
     {
         let mut zip = zip::ZipWriter::new(staged.as_file_mut());
         for (index, id) in ids.iter().enumerate() {
@@ -459,11 +558,50 @@ pub fn export_project_set_blocking(
             return Err(why);
         }
 
+        // The box after the members it groups. A failure stays in the report;
+        // the members are already in the set.
+        let mut box_entry = None;
+        if let Some(box_id) = &req.box_id {
+            let exported: Vec<String> = records.iter().map(|r| r.project_id.clone()).collect();
+            let opts = box_section::BoxExportOptions {
+                include_files: req.include_files,
+                include_git: req.include_git,
+                include_session: req.include_session,
+                skip_rebuildable: req.skip_rebuildable,
+                include_agent_history: req.include_agent_history,
+            };
+            let mut tick = |done: u64, total: u64| progress(ids.len(), &box_section::scope_of(box_id), done, total);
+            let (outcome, written) =
+                match box_section::write_box_section(box_id, &exported, &opts, &exclude, work.path(), &mut tick) {
+                    Ok(written) => (written.outcome(), Some(written)),
+                    Err(e) => (box_section::failed_outcome(box_id, e), None),
+                };
+            if let Some(written) = written {
+                let file = format!("{BOX_DIR}/box.{BUNDLE_EXTENSION}");
+                let source = fs::File::open(&written.inner)
+                    .map_err(|e| format!("read {}: {e}", written.inner.display()))?;
+                let size = source.metadata().map(|m| m.len()).unwrap_or(0);
+                zip.start_file(file.as_str(), stored_options(size))
+                    .map_err(|e| format!("zip {file}: {e}"))?;
+                std::io::copy(&mut std::io::BufReader::new(source), &mut zip)
+                    .map_err(|e| format!("zip {file}: {e}"))?;
+                let _ = fs::remove_file(&written.inner);
+                box_entry = Some(SetBoxRecord {
+                    file,
+                    box_id: box_id.clone(),
+                    name: written.name.clone(),
+                    bytes: size,
+                });
+            }
+            box_report = Some(outcome);
+        }
+
         let manifest = SetManifest {
             format: SET_FORMAT,
             app_version: env!("CARGO_PKG_VERSION").to_string(),
             exported_at: storage::iso_now(),
             members: records,
+            box_entry,
             extra: Default::default(),
         };
         let bytes = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
@@ -481,6 +619,7 @@ pub fn export_project_set_blocking(
         path: dest.to_string_lossy().to_string(),
         bytes: fs::metadata(&dest).map(|m| m.len()).unwrap_or(0),
         members,
+        box_report,
     })
 }
 
@@ -518,15 +657,22 @@ pub fn inspect_project_bundle_blocking(bundle_path: String) -> Result<InspectedB
             }
         })
         .collect();
+    // An unreadable box section is reported in the box's own `error`: the
+    // members above still import.
+    let box_info = manifest
+        .box_entry
+        .as_ref()
+        .map(|_| box_section::inspect_box_info(&bundle_path, &manifest));
     Ok(InspectedBundle::Set {
-        set: SetInfo {
+        set: Box::new(SetInfo {
             path: bundle_path,
             app_version: manifest.app_version,
             exported_at: manifest.exported_at,
             members,
             suggested_parent: super::projects_root().to_string_lossy().to_string(),
             suggested_mirror_parent: crate::paths::projects_ssh_root().to_string_lossy().to_string(),
-        },
+            box_info,
+        }),
     })
 }
 
@@ -622,6 +768,7 @@ mod tests {
                         bytes: 0,
                     })
                     .collect(),
+                box_entry: None,
                 extra: Default::default(),
             };
             z.start_file(SET_MANIFEST, zip::write::FileOptions::<()>::default()).unwrap();

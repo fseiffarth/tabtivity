@@ -21,9 +21,6 @@ pub(crate) fn pty_id_for(ctx: &Ctx, registry: &RegistryState, id: String) -> Str
 /// What `pty_spawn` tells the tab it launched.
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct PtySpawned {
-    /// The session name rode in on the launch argv (Claude's `--name`), so the
-    /// tab must not also type its `/rename` line.
-    pub named: bool,
     /// The tab's previous process died mid-turn (`agent_turn::bind_tab`): the
     /// tab starts out marked interrupted.
     pub interrupted: bool,
@@ -58,9 +55,13 @@ pub struct PtySpawned {
 pub async fn pty_spawn(
     ctx: Ctx,
     mut opts: PtyOptions,
-    session_name: Option<String>,
 ) -> Result<PtySpawned, String> {
     let registry = ctx.get::<RegistryState>();
+    // For `services::pty_log`: what the tab asked to run, and whether this run
+    // spawned it before (a remount, restart or reload respawns it).
+    let log_id = opts.id.clone();
+    let log_cmd = crate::services::pty_log::program(&opts.cmd);
+    let respawn = registry.lock_ok().seen(&opts.id);
     // Whatever this spawn is, the id's previous spawn no longer runs a login once
     // it is replaced: its paste mark must not carry over (`commands::credentials`).
     crate::commands::credentials::forget_login_pty(&opts.id);
@@ -91,19 +92,26 @@ pub async fn pty_spawn(
         app_core::rt::blocking("terminal", move || stale.teardown()).await?;
     }
     if join.attached {
+        crate::services::pty_log::record("attach", &log_id, &[("cmd", log_cmd)]);
         return Ok(PtySpawned { attached: true, ..PtySpawned::default() });
     }
     let pool = ctx.get::<crate::services::remote::RemotePoolState>();
     // The launch assembly is shared with the Mobile sidecar's headless spawn
     // (`services::launch_prep`); this command keeps what needs the window:
     // the registry's crash-loop guard, the PTY itself and its event.
-    let prepared =
-        crate::services::launch_prep::prepare(opts, session_name, Some(pool)).await?;
+    let prepared = match crate::services::launch_prep::prepare(opts, Some(pool)).await {
+        Ok(prepared) => prepared,
+        Err(e) => {
+            crate::services::pty_log::record("launch_failed", &log_id, &[("cmd", log_cmd), ("err", e.clone())]);
+            return Err(e);
+        }
+    };
 
     // Crash-loop guard.
     {
         let mut reg = registry.lock_ok();
         if !reg.check_crash_loop(&prepared.opts.id) {
+            crate::services::pty_log::record("crash_loop", &log_id, &[("cmd", log_cmd)]);
             return Err(format!(
                 "terminal '{}' is crash-looping; not restarting",
                 prepared.opts.id
@@ -112,13 +120,23 @@ pub async fn pty_spawn(
     }
 
     let mcp_token_handed_out = prepared.mcp_token_handed_out();
-    let (named, interrupted, resting) = (prepared.named, prepared.interrupted, prepared.resting);
+    let (interrupted, resting) = (prepared.interrupted, prepared.resting);
     let mcp_stale = prepared.mcp_stale;
     let turn = prepared.live_turn.map(crate::services::agent_turn::TurnState::as_str);
     let checkpoint_key = prepared.checkpoint_key.clone();
     let drop_dir = prepared.drop_dir.clone();
     let privacy_check = prepared.privacy_check();
     let (spawned_id, spawned_seq) = (prepared.opts.id.clone(), prepared.spawn_seq());
+    let log_fields = vec![
+        ("seq", spawned_seq.to_string()),
+        ("cmd", log_cmd),
+        ("prog", crate::services::pty_log::program(&prepared.opts.cmd)),
+        ("respawn", respawn.to_string()),
+        ("user_started", prepared.opts.user_started.to_string()),
+        ("local_model", prepared.opts.local_model.to_string()),
+        ("host", prepared.opts.mux_wrapped.to_string()),
+        ("session", crate::services::pty_log::resumed_session(&prepared.opts.args).unwrap_or_else(|| "-".to_string())),
+    ];
     let spawn = {
         let (core, registry, opts, seq) = (ctx.0.clone(), registry.clone(), prepared.opts.clone(), prepared.spawn_seq());
         let attach_only = prepared.host_attach_only;
@@ -136,6 +154,11 @@ pub async fn pty_spawn(
     } else {
         spawn()
     };
+    if let Err(e) = &result {
+        let mut fields = log_fields.clone();
+        fields.push(("err", e.clone()));
+        crate::services::pty_log::record("spawn_failed", &log_id, &fields);
+    }
     if result.is_ok() {
         claim.keep();
         if let Some(target) = login {
@@ -145,11 +168,15 @@ pub async fn pty_spawn(
                 prepared.spawn_seq(),
             );
         }
-        {
+        let pid = {
             let mut reg = registry.lock_ok();
             reg.set_drop_dir(&prepared.opts.id, drop_dir);
             reg.set_ai(&prepared.opts.id, prepared.ai);
-        }
+            reg.pid(&prepared.opts.id)
+        };
+        let mut fields = log_fields;
+        fields.push(("pid", pid.map_or_else(|| "-".to_string(), |p| p.to_string())));
+        crate::services::pty_log::record("spawn", &log_id, &fields);
         prepared.commit();
         if mcp_token_handed_out {
             // The MCP session access fold lists live sessions; a new token is one.
@@ -166,7 +193,7 @@ pub async fn pty_spawn(
             });
         }
     }
-    result.map(|()| PtySpawned { named, interrupted, attached: false, resting, turn, checkpoint_key, mcp_stale })
+    result.map(|()| PtySpawned { interrupted, attached: false, resting, turn, checkpoint_key, mcp_stale })
 }
 
 /// Whether a server client's spawn of `id` would join the tab another client

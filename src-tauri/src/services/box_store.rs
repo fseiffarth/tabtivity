@@ -85,7 +85,7 @@ pub(crate) fn id_imitates_box_scope(id: &str) -> bool {
 /// A box's folder as a root that tabs and viewers may live in: `None` for a
 /// record that names no usable place — empty (every path "starts with" the
 /// empty path), relative, or climbing through `..`. The folder is only ever
-/// written by `ensure_box_folder`; this is what the root builders make of a
+/// written by `ensure_box_folder` and `claim_new_box_folder`; this is what the root builders make of a
 /// record that came from anywhere else (a hand edit, an older file).
 pub(crate) fn box_folder_root(b: &ProjectBox) -> Option<PathBuf> {
     let folder = b.folder.as_deref()?.trim();

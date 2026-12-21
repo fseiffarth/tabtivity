@@ -1347,11 +1347,17 @@ fn a_job_that_panics_does_not_strand_its_folders_queue() {
     let queues = Queues::new();
     let ran = Arc::new(AtomicUsize::new(0));
     let idle = Arc::new(AtomicUsize::new(0));
+    // The panicking job waits until the next one is queued behind it: had it
+    // panicked first, its worker would have found the queue empty and gone
+    // idle, and the next job would start a second worker (idle twice).
+    let (queued, gate) = std::sync::mpsc::channel::<()>();
+    let gate = std::sync::Mutex::new(gate);
     let runner = Arc::new(Runner {
         run: {
             let ran = ran.clone();
             Box::new(move |job: Job| {
                 if job.kind == Kind::Pre {
+                    let _ = gate.lock().unwrap().recv_timeout(Duration::from_secs(10));
                     panic!("a snapshot panicked");
                 }
                 ran.fetch_add(1, Ordering::SeqCst);
@@ -1370,6 +1376,7 @@ fn a_job_that_panics_does_not_strand_its_folders_queue() {
     first.reply = Some(tx);
     queues.submit(first, runner.clone());
     queues.submit(job(&folder, Kind::Post, "a"), runner.clone());
+    queued.send(()).unwrap();
     // The waiting caller hears (its sender went with the job) instead of hanging.
     assert!(rx.recv_timeout(Duration::from_secs(10)).is_err());
     assert!(crate::test_util::wait_until(crate::test_util::PATIENCE, || queues.is_idle()));

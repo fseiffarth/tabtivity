@@ -41,6 +41,23 @@ describe(`${BRAND.display} Codex footer status`, () => {
     ), "Codex")).toEqual({ model: "GPT-6.1-Sol", path: "~/work" });
   });
 
+  it("reads the live permission beside the workspace profile and ignores an earlier change", () => {
+    expect(sessionStatus(lines(
+      "• Permissions updated to Ask for approval",
+      "› Ask Codex to do anything",
+      "  gpt-6 high · ~/work · Workspace · Approve for me",
+    ), "Codex")?.codexPermission).toBe("Approve for me");
+    expect(sessionStatus(lines(
+      "› Ask Codex to do anything",
+      "  gpt-6 high · ~/work · Read Only · Ask for approval",
+    ), "Codex")?.codexPermission).toBe("Read Only");
+    expect(sessionStatus(lines(
+      "• Permission selection requested: Approve for me",
+      "› Ask Codex to do anything",
+      "  gpt-6 high · ~/work",
+    ), "Codex")?.codexPermission).toBeUndefined();
+  });
+
   it("reads the remaining context and an xhigh effort of a configured status line", () => {
     expect(sessionStatus(lines(
       "› ",

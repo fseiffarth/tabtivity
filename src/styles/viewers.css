@@ -76,6 +76,15 @@
   touch-action: none;
 }
 
+/* The box a Focus/Zoom drag spans, until the button comes up. */
+.presentation-box-drag {
+  position: absolute;
+  pointer-events: none;
+  border: 2px dashed rgba(255, 255, 255, 0.9);
+  outline: 1px solid rgba(0, 0, 0, 0.45);
+  border-radius: 4px;
+}
+
 .presentation-toolbar {
   position: absolute;
   right: 10px;
@@ -138,6 +147,11 @@
 .presentation-tool.on {
   background: var(--accent);
   border-color: var(--accent);
+  color: var(--bg-panel);
+}
+/* The generic hover outranks `.on`: without this its accent icon vanishes on
+   the accent fill. */
+.presentation-tool.on:hover:not(:disabled) {
   color: var(--bg-panel);
 }
 
@@ -662,10 +676,18 @@ select.file-viewer-run-args-input {
 /* #45 in-tab AI-assist controls: Autocomplete on/off + length mode, Grammar
    on/off. Same chrome as the save/format buttons; the "active" (enabled) state is
    accent-filled so it's obvious at a glance whether each is on for this tab. */
+/* The group wraps inside itself and may shrink to the header's width: as one
+   unbreakable item in the right-aligned header it overflowed to the left and
+   cut off its first control (the spelling language) in a narrow pane. */
 .file-viewer-ai-controls {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 4px;
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 100%;
 }
 .file-viewer-ai-btn {
   background: transparent;
@@ -823,6 +845,81 @@ select.file-viewer-run-args-input {
      caret/text drift toward the end of long lines. Pinning both layers to
      geometricPrecision makes their advances identical so they stay aligned. */
   text-rendering: geometricPrecision;
+}
+
+/* 3D model viewer (ModelView): the canvas fills the body, the core sizes the
+   renderer from it (no width/height attributes). Touch gestures belong to
+   OrbitControls. */
+.model-view-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* The stage: the canvas and its cards; under Mark up the frozen picture,
+   with the panel and the marks list as flex siblings of it. */
+.model-view-stage {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  outline: none;
+}
+
+/* Marking: the canvas stays mounted (so the stage and its context live on)
+   but unseen under the picture. */
+.model-view-stage.is-marking .model-view-canvas {
+  visibility: hidden;
+}
+
+.model-view-snapshot {
+  position: absolute;
+}
+
+.model-view-snapshot-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.model-view-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  outline: none;
+}
+
+.model-view-canvas[hidden] {
+  display: none;
+}
+
+.model-view-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.model-view-controls {
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+
+.model-view-range {
+  width: 90px;
+}
+
+.model-view-info {
+  flex-shrink: 0;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 /* Zoom controls in the image viewer header. */
@@ -2368,7 +2465,11 @@ select.file-viewer-run-args-input {
    body must not scroll — the textarea owns the scroll. Font metrics (size 12px,
    line-height 18px, 10px top padding) are shared so the numbers stay aligned. */
 .file-viewer-code-body {
+  /* Not a scroll container (ViewerOverflowClip.test.ts): the highlight layer
+     is as tall as the document, so a stray reveal used to scroll this box and
+     slide the textarea up out of reach of its own scroll. */
   overflow: hidden;
+  overflow: clip;
 }
 
 .file-viewer-code {
@@ -2385,7 +2486,9 @@ select.file-viewer-run-args-input {
 
 .file-viewer-gutter {
   flex-shrink: 0;
+  /* Not a scroll container: its lines follow the textarea by transform. */
   overflow: hidden;
+  overflow: clip;
   padding: 10px 8px 10px 10px;
   text-align: right;
   font-family: var(--font-mono, ui-monospace, "SF Mono", Menlo, Consolas, monospace);
@@ -2573,7 +2676,11 @@ select.file-viewer-run-args-input {
   flex: 1;
   min-width: 0;
   height: 100%;
+  /* Not a scroll container (ViewerOverflowClip.test.ts): the highlight layer
+     is as tall as the document, so a stray reveal used to scroll this box and
+     slide the textarea up out of reach of its own scroll. */
   overflow: hidden;
+  overflow: clip;
   background: var(--bg-panel);
 }
 
@@ -2611,7 +2718,7 @@ select.file-viewer-run-args-input {
 .file-viewer-highlight {
   position: absolute;
   /* Sized to its own content (not inset to the box) and translated to follow the
-     textarea's scroll; the parent (.file-viewer-code-area, overflow:hidden) clips
+     textarea's scroll; the parent (.file-viewer-code-area, overflow:clip) clips
      it. A transform isn't clamped to a scroll range, so it tracks the textarea
      past where the overlay could scroll itself — see syncScroll. */
   top: 0;
@@ -2850,13 +2957,15 @@ select.file-viewer-run-args-input {
 }
 
 /* Hover tooltip for a grammar mark: category, message, and a one-click fix.
-   position:fixed + anchored just above the pointer; pointer-events auto so the
-   Fix button is clickable (the underline overlay itself is pointer-events:none). */
+   position:fixed + anchored to the mark's box: just above the word (`.below`:
+   just under it, near the viewport top), so it never covers the word's line.
+   pointer-events auto so the Fix button is clickable (the underline overlay
+   itself is pointer-events:none). */
 .file-viewer-grammar-tip {
   position: fixed;
   z-index: 60;
   transform: translateY(-100%);
-  margin-top: -8px;
+  margin-top: -2px;
   max-width: 320px;
   padding: 6px 9px;
   border-radius: var(--radius);
@@ -2867,6 +2976,10 @@ select.file-viewer-run-args-input {
   font-size: 11px;
   line-height: 1.45;
   box-shadow: var(--shadow-2);
+}
+.file-viewer-grammar-tip.below {
+  transform: none;
+  margin-top: 2px;
 }
 .file-viewer-grammar-tip.cat-spelling { border-left-color: var(--danger); }
 .file-viewer-grammar-tip.cat-grammar { border-left-color: var(--accent); }
@@ -3714,6 +3827,10 @@ select.file-viewer-run-args-input {
 .markdown-body a.file-link {
   color: var(--accent);
 }
+/* A path the text names (`useTextPathLinks`) is a link without an href. */
+.markdown-body a.file-link[data-path-link] {
+  cursor: var(--cur-pointer, pointer);
+}
 
 /* Hover hint advertising the source-editor open shortcut or the Markdown
    preview's resolved link destination. Anchored (position:fixed) just above the
@@ -3736,6 +3853,28 @@ select.file-viewer-run-args-input {
   text-overflow: ellipsis;
   pointer-events: none;
   box-shadow: var(--shadow-2);
+}
+
+/* Near the top of the screen a hint with a picture hangs below the pointer. */
+.link-open-hint.below {
+  transform: none;
+  margin-top: 0;
+}
+
+/* A hovered picture file's thumbnail, above the hint's words. */
+.link-open-hint-picture {
+  display: block;
+  position: relative;
+  margin: 3px 0 4px;
+}
+
+.link-open-hint-picture img {
+  display: block;
+  max-width: 240px;
+  max-height: 180px;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
 }
 
 /* #67 in-editor find bar: a small floating toolbar pinned to the editor's
@@ -7070,6 +7209,17 @@ select.file-viewer-run-args-input {
   padding: 0 24px;
 }
 
+/* Under the waiting line of either present window (the deck's audience window
+   too): nobody answered, and here is the way out. */
+.present-no-answer {
+  margin: 10px auto 0;
+  max-width: 36em;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+  opacity: 0.75;
+}
+
 .pdf-present-count,
 .pdf-present-hint {
   position: absolute;
@@ -7421,6 +7571,7 @@ select.file-viewer-run-args-input {
 .project-remarks-list { flex:1; min-height:0; overflow-y:auto; padding-bottom: var(--space-2); }
 .project-remarks-position { min-width: 36px; text-align:center; font-size: var(--text-sm); color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .project-remarks-walk .sp-toolbar-meta { margin-left: 6px; }
+.project-remarks-walk .sp-toolbar-end { gap: 2px; }
 .project-remarks-file { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family: var(--font-mono); font-weight:400; color: var(--text-primary); }
 .project-remark-row { align-items:start; padding-top: var(--space-1); padding-bottom: var(--space-1); }
 .project-remark-row > .sp-row-state,
@@ -7428,7 +7579,8 @@ select.file-viewer-run-args-input {
 .project-remark-row input[type="checkbox"] { margin:0; }
 .project-remark-go { display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px; padding:0; }
 .project-remark-text { white-space:pre-wrap; overflow-wrap:anywhere; line-height: 20px; }
-.project-remark-row.done .project-remark-text { color: var(--text-muted); }
+.project-remark-row.done .project-remark-text { color: var(--text-muted); text-decoration: line-through; }
+.project-remark-row.done .project-remark-sub { color: var(--text-muted); }
 .project-remark-row.missing .project-remark-sub { color: var(--warning); }
 .project-remark-actions { gap:0; }
 .project-remark-actions .btn-quiet { display:inline-flex; align-items:center; padding: var(--space-1); }
@@ -7440,6 +7592,7 @@ select.file-viewer-run-args-input {
 .dev-todo-notice { color:var(--text-secondary); }
 .dev-todo-group-head:hover { background: var(--pill-hover-bg); }
 .dev-todo-chevron { color:var(--text-muted); }
+.dev-todo-group-head .sp-head-end { display:inline-flex; align-items:center; gap: var(--space-2); }
 .dev-todo-group-title { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .markdown-body.dev-todo-body { padding: var(--space-1) var(--space-3) 10px calc(var(--space-3) + 18px); font-size: var(--text-md); }
 .file-delete-dialog textarea.file-paste-name { resize:vertical; }

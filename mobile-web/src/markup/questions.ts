@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, readMarkupQuestions, type MarkupSource, type PhoneMarkupAsk } from "../api";
+import { ApiError, readMarkupAsks, readMarkupQuestions, type MarkupSource, type PhoneMarkupAsk } from "../api";
 import type { MarkTick } from "./layer";
 import { startVisiblePoll } from "../visiblePoll";
 
@@ -75,4 +75,47 @@ export function useMarkupAsks(tabId: string | undefined, source: MarkupSource | 
   const refresh = useCallback(() => setTick((was) => was + 1), []);
   const drop = useCallback((id: string) => setAsks((was) => was.filter((ask) => ask.id !== id)), []);
   return { asks, ticks, refresh, drop };
+}
+
+/**
+ * The open questions on one markup object (`docs/markup_objects_plan.md` §5):
+ * every agent tab's, each naming the tab that asked (`tab`) — so a file opened
+ * from anywhere shows them. Read as `useMarkupAsks` reads: now, every
+ * `MARKUP_ASK_POLL` while `active` and the page is visible, on every change of
+ * `edge`, never while `paused`. No object yet (`markupId` null): none.
+ */
+export function useMarkupObjectAsks(projectId: string, markupId: string | null, active: boolean, edge?: unknown, paused = false): {
+  asks: PhoneMarkupAsk[];
+  refresh: () => void;
+  drop: (id: string) => void;
+  /** The asks of `markupId` were read at least once (or failed to be). */
+  read: boolean;
+} {
+  const [asks, setAsks] = useState<PhoneMarkupAsk[]>([]);
+  const [readFor, setReadFor] = useState<string | null>(null);
+  const [tick, setTick] = useState(0);
+  const on = !!projectId && !!markupId && active && !paused;
+  useEffect(() => {
+    if (!markupId || !active) setAsks((was) => (was.length ? [] : was));
+  }, [markupId, active]);
+  useEffect(() => {
+    if (!on || !markupId) return;
+    return startVisiblePoll((signal) => readMarkupAsks(projectId, markupId, signal).then(
+      (next) => {
+        if (signal.aborted) return;
+        setAsks((was) => (sameList(was, next) ? was : next));
+        setReadFor(markupId);
+      },
+      (error: unknown) => {
+        if (signal.aborted) return;
+        setReadFor(markupId);
+        const code = error instanceof ApiError ? error.code : "";
+        if (code === "offline" || code === "timeout") return;
+        setAsks((was) => (was.length ? [] : was));
+      },
+    ), MARKUP_ASK_POLL).stop;
+  }, [on, projectId, markupId, edge, tick]);
+  const refresh = useCallback(() => setTick((was) => was + 1), []);
+  const drop = useCallback((id: string) => setAsks((was) => was.filter((ask) => ask.id !== id)), []);
+  return { asks, refresh, drop, read: !!markupId && readFor === markupId };
 }

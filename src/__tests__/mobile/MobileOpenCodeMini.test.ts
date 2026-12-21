@@ -183,6 +183,17 @@ describe(`${BRAND.display} Mobile OpenCode mini status`, () => {
       .toEqual({ busy: false, mode: "plan", model: "Muse Spark", variant: "high", context: "88%" });
   });
 
+  it("reads 2.6's cache-hit group beside the context, at every width", () => {
+    // Captured from 2.6.1 (stub reporting 80 of 100 prompt tokens cached) at 120, 60 and 40 columns.
+    expect(openCodeMiniRow("Build · stub · 110 (0%) · 80% cache · Ollama (local) · $0.00 · ctrl+p menu"))
+      .toEqual({ busy: false, mode: "build", model: "stub", context: "100%" });
+    expect(openCodeMiniRow("Build · stub · 110 (0%) · 80% cache · Ollama (local) · $0.00"))
+      .toEqual({ busy: false, mode: "build", model: "stub", context: "100%" });
+    expect(openCodeMiniRow("Build · stub · 110 (0%) · 80% cache")).toEqual({ busy: false, mode: "build", model: "stub", context: "100%" });
+    expect(openCodeMiniRow("🯦 esc interrupt · Build · stub · 110 (0%) · 80% cache · Ollama (local) · ctrl+p menu"))
+      .toEqual({ busy: true, mode: "build", model: "stub", context: "100%" });
+  });
+
   it("reads the working row behind its spinner", () => {
     expect(openCodeMiniRow("🯦 esc interrupt · Build · gemma4:e4b · 7.7K (6%) · Ollama · ctrl+p menu"))
       .toEqual({ busy: true, mode: "build", model: "gemma4:e4b", context: "94%" });

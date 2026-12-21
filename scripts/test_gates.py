@@ -43,6 +43,7 @@ class GatesTests(unittest.TestCase):
         brand = self.repo / "scripts" / "brand-check.sh"
         brand.write_text("#!/usr/bin/env bash\nexit 0\n")
         brand.chmod(0o755)
+        (self.repo / "scripts" / "size-budget.mjs").write_text("")
         for crate in ("src-core", "src-gateway", "src-tauri", "src-serverd"):
             (self.repo / crate / "src").mkdir(parents=True)
             (self.repo / crate / "Cargo.toml").write_text(f'[package]\nname = "{crate}-pkg"\n')

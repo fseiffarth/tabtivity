@@ -10,7 +10,13 @@ import { stubTerminalSideChannels } from "../helpers/mobileTerminalHost";
  * the shrink back down, and neither may do it to a reader who scrolled up.
  */
 
-const terminalState = vi.hoisted(() => ({ lines: [] as string[] }));
+const terminalState = vi.hoisted(() => ({
+  lines: [] as string[],
+  /** xterm's own scroll offset into its buffer, and the newest it can show. */
+  viewportY: 0,
+  baseY: 0,
+  scrolled: [] as (() => void)[],
+}));
 
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
@@ -21,6 +27,8 @@ vi.mock("@xterm/xterm", () => ({
     buffer = {
       active: {
         get length() { return terminalState.lines.length; },
+        get viewportY() { return terminalState.viewportY; },
+        get baseY() { return terminalState.baseY; },
         getLine(row: number) {
           const value = terminalState.lines[row];
           return value == null ? undefined : { isWrapped: false, translateToString: () => value };
@@ -34,6 +42,11 @@ vi.mock("@xterm/xterm", () => ({
       callback?.();
     }
     resize() {}
+    onScroll(listener: () => void) {
+      terminalState.scrolled.push(listener);
+      return { dispose() {} };
+    }
+    scrollToBottom() { terminalState.viewportY = terminalState.baseY; }
     onData() { return { dispose() {} }; }
     scrollLines() {}
     focus() {}
@@ -106,6 +119,9 @@ const FOLLOWED = { timeout: 5000 };
 describe(`${BRAND.display} Mobile: the output follows the composer`, () => {
   beforeEach(() => {
     terminalState.lines = [];
+    terminalState.viewportY = 0;
+    terminalState.baseY = 0;
+    terminalState.scrolled = [];
     FakeWebSocket.instances = [];
     observers.length = 0;
     vi.stubGlobal("WebSocket", FakeWebSocket);
@@ -153,6 +169,50 @@ describe(`${BRAND.display} Mobile: the output follows the composer`, () => {
     await settle();
 
     expect(box.scrollTop).toBe(80);
+  });
+
+  it("leaves Terminal view on the history a reader dragged the buffer back to", async () => {
+    // A drag runs the box and xterm's buffer as one scroll, and the drag back
+    // toward the newest rows pans the box first: a box at its end can still
+    // be showing history. A resize then must not count that as "newest".
+    localStorage.setItem(storageKey("mobile.view.agent"), "terminal");
+    render(<Terminal tab={tab} back={() => {}} />);
+    await settle();
+
+    const box = document.querySelector(".terminal") as HTMLElement;
+    sizeBox(box, 340, 640);
+    box.scrollTop = 300;
+    fireEvent.scroll(box);
+    terminalState.baseY = 50;
+    terminalState.viewportY = 10;
+    act(() => terminalState.scrolled.forEach((listener) => listener()));
+
+    sizeBox(box, 200, 640);
+    act(() => resizeOf(box)());
+    await settle();
+
+    expect(box.scrollTop).toBe(300);
+    expect(terminalState.viewportY).toBe(10);
+  });
+
+  it("puts Terminal view back on the newest rows when it comes back into sight", async () => {
+    localStorage.setItem(storageKey("mobile.view.agent"), "terminal");
+    render(<Terminal tab={tab} back={() => {}} />);
+    await settle();
+
+    const box = document.querySelector(".terminal") as HTMLElement;
+    sizeBox(box, 340, 640);
+    box.scrollTop = 300;
+    fireEvent.scroll(box);
+    // Hidden behind another view, the box lost its offset (a `display:none`
+    // box comes back at its top) and output moved the buffer on.
+    act(() => box.classList.add("mirror-source"));
+    box.scrollTop = 0;
+    terminalState.baseY = 80;
+    act(() => box.classList.remove("mirror-source"));
+
+    await waitFor(() => expect(box.scrollTop).toBe(640), FOLLOWED);
+    expect(terminalState.viewportY).toBe(80);
   });
 
   it("keeps Focus on the newest turn when the composer takes the height", async () => {

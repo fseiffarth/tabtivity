@@ -23,6 +23,7 @@ import {
   orphanJobs,
   printerStateKey,
   printerStateLabelKey,
+  hasNativePdfPrint,
   nativePresets,
   printerTone,
   printPdfNative,
@@ -253,6 +254,16 @@ describe("printPdfNative", () => {
   it("surfaces a real print failure", async () => {
     mocked.mockRejectedValueOnce("this printer does not accept PDF documents");
     await expect(printPdfNative(new Uint8Array([1]), "a.pdf")).rejects.toThrow(/accept PDF/);
+  });
+});
+
+// WebView2 prints a PDF document's blank outer page, never the PDF: Windows
+// prints PDFs through the preview's own images instead.
+describe("hasNativePdfPrint", () => {
+  it("is Linux and macOS, not Windows", () => {
+    expect(hasNativePdfPrint("linux")).toBe(true);
+    expect(hasNativePdfPrint("macos")).toBe(true);
+    expect(hasNativePdfPrint("windows")).toBe(false);
   });
 });
 

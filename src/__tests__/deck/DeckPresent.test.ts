@@ -25,6 +25,8 @@ import {
   presentStateEvent,
   nextSlideOf,
   presenterLabel,
+  isSpeakerLabel,
+  speakerLabel,
   slideStopIndex,
   stepSlide,
   withFrom,
@@ -80,19 +82,29 @@ function deckFixture(): Deck {
 
 describe("window identity", () => {
   it("derives one stable label per deck path", () => {
-    const a = presenterLabel("/home/x/talk.eldeck.json");
-    expect(a).toBe(presenterLabel("/home/x/talk.eldeck.json"));
+    const a = presenterLabel("/home/x/talk.tabdeck.json");
+    expect(a).toBe(presenterLabel("/home/x/talk.tabdeck.json"));
     // Opening the second display for a DIFFERENT deck must not re-use the window
     // already showing the first one.
-    expect(a).not.toBe(presenterLabel("/home/x/other.eldeck.json"));
+    expect(a).not.toBe(presenterLabel("/home/x/other.tabdeck.json"));
     // The prefix is load-bearing: it is what `capabilities/default.json` grants
     // window permissions by, and what the backend validates.
     expect(a.startsWith("present-")).toBe(true);
     expect(/^present-[A-Za-z0-9_-]+$/.test(a)).toBe(true);
   });
 
+  it("names the speaker window after its audience window's hash", () => {
+    const path = "/home/x/talk.tabdeck.json";
+    const speaker = speakerLabel(path);
+    // Same hash: the backend closes `present-<hash>` when `present-spk-<hash>` dies.
+    expect(speaker).toBe(presenterLabel(path).replace("present-", "present-spk-"));
+    expect(isSpeakerLabel(speaker)).toBe(true);
+    expect(isSpeakerLabel(presenterLabel(path))).toBe(false);
+    expect(parsePresentParam(`?present=${speaker}`)).toBe(speaker);
+  });
+
   it("accepts only a well-formed ?present= label", () => {
-    const label = presenterLabel("/tmp/t.eldeck.json");
+    const label = presenterLabel("/tmp/t.tabdeck.json");
     expect(parsePresentParam(`?present=${label}`)).toBe(label);
     // Absent → the ordinary shell renders.
     expect(parsePresentParam("")).toBeNull();

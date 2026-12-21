@@ -81,7 +81,6 @@ describe("a custom agent", () => {
     const spec = buildStaticTabSpec(
       customAgentToItem({ id: "c1", label: "My Claude", cmd: "claude", args: ["--model", "opus"] }),
       "/p",
-      "P",
       (k) => k,
     );
     expect(spec.customAgent).toBe(true);
@@ -95,7 +94,7 @@ describe("a custom agent", () => {
   });
 
   it("a built-in launch is not marked", () => {
-    const spec = buildStaticTabSpec(AGENT_ITEMS.find((i) => i.cmd === "claude")!, "/p", "P", (k) => k);
+    const spec = buildStaticTabSpec(AGENT_ITEMS.find((i) => i.cmd === "claude")!, "/p", (k) => k);
     expect(spec.customAgent).toBeUndefined();
   });
 });

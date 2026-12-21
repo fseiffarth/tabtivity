@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   openGif,
+  scanGif,
   effectiveDelayMs,
   GifDecodeError,
   type GifFrame,
@@ -524,6 +525,54 @@ describe("truncation and caps", () => {
     expect(stream.nextFrame()).toBeNull();
     expect(stream.nextFrame()).toBeNull(); // stays done
     expect(stream.truncated).toBe(false);
+  });
+});
+
+describe("long clips: streamed, not accumulated", () => {
+  /** A 2×2 clip of `n` frames alternating red/green, `delay` hundredths each. */
+  const clip = (n: number, delay = 5) =>
+    buildGif({
+      width: 2,
+      height: 2,
+      gct: [RED, GREEN],
+      netscapeLoops: 0,
+      frames: Array.from({ length: n }, (_, i) => ({ indices: Array(4).fill(i % 2), gce: { delay } })),
+    });
+
+  it("reuseFrame plays every frame past the cumulative cap, in one buffer", () => {
+    // The deck player kept eight frames of a 1600×900, 960-frame clip under a
+    // summed cap: played as decoded, nothing accumulates, so all of them come.
+    const stream = openGif(clip(40), { maxPixelBytes: 16, reuseFrame: true });
+    const first = stream.nextFrame()!;
+    expect(Array.from(first.pixels.subarray(0, 4))).toEqual(opaque(RED));
+    let n = 1;
+    let f: GifFrame | null;
+    while ((f = stream.nextFrame())) {
+      expect(f.pixels).toBe(first.pixels);
+      n += 1;
+    }
+    expect(n).toBe(40);
+    expect(stream.truncated).toBe(false);
+    expect(Array.from(first.pixels.subarray(0, 4))).toEqual(opaque(GREEN)); // frame 40
+  });
+
+  it("reuseFrame still refuses a single picture over the cap", () => {
+    expect(() => openGif(clip(2), { maxPixelBytes: 15, reuseFrame: true })).toThrow(GifDecodeError);
+  });
+
+  it("scanGif counts frames and length without decoding", () => {
+    const s = scanGif(clip(30, 5));
+    expect(s).toEqual({ width: 2, height: 2, frames: 30, durationMs: 1500, loopCount: 0, truncated: false });
+    // Sub-20 ms delays count at the 100 ms they play at.
+    expect(scanGif(clip(3, 1)).durationMs).toBe(300);
+  });
+
+  it("scanGif counts the frames before a cut and says so", () => {
+    const whole = clip(3);
+    const s = scanGif(whole.subarray(0, whole.length - 4));
+    expect(s.frames).toBe(2);
+    expect(s.truncated).toBe(true);
+    expect(() => scanGif(Uint8Array.from([1, 2, 3, 4, 5, 6, 7]))).toThrow(GifDecodeError);
   });
 });
 

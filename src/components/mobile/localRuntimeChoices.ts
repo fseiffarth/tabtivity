@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { LocalRuntimeInfo, ProjectEntry, RuntimeAnswer } from "../../types";
 import { listLocalDrivers, type LocalDriverInfo } from "../../lib/agents/localDrivers";
 import { isKnownKind, knownOf, listLocalRuntimes, listRuntimeModels, runtimeErrorCode } from "../../lib/agents/localRuntimes";
+import { otherRuntimesOn } from "../../lib/agents/otherRuntimes";
 import { VIBE_DRIVER_ID } from "../../lib/agents/runtimeOpen";
 import type { RuntimeTarget } from "../../lib/agents/localTabSpec";
 import { isLocalModelsOnly, runtimeModelsOffered } from "../../lib/projects/localModelsOnly";
@@ -127,8 +128,9 @@ async function readOpen(info: LocalRuntimeInfo): Promise<RuntimeGroup | null> {
   return { info, model, resident: resident ? resident.includes(model) : null, load: list.load ?? null, locked: false, agents };
 }
 
-/** The saved runtimes; none where the command refuses or fails. */
+/** The saved runtimes; none while they are switched off (`otherRuntimes`), or where the command refuses or fails. */
 export async function savedRuntimeList(): Promise<LocalRuntimeInfo[]> {
+  if (!otherRuntimesOn()) return [];
   try {
     const rows = await listLocalRuntimes();
     return Array.isArray(rows) ? rows : [];

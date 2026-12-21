@@ -609,6 +609,79 @@ pub(crate) fn open_confined(p: &Path, roots: &[PathBuf], mode: Confined) -> Resu
     }
 }
 
+// ── Viewing a download (the Downloads section's click) ─────────────────────
+
+/// The folders the Downloads section lists, as [`open_download`] holds them:
+/// the `download_sources` setting, or the OS Downloads folder when it names
+/// none (the section's own fallback), each canonical. Read per call: only a
+/// path outside every project root gets here.
+pub(crate) fn download_roots() -> Vec<PathBuf> {
+    let configured = storage::load_settings()
+        .and_then(|s| s.download_sources)
+        .unwrap_or_default();
+    compute_download_roots(&configured, dirs::download_dir())
+}
+
+/// Pure core of [`download_roots`]: a non-empty `configured` list wins, as in
+/// the section; relative and missing folders are dropped.
+pub(crate) fn compute_download_roots(configured: &[String], os_default: Option<PathBuf>) -> Vec<PathBuf> {
+    let folders: Vec<PathBuf> = if configured.is_empty() {
+        os_default.into_iter().collect()
+    } else {
+        configured.iter().map(PathBuf::from).collect()
+    };
+    folders
+        .into_iter()
+        .filter(|f| f.is_absolute())
+        .filter_map(|f| f.canonicalize().ok())
+        .collect()
+}
+
+/// Open `p` for a viewer when it is a regular file directly in one of
+/// `downloads` ([`download_roots`]): the Downloads section lists only those,
+/// so a click on one shows it in the app instead of handing it to the OS.
+/// Read or stat only, never a save; no subfolder, no dot-named file (the
+/// section hides them); a link reads only when its real target is itself
+/// directly in that folder. Anything else is the plain outside-roots refusal.
+pub(crate) fn open_download(p: &Path, downloads: &[PathBuf], mode: Confined) -> Result<fs::File, String> {
+    if !matches!(mode, Confined::Read | Confined::Stat) {
+        return Err(outside_roots(p));
+    }
+    let hidden = |q: &Path| q.file_name().is_none_or(|n| n.to_string_lossy().starts_with('.'));
+    if hidden(p) {
+        return Err(outside_roots(p));
+    }
+    let target = p.canonicalize().map_err(|_| outside_roots(p))?;
+    if hidden(&target) {
+        return Err(outside_roots(p));
+    }
+    let root = downloads
+        .iter()
+        .find(|d| target.parent() == Some(d.as_path()))
+        .ok_or_else(|| outside_roots(p))?;
+    // `Read` for a stat too: a folder in Downloads is not viewed.
+    open_confined(p, std::slice::from_ref(root), Confined::Read)
+}
+
+/// A viewer's open of `p` for scope `scope_id` ([`allowed_roots`]); with
+/// `downloads` (a desktop window's call, never a browser's or the phone's)
+/// a read or stat outside every root may also be a file the Downloads
+/// section lists ([`open_download`]).
+pub(crate) fn open_for_viewer(
+    p: &Path,
+    scope_id: Option<&str>,
+    mode: Confined,
+    downloads: bool,
+) -> Result<fs::File, String> {
+    let outside = outside_roots(p);
+    match open_confined(p, &allowed_roots(scope_id), mode) {
+        Err(e) if downloads && e == outside && matches!(mode, Confined::Read | Confined::Stat) => {
+            open_download(p, &download_roots(), mode).map_err(|_| e)
+        }
+        other => other,
+    }
+}
+
 /// At most `max` bytes of a file [`open_confined`] proved regular, read from
 /// its handle; a file larger than that is refused, never cut short.
 pub(crate) fn read_opened(file: fs::File, max: u64) -> Result<Vec<u8>, String> {

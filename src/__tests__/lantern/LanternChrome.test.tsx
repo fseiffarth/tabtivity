@@ -15,7 +15,6 @@ vi.mock("../../lib/terminal/terminalInput", async () => (await import("../helper
 import { jumpToRow } from "../../components/cockpit/CockpitRoster";
 import { writePtyInput } from "../../lib/terminal/terminalInput";
 import { LanternQuay } from "../../components/lantern/LanternQuay";
-import { alertTideInputs, LanternTide } from "../../components/lantern/LanternTide";
 import { LanternThreads, messageThreads } from "../../components/lantern/LanternThreads";
 import { lastSenderTo } from "../../components/lantern/LanternQuay";
 import { useLanternHandoffs } from "../../stores/lanternHandoffs";
@@ -55,19 +54,45 @@ afterEach(() => {
 });
 
 describe("Classic renders no Lantern chrome", () => {
-  it.each([null, "classic"] as const)("with ui_style %s", (style) => {
-    setStyle(style);
+  it("with ui_style classic", () => {
+    setStyle("classic");
     useActivityStore.setState({ attentionByTab: { "p1:a": "decision" }, busyByTab: { "p1:b": true } });
     const { container } = render(
       <>
         <TabLamp scope="p1" tab={agent("a")} />
         <ProjectLamp scope="p1" name="P1" />
         <LanternQuay />
-        <LanternTide />
         <LanternThreads />
       </>,
     );
     expect(container.innerHTML).toBe("");
+  });
+});
+
+describe("a deck tab's lamp", () => {
+  const deck = (viewer: TabEntry["viewer"]): TabEntry => ({ key: "d", label: "talk.tabdeck.json", cmd: "", cwd: "/p", kind: "embed", viewer });
+
+  it("is a still, idle lamp with no bloom and no pty id, under Lantern only", () => {
+    setStyle("lantern");
+    const { container } = render(<TabLamp scope="p1" tab={deck("tabdeck")} />);
+    const lamp = container.querySelector<HTMLElement>(".ln-tab-lamp")!;
+    expect(lamp.getAttribute("aria-label")).toBe("Presentation");
+    expect(lamp.dataset.kind).toBe("idle");
+    expect(lamp.hasAttribute("data-still")).toBe(true);
+    expect(lamp.hasAttribute("data-ln-pty")).toBe(false);
+    expect(lamp.querySelector(".ln-lamp-glyph svg")).not.toBeNull();
+    fireEvent.contextMenu(lamp);
+    expect(document.querySelectorAll(".ln-bloom-petal")).toHaveLength(0);
+    cleanup();
+    setStyle("classic");
+    expect(render(<TabLamp scope="p1" tab={deck("tabdeck")} />).container.innerHTML).toBe("");
+  });
+
+  it("is drawn for an older eldeck viewer id, not for another viewer", () => {
+    setStyle("lantern");
+    expect(render(<TabLamp scope="p1" tab={deck("eldeck" as TabEntry["viewer"])} />).container.querySelector(".ln-tab-lamp")).not.toBeNull();
+    cleanup();
+    expect(render(<TabLamp scope="p1" tab={deck("pdf")} />).container.innerHTML).toBe("");
   });
 });
 
@@ -141,69 +166,6 @@ describe("the bloom (B4)", () => {
   });
 });
 
-describe("the Tide (B6)", () => {
-  beforeEach(() => {
-    useProjectsStore.setState({ projects: [{ id: "p1", name: "Thesis", status: "active", position: 1, local_file: "/p1/project.json" } as ProjectEntry] });
-    useBoxesStore.setState({ boxes: [] });
-  });
-
-  it("reads timed events and dated tasks off the alert feed", () => {
-    const { events, todos } = alertTideInputs([
-      { id: "event:1", kind: "event", allDay: false, at: "2026-12-06T14:30", title: "Lab meeting", source: {} },
-      { id: "event:2", kind: "event", allDay: true, at: "2026-12-06", title: "Holiday", source: {} },
-      { id: "task:3", kind: "task", allDay: true, at: "2026-12-07", title: "Submit", source: { taskId: "c3" } },
-    ] as never);
-    expect(events).toEqual([{ id: "event:1", start: new Date(2026, 11, 6, 14, 30).getTime(), title: "Lab meeting" }]);
-    expect(todos).toEqual([{ id: "c3", due: new Date(2026, 11, 7, 23, 59).getTime(), title: "Submit" }]);
-  });
-
-  it("scrubs event to event, names the one under the marker, jumps there and comes home", async () => {
-    setStyle("lantern");
-    useActivityStore.setState({ busyByTab: { "p1:b": true }, lastDoneByTab: { "p1:a": Date.now() - 3_600_000 } });
-    const { container } = await renderSettled(<LanternTide />);
-    expect([...container.querySelectorAll(".ln-tide-dot")].map((dot) => dot.getAttribute("data-state"))).toEqual(["done", "working"]);
-    const away = container.querySelector<HTMLButtonElement>(".ln-tide-chip[data-side='past']")!;
-    expect(away.textContent).toBe("1 away");
-    expect(away.title).toBe("While you were away · 1");
-    // The turn still running sits at Now, on the ahead side.
-    expect(container.querySelector(".ln-tide-chip[data-side='ahead']")?.textContent).toBe("1 ahead");
-    const range = container.querySelector<HTMLInputElement>(".ln-tide-range")!;
-    const pill = () => container.querySelector<HTMLButtonElement>(".ln-tide-pill");
-    // At rest: no caption on the strip, Now only in the slider's value text.
-    expect(pill()).toBeNull();
-    expect(range.getAttribute("aria-valuetext")).toMatch(/^Now · /);
-    fireEvent.keyDown(range, { key: "ArrowLeft" });
-    expect(pill()?.textContent).toMatch(/ · Turn · aGo$/);
-    expect(range.getAttribute("aria-valuetext")).toMatch(/ · Turn · a$/);
-    fireEvent.keyDown(range, { key: "Enter" });
-    expect(jumpToRow).toHaveBeenCalledWith("p1:a");
-    // A jump sends the marker home.
-    expect(pill()).toBeNull();
-    fireEvent.keyDown(range, { key: "ArrowRight" });
-    expect(pill()?.textContent).toMatch(/ · Turn · bGo$/);
-    fireEvent.keyDown(range, { key: "Escape" });
-    expect(pill()).toBeNull();
-    // The away chip picks the newest past event; a click on the pill goes there.
-    vi.mocked(jumpToRow).mockClear();
-    fireEvent.click(away);
-    expect(pill()?.textContent).toMatch(/ · Turn · aGo$/);
-    expect(document.activeElement).toBe(range);
-    fireEvent.click(pill()!);
-    expect(jumpToRow).toHaveBeenCalledWith("p1:a");
-    // Focus leaving the strip returns to Now.
-    fireEvent.click(away);
-    fireEvent.blur(range, { relatedTarget: document.body });
-    expect(pill()).toBeNull();
-  });
-
-  it("shows no chip for an empty side, never a zero count", async () => {
-    setStyle("lantern");
-    useActivityStore.setState({ lastDoneByTab: { "p1:a": Date.now() - 3_600_000 } });
-    const { container } = await renderSettled(<LanternTide />);
-    expect([...container.querySelectorAll(".ln-tide-chip")].map((chip) => chip.textContent)).toEqual(["1 away"]);
-  });
-});
-
 describe("Threads (B7)", () => {
   const msg = (fromTab: string, toTab: string, agoMs: number) => ({
     id: `${fromTab}>${toTab}@${agoMs}`,
@@ -252,6 +214,117 @@ describe("Threads (B7)", () => {
       );
       expect([...container.querySelectorAll(".ln-thread")].map((g) => g.getAttribute("data-kind"))).toEqual(["handoff"]);
       expect(container.querySelector(".ln-thread path")?.getAttribute("d")).toMatch(/^M/);
+    } finally {
+      rect.mockRestore();
+    }
+  });
+
+  it("draws no line to a lamp scrolled out of its tab strip, until it is scrolled back", async () => {
+    setStyle("lantern");
+    useProjectsStore.setState({ projects: [{ id: "p1", name: "Thesis", status: "active", position: 1, local_file: "/p1/project.json" } as ProjectEntry] });
+    useLanternHandoffs.getState().note("p1:a", "p1:b");
+    // The strip ends at 200; b's lamp sits past it, still inside the window.
+    let bLeft = 380;
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("tab-strip")) return { left: 0, top: 0, width: 200, height: 40 } as DOMRect;
+      return { left: this.dataset.lnPty === "p1:b" ? bLeft : 10, top: 10, width: 20, height: 20 } as DOMRect;
+    });
+    try {
+      const { container } = await renderSettled(
+        <>
+          <div className="tab-strip">
+            <TabLamp scope="p1" tab={agent("a")} />
+            <TabLamp scope="p1" tab={agent("b")} />
+          </div>
+          <LanternThreads />
+        </>,
+      );
+      expect(container.querySelector(".ln-thread")).toBeNull();
+      bLeft = 120;
+      fireEvent.scroll(container.querySelector(".tab-strip")!);
+      await waitFor(() => expect(container.querySelector(".ln-thread")).not.toBeNull());
+    } finally {
+      rect.mockRestore();
+    }
+  });
+});
+
+describe("Threads: edge stubs, focus and the hover card", () => {
+  beforeEach(() => {
+    useLanternHandoffs.setState({ handoffs: [] });
+    setStyle("lantern");
+    useProjectsStore.setState({ projects: [{ id: "p1", name: "Thesis", status: "active", position: 1, local_file: "/p1/project.json" } as ProjectEntry] });
+  });
+
+  /** Strip 0..200 (bottom 40), lamps at their `left`, the right chevron at 210. */
+  function layout(lefts: Record<string, number>) {
+    return vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("tab-strip")) return { left: 0, top: 0, width: 200, height: 40 } as DOMRect;
+      if (this.classList.contains("tab-scroll-btn")) return { left: 210, top: 8, width: 24, height: 24 } as DOMRect;
+      return { left: lefts[this.dataset.lnPty ?? ""] ?? 10, top: 10, width: 20, height: 20 } as DOMRect;
+    });
+  }
+
+  it("runs a thread to the counted chevron when its partner is scrolled out", async () => {
+    useLanternHandoffs.getState().note("p1:a", "p1:b");
+    const rect = layout({ "p1:a": 10, "p1:b": 380 });
+    try {
+      const { container } = await renderSettled(
+        <>
+          <div className="tab-bar">
+            <div className="tab-strip">
+              <TabLamp scope="p1" tab={agent("a")} />
+              <TabLamp scope="p1" tab={agent("b")} />
+            </div>
+            <button type="button" className="tab-scroll-btn right" />
+          </div>
+          <LanternThreads />
+        </>,
+      );
+      // The rail ends under the chevron (centre 222), its riser rising into it.
+      await waitFor(() => expect(container.querySelector(".ln-thread-rail")?.getAttribute("d")).toMatch(/Q 222 44 222 41 V 33$/));
+      expect(container.querySelectorAll(".ln-thread-head")).toHaveLength(1);
+    } finally {
+      rect.mockRestore();
+    }
+  });
+
+  it("focuses a hovered tab's threads, rings the partner, and shows what a rail joins", async () => {
+    const tabs = [{ ...agent("a"), id: "A", label: "Deck" }, { ...agent("b"), id: "B", label: "Commit" }, { ...agent("c"), id: "C", label: "Docs" }];
+    useTabsStore.setState({ scope: "p1", tabsByScope: { p1: tabs } });
+    useLanternHandoffs.getState().note("p1:a", "p1:b");
+    useLanternHandoffs.getState().note("p1:c", "p1:a");
+    const rect = layout({ "p1:a": 10, "p1:b": 60, "p1:c": 110 });
+    try {
+      const { container } = await renderSettled(
+        <>
+          <div className="tab-strip">
+            {tabs.map((tab) => (
+              <div key={tab.key} className="tab">
+                <TabLamp scope="p1" tab={tab} />
+              </div>
+            ))}
+          </div>
+          <LanternThreads />
+        </>,
+      );
+      await waitFor(() => expect(container.querySelectorAll(".ln-thread")).toHaveLength(2));
+      fireEvent.pointerOver(container.querySelectorAll(".tab")[1]);
+      await waitFor(() => expect(container.querySelector(".ln-threads")?.hasAttribute("data-focus")).toBe(true));
+      expect(container.querySelectorAll(".ln-thread[data-focused]")).toHaveLength(1);
+      expect([...container.querySelectorAll("[data-ln-thread-partner]")].map((el) => (el as HTMLElement).dataset.lnPty)).toEqual(["p1:a"]);
+
+      fireEvent.pointerOver(container.querySelector(".ln-threads")!.parentElement!);
+      const hit = container.querySelector(".ln-thread[data-kind='handoff'] .ln-thread-hit")!;
+      fireEvent.pointerEnter(hit, { clientX: 40 });
+      const card = await waitFor(() => {
+        const el = document.querySelector(".ln-thread-card");
+        expect(el).not.toBeNull();
+        return el!;
+      });
+      expect(card.textContent).toMatch(/Deck|Docs|Commit/);
+      fireEvent.pointerLeave(hit);
+      await waitFor(() => expect(document.querySelector(".ln-thread-card")).toBeNull());
     } finally {
       rect.mockRestore();
     }
@@ -333,6 +406,23 @@ describe("the Quay (B2)", () => {
     fireEvent.click(answer);
     expect(jumpToRow).toHaveBeenCalledWith("p1:a");
     expect(cards[1].querySelector(".ln-lamp")?.getAttribute("data-kind")).toBe("asking");
+  });
+
+  it("in hide mode keeps alerts and other projects' agents off the band", async () => {
+    useSettingsStore.setState({ settings: { ui_style: "lantern", bar_solo: true } as Settings, loaded: true });
+    useProjectsStore.setState({
+      projects: [
+        { id: "p1", name: "Thesis", status: "active", position: 1, local_file: "/p1/project.json" } as ProjectEntry,
+        { id: "p2", name: "Private", status: "active", position: 2, local_file: "/p2/project.json" } as ProjectEntry,
+      ],
+    });
+    useTabsStore.setState({ scope: "p1", tabsByScope: { p1: [agent("a")], p2: [agent("x")] } });
+    useActivityStore.setState({ attentionByTab: { "p1:a": "decision", "p2:x": "decision" } });
+    const { container } = await renderSettled(<LanternQuay />);
+    const cards = [...container.querySelectorAll<HTMLElement>(".ln-quay-card")];
+    expect(cards.map((card) => card.dataset.kind)).toEqual(["question"]);
+    expect(container.textContent).not.toContain("Private");
+    expect(container.querySelector(".ln-quay-count")?.textContent).toBe("1 waiting");
   });
 
   it("draws each card as a one-line chip whose line opens the whole card, closed by its action", async () => {

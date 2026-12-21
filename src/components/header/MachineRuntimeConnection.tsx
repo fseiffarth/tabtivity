@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useT } from "../../lib/i18n";
+import { useOtherRuntimes } from "../../lib/agents/otherRuntimes";
 import { useLocalRuntimesStore } from "../../stores/localRuntimes";
 import { useMachineConnectionsStore } from "../../stores/remote/machineConnections";
 import { UntestedTag } from "../common/UntestedTag";
@@ -10,12 +11,14 @@ import { hostErrorText, MachineConnectButton } from "../models/RuntimeHostContro
  * the pooled master that carries the tunnels of the saved runtimes naming it,
  * separate from the entry's login lamp. Shown only for an entry a runtime
  * names: a lamp, and Connect (the click, `background: false`) or Disconnect.
+ * With the other runtimes switched off only a live connection shows, to end it.
  */
 export function MachineRuntimeConnection({ machineId, label }: { machineId: string; label: string }) {
   const t = useT();
   const named = useLocalRuntimesStore((s) =>
     s.runtimes.some((r) => r.host?.source.kind === "global_machine" && r.host.source.id === machineId),
   );
+  const runtimesOn = useOtherRuntimes();
   const live = useMachineConnectionsStore((s) => s.ids.includes(machineId));
   const [error, setError] = useState<string | null>(null);
 
@@ -23,7 +26,7 @@ export function MachineRuntimeConnection({ machineId, label }: { machineId: stri
     if (named) void useMachineConnectionsStore.getState().refresh();
   }, [named]);
 
-  if (!named) return null;
+  if (!named || (!runtimesOn && !live)) return null;
 
   const disconnect = async () => {
     setError(null);

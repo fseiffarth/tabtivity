@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AskedQuestion, TranscriptEntry } from "../../../mobile-web/src/api";
 import { dialogSeenFor, entryCardAllowed, entryStands, mergeAskedQuestion, waitingQuestion, type LiveDialog } from "../../../mobile-web/src/terminal/askedQuestion";
 import { readableScreen, type ReadableBufferLike } from "../../../mobile-web/src/terminal/readableScreen";
-import { freeTextRow, selectSignature } from "../../../mobile-web/src/terminal/selectPrompt";
+import { freeTextRow, freeTextWrites, selectSignature } from "../../../mobile-web/src/terminal/selectPrompt";
 import { answerKeys, readReaderLive } from "../../lib/agents/readerLive";
 
 function plainBuffer(rows: string[]): ReadableBufferLike {
@@ -107,6 +107,40 @@ describe("a waiting entry merged with the screen", () => {
     const typed = card.question.options.find((option) => option.index === 3)!;
     expect(freeTextRow(typed)).toBe(true);
     expect(answerKeys(card.question, typed)).toEqual([]);
+  });
+
+  it("keeps the free-text row words once an answer was typed into it, and clears them before new ones", () => {
+    const asked: AskedQuestion[] = [
+      { header: "Terrain", question: "Which terrain type?", options: [{ label: "Landscape", description: "keep it" }, { label: "Voxel", description: "build it" }] },
+      { header: "Public", question: "Public or not?", options: [{ label: "Yes" }, { label: "No" }] },
+    ];
+    const entry: TranscriptEntry = { ...ENTRY, text: "Which terrain type?", questions: asked };
+    const page = [
+      "❯ ask me things", "",
+      "──────────────────────────────────────────────────────────────────────────────",
+      "←  ☒ Terrain  ☐ Public  ✔ Submit  →",
+      "Which terrain type?",
+      "  1. Landscape", "     keep it",
+      "  2. Voxel", "     build it",
+      "❯ 3. what about boards ✓",
+      "──────────────────────────────────────────────────────────────────────────────",
+      "  4. Chat about this",
+      "Enter to select · Tab/Arrow keys to navigate · Esc to cancel",
+    ];
+    const live = dialogOf(page)!;
+    const card = mergeAskedQuestion(entry, live)!;
+    expect(card.kind).toBe("merged");
+    const typed = card.question.options.find((option) => option.index === 2)!;
+    expect(typed.label).toBe("what about boards ✓");
+    expect(freeTextRow(typed)).toBe(true);
+    // A click opens the field again instead of re-sending the old words.
+    expect(answerKeys(card.question, typed)).toEqual([]);
+    expect(freeTextWrites(card.question.current, typed, "use landscape")).toEqual(["\u0005", "\u0015", "use landscape", "\r"]);
+    // Chat about this stays a choice.
+    const chat = card.question.options.find((option) => option.label === "Chat about this")!;
+    expect(freeTextRow(chat)).toBe(false);
+    // Unknown words without the entry stay a plain row.
+    expect(freeTextRow(live.question.options[2])).toBe(false);
   });
 
   it("puts the entry's preview on its row, and keeps its line breaks", () => {

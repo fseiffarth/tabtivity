@@ -282,6 +282,7 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("agent_session_export_write", Core),
     ("agent_cli_handoff_prepare", Core),
     ("agent_tab_artifact", Core),
+    ("agent_tab_step_output", Core),
     ("agent_transcript_unwatch", Core),
     ("agent_tab_undo_clear", Core),
     ("agent_tab_resume_pinned", Core),
@@ -474,7 +475,9 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("patch_default_apps", Core),
     ("save_default_apps", Off(OffReason::WholeDocumentSave)),
     // commands/disk_usage.rs
+    ("disk_usage_agent_sessions", Core),
     ("disk_usage_cancel", Core),
+    ("disk_usage_clear_agent_sessions", Core),
     ("disk_usage_devices", Core),
     ("disk_usage_scan", Core),
     // commands/exec_trust.rs
@@ -633,7 +636,7 @@ static TABLE: &[(&str, CommandClass)] = &[
     // commands/local_runtime.rs — decision 12 of docs/local_runtimes_plan.md:
     // the saved runtimes, their models and a probe of a saved id are the
     // user's; a probe of a typed address (the daemon would dial a port the
-    // caller chose), add, remove, load, unload, start, stop, download and delete are the server's
+    // caller chose), add, remove, set parallel, load, unload, start, stop, download and delete are the server's
     // (the process state and the install and update offers only look at the disk and the fence tool, so they are the user's; the install, the update and the version probe run a program, so they are the server's). Every one also refuses
     // on a server itself. No `MODEL_ARG` rows: none forwards to the shared
     // Ollama.
@@ -650,6 +653,7 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("probe_local_runtime_url", Admin),
     ("pull_runtime_model", Admin),
     ("remove_local_runtime", Admin),
+    ("set_local_runtime_parallel", Admin),
     ("start_local_runtime", Admin),
     ("stop_local_runtime", Admin),
     ("unload_runtime_model", Admin),
@@ -748,7 +752,14 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("markup_mcp_dismiss", Core),
     ("markup_mcp_list", Core),
     ("markup_mcp_reopen", Core),
-    ("markup_mcp_ticks", Core),
+    // commands/markups.rs — the markup objects (`services::markups`), files
+    // under the state dir every process of the user reads: the class
+    // `markup_mcp_list` has.
+    ("markups_finish", Core),
+    ("markups_list", Core),
+    ("markups_read", Core),
+    ("markups_round_state", Core),
+    ("markups_save", Core),
     // commands/mobile_control.rs
     ("global_inbox_delete", Core),
     ("global_inbox_list", Core),
@@ -861,7 +872,10 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("open_presenter_window", Client),
     ("presenter_inhibit_sleep", Client),
     ("presenter_next_monitor", Client),
+    ("presenter_park_talks", Client),
     ("presenter_release_sleep", Client),
+    ("presenter_swap_screens", Client),
+    ("presenter_unpark_talks", Client),
     ("presenting_state", Client),
     ("privacy_curtain_set", Client),
     // commands/printing.rs
@@ -881,10 +895,20 @@ static TABLE: &[(&str, CommandClass)] = &[
     // commands/tabs_mcp.rs — tab messaging is served by the window alone
     // (`Runtime::serves_tabs`); its state, the Deliver button and the idle
     // wake live where the window runs. Nothing crosses the phone.
+    ("set_project_tab_helpers_auto", Client),
     ("set_project_tab_messages_wake", Client),
+    ("tabs_mcp_board", Client),
+    ("tabs_mcp_changed", Client),
     ("tabs_mcp_clear", Client),
     ("tabs_mcp_deliver", Client),
+    ("tabs_mcp_helper_decide", Client),
+    ("tabs_mcp_helper_end", Client),
+    ("tabs_mcp_helper_launch", Client),
+    ("tabs_mcp_helper_tick", Client),
+    ("tabs_mcp_helper_requests", Client),
+    ("tabs_mcp_hold", Client),
     ("tabs_mcp_human_input", Client),
+    ("tabs_mcp_post", Client),
     ("tabs_mcp_traffic", Client),
     ("tabs_mcp_wake_claim", Client),
     // commands/project_runtime.rs
@@ -968,9 +992,11 @@ static TABLE: &[(&str, CommandClass)] = &[
     // commands/project_transfer.rs
     ("export_project", Core),
     ("export_project_set", Core),
+    ("import_box_from_set", Core),
     ("import_project_export", Core),
     ("inspect_project_bundle", Core),
     ("inspect_project_export", Core),
+    ("preview_box_export", Core),
     ("preview_host_export", Core),
     ("preview_project_export", Core),
     // commands/python.rs

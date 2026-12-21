@@ -14,11 +14,12 @@
 //!
 //! Deliberately NOT a detached subwindow (#42): a popout is a tab group with a
 //! layout, a seed protocol, dock-back, parking and persistence. None of that
-//! applies here — an audience window has no tabs, must survive nothing, and above
-//! all must **not be parked**: `project_runtime::switch` hides a project-owned
-//! window when its project goes inactive, which mid-talk would blank the
-//! projector. So it is registered nowhere and owned only by the presenter that
-//! opened it.
+//! applies here — an audience window has no tabs and must survive nothing, so it
+//! is registered nowhere and owned only by the presenter that opened it. A scope
+//! change still puts a deck talk away: the main window hides its speaker and
+//! audience windows (`presenter_park_talks`) and shows them when that scope comes
+//! back (`presenter_unpark_talks`), the talk running on underneath
+//! (`src/lib/window/presentScope.ts`).
 
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
 
@@ -45,6 +46,36 @@ pub fn valid_presenter_label(label: &str) -> bool {
         && label
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// Whether `label` names a deck talk's **speaker window** (`present-spk-<hash>`):
+/// the notes/timer console opened beside the editor so the project stays
+/// usable during a talk. It opens windowed on the caller's screen, never takes
+/// over a monitor, and is not itself "presenting" (`window_service::presenting_kind`):
+/// the room sees only the audience window, `present-<hash>` with the same hash.
+pub fn is_speaker_label(label: &str) -> bool {
+    label.starts_with(SPEAKER_PREFIX)
+}
+
+const SPEAKER_PREFIX: &str = "present-spk-";
+
+/// The audience window that belongs to speaker window `label`, if it is one.
+pub fn audience_of_speaker(label: &str) -> Option<String> {
+    label
+        .strip_prefix(SPEAKER_PREFIX)
+        .filter(|hash| !hash.is_empty())
+        .map(|hash| format!("present-{hash}"))
+}
+
+/// A presentation window is gone. A speaker window takes its audience window
+/// with it: the talk ended, whichever way it was closed (its renderer's own
+/// teardown is not guaranteed to run on a WM close).
+pub fn on_presenter_destroyed(app: &AppHandle, label: &str) {
+    if let Some(audience) = audience_of_speaker(label) {
+        if let Some(w) = app.get_webview_window(&audience) {
+            let _ = w.destroy();
+        }
+    }
 }
 
 /// The query the audience renderer reads.
@@ -128,6 +159,30 @@ pub fn next_monitor_index(monitors: &[MonitorRect], current: Option<MonitorRect>
     Some(here.map_or(0, |i| (i + 1) % monitors.len()))
 }
 
+/// Where "swap screens" sends the two windows of a deck talk, as indices into
+/// `monitors`: the audience window's new monitor, and the speaker window's
+/// (`None` = it stays put). On two different monitors they trade places — the
+/// answer to "the slides came up on my laptop and the notes on the projector".
+/// When both are on the same one (the audience window was left windowed on
+/// the speaker's screen) or either is unknown, only the audience window moves,
+/// to the next monitor that is not the speaker's. `None` with fewer than two
+/// monitors.
+pub fn swap_screen_targets(
+    monitors: &[MonitorRect],
+    audience: Option<MonitorRect>,
+    speaker: Option<MonitorRect>,
+) -> Option<(usize, Option<usize>)> {
+    if monitors.len() < 2 {
+        return None;
+    }
+    let at = |r: Option<MonitorRect>| r.and_then(|c| monitors.iter().position(|m| (m.x, m.y) == (c.x, c.y)));
+    match (at(audience), at(speaker)) {
+        (Some(a), Some(s)) if a != s => Some((s, Some(a))),
+        (_, Some(s)) => Some(((s + 1) % monitors.len(), None)),
+        (a, None) => Some((a.map_or(0, |i| (i + 1) % monitors.len()), None)),
+    }
+}
+
 /// Open (or focus) a presentation window.
 ///
 /// `monitor` is the output the reader last moved this kind of window to (the
@@ -148,6 +203,7 @@ pub fn next_monitor_index(monitors: &[MonitorRect], current: Option<MonitorRect>
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn open_presenter_window(
     app: AppHandle,
+    ctx: crate::tauri_host::Ctx,
     label: String,
     fullscreen: Option<bool>,
     monitor: Option<MonitorPick>,
@@ -159,11 +215,26 @@ pub async fn open_presenter_window(
     // Idempotent: presenting the same deck twice re-uses (and re-focuses) the
     // window already on the projector rather than stacking a second one on it.
     if let Some(win) = app.get_webview_window(&label) {
+        // A talk put away by a scope change is hidden: Present shows it again.
+        let _ = win.show();
         let _ = win.set_focus();
         return Ok(label);
     }
 
-    let target = audience_monitor(&app, monitor.as_ref());
+    // The window the speaker works in: the audience goes on another screen
+    // than this one. A speaker window opened it, or the main window did.
+    let caller = match &ctx.caller {
+        app_core::Caller::Local(client) => client.as_str().to_string(),
+        _ => crate::services::window_service::MAIN_WINDOW_LABEL.to_string(),
+    };
+    let speaker = is_speaker_label(&label);
+    // A speaker window opens beside the editor, on the caller's screen, and is
+    // never a takeover: the speaker arranges it, F11 fullscreens it.
+    let target = if speaker {
+        None
+    } else {
+        audience_monitor(&app, monitor.as_ref(), &caller)
+    };
     let target_index = target.map(|(i, _)| i);
     let target = target.map(|(_, m)| m);
 
@@ -172,7 +243,11 @@ pub async fn open_presenter_window(
         &label,
         WebviewUrl::App(presenter_query(&label).into()),
     )
-    .title(concat!(crate::app_name!(), " — Presentation"))
+    .title(if speaker {
+        concat!(crate::app_name!(), " — Speaker view")
+    } else {
+        concat!(crate::app_name!(), " — Presentation")
+    })
     // Decision D6: a new-window request never opens an app webview.
     .on_new_window(crate::app_new_window(app.clone(), &label))
     // Decorated on purpose, unlike a popout: with one monitor this window is
@@ -181,7 +256,11 @@ pub async fn open_presenter_window(
     .decorations(true);
     // LOGICAL default size only; any monitor geometry below is PHYSICAL and is
     // applied through the physical setters after the build.
-    builder = builder.inner_size(960.0, 600.0);
+    builder = if speaker {
+        builder.inner_size(1280.0, 800.0)
+    } else {
+        builder.inner_size(960.0, 600.0)
+    };
     #[cfg(target_os = "windows")]
     {
         // Same first-paint story as the detached window: a fresh WebView2 surface
@@ -221,7 +300,7 @@ pub async fn open_presenter_window(
     // A second monitor is a takeover either way; a single one only when the caller
     // asked for it. Both go through the deferred kick below rather than happening
     // here — see the placement note above.
-    let go_fullscreen = target.is_some() || fullscreen.unwrap_or(false);
+    let go_fullscreen = !speaker && (target.is_some() || fullscreen.unwrap_or(false));
     std::thread::spawn(move || {
         let kick = |app: AppHandle, label: String, reveal: bool| {
             let app_main = app.clone();
@@ -296,32 +375,122 @@ pub async fn presenter_next_monitor(
         return Ok(None);
     };
     let (target, name) = monitors[index].clone();
+    move_window_to(&app, label, target, index, Fit::Fullscreen);
+    Ok(Some(MonitorPick {
+        name,
+        x: target.x,
+        y: target.y,
+    }))
+}
 
+/// Swap the deck talk's two screens: the audience window `label` goes to the
+/// monitor the CALLING window (the speaker's console) is on, and the caller to
+/// the one the audience window left (`swap_screen_targets`). Returns the
+/// audience window's new monitor, for the frontend to remember like
+/// [`presenter_next_monitor`]'s; `None` when nothing moved.
+///
+/// The speaker window keeps the state it had: fullscreen stays fullscreen
+/// (re-entered on the new output, as above), maximized stays maximized, and an
+/// ordinary window is only placed at the new output's corner. Wayland ignores
+/// that last placement — a client may not move its own toplevel — so there an
+/// ordinary speaker window stays where it is.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn presenter_swap_screens(
+    app: AppHandle,
+    ctx: crate::tauri_host::Ctx,
+    label: String,
+) -> Result<Option<MonitorPick>, String> {
+    if !valid_presenter_label(&label) {
+        return Err("invalid presenter window label".into());
+    }
+    let app_core::Caller::Local(client) = &ctx.caller else {
+        return Err("presenter_swap_screens: not a window".into());
+    };
+    let speaker_label = client.as_str().to_string();
+    // The speaker's console: the main window, a popout, or a speaker window —
+    // never the audience window itself or a PDF one.
+    if speaker_label.starts_with("present-") && !is_speaker_label(&speaker_label) {
+        return Err("presenter_swap_screens: called from a presentation window".into());
+    }
+    let Some(audience) = app.get_webview_window(&label) else {
+        return Ok(None);
+    };
+    let speaker = app.get_webview_window(&speaker_label);
+    let monitors = named_monitors(&app);
+    let rects: Vec<MonitorRect> = monitors.iter().map(|(m, _)| *m).collect();
+    let on = |w: &tauri::WebviewWindow| w.current_monitor().ok().flatten().map(|m| monitor_rect(&m));
+    let Some((to, speaker_to)) =
+        swap_screen_targets(&rects, on(&audience), speaker.as_ref().and_then(on))
+    else {
+        return Ok(None);
+    };
+    let (target, name) = monitors[to].clone();
+    move_window_to(&app, label, target, to, Fit::Fullscreen);
+    if let (Some(index), Some(w)) = (speaker_to, speaker.as_ref()) {
+        // Read before anything moves: the fit the speaker window gets back.
+        let fit = if w.is_fullscreen().unwrap_or(false) {
+            Fit::Fullscreen
+        } else if w.is_maximized().unwrap_or(false) {
+            Fit::Maximized
+        } else {
+            Fit::Keep
+        };
+        move_window_to(&app, speaker_label, monitors[index].0, index, fit);
+    }
+    Ok(Some(MonitorPick {
+        name,
+        x: target.x,
+        y: target.y,
+    }))
+}
+
+/// How a window moved by [`move_window_to`] fills its new monitor.
+#[derive(Clone, Copy)]
+enum Fit {
+    Fullscreen,
+    Maximized,
+    /// Keep its size; only its top-left corner moves.
+    Keep,
+}
+
+/// Move window `label` onto `target` (index `index` in `available_monitors()`
+/// order) and give it `fit` there. Leaves fullscreen/maximized first, places
+/// the window, then re-applies the fit after a beat: a window already
+/// fullscreen on one output is moved unreliably by X11 window managers, and
+/// Wayland ignores the placement and goes by the output named in the
+/// fullscreen request (`fullscreen_on`).
+fn move_window_to(app: &AppHandle, label: String, target: MonitorRect, index: usize, fit: Fit) {
     let app_main = app.clone();
     let move_label = label.clone();
     let _ = app.run_on_main_thread(move || {
         if let Some(w) = app_main.get_webview_window(&move_label) {
             let _ = w.set_fullscreen(false);
+            let _ = w.unmaximize();
             let _ = w.set_position(PhysicalPosition::new(target.x, target.y));
-            let _ = w.set_size(PhysicalSize::new(target.w, target.h));
+            if matches!(fit, Fit::Fullscreen) {
+                let _ = w.set_size(PhysicalSize::new(target.w, target.h));
+            }
         }
     });
+    if matches!(fit, Fit::Keep) {
+        return;
+    }
     let fs_app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(150));
         let app_main = fs_app.clone();
         let _ = fs_app.run_on_main_thread(move || {
             if let Some(w) = app_main.get_webview_window(&label) {
-                fullscreen_on(&w, Some(index));
+                match fit {
+                    Fit::Fullscreen => fullscreen_on(&w, Some(index)),
+                    Fit::Maximized => {
+                        let _ = w.maximize();
+                    }
+                    Fit::Keep => {}
+                }
             }
         });
     });
-
-    Ok(Some(MonitorPick {
-        name,
-        x: target.x,
-        y: target.y,
-    }))
 }
 
 /// Close the audience window. Idempotent — a window already gone is the state the
@@ -339,6 +508,127 @@ pub fn close_presenter_window(app: AppHandle, label: String) -> Result<(), Strin
         let _ = win.destroy();
     }
     Ok(())
+}
+
+/// A deck talk window a scope change put away, and whether it was fullscreen:
+/// hiding a window need not keep that, so showing it puts it back.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ParkedTalk {
+    pub label: String,
+    pub fullscreen: bool,
+    /// The monitor it was on, in `available_monitors()` order, so a fullscreen
+    /// window comes back fullscreen on the same output.
+    #[serde(default)]
+    pub monitor: Option<usize>,
+}
+
+/// Whether `label` is a deck talk's window (speaker or audience), as opposed to
+/// a PDF present window, which a scope change closes instead.
+pub fn is_talk_label(label: &str) -> bool {
+    valid_presenter_label(label) && !label.starts_with("present-pdf-")
+}
+
+/// Hide every deck talk window on screen and say which, for the scope being
+/// left. Nothing is closed: the talk (its slide, timer, blank screen) keeps
+/// running hidden until [`presenter_unpark_talks`] shows it again.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub fn presenter_park_talks(app: AppHandle) -> Vec<ParkedTalk> {
+    let monitors: Vec<MonitorRect> = named_monitors(&app).into_iter().map(|(m, _)| m).collect();
+    let mut parked = Vec::new();
+    for (label, win) in app.webview_windows() {
+        if !is_talk_label(&label) || !win.is_visible().unwrap_or(false) {
+            continue;
+        }
+        let fullscreen = win.is_fullscreen().unwrap_or(false);
+        let monitor = win
+            .current_monitor()
+            .ok()
+            .flatten()
+            .map(|m| monitor_rect(&m))
+            .and_then(|c| monitors.iter().position(|m| (m.x, m.y) == (c.x, c.y)));
+        if win.hide().is_ok() {
+            parked.push(ParkedTalk {
+                label,
+                fullscreen,
+                monitor,
+            });
+        }
+    }
+    parked
+}
+
+/// Show the talk windows [`presenter_park_talks`] hid. A window closed since
+/// (the talk ended) is skipped; a label that is not a talk window is ignored.
+///
+/// Showing alone leaves WebKitGTK presenting a blank surface: a window shown
+/// again at the size it had gets no genuine resize, the same first-paint
+/// quirk the open path nudges past. That was a white projector after a
+/// project switch and back. So a fullscreen window leaves and re-enters
+/// fullscreen on its monitor (`move_window_to`), and a plain window gets the
+/// ±1 px nudge. A maximized one is left alone, since a resize would
+/// unmaximize it, and its map already resizes it.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub fn presenter_unpark_talks(app: AppHandle, talks: Vec<ParkedTalk>) {
+    let monitors: Vec<MonitorRect> = named_monitors(&app).into_iter().map(|(m, _)| m).collect();
+    for talk in talks {
+        if !is_talk_label(&talk.label) {
+            continue;
+        }
+        let Some(win) = app.get_webview_window(&talk.label) else {
+            continue;
+        };
+        let _ = win.show();
+        if talk.fullscreen {
+            match talk.monitor.and_then(|i| monitors.get(i).map(|m| (i, *m))) {
+                Some((index, target)) => {
+                    move_window_to(&app, talk.label, target, index, Fit::Fullscreen);
+                }
+                None => refullscreen_in_place(&app, talk.label),
+            }
+        } else if !win.is_maximized().unwrap_or(false) {
+            nudge_size(&app, talk.label);
+        }
+    }
+}
+
+/// Leave fullscreen and re-enter it after a beat, wherever the window is: the
+/// unpark repaint for a window whose monitor is gone or unknown.
+fn refullscreen_in_place(app: &AppHandle, label: String) {
+    if let Some(w) = app.get_webview_window(&label) {
+        let _ = w.set_fullscreen(false);
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let app_main = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(w) = app_main.get_webview_window(&label) {
+                let _ = w.set_fullscreen(true);
+            }
+        });
+    });
+}
+
+/// Grow a windowed window by 1 px and shrink it back after a beat: the genuine
+/// resize WebKitGTK needs to paint a surface that was just shown.
+fn nudge_size(app: &AppHandle, label: String) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        for (delay, delta) in [(150u64, 1i32), (50, -1)] {
+            std::thread::sleep(std::time::Duration::from_millis(delay));
+            let app_main = app.clone();
+            let label = label.clone();
+            let _ = app.run_on_main_thread(move || {
+                if let Some(w) = app_main.get_webview_window(&label) {
+                    if let (Ok(false), Ok(sz)) = (w.is_fullscreen(), w.inner_size()) {
+                        let next = (sz.width as i32 + delta).max(1) as u32;
+                        let _ = w.set_size(PhysicalSize::new(next, sz.height));
+                    }
+                }
+            });
+        }
+    });
 }
 
 // ── Keeping the projector awake ──────────────────────────────────────────────
@@ -611,7 +901,11 @@ fn named_monitors(app: &AppHandle) -> Vec<(MonitorRect, Option<String>)> {
 /// Resolve the monitor to hand the audience window, from the live app: its
 /// index in `available_monitors()` order plus its rect. A remembered `pick`
 /// wins while it is connected and there is a choice to make at all.
-fn audience_monitor(app: &AppHandle, pick: Option<&MonitorPick>) -> Option<(usize, MonitorRect)> {
+fn audience_monitor(
+    app: &AppHandle,
+    pick: Option<&MonitorPick>,
+    speaker: &str,
+) -> Option<(usize, MonitorRect)> {
     let named = named_monitors(app);
     let monitors: Vec<MonitorRect> = named.iter().map(|(m, _)| *m).collect();
     if let Some(index) = pick
@@ -621,7 +915,8 @@ fn audience_monitor(app: &AppHandle, pick: Option<&MonitorPick>) -> Option<(usiz
         return Some((index, monitors[index]));
     }
     let main = app
-        .get_webview_window("main")
+        .get_webview_window(speaker)
+        .or_else(|| app.get_webview_window(crate::services::window_service::MAIN_WINDOW_LABEL))
         .and_then(|w| w.current_monitor().ok().flatten())
         .map(|m| monitor_rect(&m));
     let index = choose_audience_monitor_index(&monitors, main)?;
@@ -741,6 +1036,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_scope_change_parks_deck_talk_windows_only() {
+        assert!(is_talk_label("present-spk-1a2b"));
+        assert!(is_talk_label("present-1a2b"));
+        // A PDF present window is closed by the scope change, not parked.
+        assert!(!is_talk_label("present-pdf-1a2b"));
+        assert!(!is_talk_label("main"));
+        assert!(!is_talk_label("detached-p1-g-1"));
+    }
+
+    #[test]
+    fn a_parked_talk_crosses_in_camel_case() {
+        let talk = ParkedTalk {
+            label: "present-1a2b".into(),
+            fullscreen: true,
+            monitor: Some(1),
+        };
+        let json = serde_json::to_value(&talk).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({ "label": "present-1a2b", "fullscreen": true, "monitor": 1 })
+        );
+        assert_eq!(serde_json::from_value::<ParkedTalk>(json).unwrap(), talk);
+        // A record from before the monitor was kept still reads.
+        let old: ParkedTalk =
+            serde_json::from_value(serde_json::json!({ "label": "present-1a2b", "fullscreen": false }))
+                .unwrap();
+        assert_eq!(old.monitor, None);
+    }
+
+    #[test]
     fn audience_monitor_index_names_the_chosen_output() {
         let monitors = [rect(0, 0), rect(1920, 0), rect(3840, 0)];
         // Main on the first → the second; main on the second → the first.
@@ -798,6 +1123,33 @@ mod tests {
         assert_eq!(next_monitor_index(&ms, Some(rect(-500, 0))), Some(0));
         // One monitor: nowhere to go.
         assert_eq!(next_monitor_index(&ms[..1], Some(rect(0, 0))), None);
+    }
+
+    #[test]
+    fn a_speaker_window_names_its_audience_window() {
+        assert!(is_speaker_label("present-spk-1x2"));
+        assert!(!is_speaker_label("present-1x2"));
+        assert!(!is_speaker_label("present-pdf-1x2"));
+        assert_eq!(audience_of_speaker("present-spk-1x2").as_deref(), Some("present-1x2"));
+        assert_eq!(audience_of_speaker("present-1x2"), None);
+        assert_eq!(audience_of_speaker("present-spk-"), None);
+    }
+
+    #[test]
+    fn swapping_screens_trades_places_or_moves_the_audience_off_the_speaker() {
+        let ms = [rect(0, 0), rect(1920, 0), rect(3840, 0)];
+        // Apart: they trade places.
+        assert_eq!(swap_screen_targets(&ms, Some(rect(0, 0)), Some(rect(1920, 0))), Some((1, Some(0))));
+        assert_eq!(swap_screen_targets(&ms[..2], Some(rect(1920, 0)), Some(rect(0, 0))), Some((0, Some(1))));
+        // Together (a windowed audience on the speaker's screen): only the
+        // audience moves, off the speaker's screen.
+        assert_eq!(swap_screen_targets(&ms, Some(rect(3840, 0)), Some(rect(3840, 0))), Some((0, None)));
+        assert_eq!(swap_screen_targets(&ms, None, Some(rect(0, 0))), Some((1, None)));
+        // Speaker unknown: the audience steps on.
+        assert_eq!(swap_screen_targets(&ms, Some(rect(1920, 0)), None), Some((2, None)));
+        assert_eq!(swap_screen_targets(&ms, None, None), Some((0, None)));
+        // One monitor: nowhere to go.
+        assert_eq!(swap_screen_targets(&ms[..1], Some(rect(0, 0)), Some(rect(0, 0))), None);
     }
 
     #[test]

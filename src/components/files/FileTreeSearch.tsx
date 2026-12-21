@@ -286,7 +286,7 @@ export function FileTreeSearch({
             onClick={() => onReveal(e.path, e.is_dir)}
             onDoubleClick={() => openEntry(e.path, e.is_dir)}
           >
-            <span className="file-icon"><FileIcon ext={extensionOf(e.path)} isDir={e.is_dir} /></span>
+            <span className="file-icon"><FileIcon ext={extensionOf(e.path)} name={e.path} isDir={e.is_dir} /></span>
             <span className="file-name file-search-path">
               <HighlightedPath text={displayPath} query={trimmed} />
             </span>

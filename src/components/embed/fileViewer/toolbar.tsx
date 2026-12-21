@@ -285,10 +285,12 @@ export function ModeToggle<T extends string>({
   value,
   onChange,
   options,
+  disabled = false,
 }: {
   value: T;
   onChange: (v: T) => void;
   options: { value: T; label: string }[];
+  disabled?: boolean;
 }) {
   return (
     <div className="file-viewer-modes">
@@ -297,6 +299,7 @@ export function ModeToggle<T extends string>({
           key={o.value}
           className={`file-viewer-mode${value === o.value ? " active" : ""}`}
           aria-pressed={value === o.value}
+          disabled={disabled}
           onClick={() => onChange(o.value)}
         >
           {o.label}

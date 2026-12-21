@@ -9,7 +9,7 @@ import {
   useEffect, useLayoutEffect, type Dispatch, type SetStateAction, type MutableRefObject,
   type RefObject,
 } from "react";
-import { Terminal as XTerm } from "@xterm/xterm";
+import { Terminal as XTerm, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { phoneTerminalTheme } from "../../theme";
 import { TERMINAL_MIN_CONTRAST } from "../../../../src/lib/terminal/terminalPalette";
@@ -23,9 +23,14 @@ import {
   absorbHistory, emptyHistory, lastHistoryText, scrollbackTrimEvent, shiftHistory,
   type HistoryChunk,
 } from "../../terminal/readableHistory";
+import {
+  EMPTY_MIRROR, cursorHidden, emptyMirror, mirrorFrame, resetMirror, shiftMirror, type MirrorView,
+} from "../../terminal/terminalMirror";
 import { createVisibilityReporter } from "../../terminal/visibility";
 import { installTerminalTouchScroll } from "../../terminal/touchScroll";
 import { installWideOutputHint, type WideOutputHint } from "../../terminal/wideOutput";
+import { fitCells, renderedCell } from "../../terminal/terminalFit";
+import { fitToViewport, layoutViewportHeight, sameFit, type ViewportFit } from "../../terminal/viewportFit";
 import { bufferRows } from "../../terminal/subagentInput";
 import { showsPasswordPrompt } from "../../terminal/passwordPrompt";
 import { type PendingPrompt } from "../../terminal/pendingPrompts";
@@ -87,20 +92,47 @@ const TAIL_MARGIN = 8;
  * own scroll already uses there. */
 const NEWEST_SLACK = 4;
 
-/** Sizes the screen to the visual viewport, and keeps the document from
- * scrolling while the terminal is mounted. */
+/** Pixels a fitted screen keeps clear for xterm's own vertical scrollbar,
+ * which overlays the right edge of the rows (xterm's default width, as
+ * FitAddon reserves it). */
+const SCROLLBAR_RESERVE = 14;
+
+/** Pins the screen to the visual viewport (`terminal/viewportFit.ts`), and
+ * keeps the document from scrolling while the terminal is mounted. */
 export function useTerminalViewport({
-  setViewportHeight,
+  setViewportFit,
 }: {
-  setViewportHeight: Dispatch<SetStateAction<number | undefined>>;
+  setViewportFit: Dispatch<SetStateAction<ViewportFit | undefined>>;
 }) {
   useEffect(() => {
     const viewport = window.visualViewport;
     if (!viewport) return;
-    const syncHeight = () => setViewportHeight(viewport.height);
-    syncHeight();
-    viewport.addEventListener("resize", syncHeight);
-    return () => viewport.removeEventListener("resize", syncHeight);
+    let frame = 0;
+    const fit = () => {
+      frame = 0;
+      const next = fitToViewport(viewport, layoutViewportHeight());
+      if (!next) return;
+      // A document left scrolled once the keyboard is gone (iOS can leave the
+      // page where it panned to seat the composer) goes back to the top. Not
+      // while the keyboard is up: the browser's own seating scroll would be
+      // fought frame by frame, and the fit already follows wherever it pans.
+      if (!next.keyboard && (window.scrollY !== 0 || window.scrollX !== 0)) window.scrollTo(0, 0);
+      setViewportFit((was) => sameFit(was, next) ? was : next);
+    };
+    // The keyboard's open and close fire a burst of resize and scroll events
+    // per frame: one layout per frame is enough.
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(fit); };
+    fit();
+    viewport.addEventListener("resize", schedule);
+    // iOS pans the visual viewport (`offsetTop`) without resizing it.
+    viewport.addEventListener("scroll", schedule);
+    window.addEventListener("scroll", schedule);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      viewport.removeEventListener("resize", schedule);
+      viewport.removeEventListener("scroll", schedule);
+      window.removeEventListener("scroll", schedule);
+    };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -137,7 +169,7 @@ export function useTerminalSocket({
   setAiOffAt, setAiOff, setAltScreen, setAltFrame, setSendFailed, setLines, setClipped,
   setSignInSheet, setCopiedLink, linkAsked, linkTimer, setLinkAsking, setLinkMissing, setEarlier,
   followReadable, atNewest, setListening, setPreparingVoice, setVoiceStatus, setVoiceFailure,
-  setPending, setScreenTick, paneColumns, setPasswordPrompt,
+  setPending, setScreenTick, paneColumns, setPasswordPrompt, mirrorShown, setMirror,
 }: {
   tab: TabRow;
   host: RefObject<HTMLDivElement>;
@@ -184,6 +216,10 @@ export function useTerminalSocket({
   paneColumns: MutableRefObject<number>;
   /** Whether the screen asks for a password (`passwordPrompt.ts`). */
   setPasswordPrompt: Dispatch<SetStateAction<boolean>>;
+  /** Whether Terminal view is on screen, read per frame: only then is the
+   * phone-width mirror (`terminalMirror.ts`) built. */
+  mirrorShown: MutableRefObject<boolean>;
+  setMirror: Dispatch<SetStateAction<MirrorView>>;
 }) {
   useEffect(() => {
     if (!host.current) return;
@@ -201,9 +237,29 @@ export function useTerminalSocket({
       theme: phoneTerminalTheme(),
       minimumContrastRatio: TERMINAL_MIN_CONTRAST,
     });
-    const fit = new FitAddon(); term.loadAddon(fit); term.open(host.current); fit.fit();
+    const fit = new FitAddon(); term.loadAddon(fit); term.open(host.current);
+    const terminalBox = host.current;
+    /** The phone's own fit (`terminal/terminalFit.ts`): FitAddon counts the
+     * box's padding as room under `border-box`, which left the last row under
+     * the composer. FitAddon only until the renderer has measured a cell. */
+    const fitBox = () => {
+      const cell = renderedCell(term);
+      const size = cell && fitCells(terminalBox, cell, SCROLLBAR_RESERVE);
+      if (!cell) fit.fit();
+      else if (size && (size.cols !== term.cols || size.rows !== term.rows)) term.resize(size.cols, size.rows);
+    };
+    fitBox();
+    // The box's own ground is the terminal's: its padding and any strip the
+    // screen does not reach were the page colour, a frame of another colour
+    // round the terminal in every theme whose palette differs from the page.
+    const paintGround = (theme: ITheme) => { terminalBox.style.backgroundColor = theme.background ?? ""; };
+    paintGround(phoneTerminalTheme());
     // A theme picked while the terminal is open repaints it too.
-    const themeWatch = new MutationObserver(() => { term.options.theme = phoneTerminalTheme(); });
+    const themeWatch = new MutationObserver(() => {
+      const theme = phoneTerminalTheme();
+      term.options.theme = theme;
+      paintGround(theme);
+    });
     themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     setCopiedLink(null);
     setLinkAsking(false);
@@ -232,6 +288,10 @@ export function useTerminalSocket({
     // future xterm renames it, the view falls back to the bounded whole-screen
     // rebuild instead of showing wrong lines.
     const history = emptyHistory();
+    // Terminal view's log, on the same trims: the mirror keeps the decoration
+    // the reading view strips, so it cannot share that view's lines.
+    const mirrorLog = emptyMirror();
+    let mirrorDrawn: MirrorView = EMPTY_MIRROR;
     let trimWatch: { dispose(): void } | undefined;
     // `term.reset()` — the replay boundary below — builds a *new* normal
     // buffer, and a listener on the old one's trim emitter then never fires
@@ -241,7 +301,10 @@ export function useTerminalSocket({
     // every reset instead.
     const watchTrim = () => {
       trimWatch?.dispose();
-      trimWatch = scrollbackTrimEvent(term)?.((amount) => shiftHistory(history, amount));
+      trimWatch = scrollbackTrimEvent(term)?.((amount) => {
+        shiftHistory(history, amount);
+        shiftMirror(mirrorLog, amount);
+      });
     };
     watchTrim();
     const resetHistory = () => {
@@ -251,6 +314,9 @@ export function useTerminalSocket({
       history.droppedLines = 0;
       history.lost = false;
       setEarlier({ chunks: [], open: [], dropped: false });
+      resetMirror(mirrorLog);
+      mirrorDrawn = EMPTY_MIRROR;
+      setMirror(EMPTY_MIRROR);
     };
     let readableFrame = 0;
     let readableScrollFrame = 0;
@@ -272,8 +338,9 @@ export function useTerminalSocket({
       // Terminal view, a walk pressed its full lap and reported a failure on a
       // session that had switched on the second press. The lazy history keeps
       // this to the live tail, so the rebuild is cheap; only the scroll follow
-      // needs the stream.
-      if (!stream && tab.kind !== "agent") return;
+      // needs the stream. Terminal view reads its mirror for every tab kind.
+      const mirror = mirrorShown.current;
+      if (!stream && tab.kind !== "agent" && !mirror) return;
       lastReadable = Date.now();
       const followOutput = stream != null && stream.scrollHeight - stream.scrollTop - stream.clientHeight < 120;
       // The alternate screen has no scrollback, so the reading view would show
@@ -294,6 +361,20 @@ export function useTerminalSocket({
         return;
       }
       setAltFrame((held) => (held.length > 0 ? [] : held));
+      if (mirror) {
+        // The same log scheme as the reading view's below: rows that left the
+        // tail are converted once, the tail re-read, an unchanged frame not
+        // published at all. A hidden cursor (an agent drawing its own) is not
+        // marked.
+        const cursor = cursorHidden(term) ? undefined : { row: buffer.baseY + buffer.cursorY, col: buffer.cursorX };
+        const next = mirrorFrame(buffer, trimWatch ? mirrorLog : null, term.rows + TAIL_MARGIN, cursor, mirrorDrawn);
+        if (next !== mirrorDrawn) {
+          mirrorDrawn = next;
+          setMirror(next);
+        }
+      }
+      // A shell tab in Terminal view reads nothing past its mirror.
+      if (!stream && tab.kind !== "agent") return;
       if (trimWatch) {
         // Rows that left the tail window are converted once and kept; only the
         // tail — the live screen plus a margin — is re-read per frame.
@@ -469,19 +550,52 @@ export function useTerminalSocket({
     // the phone from receiving a silently cropped, cursor-following slice; the
     // offscreen emulator's column count never had to match the physical screen.
     let windowSize: { cols: number; rows: number } | undefined;
+    /** Whether the current socket's bridge has said its window geometry yet,
+     * whether that socket may be told a size, and the size it was last told.
+     * The bridge opens the phone's tmux client at the window's size already;
+     * a size sent before the opening frames said what the window is was the
+     * phone's own fitted ~44 columns (or the last session's window), and under
+     * tmux's `window-size latest` a client that resizes becomes the one the
+     * window follows — so every attach shrank the desktop's window to the
+     * phone for a moment, the program in it redrew at that width (garbling the
+     * history it left behind), and then grew back when the `window` frame was
+     * adopted. Repeating the same size on every keyboard or composer resize
+     * did the same with a stale size whenever the desktop had just resized
+     * (the bridge polls the window only every few seconds). */
+    let windowSeen = false;
+    let announce = false;
+    let announced = "";
     let wide: WideOutputHint | undefined;
     let anchorFrame = 0;
+    let anchorBuffer = false;
+    /** The box is panned to its last row — kept from its own scroll events
+     * (see `atNewest` in Terminal.tsx for why it is never measured late). */
+    let boxAtEnd = true;
+    /** xterm shows the newest rows of its buffer. A drag runs the box and the
+     * buffer as one scroll, so "newest" is both at once: the box alone read as
+     * newest while the buffer still showed history (the drag back pans the box
+     * first), and a resize then re-anchored a reader out of what they read. */
+    const bufferAtEnd = () => {
+      const buffer = term.buffer?.active;
+      return typeof buffer?.viewportY !== "number" || typeof buffer.baseY !== "number"
+        || buffer.viewportY >= buffer.baseY;
+    };
+    const syncNewest = () => { atNewest.current = boxAtEnd && bufferAtEnd(); };
     // The screen is as tall as the desktop window, so on a phone its last rows
     // — the live prompt and the newest output — sit below the fold. Show that
     // end of it; the rows above are one drag away (terminal/touchScroll.ts).
     // Deferred a frame because xterm sizes the screen element on its own
-    // render, after this returns.
-    const anchorNewest = () => {
+    // render, after this returns. `withBuffer` also brings xterm's buffer to
+    // its newest row (opening, a replay, the view coming back into sight).
+    const anchorNewest = (withBuffer = false) => {
+      anchorBuffer ||= withBuffer;
       cancelAnimationFrame(anchorFrame);
       anchorFrame = requestAnimationFrame(() => {
-        const box = host.current;
-        if (box) box.scrollTop = box.scrollHeight;
-        atNewest.current = true;
+        if (anchorBuffer) term.scrollToBottom?.();
+        anchorBuffer = false;
+        terminalBox.scrollTop = terminalBox.scrollHeight;
+        boxAtEnd = true;
+        syncNewest();
         wide?.sync();
       });
     };
@@ -492,7 +606,7 @@ export function useTerminalSocket({
           term.resize(windowSize.cols, windowSize.rows);
         }
       } else {
-        fit.fit();
+        fitBox();
         // Without a window frame the fitted size is what goes to the desktop,
         // and a size outside the protocol's bounds is answered with a close
         // that never retries. A landscape phone with its keyboard up fits fewer
@@ -508,7 +622,9 @@ export function useTerminalSocket({
       // panned up into the screen keeps their place through either.
       if (term.rows !== rows || atNewest.current) anchorNewest();
       wide?.sync();
-      if (ws?.readyState === WebSocket.OPEN) {
+      const size = `${term.cols}x${term.rows}`;
+      if (announce && size !== announced && ws?.readyState === WebSocket.OPEN) {
+        announced = size;
         ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
       }
     };
@@ -617,7 +733,12 @@ export function useTerminalSocket({
         // over the composer for the rest of the session.
         setStoppedReason("");
         next.send(JSON.stringify({ type: "ready" }));
-        applySize();
+        // No size yet: the bridge's opening frames say the window's (`window`)
+        // and end with `features`, which settles the fitted size where there
+        // is no window to adopt (`windowSeen` above).
+        windowSeen = false;
+        announce = false;
+        announced = "";
       };
       // An error is always followed by `close`, which does the reconnecting;
       // this exists so the failure is not an unhandled event.
@@ -671,6 +792,9 @@ export function useTerminalSocket({
           resetHistory();
           setLines([]);
           setPasswordPrompt(false);
+          // The place a reader had panned to belongs to the screen just
+          // thrown away; the replayed session opens on its newest rows.
+          anchorNewest(true);
           return;
         }
         if (control.type === "ai_switch") {
@@ -689,6 +813,15 @@ export function useTerminalSocket({
           // already hidden, and from here on at every change.
           if (control.visibility) visibility.supported(next);
           setSendNowReady(control.send_now === true);
+          // The last opening frame: a bridge that had a window to report has
+          // said it by now. Without one, the phone's own fitted size is what
+          // the session gets — and a window the last socket reported is no
+          // longer this one's to keep.
+          if (!windowSeen) windowSize = undefined;
+          if (!announce) {
+            announce = true;
+            applySize();
+          }
           return;
         }
         if (control.type === "send_now") {
@@ -697,6 +830,8 @@ export function useTerminalSocket({
         }
         if (control.type === "window") {
           windowSize = { cols: control.cols, rows: control.rows };
+          windowSeen = true;
+          announce = true;
           applySize();
           return;
         }
@@ -727,20 +862,45 @@ export function useTerminalSocket({
       term.textarea.setAttribute("aria-hidden", "true");
     }
     const terminalHost = host.current;
-    const removeTouchScroll = installTerminalTouchScroll(terminalHost, term);
+    // History moves at the finger's speed: the drag is told the rendered row
+    // height rather than guessing it.
+    const removeTouchScroll = installTerminalTouchScroll(terminalHost, {
+      scrollLines: (lines) => term.scrollLines(lines),
+      lineHeight: () => renderedCell(term)?.height ?? 0,
+    });
     // Both the drag handler and `anchorNewest` scroll the box, and both arrive
     // here. `NEWEST_SLACK` absorbs the sub-pixel cell height that leaves a
     // fitted screen a fraction short of its own scroll extent.
     const followNewest = () => {
-      atNewest.current =
-        terminalHost.scrollHeight - terminalHost.scrollTop - terminalHost.clientHeight <= NEWEST_SLACK;
+      boxAtEnd = terminalHost.scrollHeight - terminalHost.scrollTop - terminalHost.clientHeight <= NEWEST_SLACK;
+      syncNewest();
     };
     terminalHost.addEventListener("scroll", followNewest, { passive: true });
+    // The buffer half of "newest": a drag into history, back out of it, and
+    // output arriving while it follows the end all move xterm's own offset.
+    const bufferWatch = term.onScroll?.(syncNewest);
     // A fresh session starts at column one, whatever the previous tab was
     // panned to.
     terminalHost.scrollLeft = 0;
     if (wideHint.current) wide = installWideOutputHint(terminalHost, wideHint.current);
-    anchorNewest();
+    anchorNewest(true);
+    // The box is hidden while the Chat view or the phone-width mirror is up
+    // (a class on it says which) and comes back the same way. Back in sight,
+    // every row is redrawn, a reader who was on the newest rows is put back on
+    // them — a box that was `display:none` comes back scrolled to its top, and
+    // output that streamed meanwhile moved the buffer — and the edge fades
+    // re-read the geometry, which no scroll event announces.
+    let shownFrame = 0;
+    const shownWatch = new MutationObserver(() => {
+      cancelAnimationFrame(shownFrame);
+      shownFrame = requestAnimationFrame(() => {
+        if (terminalHost.clientHeight <= 0 || getComputedStyle(terminalHost).visibility === "hidden") return;
+        term.refresh?.(0, term.rows - 1);
+        if (atNewest.current) anchorNewest(true);
+        else wide?.sync();
+      });
+    });
+    shownWatch.observe(terminalHost, { attributes: true, attributeFilter: ["class", "hidden"] });
     let resizeTimer = 0;
     let resizeFrame = 0;
     // A pending reading-view frame is left alone: the keyboard opening fires a
@@ -853,6 +1013,10 @@ export function useTerminalSocket({
       window.visualViewport?.removeEventListener("resize", resize);
       resizeObserver?.disconnect();
       terminalHost.removeEventListener("scroll", followNewest);
+      bufferWatch?.dispose();
+      shownWatch.disconnect();
+      cancelAnimationFrame(shownFrame);
+      terminalHost.style.backgroundColor = "";
       removeTouchScroll();
       wide?.dispose();
     };

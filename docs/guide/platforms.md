@@ -13,6 +13,44 @@ Moved out of the [README](../../README.md).
 | **Windows**               | Partially tested   | Win32 `SW_HIDE`/`SW_SHOW` parking model (+ best-effort virtual-desktop pinning). Start-Menu app launch with `.lnk`/icon resolution, shell file associations, external-window tracking, OpenVPN, SSH/SFTP remote projects, Claude/Codex agent resume, project containers via Docker Desktop, project VMs via QEMU + WHPX, Tabtivity Mobile (Run-key sidecar), in-app browser live pages (deny-all permission handler), DXGI GPU readouts, and a WebView2 renderer crash reporter. No agent fence (no unprivileged sandbox on Windows), no tmux (an experimental session host can keep agent tabs alive instead), no ControlMaster link counters. Partially tested on real hardware. |
 | **macOS**                 | Untested           | App-granular window parking via `NSRunningApplication` hide/unhide (no public per-window API), `.app` scanner, LaunchServices file defaults, Keychain, `caffeinate` presenter inhibitor, `sandbox-exec` agent fence, project containers (Docker Desktop), project VMs via QEMU + HVF (arm64 guests on Apple silicon), Tabtivity Mobile (launchd agent), `nettop` SSH-link counters, IOKit GPU readouts. Compiles and passes tests on the CI macOS runner; not yet tried on a real Mac. |
 
+## Installing
+
+**macOS:** the app is not signed by Apple, so macOS says it is "damaged" or
+"cannot be opened". After dragging Tabtivity into Applications, run this once
+in Terminal:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Tabtivity.app
+```
+
+**Older Linux:** the Linux packages need glibc 2.39 or newer (Ubuntu 24.04+,
+Debian 13+, Fedora 40+). If you see `GLIBC_2.39 not found`, your system is too
+old for the package; [build from source](building.md) instead.
+
+**Updates:** **Settings → Updates** checks for a newer version and can
+download and install it. It only checks when you open that screen, never in
+the background, and you decide when to restart. If you installed the `.deb`
+(or through any other package manager), it downloads the update but you
+install it yourself.
+
+### Optional tools
+
+The app needs nothing extra, with one exception: on Linux, agent tabs run in a
+sandbox called bubblewrap and won't start without it
+(`sudo apt install bubblewrap`; the app offers to install it for you).
+
+Everything else below is only needed for the feature it names:
+
+| Feature | What to install |
+| --- | --- |
+| Remote / SSH / HPC projects | OpenSSH only (no `sshfs`, no FUSE). On the remote machine: `tmux`, so sessions survive. For hosts behind a VPN: `openvpn` on your computer |
+| Container projects | Docker |
+| Virtual machine projects | QEMU/KVM |
+| Print manager | CUPS on Linux and macOS; nothing on Windows |
+| Tabtivity Mobile | Tailscale on your computer and on the phone or iPad |
+| Reading agent answers aloud (Linux) | speech-dispatcher. Dictation needs nothing: its speech model installs from inside the app |
+| Local-model features (Vibe tabs, autocomplete, the mail assistant, the root console's agent tools; all off by default) | Ollama |
+
 ## Current Limits
 
 - Live window embedding (frameless reparenting of an external app into a tab) is

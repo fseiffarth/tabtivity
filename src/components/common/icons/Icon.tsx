@@ -112,6 +112,18 @@ export function FileTerminalIcon(p: IconProps) {
   );
 }
 
+/** Presentation (a deck): a projection screen on its stand, a play mark on it. */
+export function FileDeckIcon(p: IconProps) {
+  return (
+    <Frame {...p}>
+      <rect x="3" y="3.5" width="18" height="12.5" rx="1.5" />
+      <path d="M10.3 7.3v5.4l4.4-2.7z" />
+      <path d="M12 16v3" />
+      <path d="M8.5 21l3.5-2 3.5 2" />
+    </Frame>
+  );
+}
+
 /** Bibliography / references: a closed book. */
 export function BookIcon(p: IconProps) {
   return (
@@ -494,6 +506,24 @@ export function SidebarIcon(p: IconProps) {
   );
 }
 
+/** Four corners pointing out — let one pane take the whole workspace. */
+export function FocusIcon(p: IconProps) {
+  return (
+    <Frame {...p}>
+      <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+    </Frame>
+  );
+}
+
+/** Four corners pointing in — bring the other panes back. */
+export function RestoreIcon(p: IconProps) {
+  return (
+    <Frame {...p}>
+      <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
+    </Frame>
+  );
+}
+
 /** A screen with an arrow leaving it to the right — "move to the next monitor". */
 export function NextScreenIcon(p: IconProps) {
   return (
@@ -503,6 +533,42 @@ export function NextScreenIcon(p: IconProps) {
       <path d="M9.5 14.5v4" />
       <path d="M15 11.5h6" />
       <path d="M18.5 9l2.5 2.5-2.5 2.5" />
+    </Frame>
+  );
+}
+
+/** A loudspeaker with sound waves — "the video's sound is on". */
+export function VolumeIcon(p: IconProps) {
+  return (
+    <Frame {...p}>
+      <path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" />
+      <path d="M15.5 9a4 4 0 010 6" />
+      <path d="M18 6.5a7.5 7.5 0 010 11" />
+    </Frame>
+  );
+}
+
+/** A loudspeaker crossed out — "the video is silent". */
+export function VolumeOffIcon(p: IconProps) {
+  return (
+    <Frame {...p}>
+      <path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" />
+      <path d="M16 9.5l5 5" />
+      <path d="M21 9.5l-5 5" />
+    </Frame>
+  );
+}
+
+/** Two screens with arrows between them — "swap the two displays". */
+export function SwapScreensIcon(p: IconProps) {
+  return (
+    <Frame {...p}>
+      <rect x="2.5" y="4" width="8" height="6.5" rx="1" />
+      <rect x="13.5" y="13.5" width="8" height="6.5" rx="1" />
+      <path d="M13.5 6.5h5.5v4" />
+      <path d="M17.5 9l1.5 1.5 1.5-1.5" />
+      <path d="M10.5 17.5H5v-4" />
+      <path d="M6.5 15L5 13.5 3.5 15" />
     </Frame>
   );
 }
@@ -711,6 +777,17 @@ export function BoxSwatch({
         strokeLinejoin="round"
       />
     </svg>
+  );
+}
+
+/** A card with two behind it — a box pill's "holds projects" mark. */
+export function BoxStackIcon(p: IconProps) {
+  return (
+    <Frame {...p}>
+      <rect x="3.5" y="10" width="17" height="10.5" rx="2.6" />
+      <path d="M6 6.6h12" />
+      <path d="M8.5 3.3h7" />
+    </Frame>
   );
 }
 
@@ -945,6 +1022,17 @@ export function RefreshIcon(p: IconProps) {
   );
 }
 
+/** A sheet with a clockwise arrow over its corner — turn pages. */
+export function RotatePageIcon(p: IconProps) {
+  return (
+    <Frame {...p}>
+      <rect x="4.5" y="9.5" width="9.5" height="10.5" rx="1.2" />
+      <path d="M10 5h4.5a4.5 4.5 0 014.5 4.5V14" />
+      <path d="M16.2 11.4L19 14.2l2.8-2.8" />
+    </Frame>
+  );
+}
+
 /** − — take away, fold down, minimise. */
 export function MinusIcon(p: IconProps) {
   return (
@@ -971,6 +1059,16 @@ export function ListIcon(p: IconProps) {
   return (
     <Frame {...p}>
       <path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01" />
+    </Frame>
+  );
+}
+
+/** Aa — text size: a small A beside a large one. */
+export function TextSizeIcon(p: IconProps) {
+  return (
+    <Frame {...p}>
+      <path d="M2.5 19l3.5-8.5L9.5 19M3.8 16h4.4" />
+      <path d="M11 19l5-13 5 13M13 14.5h6" />
     </Frame>
   );
 }

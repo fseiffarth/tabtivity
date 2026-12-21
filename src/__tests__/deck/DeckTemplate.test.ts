@@ -94,23 +94,37 @@ describe("starterTexFigure", () => {
   it(`says ${BRAND.display} will keep the slide's raster in sync on recompile`, () => {
     expect(starterTexFigure()).toMatch(/updates it/i);
   });
+
+  // standalone (without varwidth) sets the body in one hbox, where display
+  // math is "Missing $ inserted": the starter figure failed its first compile.
+  it("uses no display math in its body, which standalone cannot set", () => {
+    const body = starterTexFigure()
+      .split("\\begin{document}")[1]
+      .split("\n")
+      .filter((l) => !l.trimStart().startsWith("%"))
+      .join("\n");
+    expect(body).not.toMatch(/\$\$|\\\[|\\begin\{(equation|align|displaymath)/);
+    expect(body).toContain("$\\displaystyle E = mc^2$");
+  });
 });
 
 describe("titleFromPath", () => {
   it("turns a filename into something presentable", () => {
-    expect(titleFromPath("/p/my-great-talk.eldeck.json")).toBe("My great talk");
+    expect(titleFromPath("/p/my-great-talk.tabdeck.json")).toBe("My great talk");
     expect(titleFromPath("/p/my_great_talk.tex")).toBe("My great talk");
     expect(titleFromPath("/p/results.pdf")).toBe("Results");
+    expect(titleFromPath("/p/my-old-talk.eldeck.json")).toBe("My old talk");
   });
 
   it("falls back rather than producing an empty title", () => {
-    expect(titleFromPath("/p/.eldeck.json")).toBe("Presentation");
+    expect(titleFromPath("/p/.tabdeck.json")).toBe("Presentation");
     expect(titleFromPath("")).toBe("Presentation");
   });
 });
 
 describe("texPathForDeck", () => {
   it("names the source beside the deck", () => {
+    expect(texPathForDeck("/p/talk.tabdeck.json")).toBe("/p/talk.tex");
     expect(texPathForDeck("/p/talk.eldeck.json")).toBe("/p/talk.tex");
   });
 });

@@ -7,13 +7,23 @@ import { UntestedTag } from "../common/UntestedTag";
 import { FolderPickerDialog } from "../common/FolderPickerDialog";
 import { formatBytes } from "../../lib/formatBytes";
 import { useT, type TranslationKey } from "../../lib/i18n";
-import type { BundleInfo, ImportBundleResult, ProjectEntry, SetInfo } from "../../types";
+import type {
+  BundleInfo,
+  ImportBoxResult,
+  ImportBundleResult,
+  ImportedBoxMember,
+  ProjectEntry,
+  SetInfo,
+} from "../../types";
 import { ErrorNote } from "../common/ErrorNote";
 import { useBoxesStore } from "../../stores/boxes";
 import { CloseIcon } from "../common/icons/Icon";
 
 /** One member's import outcome. */
 type Outcome = { member: string; name: string; result?: ImportBundleResult; error?: string };
+
+/** How the box half of the import went: the box, or why it did not happen. */
+type BoxOutcome = { result?: ImportBoxResult; error?: string };
 
 /** A member can be imported: it was read, and its host folder is not
  *  already a project here. */
@@ -29,6 +39,12 @@ export function memberImportable(info: BundleInfo | undefined): info is BundleIn
  * named and the rest still land. Local projects land in one folder, the
  * remote ones' working copies in another; each keeps its own name (a clash
  * gets a `-2` folder, as in the single import).
+ *
+ * A set exported from a box (`set.box`) also offers to create that box: a row
+ * ticked by default, acted on only after every member has landed, since the
+ * box record needs the ids they landed under (`import_box_from_set`). A box of
+ * the same name here is joined instead, and none of the file's box state is
+ * applied to it.
  */
 export function ProjectSetImportDialog({
   set,
@@ -50,10 +66,12 @@ export function ProjectSetImportDialog({
   const [restoreTime, setRestoreTime] = useState(true);
   const [joinBoxes, setJoinBoxes] = useState(true);
   const [restoreAgentHistory, setRestoreAgentHistory] = useState(true);
+  const [createBox, setCreateBox] = useState(true);
   const [busy, setBusy] = useState(false);
   const [current, setCurrent] = useState("");
   const [error, setError] = useState("");
   const [outcomes, setOutcomes] = useState<Outcome[] | null>(null);
+  const [boxOutcome, setBoxOutcome] = useState<BoxOutcome | null>(null);
   const modalRef = useModalFocus(() => {
     if (!busy) onClose();
   });
@@ -67,6 +85,15 @@ export function ProjectSetImportDialog({
   const anyAgents = chosen.some((m) => m.info!.contents.agentHistory);
   const anyBoxes = chosen.some((m) => m.info!.boxNames.length > 0);
   const anyRemote = chosen.some((m) => m.info!.remote);
+
+  const setBox = set.box;
+  // A box section that could not be read is shown but never acted on.
+  const boxUsable = !!setBox && !setBox.error;
+  const boxExists = boxUsable && !!setBox.existingBoxId;
+  // A new box needs its row ticked; joining one that exists follows the same
+  // "Join the same boxes" switch the members' own import uses.
+  const boxWanted = boxUsable && (boxExists ? joinBoxes : createBox);
+  const boxHasAgents = boxUsable && !boxExists && setBox.contents.agentHistory;
 
   const toggle = (member: string) =>
     setPicked((prev) => {
@@ -105,9 +132,27 @@ export function ProjectSetImportDialog({
         done.push({ member: m.member, name: info.name, error: String(e) });
       }
     }
+    // The box goes last: its record needs the ids the members landed under.
+    let boxResult: BoxOutcome | null = null;
+    const landed: ImportedBoxMember[] = done
+      .filter((o) => o.result)
+      .map((o) => ({ member: o.member, projectId: o.result!.entry.id }));
+    if (boxWanted && landed.length > 0) {
+      setCurrent(setBox!.name);
+      try {
+        const result = await invoke<ImportBoxResult>("import_box_from_set", {
+          req: { bundlePath: set.path, members: landed, restoreSession, restoreAgentHistory },
+        });
+        boxResult = { result };
+      } catch (e) {
+        boxResult = { error: String(e) };
+      }
+      joined = true;
+    }
     // Joining boxes wrote `boxes.json` behind the store's back: reload it, or
     // the store's next whole-list box save is refused as stale.
     if (joined) void useBoxesStore.getState().load();
+    setBoxOutcome(boxResult);
     setOutcomes(done);
     setCurrent("");
     setBusy(false);
@@ -119,6 +164,13 @@ export function ProjectSetImportDialog({
     for (const o of outcomes ?? []) for (const n of o.result?.notes ?? []) seen.add(n);
     return [...seen];
   }, [outcomes]);
+
+  /** One word for a box note token; an unknown token is shown as it is. */
+  const boxNote = (token: string): string => {
+    const key = `transfer.boxNote.${token}`;
+    const text = t(key as TranslationKey);
+    return text === key ? token : text;
+  };
 
   const memberLine = (info: BundleInfo): string => {
     const files =
@@ -197,6 +249,44 @@ export function ProjectSetImportDialog({
                 })}
               </div>
 
+              {setBox && (
+                <div>
+                  <label className="big-folder-row transfer-rebuildable-row">
+                    <input
+                      type="checkbox"
+                      checked={boxExists ? joinBoxes : boxUsable && createBox}
+                      disabled={busy || !boxUsable || boxExists}
+                      aria-label={
+                        boxExists
+                          ? t("transfer.box.joinExisting", { name: setBox.name })
+                          : t("transfer.box.create", { name: setBox.name })
+                      }
+                      onChange={(e) => setCreateBox(e.target.checked)}
+                    />
+                    <span className="big-folder-path" title={setBox.name}>
+                      {boxExists
+                        ? t("transfer.box.joinExisting", { name: setBox.name })
+                        : t("transfer.box.create", { name: setBox.name })}{" "}
+                      <UntestedTag id="transfer.importBox" />
+                    </span>
+                  </label>
+                  {setBox.error ? (
+                    <p className="settings-help project-dialog-error">
+                      {t("transfer.box.unreadable", { error: setBox.error })}
+                    </p>
+                  ) : (
+                    <p className="settings-help">
+                      {boxExists
+                        ? t("transfer.box.existingHelp")
+                        : t("transfer.box.createHelp", {
+                            files: String(setBox.contents.folder ? setBox.contents.files : 0),
+                            tabs: String(setBox.tabs),
+                          })}
+                    </p>
+                  )}
+                </div>
+              )}
+
               {anyLocal && (
                 <>
                   <label>
@@ -250,7 +340,7 @@ export function ProjectSetImportDialog({
                   size="sm"
                 />
               </label>
-              {anyAgents && (
+              {(anyAgents || boxHasAgents) && (
                 <label className="container-settings-toggle">
                   <span>
                     {t("transfer.restoreAgentHistory")}
@@ -311,6 +401,15 @@ export function ProjectSetImportDialog({
                   {t(`transfer.note.${note}` as TranslationKey)}
                 </p>
               ))}
+              {boxOutcome?.error && (
+                <p className="settings-help project-dialog-error" role="alert">
+                  {t("transfer.box.failed", { error: boxOutcome.error })}
+                </p>
+              )}
+              {boxOutcome?.result && <BoxOutcomeLines result={boxOutcome.result} note={boxNote} />}
+              {setBox && boxWanted && !boxOutcome && outcomes.every((o) => !o.result) && (
+                <p className="settings-help">{t("transfer.box.skippedNoProjects")}</p>
+              )}
             </>
           )}
         </div>
@@ -348,5 +447,36 @@ export function ProjectSetImportDialog({
       )}
     </div>,
     document.body,
+  );
+}
+
+/** What the box half of a set import did, one line each. */
+function BoxOutcomeLines({ result, note }: { result: ImportBoxResult; note: (token: string) => string }) {
+  const t = useT();
+  return (
+    <>
+      <p className="settings-help">
+        {t(result.joinedExisting ? "transfer.box.joined" : "transfer.box.created", { name: result.box.name })}
+      </p>
+      {result.folder && result.files > 0 && (
+        <p className="settings-help" title={result.folder}>
+          {t("transfer.box.folderFiles", { count: String(result.files) })}
+        </p>
+      )}
+      {result.tabsRestored > 0 && (
+        <p className="settings-help">{t("transfer.tabsRestored", { count: String(result.tabsRestored) })}</p>
+      )}
+      {result.tabsDowngraded > 0 && (
+        <p className="settings-help">{t("transfer.box.tabsDowngraded", { count: String(result.tabsDowngraded) })}</p>
+      )}
+      {result.agentFiles > 0 && (
+        <p className="settings-help">{t("transfer.agentFilesRestored", { count: String(result.agentFiles) })}</p>
+      )}
+      {result.notes.map((token) => (
+        <p className="settings-help" key={token}>
+          {note(token)}
+        </p>
+      ))}
+    </>
   );
 }

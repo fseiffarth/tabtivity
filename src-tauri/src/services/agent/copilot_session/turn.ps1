@@ -1,6 +1,7 @@
 param([string]$Event = '')
 # @DISPLAY@: the turn of the Copilot session a tab is in - see the POSIX twin.
-# Managed by @DISPLAY@; do not edit. Prints nothing, always exits 0.
+# Managed by @DISPLAY@; do not edit. Prints nothing but the one fixed mail
+# notice (see the POSIX twin), always exits 0.
 $dir = @LIVE_DIR@
 if ($env:@ENV@TAB_AGENT -ne 'copilot') { exit 0 }
 if ($env:COPILOT_AGENT_SESSION_ID) { exit 0 }
@@ -19,6 +20,15 @@ try {
 } catch { }
 if ($own -notmatch $uuid) { $own = $uid }
 if ($m.Groups[1].Value -ne $own) { exit 0 }
+# The fixed mail notice on a prompt or a finished tool (see the POSIX twin).
+if ((($Event -eq 'userPromptSubmitted') -or ($Event -eq 'postToolUse')) -and $env:@ENV@TABS_MCP_URL) {
+  $mail = Join-Path $dir ($uid + '@MAIL_SUFFIX@')
+  $mi = Get-Item -LiteralPath $mail -ErrorAction SilentlyContinue
+  if ($mi -and -not $mi.PSIsContainer -and -not ($mi.Attributes -band [IO.FileAttributes]::ReparsePoint) -and -not (($Event -eq 'userPromptSubmitted') -and ($payload -match '"prompt"\s*:\s*"\s*/(clear|new|resume)'))) {
+    Remove-Item -LiteralPath $mail -Force -ErrorAction SilentlyContinue
+    Write-Output @MAIL_OUT@
+  }
+}
 $turn = ''
 switch ($Event) {
   { $_ -in 'userPromptSubmitted', 'postToolUse', 'postToolUseFailure' } { $turn = 'working' }

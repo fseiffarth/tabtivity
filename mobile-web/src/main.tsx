@@ -42,6 +42,9 @@ hardenPrototype();
 // phone; the connect trace is the one place a failed sign-in already shows.
 const traceFailure = (kind: string, cause: unknown) => {
   const text = cause instanceof Error ? cause.message : String(cause);
+  // The browser's own harmless layout notice, not a failure: it only buried
+  // the sign-in lines a bug report needs.
+  if (text.startsWith("ResizeObserver loop")) return;
   traceConnect(`${kind}: ${text.slice(0, 160)}`);
 };
 window.addEventListener("error", (event) => traceFailure("error", event.error ?? event.message));

@@ -4231,6 +4231,40 @@ Open gaps that are *not* decided: item 2442 (audit of 2026-11-12).
     - [ ] ✅ Works on macOS
     - [ ] ❌ Doesn't work on macOS
 
+- [ ] **31cy — Document scanner in the phone app** (2026-12-14; code-complete,
+  automated tests passing — `MobileScanDetect`, `MobileScanFilters`,
+  `MobileScanFlow`, `MobileScanPdf`, `MobileScanWarp`; ⚠️ never run on a phone).
+  Code `mobile-web/src/scan/`; entry points **Scan here** (Files library),
+  **Scan a document** (project ＋ menu), **Scan** (composer ＋ tile). No backend
+  change: the PDF goes through the existing upload and inbox routes. Untested id
+  `mobile.scan`. Needs the PWA rebuilt (`npm run mobile:bundle`).
+  - [ ] 🖐️ Manual QA, phone — (1) Android and iOS: each of the three starts opens
+    the camera straight from the tap; cancelling the camera leaves nothing on
+    screen. (2) A portrait photo and a landscape photo (EXIF) both show upright;
+    a HEIC photo opens (iOS) or says it cannot; a 48 MP photo does not run the
+    page out of memory. (3) Corner detection on real paper: a dark desk, a wood
+    desk, a light desk (the light one may miss: the note shows and Whole photo
+    works). (4) Drag a corner and an edge dot with a finger: the loupe shows
+    what is under it; a bow-tie outline turns red and Next is off; Rotate turns
+    a quarter clockwise. (5) Next → **Auto**, **Grayscale**, **Black and white**,
+    **Original** each look right; the choice sticks for the next page and the
+    next scan. (6) Three pages: reorder, delete, tap one to re-edit, **Add from
+    photos** with several photos; save → one PDF named "Scan YYYY-MM-DD HHMM"
+    lands in the folder as an upload row; **Undo** removes it. (7) ＋ → **Scan a
+    document** lands in the inbox; composer ＋ → **Scan** attaches it and the
+    next message carries its @reference. (8) A scan over 24 MB from the ＋ routes
+    is refused with the remove-pages sentence. (9) Android Back goes clean-up →
+    corners → pages, then asks **Discard this scan?**. (10) Tablet split layout
+    and the light, dark and other themes look right.
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Linux (Wayland)
+    - [ ] ❌ Doesn't work on Linux (Wayland)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS
+
 - [~] **31cl — The phone's Diverged list** (2026-10-30; code-complete, automated
   tests passing — `MobileDiverged.test.ts`, `MobileDivergedSheet.test.tsx`,
   `mobile_control::diverged`, `the_diverged_list_goes_through_the_window_behind_its_switches`;
@@ -5128,6 +5162,42 @@ Open gaps that are *not* decided: item 2442 (audit of 2026-11-12).
     - [ ] ✅ Works on macOS
     - [ ] ❌ Doesn't work on macOS
   - [ ] 🖐️ Manual QA, phone and iPad — Mark up and Remarks told apart, steady undo, picking, marks list, message, notes as objects, resize, keyboard (2026-12-07; plan `docs/markup_usability_plan.md` step 3; untested ids `mobile.markup.modes`, `.stepUndo`, `.picking`, `.marksList`, `.message`, `.notes`, `.resize`, `.keyboard`, `.roundsList`; ✅ automated: `MobileMarkup{Stability,Notes,MessageField,Modes,Keys,Pick,Paint,RoundsList}.test.tsx`; ⚠️ never run on a phone; PWA rebuild first). Open a PDF in an agent tab. (1) The reader's buttons read Mark up / Remarks / Black out in every language (French and Italian no longer show the same word twice). In Remarks the title names the mode and a line says the marks are written into the PDF; highlight something, Done: Save into PDF / Keep for later / Discard; the Remarks button then carries a dot. ⋯ in Remarks shows no agent rows. (2) Mark up: draw, Undo: the toast names the step and page, a tap on it goes there; on a narrow phone Undo and Redo sit beside Done and nothing scrolls out of the dock. While "Sending…" Undo, Redo and Clear are off. (3) Lasso: tap two overlapping boxes: the smaller; tap again slowly: the other; double tap a handwritten word: the whole word; pull the corner handle: resized, one Undo takes it back. (4) ⋯ → Marks: rows by page, by round after a send; a row jumps and selects, ✕ removes (Undo brings it back). (5) The bubble beside Send: type, Done, the dot shows; Send to agent: the chat's prompt starts "About these marks, from me:"; the message clears, and stays when sending fails. (6) Note tool: tap, type, tap outside: saved and selected; drag it; tap it again: edited in place above the keyboard, A− / A+. (7) Back (Android): sheet, then selection, then the mode. (8) iPad keyboard: ⌘Z, ⇧⌘Z, Delete, Enter on a note, Escape; none act while typing a note. (9) Clear all marks, close the view, reopen: Undo still brings them back. (10) Rounds list: send, let the agent finish, mark and send again: the Agent sheet lists "Round 1 · n marks · Finished", its Undo off with "Undo round 2 first" under it; undo the live round, then round 1's Undo works and the row reads "Undone". Send, then send again while the agent still works: round 1 reads "Continued in round 2", one Undo says it also undoes round 1. Make these changes adds no row.
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Linux (Wayland)
+    - [ ] ❌ Doesn't work on Linux (Wayland)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS
+  - [ ] 🖐️ Manual QA, desktop — project-wide markup objects (2026-12-16; plan `docs/markup_objects_plan.md` §4, handoff `docs/markup_objects_handoff.md` D1; untested id `desktop.markup.objects`; ✅ automated: `MarkupObjectCore.test.ts`; ⚠️ needs the R1 backend in the running window — `npm run backend:stale` first): open a PDF of a local project in two panes side by side → Mark up in both (no "held in another pane" any more) → a stroke in the left pane appears in the right one after a moment, and the right pane's strip says its undo starts over. Close and reopen the PDF tab → the marks, the message, the pill of the last round and its Undo are still there. Submit from one pane → the agent asks with `markup_ask` → the card names the asking tab; answer → the prompt lands in that tab even if another tab is picked in **Send to**. **Finish** with marks left asks first naming the count, then both panes leave Mark up. Approve the agent's last ✓ group → the markup ends and Mark up closes with "Markup finished" beside the button. A file with an open markup shows a pen in the Files tree (accent while a question or ✓ waits); the Mark up button carries a dot then. An agent tab working on a markup shows **↩ <file>** above its prompt; click → the file opens straight into Mark up. Marks drawn by an older build (IndexedDB) appear once and are then kept by the markup.
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Linux (Wayland)
+    - [ ] ❌ Doesn't work on Linux (Wayland)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS
+  - [ ] 🖐️ Manual QA, desktop — the cockpit's Markups group (2026-12-16; plan `docs/markup_objects_plan.md` §4; untested id `desktop.markup.markups`): with two open markups, one with an agent question, the root console's Needs-you rail shows **Markups** with count 1, the asked one on top and the other folded under "1 more open"; a row opens its file in Mark up; **Go to tab** brings up the tab of its last round; **Finish** asks first and the row goes.
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Linux (Wayland)
+    - [ ] ❌ Doesn't work on Linux (Wayland)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS
+  - [ ] 🖐️ Manual QA, phone — markup objects (2026-12-16; plan `docs/markup_objects_plan.md` §5, handoff `docs/markup_objects_handoff.md` P1; untested id `mobile.markup.objects`; ✅ automated: `MobileMarkupObjectView.test.tsx`, `MobileMarkupObjectsApi.test.ts`; ⚠️ needs the R1/R2 backend in the running window — `npm run backend:stale` — and `npm run mobile:bundle`): open a project PDF on the phone from the 📁 drawer → Mark up → draw two strokes → open the same PDF in Mark up on the desktop → the strokes are there within ~3 s; draw on the desktop → the phone shows it with "Another view saved…". Put the phone in airplane mode, draw → "Not on the desktop yet…"; back online → the note goes and the desktop shows the stroke. Send to agent → the agent asks with `markup_ask` → open the PDF from the file browser (not the chat) → the question card shows, naming the asking tab. The agent ticks marks → the ✓s show from the file browser too. ⋯ → **Finish markup…** → confirm → "Markup finished", the PDF stays open to read, and the desktop's Mark up ends too.
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Linux (Wayland)
+    - [ ] ❌ Doesn't work on Linux (Wayland)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS
+  - [ ] 🖐️ Manual QA, phone — navigating markups (2026-12-16; plan `docs/markup_objects_plan.md` §6; untested id `mobile.markup.nav`; ✅ automated: `MobileMarkupTabs.test.tsx`, `MobileMarkupRows.test.ts`): with three or more open markups in a project (one with an agent question), open the project on the phone → up to three Markup cards under the tabs, the one with the question first ("1 question"), **All markups (n)** → the sheet in sections; a card's ⋯ → Open · Go to the chat of "…" · Finish…. Swipe in the drawer → **✎ Markups** with "n wait on you" → the sheet. Open one markup → its name at the top reads **name ▾** → pick another → it switches in place; Back returns to the project screen, not through each markup. It lands on the question's page; the chip **Question 1 of 1 ›** opens it; after answering and approving the ✓s, **Next: other.pdf ›** switches, and after the last one "All caught up". An agent chat with a round out shows **✎ file · …** over the composer → Open. Home: the project row has a ✎, Needs you has a **Markups** row (two projects: it asks which). Files library rows and 🖼 gallery tiles show ✎ (✎! while waiting). Switch project files off on the desktop → a project-file markup is dimmed with **Open it on the desktop**.
     - [ ] ✅ Works on Linux (X11)
     - [ ] ❌ Doesn't work on Linux (X11)
     - [ ] ✅ Works on Linux (Wayland)

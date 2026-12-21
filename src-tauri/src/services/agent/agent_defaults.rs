@@ -12,7 +12,7 @@ pub struct Capabilities {
 // Native flags checked against installed --help (Claude, Codex, Antigravity,
 // Copilot, Muse, OpenCode mini) and vendor CLI references, 2026-10-29.
 // No guessed flags for CLIs without a verified startup setting.
-fn model_flag(cmd: &str) -> Option<&'static str> {
+pub(crate) fn model_flag(cmd: &str) -> Option<&'static str> {
     match cmd {
         "claude" | "codex" | "agy" | "gemini" | "kiro-cli" | "cline" | "aider" | "opencode"
         | "cursor-agent" | "copilot" | "droid" | "grok" | "qwen" | "auggie" | "kilo" | "cn"
@@ -59,7 +59,11 @@ pub fn capabilities(cmd: &str) -> Capabilities {
     let efforts: &'static [&'static str] = match cmd {
         "opencode" => &["none", "minimal", "low", "medium", "high", "xhigh", "max"],
         "claude" | "agy" | "kiro-cli" | "grok" => &["low", "medium", "high", "xhigh", "max"],
-        "codex" | "muse" => &[
+        // "persistent" arrived with gpt-6.3-astra (Codex 0.177.3's catalog).
+        "codex" => &[
+            "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent",
+        ],
+        "muse" => &[
             "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
         ],
         "copilot" | "aider" => &["none", "minimal", "low", "medium", "high", "xhigh", "max"],
@@ -607,6 +611,8 @@ mod tests {
         assert_eq!(refused("codex", "--yolo", ""), "invalid_model");
         assert_eq!(refused("codex", "a\nb", ""), "invalid_model");
         assert_eq!(refused("claude", "", "ultra"), "invalid_effort");
+        assert_eq!(refused("muse", "", "persistent"), "invalid_effort");
+        save_in(&path, "codex", &Saved { model: String::new(), effort: "persistent".into() }).unwrap();
         assert_eq!(refused("junie", "", "high"), "effort_needs_model");
         assert_eq!(refused("hermes", "x", ""), "invalid_model");
         assert_eq!(stem(&std::path::Path::new("bin").join("claude.exe").to_string_lossy()), "claude");

@@ -166,16 +166,19 @@ export function ReaderPromptBody({ text, children }: { text: string; children: (
   const leaves = useMemo(() => (inbox ? inboxLeaves(text) : []), [inbox, text]);
   const segments = useMemo(() => (leaves.length > 0 ? inboxSegments(text) : []), [leaves, text]);
   if (!inbox || leaves.length === 0) return <>{children(text)}</>;
+  // Each album in a full-width row of its own: the album itself stays a
+  // picture's width, so the words never wrap in beside it.
   const album = (key: number, shown: readonly string[], tagged: boolean) => (
-    <InboxAlbum
-      key={key}
-      source={inbox.source}
-      leaves={shown}
-      files={inbox.files}
-      onOpen={inbox.open}
-      onSettle={inbox.settle}
-      tag={tagged ? <UntestedTag id="terminal.reader.inboxPreviews" /> : null}
-    />
+    <div key={key} className="terminal-reader-album-row">
+      <InboxAlbum
+        source={inbox.source}
+        leaves={shown}
+        files={inbox.files}
+        onOpen={inbox.open}
+        onSettle={inbox.settle}
+        tag={tagged ? <UntestedTag id="terminal.reader.inboxPreviews" /> : null}
+      />
+    </div>
   );
   if (inboxInPlace(segments)) {
     // The untested pill once, on the first album.

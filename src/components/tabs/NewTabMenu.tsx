@@ -35,6 +35,7 @@ import { useT } from "../../lib/i18n";
 import { cloudRowsOffered, runtimeModelsOffered } from "../../lib/projects/localModelsOnly";
 import { WarningIcon } from "../common/icons/Icon";
 import { localLaunchTabSpec, vibeLocalTabSpec } from "../../lib/agents/localTabSpec";
+import { useOllamaContextGate } from "./useOllamaContextGate";
 
 interface Props {
   /** Scope (project id or "root") the new tab belongs to. Feeds the shared
@@ -44,10 +45,6 @@ interface Props {
   scope: string;
   /** cwd for the new tab (the popout group's project directory). */
   projectCwd: string;
-  /** Project name, used to auto-name an agent's session on launch. May be empty
-   *  (the detached window is inert to the projects store) — then session-rename
-   *  is simply skipped. */
-  projectName: string;
   /** Anchor position (viewport px) — the menu opens at this point and grows
    *  down/right, clamped back inside the viewport once measured. */
   anchor: { x: number; y: number };
@@ -92,7 +89,6 @@ interface Props {
 export function NewTabMenu({
   scope,
   projectCwd,
-  projectName,
   anchor,
   onPick,
   onClose,
@@ -159,8 +155,9 @@ export function NewTabMenu({
   // "+ agent" on a project with linked worktrees asks which one first (#23).
   // The popout cannot tell a remote project from a local one (it is inert to
   // the projects store), so the listing is the mirror side's — a local call.
-  const worktreePicker = useAgentWorktreePicker({ projectCwd, projectName, enabled: true });
-  const { asking } = worktreePicker;
+  const worktreePicker = useAgentWorktreePicker({ projectCwd, enabled: true });
+  const contextGate = useOllamaContextGate();
+  const asking = worktreePicker.asking || contextGate.asking;
 
   // Outside-click / Escape dismissal and the viewport clamp are the shared
   // `ContextMenuPortal`'s — the same one TabBar's "+" menu and tab context menu
@@ -215,8 +212,11 @@ export function NewTabMenu({
     startInFlyout({ what, table: memberTable, open: (member) => openInMember(kind, member, item), t });
 
   // Mistral/vibe drives the local model through its own per-model VIBE_HOME.
+  // The context question lives in this menu, so it is answered before the close.
   const pickOllamaModel = async (model: string) => {
+    const go = await contextGate.passes(model);
     onClose();
+    if (!go) return;
     try {
       onPick(await vibeLocalTabSpec(scope, model, projectCwd));
     } catch {
@@ -227,7 +227,9 @@ export function NewTabMenu({
   // Other agents drive the same model via `ollama launch` (or a direct fallback);
   // `lib/agents/localTabSpec` resolves the spawn line.
   const pickLocalLaunch = async (agentId: string, label: string, model: string) => {
+    const go = await contextGate.passes(model);
     onClose();
+    if (!go) return;
     try {
       onPick(await localLaunchTabSpec(scope, agentId, label, model, projectCwd));
     } catch {
@@ -252,6 +254,7 @@ export function NewTabMenu({
   return (
     <>
     {worktreePicker.dialogs}
+    {contextGate.dialogs}
     <ContextMenuPortal
       x={anchor.x}
       y={anchor.y}
@@ -313,7 +316,7 @@ export function NewTabMenu({
                   dot: <WarningIcon />,
                   color: "var(--danger)",
                   onPick: () => {
-                    const spec = buildStaticTabSpec(onOwnLogin(item), projectCwd, "", t);
+                    const spec = buildStaticTabSpec(onOwnLogin(item), projectCwd, t);
                     pickFixed({
                       ...spec,
                       label: t("newTabMenu.hostSessionLabel", { label: item.label }),

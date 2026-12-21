@@ -115,8 +115,10 @@ The last line the agent said sits in a small card beside the bloom.
 ### 3.4 Threads
 Agents that talk to each other (tab messaging) or hand off a session
 (Continue in another CLI, Continue in a new session) are joined by a **thread**:
-a curved 1.5 px line between their lanterns, in the accent, with a small
-dot travelling along it once when a message is sent (transform only, 600 ms).
+a 1.5 px under-rail between their lanterns, in the accent: a riser from each
+lamp to a lane under the tab strip, a chevron at the end that received
+(redesigned 2026-12-20, `docs/context/lantern_ui.md`), with a small dot
+travelling along it once when a message is sent (transform only, 600 ms).
 Drag a lantern onto another CLI's lantern to start a hand-off; onto another
 mooring to move the chat with its folder.
 - *Calm:* the thread is drawn static, no travelling dot; the hand-off is the

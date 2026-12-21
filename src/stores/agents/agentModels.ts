@@ -73,7 +73,9 @@ interface AgentModelsStore {
    *  reduced to its last entry — and it comes from the read that already
    *  happens, not a second one. Absent for an agent whose transcript Tabtivity
    *  cannot read: the screen-echo fallback yields one line with no time, which
-   *  belongs in `promptByTab` alone. */
+   *  belongs in `promptByTab` alone. A tab whose Chat transcript is read
+   *  instead (`readsChatPrompts`: OpenCode, a local-model tab, …) gets its
+   *  tail from that read (`adoptChatPrompts`), which is what names it. */
   recentByTab: Record<string, TranscriptPrompt[]>;
   /** Composed PTY id → the model tag last read off the tab's *live* tmux pane
    *  (`local_tmux_screen`). A hidden pane's xterm stops receiving output, so
@@ -176,17 +178,27 @@ export function agentTabModelTag(
   screenByTab: Record<string, string> = {},
 ): string | undefined {
   const ptyId = `${scope}:${tab.key}`;
-  const live = screenByTab[ptyId];
+  // A local-model tab drives one Ollama id (`qwen4:latest`): a reading that is
+  // a sentence — another session's prompt or title the screen parser took for
+  // the model row — is not a model, and the id it was started on stands.
+  const local = tab.kind === "local_agent";
+  const usable = (tag: string | undefined) => (tag && (!local || LOCAL_MODEL_ID.test(tag)) ? tag : undefined);
+  const live = usable(screenByTab[ptyId]);
   if (live) return live;
   const term = terminalFor(ptyId);
-  const shown = term && screenModelTag(term.buffer.active, agentTabLabel(tab));
+  const shown = usable(term ? screenModelTag(term.buffer.active, agentTabLabel(tab)) : undefined);
   if (shown) return shown;
   // Claude's slug is put in the screen's words, so a tag reads the same
   // whichever source answered.
   const read = byTab[ptyId];
-  if (read) return transcriptModelTag(read, isClaudeCommand(tab.cmd) ? "claude" : isAntigravityTab(agentTabLabel(tab)) ? "antigravity" : undefined);
-  return tab.kind === "local_agent" ? tab.env?.[envName("LOCAL_MODEL")] : undefined;
+  const tagged = read && usable(transcriptModelTag(read, isClaudeCommand(tab.cmd) ? "claude" : isAntigravityTab(agentTabLabel(tab)) ? "antigravity" : undefined));
+  if (tagged) return tagged;
+  return local ? tab.env?.[envName("LOCAL_MODEL")] : undefined;
 }
+
+/** What a local model's id looks like: one word of letters, digits and
+ *  `. _ : / @ + -`, never a phrase. */
+const LOCAL_MODEL_ID = /^[\w.:/@+-]{1,96}$/;
 
 /** `agentTabModelTag` for a component, woken only by this tab's own readings:
  * the maps are replaced whole, so a subscription to one would re-render on
@@ -331,7 +343,9 @@ export const useAgentModelsStore = create<AgentModelsStore>((set, get) => ({
     // A backend predating the recent-prompts read (`timed === null`) leaves the
     // list as it stands rather than clearing it: it has nothing to say about
     // the tail, and an empty list would be read as "nothing was ever asked".
-    const nextRecent = timed ?? knownRecent;
+    // Nor does an empty read for a tab whose tail comes off its Chat
+    // transcript (`adoptChatPrompts`): this read never sees its prompts.
+    const nextRecent = timed?.length || !readsChatPrompts(tab) ? timed ?? knownRecent : knownRecent;
     if (
       (get().byTab[ptyId] ?? "") === label
       && (known ?? "") === text
@@ -371,18 +385,27 @@ function refreshTab(ptyId: string, turnStarted = false): void {
 /** The launch commands `agent_tab_recent_prompts` reads; `refresh` adopts theirs. */
 const TIMED_PROMPT_CMDS: ReadonlySet<string> = new Set(["claude", "codex", "copilot"]);
 
+/** The longest prompt tail kept for a tab (the backend's `MAX_RECENT_PROMPTS`). */
+const MAX_RECENT_PROMPTS = 20;
+
+/** Whether `tab`'s prompts come off the transcript its Chat shows
+ *  (`adoptChatPrompts`) rather than `agent_tab_recent_prompts`. */
+function readsChatPrompts(tab: Pick<TabEntry, "kind" | "cmd" | "localDriver" | "localLaunch" | "sessionId">): boolean {
+  return (tab.kind === "agent" || tab.kind === "local_agent") && !TIMED_PROMPT_CMDS.has(tab.cmd) && READER_AGENTS.has(readerAgent(tab));
+}
+
 /** Adopt the prompts of a tab `refresh` has no timed ones for — a local-model
  * tab (its OpenCode has no session id, its Claude Code runs as `ollama`),
  * OpenCode, Antigravity, Muse, Cursor — off the transcript its Chat shows.
  * Without it a prompt sent from the desktop never reaches the history, and its
- * bubble gets no origin mark (`lib/agents/prompt/origin`). A tab on a remote
- * host is left out: its read copies the host's store over. */
+ * bubble gets no origin mark (`lib/agents/prompt/origin`). The same prompts
+ * are the tab's `recentByTab` tail, which names it (`autoTabNames`). A tab on
+ * a remote host is left out: its read copies the host's store over. */
 async function adoptChatPrompts(ptyId: string): Promise<void> {
   if (isDetachedWindow()) return;
   const parts = splitPtyId(ptyId);
   const tab = parts && useTabsStore.getState().tabsByScope[parts.scope]?.find((entry) => entry.key === parts.key);
-  if (!tab || (tab.kind !== "agent" && tab.kind !== "local_agent") || parts.scope === ASSISTANT_SCOPE) return;
-  if (TIMED_PROMPT_CMDS.has(tab.cmd) || !READER_AGENTS.has(readerAgent(tab))) return;
+  if (!tab || parts.scope === ASSISTANT_SCOPE || !readsChatPrompts(tab)) return;
   const projectId = projectIdOfScope(parts.scope);
   const project = projectId ? useProjectsStore.getState().projects.find((entry) => entry.id === projectId) : undefined;
   if (tab.kind === "agent" && (tab.hostModel || hostTabId(tab, project))) return;
@@ -392,7 +415,13 @@ async function adoptChatPrompts(ptyId: string): Promise<void> {
   if (!read?.available || !Array.isArray(read.entries)) return;
   const prompts = [...(read.cutPrompt ? [read.cutPrompt] : []), ...read.entries].flatMap((entry) =>
     entry.kind === "prompt" && entry.at ? [{ text: entry.cut ? `${entry.text}…` : entry.text, at: entry.at }] : []);
-  if (prompts.length) await adoptTranscriptPrompts(parts.scope, tab, prompts);
+  if (!prompts.length) return;
+  const tail = prompts.slice(-MAX_RECENT_PROMPTS);
+  useAgentModelsStore.setState((state) => {
+    const recentByTab = withEntry(state.recentByTab, ptyId, tail, sameRecent);
+    return recentByTab === state.recentByTab ? state : { recentByTab };
+  });
+  await adoptTranscriptPrompts(parts.scope, tab, prompts);
 }
 
 /** One more read of an Antigravity tab that has no generated title yet, a few

@@ -7,8 +7,8 @@
 import { focusables } from "../modalFocus";
 import { typingField } from "./phoneSteeringKeys";
 
-/** Surfaces that own their keys: the engine passes every key through while one is on top. The markup view carries `outbox-viewer`. */
-export const OWN_KEYS_SELECTOR = ".files-library, .outbox-viewer";
+/** Surfaces that own their keys: the engine passes every key through while one is on top. The markup view carries `outbox-viewer`; the deck clicker (`.clicker`) takes the keys of a Bluetooth clicker. */
+export const OWN_KEYS_SELECTOR = ".files-library, .outbox-viewer, .clicker";
 
 /** Row-local acts a button can carry as `data-steer-act`. */
 export type SteerAct = "new" | "close" | "menu";

@@ -23,10 +23,24 @@
  * of a fullscreen they asked for, which is the worse failure.
  */
 
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { create } from "zustand";
 
 export const useFullscreenMode = create<{ on: boolean }>(() => ({ on: false }));
+
+/** The backend's "this popout came back fullscreen" after a project switch
+ *  (native Wayland; see `subwindow::FULLSCREEN_KEPT_EVENT_PREFIX`). */
+export const fullscreenKeptEvent = (label: string) => `detached-fullscreen-kept-${label}`;
+
+/**
+ * A respawned popout starts with this record off, but one that went away
+ * fullscreen comes back fullscreen: the backend says so, and the record follows,
+ * so the fullscreen button shows it and the next F11 leaves. Returns the unlisten.
+ */
+export function followKeptFullscreen(label: string): Promise<() => void> {
+  return listen(fullscreenKeptEvent(label), () => useFullscreenMode.setState({ on: true }));
+}
 
 /** Leave this window's fullscreen mode (a logo drag out of it). Resolves once
  *  the request reached the window; a refusal restores the record and throws. */

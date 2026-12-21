@@ -6,6 +6,7 @@ import { useT } from "../../../src/lib/i18n";
 import { isUntested } from "../../../src/lib/untested";
 import { inboxFileUrl, isMedia, sentName, type OutboxFile, type ViewerScope } from "../api";
 import { openingOutsideStrands } from "../platform";
+import { modelFormatOf } from "../../../shared/model3d/formats";
 import { formatBytes } from "../../../src/lib/formatBytes";
 import { useTapHolds } from "../newTabDefault";
 
@@ -29,8 +30,10 @@ export function fileBadge(kind: string): string {
 }
 
 /** Whether the viewer can show `file` (else it is a download): a picture, a
- * text, a PDF, or a film or sound the phone's player plays. */
-export const viewableFile = (file: OutboxFile) => file.kind.startsWith("image/") || file.kind.startsWith("text/") || file.kind === "application/pdf" || isMedia(file.kind);
+ * text, a PDF, a film or sound the phone's player plays, or a 3D model —
+ * picked by its name, as `OutboxViewer` does (the host's MIME guess for an
+ * `.stl` is `application/octet-stream` or worse). */
+export const viewableFile = (file: OutboxFile) => file.kind.startsWith("image/") || file.kind.startsWith("text/") || file.kind === "application/pdf" || isMedia(file.kind) || modelFormatOf(file.name) !== null;
 
 /** Whether a tap on `file`'s tile opens the viewer rather than downloading.
  * Every file does in the installed app on an iPhone or iPad: a download there

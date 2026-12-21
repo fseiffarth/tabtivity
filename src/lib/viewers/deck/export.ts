@@ -31,7 +31,9 @@ import {
   type PDFImage,
 } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
-import { type Deck, type DeckObject, customFontPath, footerObject, slidePageBox } from "./model";
+import { stripDeckSuffix } from "../fileUtils";
+import { type Deck, type DeckObject, customFontPath, footerObject, overlayLeads, slidePageBox } from "./model";
+import { extOfPath, isVideoPath } from "../mediaKinds";
 import {
   type TextMetrics,
   lineOffset,
@@ -44,8 +46,24 @@ import { ICON_VIEWBOX, iconByKey } from "./icons";
 import { arrowHeadPath, isClosedShape, lineAngle, shapePath } from "./shapes";
 import { fitSquare, parseColor, pdfPlacement, toPdfRect } from "./transform";
 
+/**
+ * What the PDF holds.
+ *
+ * - `layers`: every talk slide with its layers, plus a poster page for each GIF
+ *   or video between slides when `theme.exportInterstitials` asks for one.
+ * - `slides`: what a PowerPoint PDF export writes, one page per slide in its
+ *   final state. A Beamer frame's overlay pages collapse to the frame's last
+ *   page (each page carries its own layers, so the last page's are drawn), and
+ *   GIFs and videos are left out, between slides and on them: a base PDF
+ *   exported from PowerPoint already shows a GIF's first frame under its object.
+ *   Layers and the footer are still drawn.
+ */
+export type ExportKind = "layers" | "slides";
+
 export interface ExportInputs {
   deck: Deck;
+  /** Default `layers`. */
+  kind?: ExportKind;
   /**
    * Pristine bytes of the base PDF, or null for a deck with no plate.
    *
@@ -102,6 +120,7 @@ const alphaOf = (hex: string | undefined): number => parseColor(hex)?.a ?? 1;
 
 export async function exportDeck(input: ExportInputs): Promise<ExportResult> {
   const { deck, baseBytes, images, posters, metrics, fonts: fontBytes } = input;
+  const kind = input.kind ?? "layers";
   const warnings: string[] = [];
   const out = await PDFDocument.create();
   // Needed before any `embedFont(bytes)`; harmless for a deck that uses none.
@@ -115,7 +134,7 @@ export async function exportDeck(input: ExportInputs): Promise<ExportResult> {
   // not in the handout either. Resolved once, up front, because the base-page
   // copy and the slide loop must agree on which slides exist or every page after
   // the first skipped one draws the wrong layers.
-  const slides = deck.slides.filter((s) => !s.skip);
+  const slides = exportSlideIndices(deck, kind).map((i) => deck.slides[i]);
 
   let copied: PDFPage[] = [];
   if (baseBytes) {
@@ -189,6 +208,7 @@ export async function exportDeck(input: ExportInputs): Promise<ExportResult> {
 
     for (const obj of slide.objects) {
       if (obj.hidden) continue;
+      if (kind === "slides" && isAnimatedImage(obj)) continue;
       await drawObject(page, obj, pw, ph, { fontFor, imageFor, metrics, warnings });
     }
 
@@ -198,7 +218,7 @@ export async function exportDeck(input: ExportInputs): Promise<ExportResult> {
     if (footer) await drawObject(page, footer, pw, ph, { fontFor, imageFor, metrics, warnings });
 
     // --- the interstitial that follows this slide ---
-    if (slide.after && deck.theme.exportInterstitials) {
+    if (kind === "layers" && slide.after && deck.theme.exportInterstitials) {
       const png = posters.get(slide.after.id);
       const poster = out.addPage([pw, ph]);
       const bg = parseColor(slide.after.background) ?? { r: 0, g: 0, b: 0, a: 1 };
@@ -231,6 +251,28 @@ export async function exportDeck(input: ExportInputs): Promise<ExportResult> {
   }
 
   return { bytes: await out.save(), pages: out.getPageCount(), warnings };
+}
+
+/**
+ * The deck slides an export of `kind` writes, by index, in order. Skipped slides
+ * are never in it (they are not in the talk, as PowerPoint leaves hidden slides
+ * out). `slides` keeps only the last talk slide of each Beamer overlay run
+ * (`model.overlayLeads`, whose runs are consecutive in the talk); a run the
+ * author split with a GIF stays two pages.
+ */
+export function exportSlideIndices(deck: Pick<Deck, "slides">, kind: ExportKind): number[] {
+  const talk: number[] = [];
+  deck.slides.forEach((s, i) => {
+    if (!s.skip) talk.push(i);
+  });
+  if (kind === "layers") return talk;
+  const leads = overlayLeads(deck);
+  return talk.filter((i, k) => k === talk.length - 1 || leads[talk[k + 1]] !== leads[i]);
+}
+
+/** A GIF or video placed on a slide: `slides` leaves it out (see `ExportKind`). */
+export function isAnimatedImage(obj: DeckObject): boolean {
+  return obj.kind === "image" && (extOfPath(obj.src) === "gif" || isVideoPath(obj.src));
 }
 
 interface DrawCtx {
@@ -467,7 +509,14 @@ function preview(text: string): string {
   return one.length > 40 ? `${one.slice(0, 40)}…` : one;
 }
 
-/** The export's default filename: `talk.eldeck.json` → `talk.export.pdf`. */
+/** The export's default filename: `talk.tabdeck.json` (or an older
+ *  `talk.eldeck.json`) → `talk.export.pdf`. */
 export function exportPathFor(deckPath: string): string {
-  return `${deckPath.replace(/\.eldeck\.json$/i, "")}.export.pdf`;
+  return `${stripDeckSuffix(deckPath)}.export.pdf`;
+}
+
+/** The `slides` export's filename: `talk.tabdeck.json` → `talk.slides.pdf`, so
+ *  it never overwrites the layered export beside it. */
+export function slidesExportPathFor(deckPath: string): string {
+  return `${stripDeckSuffix(deckPath)}.slides.pdf`;
 }

@@ -1,4 +1,5 @@
 import {
+  Fragment,
   lazy,
   Suspense,
   useEffect,
@@ -15,7 +16,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { PLATFORM } from "../../lib/window/dragPlatform";
 import { nextWindowState } from "../../lib/window/windowState";
-import { noteAgentSessionStart, noteAgentTurn, notePtyOutput, startActivityTicks } from "../../stores/activity";
+import { noteAgentSessionStart, noteAgentTurn, notePtyOutput, startActivityTicks, useActivityStore } from "../../stores/activity";
 import { onAnyTerminalOutput } from "../../lib/terminal/terminalBus";
 import { noteActivityDigests, type ActivityDigest } from "../../lib/terminal/activityDigests";
 import { useAgentClearUndoStore } from "../../stores/agents/agentClearUndo";
@@ -36,9 +37,9 @@ import { useRendererWatchdog } from "../../lib/window/rendererWatchdog";
 import { livePanelToggleLabel } from "../../lib/shortcuts/shortcutHint";
 import { CenterPanel } from "./CenterPanel";
 import { HeaderBar } from "./HeaderBar";
+import { StatusBar } from "./StatusBar";
 import { LanternQuay } from "../lantern/LanternQuay";
 import { LanternThreads } from "../lantern/LanternThreads";
-import { LanternTide } from "../lantern/LanternTide";
 import { SidePanel } from "./SidePanel";
 import { LogoIcon } from "./LogoIcon";
 import { MobileBridgeHost } from "../mobile/MobileBridgeHost";
@@ -69,6 +70,8 @@ import { AgentContinueHost } from "./AgentContinueHost";
 import { AgentCronHost } from "./AgentCronHost";
 import { AgentScheduleHost } from "./AgentScheduleHost";
 import { AgentTabStopHost } from "./AgentTabStopHost";
+import { TabHelperRequestsHost } from "./TabHelperRequests";
+import { TabHelperHost } from "./TabHelperHost";
 import { TabMessagesHost } from "./TabMessagesHost";
 import { TimerLeaseHost } from "./TimerLeaseHost";
 import { WorkspacePatchHost } from "./WorkspacePatchHost";
@@ -117,8 +120,14 @@ import { initMachineSync } from "../../lib/remote/machineSync";
 import { installWindowsEvents } from "../../stores/windows";
 import { listenSourceJump, listenTexPdfChannels } from "../embed/fileViewer/sourceJump";
 import { BOX_SCOPE_PREFIX, useBoxesStore } from "../../stores/boxes";
+import { useGitDirtyStore } from "../../stores/gitDirty";
+import { dotFlagColor } from "../../lib/theme/gitColors";
 import { listenSettingsChanged, useSettingsStore } from "../../stores/settings";
 import { ROOT_SCOPE, activeLayoutPersistTarget, useTabsStore } from "../../stores/tabs";
+import { PaneWorkspace, useWorkspaceLayout } from "./paneWorkspace";
+import { SideViewKey } from "../files/SideViewKey";
+import { SidePanelViewBadge, sidePanelBadgeOf, withBadgeWord } from "../files/SidePanelViewBadge";
+import { useSidePanelCounts } from "../../stores/sidePanelCounts";
 import { useTimerStore } from "../../stores/timer";
 import { useHpcPipelineStore } from "../../stores/remote/hpc/hpcPipeline";
 import { useRemoteMachinesStore } from "../../stores/remote/remoteMachines";
@@ -354,6 +363,10 @@ export function AppShell() {
   const activeId = useProjectsStore((s) => s.activeId);
   const rootDir = useProjectsStore((s) => s.rootDir);
   const scope = useTabsStore((s) => s.scope);
+  const { workspace, focusing, compact } = useWorkspaceLayout(scope);
+  // A narrow split borrows the overlay, without enabling hover or changing
+  // the user's preference for the next wide workspace.
+  const overlay = autoHide || compact;
   // The side panel also opens for an active box scope (multi-root file view),
   // even when no project is the current activeId — and for the ROOT scope, whose
   // `~/tabtivity/root` is the app's unfiled/scratch area: the place data lands while
@@ -381,6 +394,19 @@ export function AppShell() {
     remarks: remarksEnabled,
     todo: devTodo,
   });
+  // The Git button's marker on the rail: the colour of the project's next git
+  // step (add, commit, push), from the same reading as the project pill's dot —
+  // kept current by the `.git` watcher, so it shows with the panel closed. A
+  // box or a remote project has no such reading.
+  const railGitFlag = useGitDirtyStore((s) =>
+    activeId && !activeRemote && !scope.startsWith(BOX_SCOPE_PREFIX)
+      ? dotFlagColor(s.byId[activeId]) ?? null
+      : null,
+  );
+  // The other rail badges (`SidePanelViewBadge`): the panel's last known
+  // counts, and Agents' dot while one of the scope's tabs waits on a decision.
+  const railCounts = useSidePanelCounts(scope);
+  const railAgentsDecision = useActivityStore((s) => s.attentionByScope[scope] === "decision");
   const panelTarget =
     activeId !== null || scope.startsWith(BOX_SCOPE_PREFIX) || (scope === ROOT_SCOPE && !!rootDir);
   const connToast = useProjectsStore((s) => s.connToast);
@@ -395,9 +421,13 @@ export function AppShell() {
   // Reload the renderer if its JS heap runs away, before it OOM-crashes the
   // webview (a 44 GB leak was observed 2026-07-31). See lib/window/rendererWatchdog.
   useRendererWatchdog();
-  const [panelsHidden, setPanelsHidden] = useState(false);
+  const [manuallyHidden, setPanelsHidden] = useState(false);
+  const panelsHidden = manuallyHidden || focusing;
   // Auto-hide's transient open state. Docked mode reads `side_panel_open`.
   const [panelOpen, setPanelOpen] = useState(false);
+  useEffect(() => {
+    if (!overlay) setPanelOpen(false);
+  }, [overlay]);
   const [railMenu, setRailMenu] = useState<{ x: number; y: number } | null>(null);
   // Latest `setSidePanelOpen`, for the mount-only event listeners below.
   const setSidePanelOpenRef = useRef<(open: boolean) => void>(() => {});
@@ -519,9 +549,14 @@ export function AppShell() {
   // window so a width saved on a wider monitor can't strand the panel off-screen).
   useEffect(() => {
     if (settingsLoaded) {
-      const w = clampPanelWidth(widthSetting);
-      latestPanelWidth.current = w;
-      setPanelWidth(w);
+      const fit = () => {
+        const w = clampPanelWidth(widthSetting);
+        latestPanelWidth.current = w;
+        setPanelWidth(w);
+      };
+      fit();
+      window.addEventListener("resize", fit);
+      return () => window.removeEventListener("resize", fit);
     }
   }, [settingsLoaded, widthSetting]);
 
@@ -1059,9 +1094,11 @@ export function AppShell() {
   panelsHiddenRef.current = panelsHidden;
 
   useKeyboard({
+    onExitPaneFocus: focusing ? () => workspace?.focus(null) : undefined,
     onTogglePanels: () => {
       useHintsStore.getState().markSeen("toggle-panels");
       const hidden = !panelsHiddenRef.current;
+      if (focusing) workspace?.focus(null);
       setPanelsHidden(hidden);
       setPanelsHiddenToast(
         hidden ? t("appShell.panelsHiddenToast", { key: livePanelToggleLabel() }) : null,
@@ -1079,7 +1116,7 @@ export function AppShell() {
     },
     onToggleSidePanel: () => {
       setPanelsHidden(false);
-      setSidePanelOpen(!(panelTarget && (autoHide ? panelOpen : openSetting)));
+      setSidePanelOpen(panelsHidden || !(panelTarget && (overlay ? panelOpen : openSetting)));
     },
   });
 
@@ -1088,10 +1125,11 @@ export function AppShell() {
   // when it lets go, the panel is closed or open as it was.
   const sideChatHeld = useReaderSideChatStore((s) => s.claims.length > 0);
   const revealPanel =
-    panelTarget && !panelsHidden && (sideChatHeld || (autoHide ? panelOpen : openSetting));
+    panelTarget && !panelsHidden && (sideChatHeld || (overlay ? panelOpen : openSetting));
   // Docked: the open panel pushes the workspace aside. Auto-hide's overlay never does.
-  const docked = revealPanel && !autoHide;
-  const panelView = storedSidePanelView(viewByScope?.[sidePanelViewKey(activeId, scope)] ?? lastPanelView);
+  const docked = revealPanel && !overlay;
+  const rememberedView = storedSidePanelView(viewByScope?.[sidePanelViewKey(activeId, scope)] ?? lastPanelView);
+  const panelView = edgeViews.some(({ view }) => view === rememberedView) ? rememberedView : "files";
 
   // The edge rail (the activity bar) is permanent: it has a gutter of its own,
   // reserved whenever the panels are shown, open or closed. A docked panel adds
@@ -1230,11 +1268,12 @@ export function AppShell() {
   // `side_panel_open`, and it reflows the workspace; in auto-hide it is the
   // overlay's transient state and nothing is stored.
   const setSidePanelOpen = (open: boolean) => {
+    if (open && focusing) workspace?.focus(null);
     if (panelCloseTimer.current !== null) {
       window.clearTimeout(panelCloseTimer.current);
       panelCloseTimer.current = null;
     }
-    if (autoHide) {
+    if (overlay) {
       setPanelOpen(open);
       return;
     }
@@ -1323,11 +1362,14 @@ export function AppShell() {
             : undefined
         }
       >
-        <CenterPanel />
-        {panelTarget && !panelsHidden && (
+        <PaneWorkspace.Provider value={workspace}>
+          <CenterPanel />
+        </PaneWorkspace.Provider>
+        {panelTarget && !manuallyHidden && (
           <SidePanel
             open={revealPanel}
-            overlay={autoHide}
+            railViewSwitcher
+            overlay={overlay}
             side={panelSide}
             width={panelWidth}
             resizing={resizingPanel}
@@ -1353,9 +1395,8 @@ export function AppShell() {
             its own (`.app-body` reserves --side-rail-w there, open or closed), so
             what opens the panel can also close it — it never unmounts.
 
-            Icon buttons only: a side switch pinned to the top of the bar that
-            moves the panel (and this rail with it) to the other edge without
-            opening anything, then — centred — a chevron that toggles the panel on
+            The side switch moves the panel and rail to the other edge without
+            opening anything. A chevron toggles the panel on
             its remembered view and one tab per view the panel's own switcher
             offers. The tab for the view on show is `aria-pressed`; clicking it
             hides the panel, clicking another switches (see `onRailActivate`).
@@ -1377,6 +1418,51 @@ export function AppShell() {
               setRailMenu({ x: e.clientX, y: e.clientY });
             }}
           >
+            <div className="srr-group">
+              <button
+                type="button"
+                className="side-panel-reveal-handle srh-chevron"
+                data-rail-action="open"
+                aria-label={t(revealPanel ? "sidePanel.hideTitle" : "appShell.showPanel")}
+                title={t(revealPanel ? "sidePanel.hideTitle" : "appShell.showPanel")}
+                onClick={() => onRailActivate()}
+              >
+                <RailChevronIcon
+                  dir={(panelSide === "left") === revealPanel ? "left" : "right"}
+                />
+              </button>
+              {edgeViews.map(({ view, labelKey, group, Icon }, index) => {
+                const label = t(labelKey);
+                const active = revealPanel && panelView === view;
+                const badge = sidePanelBadgeOf(view, {
+                  counts: railCounts,
+                  gitFlag: railGitFlag,
+                  agentsDecision: railAgentsDecision,
+                });
+                const title = withBadgeWord(t("appShell.showPanelView", { view: label }), badge, t);
+                // A hairline between the project, running and app-wide groups.
+                const gap = index > 0 && edgeViews[index - 1].group !== group;
+                return (
+                  <Fragment key={view}>
+                    {gap && <div className="srr-gap" role="separator" aria-orientation="horizontal" />}
+                    <button
+                      type="button"
+                      className={`side-panel-reveal-handle${active ? " active" : ""}`}
+                      data-rail-view={view}
+                      data-rail-group={group}
+                      aria-pressed={active}
+                      aria-label={title}
+                      title={title}
+                      onClick={() => onRailActivate(view)}
+                    >
+                      <Icon />
+                      <SideViewKey n={index} />
+                      <SidePanelViewBadge badge={badge} />
+                    </button>
+                  </Fragment>
+                );
+              })}
+            </div>
             <button
               type="button"
               className="side-panel-reveal-handle srh-switch"
@@ -1396,38 +1482,6 @@ export function AppShell() {
             >
               <RailSwitchSideIcon side={panelSide} />
             </button>
-            <div className="srr-group">
-              <button
-                type="button"
-                className="side-panel-reveal-handle srh-chevron"
-                data-rail-action="open"
-                aria-label={t(revealPanel ? "sidePanel.hideTitle" : "appShell.showPanel")}
-                title={t(revealPanel ? "sidePanel.hideTitle" : "appShell.showPanel")}
-                onClick={() => onRailActivate()}
-              >
-                <RailChevronIcon
-                  dir={(panelSide === "left") === revealPanel ? "left" : "right"}
-                />
-              </button>
-              {edgeViews.map(({ view, labelKey, Icon }) => {
-                const label = t(labelKey);
-                const active = revealPanel && panelView === view;
-                return (
-                  <button
-                    key={view}
-                    type="button"
-                    className={`side-panel-reveal-handle${active ? " active" : ""}`}
-                    data-rail-view={view}
-                    aria-pressed={active}
-                    aria-label={t("appShell.showPanelView", { view: label })}
-                    title={t("appShell.showPanelView", { view: label })}
-                    onClick={() => onRailActivate(view)}
-                  >
-                    <Icon />
-                  </button>
-                );
-              })}
-            </div>
             <RailAiSwitch />
           </div>
         )}
@@ -1459,6 +1513,10 @@ export function AppShell() {
               {t("appShell.railAutoHide")}
               <UntestedTag id="sidePanel.ideToggle" />
             </button>
+            <button className="tab-new-menu-item untested" disabled>
+              {t("appShell.railBadgesHint")}
+              <UntestedTag id="sidePanel.railBadges" />
+            </button>
             {revealPanel && (
               <button
                 className="tab-new-menu-item"
@@ -1473,7 +1531,9 @@ export function AppShell() {
           </ContextMenuPortal>
         )}
       </div>
-      <LanternTide />
+      {/* The window's foot: apps, menus, machine state, the clock and the
+          active project's context, under everything. */}
+      <StatusBar />
       <LanternThreads />
       <VpnPasswordPrompt />
       {/* Windows: the once-per-machine "agents run with your full rights"
@@ -1532,6 +1592,8 @@ export function AppShell() {
       {/* Agent print requests (`services::print_mcp`): a popup wherever the
           user is, since nothing prints until they approve it. */}
       <PrintRequestsHost />
+      <TabHelperRequestsHost />
+      <TabHelperHost />
       {/* "A new version is out" (the daily release check's stored answer). */}
       <AppUpdateCard />
       {/* The agent warm-up cron (Manage CLIs → Scheduled warm-up). Renders

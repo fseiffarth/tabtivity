@@ -2105,6 +2105,113 @@ them) and 157 (untrapped signals), which are in #2507.
     (`lmstudio.rs`, `openai_compat.rs`), `src/components/models/*`, and
     #2494's list, which is still unread.
 
+### Threat-model recheck follow-ups (2026-12-17)
+
+From the review of the week's code (`5ed786523..307dbca31`), in
+`docs/threat_model.md` ("Gaps found 2026-12-17", gaps 175–183) and its
+evidence file `docs/threat_recheck_2026_12_17_handoff.md`. Read from the code
+with synthetic checks; nothing was run live and nothing on a Mac; none is
+fixed. The same review widened open items, each noted on its row: #2468 (gap
+140: gap 177 here, and the keys the app now sends by itself), #2483 (gap 155:
+a hovered picture, the TeX completion ranking), gap 174 (#2514 here), and
+found 58, 70 and 141 narrower.
+
+2509. **Hide the ssh control folder from every macOS fence.** On a Mac the
+    folder is `/tmp/<slug>-ssh-<uid>` and the Seatbelt profiles may write
+    the shared `/tmp`: a fenced agent can move a master socket to where it
+    may connect. The folder joins the `hidden` list of every Seatbelt
+    builder (tabs, one-shots, the probe and install fences); the comment in
+    `ssh_exec.rs` that says fenced tabs get their own `/tmp` is corrected
+    (gap 175, high on macOS if confirmed; closes most of 176).
+    - [ ] 🤖 Automated test — no Seatbelt profile allows a read or write
+      under the control folder (the twin of the Linux "no fence mount names
+      it" test).
+    - [ ] 🖐️ Manual test — on a Mac, from an agent tab: `mv` and `ln` of a
+      `cm-*` socket out of the folder are refused. Run it before the fix
+      too: it settles whether 175 and 176 are real.
+      - [ ] ✅ Works on Linux (X11)
+      - [ ] ❌ Doesn't work on Linux (X11)
+      - [ ] ✅ Works on Linux (Wayland)
+      - [ ] ❌ Doesn't work on Linux (Wayland)
+      - [ ] ✅ Works on Windows
+      - [ ] ❌ Doesn't work on Windows
+      - [ ] ✅ Works on macOS
+      - [ ] ❌ Doesn't work on macOS
+2510. **The runtime relay dials a socket it has checked.** The relay takes
+    the forward through `tunnel::live_row`, and every dial compares the
+    socket's device and inode with the ones recorded when ssh bound it; a
+    link or a replaced socket is refused and the forward closed (gap 176,
+    medium on macOS).
+    - [ ] 🤖 Automated test — a socket renamed onto the forward's path, and
+      a link there, get no request and no key.
+2511. **A held dialog needs a draft in the box.** The "Send or clear your
+    message to answer" footer lifts the input-box rule only when the box
+    below shows a draft and the footer sits directly above the box's top
+    rule, or only while Claude's hook state says it waits for an answer;
+    Ctrl+S is sent only when a draft is shown (gap 177, low; gap 140).
+    - [ ] 🤖 Automated test — the reviewer's forged screen
+      (`scratch_C/fake_dialog.mjs`) reads as no question, on the phone and
+      in the Reader.
+2512. **An account pin for Vibe's shared login.** `account_of` for Vibe from
+    a stable field of its token file, a home copy of another account
+    refused and put back as for Codex. First find out whether the file has
+    such a field (gap 178, low).
+    - [ ] 🤖 Automated test
+2513. **Completion judges the socket it uses.** `connect_judged` with the
+    stream handed to the client, or `pinned_dial` again after the queue wait
+    and before the fill-in-the-middle retry (gap 179, low; gap 162).
+    - [ ] 🤖 Automated test — a listener swapped during the queue wait gets
+      no prompt.
+2514. **A saved runtime key is not handed to a port nobody was judged on.**
+    oMLX: no key for a tab started while nothing listens (`vet_for_tab`), or
+    greet again before handing it over (gap 174). Host tabs: the Add dialog
+    and the tab say that the key goes to whoever holds the port later;
+    decide whether a host tab refuses a runtime with no saved key (gap 180,
+    low).
+    - [ ] 🤖 Automated test — an oMLX tab started with nobody listening
+      carries no key.
+2515. **Ticks only for rounds the markup sent.** `add_ticks` keeps what
+    `tick_matches` would show and refuses the rest; a cap per ticking tab,
+    so one tab cannot push another's ticks out. Decide whether a tab may
+    tick a round sent to another tab (gap 181, low).
+    - [ ] 🤖 Automated test — 25 calls with invented rounds leave another
+      tab's ticks in place.
+2516. **Linear transcript scans.** `claude_backgrounded` looks at the first
+    match in the last 4 KiB, scans back to the word's start and takes only a
+    task id of the fixed shape; `claude_changes` uses hash sets and caps the
+    listed paths before the merge (gap 182, low).
+    - [ ] 🤖 Automated test — 1 MiB of each hostile shape reads in under a
+      second.
+2517. **The dev window names its server by address.** `devUrl` and vite's
+    `server.host` on the literal `127.0.0.1`; `guard-single-instance.sh`
+    probes both families and refuses any holder; `server.fs.deny` for
+    `tmp/` and the project-state folder (gap 183, low, developer only).
+    - [ ] 🤖 Automated test — the guard refuses with only `[::1]:1420` held.
+2518. **Hardening from the 2026-12-17 recheck** (handoff, "Hardening notes"
+    and "Earlier gaps"): a pixel cap for the hovered-picture preview and a
+    linear `walkTexUses` (gap 155); the three automatic Enters of
+    `submitLanding.ts` stop when any dialog footer is on screen (gap 140);
+    owner probes skipped on HPC-tagged hosts; the control folder made
+    `0700` on every path; `NO_PROXY` for host tabs; the outbox-to-file
+    mapping of a markup pinned in state, the phone's `outbox:` markup
+    source behind `project_files`, pending drafts sealed or aged out, a
+    shape check for `sent.log.words`; `"\0"` escapes in `diskUsage.ts` and
+    `fileViewSnapshots.ts`; a `C:` part refused in `npm_shim_target`; the
+    PRF bytes zeroed and a device-bound passkey asked for (gap 165's
+    leftovers); a list of test suites CI never retries; the threat model's
+    lost-phone row kept in step with what the phone stores.
+    - [ ] 🤖 Automated test
+2519. **Read what the 2026-12-17 recheck left unread** (handoff, "Coverage
+    limits"), and settle its open questions (handoff, "Open questions"):
+    first the Mac test of #2509; then whether unsent marks and other tabs'
+    rounds should reach every agent tab of a project, Vibe's token fields,
+    Lemonade's ordinary key, mirrored transcripts and gap 182, a forged
+    Codex footer row. No second pass was made. First: `google_chat.rs`,
+    `opencode_store.rs`, `agent_shim.rs`, the presenter and deck
+    components, the phone's and the desktop's Mark up components (unread
+    for the second week), `src/components/models/*`, `markup_mcp.rs` past
+    line 1340, and #2508's list.
+
 ### Safe for everyone — non-expert users (2026-09-24)
 
 Plan: `docs/safe_for_everyone_plan.md`. Goal: every "⚠️ yours" row in

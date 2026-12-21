@@ -157,7 +157,7 @@ function Row({ row, selected, now, onOpen }: { row: RosterRow; selected: boolean
     >
       <div className="cockpit-roster-line">
         {/* One filled dot in the state's colour (CSS, `.state-*`); the word is its title. */}
-        <span className="cockpit-state-mark" title={t(STATE_LABEL[row.state])} role="img" aria-label={t(STATE_LABEL[row.state])}>
+        <span className="cockpit-state-mark" title={t(facts.helperWaits ? "tabHelper.waitingTab" : STATE_LABEL[row.state])} role="img" aria-label={t(facts.helperWaits ? "tabHelper.waitingTab" : STATE_LABEL[row.state])}>
           <DotIcon />
         </span>
         <span className="cockpit-roster-tab" title={row.tab.label}>{row.tab.label}</span>

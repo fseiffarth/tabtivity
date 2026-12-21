@@ -3142,6 +3142,16 @@ fn pairing_left_behind(result: TransferResult) -> Option<String> {
         .map(|why| format!("Initial pairing could not apply every ref: {why}"))
 }
 
+/// How a confirmed initial pairing's overwrite is logged (#28q): the dest is the
+/// host when the mirror is the source, else the mirror.
+fn pair_overwrite_loss_kind(source_is_local: bool) -> local_loss::LossKind {
+    if source_is_local {
+        local_loss::LossKind::OverwrittenOnHost
+    } else {
+        local_loss::LossKind::Overwritten
+    }
+}
+
 /// The files an initial pairing would destroy (#28p D3): paths that exist on the
 /// not-yet-a-repo dest **and differ** from the source's tracked content at HEAD.
 ///
@@ -3606,24 +3616,24 @@ async fn reconcile_probed(
             let conflicts = if opts.allow_pair_overwrite {
                 // The user confirmed the overwrite (`pair_confirm`), so this no longer
                 // blocks — but it is still the exact list of files pairing is about to
-                // destroy, and when the dest is the mirror they are the user's LOCAL
-                // files. Compute it anyway, purely to record what went (#28q), then
-                // proceed. Only runs on the explicit confirm, never on the hot path.
-                if source_is_local {
-                    Ok(Vec::new())
-                } else {
-                    pairing_conflicts(pool, project_id, spec, source_is_local).await.map(|paths| {
-                        local_loss::record_paths(
-                            project_id,
-                            local_loss::LossSource::Git,
-                            local_loss::LossKind::Overwritten,
-                            "initial pairing with the host (you confirmed the overwrite)",
-                            paths,
-                            None, // never a git object on this side — nothing to restore from
-                        );
-                        Vec::new()
-                    })
-                }
+                // destroy: the user's LOCAL files when the dest is the mirror, their
+                // files on the host when it is the host. Compute it anyway, purely to
+                // record what went (#28q), then proceed. Only runs on the explicit
+                // confirm, never on the hot path. A check that fails still blocks, as
+                // it does unconfirmed: the confirm covered the files it listed then.
+                pairing_conflicts(pool, project_id, spec, source_is_local).await.map(|paths| {
+                    local_loss::record_paths(
+                        project_id,
+                        local_loss::LossSource::Git,
+                        pair_overwrite_loss_kind(source_is_local),
+                        "initial pairing with the host (you confirmed the overwrite)",
+                        paths,
+                        // Untracked files on either side: never a git object, nothing
+                        // to restore from.
+                        None,
+                    );
+                    Vec::new()
+                })
             } else {
                 pairing_conflicts(pool, project_id, spec, source_is_local).await
             };

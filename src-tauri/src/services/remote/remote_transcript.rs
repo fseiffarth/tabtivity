@@ -276,7 +276,7 @@ async fn claude_host_read(
     copy_subagents(pool, project_id, host_id, launch_id, &local, subagent).await;
     let (version, token) = (version.map(str::to_string), subagent.map(str::to_string));
     let read = app_core::rt::spawn_blocking(move || {
-        crate::services::agent_transcript::claude_transcript_at(&local, token.as_deref(), version.as_deref(), limit)
+        crate::services::agent_transcript::claude_transcript_at(&local, token.as_deref(), version.as_deref(), limit, false)
     })
     .await
     .ok()

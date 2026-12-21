@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use crate::services::{cockpit_meta as meta, cockpit_results as results, root_mcp::{Caller, Session}, root_mcp_security as security, workspace};
 
 pub const SERVER_NAME: &str = concat!(crate::app_slug!(), "-cockpit");
-const INSTRUCTIONS: &str = "Workspace conveniences for your own tab only. On the first task prompt of a new conversation (a new tab or after /clear), use tab_get_info then tab_rename once for a compact task title (2 to 5 words, ideally under 32 characters), before starting on the task. Only replace a generic CLI label, an automatic title derived from that prompt, or a title an earlier conversation gave (tab_get_info labelByAgent true); preserve custom user labels and resumed conversation names. Pass the label you read as expectedLabel; if it changed, leave it alone. After that, rename only when the user requests it. Call tab_get_info for the revision, then tab_set_activity (one line, at meaningful transitions only, never as a heartbeat), tab_set_handoff (what was done, checked and remains) or tab_set_results (project-relative paths of files you produced), tab_set_progress (plan steps and the one you are on), tab_set_blocker (one line, only while you cannot continue without the user; clear it when unblocked) or tab_set_verification (the checks you ran or owe), tab_request_attention (one question, only when you cannot continue without the user; clear it when unblocked) or tab_add_milestone (one finished milestone, with a requestId). Your notes are shown to the user as written by you; they confirm nothing.";
+pub const INSTRUCTIONS: &str = "Workspace conveniences for your own tab only. On the first task prompt of a new conversation (a new tab or after /clear), use tab_get_info then tab_rename once for a compact task title (2 to 5 words, ideally under 32 characters), before starting on the task. Only replace a generic CLI label, an automatic title derived from that prompt, or a title an earlier conversation gave (tab_get_info labelByAgent true); preserve custom user labels and resumed conversation names. Pass the label you read as expectedLabel; if it changed, leave it alone. After that, rename only when the user requests it. The tab_set_* notes take the revision tab_get_info gives: use them at meaningful transitions only, never as a heartbeat; tab_set_blocker and tab_request_attention only while you cannot continue without the user, cleared once unblocked. Your notes are shown to the user as written by you; they confirm nothing.";
 pub const TOOL_RENAME: &str = "tab_rename";
 pub const TOOL_INFO: &str = "tab_get_info";
 pub const TOOL_ACTIVITY: &str = "tab_set_activity";
@@ -65,9 +65,25 @@ pub(crate) fn binding_for_spawn(state: &Path, opts: &crate::terminal::PtyOptions
 pub(crate) fn binding_for_spawn_with(
     state: &Path, opts: &crate::terminal::PtyOptions, mint: impl FnOnce() -> Option<String>,
 ) -> Option<Binding> {
+    binding_with(state, opts, mint, false)
+}
+
+/// The binding of a **container** tab (`opts.sandbox`), for the tab messages
+/// lane's container route only (`root_mcp::grant_container_route`): the same
+/// lookup as [`binding_for_spawn`] for the same saved agent tab, which a
+/// container spawn is as much as a host one. Every other caller keeps
+/// [`binding_for_spawn`], which still answers `None` for a sandbox spawn.
+#[cfg(target_os = "linux")]
+pub(crate) fn binding_for_container_spawn(state: &Path, opts: &crate::terminal::PtyOptions) -> Option<Binding> {
+    binding_with(state, opts, meta::mint_spawn, true)
+}
+
+fn binding_with(
+    state: &Path, opts: &crate::terminal::PtyOptions, mint: impl FnOnce() -> Option<String>, container: bool,
+) -> Option<Binding> {
     let scope = opts.project_id.as_deref().unwrap_or(crate::storage::ROOT_SCOPE);
     if crate::storage::is_reserved_scope(scope) && scope != crate::storage::ROOT_SCOPE { return None; }
-    if opts.assistant.is_some() || opts.sandbox || opts.tmux_attach.is_some() { return None; }
+    if opts.assistant.is_some() || opts.sandbox != container || opts.tmux_attach.is_some() { return None; }
     let key = spawn_tab_key(opts)?;
     let path = super::super::mobile_control::headless::session_file(state, scope);
     let saved: crate::schema::TerminalSession = crate::storage::read_json(&path).ok()?;

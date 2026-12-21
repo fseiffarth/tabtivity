@@ -178,6 +178,34 @@ describe("queuePull on Codex", () => {
     expect(queuedHintShown(["• Queued follow-up inputs", "  ? 1 question", "    shift+← to answer"], "codex")).toBe(false);
   });
 
+  // 0.177.4 on Windows: a rule right under the draft, the footer and its hint
+  // with no blank row between. Read as the draft, Send now typed them into the
+  // turn with the prompt (2026-12-14).
+  const RULE_ROWS = [
+    "─".repeat(120),
+    "  GPT-6.3-Astra high · ~\\Documents\\Code\\Proj · suggest a layout… · Main [default]",
+    "  tab to queue message",
+  ];
+
+  it("ends the box at Codex 0.177's rule and footer", () => {
+    expect(codexBoxLines(["› can you create a design artifact?", ...RULE_ROWS])).toEqual(["can you create a design artifact?"]);
+    expect(codexBoxLines(["› one", "  two", ...RULE_ROWS.slice(1)])).toEqual(["one", "two"]);
+  });
+
+  it("steers only the prompt in under Codex 0.177's footer", async () => {
+    const { state, driver } = fakeCodex(["can you create a design artifact?"]);
+    const rows = driver.rows;
+    driver.rows = () => {
+      const drawn = rows();
+      const box = drawn.findIndex((row) => row.startsWith("›"));
+      let end = box + 1;
+      while (end < drawn.length && drawn[end].startsWith("  ")) end += 1;
+      return [...drawn.slice(0, end), ...RULE_ROWS];
+    };
+    expect(await steerCodexQueue(driver, ["can you create a design artifact?"], FAST)).toMatchObject({ ok: true, unsent: "" });
+    expect(state.sent).toEqual(["can you create a design artifact?"]);
+  });
+
   it("takes back a prompt even when the empty box's sparkles repaint", async () => {
     const { state, driver } = fakeCodex(["first", "second"]);
     const rows = driver.rows;

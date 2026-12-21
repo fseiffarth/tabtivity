@@ -91,6 +91,18 @@ async function renderPanel() {
 }
 
 describe("side panel view memory", () => {
+  it("uses the rail as the only view switcher and keeps Files actions in the tree's toolbar row", async () => {
+    settingsState.settings = { side_panel_view_by_project: { "proj-1": "sessions" } };
+    await act(async () => { render(<SidePanel open railViewSwitcher />); });
+    // No heading row of the dock's own: the view's toolbar row carries the actions.
+    expect(document.querySelector(".side-dock-view")).toBeNull();
+    expect(document.querySelector(".side-panel-views")).toBeNull();
+    expect(document.querySelector(".sp-toolbar [data-steering-search-toggle]")).toBeTruthy();
+    expect(settingsState.updateSettings).not.toHaveBeenCalledWith(
+      expect.objectContaining({ side_panel_view: "files" }),
+    );
+  });
+
   it("opens on this project's own stored view", async () => {
     // The global seed says Git, but this project was last left on Agents — the
     // per-project entry wins.

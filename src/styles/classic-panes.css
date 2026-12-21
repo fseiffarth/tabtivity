@@ -1,0 +1,133 @@
+:root:not([data-ui="lantern"]) .app-shell .center-panel .tab-bar {
+  min-height: 38px;
+  padding-top: 0;
+  align-items: center;
+  /* Classic's centred bar keeps its bottom border: its own current tab
+     (below) already meets the pane, so the base bar's painted-in line
+     (projects-tabs.css) is not needed here. */
+  border-bottom: 1px solid var(--subwindow-header-border);
+  background-image: none;
+}
+
+:root:not([data-ui="lantern"]) .app-shell .pane-layout-button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  cursor: var(--cur-pointer, pointer);
+}
+
+:root:not([data-ui="lantern"]) .app-shell .pane-layout-button:is(:hover, .active, [aria-expanded="true"]) {
+  background: var(--pill-hover-bg);
+  color: var(--accent);
+}
+
+:root:not([data-ui="lantern"], [data-steer]) .app-shell .center-panel:not(:has(.subwindow-number)) .focus-frame {
+  outline-width: 0;
+}
+
+:root:not([data-ui="lantern"]) .app-shell .tab-bar .tab {
+  border-top: 2px solid transparent;
+  border-bottom-width: 1px;
+  border-radius: 0;
+}
+
+:root:not([data-ui="lantern"]) .app-shell .center-panel .tab-bar .tab {
+  height: 37px;
+}
+
+:root:not([data-ui="lantern"], [data-steer]) .app-shell .tab-bar .tab.active {
+  background-color: var(--bg-main);
+  background-image: none;
+  border-bottom-color: transparent;
+  border-top-color: var(--border-color);
+  box-shadow: inset 1px 0 var(--border-subtle), inset -1px 0 var(--border-subtle);
+}
+
+:root:not([data-ui="lantern"], [data-steer]) .app-shell .subwindow.focused .tab.active {
+  border-top-color: var(--tab-accent, var(--subwindow-tab-active));
+}
+
+:root:not([data-ui="lantern"]) .app-shell :is(.terminal-reader, .reader-side-chat) {
+  --reader-page: var(--bg-main);
+  --reader-bubble: color-mix(in srgb, var(--accent) 8%, var(--reader-page));
+}
+
+:root:not([data-ui="lantern"]) .app-shell .terminal-changes-card:not(.fresh) {
+  background: var(--bg-main);
+}
+
+:root:not([data-ui="lantern"]) .app-shell .terminal-changes-card-head {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius) var(--radius) 0 0;
+  background: var(--bg-panel);
+}
+
+:root:not([data-ui="lantern"]) .app-shell .terminal-changes-diff {
+  padding-block: var(--space-2);
+  line-height: 1.8;
+}
+
+:root:not([data-ui="lantern"]) .app-shell .terminal-changes-diff .diff-line.is-add {
+  background: color-mix(in srgb, var(--success) 12%, var(--bg-main));
+}
+
+:root:not([data-ui="lantern"]) .app-shell .terminal-changes-diff .diff-line.is-del {
+  background: color-mix(in srgb, var(--danger) 12%, var(--bg-main));
+}
+
+/* ── Pane focus (`PaneLayoutButton`): while a pane holds the whole workspace,
+   its frame takes the accent, and its tab bar carries "N hidden" and a
+   labelled Restore · Esc chip in place of the Focus button. Static: nothing
+   here moves. ─────────────────────────────────────────────────────────── */
+.center-panel[data-pane-focus] .focus-frame,
+:root:not([data-ui="lantern"], [data-steer]) .app-shell .center-panel[data-pane-focus] .focus-frame {
+  outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
+}
+.pane-focus-hidden {
+  flex-shrink: 0;
+  align-self: center;
+  padding-right: 2px;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.pane-restore-chip {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-self: center;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px 0 7px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--accent);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: var(--cur-pointer, pointer);
+}
+.pane-restore-chip:hover {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+.pane-restore-chip > svg {
+  width: 13px;
+  height: 13px;
+}
+.pane-restore-chip > kbd {
+  padding: 0 5px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 15px;
+}

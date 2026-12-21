@@ -790,11 +790,8 @@ fn open_file_blocking(
     // failure never fails the open (X11-only; a no-op elsewhere).
     let place = |window_id: Option<u64>| {
         if let (Some(wid), Some(px), Some(py)) = (window_id, x, y) {
-            if let Err(e) = workspace
-                .lock_ok()
-                .backend
-                .position_window(wid, px, py)
-            {
+            let backend = workspace.lock_ok().backend();
+            if let Err(e) = backend.position_window(wid, px, py) {
                 eprintln!("position_window failed: {e}");
             }
         }

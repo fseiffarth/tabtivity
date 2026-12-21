@@ -51,12 +51,14 @@ import {
   type NewTabSlotsDetail,
 } from "../../lib/shortcuts/newTabChord";
 import { useAgentWorktreePicker } from "./agentWorktrees";
+import { PaneLayoutButton } from "./PaneLayoutButton";
 import type { CloudLaunch } from "../../lib/agents/cloudSessions";
 import { BOX_SCOPE_PREFIX, ROOT_SCOPE } from "../../lib/terminal/ptyId";
 import { useModelsOverlayStore } from "../../stores/modelsOverlay";
 import { reseedDetached, startDetachedDropSession } from "./detachedDropTargets";
 import { TabHoverCard, shellLaunch } from "./TabHoverCard";
 import { TabMemberChip, tabMemberInfo, tabMemberTitle, useScopeMemberTable } from "./TabMemberChip";
+import { StripChevron } from "./StripChevron";
 import { TabStackChip, type StackMember } from "./TabStackChip";
 import { stackNames, stripItems } from "../../lib/tabStacks";
 import { useDialogs } from "../common/PromptDialogs";
@@ -75,7 +77,6 @@ import {
 } from "./TabLocalityBadges";
 import { texPdfPartner, useTexPdfCandidates } from "../../lib/viewers/tex/texPdfLink";
 import { TabPhoneMark } from "../mobile/PhoneHereMark";
-import { TabAgeBar } from "./TabAgeBar";
 import {
   startCursorPoll,
   desktopCursor,
@@ -89,6 +90,8 @@ import { useProjectsStore } from "../../stores/projects";
 import { newTabTarget, useBoxesStore, type BoxMemberDir } from "../../stores/boxes";
 import { carriesAcrossHosts, switchTabLocation } from "../../stores/agents/agentLocationSwitch";
 import { useSettingsStore } from "../../stores/settings";
+import { useHelperWaits, useTabHelpersStore } from "../../stores/tabHelpers";
+import { helperWaitsFor, type TabHelper } from "../../lib/window/tabHelpers";
 import { useExperimental } from "../../lib/experimental";
 import { closeTabWithConfirm, closeTabsWithConfirm } from "../../lib/remote/closeRemoteTab";
 import { closedTabSlotHeld, noteTabClose, useClosedTabSlot } from "../../lib/tabs/closedTabSlot";
@@ -98,6 +101,7 @@ import { archiveTabs, canArchiveTab, useTabArchive } from "../../stores/tabArchi
 import { TabArchiveDialog } from "./TabArchiveList";
 import { registerHostBoundTab } from "../../lib/remote/hostBound";
 import { localLaunchTabSpec, vibeLocalTabSpec } from "../../lib/agents/localTabSpec";
+import { useOllamaContextGate } from "./useOllamaContextGate";
 import {
   attentionStateClass,
   busyStateClass,
@@ -114,13 +118,13 @@ import { AgentScheduleDialog } from "../agents/AgentScheduleDialog";
 import { CliHandoffDialog } from "../agents/CliHandoffDialog";
 import { CliHandoffMenuItem } from "../agents/CliHandoffMenuItem";
 import { useTabSchedule } from "../../lib/agents/useTabSchedule";
-import { observeStripResize } from "../../lib/observeStripResize";
+import { useStripOverflow } from "../../lib/tabs/stripOverflow";
 import { useHoverAnchorGuard } from "../../lib/useHoverAnchorGuard";
 import { useUiStyle } from "../../hooks/useUiStyle";
 import { TabLamp } from "../lantern/TabLamp";
-import { isLampTab } from "../lantern/tabLantern";
+import { wearsTabLamp } from "../lantern/tabLantern";
 import { openPalette, openQuickOpen, openTabSearch } from "../../lib/shortcuts/paletteEvent";
-import { ArchiveIcon, ChevronLeftIcon, ChevronRightIcon, ClockIcon, CloseIcon, GripIcon, PencilIcon, SearchIcon, WindowIcon } from "../common/icons/Icon";
+import { ArchiveIcon, ClockIcon, CloseIcon, GripIcon, PencilIcon, SearchIcon, WindowIcon } from "../common/icons/Icon";
 
 /** Default fly-out card size when no live pane thumbnail is available. */
 const DETACH_CARD_W = 240;
@@ -162,6 +166,7 @@ const NO_BOXES: ProjectBox[] = [];
 const NO_PROJECTS: ProjectEntry[] = [];
 const NO_BUSY_KIND: Record<string, BusyKind> = {};
 const NO_ATTENTION: Record<string, AttentionKind> = {};
+const NO_HELPERS: readonly TabHelper[] = [];
 
 // Whole-tab status ring (no dot, no width change, nothing animated —
 // see `--status-*` in themes.css):
@@ -188,9 +193,16 @@ function tabStateClassOf(
   busy: boolean,
   busyKind: BusyKind | undefined,
   rawAttention: AttentionKind | null,
+  helperWaits = false,
 ): string {
   const working = isPtyTabKind(tab.kind) && busy;
   const rawAttn = tab.kind === "agent" || tab.kind === "local_agent" ? rawAttention : null;
+  // A helper the tab asked for waits on the user: the tab's own decision lamp,
+  // marked so the strip can say whose question it is. Like a decision of its
+  // own it outranks working and shows on the viewed tab.
+  if (helperWaits && rawAttn !== "decision" && (tab.kind === "agent" || tab.kind === "local_agent")) {
+    return `${attentionStateClass("decision")} helper-waits`;
+  }
   const attn = !isActive || rawAttn === "decision" ? rawAttn : null;
   return working ? busyStateClass(busyKind, tab.kind) : attentionStateClass(attn);
 }
@@ -204,7 +216,8 @@ function useTabStateClass(scope: string, tab: TabEntry, isActive: boolean): stri
   const busy = useActivityStore((s) => !!s.busyByTab[ptyId]);
   const busyKind = useActivityStore((s) => s.busyKindByTab[ptyId]);
   const rawAttention = useActivityStore((s) => s.attentionByTab[ptyId] ?? null);
-  return tabStateClassOf(tab, isActive, busy, busyKind, rawAttention);
+  const helperWaits = useHelperWaits(scope, tab.id);
+  return tabStateClassOf(tab, isActive, busy, busyKind, rawAttention, helperWaits);
 }
 
 /** The bar's per-tab handlers, behind ONE object per bar that never changes
@@ -348,12 +361,11 @@ const TabItem = memo(function TabItem({
           : undefined
       }
     >
-      {lantern && isLampTab(tab.kind) ? (
+      {lantern && wearsTabLamp(tab) ? (
         <TabLamp scope={scope} tab={tab} />
       ) : (
         <TabStatusMark stateClass={stateClass} slots={statusMarkSlots(tab.kind)} />
       )}
-      <TabAgeBar tab={tab} />
       {editing ? (
         <input
           className="tab-label-edit"
@@ -595,6 +607,8 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
   // is waiting on a decision, while not being looked at pulses until it's viewed.
   const attentionByTab = useActivityStore((s) => (hasStacks ? s.attentionByTab : NO_ATTENTION));
   const clearAttention = useActivityStore((s) => s.clearAttention);
+  // Folded members read the helpers' list whole, as they read the maps above.
+  const helpers = useTabHelpersStore((s) => (hasStacks ? s.helpers : NO_HELPERS));
   // All the "+"-menu data plumbing (agent registry probe, enabled/compact/
   // custom agents, local-model drivers, box-member rows) is the shared hook —
   // one implementation with the popout's NewTabMenu, so the two cannot drift.
@@ -632,10 +646,6 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
   );
   const launchCwd = boxTarget?.cwd || projectCwd;
 
-  // Active project's name, used to name an agent's own session on launch.
-  const projectName = useProjectsStore(
-    (s) => s.projects.find((p) => p.id === s.activeId)?.name ?? "",
-  );
   // "+ agent" starts in the worktree the git view has selected (#23).
   // Local projects only: a local agent on a remote project has its cwd pinned
   // to the mirror root at spawn, so a worktree there could not be honored.
@@ -643,7 +653,6 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
     projectCwd: launchCwd,
     // In a box the session is named after what it starts in, not after whichever
     // project happens to be the active one.
-    projectName: boxTarget ? (boxTarget.member?.name ?? memberTable?.box.name ?? projectName) : projectName,
     enabled: !isRemoteScope,
   });
 
@@ -696,15 +705,16 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
   const [nameMenu, setNameMenu] = useState<{ x: number; y: number } | null>(null);
   // Naming a new tab group, renaming one, or renaming a tab hidden in one.
   const { promptText, showMessage, dialogs } = useDialogs();
+  const contextGate = useOllamaContextGate();
   const [scheduleDialogKey, setScheduleDialogKey] = useState<string | null>(null);
   const [cliHandoffKey, setCliHandoffKey] = useState<string | null>(null);
   const addBtnRef = useRef<HTMLButtonElement>(null);
   // The tabs live in their own horizontally-scrolling strip; chevrons flank it
   // and appear only when the strip overflows in that direction (the native
-  // scrollbar is hidden — see `.tab-strip` in themes.css).
+  // scrollbar is hidden — see `.tab-strip` in themes.css), each counting the
+  // tabs hidden on its side (`lib/tabs/stripOverflow`).
   const stripRef = useRef<HTMLDivElement>(null);
-  const [canScrollLeft, setCanScrollLeft] = useState(false);
-  const [canScrollRight, setCanScrollRight] = useState(false);
+  const [overflow, updateScrollState] = useStripOverflow(stripRef);
   const menuOpen = menuPos !== null;
   // An install in a terminal tab sends no registry event, so each opening re-reads
   // the CLIs: a new one is in the menu that was just opened.
@@ -732,34 +742,6 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
     onClose: () => setMenuPos(null),
     t,
   });
-
-  const updateScrollState = useCallback(() => {
-    const el = stripRef.current;
-    if (!el) {
-      setCanScrollLeft(false);
-      setCanScrollRight(false);
-      return;
-    }
-    setCanScrollLeft(el.scrollLeft > 1);
-    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
-  }, []);
-
-  // Track overflow so the chevrons toggle with the strip's size/content. Resize
-  // catches the strip shrinking; the tabs-length effect below catches scrollWidth
-  // changes from adding/removing tabs (which don't alter the strip's own box).
-  useEffect(() => {
-    const el = stripRef.current;
-    if (!el) return;
-    updateScrollState();
-    const onScroll = () => updateScrollState();
-    el.addEventListener("scroll", onScroll, { passive: true });
-    // Children too: a tab growing inside a capped strip changes no strip box.
-    const stopResize = observeStripResize(el, updateScrollState);
-    return () => {
-      el.removeEventListener("scroll", onScroll);
-      stopResize();
-    };
-  }, [updateScrollState]);
 
   // Scroll one chevron-press worth (most of the visible width) toward `dir`.
   const scrollStrip = useCallback((dir: number) => {
@@ -1161,6 +1143,7 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
     setMenuPos(null);
     const place = placement();
     try {
+      if (!(await contextGate.passes(model))) return;
       const spec = await vibeLocalTabSpec(scope, model, launchCwd);
       focusGroup(groupId);
       addTab(spec, place);
@@ -1175,6 +1158,7 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
     setMenuPos(null);
     const place = placement();
     try {
+      if (!(await contextGate.passes(model))) return;
       const spec = await localLaunchTabSpec(scope, agentId, label, model, launchCwd);
       focusGroup(groupId);
       addTab(spec, place);
@@ -1228,6 +1212,7 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
       !!busyByTab[ptyId],
       busyKindByTab[ptyId],
       attentionByTab[ptyId] ?? null,
+      helperWaitsFor(helpers, scope, tab.id),
     );
   }
 
@@ -1778,20 +1763,22 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
       >
         ⧉
       </button>
-      {canScrollLeft && (
-        <button
-          className="tab-scroll-btn left"
-          title={t("tabBar.scrollLeftTitle")}
-          // Keep the chevron out of the bar's move-drag and tab pointer flow.
-          onPointerDown={(e) => e.stopPropagation()}
-          onMouseEnter={() => startHoverScroll(-1)}
-          onMouseLeave={stopHoverScroll}
-          onClick={() => scrollStrip(-1)}
-        >
-          <ChevronLeftIcon />
-        </button>
+      {overflow.canLeft && (
+        <StripChevron
+          dir="left"
+          count={overflow.left}
+          waiting={overflow.leftWaiting}
+          scrollTitle={t("tabBar.scrollLeftTitle")}
+          onHoverStart={() => startHoverScroll(-1)}
+          onHoverEnd={stopHoverScroll}
+          onScroll={() => scrollStrip(-1)}
+        />
       )}
-      <div className="tab-strip" ref={stripRef} onWheel={onStripWheel}>
+      <div
+        className={`tab-strip${overflow.canLeft ? " fade-left" : ""}${overflow.canRight ? " fade-right" : ""}`}
+        ref={stripRef}
+        onWheel={onStripWheel}
+      >
       {/* Empty bar that's a drop target: the placeholder is the only slot. */}
       {isDropTarget && tabs.length === 0 && (
         <Fragment key="drop-marker">{dropPlaceholder}</Fragment>
@@ -1875,17 +1862,16 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
         <Fragment key="drop-marker-end">{dropPlaceholder}</Fragment>
       )}
       </div>
-      {canScrollRight && (
-        <button
-          className="tab-scroll-btn right"
-          title={t("tabBar.scrollRightTitle")}
-          onPointerDown={(e) => e.stopPropagation()}
-          onMouseEnter={() => startHoverScroll(1)}
-          onMouseLeave={stopHoverScroll}
-          onClick={() => scrollStrip(1)}
-        >
-          <ChevronRightIcon />
-        </button>
+      {overflow.canRight && (
+        <StripChevron
+          dir="right"
+          count={overflow.right}
+          waiting={overflow.rightWaiting}
+          scrollTitle={t("tabBar.scrollRightTitle")}
+          onHoverStart={() => startHoverScroll(1)}
+          onHoverEnd={stopHoverScroll}
+          onScroll={() => scrollStrip(1)}
+        />
       )}
       {/* The + lives OUTSIDE the scrolling strip, beside the grip, the chevrons
           and the controls cluster — and for their reason: it is the only way to
@@ -1919,6 +1905,9 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
         className="tab-controls"
         style={filesReserveWidth != null ? { width: filesReserveWidth } : undefined}
       >
+        {groupId !== EMPTY_GROUP_ID && tabs.length > 0 && (
+          <PaneLayoutButton groupId={groupId} />
+        )}
         {groupId !== EMPTY_GROUP_ID && (
           <button
             className={`subwindow-files-toggle${filesOpen ? " open" : ""}`}
@@ -2242,6 +2231,7 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
         </ContextMenuPortal>
       )}
       {worktreePicker.dialogs}
+      {contextGate.dialogs}
       {archiveOpen && <TabArchiveDialog scope={scope} onClose={() => setArchiveOpen(false)} />}
       {scheduleDialogKey && (() => {
         const tab = tabs.find((item) => item.key === scheduleDialogKey);
@@ -2296,6 +2286,9 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
           >
             <span className="tab-new-menu-dot tab-new-menu-dot--accent"><PencilIcon /></span>
             {t("common.rename")}
+            {/* Carries the tab strip redesign's register row: no spot on the
+                strip itself fits a pill. */}
+            <UntestedTag id="tabBar.redesign" />
           </button>
           {/* The picker keeps the menu OPEN after a pick: the tab recolours behind
               it, so trying a second hue is one more click rather than another

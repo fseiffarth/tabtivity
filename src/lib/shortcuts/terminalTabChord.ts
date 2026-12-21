@@ -49,6 +49,11 @@ export function terminalMayTakeChord(action: ShortcutAction, e: KeyboardEvent): 
  *  and cancel the event, so the window's handler never saw it. (The panel
  *  toggle's F9 is not: htop and mc answer F9 themselves.) */
 export function terminalYieldsChord(e: KeyboardEvent, overrides: ShortcutMap | undefined | null): boolean {
+  // Only yield Escape while this terminal is in a deliberately focused pane.
+  // Otherwise it belongs to the foreground program as usual.
+  if (chordMatches(resolveChord("exitFullscreen", overrides), e) &&
+      isPaneTerminalTarget(e.target) &&
+      (e.target as HTMLElement).closest(".center-panel[data-pane-focus]")) return true;
   if (chordMatches(resolveChord("osFullscreen", overrides), e)) return true;
   if (
     isPaneTerminalTarget(e.target) &&

@@ -9,18 +9,18 @@
   },
   {
     "path": "src-tauri/src/services/agent/codex_bind.rs",
-    "line": 630,
+    "line": 675,
     "source": "eprintln!(\"codex_bind: record session for {uid}: {e}\");",
     "rule": "rust/cleartext-logging",
-    "sha256": "7e73efe7144a961df4a0395fa3c8d244ec98179c18d181d6fc66e76c950ff7df",
+    "sha256": "6db777773809c072da88dc292c03d08cfea71080eb10e36e0f3c9ac57ae848a0",
     "reason": "Logs the tab uid (the opaque tab id that names the live-session file) and an io error; no credential is logged."
   },
   {
     "path": "src-tauri/src/services/agent/codex_bind.rs",
-    "line": 681,
+    "line": 782,
     "source": "eprintln!(\"codex_bind: withdraw guessed session for {uid}: {e}\");",
     "rule": "rust/cleartext-logging",
-    "sha256": "7e73efe7144a961df4a0395fa3c8d244ec98179c18d181d6fc66e76c950ff7df",
+    "sha256": "6db777773809c072da88dc292c03d08cfea71080eb10e36e0f3c9ac57ae848a0",
     "reason": "Logs the tab uid (the opaque tab id that names the live-session file) and an io error; no credential is logged."
   },
   {
@@ -200,19 +200,11 @@
     "reason": "The phone API's single body parse (every mobile_control/host.rs route calls it). serde_json builds only the concrete type the caller names: no type tag in the input selects a type and no code runs during the parse, so there is nothing to reach beyond a typed struct (most with deny_unknown_fields) or a serde_json::Value whose fields the route checks. Bodies are capped by the router's body limit; every route authenticates before parsing."
   },
   {
-    "path": "src-tauri/src/services/api/api_proxy.rs",
-    "line": 1855,
-    "source": "\"[api-proxy] {}\",",
-    "rule": "rust/cleartext-logging",
-    "sha256": "ac876ee9800517825c200ab77ca9a598a92e586aa0410e0a6b836fc41dacb75a",
-    "reason": "Logs the refusal text for a loopback listener owned by another Unix user: a numeric uid and the upstream's host, neither a credential."
-  },
-  {
     "path": "src-tauri/src/services/local_runtime/tests.rs",
     "line": 489,
     "source": "assert!(!err.to_ascii_lowercase().contains(\"ollama\"), \"a runtime's refusal names no Ollama setting: {err}\");",
     "rule": "rust/cleartext-logging",
-    "context_sha256": "84786d6148a4b806a32b4b1921bf11c45f10f5c92b8e89413d4deadd75ede953",
+    "context_sha256": "fd2600adb595ebde4e72039488a38a31e992265734822cf8822aeeb77ba30b4d",
     "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints the runtime's refusal or error text when the assertion fails; the 'uid' CodeQL follows is a test listener's owner uid, not a credential."
   },
   {
@@ -220,7 +212,7 @@
     "line": 488,
     "source": "assert!(err.starts_with(LISTENER_REFUSED) && err.contains(&addr), \"{err}\");",
     "rule": "rust/cleartext-logging",
-    "context_sha256": "0f5c1d6fb9298cc77d31b692a20cfb46f449fd2e6d138e2180471193f3afd7c9",
+    "context_sha256": "e4e4627674b098bfe74d2a15f74d1238a77b3bfca28a16a962702942984a47d2",
     "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints the runtime's refusal or error text when the assertion fails; the 'uid' CodeQL follows is a test listener's owner uid, not a credential."
   },
   {
@@ -433,10 +425,10 @@
   },
   {
     "path": "src-tauri/src/services/tmux_local.rs",
-    "line": 926,
+    "line": 929,
     "source": "eprintln!(\"tmux_local: could not write launcher for '{session}': {e}\");",
     "rule": "rust/cleartext-logging",
-    "sha256": "6575c3ee7b991c4091b64c7d34c49d41d997423047845fbff202161229f22c78",
+    "sha256": "269a15f7e864dea41f1df1b0de0cca86a69978888383a0eac1cb5bdf472f3eac",
     "reason": "Logs the tmux session name and an io::Error from writing the launcher script. The session name is a tab-derived identifier, not a credential; the script (which may hold env values) is never logged."
   },
   {
@@ -513,18 +505,18 @@
   },
   {
     "path": "mobile-web/src/markup/useSealedPdfFrame.ts",
-    "line": 238,
+    "line": 259,
     "source": "return { ...known, [message.n]: { bitmap: message.bitmap, width: message.width } };",
     "rule": "js/remote-property-injection",
-    "sha256": "07c5d0b730cf86c874467fd721fc6fa4686e7d539e2be7053ba941dd238445e5",
+    "sha256": "9928353edba20c037a66f880c07a86178a047a679927389eaed356bd342f5b17",
     "reason": "message.n is validated by frameProtocol.acceptFrameMessage: the event's source must be our own sandboxed frame with an opaque origin, and n must be an integer page index below the page count (isCount), so it can never name __proto__ or another property."
   },
   {
     "path": "mobile-web/src/markup/useSealedPdfFrame.ts",
-    "line": 243,
+    "line": 264,
     "source": "if (answer) answer(message);",
     "rule": "js/unvalidated-dynamic-method-call",
-    "sha256": "07c5d0b730cf86c874467fd721fc6fa4686e7d539e2be7053ba941dd238445e5",
+    "sha256": "9928353edba20c037a66f880c07a86178a047a679927389eaed356bd342f5b17",
     "reason": "frameCalls is a Map keyed by request id; answer is a callback this hook stored, never a method looked up by a message-supplied name. The message passed acceptFrameMessage first."
   },
   {
@@ -672,11 +664,51 @@
     "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints a computed cost estimate in dollars; no API key is involved."
   },
   {
-    "path": "src-tauri/src/commands/assistant.rs",
-    "line": 438,
-    "source": "assert!(crate::services::agent_session::is_uuid_shaped(&chat.uid), \"{}\", chat.uid);",
+    "path": "src-tauri/src/services/local_runtime/host_bound_tests.rs",
+    "line": 261,
+    "source": "assert!(err.starts_with(TUNNEL_DOWN), \"{err}\");",
     "rule": "rust/cleartext-logging",
-    "context_sha256": "a6aab4cc44df810792eb24dee86bcd57dd3224bad15f5d9cdb1dacf51b332cf1",
-    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints a freshly generated chat uid when the uuid-shape assertion fails; a uid is not a credential."
+    "context_sha256": "24e0b2b945ce69d6535b3e70931d5d5273b24bbee0ab16dfb07d4c466e5ec869",
+    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints the runtime's refusal or error text when the assertion fails; the 'uid' CodeQL follows is a listener's owner uid, not a credential."
+  },
+  {
+    "path": "src-tauri/src/services/local_runtime/host_bound_tests.rs",
+    "line": 270,
+    "source": "assert!(err.starts_with(TUNNEL_DOWN), \"{err}\");",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "060f6cb25bad0cc16b0e3e8277a6c19684afb555e4cf0e9a96e9c0b0285ab786",
+    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints the runtime's refusal or error text when the assertion fails; the 'uid' CodeQL follows is a listener's owner uid, not a credential."
+  },
+  {
+    "path": "src-tauri/src/services/local_runtime/host_spawn/tests.rs",
+    "line": 293,
+    "source": "assert!(err.starts_with(want) && err.contains(\"Lab box\"), \"{err}\");",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "d0d3830ad2c77e32e4986bf924abae82245d0deccd5ec00dfb9f393848a250bb",
+    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints the runtime's refusal or error text when the assertion fails; the 'uid' CodeQL follows is a listener's owner uid, not a credential."
+  },
+  {
+    "path": "src-tauri/src/services/local_runtime/tests.rs",
+    "line": 504,
+    "source": "assert!(err.starts_with(LISTENER_REFUSED) && err.contains(&addr), \"{err}\");",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "c137d21efbd1ce1a73392aadb545c28350d7e26e3a3f5be6f2447c416bcfc211",
+    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints the runtime's refusal or error text when the assertion fails; the 'uid' CodeQL follows is a listener's owner uid, not a credential."
+  },
+  {
+    "path": "src-tauri/src/services/local_runtime/host_note.rs",
+    "line": 71,
+    "source": "assert!(!account.contains('\\u{1b}') && account.chars().count() == MAX_ACCOUNT_CHARS, \"{account}\");",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "6f6af33166682603db2937fab85238501ce36a8b1477a653c29ba88271b5cc03",
+    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints a made-up account name ('eve' plus filler) when the cleaning assertion fails; a Unix account name is not a credential."
+  },
+  {
+    "path": "src-tauri/src/services/api/api_proxy.rs",
+    "line": 1915,
+    "source": "eprintln!(\"[api-proxy] {refused}\");",
+    "rule": "rust/cleartext-logging",
+    "sha256": "fbe922f139d7e1614bfc083ee96967df04496ff60e55f9866265a49d46cbbe39",
+    "reason": "Logs the refusal text for a loopback listener owned by another Unix user: a numeric uid and the upstream's host, neither a credential."
   }
 ]

@@ -6475,7 +6475,7 @@ dependencies = [
 
 [[package]]
 name = "tabtivity"
-version = "0.2.135"
+version = "0.2.166"
 dependencies = [
  "aes-gcm",
  "ammonia",
@@ -6494,6 +6494,7 @@ dependencies = [
  "chrono",
  "cpal",
  "dbus-secret-service",
+ "dirs",
  "encoding_rs",
  "flate2",
  "futures-util",

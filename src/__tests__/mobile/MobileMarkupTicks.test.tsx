@@ -1,14 +1,16 @@
 /**
  * The agent's ticks on the phone (`markup_done`, `docs/done/markup_tick_approve_plan.md`
- * P3): Submit sends a round id, the ticks come with the questions poll, each
+ * P3): Submit sends a round id, the ticks come with the file's markup object
+ * (read again once its revision moves, `docs/markup_objects_plan.md`), each
  * ticked sent mark wears a ✓ that a tap approves (the mark leaves the layer),
  * never in the moment after the badge appeared, and "n done · Approve all"
  * sits under the round's pill. Nothing else removes a mark.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { phoneMarkups, resetPhoneMarkups } from "../helpers/phoneMarkupsFake";
 
-import { addMark, EMPTY_LAYER, markBox, markSent, tickBadgeSpot, type Layer } from "../../../mobile-web/src/markup/layer";
+import { addMark, EMPTY_LAYER, markBox, markSent, tickBadgeSpot, type Layer, type MarkTick } from "../../../mobile-web/src/markup/layer";
 
 const store = vi.hoisted(() => ({
   loadLayer: vi.fn(),
@@ -19,6 +21,12 @@ const store = vi.hoisted(() => ({
 vi.mock("../../../mobile-web/src/markup/store", async (original) => ({
   ...(await original<typeof import("../../../mobile-web/src/markup/store")>()),
   ...store,
+  ...(await import("../helpers/phoneMarkupsFake")).legacyStoreBridge(store),
+}));
+// The file's markup object, on an in-memory host (`phoneMarkupsFake.ts`).
+vi.mock("../../../mobile-web/src/api", async (original) => ({
+  ...(await original<typeof import("../../../mobile-web/src/api")>()),
+  ...(await import("../helpers/phoneMarkupsFake")).markupApiFakes(),
 }));
 vi.mock("../../../mobile-web/src/markup/rasterize", async (original) => ({
   ...(await original<typeof import("../../../mobile-web/src/markup/rasterize")>()),
@@ -71,7 +79,8 @@ function desktop(answer: () => Record<string, unknown>, submitted: Record<string
       const name = decodeURIComponent(url.split("name=")[1]);
       return jsonResponse(201, { attachment: { name, reference: `${NAMES.inboxDir}/2026-${uploads}-${name}`, size: 6 } });
     }
-    if (url.endsWith("/markup")) return jsonResponse(200, submitted);
+    // The host records the round in the markup object (§2.3).
+    if (url.endsWith("/markup")) return jsonResponse(200, phoneMarkups.current.submitted("t1", JSON.parse(String(init?.body)), submitted));
     if (url.endsWith("/settle")) return jsonResponse(200, {});
     if (url.includes("/markup/undo/")) return jsonResponse(200, { files: [{ path: "plot.py", change: "modified" }], more: 0, pdf: "none" });
     if (url.endsWith(".pdf")) return new Response(new Uint8Array([37, 80, 68, 70]), { status: 200 });
@@ -90,6 +99,15 @@ function showPicture() {
 function stored(layer: Layer, file = PICTURE) {
   store.loadLayer.mockResolvedValue({ layer, fingerprint: { size: file.size, modified: file.modified }, saved: 1 });
 }
+/** The file's markup object as earlier rounds left it: `layer`, and the
+ * agent's `ticks` on it. */
+function ticked(layer: Layer, ticks: MarkTick[], file = PICTURE) {
+  phoneMarkups.current.seed(`outbox:${file.name}`, layer, { fingerprint: { size: file.size, modified: file.modified }, ticks: ticks.map((tick) => ({ ...tick, by: "t1", at: "2026-12-16T10:00:00Z" })) });
+}
+/** The agent ticks marks off: the object's revision moves. */
+function tickNow(...ticks: MarkTick[]) {
+  phoneMarkups.current.tick(`outbox:${PICTURE.name}`, ...ticks.map((tick) => ({ ...tick, by: "t1", at: "2026-12-16T10:00:00Z" })));
+}
 
 /** The layer the view saved last. */
 function saved(): Layer {
@@ -106,6 +124,7 @@ const settle = () => { skew += ARRIVAL_GUARD_MS; };
 let clock: { mockRestore: () => void } | null = null;
 
 beforeEach(() => {
+  resetPhoneMarkups();
   localStorage.clear();
   skew = 0;
   const real = Date.now.bind(Date);
@@ -147,8 +166,7 @@ describe("readMarkupQuestions · the ticks beside the asks", () => {
 describe("MarkupView · the agent's ticks", () => {
   it("sends a round with the Submit, and the agent's tick on it brings a ✓", async () => {
     stored(FRESH);
-    let ticks: unknown[] = [];
-    const calls = desktop(() => ({ ticks }));
+    const calls = desktop(() => ({}));
     const onSend = vi.fn((): MarkupSend => "sent");
     const view = (agent: AgentSignal) => <MarkupView tabId="t1" projectId="p1" scope={{ tab: "t1" }} file={PICTURE} onSend={onSend} agent={agent} onClose={() => {}} />;
     const { rerender } = render(view("idle"));
@@ -165,7 +183,7 @@ describe("MarkupView · the agent's ticks", () => {
     expect(badges()).toHaveLength(0);
 
     // The agent ticks it off; the next read (here: the agent's edge) shows it.
-    ticks = [{ round: body.round, page: 1, mark: 1 }, { round: "zzzz9999", page: 1, mark: 1 }];
+    tickNow({ round: body.round, page: 1, mark: 1 }, { round: "zzzz9999", page: 1, mark: 1 });
     rerender(view("working"));
     openAgent();
     await waitFor(() => expect(badges()).toHaveLength(1));
@@ -182,8 +200,8 @@ describe("MarkupView · the agent's ticks", () => {
   });
 
   it("approves a ticked mark on a tap — never in the moment after the ✓ appeared, never twice — and ↶ brings it back", async () => {
-    stored(SENT);
-    desktop(() => ({ ticks: [{ round: ROUND, page: 1, mark: 2 }] }));
+    ticked(SENT, [{ round: ROUND, page: 1, mark: 2 }]);
+    desktop(() => ({}));
     render(<MarkupView tabId="t1" projectId="p1" scope={{ tab: "t1" }} file={PICTURE} onSend={() => "sent"} onClose={() => {}} />);
     openAgent();
     showPicture();
@@ -210,8 +228,8 @@ describe("MarkupView · the agent's ticks", () => {
   });
 
   it("approves every ticked mark with Approve all, not in the moment after a ✓ appeared", async () => {
-    stored(SENT);
-    desktop(() => ({ ticks: [{ round: ROUND, page: 1, mark: 1 }, { round: ROUND, page: 1, mark: 2 }, { round: "other123", page: 1, mark: 1 }] }));
+    ticked(SENT, [{ round: ROUND, page: 1, mark: 1 }, { round: ROUND, page: 1, mark: 2 }, { round: "other123", page: 1, mark: 1 }]);
+    desktop(() => ({}));
     render(<MarkupView tabId="t1" projectId="p1" scope={{ tab: "t1" }} file={PICTURE} onSend={() => "sent"} onClose={() => {}} />);
     openAgent();
     showPicture();
@@ -228,12 +246,12 @@ describe("MarkupView · the agent's ticks", () => {
   });
 
   it("shows nothing from an older sidecar without ticks, and keeps every mark", async () => {
-    stored(SENT);
-    const calls = desktop(() => ({}));
+    ticked(SENT, []);
+    desktop(() => ({}));
     render(<MarkupView tabId="t1" projectId="p1" scope={{ tab: "t1" }} file={PICTURE} onSend={() => "sent"} onClose={() => {}} />);
     openAgent();
     showPicture();
-    await waitFor(() => expect(calls.some((call) => call.url.includes("/markup/questions"))).toBe(true));
+    await waitFor(() => expect(phoneMarkups.current.reads.length).toBeGreaterThan(0));
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
     expect(badges()).toHaveLength(0);
     expect(approveAll()).toBeNull();
@@ -241,8 +259,8 @@ describe("MarkupView · the agent's ticks", () => {
   });
 
   it("hides the badges and Approve all while the sent marks are hidden", async () => {
-    stored(SENT);
-    desktop(() => ({ ticks: [{ round: ROUND, page: 1, mark: 1 }] }));
+    ticked(SENT, [{ round: ROUND, page: 1, mark: 1 }]);
+    desktop(() => ({}));
     render(<MarkupView tabId="t1" projectId="p1" scope={{ tab: "t1" }} file={PICTURE} onSend={() => "sent"} onClose={() => {}} />);
     openAgent();
     showPicture();
@@ -257,8 +275,7 @@ describe("MarkupView · the agent's ticks", () => {
 
   it("forgets an undone apply round: its ticks badge nothing, its marks stay", async () => {
     stored(FRESH);
-    let ticks: unknown[] = [];
-    const calls = desktop(() => ({ ticks }), { prompt: "Round 1", marked: null, mode: "apply", undo: "0123456789abcdef0123456789abcdef", noUndo: null });
+    const calls = desktop(() => ({}), { prompt: "Round 1", marked: null, mode: "apply", undo: "0123456789abcdef0123456789abcdef", noUndo: null });
     const onSend = vi.fn((): MarkupSend => "sent");
     const view = (agent: AgentSignal) => <MarkupView tabId="t1" projectId="p1" scope={{ tab: "t1" }} file={PICTURE} onSend={onSend} agent={agent} onClose={() => {}} />;
     const { rerender } = render(view("idle"));
@@ -269,7 +286,7 @@ describe("MarkupView · the agent's ticks", () => {
     fireEvent.click(submit);
     await waitFor(() => expect(onSend).toHaveBeenCalledWith("Round 1"));
     const round = JSON.parse(String(calls.find((call) => call.url.endsWith("/markup"))!.body)).round as string;
-    ticks = [{ round, page: 1, mark: 1 }];
+    tickNow({ round, page: 1, mark: 1 });
     rerender(view("working"));
     openAgent();
     await waitFor(() => expect(badges()).toHaveLength(1));
@@ -287,8 +304,8 @@ describe("MarkupView · the agent's ticks", () => {
 
   it("puts a PDF page's ✓ at its mark's corner, kept on the page", async () => {
     const corner = { kind: "box" as const, color: "yellow" as const, rect: [560, 0, 40, 30] as [number, number, number, number] };
-    stored(markSent(addMark(EMPTY_LAYER, 1, [600, 800], corner), [1], ROUND), PDF);
-    desktop(() => ({ ticks: [{ round: ROUND, page: 1, mark: 1 }] }));
+    ticked(markSent(addMark(EMPTY_LAYER, 1, [600, 800], corner), [1], ROUND), [{ round: ROUND, page: 1, mark: 1 }], PDF);
+    desktop(() => ({}));
     const { container } = render(<MarkupView tabId="t1" projectId="p1" scope={{ tab: "t1" }} file={PDF} onSend={() => "sent"} onClose={() => {}} />);
     openAgent();
     const frame = (container.querySelector("iframe.markup-frame") as HTMLIFrameElement).contentWindow!;

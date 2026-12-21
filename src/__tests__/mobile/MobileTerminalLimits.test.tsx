@@ -166,21 +166,27 @@ describe(`${BRAND.display} Mobile facts row shows the account's 5h, weekly and F
     expect(facts?.querySelector(".fact-path")).toBeNull();
   });
 
-  it("draws the stored context figure as a meter beside its words, and omits one that is missing", async () => {
+  it("shows the stored context figure as the limits do, words or a bar on their toggle, and omits one that is missing", async () => {
     const storedFetch = (usage: object | undefined) => vi.fn((url: string) => url.endsWith("/status")
       ? Promise.resolve(jsonResponse(200, {
         report: { state: "idle", label: "Claude Code", project: "p", today: { prompts: 0, worked_s: 0, decisions: 0, done: 0 }, usage: { label: "Claude Code", supported: false, cached: false } },
       }))
       : url.includes("/transcript")
-        ? Promise.resolve(jsonResponse(200, { transcript: { available: true, version: "1:1", entries: [], truncated: false, ...(usage ? { usage } : {}) } }))
+        // A session whose figures changed is a new version of it: a mount of
+        // the same tab draws the one it read last (`screenCache.ts`) until then.
+        ? Promise.resolve(jsonResponse(200, { transcript: { available: true, version: `1:${JSON.stringify(usage ?? null)}`, entries: [], truncated: false, ...(usage ? { usage } : {}) } }))
         : Promise.resolve(jsonResponse(404, { error: "not_found" })));
     vi.stubGlobal("fetch", storedFetch({ contextLeft: 91 }));
     const first = render(<Terminal tab={TAB} back={() => {}} />);
     await settle();
-    const fact = first.container.querySelector(".session-facts .fact-context");
-    expect(fact?.textContent).toBe("91% context left");
-    expect(fact?.classList.contains("high")).toBe(false);
-    expect(fact?.querySelector<HTMLElement>(".fact-context-bar > span")?.style.width).toBe("91%");
+    const fact = () => first.container.querySelector<HTMLElement>(".session-facts .fact-context");
+    expect(fact()?.textContent).toBe("91% context left");
+    expect(fact()?.classList.contains("high")).toBe(false);
+    expect(fact()?.querySelector(".fact-limit-bar")).toBeNull();
+    fireEvent.click(fact()!);
+    expect(fact()?.textContent).toBe("context");
+    expect(fact()?.querySelector<HTMLElement>(".fact-limit-bar > span")?.style.width).toBe("91%");
+    fireEvent.click(fact()!);
     first.unmount();
 
     vi.stubGlobal("fetch", storedFetch({ contextLeft: 7 }));

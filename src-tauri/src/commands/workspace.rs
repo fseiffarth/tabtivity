@@ -20,7 +20,7 @@ impl Default for WorkspaceState {
 impl WorkspaceState {
     pub fn new() -> Self {
         WorkspaceState {
-            backend: detect_backend(),
+            backend: detect_backend().into(),
         }
     }
 }
@@ -80,13 +80,15 @@ pub fn desktop_owns_super_key() -> bool {
 #[cfg(feature = "desktop")]
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub fn show_window(state: State<'_, WorkspaceStateArc>, window_id: u64) -> Result<(), String> {
-    state.lock_ok().backend.show_window(window_id)
+    let backend = state.lock_ok().backend();
+    backend.show_window(window_id)
 }
 
 #[cfg(feature = "desktop")]
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub fn hide_window(state: State<'_, WorkspaceStateArc>, window_id: u64) -> Result<(), String> {
-    state.lock_ok().backend.hide_window(window_id)
+    let backend = state.lock_ok().backend();
+    backend.hide_window(window_id)
 }
 
 #[cfg(feature = "desktop")]

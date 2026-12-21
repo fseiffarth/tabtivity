@@ -10,12 +10,15 @@ import { useProjectsStore } from "../../stores/projects";
 import { useRemoteStatusStore } from "../../stores/remote/remoteStatus";
 import { ROOT_SCOPE, useTabsStore, type TabEntry } from "../../stores/tabs";
 import { subscribeTauri } from "../../hooks/useTauriListener";
-import { agentRosterFacts, isRosterAgentKind } from "../../lib/agents/agentRoster";
+import { useStableList } from "../../hooks/useStableList";
+import { useProjectsMarkups } from "../../stores/viewers/markups";
+import { agentRosterFacts, isRosterAgentKind, type AgentRosterFacts } from "../../lib/agents/agentRoster";
+import { useTabHelpersStore } from "../../stores/tabHelpers";
+import { helperWaitsFor } from "../../lib/window/tabHelpers";
 import { isAgentProposal, nextScheduleOccurrence } from "../../lib/agents/agentSchedule";
 import { ASSISTANT_SCOPE } from "../../lib/assistant";
-import { listMarkupQuestions, MARKUP_MCP_CHANGED } from "../../lib/viewers/markupQuestions";
 import { paneRemoteHost } from "../../lib/tabs/remoteHold";
-import { buildDecisions, type Decisions, type MarkupAskRef, type PushRequestRef, type ScheduleProposalRef } from "../../lib/cockpit/decisions";
+import { buildDecisions, type Decisions, type MarkupRef, type PushRequestRef, type ScheduleProposalRef } from "../../lib/cockpit/decisions";
 import { buildRoster, type RosterInput, type RosterScope } from "../../lib/cockpit/roster";
 import { useCockpitStore } from "../../stores/cockpit";
 import { useAlertsFeed, type AlertsFeed } from "../files/useAlertsFeed";
@@ -99,6 +102,7 @@ export function useRosterInputs(
   const byProject = useRemoteStatusStore((s) => s.byProject);
   const byHost = useRemoteStatusStore((s) => s.byHost);
   const schedules = useAgentSchedulesStore((s) => s.byTarget);
+  const helpers = useTabHelpersStore((s) => s.helpers);
 
   useEffect(() => {
     // A caller that only needs the states (the Root rail) reads what the model
@@ -121,7 +125,12 @@ export function useRosterInputs(
     return scopes.flatMap(({ scope, tabs }) => {
       const project = projects.find((p) => p.id === scope.id);
       return tabs.map((tab): RosterInput => {
-        const facts = agentRosterFacts(scope.id, tab, now, { reread: false });
+        const read = agentRosterFacts(scope.id, tab, now, { reread: false });
+        // A helper of the tab waiting on the user makes the tab need them, as
+        // a question of its own would (the row says it is the helper's).
+        const facts: AgentRosterFacts = helperWaitsFor(helpers, scope.id, tab.id) && read.state !== "question"
+          ? { ...read, state: "question", helperWaits: true }
+          : read;
         const remote = project?.remote ? paneRemoteHost(tab, project, byProject[scope.id]?.ssh, byHost[scope.id]) : null;
         const rules = tab.scheduleTargetId ? schedules[scheduleCacheKey(scope.id, tab.scheduleTargetId)] ?? [] : [];
         const next = rules
@@ -140,7 +149,7 @@ export function useRosterInputs(
         };
       });
     });
-  }, [scopes, now, busy, attention, lastDone, lastWorking, screenByTab, byTab, modeByTab, goalByTab, promptByTab, projects, byProject, byHost, schedules]);
+  }, [scopes, now, busy, attention, lastDone, lastWorking, screenByTab, byTab, modeByTab, goalByTab, promptByTab, projects, byProject, byHost, schedules, helpers]);
 }
 
 /** What a Needs-you rail adds to the live stores' groups: the groups that need
@@ -148,7 +157,7 @@ export function useRosterInputs(
 export interface DecisionExtras {
   push: readonly PushRequestRef[];
   schedules: readonly ScheduleProposalRef[];
-  markup: readonly MarkupAskRef[];
+  markup: readonly Pick<MarkupRef, "projectId" | "markup">[];
 }
 const NO_EXTRAS: DecisionExtras = { push: [], schedules: [], markup: [] };
 
@@ -202,7 +211,6 @@ function useLoadOn(events: readonly string[], load: () => void) {
 
 const PUSH_EVENTS = [GIT_PUSH_MCP_CHANGED];
 const SCHEDULE_EVENTS = [SCHEDULES_CHANGED];
-const MARKUP_EVENTS = [MARKUP_MCP_CHANGED];
 
 /** Projects a git read may run against: local ones, and remote ones whose
  *  session is connected (a read against a dead one can freeze the window). */
@@ -276,25 +284,10 @@ export function useScheduleProposals(scopes: readonly CockpitScopeTabs[]): Sched
   );
 }
 
-/** Open `markup_ask` cards of every agent tab, on mount and on change. */
-export function useMarkupAsks(scopes: readonly CockpitScopeTabs[]): MarkupAskRef[] {
-  const key = scopes
-    .filter((entry) => entry.scope.kind === "project")
-    .flatMap(({ scope, tabs }) =>
-      tabs.flatMap((tab) => (tab.scheduleTargetId ? [`${scope.id}\t${tab.scheduleTargetId}\t${scope.id}:${tab.key}`] : [])),
-    )
-    .join("\n");
-  const [rows, setRows] = useState<MarkupAskRef[]>([]);
-  const load = useCallback(() => {
-    void Promise.allSettled(
-      (key ? key.split("\n") : []).map((row) => {
-        const [projectId, target, ptyId] = row.split("\t");
-        return listMarkupQuestions(projectId, target)
-          .then((asks) => asks.map((ask) => ({ projectId, ptyId, ask })))
-          .catch(() => [] as MarkupAskRef[]);
-      }),
-    ).then((results) => setRows(results.flatMap((r) => (r.status === "fulfilled" ? r.value : []))));
-  }, [key]);
-  useLoadOn(MARKUP_EVENTS, load);
-  return rows;
+/** Every open markup of the projects shown (`stores/viewers/markups`),
+ *  read on mount and on `markups-changed`. */
+export function useMarkupRefs(scopes: readonly CockpitScopeTabs[]): Pick<MarkupRef, "projectId" | "markup">[] {
+  const ids = useStableList(scopes.filter((entry) => entry.scope.kind === "project").map(({ scope }) => scope.id));
+  const byProject = useProjectsMarkups(ids);
+  return useMemo(() => ids.flatMap((projectId) => (byProject[projectId] ?? []).map((markup) => ({ projectId, markup }))), [ids, byProject]);
 }

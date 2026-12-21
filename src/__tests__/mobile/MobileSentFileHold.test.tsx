@@ -73,6 +73,14 @@ describe(`${BRAND.display} Mobile: a hold on a conversation's file asks what to 
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("opens a 3D model on a tap rather than downloading it", () => {
+    const onOpen = vi.fn();
+    const MODEL: SentFile = { file: file("transport_spacer.stl", "application/octet-stream"), from: "named" };
+    render(<SentFilesGroups tabId="tab-7" project="p1" files={[MODEL]} onOpen={onOpen} />);
+    fireEvent.click(screen.getByRole("button", { name: /transport_spacer\.stl/ }));
+    expect(onOpen).toHaveBeenCalledWith(MODEL);
+  });
+
   it("opens the same menu on a single card the agent sent in the chat", async () => {
     const onRemove = vi.fn(() => Promise.resolve());
     const onOpen = vi.fn();

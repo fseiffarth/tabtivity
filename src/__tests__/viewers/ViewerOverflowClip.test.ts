@@ -19,8 +19,9 @@
  * `overflow: clip` to win the cascade where supported.
  *
  * The list below is the ancestor chain of the file viewers (main window,
- * popout, docked subwindow column, TeX workspace). A wrapper that is meant to
- * scroll (like `.file-viewer-pdf-scroll`) must NOT be added here.
+ * popout, docked subwindow column, TeX workspace, the code editor). A
+ * wrapper that is meant to scroll (like `.file-viewer-pdf-scroll`) must NOT
+ * be added here.
  */
 import { describe, it, expect } from "vitest";
 import { readAppStylesheet } from "../helpers/cssCorpus";
@@ -37,6 +38,14 @@ const CLIP_WRAPPERS = [
   ".file-viewer",
   ".tex-workspace",
   ".tex-workspace-center",
+  // The code editor (TeX and every text viewer): the highlight layer is sized
+  // to the whole document and only translated, so these boxes hold the
+  // document's full height as overflow. As scroll containers a stray reveal
+  // scrolled them and slid the textarea up: its top lines could no longer be
+  // scrolled to until the viewer remounted.
+  ".file-viewer-code-body",
+  ".file-viewer-code-area",
+  ".file-viewer-gutter",
 ];
 
 interface Rule {

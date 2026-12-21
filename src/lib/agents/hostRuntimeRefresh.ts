@@ -1,3 +1,4 @@
+import { otherRuntimesOn } from "./otherRuntimes";
 import { useLocalRuntimesStore } from "../../stores/localRuntimes";
 import { openMachineConnectionUnattended, useMachineConnectionsStore } from "../../stores/remote/machineConnections";
 import { useRemoteStatusStore, type HostConnState } from "../../stores/remote/remoteStatus";
@@ -23,7 +24,8 @@ import { useVpnStatusStore } from "../../stores/remote/vpn/vpnStatus";
  *    (not armed, not named, HPC-tagged, Windows): every refusal and failure is
  *    "stay off" — no dialog, no toast. Back-off: one attempt per entry per app
  *    session, plus one retry when a VPN tunnel comes up or the network comes
- *    back (`online`). Behind `machines_enabled`, as the Machines sweep is.
+ *    back (`online`). Behind `machines_enabled`, as the Machines sweep is, and
+ *    the `other_runtimes` experiment (`otherRuntimes`).
  */
 
 const REFRESH_DELAY_MS = 300;
@@ -69,9 +71,9 @@ export function unattendedCandidates(): string[] {
     .map((m) => m.id);
 }
 
-function machinesOn(): boolean {
+function sweepOn(): boolean {
   const settings = useSettingsStore.getState().settings;
-  return !!settings && (settings.machines_enabled ?? true);
+  return !!settings && (settings.machines_enabled ?? true) && otherRuntimesOn();
 }
 
 async function attempt(ids: string[]): Promise<void> {
@@ -85,7 +87,7 @@ async function attempt(ids: string[]): Promise<void> {
 
 /** Open each candidate not tried yet this session. */
 export async function sweepMachineConnections(): Promise<void> {
-  if (!machinesOn()) return;
+  if (!sweepOn()) return;
   const fresh = unattendedCandidates().filter((id) => !tried.has(id));
   for (const id of fresh) tried.add(id);
   await attempt(fresh);
@@ -93,7 +95,7 @@ export async function sweepMachineConnections(): Promise<void> {
 
 /** The network or a VPN changed: one more attempt per tried entry that is still off. */
 export async function retryMachineConnectionsOnce(): Promise<void> {
-  if (!machinesOn()) return;
+  if (!sweepOn()) return;
   const live = new Set(useMachineConnectionsStore.getState().ids);
   const again = unattendedCandidates().filter((id) => tried.has(id) && !retried.has(id) && !live.has(id));
   for (const id of again) retried.add(id);
@@ -129,7 +131,7 @@ export function initHostRuntimes(): void {
 
   void (async () => {
     await whenSettingsLoaded();
-    if (!machinesOn()) return;
+    if (!sweepOn()) return;
     const gm = useGlobalMachinesStore.getState();
     if (!gm.loaded) await gm.load();
     // The saved records (nothing dialled) name the machines to open.

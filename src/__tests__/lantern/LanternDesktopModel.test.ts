@@ -1,7 +1,7 @@
 /**
  * The desktop chrome's pure model (plan step B): the project lamp's roll-up,
- * the Quay's cards and count, the bloom's petals, the Beam's scopes, the
- * Tide's scrub and the Threads / Surfacing geometry.
+ * the Quay's cards and count, the bloom's petals, the Beam's scopes and the
+ * Threads / Surfacing geometry.
  */
 import { describe, expect, it } from "vitest";
 
@@ -9,9 +9,7 @@ import { beamInput, beamScopes, parseBeam } from "../../lib/lantern/beam";
 import { BLOOM_ORDER, bloomActions, bloomMoved, isBloomKey, petalOffset } from "../../lib/lantern/bloom";
 import { newlySurfaced, quayCards, quayCount, quayHide, quayHideKey, quayPrimary, quayUnhidden, quayVisible } from "../../lib/lantern/quay";
 import { rollupLantern } from "../../lib/lantern/rollup";
-import { centreOf, flipFrom, pointsAlong, threadCurve, visibleBox } from "../../lib/lantern/threadLayout";
-import { tideChipTarget, tideCounts, tideHourTicks, tidePercent, tidePillAnchor, tideStep } from "../../lib/lantern/tideScrub";
-import { TIDE_AHEAD_MS, TIDE_PAST_MS } from "../../lib/lantern/tide";
+import { centreInside, centreOf, flipFrom, layoutRails, RAIL_PORT, RAIL_STEP, RAIL_TOP, railChevron, railPointsAlong, visibleBox } from "../../lib/lantern/threadLayout";
 
 describe("rollupLantern", () => {
   it("speaks for the most urgent tab, the strip's order breaking ties", () => {
@@ -160,92 +158,56 @@ describe("the Beam's scopes", () => {
   });
 });
 
-describe("the Tide scrub", () => {
-  const now = 1_000_000_000_000;
-  const events = [{ at: now - 3_000, past: true }, { at: now - 1_000, past: true }, { at: now + 1_000, past: false }];
-
-  it("steps from Now to the newest past event or the first one ahead", () => {
-    expect(tideStep(events, null, -1, now)).toBe(1);
-    expect(tideStep(events, null, 1, now)).toBe(2);
-    expect(tideStep(events, null, -2, now)).toBe(0);
-  });
-
-  it("steps event to event and stays on the ends", () => {
-    expect(tideStep(events, 1, -1, now)).toBe(0);
-    expect(tideStep(events, 0, -1, now)).toBe(0);
-    expect(tideStep(events, 2, 1, now)).toBe(2);
-    expect(tideStep(events, 1, 0, now)).toBe(1);
-  });
-
-  it("stays at Now with nothing on that side", () => {
-    const past = events.slice(0, 2);
-    expect(tideStep(past, null, 1, now)).toBeNull();
-    expect(tideStep(events.slice(2), null, -1, now)).toBeNull();
-    expect(tideStep([], null, -1, now)).toBeNull();
-  });
-
-  it("places times on the strip, clamped to its ends", () => {
-    expect(tidePercent(now, now)).toBeCloseTo((TIDE_PAST_MS / (TIDE_PAST_MS + TIDE_AHEAD_MS)) * 100, 1);
-    expect(tidePercent(now - TIDE_PAST_MS * 2, now)).toBe(0);
-    expect(tidePercent(now + TIDE_AHEAD_MS * 2, now)).toBe(100);
-    expect(tidePercent(now, now, { pastMs: 1000, aheadMs: 1000 })).toBe(50);
-  });
-
-  it("counts the past and the ahead", () => {
-    expect(tideCounts(events)).toEqual({ past: 2, ahead: 1 });
-  });
-
-  it("sends a count chip to the nearest event on its side", () => {
-    expect(tideChipTarget(events, "past", now)).toBe(1);
-    expect(tideChipTarget(events, "ahead", now)).toBe(2);
-    expect(tideChipTarget(events.slice(0, 2), "ahead", now)).toBeNull();
-    expect(tideChipTarget([], "past", now)).toBeNull();
-  });
-
-  it("opens the pick's pill inward at either end of the strip", () => {
-    expect(tidePillAnchor(0)).toBe("start");
-    expect(tidePillAnchor(11.9)).toBe("start");
-    expect(tidePillAnchor(50)).toBe("middle");
-    expect(tidePillAnchor(88)).toBe("middle");
-    expect(tidePillAnchor(100)).toBe("end");
-  });
-
-  it("ticks whole hours inside the window", () => {
-    const ticks = tideHourTicks(now, {}, 1);
-    expect(ticks.length).toBeGreaterThanOrEqual(17);
-    for (const tick of ticks) {
-      expect(new Date(tick.at).getMinutes()).toBe(0);
-      expect(tick.percent).toBeGreaterThanOrEqual(0);
-      expect(tick.percent).toBeLessThanOrEqual(100);
-    }
-    expect(tideHourTicks(now, {}, 3).every((tick) => new Date(tick.at).getHours() % 3 === 0)).toBe(true);
-  });
-});
-
 describe("thread and flight geometry", () => {
-  it("bows a thread above its two lamps, left to right", () => {
-    const curve = threadCurve({ x: 200, y: 40 }, { x: 100, y: 40 }, 12);
-    expect(curve.from).toEqual({ x: 100, y: 40 });
-    expect(curve.to).toEqual({ x: 200, y: 40 });
-    expect(curve.control.x).toBe(150);
-    expect(curve.control.y).toBeLessThan(40 - 12);
-    expect(curve.d).toBe(`M 100 40 Q 150 ${curve.control.y} 200 40`);
+  const lamp = (x: number, y = 30) => ({ left: x - 6, top: y - 6, width: 12, height: 12 });
+  const input = (key: string, ax: number, bx: number, ids = [`l${ax}`, `l${bx}`], base = 50) => ({
+    key,
+    a: { id: ids[0], box: lamp(ax) },
+    b: { id: ids[1], box: lamp(bx) },
+    base,
   });
 
-  it("never bows above the ceiling", () => {
-    expect(threadCurve({ x: 0, y: 10 }, { x: 900, y: 10 }, 12, 2).control.y).toBe(2);
+  it("drops a rail from both lamps to a lane under the strip", () => {
+    const [rail] = layoutRails([input("ab", 200, 100)]);
+    expect(rail.lane).toBe(0);
+    expect(rail.y).toBe(50 + RAIL_TOP);
+    expect(rail.aTip).toEqual({ x: 200, y: 37 });
+    expect(rail.bTip).toEqual({ x: 100, y: 37 });
+    expect(rail.d).toBe("M 100 37 V 51 Q 100 54 103 54 H 197 Q 200 54 200 51 V 37");
+    expect(railChevron(rail.bTip, rail.y)).toBe("M 97.4 40.6 L 100 37.6 L 102.6 40.6");
   });
 
-  it("walks the curve from either end", () => {
-    const curve = threadCurve({ x: 0, y: 50 }, { x: 100, y: 50 });
-    const forward = pointsAlong(curve, 5);
-    expect(forward[0]).toEqual({ x: 0, y: 50 });
-    expect(forward[4]).toEqual({ x: 100, y: 50 });
-    expect(forward[2].x).toBe(50);
-    expect(forward[2].y).toBeLessThan(50);
-    const back = pointsAlong(curve, 5, curve.to);
-    expect(back[0]).toEqual({ x: 100, y: 50 });
-    expect(back[4]).toEqual({ x: 0, y: 50 });
+  it("runs nested spans nearer the tabs, so they never cross", () => {
+    const rails = layoutRails([input("outer", 0, 300), input("inner", 100, 200), input("apart", 400, 500)]);
+    const lane = (key: string) => rails.find((r) => r.key === key)?.lane;
+    expect([lane("inner"), lane("outer"), lane("apart")]).toEqual([0, 1, 0]);
+    expect(rails.find((r) => r.key === "outer")?.y).toBe(50 + RAIL_TOP + RAIL_STEP);
+  });
+
+  it("gives each rail at a shared lamp its own port, the shallower lane outermost", () => {
+    // Three rails arrive at the lamp at 600 from the left: lane 0 takes the left port.
+    const rails = layoutRails([
+      input("near", 500, 600, ["l500", "c"]),
+      input("mid", 300, 600, ["l300", "c"]),
+      input("far", 100, 600, ["l100", "c"]),
+    ]);
+    const tip = (key: string) => rails.find((r) => r.key === key)?.bTip.x;
+    expect([tip("near"), tip("mid"), tip("far")]).toEqual([600 - RAIL_PORT, 600, 600 + RAIL_PORT]);
+  });
+
+  it("joins a lamp below the lane from above, the chevron pointing down", () => {
+    const [rail] = layoutRails([{ key: "rows", a: { id: "a", box: lamp(100) }, b: { id: "b", box: lamp(300, 200) }, base: 50 }]);
+    expect(rail.bTip).toEqual({ x: 300, y: 193 });
+    expect(railChevron(rail.bTip, rail.y)).toBe("M 297.4 189.4 L 300 192.4 L 302.6 189.4");
+  });
+
+  it("walks the rail from either end", () => {
+    const [rail] = layoutRails([input("ab", 0, 100)]);
+    const forward = railPointsAlong(rail, 5);
+    expect(forward[0]).toEqual(rail.aTip);
+    expect(forward[4]).toEqual(rail.bTip);
+    expect(forward[2]).toEqual({ x: 50, y: rail.y });
+    expect(railPointsAlong(rail, 5, "b")[0]).toEqual(rail.bTip);
   });
 
   it("inverts a flight from the tab's lamp to the card's", () => {
@@ -262,5 +224,12 @@ describe("thread and flight geometry", () => {
     expect(visibleBox({ left: 10, top: 10, width: 0, height: 0 }, viewport)).toBe(false);
     expect(visibleBox({ left: -40, top: 10, width: 20, height: 20 }, viewport)).toBe(false);
     expect(visibleBox({ left: 900, top: 10, width: 20, height: 20 }, viewport)).toBe(false);
+  });
+
+  it("keeps a lamp only while its centre is inside its strip", () => {
+    const strip = { left: 100, top: 0, width: 200, height: 40 };
+    expect(centreInside({ left: 285, top: 10, width: 20, height: 20 }, strip)).toBe(true);
+    expect(centreInside({ left: 295, top: 10, width: 20, height: 20 }, strip)).toBe(false);
+    expect(centreInside({ left: 80, top: 10, width: 20, height: 20 }, strip)).toBe(false);
   });
 });

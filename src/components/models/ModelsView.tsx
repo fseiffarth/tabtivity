@@ -1,4 +1,6 @@
 import { useEffect } from "react";
+import type { LocalRuntimeInfo } from "../../types";
+import { useOtherRuntimes } from "../../lib/agents/otherRuntimes";
 import { resolveModelsSection, useModelsOverlayStore, type ModelsSection } from "../../stores/modelsOverlay";
 import { useLocalRuntimesStore } from "../../stores/localRuntimes";
 import { runtimeIdOfSection, runtimeSection } from "../../lib/agents/localRuntimes";
@@ -14,6 +16,9 @@ import { RuntimePanel } from "./RuntimePanel";
 import { AddRuntimeDialog } from "./AddRuntimeDialog";
 import { RuntimeInstallCards } from "./RuntimeInstallCards";
 import { runtimeLabel } from "./RuntimeModelRows";
+
+/** What the view lists while the other runtimes are switched off. */
+const NO_RUNTIMES: LocalRuntimeInfo[] = [];
 
 const FIXED_SECTIONS: readonly ModelsSection[] = ["models", "ollama"];
 
@@ -33,7 +38,7 @@ const SECTION_LABEL: Record<"models" | "ollama", TranslationKey> = {
  *  - one tab per saved runtime besides Ollama (`RuntimePanel`, section
  *    `runtime:<id>`), then **Add runtime…** (`AddRuntimeDialog`). A runtime tab
  *    whose runtime is gone (a stale deep link, a removal elsewhere) falls back
- *    to Ollama's.
+ *    to Ollama's. All of it only with the `other_runtimes` experiment on.
  *
  * A section mounts the first time it is shown and stays mounted, hidden, while
  * the view is (an install log is component state).
@@ -42,7 +47,9 @@ export function ModelsView() {
   const t = useT();
   const asked = useModelsOverlayStore((s) => s.modelsSection);
   const setSection = useModelsOverlayStore((s) => s.setModelsSection);
-  const runtimes = useLocalRuntimesStore((s) => s.runtimes);
+  const runtimesOn = useOtherRuntimes();
+  const saved = useLocalRuntimesStore((s) => s.runtimes);
+  const runtimes = runtimesOn ? saved : NO_RUNTIMES;
   const runtimesLoaded = useLocalRuntimesStore((s) => s.loaded);
   const refreshRuntimes = useLocalRuntimesStore((s) => s.refresh);
   // The Add dialog is the store's, so the + menu's Find rows can ask for it too.
@@ -81,7 +88,7 @@ export function ModelsView() {
         ariaLabel={t("modelsView.tabs")}
         extra={<UntestedTag id="modelsView.tabs" />}
         trailing={
-          runtimesLoaded ? (
+          runtimesOn && runtimesLoaded ? (
             <button type="button" className="tab root-view-subtab runtime-add-tab" onClick={() => openAdd()}>
               <span className="tab-label">{t("localRuntime.addTab")}</span>
               <UntestedTag id="localRuntime.add" />
@@ -121,7 +128,7 @@ export function ModelsView() {
           </div>
         );
       })}
-      {adding && (
+      {runtimesOn && adding && (
         <AddRuntimeDialog
           machine={adding.machine}
           onClose={closeAdd}
@@ -153,6 +160,7 @@ function ModelsTab({
   onOpenRuntime: (id: string) => void;
 }) {
   const hub = useModelsHub(active);
+  const runtimesOn = useOtherRuntimes();
   const installed = useOllamaActivityStore((s) => s.installed);
   // The progress events, ref-counted with the header button's own subscription:
   // the section stays live even if that button is ever not mounted.
@@ -170,7 +178,7 @@ function ModelsTab({
         layout="overlay"
         onManageModels={onManageModels}
         machine={<MachineMeters hub={hub} layout="overlay" />}
-        otherRuntimes={<RuntimeInstallCards active={active} onOpenRuntime={onOpenRuntime} />}
+        otherRuntimes={runtimesOn ? <RuntimeInstallCards active={active} onOpenRuntime={onOpenRuntime} /> : undefined}
       />
       {hub.dialogs}
     </div>

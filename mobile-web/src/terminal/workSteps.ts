@@ -1,4 +1,4 @@
-import type { TranscriptTurn, TurnStep } from "./transcriptTurns";
+import { stepText, type TranscriptTurn, type TurnStep } from "./transcriptTurns";
 
 /**
  * A local-model turn's work as one block (`docs/opencode_work_block_plan.md`):
@@ -34,14 +34,19 @@ const FOLDS: ReadonlySet<StepKind> = new Set(["read", "search", "web"]);
 
 /** One row of the block. */
 export type WorkItem =
-  /** One call, or back-to-back calls of one folding kind (`steps.length > 1`). */
-  | { kind: "calls"; key: string; stepKind: StepKind; steps: readonly TurnStep[] }
-  /** The model's reasoning, folded. */
+  /** One call, or back-to-back calls of one folding kind (`steps.length > 1`).
+   * `thought`: the reasoning that came straight before it, opened from the
+   * row rather than drawn as a row of its own (a turn alternates the two). */
+  | { kind: "calls"; key: string; stepKind: StepKind; steps: readonly TurnStep[]; thought?: Thought }
+  /** The model's reasoning no call follows, folded. */
   | { kind: "thinking"; key: string; text: string; cut: boolean }
   /** Words the agent wrote between calls. */
   | { kind: "text"; key: string; text: string; cut: boolean }
   /** Earlier calls of a long run the read left out (`StepFacts.dropped`). */
   | { kind: "dropped"; key: string; count: number };
+
+/** Reasoning carried by the call row it led to. */
+export interface Thought { text: string; cut: boolean }
 
 /** The block's header. */
 export interface WorkSummary {
@@ -123,6 +128,36 @@ function callKey(turn: TranscriptTurn, step: TurnStep, index: number): string {
 }
 
 function workItems(span: readonly TranscriptTurn[]): WorkItem[] {
+  return attachThoughts(callItems(span));
+}
+
+/** Reasoning straight before a call row goes onto that row (`thought`);
+ * back-to-back reasoning joins first. Reasoning before words or at the end
+ * keeps its own row. */
+function attachThoughts(items: WorkItem[]): WorkItem[] {
+  const out: WorkItem[] = [];
+  // Cast, not an annotation: tsc 7 keeps the `= null` narrowing through the
+  // loop and reads `held` as `never` inside the spread.
+  let held = null as Extract<WorkItem, { kind: "thinking" }> | null;
+  for (const item of items) {
+    if (item.kind === "thinking") {
+      held = held ? { ...held, text: `${held.text}\n\n${item.text}`, cut: held.cut || item.cut } : item;
+      continue;
+    }
+    if (held && item.kind === "calls") {
+      out.push({ ...item, thought: { text: held.text, cut: held.cut } });
+      held = null;
+      continue;
+    }
+    if (held) out.push(held);
+    held = null;
+    out.push(item);
+  }
+  if (held) out.push(held);
+  return out;
+}
+
+function callItems(span: readonly TranscriptTurn[]): WorkItem[] {
   const items: WorkItem[] = [];
   const seen = new Map<string, number>();
   const unique = (key: string) => {
@@ -190,6 +225,69 @@ function workSummary(span: readonly TranscriptTurn[]): WorkSummary {
   };
 }
 
+/** A file the conversation's edits changed: its finished edits counted, and
+ * the lines they added and removed. */
+export interface EditedFile {
+  path: string;
+  edits: number;
+  added: number;
+  removed: number;
+  /** Its first finished edit in these turns made it a new file. */
+  created?: true;
+}
+
+/** The files the turns' finished edits changed, the last one edited first:
+ * what the desktop overview's Diffs lists. Failed and running edits are left
+ * out, as the work block's Diff button leaves them. */
+export function editedFiles(turns: readonly TranscriptTurn[]): EditedFile[] {
+  const files = new Map<string, EditedFile>();
+  for (const turn of turns) {
+    for (const step of turn.steps ?? []) {
+      const path = stepText(step);
+      if (!path || step.error || step.running || stepKind(step.tool) !== "edit") continue;
+      const was = files.get(path);
+      files.delete(path);
+      files.set(path, {
+        path,
+        edits: (was?.edits ?? 0) + 1,
+        added: (was?.added ?? 0) + (step.facts?.added ?? 0),
+        removed: (was?.removed ?? 0) + (step.facts?.removed ?? 0),
+        ...((was ? was.created : step.facts?.created) ? { created: true as const } : {}),
+      });
+    }
+  }
+  return [...files.values()].reverse();
+}
+
+/** A tool call the desktop overview lists under Actions: `block` is the key
+ * of the work block that draws it, where one does. */
+export interface ToolAction {
+  key: string;
+  block?: string;
+  step: TurnStep;
+}
+
+/** Tools that only look something up: no action of the chat's. */
+const LOOKUP = /^(?:toolsearch|tab_get_info)$|_(?:list|status|read|inbox|files|search|topics|runs?|alerts)$/;
+
+/** What the turns did beyond reading, searching, running and editing (the
+ * Files list and the shell lines show those): messages to other tabs, a new
+ * tab name, a push, any other tool that acts, oldest first. Look-ups and
+ * running calls are left out. */
+export function toolActions(turns: readonly TranscriptTurn[], blocks: readonly WorkBlock[]): ToolAction[] {
+  const actions: ToolAction[] = [];
+  let at = 0;
+  turns.forEach((turn, index) => {
+    while (at < blocks.length && blocks[at].last < index) at += 1;
+    const block = blocks[at] && blocks[at].first <= index ? blocks[at].key : undefined;
+    (turn.steps ?? []).forEach((step, n) => {
+      if (step.running || stepKind(step.tool) !== "other" || LOOKUP.test(step.tool.toLowerCase())) return;
+      actions.push({ key: `${turn.key}:${n}`, block, step });
+    });
+  });
+  return actions;
+}
+
 /** The block each turn index starts, and the indexes a block covers past its
  * first: what a chat skips while it maps its turns. */
 export function blockIndex(blocks: readonly WorkBlock[]): { starts: ReadonlyMap<number, WorkBlock>; inside: ReadonlySet<number> } {
@@ -228,7 +326,8 @@ export function stepDuration(ms: number | undefined): string {
 }
 
 /** Whether a row has detail to open: an output, hits or an error, a
- * command, or a folded run's own calls. */
+ * command, a whole output to read, a folded run's own calls, or the
+ * reasoning that led to it. */
 export function hasDetail(item: Extract<WorkItem, { kind: "calls" }>): boolean {
-  return item.steps.length > 1 || item.steps.some((step) => !!step.facts?.detail || !!step.facts?.command);
+  return item.steps.length > 1 || !!item.thought || item.steps.some((step) => !!step.facts?.detail || !!step.facts?.command || !!step.facts?.full);
 }

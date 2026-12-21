@@ -1359,7 +1359,7 @@ html:is([data-steer="panes"], [data-steer="scroll"]) .focus-frame {
    center panel clips the spread to itself. Nothing here animates. */
 /* The header's contents fade, not the bar: its fill stays solid, which the
    fullscreen header floating over the panes depends on. */
-html:is([data-steer="panes"], [data-steer="tabs"], [data-steer="scroll"]) .app-header > * {
+html:is([data-steer="panes"], [data-steer="tabs"], [data-steer="scroll"]) :is(.app-header, .app-statusbar) > * {
   opacity: 0.4;
 }
 html[data-steer="scroll"] .side-panel.open {
@@ -1377,7 +1377,7 @@ html[data-steer="scroll"] .focus-frame::before {
   box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--bg-main) 65%, transparent);
 }
 html[data-steer-region="side"] .side-panel.open,
-html[data-steer-region="header"] .app-header,
+html[data-steer-region="header"] :is(.app-header, .app-statusbar),
 html[data-steer-region="chrome"] .root-console-backdrop .root-overlay-bar:not(.root-overlay-subbar),
 html[data-steer-region="chrome"] .detached-titlebar,
 html[data-steer-region="overlay"] .steer-layer,
@@ -2627,16 +2627,222 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
    the pane's hint cards (z-index 5), so an Undo-clear or sign-in card still
    shows over it. App surface, explicit ink. */
 .terminal-reader {
+  /* One open page: the chat stands on it without boxes, across the pane's
+     whole width (the user's call, 2026-12-18: no centred column), with the
+     message box and the facts under it. `--reader-margin` is the extra inset
+     the Reader's rows read (`var(--reader-margin, 0px)`); it stays 0 so the
+     chat, the composer and the facts use the full width. */
+  --reader-page: var(--bg-panel);
+  --reader-bubble: color-mix(in srgb, var(--accent) 12%, var(--reader-page));
+  --reader-text: calc(var(--text-base) * 1.1);
+  --reader-overview: 300px;
+  --reader-margin: 0px;
   position: absolute;
   inset: 0;
   z-index: 4;
   display: flex;
   flex-direction: column;
   color: var(--text-primary);
-  background: color-mix(in srgb, var(--text-primary) 4%, var(--bg-main));
+  background: var(--reader-page);
   font-family: var(--font-sans);
   font-size: var(--text-md);
 }
+.terminal-reader.has-overview { padding-right: var(--reader-overview); }
+/* The chat scrolls at the pane's edge, past the overview standing on it. */
+.terminal-reader.has-overview .terminal-reader-list {
+  margin-right: calc(-1 * var(--reader-overview));
+  padding-right: var(--reader-overview);
+}
+/* The session beside a wide chat (`ReaderOverview`): on the page itself, no
+   panel of its own, clear of the chat's scrollbar. */
+.reader-overview {
+  position: absolute;
+  inset: 0 14px 0 auto;
+  z-index: 2;
+  box-sizing: border-box;
+  width: calc(var(--reader-overview) - 14px);
+  overflow-y: auto;
+  padding: 24px 10px var(--space-4) 0;
+  font-size: var(--text-base);
+}
+.reader-overview-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 24px;
+  margin-bottom: var(--space-1);
+}
+.reader-overview-head > button { margin-left: auto; }
+.reader-overview :is(h2, h3) {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.reader-overview section { margin-top: 22px; }
+.reader-overview h3 { margin-bottom: var(--space-1); }
+.reader-overview-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 var(--space-2) 0 24px;
+  font: inherit;
+  text-align: left;
+  color: var(--text-secondary);
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: var(--cur-pointer, pointer);
+}
+.reader-overview-row > .reader-overview-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reader-overview-row > small {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-md);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+.reader-overview-row > .app-icon {
+  position: absolute;
+  left: 2px;
+  color: var(--text-muted);
+}
+.reader-overview-row:hover:not(:disabled) { color: var(--text-primary); background: var(--bg-hover); }
+.reader-overview-row:disabled { opacity: 0.7; cursor: var(--cur-default, default); }
+.reader-overview-row.more { color: var(--text-muted); }
+/* The file the Data tab's viewer shows: the file tree's soft accent fill. */
+.reader-overview-row.active, .reader-overview-row.active:hover { color: var(--text-primary); background: var(--accent-soft); }
+.reader-overview-lines > .added { color: var(--success); }
+.reader-overview-lines > .removed { color: var(--danger); }
+/* The Files groups: changed, read, mentioned, each in its theme colour
+   (`--chat-file-*`, themes.css) on its heading's dot and its rows' edge. */
+.reader-overview-group { --chat-file: var(--chat-file-mentioned); margin-top: var(--space-2); }
+.reader-overview-group.created { --chat-file: var(--chat-file-created); }
+.reader-overview-group.changed { --chat-file: var(--chat-file-changed); }
+.reader-overview-group.read { --chat-file: var(--chat-file-read); }
+.reader-overview-files > h3 { display: flex; align-items: center; gap: var(--space-2); }
+.reader-overview-group > h4 { margin: 0 0 2px; }
+.reader-overview-group > h4 > button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--chat-file);
+  text-align: left;
+  cursor: var(--cur-pointer, pointer);
+}
+.reader-overview-group > h4 > button > .app-icon { flex: none; color: var(--text-muted); }
+.reader-overview-group > h4 > button:hover > .app-icon { color: var(--text-primary); }
+.reader-overview-group > h4 > button > i { width: 7px; height: 7px; border-radius: 50%; background: var(--chat-file); }
+.reader-overview-group > h4 > button > small { font-weight: 500; font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.reader-overview-group > .reader-overview-row {
+  border-left: 2px solid var(--chat-file);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+.reader-overview-group > .reader-overview-row.more { border-left-color: transparent; }
+/* An edited file: the name opens the file, its lines open Diffs at it. */
+.reader-overview-group > .reader-overview-split {
+  display: flex;
+  align-items: stretch;
+  border-left: 2px solid var(--chat-file);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+.reader-overview-split > .reader-overview-row { flex: 1 1 auto; min-width: 0; border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
+.reader-overview-split > .reader-overview-lines {
+  flex: none;
+  padding: 0 var(--space-2);
+  font: inherit;
+  font-size: var(--text-md);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: var(--cur-pointer, pointer);
+}
+.reader-overview-split > .reader-overview-lines:hover { background: var(--bg-hover); }
+/* Actions: the chat's tool actions, folded at first under a heading that
+   opens them. */
+.reader-overview-actions > h3 { display: flex; align-items: center; gap: var(--space-2); }
+.reader-overview-actions > h3 > button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: var(--cur-pointer, pointer);
+}
+.reader-overview-actions > h3 > button:hover { color: var(--text-primary); }
+.reader-overview-actions > h3 > button > small { font-weight: 500; font-variant-numeric: tabular-nums; }
+.reader-overview-actions > .reader-overview-row.error > .app-icon { color: var(--danger); }
+/* The prompts on one line through time; the one being read opens onto the
+   headings of its answer. */
+.reader-overview-line { position: relative; }
+.reader-overview-line::before {
+  content: "";
+  position: absolute;
+  left: 9px;
+  top: 15px;
+  bottom: 15px;
+  width: 1px;
+  background: var(--border-color);
+}
+.reader-overview-row.prompt::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--border-color);
+}
+.reader-overview-row.prompt.active { color: var(--text-primary); font-weight: 600; }
+.reader-overview-row.prompt.active::before {
+  background: var(--accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, var(--reader-page));
+}
+.reader-overview-row.heading { min-height: 27px; color: var(--text-muted); }
+.reader-overview-row.heading.active { color: var(--accent); font-weight: 500; }
+.reader-overview-open {
+  position: absolute;
+  top: 8px;
+  right: 14px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px var(--space-2);
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  background: var(--reader-page);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-full);
+  cursor: var(--cur-pointer, pointer);
+}
+.reader-overview-open:hover { color: var(--text-primary); background: var(--bg-hover); }
 /* The list and the prompt pinned over its top. */
 .terminal-reader-stream {
   position: relative;
@@ -2660,27 +2866,22 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
 .terminal-reader-turns {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
   box-sizing: border-box;
   min-height: 100%;
-  padding: 14px 18px;
+  padding: 24px calc(var(--reader-margin, 0px) + 18px + min(var(--reader-margin, 0px), 18px));
 }
-/* An answer is a card: `--bg-elevated` with a `--border-subtle` rim on the
-   chat's slightly shaded ground; a prompt is a soft accent wash without a rim
-   (2026-11-04: a grey-filled, rimmed answer beside an accent-rimmed prompt read
-   heavier than the words). The plain dark/light pair keep the ink tint below,
-   since they give `--bg-elevated` the page's own colour and an answer would
-   sink into the chat. The chat sits a shade off the page, each
-   bubble a shade further with a visible rim; the mobile Focus chat's tail
-   corners say whose it is, and a prompt opens its exchange with more air
-   above it than the bubbles inside one. Static shadow token only. */
+/* An answer is plain text on the page, its time and buttons under it; a prompt
+   is a soft accent bubble at the right with its time on the last line. Only a
+   plan keeps a frame. */
 .terminal-reader-turn {
   position: relative;
-  max-width: min(760px, 82%);
-  padding: var(--space-2) var(--space-3) 18px;
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-1);
-  line-height: 1.45;
+  box-sizing: border-box;
+  max-width: min(680px, 82%);
+  padding: 9px var(--space-4);
+  border-radius: var(--radius-lg);
+  font-size: var(--reader-text);
+  line-height: 1.6;
   overflow-wrap: anywhere;
 }
 .terminal-reader-turn > p {
@@ -2696,12 +2897,19 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
 }
 .terminal-reader-turn.user {
   align-self: flex-end;
-  border-bottom-right-radius: 4px;
-  background: color-mix(in srgb, var(--accent) 12%, var(--bg-main));
-  border: 1px solid transparent;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 14px;
+  border-bottom-right-radius: 5px;
+  background: var(--reader-bubble);
 }
+/* Its words and its time share a line while they fit one; pictures, hints and
+   buttons take lines of their own. */
+.terminal-reader-turn.user:not(.terminal-reader-pinned-prompt) > :not(.markdown-body, p, .terminal-reader-time) { flex: 0 0 100%; }
+.terminal-reader-turn.user > :is(.markdown-body, p) { min-width: 0; }
 .terminal-reader-turns > .terminal-reader-turn.user:not(:first-child) {
-  margin-top: 14px;
+  margin-top: var(--space-4);
 }
 .terminal-reader-turns > .terminal-reader-turn.user + .terminal-reader-turn.user {
   margin-top: 0;
@@ -2727,8 +2935,6 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
 }
 .terminal-reader-continue:hover,
 .terminal-reader-continue:focus-visible { color: var(--text-primary); background: var(--bg-hover); }
-/* Room for the button, the origin mark and the time under a one-word prompt. */
-.terminal-reader-turn:has(.terminal-reader-continue) { min-width: 108px; box-sizing: border-box; }
 /* Where the prompt was sent from (`PromptOriginMark`): the desktop's or a
    phone's icon before the time, its tooltip naming the phone. */
 .terminal-reader-origin {
@@ -2743,16 +2949,17 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
 /* The files a prompt sent from the phone (`ReaderInbox`, the phone's
    `InboxAlbum`): pictures as one album above the words, other files as slim
    cards. Built from the theme's tokens; the markup and class names are the
-   phone's, so the two stay one component. */
+   phone's, so the two stay one component. In a prompt bubble each album
+   stands in a full-width row (`.terminal-reader-album-row`, `ReaderPromptBody`)
+   while the album keeps a picture's width: a long prompt never stretches it,
+   and a caption never wraps in beside it onto the picture's bottom edge. */
 .terminal-reader-turn .inbox-album {
   display: grid;
   gap: 4px;
   width: min(300px, 60vw);
-  margin-bottom: 6px;
+  max-width: 100%;
 }
-.terminal-reader-turn .inbox-album:last-child {
-  margin-bottom: 0;
-}
+.terminal-reader-turn.user.with-files { row-gap: 8px; }
 /* An answer's pictures and PDFs (`ReaderAnswerFiles`) sit under its words. */
 .terminal-reader-turn.agent .inbox-album {
   margin: 6px 0 0;
@@ -2856,42 +3063,35 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
   margin-top: 6px;
 }
 .terminal-reader-turn.agent {
-  align-self: flex-start;
-  border-bottom-left-radius: 4px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
+  align-self: stretch;
+  max-width: 100%;
+  padding: 0;
+  border-radius: 0;
 }
 .terminal-reader-turn.agent.plan {
-  border-color: var(--accent-secondary);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--accent-secondary);
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
 }
-/* Plain Dark / Plain Light / System (follow OS — marked by
-   `data-theme-pick`, since it paints as Fancy Dark or Fancy Light) give the
-   bubbles their own ink and rim and no shadow; the corners are the base rule's
-   (they were octagons until 2026-11-02). */
-[data-theme="dark"] .terminal-reader-turn,
-[data-theme="light"] .terminal-reader-turn,
-[data-theme-pick="system"] .terminal-reader-turn {
-  border: 1px solid var(--turn-rim);
-  box-shadow: none;
-  background: var(--turn-fill);
+/* Under an answer: copy it, go on from it, who wrote it and when. */
+.terminal-reader-byline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 0 -4px;
+  font-size: var(--text-md);
+  color: var(--text-muted);
 }
-[data-theme="dark"] .terminal-reader-turn.user,
-[data-theme="light"] .terminal-reader-turn.user,
-[data-theme-pick="system"] .terminal-reader-turn.user {
-  --turn-fill: color-mix(in srgb, var(--accent) 24%, var(--bg-main));
-  --turn-rim: color-mix(in srgb, var(--accent) 55%, transparent);
+.terminal-reader-byline > strong { margin-right: -3px; font-weight: 400; }
+.terminal-reader-byline > strong::after { content: " ·"; }
+.terminal-reader-byline .terminal-reader-continue { margin: 0; padding: 4px; }
+:is(.terminal-reader-turn, .terminal-reader-byline) > .terminal-reader-time {
+  position: static;
+  font-size: var(--text-md);
 }
-[data-theme="dark"] .terminal-reader-turn.agent,
-[data-theme="light"] .terminal-reader-turn.agent,
-[data-theme-pick="system"] .terminal-reader-turn.agent {
-  --turn-fill: color-mix(in srgb, var(--text-primary) 9%, var(--bg-main));
-  --turn-rim: color-mix(in srgb, var(--text-primary) 18%, transparent);
-}
-[data-theme="dark"] .terminal-reader-turn.agent.plan,
-[data-theme="light"] .terminal-reader-turn.agent.plan,
-[data-theme-pick="system"] .terminal-reader-turn.agent.plan {
-  --turn-rim: var(--accent-secondary);
-}
+.terminal-reader-turn.user > .terminal-reader-time { margin-left: auto; }
+.terminal-reader-turn.agent > .terminal-reader-time { display: block; margin-top: 10px; }
 /* The prompt an answer at the top belongs to, pinned there once its bubble
    has scrolled away — the user bubble itself (the plain themes included), two
    lines at most; a click scrolls back to the whole of it. As the phone's
@@ -2899,12 +3099,11 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
 .terminal-reader-turn.terminal-reader-pinned-prompt {
   position: absolute;
   top: 8px;
-  right: 22px;
+  right: calc(var(--reader-margin, 0px) + 18px + min(var(--reader-margin, 0px), 18px));
   z-index: 1;
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  max-width: min(760px, calc(100% - 44px));
+  flex-wrap: nowrap;
+  max-width: min(680px, calc(100% - 44px));
+  border: none;
   padding: 6px var(--space-3);
   color: inherit;
   font: inherit;
@@ -2932,7 +3131,7 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
    line on the agent's side; opened, the text under a thin rule. */
 .terminal-reader-thinking {
   align-self: flex-start;
-  max-width: min(760px, 82%);
+  max-width: 100%;
   color: var(--text-secondary);
   font-size: var(--text-sm);
 }
@@ -2955,7 +3154,7 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
    running call's spinner stops under software paint. */
 .work-block {
   align-self: stretch;
-  max-width: min(900px, 100%);
+  max-width: 100%;
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
   background: color-mix(in srgb, var(--bg-elevated) 45%, var(--bg-main));
@@ -2995,6 +3194,19 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
 .work-block .added { color: var(--success); }
 .work-block .removed, .work-block .bad { color: var(--danger); }
 .work-block-fill { flex: 1 1 auto; min-width: 0; }
+.work-block-only {
+  padding: 0 4px;
+  margin: 0 -4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: var(--cur-pointer, pointer);
+}
+.work-block-only:hover { text-decoration: underline; }
+.work-block-only[aria-pressed="true"] { background: color-mix(in srgb, var(--text-muted) 18%, transparent); color: var(--text-primary); }
+.work-block-only.bad[aria-pressed="true"] { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
 .work-block-now {
   min-width: 0;
   overflow: hidden;
@@ -3032,6 +3244,9 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
   outline: none;
 }
 .work-block-row:hover { background: color-mix(in srgb, var(--bg-elevated) 70%, transparent); }
+.work-block-row.openable { cursor: var(--cur-pointer, pointer); }
+.work-block-thought-mark { flex: none; display: inline-flex; margin-left: -4px; color: var(--text-muted); }
+.work-block-thought-mark svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .work-block-row:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); }
 .work-block-icon {
   flex: none;
@@ -3090,6 +3305,24 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
   overflow-wrap: anywhere;
 }
 .work-block-command { color: var(--text-primary); }
+.work-block-detail.whole { max-height: 32em; }
+.work-block-whole {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  margin: -2px 6px 6px 34px;
+  font-size: var(--text-xs, 11px);
+}
+.work-block-whole-toggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: var(--cur-pointer, pointer);
+}
+.work-block-whole-toggle:hover { text-decoration: underline; }
+.work-block-whole-toggle:disabled { color: var(--text-muted); cursor: var(--cur-default, default); text-decoration: none; }
 .work-block-group {
   margin: 0 6px 6px 34px;
   padding: 0 0 0 var(--space-3);
@@ -3111,25 +3344,6 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
 }
 .work-block-text { padding: 4px 6px 4px 34px; color: var(--text-primary); }
 .work-block-dropped { padding: 3px 6px 3px 34px; color: var(--text-muted); font-size: var(--text-xs, 11px); }
-/* The dock's working chip names the call at work; a click opens its block. */
-button.terminal-reader-working-step {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: var(--cur-pointer, pointer);
-}
-button.terminal-reader-working-step:hover { color: var(--text-primary); text-decoration: underline; }
-.terminal-reader-working-step > b { font-weight: 600; }
-.terminal-reader-agent-dock-working > button.terminal-reader-working-step {
-  flex: 0 100 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 /* The model a turn's final answer ran on, where it differs from the turn before. */
 .terminal-reader-model-chip {
   display: block;
@@ -3146,6 +3360,46 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--accent-secondary);
+}
+/* An answer reads as text, not as a document viewer's page: headings in the
+   page's ink at a calm size, without rules or markers, code on a quiet chip,
+   the same in every theme. */
+.terminal-reader-turn .markdown-body.terminal-reader-md { padding: 0; font-size: inherit; line-height: inherit; }
+.terminal-reader-turn .markdown-body.terminal-reader-md :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1.6em 0 0.45em;
+  padding: 0;
+  border: none;
+  color: var(--text-primary);
+  font-size: 1em;
+  line-height: 1.35;
+}
+.terminal-reader-turn .markdown-body.terminal-reader-md h1 { font-size: 1.3em; }
+.terminal-reader-turn .markdown-body.terminal-reader-md h2 { font-size: 1.18em; }
+.terminal-reader-turn .markdown-body.terminal-reader-md h3 { font-size: 1.08em; }
+.terminal-reader-turn .markdown-body.terminal-reader-md h3::before { content: none; }
+.terminal-reader-turn .markdown-body.terminal-reader-md > :first-child { margin-top: 0; }
+.terminal-reader-turn .markdown-body.terminal-reader-md li { margin: 0.35em 0; }
+.terminal-reader-turn .markdown-body.terminal-reader-md li::marker { color: var(--text-muted); }
+.terminal-reader-turn .markdown-body.terminal-reader-md pre { box-shadow: none; border-color: var(--border-subtle); }
+.terminal-reader-turn .markdown-body.terminal-reader-md :not(pre, .file-link-host) > code:not(.file-link-host) {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+}
+.terminal-reader-turn .markdown-body.terminal-reader-md table { border-color: var(--border-subtle); box-shadow: none; }
+.terminal-reader-turn .markdown-body.terminal-reader-md :is(th, td) { border-width: 0 0 1px; border-color: var(--border-subtle); }
+.terminal-reader-turn .markdown-body.terminal-reader-md tbody tr:last-child > td { border-bottom: none; }
+.terminal-reader-turn .markdown-body.terminal-reader-md tbody tr { background: none; }
+.terminal-reader-turn .markdown-body.terminal-reader-md thead th {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-primary) 4%, transparent);
+}
+.terminal-reader-turn .markdown-body.terminal-reader-md blockquote {
+  padding: 2px 0 2px var(--space-4);
+  border: none;
+  border-left: 3px solid var(--border-color);
+  border-radius: 0;
+  background: none;
+  color: var(--text-secondary);
 }
 .terminal-reader-md > :first-child { margin-top: 0; }
 .terminal-reader-md > :last-child { margin-bottom: 0; }
@@ -3275,12 +3529,14 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
    stands out, and a leave-the-app arrow after; on a line of its own a chip —
    globe, then the host and path (or the label, its host greyed after it).
    Opening always asks first (`onOpenUrl`). Nothing animates. */
-.terminal-reader-md {
+.terminal-reader-md,
+.terminal-reader-question {
   --web-link-icon-out: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 4h6v6'/%3E%3Cpath d='M20 4l-9 9'/%3E%3Cpath d='M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5'/%3E%3C/svg%3E");
   --web-link-icon-globe: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M3 12h18'/%3E%3Cpath d='M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18z'/%3E%3C/svg%3E");
 }
 .markdown-body.terminal-reader-md .web-link,
-.markdown-body.terminal-reader-md .md-link[data-app-link] {
+.markdown-body.terminal-reader-md .md-link[data-app-link],
+.terminal-reader-question .web-link {
   color: var(--accent);
   text-decoration: underline;
   text-decoration-color: var(--accent);
@@ -3291,13 +3547,15 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   cursor: var(--cur-pointer, pointer);
 }
 .markdown-body.terminal-reader-md .web-link:hover,
-.markdown-body.terminal-reader-md .md-link[data-app-link]:hover {
+.markdown-body.terminal-reader-md .md-link[data-app-link]:hover,
+.terminal-reader-question .web-link:hover {
   text-decoration-thickness: 2.5px;
   background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 .terminal-reader-md .web-link .web-link-scheme,
 .terminal-reader-md .web-link .web-link-path { color: var(--text-secondary); }
-.terminal-reader-md .web-link::after {
+.terminal-reader-md .web-link::after,
+.terminal-reader-question .web-link::after {
   content: "";
   display: inline-block;
   width: 0.8em;
@@ -3571,6 +3829,9 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
    card's tile, its pill or the done pill. */
 .terminal-reader-subagent .tab-status-mark,
 .terminal-reader-agent-pill .tab-status-mark { --tab-status-color: var(--status-done); }
+/* A helper waiting on the user's answer: the decision mark, in the decision colour. */
+.terminal-reader-agent-pill.asking .tab-status-mark,
+.terminal-reader-subagent-list button.asking .tab-status-mark { --tab-status-color: var(--status-decision); }
 .terminal-reader-subagent-chevron {
   flex: none;
   font-size: var(--text-lg, 1.1rem);
@@ -3710,7 +3971,7 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 14px;
+  padding: 10px calc(var(--reader-margin, 0px) + 14px);
   font-size: var(--text-sm);
   color: var(--text-secondary);
   border-top: 1px solid var(--border-subtle);
@@ -3821,28 +4082,36 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-  padding: 6px 18px;
+  padding: 6px calc(var(--reader-margin, 0px) + 18px);
 }
 .terminal-reader-agent-dock:empty { display: none; }
-/* The dock floats over the chat's bottom edge from this zero-height anchor, so
-   it coming and going with every turn never resizes the chat's scroller; the
-   turns keep its height free at their end, so the newest line is never under
-   it once scrolled to the bottom. The fill is the Reader's own. */
-.terminal-reader-agent-dock-anchor {
-  position: relative;
-  flex: none;
-  height: 0;
-  z-index: 3;
-}
-.terminal-reader-agent-dock-anchor > .terminal-reader-agent-dock {
-  position: absolute;
-  left: 0;
-  right: 0;
+/* The dock's slot: the chat's last row, sticky at the scroller's bottom edge,
+   so it sits right under the newest work block in a short chat and stays in
+   sight over the chat's bottom when scrolled up. The slot holds the dock's
+   height with or without a turn running, so it coming and going never moves
+   what the user reads. It reaches across the turns' side padding; empty, it
+   lets presses through to the chat under it. The fill is the Reader's own. */
+.terminal-reader-agent-dock-slot {
+  position: sticky;
   bottom: 0;
-  background: color-mix(in srgb, var(--text-primary) 4%, var(--bg-main));
+  z-index: 3;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 48px;
+  margin: 0 calc(-1 * (var(--reader-margin, 0px) + 18px + min(var(--reader-margin, 0px), 18px))) -24px;
+  pointer-events: none;
 }
-.terminal-reader:has(> .terminal-reader-agent-dock-anchor) .terminal-reader-turns {
-  padding-bottom: 54px;
+.terminal-reader-agent-dock-slot > .terminal-reader-agent-dock {
+  flex: 1 0 auto;
+  background: var(--reader-page);
+  pointer-events: auto;
+}
+/* The Subagents list opens down when the chat above has no room for it
+   (`ReaderSubagentDock`). */
+.terminal-reader-agents-done .terminal-reader-subagent-list.below {
+  top: calc(100% + 6px);
+  bottom: auto;
 }
 /* The stream's working row, minus its stream-only layout. It keeps its width
    while there is room; in a narrow pane its words ellipsise (the facts first)
@@ -4033,16 +4302,15 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
 .terminal-reader.panel-open:not(.dock-open) :is(.terminal-reader-facts-wrap, .terminal-reader-chips) {
   display: none;
 }
-.terminal-reader.panel-open:not(.dock-open) .terminal-reader-composer {
-  padding: 8px 14px;
-  border-top: 1px solid var(--border-subtle);
-}
+.terminal-reader.panel-open .terminal-reader-composer { border-top: 1px solid var(--border-subtle); }
+.terminal-reader.panel-open:not(.dock-open) .terminal-reader-composer { padding: 8px 14px; }
 .terminal-reader.panel-open:not(.dock-open) .terminal-reader-input textarea {
   min-height: 34px;
   max-height: 34px;
   padding: 7px 72px 7px 12px;
   overflow: hidden;
   border-radius: var(--radius);
+  box-shadow: none;
 }
 .terminal-reader.panel-open:not(.dock-open) .terminal-reader-input::before { content: none; }
 .terminal-reader.panel-open:not(.dock-open) .terminal-reader-send { right: 4px; bottom: 3px; }
@@ -4075,8 +4343,7 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   white-space: nowrap;
 }
 .terminal-reader-dock-status > button { flex: none; margin-left: auto; }
-.terminal-reader-dock-status + .terminal-reader-dock > .terminal-reader-facts-wrap:first-child,
-.terminal-reader.panel-open:not(.dock-open) .terminal-reader-dock-status + .terminal-reader-dock .terminal-reader-composer {
+.terminal-reader.panel-open .terminal-reader-dock-status + .terminal-reader-dock .terminal-reader-composer {
   border-top: none;
 }
 /* The dock's untested pill: top right in the open box, left of the mic at rest. */
@@ -4103,6 +4370,9 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
    ink, a narrower column of bubbles. */
 .reader-side-chat {
   --prompt-strip-h: 36px;
+  --reader-page: var(--bg-panel);
+  --reader-bubble: color-mix(in srgb, var(--accent) 12%, var(--reader-page));
+  --reader-text: var(--text-base);
   position: absolute;
   inset: 0;
   z-index: 20;
@@ -4110,7 +4380,7 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   flex-direction: column;
   min-height: 0;
   color: var(--text-primary);
-  background: color-mix(in srgb, var(--text-primary) 4%, var(--bg-main));
+  background: var(--reader-page);
   font-family: var(--font-sans);
   font-size: var(--text-md);
 }
@@ -4141,8 +4411,8 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   display: flex;
   flex-direction: column;
 }
-.reader-side-chat-body .terminal-reader-turns { padding: 10px; }
-.reader-side-chat-body .terminal-reader-turn { max-width: 94%; }
+.reader-side-chat-body .terminal-reader-turns { padding: var(--space-3); }
+.reader-side-chat-body .terminal-reader-turn.user { max-width: 94%; }
 .terminal-changes-body { display: flex; flex: 1; min-height: 0; }
 .terminal-changes-body > .terminal-changes-files {
   width: clamp(160px, 22%, 260px);
@@ -4152,7 +4422,10 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   background: var(--bg-subtle);
 }
 .terminal-changes-body > .terminal-changes-list { min-width: 0; }
-/* The Files tab: the picked file's viewer beside the list. */
+/* The Data tab: the picked file's viewer, its list on the right like the
+   Chat's overview (the Diffs tab keeps its list on the left). */
+.terminal-files > .terminal-changes-body { flex-direction: row-reverse; }
+.terminal-files > .terminal-changes-body > .terminal-changes-files { border-right: none; border-left: 1px solid var(--border-subtle); }
 .terminal-files-viewer { position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .terminal-files-viewer > .file-viewer { flex: 1 1 auto; min-height: 0; }
 /* ‹ › on the viewer's edges step through the file list; n / N under them.
@@ -4268,6 +4541,8 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
 @media (max-width: 600px) {
   .terminal-changes-body { flex-direction: column; }
   .terminal-changes-body > .terminal-changes-files { width: auto; max-height: 25%; border-right: none; border-bottom: 1px solid var(--border-subtle); }
+  .terminal-files > .terminal-changes-body { flex-direction: column; }
+  .terminal-files > .terminal-changes-body > .terminal-changes-files { border-left: none; }
 }
 .terminal-changes-head {
   flex: none;
@@ -4309,7 +4584,9 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   overflow-y: auto;
   border-bottom: 1px solid var(--border-subtle);
 }
-.terminal-changes-files button {
+/* Not the Files groups' rows (`ReaderFileGroups`): those keep the Chat
+   overview's look in the Data column too. */
+.terminal-changes-files button:not(.reader-file-groups button) {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -4324,9 +4601,9 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
 }
 /* Rows read as the side panel's file tree (.file-entry): a soft accent fill
    for the picked one, no edge bar (a bar on a rounded row bends). */
-.terminal-changes-files button:hover { background: var(--pill-hover-bg); }
-.terminal-changes-files button.active,
-.terminal-changes-files button.active:hover { background: var(--accent-soft); }
+.terminal-changes-files button:not(.reader-file-groups button):hover { background: var(--pill-hover-bg); }
+.terminal-changes-files button.active:not(.reader-file-groups button),
+.terminal-changes-files button.active:not(.reader-file-groups button):hover { background: var(--accent-soft); }
 .terminal-changes-files small { color: var(--text-muted); }
 /* The Files tab's column: a Files group and a Links group (headed only once both exist). */
 .terminal-files-group { display: flex; flex-direction: column; gap: 2px; }
@@ -4437,7 +4714,7 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   display: flex;
   flex-direction: column;
   min-width: 0;
-  background: color-mix(in srgb, var(--text-primary) 4%, var(--bg-main));
+  background: var(--reader-page);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius);
 }
@@ -4606,9 +4883,8 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   display: flex;
   align-items: flex-end;
   gap: 8px;
-  padding: 10px 14px;
-  border-top: 1px solid var(--border-subtle);
-  background: var(--bg-panel);
+  padding: var(--space-2) calc(var(--reader-margin, 0px) + 18px) var(--space-1);
+  background: var(--reader-page);
 }
 /* The phone composer's Plan / Goal / Clear / Commit chips, at the facts row's
    end (`.terminal-reader-facts-chips`), or a row over the text box where
@@ -4622,12 +4898,14 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
 }
 /* Flat chips (2026-11-04): a soft fill, no outline, the button radius. */
 .terminal-reader-chip {
+  flex: none;
   padding: 2px 8px;
+  white-space: nowrap;
   font: inherit;
   font-size: var(--text-sm);
   font-weight: 500;
   color: var(--text-secondary);
-  background: var(--bg-subtle);
+  background: none;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   cursor: var(--cur-pointer, pointer);
@@ -4701,6 +4979,11 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   border-radius: var(--radius);
 }
 /* Focus is the accent edge plus a soft static ring (no blur, never animated). */
+.terminal-reader-composer textarea {
+  font-size: var(--reader-text);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-2);
+}
 .terminal-reader-composer textarea:focus,
 .terminal-changes-notebox textarea:focus {
   outline: none;
@@ -4911,9 +5194,18 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
 .reader-side-chat-switch > button:hover { color: var(--text-primary); }
 .reader-side-chat-switch > button[aria-pressed="true"] { background: var(--bg-input); color: var(--accent); box-shadow: var(--shadow-1); }
 .reader-side-chat-switch svg { width: 16px; height: calc(1em * 1.25); fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
-/* Chat ⇄ Terminal in one pill: the mark says a click flips it. */
+/* Chat ⇄ Terminal in one pill: both words always shown (the pill keeps its
+   width), the current one in the pill's ink, the other muted until hovered;
+   the mark between says a click flips it. */
 .reader-view-tabs > .reader-view-flip { display: inline-flex; align-items: center; gap: 5px; }
 .reader-view-flip-mark { font-size: 0.85em; line-height: 1; color: var(--text-muted); }
+/* Each word holds the width of its bold self (the hidden copy), so neither
+   word nor the mark moves when the weight changes hands. */
+.reader-view-flip-word { display: inline-grid; justify-items: center; color: var(--text-muted); font-weight: 400; }
+.reader-view-flip-word::after { content: attr(data-word); height: 0; overflow: hidden; visibility: hidden; font-weight: 500; }
+.reader-view-flip-word.current { color: inherit; font-weight: 500; }
+.reader-view-flip[aria-selected="true"]:hover .reader-view-flip-word:not(.current),
+.reader-view-flip[aria-selected="true"]:focus-visible .reader-view-flip-word:not(.current) { color: var(--accent); }
 .reader-topbar .prompt-strip-reader { border-color: transparent; border-radius: var(--radius); }
 .reader-topbar .prompt-strip-panel { top: calc(100% + 6px); bottom: auto; height: min(560px, 65vh); max-height: 65vh; }
 .reader-topbar .prompt-strip-panel:not(:has(.prompt-strip-list)):not(.reader-chats-panel) { height: auto; }
@@ -4929,10 +5221,9 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
    at the chip row's right end, and the Commit menu opens up from there. */
 .terminal-reader-chip-actions { display: inline-flex; align-items: center; gap: 6px; position: relative; margin-left: auto; }
 .terminal-reader-chip-actions .terminal-reader-commit-menu { left: auto; right: 0; }
-:is(.terminal-reader.card-composer, .reader-side-chat-body) .terminal-reader-composer { border-top: none; padding: var(--space-2) 18px 18px; }
-:is(.terminal-reader.card-composer, .reader-side-chat-body) .terminal-reader-input textarea { padding: var(--space-3) 72px 42px 14px; min-height: 108px; }
+:is(.terminal-reader.card-composer, .reader-side-chat-body) .terminal-reader-input textarea { padding: var(--space-3) 72px 46px 18px; min-height: 108px; }
 /* `right` leaves the mic and Send their corner; Clear/Commit end beside them. */
-:is(.terminal-reader.card-composer, .reader-side-chat-body) .terminal-reader-chips { position: absolute; bottom: 30px; left: 32px; right: 104px; z-index: 1; width: auto; }
+:is(.terminal-reader.card-composer, .reader-side-chat-body) .terminal-reader-chips { position: absolute; bottom: 15px; left: calc(var(--reader-margin, 0px) + 28px); right: calc(var(--reader-margin, 0px) + 104px); z-index: 1; width: auto; }
 /* The chips sit over the box's bottom padding; a long draft scrolls its lines
    through that padding, so a strip in the box's own colour hides them there
    (before the textarea in the DOM, so Send and the mic stay above it). */
@@ -4942,34 +5233,55 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   left: 1px;
   right: 14px;
   bottom: 1px;
-  height: 42px;
+  height: 44px;
   background: var(--bg-input);
-  border-bottom-left-radius: 14px;
+  border-bottom-left-radius: calc(var(--radius-lg) - 1px);
   pointer-events: none;
 }
 :is(.terminal-reader.card-composer, .reader-side-chat-body) .terminal-reader-send { right: 10px; bottom: 10px; }
 :is(.terminal-reader.card-composer, .reader-side-chat-body) .terminal-reader-mic { right: 42px; bottom: 12px; }
+/* A narrow pane leaves the chips inside the box too little room (labels broke
+   onto two lines and crowded the mic): there they move to a row of their own
+   over the box, wrapping whole chips, and the box drops the strip it kept for
+   them. */
+:is(.terminal-reader.card-composer, .reader-side-chat-body) .terminal-reader-composer { container: reader-composer / inline-size; }
+@container reader-composer (max-width: 560px) {
+  :is(.terminal-reader.card-composer, .reader-side-chat-body) .terminal-reader-chips {
+    position: static;
+    flex: 0 0 100%;
+    flex-wrap: wrap;
+    row-gap: 6px;
+    width: 100%;
+  }
+  :is(.terminal-reader.card-composer, .reader-side-chat-body) .terminal-reader-input textarea {
+    padding: var(--space-2) 72px var(--space-2) 14px;
+    min-height: calc(3 * 1.4em + 2 * var(--space-2));
+  }
+  :is(.terminal-reader.card-composer, .reader-side-chat-body) .terminal-reader-input::before { content: none; }
+  :is(.terminal-reader.card-composer, .reader-side-chat-body) .terminal-reader-send { right: 8px; bottom: 8px; }
+  :is(.terminal-reader.card-composer, .reader-side-chat-body) .terminal-reader-mic { right: 40px; bottom: 11px; }
+}
 .terminal-reader-error {
   flex: none;
-  padding: 4px 12px;
+  padding: 4px calc(var(--reader-margin, 0px) + 18px);
   font-size: var(--text-sm);
   color: var(--danger);
-  background: var(--bg-panel);
+  background: var(--reader-page);
 }
 /* A message held in the composer while the agent's question is open. */
 .terminal-reader-waiting {
   flex: none;
-  padding: 4px 12px;
+  padding: 4px calc(var(--reader-margin, 0px) + 18px);
   font-size: var(--text-sm);
   color: var(--text-muted);
-  background: var(--bg-panel);
+  background: var(--reader-page);
 }
 /* The composer's `/` menu (`ReaderSlashMenu`), the phone's `.slash-menu`:
    opens upward over the chat like the facts row's picker, anchored to the
    composer; the row ↑/↓ reached is tinted. */
 .terminal-reader-slash {
   position: absolute;
-  left: 14px;
+  left: calc(var(--reader-margin, 0px) + 14px);
   bottom: calc(100% + 6px);
   z-index: 2;
   display: flex;
@@ -5052,7 +5364,7 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   cursor: var(--cur-pointer, pointer);
 }
 .terminal-reader-slash-forget:hover { color: var(--text-primary); }
-/* The facts row over the composer (`TerminalReaderFacts`), the phone's
+/* The facts row under the composer (`TerminalReaderFacts`), the phone's
    `.session-facts`: the model as a button, then plain facts. The model list
    opens upward over the chat, anchored to the row. */
 .terminal-reader-facts-wrap {
@@ -5061,8 +5373,10 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  background: var(--bg-panel);
-  border-top: 1px solid var(--border-subtle);
+  /* The first fact starts under the box's edge, and under its words in the
+     centred column. */
+  padding: 0 calc(var(--reader-margin, 0px) + 4px + min(var(--reader-margin, 0px), 18px)) var(--space-2);
+  background: var(--reader-page);
 }
 .terminal-reader-facts {
   flex: 1 1 auto;
@@ -5071,7 +5385,7 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   align-items: center;
   gap: 14px;
   min-height: 28px;
-  padding: 6px 14px 2px;
+  padding: 2px 14px;
   font-family: var(--font-sans);
   font-size: var(--text-sm);
   color: var(--text-muted);
@@ -5080,6 +5394,10 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   /* Scrolls, shows no bar: the path below gives way first, so it rarely
      scrolls, and a bar would take a third of this line's height. */
   scrollbar-width: none;
+  /* Facts that run past the edge fade out instead of being cut mid-word; the
+     fade sits on the right padding, so a row that fits shows none. Static. */
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent);
 }
 .terminal-reader-facts::-webkit-scrollbar {
   display: none;
@@ -5094,9 +5412,6 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   text-overflow: ellipsis;
 }
 .terminal-reader-fact.high { color: var(--warning); }
-/* Context left: its text and a bar of what is left, the limit bars' own style. */
-.terminal-reader-context { display: inline-flex; align-items: center; gap: 6px; }
-.terminal-reader-context.high .terminal-reader-context-bar > span { background: var(--warning); }
 .terminal-reader-fact.worktree { color: var(--accent); }
 /* A limit fact flips between its percentage and a bar of what is left. */
 .terminal-reader-limit {
@@ -5114,11 +5429,9 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
 }
 .terminal-reader-limit:hover { color: var(--text-primary); background: var(--bg-hover); }
 .terminal-reader-limit.high:hover { color: var(--warning); }
-.terminal-reader-limit-bar,
-.terminal-reader-context-bar { width: 52px; height: 6px; overflow: hidden; background: var(--bg-hover); border-radius: 3px; }
+.terminal-reader-limit-bar { width: 52px; height: 6px; overflow: hidden; background: var(--bg-hover); border-radius: 3px; }
 .terminal-reader-limit:hover .terminal-reader-limit-bar { background: var(--border-subtle); }
-.terminal-reader-limit-bar > span,
-.terminal-reader-context-bar > span { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
+.terminal-reader-limit-bar > span { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
 .terminal-reader-limit.high .terminal-reader-limit-bar > span { background: var(--warning); }
 .terminal-reader-fact-model {
   flex: none;
@@ -5141,26 +5454,18 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   color: var(--text-primary);
   background: var(--bg-hover);
 }
-/* Statusline actions show they are buttons before hover, including usage
-   meters: a soft fill, the frame only under the pointer (2026-11-04: ten
-   framed chips in a row read as one undifferentiated band). Plain facts stay
-   unboxed and the row's hit areas are unchanged. */
-.terminal-reader-facts :is(.terminal-reader-fact-model, .terminal-reader-limit):not(:disabled) {
-  background: var(--bg-subtle);
-  text-decoration: none;
-}
+/* Quiet words under the box; the pointer or an open menu shows the button. */
+.terminal-reader-facts .terminal-reader-fact-model { color: inherit; text-decoration: none; }
 .terminal-reader-facts :is(.terminal-reader-fact-model, .terminal-reader-limit):not(:disabled):is(:hover, [aria-expanded="true"]) {
-  box-shadow: inset 0 0 0 1px var(--text-muted);
+  color: var(--text-primary);
+  background: var(--bg-hover);
 }
 .terminal-reader-facts :is(.terminal-reader-fact-model, .terminal-reader-limit):focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
-.terminal-reader-facts .terminal-reader-fact-model:disabled {
-  text-decoration: none;
-}
 /* Plan mode stands out, as the phone's plan chip does. */
-.terminal-reader-fact-model.plan { color: var(--accent); }
+.terminal-reader-facts .terminal-reader-fact-model.plan { color: var(--accent); }
 .terminal-reader-fact-model:disabled {
   opacity: 0.6;
   cursor: var(--cur-default, default);
@@ -5173,16 +5478,14 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   flex: none;
   display: flex;
   margin-left: auto;
-  padding: 6px 14px 2px 0;
+  padding: 2px 14px 2px 0;
 }
 .terminal-reader-facts-chips:empty { display: none; }
 .terminal-reader-facts-chips .terminal-reader-chips { position: static; flex: none; }
-.terminal-reader-facts-chips .terminal-reader-commit-menu { left: auto; right: 14px; }
-/* The composer's own top rule is the facts row's now. */
-.terminal-reader-facts-wrap + .terminal-reader-composer { border-top: none; }
+.terminal-reader-facts-chips .terminal-reader-commit-menu { left: auto; right: calc(var(--reader-margin, 0px) + 14px); }
 .terminal-reader-picker {
   position: absolute;
-  left: 14px;
+  left: calc(var(--reader-margin, 0px) + 14px);
   bottom: calc(100% + 6px);
   z-index: 1;
   display: flex;
@@ -5394,6 +5697,12 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   margin: 0;
   font-weight: 600;
   white-space: pre-wrap;
+}
+/* The question as formatted text (`PromptText`): its line breaks are the
+   renderer's `<br>`s, so the markup's own newlines must not show. */
+.terminal-reader-question-ask .terminal-reader-md {
+  font-weight: inherit;
+  white-space: normal;
 }
 /* An agent question's headers (Claude Code's tab row), answered ones ticked. */
 .terminal-reader-question-tabs {
@@ -5693,11 +6002,16 @@ button.terminal-reader-option:hover:not(:disabled) {
 }
 
 /* Keep command copying outside the code block's horizontal scroll area. */
-.terminal-reader-code-block { position: relative; padding-top: 30px; }
+.terminal-reader-code-block { position: relative; }
+.terminal-reader-turn .terminal-reader-code-block > pre { padding-right: 64px; }
+/* In the frame's top corner, over the code, which scrolls under it and ends
+   before it. */
 .terminal-reader-code-actions {
-  position: absolute; top: 0; right: 0;
-  display: flex; align-items: center; gap: 6px; font-size: var(--text-sm);
+  position: absolute; top: 6px; right: 8px; display: flex; align-items: center; gap: var(--space-2);
+  padding: 2px var(--space-2); border-radius: var(--radius-sm); background: var(--bg-input);
+  font-size: var(--text-sm); line-height: 1.4; color: var(--text-muted);
 }
+.terminal-reader-code-actions:is(:hover, :focus-within) { color: var(--text-primary); }
 .terminal-reader-code-actions button { color: inherit; cursor: var(--cur-pointer, pointer); }
 
 /* Per-turn checkpoints (docs/done/turn_checkpoints_plan.md): layout only. The

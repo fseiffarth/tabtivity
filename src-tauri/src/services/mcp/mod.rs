@@ -12,6 +12,8 @@ pub mod markup_mcp;
 pub mod print_mcp;
 // Per-project switches for the lanes above (`projects.json` `mcp_off`).
 pub mod project_lanes;
+// Helper subagent requests an agent tab makes through `tabs_helper` (step 7a).
+pub mod tab_helpers;
 // Messages between the agent tabs of one project (`/mcp/tabs`).
 pub mod tabs_mcp;
 // The chat assistant's guarded web lane (docs/done/assistant_plan.md, A2).

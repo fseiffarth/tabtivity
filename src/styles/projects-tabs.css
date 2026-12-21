@@ -206,8 +206,9 @@
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--bg-main) 50%, transparent);
 }
 
-/* Category editor modal: toggle chips for known tags + an add field. */
-.category-editor .category-chip-row {
+/* Tag chips (a project's Tags dialog, the tag manager, the export dialog's
+   tick-by-tag row, New project): toggle chips for known tags + an add field. */
+.category-chip-row {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -255,6 +256,73 @@
 .category-add-row input {
   flex: 1;
   min-width: 0;
+}
+.category-editor .dialog-actions-lead {
+  margin-right: auto;
+}
+button.category-chip.has-count .tag-chip-count {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+/* The tag manager: one row per tag — chip, how many projects, actions. */
+.tag-manager-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0;
+}
+.tag-manager-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.tag-manager-row .category-chip {
+  cursor: var(--cur-default, default);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tag-manager-count {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+.tag-manager-actions {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+/* The tag filter's pill: the selected box pill's shape, a # for the swatch. */
+.tag-filter-hash {
+  color: var(--box-color);
+  font-weight: 600;
+}
+
+/* Tags in the project search: a tag row's dot and a project row's tags. */
+.project-search-tag-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 5px;
+  flex-shrink: 0;
+}
+.project-search-tags {
+  display: inline-flex;
+  gap: 6px;
+  margin-left: 6px;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: normal;
+}
+.project-search-tag {
+  display: inline-flex;
+  align-items: center;
 }
 
 .pill-main {
@@ -456,6 +524,18 @@
   opacity: 1;
 }
 
+/* Hide mode's eye beside the caret (BoxScopeChip): the caret's own button
+   shape, one click leaves hide mode. */
+.box-chip-unhide-btn {
+  padding-right: 2px;
+  color: var(--accent);
+}
+.box-chip-unhide-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
 /* "+N": the boxes past the width budget (or hidden from the row), counted on
    the caret; only the list it opens reaches them. */
 .box-chip-overflow {
@@ -483,19 +563,15 @@
 
 /* Only the selected box's pill wears a strip here — the picker chip itself
    carries none (it is too short for one, user 2026-09-07) — and the pill is
-   still narrower than a project pill, so these are the tightest six bars in the
-   app: the root pill's 3px inset, plus a smaller gap and a lower floor per bar,
-   which is what keeps a full strip inside the pill instead of spilling over the
-   hairline beside it. The bars stay hittable at 4px because their target is the
+   still narrower than a project pill, so these are the tightest six dots in the
+   app: the root pill's 3px inset and a smaller gap, which with the dots' own
+   4px floor keeps a full strip inside the pill instead of spilling over the
+   hairline beside it. The dots stay hittable at 4px because their target is the
    transparent ::after that reaches past them on every side, not the paint. */
 .box-chip .pill-status-bars {
   left: 3px;
   right: 3px;
   gap: 2px;
-}
-
-.box-chip .pill-status-bar {
-  min-width: 4px;
 }
 
 /* A project pill is being dragged over the chip: dropping adds it to this box. */
@@ -521,18 +597,52 @@
 }
 
 .box-scope-pill {
-  /* The project pill's own inset (`.pill-main`: 12px lead, 8px trail), so a
-     box pill and a project pill sit on the same rhythm. */
-  padding: 0 var(--space-2) 0 var(--space-3);
+  /* The project pill's trail (8px); the lead is 15px so the colour edge
+     (::before, top-bar.css) has its own lane before the glyph. */
+  padding: 0 var(--space-2) 0 15px;
 }
 
+/* The cap sits on the name, not the button: the glyph and the count always
+   show, and a long name fades out (FadingLabel's `data-clipped`). */
 .box-scope-pill .box-chip-main {
   gap: 6px;
+  max-width: none;
+}
+.box-scope-pill .box-chip-label {
   max-width: 140px;
+  text-overflow: clip;
+}
+.box-scope-pill .box-chip-label[data-clipped] {
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent);
 }
 
-.box-scope-pill .project-pill-box-swatch {
-  color: var(--box-color, var(--accent));
+/* The "holds projects" glyph, in the box colour's ink: mixed toward the
+   text colour so it reads on light and dark bars alike (a raw box colour is
+   too pale on a light one). */
+.box-pill-glyph {
+  width: 14px;
+  height: 14px;
+  color: color-mix(in srgb, var(--box-color, var(--accent)) 62%, var(--text-primary));
+}
+
+/* The member count: a small tabular badge tinted with the box colour. */
+.box-pill-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 18px;
+  height: 18px;
+  box-sizing: border-box;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--box-color, var(--accent)) 16%, transparent);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
 /* The box's slice is what the strip shows (its members), whether or not the
@@ -630,10 +740,10 @@
 
 /* Narrow header: the pills give up label width before they give up count
    (the budget itself is `boxPillBudget`, passed to BoxScopeChip). */
-.app-header[data-width-tier="2"] .box-scope-pill .box-chip-main {
+.app-header[data-width-tier="2"] .box-scope-pill .box-chip-label {
   max-width: 96px;
 }
-.app-header[data-width-tier="3"] .box-scope-pill .box-chip-main {
+.app-header[data-width-tier="3"] .box-scope-pill .box-chip-label {
   max-width: 80px;
 }
 /* Narrowest: "‹ All projects" keeps only its chevron (the tooltip names it). */
@@ -756,22 +866,28 @@
 /* The same strip inside a dropdown ROW, where it is a piece of the row's
    layout rather than a band across the bottom of a pill: laid out in the flow,
    between the box's name and its member count. Inert here — the row is a
-   button, so the bars are spans and clicking anywhere in it picks the box. */
+   button, so the dots are spans and clicking anywhere in it picks the box. */
 .pill-status-bars.inline {
   position: static;
   flex: 0 0 auto;
-  /* Sized by its bars (a one-bar row is one bar wide), never past the width
+  /* Sized by its dots (a one-dot row is one dot wide), never past the width
      the row can spare between the box's name and its member count. */
   max-width: 34px;
+  /* Six dots at their 4px floor fit those 34px. */
+  gap: 2px;
+}
+
+/* A done tick keeps the row's 34px budget: six marks at the dots' 4px floor. */
+.pill-status-bars.inline .pill-status-bar.finished {
+  min-width: 4px;
 }
 
 .pill-status-bar.static {
   pointer-events: none;
   cursor: var(--cur-default, default);
-  flex: 0 1 8px;
 }
 
-/* No enlarged hit area on a bar that isn't a target. */
+/* No enlarged hit area on a dot that isn't a target. */
 .pill-status-bar.static::after {
   content: none;
 }
@@ -1509,16 +1625,6 @@
   max-width: 320px;
 }
 
-/* Same tag chips, inline beside the side panel's project-name header instead
-   of in the pill hover popup. */
-.side-panel-type-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  flex-shrink: 0;
-  margin-left: 8px;
-}
-
 /* A project type tag (git, a provider, SSH…): one neutral chip, its kind's
    colour (`--tag-color`, set inline) only on the lamp. Until 2026-11-04 each
    tag was an outline in its own colour, so two tags side by side were a green
@@ -1683,6 +1789,205 @@
   color: var(--danger);
 }
 
+/* ── Hover card sections (tab card + project pill card) ────────────────────
+   Both cards (`.hover-card`) are stacks of sections split by hairlines — who
+   it is · the last prompt · how it runs · where it lives — on the menus' plain
+   surface (apps.css). Labels are quiet and in sentence case, one aligned
+   column (user, 2026-12-20: the faded caps on a lavender wash read as an old
+   style beside the plain menus). The class names inside are still the pill
+   popup's (`pill-popup-*`, `tab-popup-*`), which the tests read. */
+.project-pill-popup.hover-card {
+  padding: 0;
+  gap: 0;
+  max-width: 360px;
+  font-size: var(--text-sm);
+  color: var(--text-primary);
+  line-height: 1.4;
+}
+
+.hover-card-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px 12px;
+}
+.hover-card-section:first-child {
+  padding-top: 10px;
+}
+.hover-card-section:last-child {
+  padding-bottom: 9px;
+}
+.hover-card-section + .hover-card-section {
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* The dictionary's labels are lower case ("last used"): only the first letter
+   rises. A grid cell and a flex item are blocks, so ::first-letter applies. */
+.hover-card-label,
+.hover-card-grid .pill-popup-path-label {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--text-muted);
+  text-transform: none;
+  letter-spacing: 0;
+  opacity: 1;
+}
+.hover-card-label::first-letter,
+.hover-card-grid .pill-popup-path-label::first-letter {
+  text-transform: uppercase;
+}
+
+/* Label | value rows in one grid, so every value starts at the same edge. */
+.hover-card-grid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 10px;
+  row-gap: 5px;
+  align-items: baseline;
+}
+.hover-card-grid > .pill-popup-path-row {
+  display: contents;
+}
+.hover-card-grid .tab-popup-meta,
+.hover-card-grid .pill-popup-path {
+  min-width: 0;
+}
+
+/* Paths, origins and session ids: small monospace, no italics. */
+.hover-card .pill-popup-path {
+  font-family: var(--font-mono, monospace);
+  font-size: var(--text-xs);
+  font-style: normal;
+  color: var(--text-secondary);
+}
+
+/* The foot: where it lives, quietest of all. */
+.hover-card-foot {
+  gap: 2px;
+}
+.hover-card-foot .pill-popup-path,
+.hover-card-foot .pill-popup-path-label {
+  color: var(--text-muted);
+}
+.hover-card-foot .pill-popup-path-label {
+  font-family: var(--font-mono, monospace);
+  font-size: var(--text-xs);
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+  opacity: 1;
+}
+
+/* The last prompt wraps (the popup itself is nowrap) up to its three lines. */
+.hover-card .tab-popup-prompt {
+  white-space: normal;
+}
+
+.tab-popup-header {
+  gap: 8px;
+}
+.tab-popup-header .tab-popup-label {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* An agent's turn beside its name: the tag chip, its lamp the state's colour. */
+.pill-popup-tag.tab-popup-state {
+  flex: none;
+  color: var(--text-secondary);
+}
+.pill-popup-tag.tab-popup-state.working {
+  --tag-color: var(--status-working);
+}
+.pill-popup-tag.tab-popup-state.asking {
+  --tag-color: var(--status-decision);
+}
+
+/* MCP servers and skills as chips; a server's lamp says on or off. */
+.hover-card-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.pill-popup-tag.no-lamp::before {
+  content: none;
+}
+.pill-popup-tag.tab-popup-mcp.on {
+  --tag-color: var(--success);
+  color: var(--text-secondary);
+}
+.pill-popup-tag.tab-popup-mcp.off {
+  --tag-color: var(--danger);
+  color: var(--text-secondary);
+}
+
+/* The project card's head: its name, and its status as a chip. */
+.pill-popup-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pill-popup-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.pill-popup-head .pill-popup-status {
+  flex: none;
+  padding: 3px 8px;
+  border-radius: var(--radius-full);
+  font-weight: 500;
+  line-height: 1;
+  background: var(--bg-subtle);
+}
+.pill-popup-head .pill-popup-status.active {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+/* The type tags and the user's own tags share one chip row. */
+.pill-popup-tags > .pill-popup-user-tags {
+  display: contents;
+}
+
+/* The pending git state as a value with its colour's lamp. */
+.hover-card-grid .pill-popup-git {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+}
+.hover-card-grid .pill-popup-git::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: currentColor;
+}
+
+/* Today and CPU on one closing line, parted by a hairline. */
+.pill-popup-foot {
+  flex-direction: row;
+  align-items: center;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.pill-popup-foot > .pill-popup-time + .pill-popup-cpu {
+  margin-left: 6px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border-subtle);
+}
+.pill-popup-foot-label {
+  margin-right: 4px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
 /* ── Tab bar (lives inside .header-center) ───────────────────────────── */
 .tab-bar {
   display: flex;
@@ -1691,11 +1996,12 @@
      tab (left) and the sticky close/hide/files cluster (right) all clear the
      active subwindow's focus-frame outline (2px, drawn just inside the frame
      edge) instead of colliding with it — notably the × button, the tab tops
-     and their 2px status rings. The top inset is exactly that 2px and the bar's
-     height is nothing else: inset + the 30px tab (`.tab`, `.tab-new-btn`,
-     `.tab-drop-placeholder`, all the tallest things in the row) + the 1px
-     border. Every other control is shorter and centred, so none stretches it. */
-  padding: 2px 5px 0;
+     and their status rings. The top inset is that 2px plus the 1px the bottom
+     line used to take as a border, and the bar's height is nothing else: inset
+     + the 30px tab (`.tab`, `.tab-new-btn`, `.tab-drop-placeholder`, all the
+     tallest things in the row). Every other control is shorter and centred, so
+     none stretches it. */
+  padding: 3px 5px 0;
   gap: 2px;
   /* The bar itself no longer scrolls; only the inner `.tab-strip` does. The bar
      stays a fixed row holding the scroll chevrons, the strip, the + button
@@ -1710,11 +2016,15 @@
      so it must read apart from BOTH the window's top bar and the pane under it
      — --bg-subheader is a step up the elevation ladder from --bg-panel with a
      lighter accent tint than the app header, which is exactly that hierarchy.
-     The bottom border + the active tab's `--bg-main` blend keep the divide to
-     the pane crisp. The old inline `::before` accent wash (0.12) folded into
-     the token, so the tint now lives in one place for every chrome header. */
+     The bottom line keeps the divide to the pane crisp. It is painted INTO the
+     bar's last pixel row rather than as a border, so the current tab — which
+     stands on that row in the pane's own `--bg-main` — covers it and opens
+     into the pane (a border sits outside the box the strip may paint in, and
+     the bar's `overflow: hidden` would clip a tab reaching down over it). The
+     old inline `::before` accent wash (0.12) folded into the token, so the
+     tint now lives in one place for every chrome header. */
   background-color: var(--subwindow-header-bg);
-  border-bottom: 1px solid var(--subwindow-header-border);
+  background-image: linear-gradient(to top, var(--subwindow-header-border) 1px, transparent 1px);
   position: relative;
   /* The bar's own ink, the same remap the app header takes (shell.css): the
      tab labels, the grip, the scroll chevrons, the locality/mode chips and the
@@ -1836,6 +2146,52 @@
   color: var(--text-primary);
 }
 
+/* A chevron counting the tabs wholly hidden on its side (`StripChevron`), and
+   amber — a soft fill and a flat ring, static — while one of them waits on a
+   decision, so a waiting agent scrolled out of view still pulls the eye. */
+.tab-scroll-btn.counted {
+  width: auto;
+  min-width: 20px;
+  gap: 1px;
+  padding: 0 5px 0 2px;
+}
+.tab-scroll-btn.counted.right {
+  padding: 0 2px 0 5px;
+}
+.tab-scroll-count {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.tab-scroll-btn.waiting {
+  background: color-mix(in srgb, var(--status-decision) 16%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--status-decision);
+  color: var(--text-primary);
+}
+.tab-scroll-btn.waiting:hover {
+  background: color-mix(in srgb, var(--status-decision) 26%, transparent);
+}
+
+/* The edge a strip can scroll toward fades out instead of cutting a tab off.
+   A static mask; off on the CPU paint path, where masking a scrolling layer
+   repaints it on every frame. */
+.tab-strip.fade-left {
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 24px);
+  mask-image: linear-gradient(90deg, transparent, #000 24px);
+}
+.tab-strip.fade-right {
+  -webkit-mask-image: linear-gradient(270deg, transparent, #000 24px);
+  mask-image: linear-gradient(270deg, transparent, #000 24px);
+}
+.tab-strip.fade-left.fade-right {
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 24px, #000 calc(100% - 24px), transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 24px, #000 calc(100% - 24px), transparent);
+}
+:root[data-software-paint] .tab-strip:is(.fade-left, .fade-right) {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
 .tab {
   display: flex;
   align-items: center;
@@ -1874,6 +2230,21 @@
   color: var(--text-primary);
 }
 
+/* A plain tab under the pointer sits on a soft chip; nothing moves or grows. */
+.tab:not(.active):hover {
+  background-color: var(--pill-hover-bg);
+}
+
+/* With no rings on working tabs, flat neighbours need an edge between them: a
+   14px hairline at the left of a plain tab that follows another plain one.
+   Never beside the current tab (its own sides are drawn) or a hovered one. */
+.tab:not(.active):not(:hover) + .tab:not(.active):not(:hover) {
+  background-image: linear-gradient(var(--subwindow-header-border), var(--subwindow-header-border));
+  background-position: left center;
+  background-size: 1px 14px;
+  background-repeat: no-repeat;
+}
+
 /* #264 — a tab the user has COLOURED shows its rule whether or not it is the
    current tab. The stripe slot is transparent on an inactive tab by design (the
    melt), but a colour assigned to group tabs has to be readable across the whole
@@ -1890,20 +2261,27 @@
 }
 
 .tab.active {
-  /* No lift, no size change — same melt as every tab. The current tab is
-     marked by the bottom border recoloured to its accent (its kind colour via
-     --tab-accent, falling back to the theme accent): a straight line across
-     the bottom edge, mirroring the active project pill's top line. A wash of
-     that colour rising from the line fills the tab, so the current one reads
-     at a glance among many. One signal per state: line and wash, no lift. */
+  /* The current tab is a piece of the pane below it (user, 2026-12-20): the
+     pane's own `--bg-main`, its 3px bottom slot in the same colour so it covers
+     the bar's bottom line and opens into the pane, hairline sides, and a 2px
+     line across the top in its accent (its kind colour via --tab-accent,
+     falling back to the theme accent). Every other tab stays flat on the bar,
+     so the current one reads at a glance among many. Flat inset lines, no blur,
+     nothing animates. */
   color: var(--text-primary);
   font-weight: 600;
-  border-bottom-color: var(--tab-accent, var(--subwindow-tab-active));
-  background-image: linear-gradient(
-    to top,
-    color-mix(in srgb, var(--tab-accent, var(--subwindow-tab-active)) 24%, transparent),
-    color-mix(in srgb, var(--tab-accent, var(--subwindow-tab-active)) 8%, transparent)
-  );
+  background-color: var(--bg-main);
+  border-bottom-color: var(--bg-main);
+  box-shadow:
+    inset 0 2px 0 var(--tab-current-line, var(--tab-accent, var(--subwindow-tab-active))),
+    inset 1px 0 0 var(--subwindow-header-border),
+    inset -1px 0 0 var(--subwindow-header-border);
+}
+
+/* An agent asking in the current tab: its top line turns amber (the ring is left
+   off a tab that is already marked as current). */
+.tab.active.needs-decision {
+  --tab-current-line: var(--status-decision);
 }
 
 .tab-label {
@@ -1914,43 +2292,25 @@
      tab-group identity is carried by the top stripe, not the label. Inactive
      tabs dim slightly so the active tab still reads as foremost. */
   color: var(--text-primary);
+  /* A steady width (user, 2026-12-20): long auto-titles no longer make some
+     tabs wide and others narrow. A label past the cap fades out instead of
+     ending in "…" — `data-clipped`, set by the strip's measure
+     (`lib/tabs/stripOverflow`), since CSS cannot tell a cut label from one that
+     just fits. The full title is in the tab's hover card. */
+  max-width: var(--tab-label-max, 150px);
+  overflow: hidden;
+  white-space: nowrap;
+}
+.tab.active .tab-label {
+  max-width: var(--tab-label-max-current, 200px);
+}
+.tab-label[data-clipped] {
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 20px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 20px), transparent);
 }
 
 .tab:not(.active):not(:hover) .tab-label {
   opacity: 0.7;
-}
-
-/* An agent tab's age bar (`TabAgeBar`, `lib/agents/tabAge`): a 2px hairline
-   across the label room just above the bottom rule, a faint track with a
-   fill whose length is how recently the tab was used — the whole track
-   within the hour, down to a stub at a week. It sits in the gap between the
-   label and the 3px active / colour rule, so the rule keeps its meaning and
-   the bar never touches it. One neutral tone (the theme foreground, thinned):
-   length is the only reading, no colours to learn. Static: nothing animates,
-   the fill moves at most once a minute. The tab becomes its containing block
-   only when it carries a bar; a status ring already makes it one. */
-.tab:has(> .tab-age-bar) {
-  position: relative;
-}
-.tab-age-bar {
-  position: absolute;
-  left: var(--space-3);
-  right: var(--space-3);
-  bottom: 2px;
-  height: 2px;
-  border-radius: 1px;
-  pointer-events: none;
-  --tab-age-fill: color-mix(in srgb, var(--text-primary) 30%, transparent);
-  --tab-age-track: color-mix(in srgb, var(--text-primary) 8%, transparent);
-  background: linear-gradient(
-    to right,
-    var(--tab-age-fill) 0 calc(var(--tab-age, 1) * 100%),
-    var(--tab-age-track) 0
-  );
-}
-.tab:hover > .tab-age-bar,
-.tab.active > .tab-age-bar {
-  --tab-age-fill: color-mix(in srgb, var(--text-primary) 50%, transparent);
 }
 
 /* A stopped agent tab (docs/done/agent_tab_stop_plan.md): its process was ended to
@@ -2098,32 +2458,27 @@
 .tab-stack-row .tab-status-mark.interrupted { --tab-status-color: var(--status-interrupted); }
 
 /* ── Tab status ring ─────────────────────────────────────────────────────
-   A tab shows agent state as a RING, drawn on an `::after` overlay so it never
-   changes the tab's width and the text stays crisp. Three states from two
-   colours and a stroke style, read at rest (`--status-*`; an agent's ••• walks on top):
-   - working        (green, DOTTED): PTY producing sustained output.
-   - finished       (green, solid): agent rang the bell having simply finished —
-     the same work as above, now complete, hence the same colour with the dots
-     closed up.
-   - needs-decision (amber, solid): agent gone quiet with a choice/permission
-     prompt on screen — shown on the viewed tab too, since an agent blocked on
-     you stays blocked while you look at it.
-   - interrupted (`--status-interrupted`, solid): the user cut the agent's turn
-     off; held until its next turn starts, left off the viewed tab.
-   Working and finished clear the moment the tab is viewed; a pending decision
-   clears when it is ANSWERED.
+   A ring means "look at me" (user, 2026-12-20): only the states that want the
+   user draw one, as a 1.5px solid line in the state colour with no fill, on an
+   `::after` overlay so it never changes the tab's width and the text stays crisp:
+   - needs-decision (amber): agent gone quiet with a choice/permission prompt
+     on screen — kept on the viewed tab too, since an agent blocked on you stays
+     blocked while you look at it (there it is the current tab's top line, below).
+   - finished       (green): agent rang the bell having simply finished.
+   - interrupted (`--status-interrupted`): the user cut the agent's turn off;
+     held until its next turn starts, left off the viewed tab.
+   Finished clears the moment the tab is viewed; a pending decision clears when
+   it is ANSWERED.
 
-   This replaced a pulsing fill. The pulse was what told working from finished,
-   which made the animation the thing you had to read rather than decoration on
-   top of something already readable; a dotted ring says it at rest. The ring
-   also leaves the tab's own background alone, so it stacks with the active tab's
-   bottom accent instead of washing over it.
+   WORKING draws no ring and no fill. It is the commonest state and needs nothing
+   from the user, so seven busy agents used to make seven identical dotted boxes
+   that drowned out the one that asked. The tab's own mark says it instead: the
+   Lantern lamp's turning dotted ring, Classic's ••• (▶ for a command), still in
+   `--tab-status-color`, which `.tab.working` keeps setting for them.
 
    The overlay is inset to the PADDING box (a `position: absolute` child is), so
-   the 3px bottom border the active tab recolours stays visible underneath the
-   ring rather than being covered by it — a working tab you are looking at still
-   reads as the current one. `z-index: -1` inside the tab's own stacking context
-   puts the ring above the tab's (transparent) background and below its label. */
+   the tab's 3px bottom slot stays outside it. `z-index: -1` inside the tab's own
+   stacking context puts the ring above the tab's background and below its label. */
 .tab.working,
 .tab.needs-decision,
 .tab.finished,
@@ -2132,7 +2487,6 @@
   z-index: 0;
 }
 
-.tab.working::after,
 .tab.needs-decision::after,
 .tab.finished::after,
 .tab.interrupted::after {
@@ -2141,18 +2495,18 @@
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  border: 2px var(--tab-status-stroke, solid) var(--tab-status-color);
+  border: 1.5px solid var(--tab-status-color);
   border-radius: var(--radius-sm);
-  /* A whisper of fill behind the label, so the state still reads on a narrow
-     tab where the ring is mostly corner. Mixed once; nothing re-evaluates it.
-     Kept identical for working and finished — the fill is "this tab has
-     something to say", the ring is which of the two it is. */
-  background: color-mix(in srgb, var(--tab-status-color) 12%, transparent);
+}
+
+/* The current tab is already marked by its surface; an agent asking there turns
+   its top line amber (`.tab.active` below) instead of boxing it in a ring. */
+.tab.active.needs-decision::after {
+  content: none;
 }
 
 .tab.working {
   --tab-status-color: var(--status-working);
-  --tab-status-stroke: dotted;
 }
 /* A shell tab running a command rather than an agent working a turn. */
 .tab.working.shell {
@@ -2193,7 +2547,7 @@
    whole ▶ used to snap from dim to full there, which read as the indicator
    changing.) Agent turns only — a shell command's ▶ holds still. Opacity alone,
    so on the GPU path the compositor runs it without a repaint;
-   `.pill-status-bar.working` marches on the same 1.2 s beat. Off on the CPU
+   `.pill-status-bar.working`'s fill swells on the same 1.2 s beat. Off on the CPU
    paint path, under Energy Saver (which also covers a blurred window, where a
    paused loop would freeze mid-dim) and under reduced motion (`base.css`). */
 .tab-status-mark.working:not(.shell) .working-dot {
@@ -2253,34 +2607,37 @@
   50% { opacity: 1; }
 }
 
-/* ── Project pill status bars ────────────────────────────────────────────
-   A strip of little bars along the pill's bottom edge — ONE PER NON-IDLE TAB of
-   that project, so the switcher shows both what a project's tabs are doing and
-   how many are doing it. Same three states, and the same reading, as the tab
-   status ring (`--status-*`), all read at rest (an agent's working bar marches on top):
-   - working        (green, BROKEN into dots): PTY producing sustained output.
-   - finished       (green, unbroken): agent finished, tab not yet seen.
-   - needs-decision (amber, unbroken): agent waiting on a decision.
-   A bar is a stroke rather than a box, so the tab ring's dotted border becomes a
-   row of dots along the BAR here — the same "unfinished" mark expressed in the
-   one dimension a 6px bar has. It is a background gradient rather than a
-   `border-style`, which a filled bar has nowhere to put.
+/* ── Project pill status dots ────────────────────────────────────────────
+   A row of dots along the pill's bottom edge — ONE PER NON-IDLE TAB of that
+   project, so the switcher shows both what a project's tabs are doing and how
+   many are doing it. Colour says the state, the tab ring's own tokens
+   (`--status-*`), and the SHAPE says whether it is still going, so the row reads
+   at rest (motion off on the CPU paint path, under Energy Saver, in a blurred
+   window, under reduced motion) as well as moving:
+   - working        (green RING): an agent's turn; its fill swells and empties.
+   - working shell  (shell-colour ring, still): a shell tab running a command.
+   - finished       (green, solid): agent finished, tab not yet seen.
+   - needs-decision (amber, solid): agent waiting on a decision.
+   - interrupted    (the interrupted colour, solid): cut off mid-turn.
+   A hollow ring against a solid dot is the tab ring's dotted-vs-solid border
+   ("unfinished" vs "stopped") in the one shape a 6px mark has room for.
    The strip is the pill's only status signal — the pill body no longer tints, so
    it can't fight the active gradient or the category top stripe.
 
-   Each bar is also the BUTTON that opens its own tab, which is what sets the
-   sizes: a 3px sliver reads fine but cannot be hit, so the bar is 6px tall with
-   a transparent ::after extending its target up into the pill's lower edge. The
-   strip itself keeps `pointer-events: none` so the GAPS between bars still fall
-   through to the pill body underneath — clicking beside a bar switches project,
-   as it always did. */
+   Each dot is also the BUTTON that opens its own tab (the class names still say
+   "bar", which they were): a 6px dot reads fine but is a poor target, so a
+   transparent ::after extends its target up into the pill's lower edge and out
+   to the next dot. The strip itself keeps `pointer-events: none` so the space
+   past the last dot still falls through to the pill body underneath — clicking
+   there switches project, as it always did. */
 .pill-status-bars {
   position: absolute;
   left: 6px;
   right: 6px;
   bottom: 3px;
   display: flex;
-  gap: 3px;
+  align-items: center;
+  gap: 4px;
   height: 6px;
   pointer-events: none;
 }
@@ -2313,25 +2670,29 @@
 
 
 .pill-status-bar {
-  /* Shrinks (never grows) so a full strip still fits a narrow pill. */
-  flex: 0 1 18px;
-  min-width: 6px;
-  border-radius: 2px;
+  /* Shrinks (never grows) so a full strip still fits a narrow pill: the
+     aspect ratio keeps a squeezed dot round, down to the 4px floor. */
+  flex: 0 1 var(--pill-dot-size, 6px);
+  min-width: 4px;
+  height: auto;
+  aspect-ratio: 1;
+  box-sizing: border-box;
+  border-radius: 50%;
   position: relative;
-  /* Button reset — the element is a <button> so a bar can be clicked and
+  /* Button reset — the element is a <button> so a dot can be clicked and
      keyboard-focused; its look is entirely the strip's. */
   appearance: none;
   border: none;
   padding: 0;
   cursor: var(--cur-pointer, pointer);
-  /* Re-enable the pointer the strip switched off, for the bars only. */
+  /* Re-enable the pointer the strip switched off, for the dots only. */
   pointer-events: auto;
   transition: filter var(--transition);
 }
 
 /* The clickable area, larger than the paint: up into the pill's bottom edge and
-   a hair to each side, so a 6px bar is a target you can actually land on
-   without the strip growing into the pill's label. */
+   half the gap to each side, so neighbouring targets meet and a 6px dot is a
+   target you can actually land on without the strip growing into the label. */
 .pill-status-bar::after {
   content: "";
   position: absolute;
@@ -2347,71 +2708,44 @@
   outline-offset: 2px;
 }
 
-/* Dots along the bar's length — literally "· · ·", the ellipsis of a thing still
-   going. Round rather than square marks, because at 6px a square dash and a
-   solid bar are the same silhouette to a glance while a row of circles is not:
-   a radial-gradient tile 7px wide holding one ~4.5px dot (clearly inside the
-   bar's 6px height: a dot as tall as the bar outweighs the solid finished bar
-   beside it), repeated across, which at the bar's 18px preferred width is two
-   dots and at its 6px minimum is one — never a length that reads as solid. `background-color` stays unset so the
-   gaps are the pill behind them, and the 0.25px feather is what keeps the dots
-   from aliasing into diamonds. */
+/* Still going: a hollow ring. Its fill (`::before`, as `::after` is the hit
+   area) swells from the centre to the full ring and empties again on the tab
+   mark's 1.2 s beat, neighbouring rings a quarter-second apart so a row reads
+   as a wave rather than a blink. At rest the fill is gone: an empty ring, still
+   unlike every solid state. Opacity and transform only, so on the GPU path the
+   compositor runs it without a repaint. */
 .pill-status-bar.working {
-  background-image: radial-gradient(
-    circle,
-    var(--pill-status-dot, var(--status-working)) 2.25px,
-    transparent 2.5px
-  );
-  background-size: 7px 100%;
-  background-position: center;
-  background-repeat: repeat-x;
+  background: none;
+  border: var(--pill-ring-width, 1.5px) solid var(--pill-status-dot, var(--status-working));
 }
 
-/* A shell tab running a command, not an agent (see `.tab.working.shell`). */
+/* A shell tab running a command, not an agent (see `.tab.working.shell`): the
+   same ring in its own colour, holding still. */
 .pill-status-bar.working.shell {
   --pill-status-dot: var(--status-shell-working);
 }
 
-/* An agent's working bar marches on its tab's beat (1.2 s, same gates): the
-   dots step one tile along, so at rest they are the same row, standing still.
-   `steps(7)`: one pixel a step, seven repaints of a 6px strip per cycle rather
-   than one per frame (background-position is not a compositor property). */
-.pill-status-bar.working:not(.shell) {
-  animation: pill-working-march 1.2s steps(7) infinite;
-}
-@keyframes pill-working-march {
-  /* From the bar's resting `center`, so the paused bar is one of its frames. */
-  from { background-position: 50% 50%; }
-  to { background-position: calc(50% + 7px) 50%; }
-}
-/* The clickable agent bar (`button`; the inert `.static` spans in a dropdown
-   row keep the marching row above) carries the tab mark's own animation
-   instead: three dots (`.pill-bar-dot`) with the light walking through them on
-   the same 1.2 s beat and stagger as `.tab-status-mark .working-dot`. Opacity
-   only. Paused, the dots stand at full strength — same shape, the light stops. */
-button.pill-status-bar.working:not(.shell) {
-  background-image: none;
-  animation: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  overflow: hidden;
-}
-.pill-bar-dot {
-  flex: none;
-  width: 4.5px;
-  height: 4.5px;
+.pill-status-bar.working:not(.shell)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
   border-radius: 50%;
   background: var(--pill-status-dot, var(--status-working));
-  animation: agent-working-walk 1.2s ease-in-out infinite;
+  opacity: 0;
+  animation: pill-working-fill 1.2s ease-in-out infinite;
 }
-.pill-bar-dot:nth-child(2) { animation-delay: 0.2s; }
-.pill-bar-dot:nth-child(3) { animation-delay: 0.4s; }
-:root[data-software-paint] .pill-status-bar.working,
-:root[data-energy-saver="on"] .pill-status-bar.working,
-:root[data-software-paint] .pill-bar-dot,
-:root[data-energy-saver="on"] .pill-bar-dot {
+.pill-status-bar.working:not(.shell) + .pill-status-bar.working:not(.shell)::before {
+  animation-delay: 0.25s;
+}
+.pill-status-bar.working:not(.shell) + .pill-status-bar.working:not(.shell) + .pill-status-bar.working:not(.shell)::before {
+  animation-delay: 0.5s;
+}
+@keyframes pill-working-fill {
+  0%, 100% { opacity: 0; transform: scale(0.4); }
+  50% { opacity: 1; transform: scale(1); }
+}
+:root[data-software-paint] .pill-status-bar.working::before,
+:root[data-energy-saver="on"] .pill-status-bar.working::before {
   animation: none;
 }
 
@@ -2419,8 +2753,25 @@ button.pill-status-bar.working:not(.shell) {
   background-color: var(--status-decision);
 }
 
+/* Done: a check mark in place of the dot, so a finished tab no longer tells
+   itself from "waiting on you" / "interrupted" by colour alone. The glyph is
+   `::before` painted through a mask (`::after` is the hit area), so it takes
+   the colour of `--status-done` in every theme and needs no asset. A little
+   wider than the dots (never narrower than 7px) as a tick thinner than that
+   would blur away. */
 .pill-status-bar.finished {
+  background: none;
+  flex-basis: calc(var(--pill-dot-size, 6px) + 3px);
+  min-width: 7px;
+  border-radius: 0;
+}
+.pill-status-bar.finished::before {
+  content: "";
+  position: absolute;
+  inset: 0;
   background-color: var(--status-done);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M1.5 6.5l3 3 6-7' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M1.5 6.5l3 3 6-7' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
 }
 
 .pill-status-bar.interrupted {
@@ -2428,8 +2779,8 @@ button.pill-status-bar.working:not(.shell) {
 }
 
 /* The agent-status vocabulary reads at rest (see the `--status-*` block); the
-   one motion in it, an agent's walking dots and marching bar, is decoration with
-   its own gates beside its rules above. */
+   one motion in it, an agent's walking dots and its pill dot's swelling fill, is
+   decoration with its own gates beside its rules above. */
 :root[data-energy-saver="on"] .tab-new-btn.empty-hint,
 :root[data-software-paint] .tab-new-btn.empty-hint,
 :root[data-energy-saver="on"] .tab.install-pending::before,
@@ -3084,9 +3435,6 @@ button.tab-todo-link {
 .tab-new-btn:hover {
   background: var(--pill-hover-bg);
   color: var(--text-primary);
-  border-top-color: var(--accent);
-  border-left-color: var(--control-border);
-  border-right-color: var(--control-border);
 }
 
 /* No tabs in this group yet: the + is the sole entry point, so breathe it in
@@ -4246,6 +4594,13 @@ html:not(.show-untested-tags) .untested-tag {
    neighbour's edge — a static border, never an animated shadow. The rule sits
    on the item (row + its open details), so a drop lands past the details. */
 .agent-prompts-item { position: relative; }
+/* State groups (computed sorts): Needs you / Working / Finished / Idle, each a
+   `.sp-head` over its rows. A row that waits on the user is tinted warning-soft
+   and carries an Open button; the status word says it too. */
+.agent-prompts-group { display: flex; flex-direction: column; }
+.agent-prompts-tab--needs,
+.agent-prompts-tab--needs:hover { background-color: var(--warning-soft); }
+.agent-prompts-open { flex-shrink: 0; }
 .agent-prompts-tab { cursor: var(--cur-pointer, pointer); }
 .agent-prompts-tab.reorderable { cursor: var(--cur-grab, grab); }
 .agent-prompts-item.dragging { opacity: 0.5; }
@@ -4335,19 +4690,22 @@ html:not(.show-untested-tags) .untested-tag {
 .cli-overview-view > .cli-overview { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .cli-overview-view .cli-overview-list { flex: 1; min-height: 0; overflow-y: auto; }
 .cli-overview-list { padding-bottom: var(--space-3); }
-.cli-overview-card { margin-top: var(--space-1); }
+/* Each CLI is a card on the subtle surface; its meters are a grid of label,
+   bar, percent with the reset text under the bar. */
+.cli-overview-card { margin: var(--space-1) var(--space-2) var(--space-2); padding-bottom: var(--space-1); border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--bg-subtle); }
+.cli-overview-scope { flex: none; padding: 0 7px; border: 1px solid var(--border-color); border-radius: var(--radius-full); font-size: var(--text-sm); color: var(--text-secondary); white-space: nowrap; }
 .cli-overview-icon { color: var(--text-secondary); }
 .cli-overview-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .cli-overview-head .sp-row-name { font-weight: 600; }
 .cli-overview-plan { flex: none; padding: 0 7px; border: 1px solid var(--border-color); border-radius: var(--radius-full); font-size: var(--text-sm); color: var(--text-secondary); white-space: nowrap; }
 /* Under the name: the row's padding, the 16px icon and its 6px gap. */
-.cli-overview-meter,
+.cli-overview-meters,
 .cli-overview-facts { padding: 2px var(--space-3) 6px calc(var(--space-3) + 22px); }
-.cli-overview-meter { display: flex; flex-direction: column; }
-.cli-overview-meter-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: var(--text-md); }
-.cli-overview-meter-head span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cli-overview-meter-head span:last-child { flex: none; font-size: var(--text-sm); font-variant-numeric: tabular-nums; color: var(--text-secondary); }
-.cli-overview-meter > .sp-bar { display: block; width: 100%; margin: 4px 0 3px; }
+.cli-overview-meter { display: grid; grid-template-columns: minmax(64px, 34%) minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-2); padding: 2px 0; font-size: var(--text-md); }
+.cli-overview-meter-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cli-overview-meter-pct { font-size: var(--text-sm); font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+.cli-overview-meter > .sp-bar { display: block; width: 100%; }
+.cli-overview-meter small { grid-column: 2 / -1; margin-top: 1px; }
 .cli-overview-meter small,
 .cli-overview-facts { font-size: var(--text-sm); color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .cli-overview-facts { margin: 0; padding-top: 0; }

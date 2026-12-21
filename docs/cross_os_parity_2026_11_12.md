@@ -83,7 +83,7 @@ treat every "real location" as a lead to confirm on a real install.
 | cursor-agent | `.config/cursor/auth.json` | Keychain by default; file mode (`AGENT_CLI_CREDENTIAL_STORE=file`) reportedly writes `~/.cursor/auth.json` — **mismatch** | not established; `.config/cursor` probably unused — **likely mismatch** |
 | copilot | none (per scope); sessions `.copilot/session-state` | Keychain (`copilot-cli`), shared across scopes; `copilot_auth` is Linux-only | `%USERPROFILE%\.copilot` — match |
 | gemini | `.gemini/oauth_creds.json` | Keychain by default; `GEMINI_FORCE_FILE_STORAGE` is set, so file | likely match |
-| antigravity | `.gemini/antigravity-cli/antigravity-oauth-token` | Keychain per vendor docs — likely mismatch | Credential Manager per vendor docs — unknown |
+| antigravity | `.gemini/antigravity-cli/antigravity-oauth-token` | Keychain per vendor docs — likely mismatch; the marker below is shared too | Credential Manager `gemini:antigravity-unified`, read only where `~/.gemini/antigravity-unified-session` exists — **fixed 2026-12-15** (marker shared, `AuthKind::Marker`) |
 | goose | `.config/goose/secrets.yaml` | Keychain by default; `GOOSE_DISABLE_KEYRING` is set; file path matches per docs | `%APPDATA%\Block\goose\config` — **mismatch** (2442c) |
 | opencode | `.local/share/opencode/auth.json` | match | match |
 | kimi | `.kimi-code/credentials/*.json` | match | match |

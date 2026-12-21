@@ -68,6 +68,19 @@ describe("shellActsOf: a command read as what it did", () => {
     expect(brief("cargo build 2> err.log > /dev/null")).toEqual(["run cargo build"]);
   });
 
+  it("names the files a Python heredoc script writes, fed to python or run from the file it was written to", () => {
+    const fed = "cd /home/x/proj; python3 - <<'EOF'\np='src/a.ts'\ns=open(p).read()\nassert s.count(old)==1; s=s.replace(old,new); open(p,'w').write(s)\nEOF";
+    expect(brief(fed)).toEqual(["run python3 -", "edit src/a.ts"]);
+    expect(shellActsOf(fed)[1]).toEqual({ kind: "edit", target: "src/a.ts", path: true, cwd: "/home/x/proj", verb: "edit" });
+    const written = "cd /p; cat > /tmp/s/t.py <<'EOF'\nfrom pathlib import Path\nq = Path(\"b.md\")\nopen('c.txt', mode=\"a\").write('x')\nq.write_text(t)\nPath('d.json').write_bytes(b)\nEOF\npython3 /tmp/s/t.py && echo ok";
+    expect(brief(written)).toEqual(["edit /tmp/s/t.py", "run /tmp/s/t.py", "edit c.txt", "edit b.md", "edit d.json"]);
+    // A script only written, never run, changed nothing yet; reads are no change.
+    expect(brief("cat > t.py <<'EOF'\nopen('a.txt','w').write('x')\nEOF")).toEqual(["edit t.py"]);
+    expect(brief("python3 <<EOF\nprint(open('a.txt').read())\nEOF")).toEqual(["run python3 -"]);
+    // A name bound to a non-literal stays unnamed.
+    expect(brief("python3 - <<'EOF'\np=sys.argv[1]\nopen(p,'w').write('x')\nEOF")).toEqual(["run python3 -"]);
+  });
+
   it("reads git, inline shells and substitutions; leaves out what changes nothing", () => {
     expect(brief("git -C /x --no-pager log --oneline -3 -- a.ts")).toEqual(["git git log --oneline -3 -- a.ts"]);
     expect(brief("bash -lc 'cat a.ts && rg x'")).toEqual(["read a.ts", "search x"]);

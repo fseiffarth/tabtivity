@@ -1,4 +1,5 @@
 import { BRAND } from "../../brand";
+import { DECK_SUFFIX, stripDeckSuffix } from "../fileUtils";
 /**
  * Starter LaTeX for a new presentation.
  *
@@ -52,7 +53,7 @@ export function starterTex({ title, author, section }: TemplateOptions): string 
   return `% Created by ${BRAND.display} as the base for a presentation.
 %
 % This file is yours: ${BRAND.display} compiles it to a PDF and lays its own editable
-% layers on top, in the .eldeck.json sidecar beside it. It never writes back to
+% layers on top, in the ${DECK_SUFFIX} sidecar beside it. It never writes back to
 % this file, so edit it freely — recompiling keeps the layers, which re-anchor to
 % the slides they were placed on.
 
@@ -116,17 +117,20 @@ export function starterTexFigure(): string {
 \\begin{document}
 
 % Replace this with a formula, a TikZ picture, a table — anything standalone
-% can crop to its own size.
-$$E = mc^2$$
+% can crop to its own size. Keep math inline (\\displaystyle for display size):
+% standalone sets its content in one box, where $$…$$ or \\[…\\] is an error.
+$\\displaystyle E = mc^2$
 
 \\end{document}
 `;
 }
 
-/** `talk.eldeck.json` → a sensible presentation title. */
+/** `talk.tabdeck.json` (or an older `talk.eldeck.json`) → a sensible
+ *  presentation title. */
 export function titleFromPath(deckOrPdfPath: string): string {
   const base = deckOrPdfPath.split(/[\\/]/).pop() ?? "Presentation";
-  const stem = base.replace(/\.(eldeck\.json|tex|pdf)$/i, "");
+  const noDeck = stripDeckSuffix(base);
+  const stem = noDeck !== base ? noDeck : base.replace(/\.(tex|pdf)$/i, "");
   // `my-great-talk` / `my_great_talk` → `My great talk`.
   const words = stem.replace(/[-_]+/g, " ").trim();
   return words ? words.charAt(0).toUpperCase() + words.slice(1) : "Presentation";
@@ -134,5 +138,5 @@ export function titleFromPath(deckOrPdfPath: string): string {
 
 /** The `.tex` a deck's base plate is generated from. */
 export function texPathForDeck(deckPath: string): string {
-  return `${deckPath.replace(/\.eldeck\.json$/i, "")}.tex`;
+  return `${stripDeckSuffix(deckPath)}.tex`;
 }

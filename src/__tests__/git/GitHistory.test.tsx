@@ -17,7 +17,6 @@ const { mockInvoke } = vi.hoisted(() => ({ mockInvoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mockInvoke }));
 
 import { GitHistory } from "../../components/files/GitHistory";
-import { storageKey } from "../../lib/brand";
 
 const COMMITS = [
   { hash: "aaa111", short: "aaa111", subject: "feat: add widget", author: "me", date: "2d ago", refs: "HEAD -> main", is_head: true, parents: ["bbb222"] },
@@ -208,6 +207,42 @@ describe("lazy commit history", () => {
     }
   });
 
+  it("fills the panel when the row is a hair wider than it, and after a refresh discarded a page", async () => {
+    let intersect!: (entries: { intersectionRatio: number }[]) => void;
+    let observers = 0;
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(callback: typeof intersect) { intersect = callback; observers += 1; }
+      observe() {}
+      disconnect() {}
+    });
+    let releasePage!: () => void;
+    let held = false;
+    mockInvoke.mockImplementation((cmd: string, args: { skip: number; limit: number }) => {
+      if (cmd !== "git_log") return Promise.resolve(null);
+      const rows = page(args.skip, args.limit);
+      if (args.skip === 0 || held) return Promise.resolve(rows);
+      held = true;
+      return new Promise((resolve) => { releasePage = () => resolve(rows); });
+    });
+
+    try {
+      await renderHistory();
+      await act(async () => intersect([{ intersectionRatio: 0.99 }]));
+      expect(held).toBe(true);
+      // A refresh overtakes the page: it is dropped, and the count stays 20.
+      await act(async () => screen.getByRole("button", { name: "Refresh" }).click());
+      const before = observers;
+      await act(async () => releasePage());
+      expect(screen.queryByText("commit 20")).toBeNull();
+      // The row is watched again, so the fill carries on.
+      expect(observers).toBeGreaterThan(before);
+      await act(async () => intersect([{ intersectionRatio: 0.99 }]));
+      expect(screen.getByText("commit 39")).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("a repo shorter than a page offers nothing to load", async () => {
     setupInvoke();
     await act(async () => {
@@ -218,7 +253,7 @@ describe("lazy commit history", () => {
   });
 });
 
-describe("graph view branch names on hover", () => {
+describe("graph branch names on hover", () => {
   // feature and main fork from base; main also merged an unnamed side line.
   const GRAPH = [
     { hash: "f2", short: "f2", subject: "feature work", author: "me", date: "1d", refs: "feature", is_head: false, parents: ["base"] },
@@ -231,7 +266,6 @@ describe("graph view branch names on hover", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
-    localStorage.setItem(storageKey("gitHistoryGraph"), "1");
     mockInvoke.mockImplementation((cmd: string) => {
       if (cmd === "git_log") return Promise.resolve(GRAPH);
       if (cmd === "git_branches") return Promise.resolve(BRANCHES);

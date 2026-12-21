@@ -5,7 +5,7 @@ keywords: [settings, preferences, theme, dark, light, colors, customize, languag
 related: [getting-started, keyboard, troubleshooting, files-and-viewers, lantern]
 ---
 
-Open Settings with the gear in the project bar. The left column groups the
+Open Settings with the gear in the status bar at the bottom of the window. The left column groups the
 pages: **General**, **Workspace & apps**, **Agents**, **Remote & mobile** and
 **System**; **Search settings…** at the top finds any setting by name, and
 each result has a copy-link icon that copies a link straight to that setting
@@ -16,7 +16,7 @@ also after a restart; a link or a menu entry that names a page opens that one.
 
 | Group | Pages |
 |---|---|
-| General | General (theme, language), Layout, Clock, Hints & onboarding, Keyboard Shortcuts, Updates, Feature Guide |
+| General | General (language), Appearance & layout (theme, interface, zoom, windows), Clock, Hints & onboarding, Keyboard Shortcuts, Updates, Feature Guide |
 | Workspace & apps | Global Apps, File Type Apps, Downloads, Browser, Mail, Calendar, Usage stats, Archived Projects, Repair Project Scaffold |
 | Agents | Manage CLIs, Ollama Models, PDF markup, Root console and MCPs, Tabby (the chat assistant), Voice |
 | Remote & mobile | Remote features, Git Hosting, Remote Connections, VPN Auto-Connect, Virtual machines, Mobile |
@@ -24,22 +24,22 @@ also after a restart; a link or a menu entry that names a page opens that one.
 
 ## Theme and colours
 
-**Settings → General → Theme**: System (follow OS), Fancy Dark, Soft Dark,
+**Settings → Appearance & layout → Theme**: System (follow OS), Fancy Dark, Soft Dark,
 Plain Dark, Plain Light, Fancy Light or Light Lavender. **Theme colors →
 Customize…** opens the theme customizer in its own window: recolour any
 colour of the interface and the corner style; your changes apply on top of
 every theme until you **Reset all**. **Saved themes** keeps named looks (base
 theme, accent, colours and corners) to **Load** later.
 
-**Settings → General → Interface** switches between **Classic** and
-**Lantern**, a second look with lamps for agents, a row of what waits on you
-and a timeline strip; see `lantern`.
+**Settings → Appearance & layout → Interface** switches between **Lantern** (the
+default: lamps for agents, a row of what waits on you and a timeline strip;
+see `lantern`) and **Classic**, the look from before Lantern.
 
 ## Language, zoom and clock
 
 - **Language**: English, Deutsch, Español, Français or Italiano. Text not yet
   translated shows in English.
-- **Layout → Window zoom** scales the whole interface. Each detached window
+- **Appearance & layout → Window zoom** scales the whole interface. Each detached window
   is listed under it and follows the main window ("Same as main window")
   unless you give it a zoom of its own; Ctrl 0 in a detached window clears
   that. The minimum subwindow width and height decide when a split gets too
@@ -73,9 +73,9 @@ and a timeline strip; see `lantern`.
 - **What open tabs hold** estimates each tab's memory, largest first; **Show**
   jumps to one.
 
-**Resource monitor** chooses whether the header shows CPU, RAM and GPU use
-(all three are off until you switch them on), and can collapse the header's
-status indicators.
+**Resource monitor** chooses whether the status bar shows CPU, RAM and GPU use
+(all three are off until you switch them on), and can collapse the status bar's
+indicators.
 
 ## Experimental
 
@@ -84,13 +84,14 @@ stays off until you tick it: **Per-turn checkpoints**, **In-app browser**,
 **Deck presenter**, **Python Run/Debug in the code viewer**, **GitHub Copilot
 autocomplete**, **Hands-free voice in the Chat**, **Markdown link graph**,
 **Project file remarks**, **Claude token counts from trace spans** (see
-`claude-code`), **WebGL terminal renderer** (faster terminals; turn
+`claude-code`), **Other local runtimes** (llama.cpp, LM Studio and others beside
+Ollama, see `local-models`), **WebGL terminal renderer** (faster terminals; turn
 off on flicker or missing text; not on Windows, where it is always on) and
 **GPU compositing** (smoother scrolling after a restart; turn off on
 flicker or crashes). On Windows, **Windows session host** keeps agent tabs
 running in a background host, so they survive closing the window and a paired
 phone can attach to them; it needs **Persistent local sessions** (Settings →
-Terminal) and, turned off, asks first and ends the agents running in it. **Debug mode** only adds developer actions to project
+General) and, turned off, asks first and ends the agents running in it. **Debug mode** only adds developer actions to project
 settings. The **Mail client** switch is on the **Mail** page.
 
 ## Updates

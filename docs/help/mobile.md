@@ -23,7 +23,7 @@ settings.
 
 ## Set it up
 
-Until Mobile is set up, clicking the Mobile indicator in the header opens a
+Until Mobile is set up, clicking the Mobile indicator in the status bar opens a
 **Set up Tabtivity Mobile** guide with these same steps and a button for the
 Tailscale command.
 
@@ -55,7 +55,7 @@ Tailscale command.
    phones**, including ones you pair later; to limit it, press the
    **All phones ▾** button beside it and pick **Only these phones**, then tick
    the phones. The side panel's phone button opens the same choice.
-6. **Add the phone.** Press **Add device** (Settings → Mobile, or the header's
+6. **Add the phone.** Press **Add device** (Settings → Mobile, or the status bar's
    phone menu): it makes a one-time pairing code and shows it as a QR code.
    Scan it with the phone's camera (Tailscale must be connected there); the
    page opens with the code already filled in. Name the phone and pair. The
@@ -162,6 +162,15 @@ a remote host only, a VM, a project set to Local models only, and a container
 local copy is a place. Files sent from the phone to a tab in a member go to
 that member's inbox, which is where the tab's agent looks.
 
+### Tags
+
+A project's tags (set on the desktop: right-click a pill → **Tags…**) show on
+Home as a coloured dot each after its name. When any listed project has a
+tag, a row of tag chips stands under **Projects**: tap one to list only the
+projects carrying it, tap it again for all of them. The filter is this
+phone's and lasts until you leave Home. Home's search finds a project by a
+tag as well as by its name; start the query with `#` to search tags only.
+
 ### A new project from the phone
 
 Tap **＋** beside **Projects** on the start page and give the project a name.
@@ -171,6 +180,18 @@ the way the desktop's New project sets one up. It is shared with this phone
 only, starts active, and opens on the phone right away. Nothing is imported,
 and the phone cannot pick another folder; a name whose folder already exists
 is refused. Works with the desktop window closed.
+
+### How Settings → Mobile is laid out
+
+The page reads top to bottom: the on/off switch with the host's state, **Add
+device** and **Lock down now** (and the Tailscale Serve setup, until the host
+works); **Paired devices**; what phones may do, in three cards (**Mail on the
+phone**, **Files on the phone**, **Consoles and agents on the phone**); then
+**Project access** and **Box access**. **Advanced options** at the foot holds
+what is rarely touched once a phone is paired: the Tailscale Serve setup after
+it works, **This computer** (keep running when closed, the browser on this
+computer), **Linked desktops** and **Connect to a server**. Settings search
+opens that fold for you.
 
 ## Using it
 
@@ -209,8 +230,8 @@ is refused. Works with the desktop window closed.
 - **Keep running when Tabtivity is closed** (off unless you turn it on) leaves
   the Mobile host up after you quit, so the phone, scheduled prompts and
   reminders go on with no window; open tabs still close on quit. Tabtivity
-  asks once, at the first start with Mobile on; the switch is in the header's
-  phone menu and in Settings → Mobile.
+  asks once, at the first start with Mobile on; the switch is in the status bar's
+  phone menu and in Settings → Mobile → Advanced options.
 - Creating a new tab from the phone needs Tabtivity up, or the switch above
   on. With no window open, the phone's ＋ still starts a shell, a plain
   agent or a project's **Cloud sessions** (New / Open existing); a mode, a
@@ -228,6 +249,15 @@ is refused. Works with the desktop window closed.
   tab has no conversation, so its pill offers **Reader** (the screen as text)
   and **Terminal**. The desktop offers the same chat on its agent tabs (help
   topic `agent-clis`).
+- **Terminal** on the phone shows the session at the phone's width: the lines
+  the desktop's wider window wrapped are joined and wrapped again to fit, so
+  nothing runs off to the side. Colours, indentation and frames stay as the
+  terminal drew them; a rule across the desktop window is cut to one row. Swipe
+  up and down to scroll; it follows new output while you are at the bottom and
+  stays where you are once you scroll up (**Jump to latest** brings you back).
+  Text can be selected and copied. **Show earlier output** at the top adds older
+  lines. A full-screen program (an editor, `htop`, an agent's full-screen view)
+  still shows the real terminal screen, which you pan with a finger.
 - A prompt sent while Claude Code, Codex or OpenCode's mini view is still busy
   waits in the agent's queue, and its bubble offers **Send now** and **Cancel
   and edit** (the keyboard's K and L). **Cancel and edit** takes the queued
@@ -278,7 +308,9 @@ is refused. Works with the desktop window closed.
   groups: **Sent by the agent**, **Changed by the agent** and **Mentioned in
   its answers** (with Project files on the phone on), then **Sent by you** —
   each with a line saying what it holds, newest first; tap one to open it.
-  Files from an earlier conversation of the same tab are not listed. It sits
+  Files from an earlier conversation of the same tab are not listed, nor are
+  files that changed while one of its commands ran that does not name them —
+  another agent's edits in the same folder, as a rule; those are in Diffs. It sits
   beside **Subagents (n)**; one list opens at a time.
 - A file the agent sends shows in the chat at the end of the turn it was sent
   in, after the agent's last answer, not between its steps.
@@ -463,10 +495,48 @@ marking. It opens that tab's own model list.
   stroke on its way can't approve it; a double tap approves one mark.
 - Ticks last as long as the agent's session, at most a day: when they go,
   the **✓** goes, never the mark. Undoing a round's changes clears its ticks.
-- Each device shows the **✓**s for the marks it sent itself. On the phone
-  they show in the markup view of the agent's own chat (or while the view
-  still follows the tab its send opened); a PDF opened again from the
-  file browser shows none — open it from that agent's chat.
+- The **✓**s, the rounds and the questions belong to the file's markup, so
+  they show wherever you open the file — the agent's chat, the file browser,
+  the 🖼 gallery or the **Markups** list — on the phone and on the desktop.
+
+## Markups on the phone
+
+A file's marks are its **markup**, one per file for the whole project
+(see [PDF viewer and marking up](pdf-and-markup)): the phone and the desktop
+show and change the same marks, rounds and ✓s, and a change made on one
+shows up on the other within a few seconds. Drawn while the phone has no
+link, marks stay on the phone ("Not on the desktop yet") and are sent once it
+answers. **⋯ → Finish markup…** ends it for every device after asking; when
+the last ticked marks are approved it ends by itself ("Markup finished") and
+the file stays open to read.
+
+Every open markup of a project is in one list, with several ways in:
+
+- The project screen shows up to three markups among its cards, the ones
+  that need you first, and **All markups (n)** opens the list. Each row says
+  in at most two facts what it needs ("1 question · 3 done", "Paper review
+  is working", "4 not sent"); its **⋯** has **Open**, **Go to the chat of
+  "…"** and **Finish…**. A file the phone may not open (project files
+  switched off) is dimmed: **Open it on the desktop**.
+- The list's sections: **Needs you** (a question, or marks the agent ticked),
+  **With an agent**, **Drafts** (marks not sent yet) and **Sent**.
+- The project drawer (and a tab's drawer) has a **✎ Markups** row that says
+  how many wait on you.
+- With more than one markup open, the file name at the top of Mark up is a
+  switcher (**paper.pdf ▾**): pick another to switch in place. Back still
+  returns to where you opened the first one.
+- A markup opens on the spot that needs you: the first question, then the
+  first ticked marks, then the first mark not sent, else the page you last
+  looked at. A chip over the tools walks you on: **Question 1 of 2 ›**,
+  **3 done · review ›**, then **Next: slides.pdf ›** — and **All caught up**
+  when nothing is left.
+- An agent's chat shows a bar over the composer while the tab works on a
+  markup or asks about one: **✎ paper.pdf · 2 done** opens it, **✎ 3
+  markups** shows them.
+- On Home, a project whose markups wait on you has a **✎** beside its name,
+  and **Needs you** has a **Markups** row.
+- In the files library and the 🖼 gallery a file with an open markup shows
+  **✎** (**✎!** while it waits on you).
 
 ## Project files on the phone
 
@@ -523,6 +593,30 @@ the group read-only.
 - Files up to 24 MiB open; a longer text file shows its first 24 MiB.
 - Switching it off closes the drawer within seconds, without restarting the host.
 
+**HTML pages.** An `.html` file (from the files, the chat or the agent's
+outbox) opens drawn as a page, with its scripts off and nothing loaded from
+outside; **Source** shows its text. **Open in browser** opens it in the phone
+browser's own tab, where its scripts run, walled off from your session. If the
+page loads things from the internet (a chart library from a CDN, web fonts,
+pictures), a message first lists those addresses: **Allow and open** lets them
+load; **Open without internet**, or closing the message, opens the page with
+nothing loaded from outside. The button is missing in the iPhone and iPad Home
+Screen app, which could not be got back to from a browser tab.
+
+**3D models.** An `.stl`, `.obj`, `.ply`, `.glb` or `.3mf` (from the files, the chat or
+the agent's outbox) opens in a 3D viewer: one finger turns it, two fingers pinch
+to zoom and pan, and its size and triangle count show at the top. The bar below
+has **Fit**; a button that steps through Smooth, Flat and Wireframe; **Up** (Z or
+Y); **Cut**, a small sheet with X, Y or Z, a slider across the model, **Flip**
+and **Cut off**; and **Measure** (tap two points on the surface for the
+distance). A model past 1.5 million triangles, a file past 48 MB (24 MB for an
+OBJ, ASCII STL or ASCII PLY), a compressed GLB or a browser without WebGL shows a
+message and **Save**. The file is kept for Offline files like any other you open.
+**Mark up** (in the head, where a picture has it) freezes the view you are looking at as a
+picture and marks it with the picture's tools; **Send to agent** sends the picture with your
+marks, the model file and the camera. Once a markup holds a mark its view is locked: opening it
+again, also from the Markups list, restores that exact view.
+
 **Remarks.** With **Phone may write remarks into PDFs** on (Settings → Mobile,
 off by default, needs **Project files on the phone**), a project PDF opened from
 the files offers **Remarks**: highlights and sticky-note remarks are written
@@ -544,9 +638,12 @@ files, and they go into the folder the drawer stands in, one after another,
 under their own name. A row per file says **Uploading…**, then **Added to
 <folder>** with the name the file got, and the folder's list refreshes.
 
-- Nothing is ever overwritten: a name already taken gets `-2`, `-3`, … before
-  the extension (`report-2.pdf`). Spaces and symbols become `_`, and a name
-  starting with a dot loses the dot.
+- An upload never overwrites a file: a name already taken gets `-2`, `-3`, …
+  before the extension (`report-2.pdf`). Spaces and symbols become `_`, and a
+  name starting with a dot loses the dot. The one thing the same switch lets
+  the phone save over is a deck (`.tabdeck.json`) it has opened to edit, and
+  only that file: that save is not an upload, is not in the inbox and has no
+  Undo (git is the undo).
 - Folders whose name starts with a dot (`.github`, `.cargo`, `.vscode`, …)
   and everything inside them take nothing: there the button is missing and
   the drawer's note still says read-only. Elsewhere the note reads
@@ -560,7 +657,7 @@ under their own name. A row per file says **Uploading…**, then **Added to
   in that folder; leave the folder and the row's Undo is gone (the desktop's
   stays). An Undo is refused ("Kept — it was changed or moved since") once the
   file was edited, moved or renamed.
-- On the desktop, the header's inbox (the tray for what **Send to desktop**
+- On the desktop, the status bar's inbox (the tray for what **Send to desktop**
   sent) lists every upload of the last 24 hours under **Added to projects**:
   project · path, size, how long ago and which phone. **Undo** (click twice)
   deletes the file while it is still exactly as the phone sent it; **Keep**
@@ -569,6 +666,83 @@ under their own name. A row per file says **Uploading…**, then **Added to
 - Switching the setting off takes the button away at the next folder
   listing; an upload or Undo still on its way is refused ("uploads were
   switched off on the desktop").
+
+### Edit a deck on the phone
+
+A deck (`*.tabdeck.json`, the desktop's slide layers over a base PDF) opened
+from the Files drawer is a touch editor instead of its JSON text. It shows only
+with **Project files on the phone** on and the desktop's **Deck presenter**
+experiment on (Settings → Experimental); otherwise a deck is still the text.
+
+The stage shows the slide's base page with its text, shapes, pictures and icons
+drawn over it, and a rail of the slides (under the stage, or in a column on an
+iPad held sideways). **Tap** an object to select it, **drag** it to move it,
+pull the round **corner** to resize it, **double-tap** a text box (or **Edit
+text**) to change its words. **Text** and **Shape** add a box in the middle;
+**⋯** on a selection duplicates, deletes, brings forward or sends back;
+**Notes** edits the slide's speaker notes; the **⋯** over the rail adds,
+duplicates, moves, skips or deletes a slide (a deleted slide's layers are kept
+in the deck, as on the desktop). ↶ ↷ undo and redo.
+
+The phone does not reconcile the deck with a recompiled PDF, edit builds, the
+theme, fonts or TeX figures, or insert pictures, and it does not rotate
+objects; pictures and TeX figures are drawn and can be moved or deleted. Do
+those on the desktop, which reconciles the deck on its next load.
+
+It saves by itself (**Saving…**, **Saved**) a moment after the last edit and
+when you close it, but only where **Phone may add files to projects** is on:
+without it the deck opens read-only and says which switch to turn on. A deck
+this version cannot keep whole (written by a newer version, or holding
+something it cannot model) is read-only too. If the file changed on the desktop
+after the phone opened it, the phone stops saving and offers **Reload**, which
+drops its unsaved edits: nothing is merged. Opening and closing a deck without
+an edit writes nothing; git is the undo for a save.
+
+### Scan a document
+
+Photograph paper pages and get one PDF, made on the phone. Three places start
+it, and each opens the phone's own camera straight away (cancel the camera and
+nothing is left on screen):
+
+- **Scan here** in the Files drawer, under **Upload here**, in a folder that
+  takes uploads: the PDF lands in that folder as an ordinary upload row, with
+  **Undo**. Limit 1 GB.
+- **Scan a document** in the project header's **+** menu, just above **Send a
+  file**: the PDF goes to the project inbox like any sent file. Limit 24 MB.
+- **Scan** in a tab's composer **+** sheet: the PDF is attached like a phone
+  file, and its @reference goes with your next message. Limit 24 MB.
+
+The scanner then walks through these steps:
+
+1. **Corners.** The photo opens full-screen with the page outline it found, four
+   corner handles and four edge dots. Drag them onto the page; a loupe shows
+   what is under your finger, and a focused corner moves with the arrow keys.
+   If no page was found, the outline starts inset from the frame with a note.
+   An outline that is not a page turns red and dashed and **Next** stays off.
+   **Rotate** turns the photo a quarter turn clockwise; **Whole photo** puts
+   the corners on the photo's edges.
+2. **Clean-up.** **Next** straightens the page. Pick **Auto** (evens the
+   lighting and whitens the paper, keeping colour), **Grayscale**, **Black and
+   white** or **Original**; the last choice is remembered for the next page and
+   for later scans. **Keep page** adds it, **Adjust corners** goes back.
+3. **Pages.** Numbered thumbnails: tap one to edit it again, move it earlier or
+   later, or delete it. **Add page** opens the camera; **Add from photos**
+   takes one photo through the corner step, or several at once, added straight
+   away with detected corners and the current filter. A scan holds at most 40
+   pages.
+4. **Save.** The file name is prefilled (**Scan** and the date and time); the
+   page count and the approximate size show above **Save PDF**, which can be
+   cancelled while it works. If making the PDF fails, your pages are kept.
+   Over the limit, a sentence says to remove pages or save two scans.
+
+Back steps from clean-up to corners to pages; with pages made, leaving asks
+**Discard this scan?**.
+
+- Photos never leave the phone: only the finished PDF is sent, through the same
+  routes as an upload or a sent file.
+- There is no live viewfinder; the phone's camera app takes the photo.
+- Page detection assumes the paper is lighter than the surface under it. On a
+  white desk, or when it guesses wrong, drag the corners yourself.
 
 ## Offline files on the phone
 
@@ -640,6 +814,23 @@ folder. It works for Claude Code, Codex and OpenCode tabs, with the desktop
 closed too. Only the agent's own file edits are counted: a file it changed
 through a shell command (a script, `sed`, `git mv`) is not listed, and a
 remote project shows no number.
+
+## The Board on the phone
+
+Tap a project's name on the phone and choose **Board** to read what its agent
+tabs have said to each other. It is read-only: you write to the tabs from the
+desktop. It lists, in one timeline, every direct message, post to all tabs,
+note you typed on the desktop and app event (for example two tabs claiming
+the same file), with who sent it, who it went to and whether it is still
+unread or who has read it. Above the timeline are the files the tabs have
+claimed right now.
+
+It reads the project's saved messages, so it works with the desktop closed,
+refreshes when you come back to the app or tap **Refresh**, and covers
+projects only. Message texts have the same masking as the chat: paths are
+shown relative to the project and secrets are hidden. The round counter and
+**Stop** stay on the desktop's Board. When tab messages are switched off in
+Manage CLIs, the Board says so.
 
 ## Local models from the phone
 
@@ -731,6 +922,10 @@ and turn on **Always-on VPN** for it (search Settings for "VPN", then tap the
 gear next to Tailscale; Samsung lists it under Connections → More connection
 settings → VPN).
 
+Under the steps, **Technical details** unfolds the connection log (each
+attempt's warm-up and sign-in requests with their timings). It is there for a
+bug report; you don't need it to get connected.
+
 The splash also shows the phone app's version and bundle id (`v0.1.x ·
 <8 characters>`), the same line as the home screen's header. The id changes
 whenever the phone app's code does, and only then. After the desktop updates,
@@ -740,13 +935,13 @@ close and reopen the app.
 The desktop keeps the phone's server up to date by itself: each time Tabtivity
 starts, a server older than Tabtivity is replaced (phones reconnect within
 seconds). If that fails — Tailscale down, say — the old server keeps running
-and **Update** in the header's Mobile menu (or **Settings → Mobile → Update
+and **Update** in the status bar's Mobile menu (or **Settings → Mobile → Update
 mobile host**) does it by hand; either appears only while the server is behind.
 **Reconnect** in that menu restarts the server if it stopped.
 
 ## The desktop app in a browser on this computer
 
-**Settings → Mobile → Serve Tabtivity to a browser on this computer** has the
+**Settings → Mobile → Advanced options → Serve Tabtivity to a browser on this computer** has the
 Mobile host also serve the whole desktop app at `http://127.0.0.1:<port>/desktop/` — for a browser on
 this computer only, never through Tailscale. Open **Show sign-in link** once
 in the browser. The link carries this computer's sign-in token, which is the
@@ -758,7 +953,7 @@ is refused in the other until it is shut down there.
 
 ## Linking several computers
 
-**Settings → Mobile → Linked desktops** (under This computer) prepares one
+**Settings → Mobile → Advanced options → Linked desktops** prepares one
 installed phone app to show more than one computer. A link lets another
 computer's phone pages appear inside this computer's phone app, and the other
 way round. It shows this computer's own address with **Copy address**; to link,
@@ -811,7 +1006,7 @@ section shown.
 
 ## If a phone goes missing
 
-The header's Mobile button shows the host status. **Revoke** drops one device;
+The status bar's Mobile button shows the host status. **Revoke** drops one device;
 **Lock down** forgets every paired device and stops the host. Both also cancel
 the prompts that phone was holding for an agent, the schedules it made or
 last edited, and the collected prompts it wrote once they are sent, so

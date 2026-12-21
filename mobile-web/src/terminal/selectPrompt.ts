@@ -19,9 +19,11 @@
  * Nothing here sends keystrokes: what a tapped row does is the caller's.
  */
 
+import { agentFamily } from "../../../shared/agentComposer";
 import { sessionRow } from "./agentBusy";
 import { isCursorTab, readCursorDialog } from "./cursorAgent";
 import { readOpenCodeQuestion } from "./openCodeQuestion";
+import type { UntestedId } from "../../../src/lib/untested";
 
 export interface SelectOption {
   /** Position in the run, 0-based. The caller moves the highlight by the
@@ -44,8 +46,10 @@ export interface SelectOption {
    * (`answerRowKeys`). */
   keys?: string[];
   /** A row answered with words: OpenCode opens an editor for them first, the
-   * `Other` of Codex's queue picker takes them as they are typed. */
-  input?: "opencode" | "queued";
+   * `Other` of Codex's queue picker takes them as they are typed. `typed`:
+   * Claude Code's free-text row showing the words an earlier answer typed
+   * (`mergeAskedQuestion` knows it), cleared before new ones go in. */
+  input?: "opencode" | "queued" | "typed";
   /** The sample the agent put beside this answer (Claude's `preview`), from
    * the transcript's waiting entry (`askedQuestion`). Preformatted text, never
    * markdown or HTML. */
@@ -57,8 +61,8 @@ export interface SelectOption {
    * value `description` shows and leave the dialog up. */
   toggle?: true;
   /** A row the dialog will not take (Antigravity's model outside the plan,
-   * `readAntigravityPicker`): its Enter is never pressed; `description`
-   * carries the dialog's own reason. */
+   * `readAntigravityPicker`): listed disabled, its Enter never pressed;
+   * `description` carries the dialog's own reason where it printed one. */
   unavailable?: true;
 }
 
@@ -121,6 +125,9 @@ export interface SelectPrompt {
    * (`readOpenCodeNotice`): cut out by column where it was read, it stands in
    * for `[context, start)` of the lines. */
   body?: string[];
+  /** The id of the untested pill (`src/lib/untested.ts`) a card drawn from
+   * this dialog carries, for a reader of one CLI's own screen. */
+  untested?: UntestedId;
 }
 
 /** One step of a dialog as far as it is known: every row seen of it, in the
@@ -798,7 +805,9 @@ const FOOTER_REACH = 4;
 /** Claude Code 2.1.339's footer under a dialog the input box's draft holds.
  * Either half is enough: a line that opens with the first or ends with the
  * second. */
-const DRAFT_FOOTER = /^\s*Send or clear your message to answer\b|·\s*ctrl\+s to stash\s*$/iu;
+const DRAFT_FOOTER_START = /^\s*Send or clear your message to answer\b/iu;
+const DRAFT_FOOTER_END = /·\s*ctrl\+s to stash\s*$/iu;
+const isDraftFooter = (text: string) => DRAFT_FOOTER_START.test(text) || DRAFT_FOOTER_END.test(text);
 /** The input frame under such a footer is a rule, the draft (one row per
  * wrapped line), a rule and the mode row: the footer sits this far up. */
 const DRAFT_REACH = 12;
@@ -811,13 +820,13 @@ export const STASH_KEY = "\u0013";
 export const STASH_SETTLE_MS = 900;
 
 /** Whether `lines` end in the footer of a dialog held by the input box's
- * draft (`DRAFT_FOOTER`), looking past the input frame drawn under it. */
+ * draft (`isDraftFooter`), looking past the input frame drawn under it. */
 export function draftHoldsDialog(lines: readonly { text: string }[], reach = DRAFT_REACH): boolean {
   let seen = 0;
   for (let index = lines.length - 1; index >= 0 && seen < reach; index -= 1) {
     const text = lines[index].text;
     if (!text.trim()) continue;
-    if (DRAFT_FOOTER.test(text)) return true;
+    if (isDraftFooter(text)) return true;
     seen += 1;
   }
   return false;
@@ -829,7 +838,7 @@ export function draftHoldsDialog(lines: readonly { text: string }[], reach = DRA
 function draftFooterLast(lines: readonly { text: string }[], start: number): boolean {
   let index = lines.length - 1;
   while (index > start && !lines[index].text.trim()) index -= 1;
-  return index > start && DRAFT_FOOTER.test(lines[index].text);
+  return index > start && isDraftFooter(lines[index].text);
 }
 
 /** `keys` as they answer `prompt`: Ctrl+S first on a dialog the draft holds. */
@@ -1203,6 +1212,55 @@ export function readCodexHooksPage(lines: readonly SelectLineLike[], agentLabel?
   return { options, current: 0, title: lines[heading].text.trim(), start: table, question: heading, context: heading };
 }
 
+const AUTO_MODE_HEADING = /^\s*Auto mode can['’]t check actions\b/u;
+/** Its footer, wraps undone: `enter to stay in auto mode · shift+tab to leave
+ * for accept edits mode and stop · esc to cancel`. */
+const AUTO_MODE_FOOTER = /^enter to (stay in auto mode)\b.*·\s*esc to (cancel)$/iu;
+/** Rows that footer takes at phone width. */
+const AUTO_MODE_FOOTER_LINES = 6;
+
+/**
+ * Claude Code's screen for a tool call auto mode has no safety check for (a
+ * gateway or a local model answers instead of the server; captured on 2.1.351
+ * at 110, 60 and 42 columns, 2.1.348 draws the same):
+ *
+ *     ────────────────────────────
+ *       Auto mode can't check actions in this session
+ *
+ *       Auto mode's safety check runs on the server. …
+ *
+ *       enter to stay in auto mode · shift+tab to leave for accept edits mode and stop · esc to cancel
+ *
+ * It has no rows, so a reader showed nothing while the session waited. Read as
+ * a dialog of two of its footer's answers: Enter stays, and Claude then asks
+ * for each such action; Esc cancels this one. The third, Shift+Tab, is left to
+ * the terminal on purpose: by the screen's own words that mode runs commands
+ * with no safety check, not a choice to make with one tap.
+ */
+export function readClaudeAutoModePage(lines: readonly SelectLineLike[], agentLabel?: string): SelectPrompt | null {
+  if (agentFamily(agentLabel ?? "") !== "claude") return null;
+  let end = lines.length - 1;
+  while (end >= 0 && !lines[end].text.trim()) end -= 1;
+  let start = end;
+  while (start > 0 && end - start < AUTO_MODE_FOOTER_LINES && lines[start - 1].text.trim()) start -= 1;
+  if (start < 1) return null;
+  const footer = AUTO_MODE_FOOTER.exec(lines.slice(start, end + 1).map((line) => line.text.trim()).join(" "));
+  if (!footer) return null;
+  let heading = start - 1;
+  while (heading >= 0 && start - heading <= DIALOG_LINES && !AUTO_MODE_HEADING.test(lines[heading].text)) heading -= 1;
+  if (heading < 0 || start - heading > DIALOG_LINES) return null;
+  const options = [{ label: footer[1], keys: ["\r"] }, { label: footer[2], keys: ["\u001b"] }].map((row, index): SelectOption => ({
+    index,
+    number: index + 1,
+    label: row.label.charAt(0).toUpperCase() + row.label.slice(1),
+    keys: row.keys,
+  }));
+  return {
+    options, current: 0, title: lines[heading].text.trim(), start, question: heading, context: heading,
+    untested: "agents.claude.autoModeCheck",
+  };
+}
+
 /** What the list on screen *is*, as opposed to where its highlight sits: the
  * heading and the rows. A caller that answered a dialog compares this to tell
  * the list it answered — still painted while the TUI catches up — from the
@@ -1375,7 +1433,10 @@ export function freeTextWrites(current: number, option: SelectOption, text: stri
     const reopen = /^\[[✓xX]\]\s/u.test(option.label) && option.description;
     return [...open, ...(reopen ? (option.keys ?? ["\r"]) : []), ...(option.description ? ["\u0015"] : []), line, "\r"];
   }
-  const writes = [...selectMoveKeys(current, option.index), line];
+  // A row holding earlier words: Ctrl+E then Ctrl+U empty its one-line field
+  // (the caret may sit anywhere in it) before the new words go in.
+  const clear = option.input === "typed" ? ["\u0005", "\u0015"] : [];
+  const writes = [...selectMoveKeys(current, option.index), ...clear, line];
   return CHECKBOX_LABEL.test(option.label) ? writes : [...writes, "\r"];
 }
 

@@ -3,6 +3,7 @@ import { useSettingsStore } from "../stores/settings";
 import { useOllamaActivityStore } from "../stores/agents/ollamaActivity";
 import type { LocalRuntimeInfo, RuntimeModelList } from "../types";
 import { listLocalRuntimes, listRuntimeModels, loadRuntimeModel, unloadRuntimeModel, isKnownKind, knownOf, runtimeErrorCode } from "./agents/localRuntimes";
+import { otherRuntimesOn } from "./agents/otherRuntimes";
 import { MOBILE_HOST_KEY } from "./brand";
 
 /**
@@ -70,7 +71,7 @@ export interface MobileLocalRuntime {
   id: string;
   /** The user's name for it; "" when it has none (the phone names the kind). */
   label: string;
-  /** `llama_server`, `lmstudio`, `lemonade`, `openai_compat`, else `other`. */
+  /** `llama_server`, `lmstudio`, `lemonade`, `omlx`, `openai_compat`, else `other`. */
   kind: string;
   state: MobileRuntimeState;
   /** Load and unload work on this runtime from here. */
@@ -311,8 +312,9 @@ function stateOfError(error: unknown): MobileRuntimeState {
   return "unavailable";
 }
 
-/** The saved runtimes; none where the command refuses (a hosted server) or fails. */
+/** The saved runtimes; none while they are switched off (`otherRuntimes`), or where the command refuses (a hosted server) or fails. */
 async function savedRuntimes(): Promise<LocalRuntimeInfo[]> {
+  if (!otherRuntimesOn()) return [];
   try {
     const rows = await listLocalRuntimes();
     return Array.isArray(rows) ? rows.filter((row) => typeof row?.id === "string" && RUNTIME_ID.test(row.id)) : [];

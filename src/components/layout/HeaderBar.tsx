@@ -1,40 +1,13 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { IS_MAC } from "../../lib/platform";
-import { startWindowDrag } from "../../lib/window/startWindowDrag";
 import { useFullscreenMode } from "../../lib/window/fullscreenMode";
 import { useHeaderHoverMenuStore } from "../../stores/headerHoverMenu";
-import { Clock } from "../header/Clock";
-import { StatusCluster } from "../header/StatusCluster";
 import { WindowControls } from "../header/WindowControls";
-import { HeaderSlot } from "../header/HeaderSlot";
-import { headerWidthTier, isHeaderPinned, orderedHeaderIds, useHeaderPinDefaults, type HeaderWidthTier } from "../../lib/headerPins";
-import { APP_ICONS } from "../header/appIcons";
+import { headerWidthTier, type HeaderWidthTier } from "../../lib/headerPins";
 import { useSettingsStore } from "../../stores/settings";
 import { useT } from "../../lib/i18n";
 import { ProjectSwitcher } from "./ProjectSwitcher";
-
-const NON_DRAG_SELECTOR = [
-  "button",
-  "a",
-  "input",
-  "select",
-  "textarea",
-  ".no-drag",
-  ".tab",
-  ".tab-bar",
-  ".tab-new-wrap",
-].join(",");
-
-function handleDrag(e: React.MouseEvent) {
-  // Gate on `button` (singular: 0 = left) not `buttons` (the held-button bitmask).
-  // WebKitGTK reports `buttons === 0` during the mousedown that begins a press —
-  // the bit isn't set until the next event — so `buttons !== 1` swallowed every
-  // drag on Linux (no grab ever started). `button === 0` is reliable on mousedown
-  // across WebKitGTK/Chromium/WKWebView and also ignores middle/right clicks.
-  if (e.button !== 0) return;
-  const target = e.target as HTMLElement;
-  if (!target.closest(NON_DRAG_SELECTOR)) startWindowDrag();
-}
+import { handleBarDrag } from "./barDrag";
 
 /** How long the fullscreen bar stays down after the pointer leaves it. */
 const AUTOHIDE_LEAVE_MS = 450;
@@ -97,14 +70,11 @@ function HeaderBarImpl() {
     }
     return clearHide;
   }, [fullscreen]);
-  const order = useSettingsStore((s) => s.settings?.header_order);
-  const pins = useSettingsStore((s) => s.settings?.header_pins);
-  const pinDefaults = useHeaderPinDefaults();
   const headerRef = useRef<HTMLElement>(null);
   const [widthTier, setWidthTier] = useState<HeaderWidthTier>(0);
-  // The bar gives way by its own width (`headerWidthTier`): the badges and the
-  // clock fold in CSS off `data-width-tier`, the cluster and the project strip's
-  // box pills (`boxPillBudget`) through their props.
+  // The bar gives way by its own width (`headerWidthTier`): the project strip's
+  // box pills (`boxPillBudget`) through its prop. The apps, menus and machine
+  // state fold by the bottom status bar's own width (`StatusBar`).
   useEffect(() => {
     const header = headerRef.current;
     if (!header || typeof ResizeObserver === "undefined") return;
@@ -130,7 +100,7 @@ function HeaderBarImpl() {
         fullscreen ? ` is-autohide${revealed ? " is-revealed" : ""}` : ""
       }`}
       data-width-tier={widthTier}
-      onMouseDown={handleDrag}
+      onMouseDown={handleBarDrag}
       onMouseEnter={fullscreen ? reveal : undefined}
       onMouseLeave={fullscreen ? scheduleHide : undefined}
     >
@@ -138,41 +108,20 @@ function HeaderBarImpl() {
           leftmost thing in the window. Its Tabtivity logo is the window's move
           handle (the ⠿ grip that stood ahead of it is gone; every empty
           stretch of the bar still drags too) and its ▾ opens the root/box
-          list on hover. The clock moved to the far right, by the controls.
-          The center is the project strip and nothing else. It used to carry the
-          six global buttons as well, which made "center" mean both *where am I*
-          and *what else can I open* — and, worse, made the one elastic thing in
-          the whole bar (the pill strip) share its track with six fixed-width
-          controls. Everything global now sits on the right, so the strip's only
-          neighbours are separators. */}
+          list on hover.
+          The bar is the project strip and nothing else. It used to carry the
+          global buttons, the machine-state cluster and the clock as well, which
+          made the one elastic thing in the whole bar (the pill strip) share its
+          track with a dozen fixed-width controls. Those live in the bottom
+          status bar now (`StatusBar`). */}
       <div className="header-center no-drag">
         <ProjectSwitcher open widthTier={widthTier} />
       </div>
-      {/* Right of the strip, in two groups separated by gap rather than by more
-          hairlines: the global *apps and menus* (kept as their own buttons —
-          mail, calendar and to-do each carry a live badge, which is exactly what
-          a launcher menu would hide — and the ⚙, which belongs with them
-          because settings are the machine's, not a project's; every one of them
-          drags to any place in the run), then machine state.
-          Machine state trails rather than leads: at rest it is one lamp, so it
-          costs the bar nothing where it sits, and parking it past the controls
-          keeps them contiguous instead of splitting them around a readout. Its
-          widest members (the 280px machines list, the VPN and Mobile panels) can
-          live this close to the window edge because every menu in this cluster is
-          right-anchored and grows inward (see `.header-status-menu-anchor`). */}
-      <div className="header-right no-drag">
-        {orderedHeaderIds("apps", order)
-          .filter((id) => isHeaderPinned(pins, id, pinDefaults))
-          .map((id) => (
-          <HeaderSlot key={id} id={id}>
-            {APP_ICONS[id]}
-          </HeaderSlot>
-        ))}
-        <span className="header-right-gap" aria-hidden="true" />
-        <StatusCluster narrow={widthTier >= 3} />
-        {/* The clock sits between the cluster's chevron and the window
-            controls: machine-level, like the readouts it follows. */}
-        <Clock />
+      {/* Right of the strip: only the window's own controls. The global apps
+          and menus, the machine-state cluster and the clock moved to the
+          bottom status bar (`StatusBar`), so the project strip has the whole
+          width of the bar. */}
+      <div className="header-wm no-drag">
         <span className="project-switcher-separator" aria-hidden="true" />
         {inFullscreen && (
           <button

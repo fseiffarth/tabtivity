@@ -16,7 +16,7 @@
  *                  folder row: opens the folder, as → does
  *
  * The cursor is a CSS class, never DOM focus (`steeringRegion`). Views are
- * switched by pressing the panel's own tab buttons, so what a scope offers
+ * switched by pressing its view button in the rail or panel, so what a scope offers
  * (`sidePanelViews`) decides what these keys reach. A press that needs the
  * panel to catch up (a folder loading, a view mounting) retries on a short
  * timer that stops by itself once steering left the side region or a newer key
@@ -48,6 +48,7 @@ export interface SidePanelHooks {
 }
 
 const VIEW_TABS = ".side-panel-views [data-view]";
+const VIEW_TITLE = ".side-dock-view-title[data-view]";
 /** The shown view's list, and the head the tree pins above its rows. */
 const BODY = ".side-panel-scroll";
 const HEAD = ".file-tree-head";
@@ -77,9 +78,18 @@ export function forgetSidePanelRows() {
 
 // ── The panel's parts ───────────────────────────────────────────────────
 
-const tabsOf = (root: HTMLElement) => Array.from(root.querySelectorAll<HTMLElement>(VIEW_TABS));
-const isActiveTab = (el: HTMLElement) => el.classList.contains("active");
-const isViewTab = (el: HTMLElement) => el.matches(VIEW_TABS);
+function tabsOf(root: HTMLElement): HTMLElement[] {
+  const rail = root.querySelector(VIEW_TITLE)
+    ? root.parentElement?.querySelector(".side-panel-reveal-rail")
+    : null;
+  return Array.from(rail?.querySelectorAll<HTMLElement>("[data-rail-view]") ?? root.querySelectorAll<HTMLElement>(VIEW_TABS));
+}
+
+const viewOf = (el: HTMLElement | null | undefined) => el?.dataset.railView ?? el?.dataset.view;
+const isActiveTab = (el: HTMLElement) => el.classList.contains("active") || el.matches(VIEW_TITLE);
+const isViewTab = (el: HTMLElement) => el.matches(`${VIEW_TABS}, ${VIEW_TITLE}`);
+const activeViewTarget = (root: HTMLElement) =>
+  root.querySelector<HTMLElement>(VIEW_TITLE) ?? tabsOf(root).find(isActiveTab);
 const inBody = (el: HTMLElement) => !!el.closest(BODY) && !el.closest(HEAD);
 
 /** Elements that are focusable by `tabindex` alone are scroll or key hosts when
@@ -91,8 +101,10 @@ const OWN_CONTROL = "button, a[href], input, select, textarea, summary, [role], 
 /** The panel's controls (`regionTargets` less those hosts). */
 function walkTargets(root: HTMLElement): HTMLElement[] {
   const all = regionTargets(root);
+  const title = root.querySelector<HTMLElement>(VIEW_TITLE);
+  if (title && !root.querySelector(".reader-side-chat")) all.unshift(title);
   return all.filter(
-    (el) => !el.hasAttribute("tabindex") || el.matches(OWN_CONTROL) || !all.some((o) => o !== el && el.contains(o)),
+    (el) => el === title || !el.hasAttribute("tabindex") || el.matches(OWN_CONTROL) || !all.some((o) => o !== el && el.contains(o)),
   );
 }
 
@@ -102,7 +114,7 @@ function bodyTargets(root: HTMLElement): HTMLElement[] {
 }
 
 function viewKey(root: HTMLElement): string {
-  const view = tabsOf(root).find(isActiveTab)?.dataset.view ?? "";
+  const view = viewOf(activeViewTarget(root)) ?? "";
   return `${useProjectsStore.getState().activeId ?? "root"}:${view}`;
 }
 
@@ -175,7 +187,7 @@ export function placeSidePanelCursor(root: HTMLElement, resume: boolean): boolea
     put(root, land);
     return true;
   }
-  const tab = tabsOf(root).find(isActiveTab);
+  const tab = activeViewTarget(root);
   if (tab && walkTargets(root).includes(tab)) {
     provisional = tab;
     setRegionCursor(tab, root);
@@ -252,8 +264,17 @@ function pageSize(root: HTMLElement, cur: HTMLElement | null): number {
   return Math.max(2, Math.floor(body / row) - 1);
 }
 
+// The heading uses left/right to switch views. Keep the adjacent Files
+// actions on their own keyboard line so those keys can also reach each one.
+function panelLines(root: HTMLElement) {
+  const targets = walkTargets(root);
+  return targets[0]?.matches(VIEW_TITLE)
+    ? [[targets[0]], ...regionLines(targets.slice(1))]
+    : regionLines(targets);
+}
+
 function moveByLines(root: HTMLElement, delta: 1 | -1, page: boolean) {
-  const lines = regionLines(walkTargets(root));
+  const lines = panelLines(root);
   if (lines.length === 0) return;
   const cur = regionCursor();
   const at = cur ? lines.findIndex((line) => line.includes(cur)) : -1;
@@ -283,7 +304,7 @@ function stepAcross(root: HTMLElement, delta: 1 | -1) {
     // A tree row: the parent folder (nothing at the tree's root).
     goToParent(root, cur);
   } else {
-    const line = regionLines(walkTargets(root)).find((l) => l.includes(cur));
+    const line = panelLines(root).find((l) => l.includes(cur));
     if (!line) return;
     const from = line.indexOf(cur);
     // ← at the left end of the breadcrumb is the way out of an empty folder,
@@ -315,16 +336,17 @@ function depthOf(tree: HTMLElement): number {
 function stepView(root: HTMLElement, cur: HTMLElement, delta: 1 | -1) {
   const tabs = tabsOf(root);
   if (tabs.length < 2) return;
-  const active = tabs.findIndex(isActiveTab);
+  const currentView = viewOf(activeViewTarget(root));
+  const active = tabs.findIndex((tab) => viewOf(tab) === currentView);
   const from = active >= 0 ? active : tabs.indexOf(cur);
   const next = tabs[wrapStep(from, delta, tabs.length)];
-  const view = next.dataset.view;
+  const view = viewOf(next);
   const gen = generation;
   next.click();
   retry(gen, () => {
     const r = regionRoot("side");
-    const tab = r ? tabsOf(r).find((t) => t.dataset.view === view) : null;
-    if (!r || !tab || !isActiveTab(tab)) return false;
+    const tab = r ? activeViewTarget(r) : null;
+    if (!r || !tab || viewOf(tab) !== view) return false;
     // The re-render dropped the cursor's class from the tabs it touched.
     put(r, tab);
     return true;
@@ -385,13 +407,13 @@ function goToParent(root: HTMLElement, from: HTMLElement) {
 function jumpToView(root: HTMLElement, n: number) {
   const tab = tabsOf(root)[n - 1];
   if (!tab) return;
-  const view = tab.dataset.view;
+  const view = viewOf(tab);
   const gen = generation;
-  if (!isActiveTab(tab)) tab.click();
+  if (viewOf(activeViewTarget(root)) !== view) tab.click();
   retry(gen, () => {
     const r = regionRoot("side");
-    const now = r ? tabsOf(r).find((t) => t.dataset.view === view) : null;
-    if (!r || !now || !isActiveTab(now)) return false;
+    const now = r ? activeViewTarget(r) : null;
+    if (!r || !now || viewOf(now) !== view) return false;
     const land = landingInBody(r);
     if (land) {
       provisional = null;

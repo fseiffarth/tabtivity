@@ -13,7 +13,7 @@ import {
   ToggleRow,
 } from "../layout/settingsUi";
 import { useSettingsStore } from "../../stores/settings";
-import { VIEWER_PREF_TYPES } from "../../lib/viewers/fileUtils";
+import { VIEWER_PREF_TYPES, viewerPrefFor } from "../../lib/viewers/fileUtils";
 import { PythonInterpreterWindow } from "../projects/PythonInterpreterWindow";
 import { GitHostingWindow } from "../projects/GitHostingWindow";
 import { ProjectMigrationDialog } from "../projects/ProjectMigrationDialog";
@@ -537,7 +537,10 @@ export function ProjectFilesSettingsDialog({
             <span>{t("fileViewer.spellingLabel")}</span>
           </div>
           {VIEWER_PREF_TYPES.map((vt) => {
-            const pref: ViewerPref = settings?.viewer_prefs?.[vt.id] ?? {};
+            // Through `viewerPrefFor`: a row an older build kept under a legacy
+            // viewer id (the deck's `eldeck`) still shows, and the first edit
+            // copies it to the current id.
+            const pref: ViewerPref = viewerPrefFor(settings?.viewer_prefs, vt.id) ?? {};
             const enabled = pref.enabled !== false;
             const patch = (next: ViewerPref) =>
               void updateSettings({

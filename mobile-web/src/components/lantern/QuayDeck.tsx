@@ -17,17 +17,28 @@ let laterMemory: string[] = [];
 
 /** A vertical drag this long turns the drum one card on release. */
 const SWIPE_PX = 32;
-/** While the finger is down the drum follows it, and every this much of the
- *  drag turns it one card on the spot, as a picker wheel does. */
-const STEP_PX = 64;
+/** The finger travel that rolls the drum one whole card. The drum follows the
+ *  finger continuously, so this sets how slowly it turns under it. */
+const STEP_PX = 120;
 /** A drag past this is a drag: the drum takes the pointer, so it is no tap. */
 const SLOP_PX = 8;
 /** A flick this fast (px/ms) spins on past the release; each further multiple
  *  of it one card more, up to FLING_MAX. */
 const FLING_V = 0.7;
 const FLING_MAX = 3;
-/** The pause before each card a fling spins on, slowing as it runs out. */
-const FLING_GAPS_MS = [90, 130, 190];
+/** The spring the drum rolls on after a release, a notch or a key: critically
+ *  damped, in rad/s. Lower rolls slower: at 5 one card is mostly there in
+ *  half a second and comes fully to rest in about one and a half. */
+const SPRING = 5;
+/** The most whole cards quick notches or keys queue ahead. */
+const TURN_MAX = 3;
+/** A card off the front shows this band of its top (its head), tucked this far
+ *  under the front card's edge and tipped this far away. */
+const STRIP_PX = 52;
+const TUCK_PX = 12;
+const TILT_DEG = 34;
+/** How far a card slides on past its neighbour place as it rolls out of view. */
+const FAR_PX = 16;
 /** Only moves this recent count toward the release speed. */
 const FLING_WINDOW_MS = 90;
 /** One wheel notch turns one card; the rest of a fling inside this is dropped. */
@@ -101,18 +112,113 @@ export function QuayDeck(props: QuayDeckProps) {
     laterMemory = next;
     setLater(next);
   };
-  /** The card the drum is turned to, by key; null (or gone) is the deck's
-   *  first card. */
-  const [turnKey, setTurnKey] = useState<string | null>(null);
-  /** Which way the drum last turned, for the turn's motion: 1 forward. */
-  const turned = useRef(0);
-  const turnedIndex = turnKey === null ? -1 : deck.findIndex((card) => card.key === turnKey);
+  /** The card in front, by key (null, or gone: the deck's first card), and its
+   *  place on the wheel: every turn moves the place one on, so a card keeps its
+   *  slot (`key`) while it rolls from below the front to above it. */
+  const [turn, setTurn] = useState<{ key: string | null; v: number }>({ key: null, v: 0 });
+  const turnedIndex = turn.key === null ? -1 : deck.findIndex((card) => card.key === turn.key);
   const at = turnedIndex < 0 ? 0 : turnedIndex;
+  const count = deck.length;
+  const centre = deck[at];
+  const centreKey = centre?.key ?? "";
   const front = deck[0];
   const frontKey = front?.key ?? "";
   const frontKind = front?.kind ?? "";
   const frontTab = front && front.kind !== "alert" ? front.tab.id : "";
   const signature = deck.map((card) => card.key).join("\n");
+  /** The deck as the last render saw it, for the motion loop between renders. */
+  const deckNow = useRef(deck);
+  deckNow.current = deck;
+  const still = () => calm || Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+
+  // The drum rolls as a picker wheel does: `shift` is how far it is turned past
+  // the card in front, in cards (positive: down, toward the card before), and
+  // changes continuously; every slot is drawn at its own place on the wheel
+  // from it (`paintSlot`). Passing half a card hands the front on (`commit`),
+  // which moves nothing on screen. A release, a notch, a key or a tap sets
+  // `target` (whole cards to go) and a damped spring rolls the drum there.
+  const shift = useRef(0);
+  const target = useRef<number | null>(null);
+  /** Cards per second. */
+  const velocity = useRef(0);
+  const frame = useRef<number | null>(null);
+  const lastFrame = useRef(0);
+  /** The front's wheel place, moved by `commit` before React draws it. */
+  const place = useRef(turn.v);
+  /** The slots on the page by their wheel place. */
+  const slots = useRef(new Map<number, HTMLElement>());
+  /** The next change of front card fades it in (calm, Later, Surfacing). */
+  const fade = useRef(false);
+  const halt = () => {
+    if (frame.current !== null) cancelAnimationFrame(frame.current);
+    frame.current = null;
+  };
+  /** Stops the drum dead on the card in front. */
+  const settle = () => {
+    halt();
+    target.current = null;
+    velocity.current = 0;
+    shift.current = 0;
+  };
+  useEffect(() => halt, []);
+  const paint = () => {
+    const offset = still() ? 0 : shift.current;
+    const n = deckNow.current.length;
+    for (const [v, el] of slots.current) paintSlot(el, v - place.current + offset, n, v === place.current);
+  };
+  // Every render places the slots it drew; between renders the loop and the
+  // finger do.
+  useLayoutEffect(() => {
+    paint();
+  });
+  /** Hands the front `step` cards on (1: the card after). */
+  const commit = (step: number) => {
+    const list = deckNow.current;
+    if (list.length < 2) return;
+    place.current += step;
+    shift.current += step;
+    if (target.current !== null) target.current += step;
+    setTurn((was) => {
+      const from = was.key === null ? -1 : list.findIndex((card) => card.key === was.key);
+      const index = ((((from < 0 ? 0 : from) + step) % list.length) + list.length) % list.length;
+      return { key: list[index].key, v: was.v + step };
+    });
+  };
+  /** Hands the front on for every half card the drum has passed on its way. */
+  const passHalves = () => {
+    for (let guard = 0; guard < 8; guard += 1) {
+      const goal = target.current;
+      if (shift.current > 0.5 && (goal === null || goal > 0)) commit(-1);
+      else if (shift.current < -0.5 && (goal === null || goal < 0)) commit(1);
+      else return;
+    }
+  };
+  const roll = () => {
+    if (frame.current !== null) return;
+    lastFrame.current = performance.now();
+    const step = () => {
+      const stamp = performance.now();
+      const dt = Math.min(0.032, Math.max(0.001, (stamp - lastFrame.current) / 1000));
+      lastFrame.current = stamp;
+      const goal = target.current ?? 0;
+      velocity.current += (-SPRING * SPRING * (shift.current - goal) - 2 * SPRING * velocity.current) * dt;
+      shift.current += velocity.current * dt;
+      passHalves();
+      const rest = target.current ?? 0;
+      if (Math.abs(shift.current - rest) < 0.002 && Math.abs(velocity.current) < 0.05) {
+        shift.current = rest;
+        velocity.current = 0;
+        target.current = null;
+        frame.current = null;
+        paint();
+        return;
+      }
+      paint();
+      frame.current = requestAnimationFrame(step);
+    };
+    frame.current = requestAnimationFrame(step);
+  };
+
   const previous = useRef<Set<string> | null>(null);
   const frontCard = useRef<HTMLElement>(null);
   const frontLamp = useRef<HTMLButtonElement>(null);
@@ -122,10 +228,11 @@ export function QuayDeck(props: QuayDeckProps) {
     previous.current = new Set(signature ? signature.split("\n") : []);
     if (!surfacingKey(before, frontKind ? { key: frontKey, kind: frontKind } : undefined)) return;
     // A tab that starts asking turns the drum back to the front: what just
-    // surfaced is what the reader should see. The turn is its motion then.
-    if (at !== 0) {
-      turned.current = -1;
-      setTurnKey(null);
+    // surfaced is what the reader should see.
+    if (at !== 0 || shift.current !== 0) {
+      settle();
+      fade.current = true;
+      setTurn((was) => ({ key: null, v: was.v }));
       return;
     }
     const card = frontCard.current;
@@ -147,94 +254,61 @@ export function QuayDeck(props: QuayDeckProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, signature, frontKey, frontKind, frontTab, calm]);
 
-  const count = deck.length;
-  const centre = deck[at];
-  const centreKey = centre?.key ?? "";
   const turnBy = (step: number) => {
     if (count < 2) return;
-    turned.current = step;
-    // From the latest turn, not this render's: a drag or a fling can turn
-    // twice before the drum draws again.
-    setTurnKey((was) => {
-      const from = was === null ? -1 : deck.findIndex((card) => card.key === was);
-      return deck[((from < 0 ? 0 : from) + step + count) % count].key;
-    });
+    if (still()) {
+      settle();
+      fade.current = true;
+      commit(step);
+      shift.current = 0;
+      return;
+    }
+    // Queued on whatever is already rolling: two quick notches turn two.
+    target.current = Math.max(-TURN_MAX, Math.min(TURN_MAX, (target.current ?? 0) - step));
+    roll();
   };
   const laterAt = (key: string) => {
     // The drum stays where it is: the card after this one comes to the front.
     if (key === centreKey && count > 1) {
-      turned.current = 1;
-      setTurnKey(deck[(at + 1) % count].key);
+      settle();
+      fade.current = true;
+      const next = deck[(at + 1) % count].key;
+      setTurn((was) => ({ key: next, v: was.v }));
     }
     pushBack(key);
   };
-  // The drum under a finger (see the drag below) and a fling running on.
-  const drum = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ id: number; y: number; origin: number; held: boolean; samples: { y: number; t: number }[] } | null>(null);
-  const swipedAt = useRef(0);
-  const lastWheel = useRef(0);
-  const spinning = useRef<number | null>(null);
-  const still = () => calm || Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
-  // The turn's motion: the new front card rolls in from the side it came
-  // from. Calm (and reduced motion) only fades it.
+  // A card that comes to the front without rolling there fades in; calm (and
+  // reduced motion) turns that way too.
   const lastCentre = useRef(centreKey);
   useLayoutEffect(() => {
     if (lastCentre.current === centreKey) return;
     const had = lastCentre.current;
     lastCentre.current = centreKey;
-    const step = turned.current;
-    turned.current = 0;
-    if (!had || !step || spread) return;
-    const card = frontCard.current;
-    if (still()) {
-      card?.animate?.([{ opacity: 0.4 }, { opacity: 1 }], { duration: 140, easing: EASE_OUT });
-      return;
-    }
-    const from = step > 0 ? 1 : -1;
-    card?.animate?.([
-      { opacity: 0.3, transform: `perspective(800px) translateY(${from * 44}px) rotateX(${from * -48}deg) scale(0.92)` },
-      { opacity: 1, transform: "none" },
-    ], { duration: drag.current || spinning.current ? 180 : 260, easing: EASE_DOCK });
-    // `still` reads `calm`, which is watched.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [centreKey, calm, spread]);
+    if (!fade.current) return;
+    fade.current = false;
+    if (!had || spread) return;
+    frontCard.current?.animate?.([{ opacity: 0.4 }, { opacity: 1 }], { duration: 140, easing: EASE_OUT });
+  }, [centreKey, spread]);
 
-  // A vertical drag turns the drum under the finger: the cards follow it, every
-  // STEP_PX turns one card on the spot, and the release turns one more past
-  // SWIPE_PX — or spins on, when flicked. A drag that turned it is not also a
-  // tap on the button it ended on.
-  /** How far the drum leans toward the next turn, -1..1 (negative: up). */
-  const lean = (pull: number) => {
-    const el = drum.current;
-    if (!el) return;
-    if (pull === 0) el.style.removeProperty("--ln-drum-pull");
-    else el.style.setProperty("--ln-drum-pull", pull.toFixed(3));
-  };
-  const stopSpin = () => {
-    if (spinning.current !== null) window.clearTimeout(spinning.current);
-    spinning.current = null;
-  };
-  useEffect(() => stopSpin, []);
-  const spin = (step: number, left: number, gap = 0) => {
-    if (left <= 0) {
-      spinning.current = null;
-      return;
-    }
-    spinning.current = window.setTimeout(() => {
-      turnBy(step);
-      spin(step, left - 1, gap + 1);
-    }, FLING_GAPS_MS[Math.min(gap, FLING_GAPS_MS.length - 1)]);
-  };
+  // The drum under a finger rolls with it, card after card, and a release
+  // springs it to the nearest card — one on past SWIPE_PX, a few on when
+  // flicked. A drag that turned it is not also a tap on the button it ended on.
+  const drum = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ id: number; down: number; start: number; from: number; place: number; held: boolean; samples: { y: number; t: number }[] } | null>(null);
+  const swipedAt = useRef(0);
+  const lastWheel = useRef(0);
   const letGo = () => {
     drag.current = null;
     const el = drum.current;
     if (el) delete el.dataset.dragging;
-    lean(0);
   };
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.pointerType === "mouse" && event.button !== 0) return;
-    stopSpin();
-    drag.current = { id: event.pointerId, y: event.clientY, origin: event.clientY, held: false, samples: [] };
+    // A finger on a rolling drum catches it where it is.
+    halt();
+    target.current = null;
+    velocity.current = 0;
+    drag.current = { id: event.pointerId, down: event.clientY, start: event.clientY, from: shift.current, place: place.current, held: false, samples: [] };
     swipedAt.current = 0;
   };
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
@@ -245,32 +319,32 @@ export function QuayDeck(props: QuayDeckProps) {
     now.samples.push({ y, t });
     while (now.samples.length > 2 && t - now.samples[0].t > FLING_WINDOW_MS) now.samples.shift();
     if (!now.held) {
-      if (Math.abs(y - now.y) < SLOP_PX) return;
-      // A drag now, not a tap: keep the pointer even off the drum, and draw
-      // the lean without easing.
+      if (Math.abs(y - now.down) < SLOP_PX) return;
+      // A drag now, not a tap: keep the pointer even off the drum; the drum
+      // follows from here, without a jump for the slop.
       now.held = true;
+      now.start = y;
       const el = drum.current;
       if (el) {
         el.dataset.dragging = "";
         try { el.setPointerCapture?.(event.pointerId); } catch { /* already gone */ }
       }
     }
-    let dy = y - now.origin;
-    while (Math.abs(dy) >= STEP_PX) {
-      const step = dy < 0 ? 1 : -1;
-      // Up brings the next card, as a wheel turned by the thumb does.
-      turnBy(step);
+    const before = place.current;
+    // Down turns toward the card before, as a wheel turned by the thumb does.
+    shift.current = now.from + (y - now.start) / STEP_PX;
+    passHalves();
+    if (place.current !== before) {
+      now.from += place.current - before;
       swipedAt.current = performance.now();
-      now.origin -= step * STEP_PX;
-      dy = y - now.origin;
     }
-    if (!still()) lean(dy / STEP_PX);
+    paint();
   };
   const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
     const now = drag.current;
     if (!now || now.id !== event.pointerId) return;
     letGo();
-    const dy = event.clientY - now.origin;
+    const dy = event.clientY - now.down;
     // The speed of the last stretch of the drag; a finger that stopped before
     // it let go flicked nothing.
     const stamp = performance.now();
@@ -279,12 +353,23 @@ export function QuayDeck(props: QuayDeckProps) {
     const last = recent[recent.length - 1];
     const dt = first && last ? last.t - first.t : 0;
     const speed = dt >= 16 ? (last.y - first.y) / dt : 0;
-    const flung = Math.abs(speed) >= FLING_V;
-    if (Math.abs(dy) < SWIPE_PX && !flung) return;
-    const step = flung ? (speed < 0 ? 1 : -1) : dy < 0 ? 1 : -1;
-    swipedAt.current = performance.now();
-    turnBy(step);
-    if (flung && !still()) spin(step, Math.min(FLING_MAX, Math.floor(Math.abs(speed) / FLING_V), count - 2));
+    const flung = Math.abs(speed) >= FLING_V && count > 1;
+    let goal = 0;
+    if (flung) goal = (speed < 0 ? -1 : 1) * (1 + Math.min(FLING_MAX, Math.floor(Math.abs(speed) / FLING_V), Math.max(0, count - 2)));
+    else if (count > 1 && place.current === now.place && Math.abs(dy) >= SWIPE_PX) goal = dy < 0 ? -1 : 1;
+    if (goal !== 0) swipedAt.current = performance.now();
+    if (still()) {
+      shift.current = 0;
+      if (goal !== 0) turnBy(goal < 0 ? 1 : -1);
+      return;
+    }
+    target.current = goal;
+    // The spring starts at the finger's speed, so the release is no jolt, but
+    // no faster than it can stop at the goal from: no overshoot.
+    const towards = goal - shift.current;
+    const fingered = now.held ? (speed * 1000) / STEP_PX : 0;
+    velocity.current = Math.sign(fingered) === Math.sign(towards) ? Math.sign(fingered) * Math.min(Math.abs(fingered), SPRING * Math.abs(towards)) : fingered;
+    roll();
   };
   const onWheel = (event: WheelEvent<HTMLDivElement>) => {
     if (count < 2 || Math.abs(event.deltaY) < Math.abs(event.deltaX) || event.deltaY === 0) return;
@@ -302,25 +387,12 @@ export function QuayDeck(props: QuayDeckProps) {
     turnBy(event.key === "ArrowDown" ? 1 : -1);
   };
 
-  // The neighbours: the card before above, the card after below; two cards
-  // have only the one after, drawn below.
-  const above = count > 2 ? deck[(at - 1 + count) % count] : undefined;
-  const below = count > 1 ? deck[(at + 1) % count] : undefined;
-  const ghost = (card: QuayCard, side: "above" | "below") => {
-    const index = deck.indexOf(card);
-    return <button
-      type="button"
-      key={`${side}:${card.key}`}
-      className="ln-quay-ghost"
-      data-side={side}
-      data-kind={card.kind}
-      data-urgent={card.kind === "alert" && card.urgent ? "" : undefined}
-      aria-label={t("lantern.phone.quay.turnTo", { index: index + 1, count })}
-      onClick={() => turnBy(side === "above" ? -1 : 1)}
-    >
-      <span className="ln-quay-ghost-who">{card.kind === "alert" ? card.alert.title : <><strong>{card.tab.label}</strong> <span>{card.tab.project_label}</span></>}</span>
-    </button>;
-  };
+  // The wheel's slots: the front, one each side, and the next ones out, which
+  // stay hidden until the drum turns them in. Two cards have the other on both
+  // sides; the one above shows only while the drum turns.
+  const reach = count > 2 ? 2 : count > 1 ? 1 : 0;
+  const offsets: number[] = [];
+  for (let k = -reach; k <= reach; k += 1) offsets.push(k);
 
   return <section className="ln-quay" aria-labelledby="ln-quay-heading">
     <div className="ln-quay-head">
@@ -357,7 +429,12 @@ export function QuayDeck(props: QuayDeckProps) {
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
-          onPointerCancel={letGo}
+          onPointerCancel={(event) => {
+            if (!drag.current || drag.current.id !== event.pointerId) return;
+            letGo();
+            target.current = 0;
+            roll();
+          }}
           onClickCapture={(event) => {
             const swiped = swipedAt.current;
             swipedAt.current = 0;
@@ -368,25 +445,75 @@ export function QuayDeck(props: QuayDeckProps) {
           onWheel={onWheel}
           onKeyDown={onKeyDown}
         >
-          {above && ghost(above, "above")}
-          {centre && <QuayCardView
-            key={centre.key}
-            card={centre}
-            index={at}
-            count={count}
-            now={now}
-            canLater={count > 1}
-            onLater={() => laterAt(centre.key)}
-            cardRef={frontCard}
-            lampRef={frontLamp}
-            deck={props}
-          />}
-          {below && ghost(below, "below")}
+          <div className="ln-quay-stage">
+            {offsets.map((k) => {
+              const v = turn.v + k;
+              const card = deck[(((at + k) % count) + count) % count];
+              const index = deck.indexOf(card);
+              const side = k === 0 ? "front" : k === -1 ? "above" : k === 1 ? "below" : "far";
+              return <div
+                key={v}
+                className="ln-quay-slot"
+                data-side={side}
+                ref={(el) => {
+                  if (el) slots.current.set(v, el);
+                  else slots.current.delete(v);
+                }}
+                role={k === 0 || side === "far" ? undefined : "button"}
+                aria-label={k === 0 || side === "far" ? undefined : t("lantern.phone.quay.turnTo", { index: index + 1, count })}
+                aria-hidden={side === "far" ? true : undefined}
+                onClick={k === 0 ? undefined : () => turnBy(k)}
+              >
+                <QuayCardView
+                  card={card}
+                  index={index}
+                  count={count}
+                  now={now}
+                  canLater={count > 1}
+                  onLater={() => laterAt(card.key)}
+                  cardRef={k === 0 ? frontCard : undefined}
+                  lampRef={k === 0 ? frontLamp : undefined}
+                  deck={props}
+                />
+              </div>;
+            })}
+          </div>
           {count > 1 && (count <= MAX_DOTS
             ? <span className="ln-quay-dots" aria-hidden="true">{deck.map((card, index) => <span key={card.key} className="ln-quay-dot" data-on={index === at ? "" : undefined} />)}</span>
             : <span className="ln-quay-dots" aria-hidden="true">{`${at + 1} / ${count}`}</span>)}
         </div>}
   </section>;
+}
+
+/**
+ * Draws a drum slot `u` cards from the front (negative: above), continuously:
+ * at 0 the card whole; toward ±1 it slides to its neighbour place, tips away
+ * and is cut down to its head (a STRIP_PX band tucked TUCK_PX under the front
+ * card's edge); past 1 it tips on and fades out by 2. Only transform, opacity
+ * and the clip change. A card off the front is inert: a tap on it turns the
+ * drum (its slot's click).
+ */
+function paintSlot(el: HTMLElement, u: number, count: number, front: boolean) {
+  const a = Math.abs(u);
+  const near = Math.min(a, 1);
+  const far = Math.max(a - 1, 0);
+  const y = u >= 0
+    ? `calc(${near.toFixed(4)} * (100% - ${TUCK_PX}px) + ${(far * FAR_PX).toFixed(2)}px)`
+    : `${(-(near * (STRIP_PX - TUCK_PX) + far * FAR_PX)).toFixed(2)}px`;
+  const tilt = (u < 0 ? 1 : -1) * (near * TILT_DEG + far * 30);
+  const scale = 1 - near * 0.06 - far * 0.04;
+  let opacity = a <= 1 ? 1 - 0.38 * a : Math.max(0, 0.62 * (2 - a));
+  // Two cards: the other one shows below at rest and comes in from above only
+  // while the drum turns that way.
+  if (count === 2 && u < 0) opacity *= Math.min(1, Math.max(0, 2 * (1 + u)));
+  const cut = near.toFixed(4);
+  el.style.transform = a === 0 ? "" : `translateY(${y}) rotateX(${tilt.toFixed(2)}deg) scale(${scale.toFixed(4)})`;
+  el.style.transformOrigin = u < 0 ? `50% calc(100% - ${cut} * (100% - ${STRIP_PX}px))` : "50% 0";
+  el.style.clipPath = a === 0 ? "" : `inset(0 0 calc(${cut} * (100% - ${STRIP_PX}px)) 0 round var(--ln-r-md))`;
+  el.style.opacity = opacity >= 1 ? "" : opacity.toFixed(3);
+  el.style.zIndex = String(100 - Math.round(a * 10));
+  el.style.visibility = opacity < 0.01 ? "hidden" : "";
+  el.firstElementChild?.toggleAttribute("inert", !front);
 }
 
 function QuayCardView({ card, index, count, now, canLater, onLater, cardRef, lampRef, deck }: {

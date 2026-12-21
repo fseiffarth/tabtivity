@@ -222,6 +222,10 @@ export interface ViewerState {
   // first time (or by an older build with no field) gets the current default
   // rather than a stale one baked into the file.
   deckRailWidth?: number;
+  // The deck editor's current slide, by slide id (a reorder must not move it to
+  // another slide), so a restart, a popout or a waking pane reopens there. An
+  // id the reloaded deck no longer has is inert: the first slide.
+  deckSlideId?: string;
   // --- TeX workspace (`viewer:"texworkspace"`) --------------------------------
   // These ride the single workspace tab whose `embedPath` is the resolved
   // build root, so its layout survives a reopen/restart like every other viewer's
@@ -546,6 +550,11 @@ export interface TabEntry {
   // tab says (`launch_prep::assistant_gate`), so it is the tab's whole spawn
   // recipe; persisted, and kept on a restore only in that scope.
   assistant?: AssistantLaunch;
+  // The paired phone a Tabby chat belongs to (`services::assistant::DEVICE_KEY`):
+  // Tabby is one chat per device, so the desktop's view shows only chats with
+  // none (`isDesktopAssistantChat`) and the phone's catalog lists each phone its
+  // own. Set by the backend; persisted, and kept only in the assistant scope.
+  assistantDevice?: string;
 }
 
 /** See `TabEntry.localLaunch`. */
@@ -843,6 +852,8 @@ export interface SavedTabEntry {
   localRuntime?: string;
   // Persisted Tabby chat launch (see TabEntry.assistant).
   assistant?: AssistantLaunch;
+  // Persisted Tabby chat device (see TabEntry.assistantDevice).
+  assistantDevice?: string;
   // Persisted last-use mark (see TabEntry.lastUsedAt).
   lastUsedAt?: number;
   // Launched from a custom agent (see TabEntry.customAgent).

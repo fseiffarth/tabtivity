@@ -11,17 +11,38 @@ type Confirm = (spec: { title: string; body: string; confirmLabel: string; dange
  * too), then restart and re-read the model list.
  */
 
-export function askRestartOllama(t: Translate, confirmAction: Confirm): Promise<boolean> {
+/** What a restart stops, for every question that offers one. */
+export function restartConfirmBody(t: Translate): string {
   // A running download is cut too: name it, since it is the one thing here the
   // user may have started minutes ago and forgotten about.
   const downloading = Object.keys(useOllamaActivityStore.getState().downloads);
-  const body = downloading.length
+  return downloading.length
     ? `${t("localModel.restartConfirmBody")} ${t("localModel.restartConfirmDownloads", { models: downloading.join(", ") })}`
     : t("localModel.restartConfirmBody");
+}
+
+export function askRestartOllama(t: Translate, confirmAction: Confirm): Promise<boolean> {
   return confirmAction({
     title: t("localModel.restartConfirmTitle"),
-    body,
+    body: restartConfirmBody(t),
     confirmLabel: t("localModel.restartOllama"),
+    danger: true,
+  });
+}
+
+/** The app's own settings for the server it starts, back to automatic. Where
+ *  models are stored and which model does what are left alone. */
+export const OLLAMA_SERVER_DEFAULTS = {
+  ollama_context_length: null,
+  ollama_keep_alive: null,
+  ollama_kv_cache_type: null,
+} as const;
+
+export function askResetOllama(t: Translate, confirmAction: Confirm): Promise<boolean> {
+  return confirmAction({
+    title: t("ollama.resetConfirmTitle"),
+    body: `${t("ollama.resetConfirmBody")} ${restartConfirmBody(t)}`,
+    confirmLabel: t("ollama.resetButton"),
     danger: true,
   });
 }

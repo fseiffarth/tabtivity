@@ -6,6 +6,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import type { Settings } from "../../types";
+import { dateLocale } from "../../lib/i18n";
 
 /** One model's month on a provider, input and output apart. */
 export interface ApiModelUsage {
@@ -108,8 +109,9 @@ export function parseApiLimit(text: string): number | null {
 export const asMillions = (tokens: number) => String(Number((tokens / MILLION).toFixed(6)));
 
 export const usd = (n: number) => `$${n.toFixed(2)}`;
+/** In the app's language, not the OS's (`dateLocale`). */
 export const tokenCount = (n: number) =>
-  new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(n);
+  new Intl.NumberFormat(dateLocale(), { notation: "compact", maximumFractionDigits: 1 }).format(n);
 
 /** Provider names as their vendors spell them. */
 const API_KEY_PROVIDERS: Record<string, string> = {

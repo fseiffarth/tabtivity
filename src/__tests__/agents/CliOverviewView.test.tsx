@@ -40,6 +40,30 @@ describe("CliOverviewView", () => {
     expect((bar.firstElementChild as HTMLElement).style.width).toBe("95%");
   });
 
+  it("starts its toolbar with the view's title, an All projects pill and the read time", async () => {
+    vi.mocked(invoke).mockResolvedValue([]);
+    await act(async () => { render(<CliOverviewView active />); });
+    const toolbar = document.querySelector(".cli-overview .sp-toolbar") as HTMLElement;
+    expect(toolbar.firstElementChild?.tagName).toBe("H2");
+    expect((toolbar.firstElementChild as HTMLElement).dataset.view).toBe("clis");
+    expect(screen.getByText("All projects").closest(".sp-toolbar")).toBe(toolbar);
+    expect(screen.getByTestId("cli-read-time").textContent).toMatch(/^Read /);
+  });
+
+  it("lays each meter out as label, bar, percent, with its reset text under the bar", async () => {
+    vi.mocked(invoke).mockResolvedValue([{
+      id: "claude",
+      label: "Claude",
+      signedIn: true,
+      usage: { raw: "Current session: 40% used", cached: false },
+    }]);
+    await act(async () => { render(<CliOverviewView active />); });
+    const meter = within(screen.getByRole("article", { name: "Claude" })).getByRole("img", { name: /Current session/ }).parentElement as HTMLElement;
+    expect(meter.classList.contains("cli-overview-meter")).toBe(true);
+    const cells = Array.from(meter.children).map((c) => c.className);
+    expect(cells.slice(0, 3)).toEqual(["cli-overview-meter-label", "sp-bar", "cli-overview-meter-pct"]);
+  });
+
   it("asks again, bypassing the cache, from its one Refresh", async () => {
     vi.mocked(invoke).mockResolvedValue([]);
     await act(async () => { render(<CliOverviewView active />); });

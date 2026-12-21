@@ -192,8 +192,12 @@ pub fn switch(
             crate::commands::apps::resolve_missing_launch_windows(&mut wins, previous_project_id);
             window_service::project_window_ids(&wins.windows, previous_project_id)
         };
-        let ws = workspace.lock_ok();
-        window_service::hide_windows(&*ws.backend, &prev_wids);
+        // Never with the workspace lock held: hiding waits on each window's
+        // owning thread, and a main-thread command waiting for this lock
+        // (the pill click's next invoke) would never let a Tabtivity-owned
+        // window answer.
+        let backend = workspace.lock_ok().backend();
+        window_service::hide_windows(&*backend, &prev_wids);
     }
 
     // 4b. (#42) Popout visibility is NOT decided here. The frontend's
@@ -215,8 +219,8 @@ pub fn switch(
             let wins = win_registry.lock_ok();
             window_service::project_window_ids(&wins.windows, project_id)
         };
-        let ws = workspace.lock_ok();
-        window_service::show_windows(&*ws.backend, &next_wids);
+        let backend = workspace.lock_ok().backend();
+        window_service::show_windows(&*backend, &next_wids);
     }
 }
 

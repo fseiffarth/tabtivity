@@ -103,6 +103,8 @@ export type ShortcutAction =
   | "readerStopSpeaking"
   | "editorFind"
   | "editorReplace"
+  | "editorFindNext"
+  | "editorFindPrev"
   | "editorAutocomplete"
   | "editorUndo"
   | "editorRedo"
@@ -552,6 +554,8 @@ export const SHORTCUT_DEFS: ShortcutDef[] = [
     [
       ["editorFind", { key: "f", ctrl: true }],
       ["editorReplace", { key: "r", ctrl: true }],
+      ["editorFindNext", { key: "F3" }],
+      ["editorFindPrev", { key: "F3", shift: true }],
       ["editorAutocomplete", { key: " ", ctrl: true }],
       ["editorUndo", { key: "z", ctrl: true }],
       ["editorRedo", { key: "y", ctrl: true }],

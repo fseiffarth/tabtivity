@@ -19,6 +19,8 @@ vi.mock("../../stores/settings", () => {
 });
 
 import { DownloadsSection } from "../../components/files/DownloadsSection";
+import { useTabsStore } from "../../stores/tabs";
+import { useOpenExternalStore } from "../../stores/openExternal";
 
 function download(name: string) {
   return {
@@ -32,10 +34,10 @@ function download(name: string) {
   };
 }
 
-async function renderSection() {
+async function renderSection(isRemote = false) {
   const r = await act(async () =>
     render(
-      <DownloadsSection projectDir="/tmp/p" projectId="p" targetFolder="" isRemote={false} onClose={() => {}} />,
+      <DownloadsSection projectDir="/tmp/p" projectId="p" targetFolder="" isRemote={isRemote} onClose={() => {}} />,
     ),
   );
   return r.container;
@@ -106,5 +108,61 @@ describe("Downloads section", () => {
     expect(names()).toHaveLength(3);
     fireEvent.keyDown(input, { key: "Escape" });
     expect(container.querySelector(".downloads-search")).toBeNull();
+  });
+
+  describe("a click on a row", () => {
+    const initialTabs = useTabsStore.getState();
+    beforeEach(() => {
+      useTabsStore.setState(initialTabs, true);
+      useOpenExternalStore.setState({ pending: null, queue: [], answeredAt: 0 });
+    });
+
+    function listing(cmd: string) {
+      return cmd === "list_recent_downloads"
+        ? Promise.resolve([download("scan.pdf"), download("photo.png"), download("data.xyz")])
+        : Promise.resolve(null);
+    }
+
+    it("shows a PDF or a picture in the app's viewer, not through the OS", async () => {
+      mockInvoke.mockImplementation(listing);
+      await renderSection();
+      const addTab = vi.fn();
+      useTabsStore.setState({ tabs: [], addTab } as never);
+      fireEvent.click(await screen.findByText("scan.pdf"));
+      fireEvent.click(screen.getByText("photo.png"));
+      expect(addTab.mock.calls.map(([tab]) => [tab.embedPath, tab.viewer])).toEqual([
+        ["/home/u/Downloads/scan.pdf", "pdf"],
+        ["/home/u/Downloads/photo.png", "image"],
+      ]);
+      expect(mockInvoke.mock.calls.some(([cmd]) => cmd === "open_file")).toBe(false);
+      expect(useOpenExternalStore.getState().pending).toBeNull();
+    });
+
+    it("still hands a type with no viewer to the OS, which asks first", async () => {
+      mockInvoke.mockImplementation(listing);
+      await renderSection();
+      fireEvent.click(await screen.findByText("data.xyz"));
+      await waitFor(() =>
+        expect(mockInvoke).toHaveBeenCalledWith(
+          "open_file",
+          expect.objectContaining({ path: "/home/u/Downloads/data.xyz", checkOnly: true }),
+        ),
+      );
+    });
+
+    it("hands a PDF to the OS for a remote project, whose viewers read the host", async () => {
+      mockInvoke.mockImplementation(listing);
+      await renderSection(true);
+      const addTab = vi.fn();
+      useTabsStore.setState({ tabs: [], addTab } as never);
+      fireEvent.click(await screen.findByText("scan.pdf"));
+      await waitFor(() =>
+        expect(mockInvoke).toHaveBeenCalledWith(
+          "open_file",
+          expect.objectContaining({ path: "/home/u/Downloads/scan.pdf", checkOnly: true }),
+        ),
+      );
+      expect(addTab).not.toHaveBeenCalled();
+    });
   });
 });

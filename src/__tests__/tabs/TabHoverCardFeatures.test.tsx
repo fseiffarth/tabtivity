@@ -59,12 +59,18 @@ describe("tab hover card feature rows", () => {
     render(<TabHoverCard tab={tab({})} scope="p1" anchorX={0} anchorY={0} />);
     await waitFor(() => expect(row("sandbox")).toBe("inside the agent sandbox"));
     expect(invoke).toHaveBeenCalledWith("agent_tab_features", { id: "p1:agent-1" });
-    expect(row("MCP")).toBe("app-help, app-git, docs, kicad");
+    // Servers and skills are chips; a server's lamp says on or off.
+    const chips = (label: string) => {
+      const rows = [...document.querySelectorAll(".tab-popup .pill-popup-path-row")];
+      const hit = rows.find((r) => r.querySelector(".pill-popup-path-label")?.textContent?.startsWith(label));
+      return [...(hit?.querySelectorAll(".pill-popup-tag") ?? [])].map((el) => el.textContent);
+    };
+    expect(chips("MCP")).toEqual(["app-help", "app-git", "docs", "kicad"]);
     const state = (name: string) =>
-      [...document.querySelectorAll(".tab-popup-mcp")].find((el) => el.textContent === name)?.className;
-    expect(state("docs")).toBe("tab-popup-mcp on");
-    expect(state("kicad")).toBe("tab-popup-mcp off");
-    expect(row("skills")).toBe("a, b, c, d, e, f +2 more");
+      [...document.querySelectorAll(".tab-popup-mcp")].find((el) => el.textContent === name)?.classList;
+    expect(state("docs")?.contains("on")).toBe(true);
+    expect(state("kicad")?.contains("off")).toBe(true);
+    expect(chips("skills")).toEqual(["a", "b", "c", "d", "e", "f", "+2 more"]);
     expect(row("API key")).toBe("Anthropic — stored key, through the proxy");
   });
 
