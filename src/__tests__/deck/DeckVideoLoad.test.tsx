@@ -54,6 +54,19 @@ describe("videoWindow", () => {
     expect(ids(clipStop(1) + 2)).toEqual([]);
   });
 
+  it("loads a clip from the first overlay page of its Beamer frame, not its last", () => {
+    // Slides 0–3 are four pages of one frame; the clip follows the last page.
+    const slides: Slide[] = [0, 1, 2, 3, 4].map((i) => ({ ...blankSlide(i + 1), anchor: { page: i + 1, frame: i < 4 ? 7 : 8 } }));
+    slides[3] = { ...slides[3], after: clip("v1", "a.mp4") };
+    const framed: Deck = { ...emptyDeck("talk.pdf"), slides };
+    const all = sequence(framed);
+    const held = (slide: number) =>
+      videoWindow(framed, all, all.findIndex((s) => s.kind === "slide" && s.slide === slide)).map((c) => c.id);
+    expect(held(0)).toEqual(["v1"]);
+    expect(held(2)).toEqual(["v1"]);
+    expect(held(4)).toEqual(["v1"]);
+  });
+
   it("never holds a GIF, and at most two clips at once", () => {
     for (let i = 0; i < stops.length; i += 1) {
       const held = ids(i);

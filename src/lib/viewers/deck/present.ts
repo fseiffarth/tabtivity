@@ -393,11 +393,13 @@ export function nextSlideOf(stops: readonly Stop[], index: number): number {
  * `index`: the clip whose stop is the next one, the clip being played, and the
  * clip just left (one step back). Everything else is freed.
  *
- * "One stop away" counts the slide before a clip as one: a slide with several
- * build steps keeps its clip loaded from its first step on, because a clip of
- * up to 256 MiB takes a moment to read and the speaker steps through the builds
- * fast. So a clip is wanted from the first stop of its slide up to the stop
- * after it (the way back), which keeps at most two loaded per window.
+ * "One stop away" counts the slide before a clip as one, and that slide is its
+ * whole Beamer frame (`stopGroup`): a clip of up to 256 MiB takes seconds to
+ * read, and a TeX deck's clip follows the LAST overlay page of its frame. Keyed
+ * to that one page, the read started a step before the clip and the room saw
+ * seconds of black the first time it played. So a clip is wanted from the
+ * first stop of its frame up to the stop after it (the way back), which keeps
+ * at most two loaded per window.
  */
 export function videoWindow(deck: Deck, stops: readonly Stop[], index: number): Interstitial[] {
   return clipWindow(deck, stops, index, true);
@@ -416,7 +418,8 @@ function clipWindow(deck: Deck, stops: readonly Stop[], index: number, video: bo
     if (s.kind !== "interstitial") return;
     const clip = deck.slides[s.slide]?.after;
     if (!clip || isVideoInterstitial(clip) !== video) return;
-    const first = stops.findIndex((o) => o.slide === s.slide);
+    const group = stopGroup(s);
+    const first = stops.findIndex((o) => stopGroup(o) === group);
     if (index >= first && index <= p + 1) out.push(clip);
   });
   return out;
