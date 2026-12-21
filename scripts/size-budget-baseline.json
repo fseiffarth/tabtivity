@@ -63,7 +63,6 @@
   "src-tauri/src/services/mobile_control/pty_bridge.rs": 2486,
   "src-tauri/src/services/mobile_control/web_client.rs": 2292,
   "src-tauri/src/services/openvpn.rs": 3424,
-  "src-tauri/src/services/remote.rs": 2017,
   "src-tauri/src/services/remote/remote_sync.rs": 2302,
   "src-tauri/src/services/remote/ssh_common.rs": 2905,
   "src-tauri/src/services/remote/ssh_exec.rs": 1954,
