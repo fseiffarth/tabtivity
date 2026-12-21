@@ -727,16 +727,6 @@ fn catalog_unfiltered(state: &HostState) -> Result<Catalog, (StatusCode, Json<se
     .map_err(|_| api_error(StatusCode::SERVICE_UNAVAILABLE, "catalog_unavailable"))
 }
 
-/// A server daemon's catalog offers nothing only a window does
-/// (`Catalog::without_window_moves`); any other host's is as loaded.
-fn windowless_listing(state: &HostState, catalog: Catalog) -> Catalog {
-    if state.web.on_server() {
-        catalog.without_window_moves()
-    } else {
-        catalog
-    }
-}
-
 /// The create-tab poll is waiting for a tab the desktop has just been asked to
 /// open, so by definition it is not in the cached snapshot yet.
 fn catalog_fresh(state: &HostState, phone: &Phone) -> Result<Catalog, (StatusCode, Json<serde_json::Value>)> {
@@ -10288,41 +10278,6 @@ fn router(state: HostState) -> Router {
         .layer(middleware::from_fn_with_state(header_state, security_headers))
 }
 
-/// What a phone request that only a window can answer gets on a server
-/// daemon, which never has one: `501 server_no_window` in place of `503
-/// desktop_unavailable`. "The window is closed" would have the reader open
-/// a desktop app the server does not run; the phone says the browser client
-/// does this instead. Everything a window-less host answers itself (the
-/// headless owner's paths) is untouched — only the refusal is renamed.
-pub(super) const SERVER_NO_WINDOW: &str = "server_no_window";
-
-/// The longest refusal body [`server_window_codes`] reads to tell what it is.
-const WINDOW_CODE_BODY_MAX: usize = 4 * 1024;
-
-/// [`SERVER_NO_WINDOW`] for a phone API answer on a server daemon; anything
-/// else as it was. A `503` is the only status looked into.
-async fn server_window_codes(State(on_server): State<bool>, request: Request<Body>, next: Next) -> Response<Body> {
-    let phone_api = request.uri().path().starts_with("/api/v1/");
-    let response = next.run(request).await;
-    if !on_server || !phone_api || response.status() != StatusCode::SERVICE_UNAVAILABLE {
-        return response;
-    }
-    let (parts, body) = response.into_parts();
-    let Ok(bytes) = axum::body::to_bytes(body, WINDOW_CODE_BODY_MAX).await else {
-        return api_error(StatusCode::SERVICE_UNAVAILABLE, "desktop_unavailable").into_response();
-    };
-    if is_window_refusal(&bytes) {
-        return api_error(StatusCode::NOT_IMPLEMENTED, SERVER_NO_WINDOW).into_response();
-    }
-    Response::from_parts(parts, Body::from(bytes))
-}
-
-/// Whether a refusal body is the phone API's `{ "error": "desktop_unavailable" }`.
-fn is_window_refusal(body: &[u8]) -> bool {
-    serde_json::from_slice::<serde_json::Value>(body)
-        .is_ok_and(|value| value.get("error").and_then(serde_json::Value::as_str) == Some("desktop_unavailable"))
-}
-
 /// The phone's mail, calendar and todo routes answer `403 feature_off` while
 /// the admin or the user switched the feature off (hosted plan §6.7; always
 /// on outside server mode).
@@ -10778,75 +10733,13 @@ mod decks;
 /// The phone's routes on markup objects (`docs/markup_objects_plan.md` §2.5).
 mod markup_objects;
 
+/// What a server daemon, which never has a window, answers in a window's place.
+mod server_window;
+use server_window::{server_window_codes, windowless_listing, SERVER_NO_WINDOW};
+
 #[cfg(test)]
 mod tests;
-
 #[cfg(test)]
-mod validator_tests {
-    use super::{valid_calendar_month, valid_mail_id};
-
-    /// The month path segment is exactly `YYYY-MM` with a real month number;
-    /// anything looser would reach the desktop's calendar store unvalidated.
-    #[test]
-    fn a_calendar_month_is_exactly_yyyy_mm_with_a_real_month() {
-        assert!(valid_calendar_month("2026-09"));
-        assert!(valid_calendar_month("2026-01"));
-        assert!(valid_calendar_month("2026-12"));
-        assert!(!valid_calendar_month("2026-00"));
-        assert!(!valid_calendar_month("2026-13"));
-        assert!(!valid_calendar_month("2026-9"));
-        assert!(!valid_calendar_month("2026/09"));
-        assert!(!valid_calendar_month("2026-09-01"));
-        assert!(!valid_calendar_month("202a-09"));
-        assert!(!valid_calendar_month(""));
-        assert!(!valid_calendar_month("２０２６-09"), "fullwidth digits are 3 bytes each");
-    }
-
-    /// A mail id is an opaque handle: bounded, ASCII, and never a path.
-    #[test]
-    fn a_mail_id_is_a_bounded_opaque_ascii_handle() {
-        assert!(valid_mail_id("m_7f3-AbC"));
-        assert!(valid_mail_id(&"a".repeat(128)));
-        assert!(!valid_mail_id(&"a".repeat(129)));
-        assert!(!valid_mail_id(""));
-        assert!(!valid_mail_id("../etc"));
-        assert!(!valid_mail_id("id with space"));
-        assert!(!valid_mail_id("id.json"));
-        assert!(!valid_mail_id("ünïcode"));
-    }
-}
-
+mod validator_tests;
 #[cfg(test)]
-mod embedded_bundle_tests {
-    use super::*;
-    use axum::body::to_bytes;
-
-    /// Threat recheck 2026-10-08, gap 20: the phone app comes from the bundle
-    /// compiled into the binary and nowhere else. The dev-only overlay that
-    /// served `target/mobile-pwa/` (any agent could write there) is gone, and
-    /// the generated asset table names no folder to read one from.
-    #[tokio::test]
-    async fn the_phone_app_is_served_from_the_binary_only() {
-        let generated = include_str!(concat!(env!("OUT_DIR"), "/mobile_assets.rs"));
-        assert_eq!(generated.matches("pub ").count(), 1, "only MOBILE_ASSETS is generated");
-        assert!(generated.starts_with("pub static MOBILE_ASSETS:"));
-
-        let embedded = |name: &str| {
-            MOBILE_ASSETS.iter().find(|(asset, _, _)| *asset == name).map(|(_, bytes, _)| bytes.to_vec())
-        };
-        let body = |response: Response<Body>| async move {
-            let status = response.status();
-            (status, to_bytes(response.into_body(), usize::MAX).await.unwrap().to_vec())
-        };
-        let shell = embedded("/index.html").expect("an index is always embedded");
-        for path in ["/", "/index.html", "/some/app/route"] {
-            assert_eq!(body(asset_response(path)).await, (StatusCode::OK, shell.clone()), "{path}");
-        }
-        assert_eq!(body(asset_response("/assets/index-planted.js")).await.0, StatusCode::NOT_FOUND);
-        let frame = body(pdf_frame_response(&HeaderMap::new(), &[], false)).await;
-        match embedded(PDF_FRAME_PATH) {
-            Some(bytes) => assert_eq!(frame, (StatusCode::OK, bytes)),
-            None => assert_eq!(frame.0, StatusCode::NOT_FOUND),
-        }
-    }
-}
+mod embedded_bundle_tests;

@@ -9278,10 +9278,10 @@ async fn a_server_names_window_only_requests_as_such() {
 /// The renamed refusal is the phone API's `desktop_unavailable` only.
 #[test]
 fn only_the_window_refusal_is_renamed() {
-    assert!(is_window_refusal(br#"{"error":"desktop_unavailable"}"#));
-    assert!(!is_window_refusal(br#"{"error":"catalog_unavailable"}"#));
-    assert!(!is_window_refusal(b"desktop_unavailable"));
-    assert!(!is_window_refusal(b""));
+    assert!(server_window::is_window_refusal(br#"{"error":"desktop_unavailable"}"#));
+    assert!(!server_window::is_window_refusal(br#"{"error":"catalog_unavailable"}"#));
+    assert!(!server_window::is_window_refusal(b"desktop_unavailable"));
+    assert!(!server_window::is_window_refusal(b""));
 }
 
 /// The ＋ sheet with no window offers a local project's linked worktrees

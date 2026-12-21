@@ -1,4 +1,5 @@
 import { storageDashKey } from "../../src/lib/brand";
+import type { TranslationKey } from "../../src/lib/i18n";
 
 /**
  * Whether this phone is paired with a server daemon rather than a desktop's
@@ -30,4 +31,11 @@ export function setOnServer(value: boolean): boolean {
   if (onServer === value) return false;
   onServer = value;
   return true;
+}
+
+/** The note for a refusal only a window answers: a server's own (it has no
+ *  window to open), `offline` while the desktop's window is shut, else `fallback`. */
+export function windowRefusalNote(code: string, offline: TranslationKey, fallback: TranslationKey): TranslationKey {
+  if (code === "server_no_window") return "mobile.unavailable.serverNoWindowTitle";
+  return code === "desktop_unavailable" ? offline : fallback;
 }
