@@ -77,6 +77,7 @@ import {
   TerminalView,
   outputAfterScrollback,
 } from "../../components/terminal/TerminalView";
+import { useTabsStore } from "../../stores/tabs";
 
 function names(): string[] {
   return invoke.mock.calls.map((c) => c[0] as unknown as string);
@@ -185,6 +186,31 @@ describe("TerminalView — attach-only (#42)", () => {
     });
     const call = invoke.mock.calls.find((entry) => entry[0] === "pty_spawn");
     expect((call?.[1] as { opts: { agent: boolean } }).opts.agent).toBe(true);
+  });
+
+  it("saves a new agent tab without a tmux session before spawning it", async () => {
+    // The cockpit and tabs lanes bind only a tab already in the saved session
+    // (by tmux session, else by launch uid). The layout save is debounced and
+    // restarts on every tab change, so a new tab must be saved here or its
+    // first launch gets neither lane and never names itself.
+    const order: string[] = [];
+    const persist = vi.spyOn(useTabsStore.getState(), "persistScope").mockImplementation(async (scope) => {
+      order.push(`persist:${scope}`);
+    });
+    invoke.mockImplementation((cmd: unknown) => {
+      if (cmd === "pty_spawn") order.push("pty_spawn");
+      return Promise.resolve(undefined);
+    });
+    try {
+      await act(async () => {
+        render(<TerminalView id="proj:new-agent" cmd="claude" cwd="/p" kind="agent" visible focused />);
+      });
+      expect(order.indexOf("persist:proj")).toBeGreaterThanOrEqual(0);
+      expect(order.indexOf("persist:proj")).toBeLessThan(order.indexOf("pty_spawn"));
+    } finally {
+      persist.mockRestore();
+      invoke.mockImplementation(() => Promise.resolve(undefined));
+    }
   });
 });
 

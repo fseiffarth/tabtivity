@@ -1959,10 +1959,14 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
         // A new attempt: whatever the session host said about the last one is over.
         clearSessionHostState(id);
         clearContainerNotice(id);
-        if ((kind === "agent" || kind === "local_agent") && !attachOnly && (tmuxSession || tmuxAttach)) {
+        if ((kind === "agent" || kind === "local_agent") && !attachOnly) {
           const owner = splitPtyId(id)?.scope;
-          // A workspace identity is required for self-targeted MCP grants.
-          // An older backend can still launch the agent without that lane.
+          // A workspace identity is required for self-targeted MCP grants
+          // (cockpit, tabs): the backend binds only a tab already in the saved
+          // session, by its tmux session or else its launch uid. The layout's
+          // own save is debounced and restarts on every tab change, so a new
+          // tab is saved here or its first launch gets neither lane (and never
+          // names itself). An older backend can still launch without them.
           if (owner) await useTabsStore.getState().persistScope(owner, "").catch(() => {});
           if (cancelled) return;
         }
