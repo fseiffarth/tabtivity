@@ -37,7 +37,6 @@
   "src-tauri/src/services/git/git_peer.rs": 5088,
   "src-tauri/src/services/ide_detect.rs": 1581,
   "src-tauri/src/services/launch_prep.rs": 3800,
-  "src-tauri/src/services/mail/mail_crypt.rs": 1622,
   "src-tauri/src/services/mail/mail_engine.rs": 2443,
   "src-tauri/src/services/mail/mail_pgp.rs": 3672,
   "src-tauri/src/services/mail/mail_sanitize.rs": 1553,
