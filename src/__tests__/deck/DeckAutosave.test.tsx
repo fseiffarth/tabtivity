@@ -24,6 +24,7 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { serializeDeck } from "../../lib/viewers/deck/sidecar";
 import { emptyDeck, blankSlide } from "../../lib/viewers/deck/model";
 import { BRAND, NAMES } from "../../lib/brand";
+import { recallDeckSlide, rememberDeckSlide } from "../../lib/viewers/deck/lastSlide";
 
 /** Files this fake backend holds, by absolute path. */
 const files = new Map<string, string>();
@@ -147,6 +148,38 @@ describe("the deck in a popout", () => {
     await mountDeck();
     expect(screen.queryByText("Opening presentation…")).toBeNull();
     expect(askPopoutRepaint).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("reopening a deck", () => {
+  function twoSlides(): string {
+    const d = JSON.parse(seedDeck()) as { slides: Array<Record<string, unknown>> };
+    d.slides.push({ ...blankSlide(2), id: "s2" });
+    return `${JSON.stringify(d, null, 2)}\n`;
+  }
+
+  it("opens on the slide it was last left on, and remembers a new one", async () => {
+    localStorage.clear();
+    files.set(DECK_PATH, twoSlides());
+    rememberDeckSlide(DECK_PATH, null, "s2");
+    await mountDeck();
+    expect(screen.getByText("2 / 2")).toBeTruthy();
+
+    const prev = screen.getByLabelText("Previous slide (Page Up)");
+    await act(async () => {
+      prev.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(screen.getByText("1 / 2")).toBeTruthy();
+    expect(recallDeckSlide(DECK_PATH, null)).toBe("s1");
+  });
+
+  it("opens on the first slide when the remembered one is gone", async () => {
+    localStorage.clear();
+    files.set(DECK_PATH, twoSlides());
+    rememberDeckSlide(DECK_PATH, null, "deleted");
+    await mountDeck();
+    expect(screen.getByText("1 / 2")).toBeTruthy();
   });
 });
 

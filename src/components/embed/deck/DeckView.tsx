@@ -38,6 +38,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { askPopoutRepaint } from "../../../lib/window/popoutRepaint";
+import { recallDeckSlide, rememberDeckSlide } from "../../../lib/viewers/deck/lastSlide";
 import { invokeTrusted } from "../../../lib/execTrust";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { PDFDocumentProxy } from "pdfjs-dist";
@@ -385,8 +386,19 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
   }, []);
 
   // --- load --------------------------------------------------------------
+  /** The slide to open on, consumed by the first load of this deck: the tab's
+   *  own, else the one the deck was last left on in any tab. */
+  const restoreSlideRef = useRef<string | null>(
+    railState.initial?.deckSlideId ?? recallDeckSlide(path, scope),
+  );
+  const restoredPathRef = useRef(`${scope ?? ""}\n${path}`);
   useEffect(() => {
     dismissedHoldRef.current = null;
+    const key = `${scope ?? ""}\n${path}`;
+    if (restoredPathRef.current !== key) {
+      restoredPathRef.current = key;
+      restoreSlideRef.current = recallDeckSlide(path, scope);
+    }
   }, [path, scope]);
 
   useEffect(() => {
@@ -448,7 +460,12 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
       setDoc(opened);
       setDeck(r.deck);
       deckRef.current = r.deck;
-      setSlideIndex((i) => Math.min(i, Math.max(0, r.deck.slides.length - 1)));
+      const restoreId = restoreSlideRef.current;
+      restoreSlideRef.current = null;
+      const restoreAt = restoreId ? r.deck.slides.findIndex((s) => s.id === restoreId) : -1;
+      setSlideIndex((i) =>
+        restoreAt >= 0 ? restoreAt : Math.min(i, Math.max(0, r.deck.slides.length - 1)),
+      );
 
       // Two independent reasons to refuse to write this deck back. Both are
       // stated in the author's terms, because the only thing they can do about
@@ -1679,6 +1696,15 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
     },
     [railWidth, railState],
   );
+
+  // Remember the slide on screen, for the tab and for the file, once the first
+  // load has placed it (before that, index 0 is only the initial state).
+  const currentSlideId = deck?.slides[slideIndex]?.id ?? null;
+  useEffect(() => {
+    if (!currentSlideId || restoreSlideRef.current !== null) return;
+    railState.persist({ deckSlideId: currentSlideId });
+    rememberDeckSlide(path, scope, currentSlideId);
+  }, [currentSlideId, railState, path, scope]);
 
   // In a popout, the opened deck asks for the window's repaint nudge twice:
   // once when the editor replaces "Opening presentation…", and once when the
