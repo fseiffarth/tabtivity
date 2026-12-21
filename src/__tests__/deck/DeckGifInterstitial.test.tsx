@@ -6,7 +6,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, render, screen } from "@testing-library/react";
-import { type Deck, type Interstitial, type Slide, blankSlide, emptyDeck, sequence } from "../../lib/viewers/deck/model";
+import { type Deck, type Interstitial, type Slide, blankSlide, clipTextColor, emptyDeck, sequence } from "../../lib/viewers/deck/model";
 import { gifWindow } from "../../lib/viewers/deck/present";
 import type { DecodedGif, PlayOptions } from "../../components/embed/deck/gifPlayback";
 
@@ -50,6 +50,14 @@ describe("gifWindow", () => {
     expect(ids(at(2))).toEqual(["g1"]);
     for (let i = 0; i < stops.length; i += 1) expect(ids(i)).not.toContain("v1");
     expect(ids(at(3))).toEqual([]);
+  });
+});
+
+describe("clipTextColor", () => {
+  it("draws dark words on a light clip and white ones on a dark clip", () => {
+    expect(clipTextColor("#ffffff")).toBe("#222");
+    expect(clipTextColor("#000000")).toBe("#fff");
+    expect(clipTextColor("bogus")).toBe("#fff");
   });
 });
 

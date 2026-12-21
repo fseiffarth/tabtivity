@@ -16,7 +16,7 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { type Interstitial, clipPasses } from "../../../lib/viewers/deck/model";
+import { type Interstitial, clipPasses, clipTextColor } from "../../../lib/viewers/deck/model";
 import { basename } from "../../../lib/paths";
 import { useT } from "../../../lib/i18n";
 import { useVideoPosterStill } from "./deckAssets";
@@ -171,7 +171,10 @@ export function VideoInterstitialView({
 
   if (cannotPlay) {
     return (
-      <div className="deck-presenter-fit deck-presenter-video-failed" style={{ background: clip.background }}>
+      <div
+        className="deck-presenter-fit deck-presenter-video-failed"
+        style={{ background: clip.background, color: clipTextColor(clip.background) }}
+      >
         {still ? (
           <img className="deck-presenter-video-poster" src={still} alt="" style={{ objectFit: clip.fit }} />
         ) : (
@@ -182,7 +185,10 @@ export function VideoInterstitialView({
   }
   if (!url) {
     return (
-      <div className="deck-presenter-fit deck-presenter-loading" style={{ background: clip.background }}>
+      <div
+        className="deck-presenter-fit deck-presenter-loading"
+        style={{ background: clip.background, color: clipTextColor(clip.background) }}
+      >
         {t("deckSlideView.loadingAnimation")}
       </div>
     );

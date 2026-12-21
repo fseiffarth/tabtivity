@@ -11,7 +11,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
-import { type DeckObject, type Slide, clipPasses, rotatedCorners, visibleAt } from "../../../lib/viewers/deck/model";
+import { type DeckObject, type Slide, clipPasses, clipTextColor, rotatedCorners, visibleAt } from "../../../lib/viewers/deck/model";
 import type { TextMetrics } from "../../../lib/viewers/deck/fonts";
 import { DeckObjectView } from "./DeckObjectView";
 import { paintPage, warmPage } from "./pageCache";
@@ -297,14 +297,14 @@ export function InterstitialView({
 
   if (failed && !gif) {
     return (
-      <div className="deck-presenter-fit deck-presenter-video-failed" style={{ background }}>
+      <div className="deck-presenter-fit deck-presenter-video-failed" style={{ background, color: clipTextColor(background) }}>
         <div className="deck-presenter-video-card">{basename(src)}</div>
       </div>
     );
   }
   if (!gif) {
     return (
-      <div className="deck-presenter-fit deck-presenter-loading" style={{ background }}>
+      <div className="deck-presenter-fit deck-presenter-loading" style={{ background, color: clipTextColor(background) }}>
         {t("deckSlideView.loadingAnimation")}
       </div>
     );

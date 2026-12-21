@@ -324,6 +324,20 @@ export function clipPasses(a: Pick<Interstitial, "advance" | "loop">): number {
   return a.loop === false ? 1 : Infinity;
 }
 
+/**
+ * The colour of the words drawn on a clip's background while it loads or when
+ * it cannot play: dark on a light background, white on a dark one. Always
+ * white, they vanished on a white clip, and a projector showing "Loading
+ * animation" or the file that failed looked like an empty white screen.
+ */
+export function clipTextColor(background: string): string {
+  const m = /^#?([0-9a-f]{6})$/i.exec(background.trim());
+  if (!m) return "#fff";
+  const n = parseInt(m[1], 16);
+  const lum = (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+  return lum > 0.6 ? "#222" : "#fff";
+}
+
 /** True when the interstitial is a video, by its file extension. */
 export const isVideoInterstitial = (a: Pick<Interstitial, "src">): boolean =>
   isVideoPath(a.src);

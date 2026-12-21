@@ -1249,7 +1249,8 @@
 }
 
 .deck-presenter-video-card {
-  color: #fff;
+  /* The clip's background decides (`clipTextColor`, set on the parent). */
+  color: inherit;
   font-size: var(--text-base);
   opacity: 0.8;
   padding: 0 24px;
