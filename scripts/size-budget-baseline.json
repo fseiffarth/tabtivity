@@ -26,7 +26,6 @@
   "src-tauri/src/services/agent/agent_auth.rs": 1790,
   "src-tauri/src/services/agent/agent_fence.rs": 3670,
   "src-tauri/src/services/agent/agent_privacy.rs": 1721,
-  "src-tauri/src/services/agent/agent_prompts.rs": 1804,
   "src-tauri/src/services/agent/agent_session.rs": 4140,
   "src-tauri/src/services/agent/agent_transcript.rs": 3658,
   "src-tauri/src/services/agent/agent_turn.rs": 2926,
