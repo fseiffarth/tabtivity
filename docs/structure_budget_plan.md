@@ -426,6 +426,15 @@ A later change to the script alone selects no vitest in gates.sh
 
 ### Step 2 — Burn-down order (extends code screen S7)
 
+> **Progress · 2026-12-21.** Landed: the crash logger and the test module
+> out of `lib.rs` (3,358 → 2,549; still over, `run()` and the desktop
+> window code remain), and the inline test modules of 32 Rust files moved
+> to sibling files. Baseline 122 → 90 files, 144k → 133k lines over the
+> limit. Two things a test move trips: the privacy scan reads moved lines
+> as new (private-range addresses in fixtures), and
+> `tests/project_tree_intent.rs` exempts files by exact path. Next: the
+> rest of `lib.rs`, then the S7b list.
+
 S5 and S7 landed on 2026-10-26 and several files they touched are still
 among the largest (`commands/mail.rs` 5,849, `commands/projects.rs` 5,640,
 `stores/tabs.ts` 4,665, `commands/ollama.rs` 4,227, `git_peer.rs` 4,167,
