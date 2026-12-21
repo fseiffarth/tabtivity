@@ -15,6 +15,7 @@ import { fileMtime, readFileBytes, readFileText } from "../../../lib/files/fileA
 import { navPathForPdf, parseBeamerNav } from "../../../lib/viewers/deck/beamerNav";
 import type { BasePage } from "../../../lib/viewers/deck/sidecar";
 import { loadPdf } from "../../../lib/viewers/pdfLoad";
+import { renderOffFrames } from "../../../lib/viewers/pdfRender";
 
 /**
  * How much page text the fingerprint needs.
@@ -272,7 +273,7 @@ export function renderPage(
       canvas.style.height = `${viewport.height / dpr}px`;
       const ctx = canvas.getContext("2d");
       if (!ctx || cancelled) return;
-      task = page.render({ canvas, canvasContext: ctx, viewport });
+      task = renderOffFrames(page, { canvas, canvasContext: ctx, viewport });
       await (task as unknown as { promise: Promise<void> }).promise;
       if (!cancelled) opts.onPainted?.();
     } catch {
@@ -325,7 +326,7 @@ export async function renderPdfPageToPng(bytes: Uint8Array): Promise<RasterizedF
     canvas.height = Math.max(1, Math.ceil(viewport.height));
     const ctx = canvas.getContext("2d");
     if (!ctx) return null;
-    await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+    await renderOffFrames(page, { canvas, canvasContext: ctx, viewport }).promise;
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
     if (!blob) return null;
     return { png: new Uint8Array(await blob.arrayBuffer()), width: canvas.width, height: canvas.height };

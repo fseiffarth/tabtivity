@@ -51,6 +51,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 vi.mock("@tauri-apps/api/window", () => ({
   availableMonitors: () => Promise.resolve([]),
   getCurrentWindow: () => ({
+    label: "main",
     isFullscreen: () => Promise.resolve(true),
     isMaximized: () => Promise.resolve(true),
     setFullscreen: () => Promise.resolve(),

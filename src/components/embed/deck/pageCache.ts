@@ -18,6 +18,7 @@
  */
 
 import type { PDFDocumentProxy } from "pdfjs-dist";
+import { renderOffFrames } from "../../../lib/viewers/pdfRender";
 
 /** Pages kept per document per window: the one shown, the one being left,
  *  the next and the previous, and the speaker's next-slide preview. A 4K
@@ -103,7 +104,7 @@ function obtain(doc: PDFDocumentProxy, page: number, cssW: number, cssH: number)
       canvas.height = Math.max(1, Math.floor(viewport.height));
       const ctx = canvas.getContext("2d");
       if (!ctx) return null;
-      const task = pg.render({ canvas, canvasContext: ctx, viewport });
+      const task = renderOffFrames(pg, { canvas, canvasContext: ctx, viewport });
       p.task = task;
       await task.promise;
       if (p.cancelled) return null;
