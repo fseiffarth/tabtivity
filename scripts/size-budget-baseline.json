@@ -49,7 +49,6 @@
   "src-tauri/src/services/markup_rounds.rs": 2365,
   "src-tauri/src/services/markups.rs": 1791,
   "src-tauri/src/services/mcp/git_push_mcp.rs": 3340,
-  "src-tauri/src/services/mcp/markup_mcp.rs": 1884,
   "src-tauri/src/services/mobile_control/auth.rs": 1551,
   "src-tauri/src/services/mobile_control/discovery.rs": 2719,
   "src-tauri/src/services/mobile_control/files.rs": 1752,
