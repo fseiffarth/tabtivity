@@ -184,7 +184,8 @@ pub fn release_detach_reservation(reg: &mut WindowRegistry, label: &str) {
 ///
 /// An intended Wayland retire is the one death that is NOT reported: its store
 /// record stays, and the popout is rebuilt from it when its scope comes back.
-/// The size captured at retire time is kept for that rebuild. If the record is
+/// The size captured at retire time is kept for that rebuild, and so is whether
+/// it was fullscreen (`record_retire_fullscreen`). If the record is
 /// dropped instead (docked, hidden or closed from the main window while its
 /// scope is away), that path's `attach_subwindow` releases the label and the
 /// kept size with it; a record dropped without the backend (crash recovery)
@@ -193,10 +194,14 @@ pub fn on_detached_destroyed(reg: &mut WindowRegistry, label: &str) -> (Option<u
     if reg.detached_retire.finish(label) {
         let kept = reg.detached_bounds.get(label).copied();
         let kept_id = reg.detached_screens.id(label);
+        let kept_fullscreen = reg.detached_fullscreen.contains(label);
         let wid = release_detached_entry(reg, label);
         if let Some(b) = kept {
             reg.detached_bounds.insert(label.to_string(), b);
             reg.detached_screens.set_id(label, kept_id);
+        }
+        if kept_fullscreen {
+            reg.detached_fullscreen.insert(label.to_string());
         }
         (wid, false)
     } else {
@@ -495,7 +500,10 @@ pub async fn detach_subwindow(
     }
 
     match respawn_monitor {
-        Some(monitor) => present_on_monitor(&app, &label, monitor, fitted.1),
+        Some(monitor) => {
+            let keep_fullscreen = win_registry.lock_ok().detached_fullscreen.contains(&label);
+            present_on_monitor(&app, &label, monitor, fitted.1, keep_fullscreen)
+        }
         None => spawn_first_paint_nudge(app, label.clone()),
     }
 
@@ -581,6 +589,10 @@ fn kick_size(app: &AppHandle, label: &str, grow: bool, reveal: bool) {
         }
         #[cfg(not(target_os = "windows"))]
         let _ = reveal;
+        #[cfg(target_os = "linux")]
+        if nudge_pinned_webview(&w, grow) {
+            return;
+        }
         if let Ok(sz) = w.inner_size() {
             // A real ±1px size change forces the compositor to allocate and
             // paint the surface (WebKitGTK's second webview is an unpainted GL
@@ -590,6 +602,41 @@ fn kick_size(app: &AppHandle, label: &str, grow: bool, reveal: bool) {
             let _ = w.set_size(PhysicalSize::new(next, sz.height));
         }
     });
+}
+
+/// The nudge for a popout GTK will not resize: maximized or fullscreen, which is
+/// how a respawn that filled its screen (maximized) or went away fullscreen
+/// comes back. `set_size` on such a window only changes the size it would
+/// restore to, so the ±1px nudge did nothing and content drawn after the hop
+/// (a deck finishing its load) stayed a white surface until F11 resized it for
+/// real (2026-12-21). The webview widget's allocation is what a window resize
+/// changes for WebKit (a new drawing-area size, so a fresh frame), and a 1px
+/// bottom margin changes it inside a window whose own size is pinned. Answers
+/// whether it handled the nudge; a normal window keeps the real resize.
+#[cfg(target_os = "linux")]
+fn nudge_pinned_webview(w: &tauri::WebviewWindow, grow: bool) -> bool {
+    use gtk::prelude::WidgetExt;
+    let pinned = w
+        .gtk_window()
+        .ok()
+        .and_then(|g| g.window())
+        .is_some_and(|gw| {
+            gw.state()
+                .intersects(gtk::gdk::WindowState::MAXIMIZED | gtk::gdk::WindowState::FULLSCREEN)
+        });
+    // The shrink half always clears the margin, so a window maximized or
+    // restored between the two halves is never left 1px short.
+    if !pinned && grow {
+        return false;
+    }
+    let margin = i32::from(grow && pinned);
+    let _ = w.with_webview(move |webview| {
+        let view = webview.inner();
+        if view.margin_bottom() != margin {
+            view.set_margin_bottom(margin);
+        }
+    });
+    pinned
 }
 
 /// A popout's renderer has drawn its first seeded frame: nudge its size now.
@@ -758,6 +805,10 @@ enum HopAction {
     /// Past [`MONITOR_HOP_TIMEOUT`]: leave fullscreen wherever it is and take
     /// the size back, rather than stay a fullscreen window.
     GiveUp,
+    /// It went away fullscreen ([`HopView::keep_fullscreen`]) and is now
+    /// fullscreen on its screen (or past the timeout, fullscreen wherever it
+    /// is): that is where it stays. No leave, no size.
+    KeepFullscreen,
 }
 
 /// What the client can see of its window at one look during the round trip.
@@ -782,6 +833,9 @@ struct HopView {
     mapped: bool,
     /// Another attempt is still allowed ([`MONITOR_HOP_RETRIES`]).
     retry_left: bool,
+    /// The popout was fullscreen when it was retired or hidden
+    /// (`record_retire_fullscreen`): the hop's fullscreen is kept, not left.
+    keep_fullscreen: bool,
 }
 
 /// The whole round-trip decision for one look, from a window-state report or
@@ -809,6 +863,9 @@ fn hop_tick(hop: MonitorHop, view: HopView, target: usize) -> (MonitorHop, HopAc
         }
         MonitorHop::Entering | MonitorHop::Leaving => {
             if view.elapsed >= MONITOR_HOP_TIMEOUT {
+                if view.keep_fullscreen && view.fullscreen {
+                    return (MonitorHop::Done, HopAction::KeepFullscreen);
+                }
                 return (MonitorHop::Done, HopAction::GiveUp);
             }
             // Something else (the compositor refusing, the page's own
@@ -821,6 +878,9 @@ fn hop_tick(hop: MonitorHop, view: HopView, target: usize) -> (MonitorHop, HopAc
                 && view.fullscreen
                 && entered_target(view.answer, view.guess, target)
                     .unwrap_or(view.elapsed >= MONITOR_HOP_UNPROVEN_DELAY);
+            if shown && view.keep_fullscreen {
+                return (MonitorHop::Done, HopAction::KeepFullscreen);
+            }
             monitor_hop_step(hop, view.fullscreen, shown)
         }
     }
@@ -934,6 +994,11 @@ const MONITOR_HOP_POLL: std::time::Duration = std::time::Duration::from_millis(4
 /// size capped to it; no screen to name at all → a plain show wherever the
 /// compositor puts it.
 ///
+/// A popout that went away fullscreen (`keep_fullscreen`, F11 in it) stays
+/// fullscreen on its screen instead: the hop stops once the compositor has
+/// shown it there ([`HopAction::KeepFullscreen`]). It used to leave and come
+/// back maximized, which also left its later repaint nudges nothing to resize.
+///
 /// Probed against a real Mutter 50.1 (a private headless GNOME Shell, two
 /// 1280x720 screens, GTK 3.24 and WebKitGTK 2.52 clients; the window's real
 /// screen read off a compositor screenshot): this round trip lands the window
@@ -952,7 +1017,13 @@ const MONITOR_HOP_POLL: std::time::Duration = std::time::Duration::from_millis(4
 /// or [`HopAction::GiveUp`] at the timeout); the early returns here (no
 /// window, no screen to name) never start one.
 #[cfg(target_os = "linux")]
-fn present_on_monitor(app: &AppHandle, label: &str, monitor: MonitorRect, size: Option<Size>) {
+fn present_on_monitor(
+    app: &AppHandle,
+    label: &str,
+    monitor: MonitorRect,
+    size: Option<Size>,
+    keep_fullscreen: bool,
+) {
     static PLACEMENTS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     // A run counter, not the label: the label carries the project id.
     let id = PLACEMENTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
@@ -1003,12 +1074,13 @@ fn present_on_monitor(app: &AppHandle, label: &str, monitor: MonitorRect, size: 
             let d = gtk::gdk::Display::default();
             let target_size = target_rect;
             say(format!(
-                "start target={index}/{} ({}x{}) saved screen {} size={:?}",
+                "start target={index}/{} ({}x{}) saved screen {} size={:?}{}",
                 d.as_ref().map_or(0, |d| d.n_monitors()),
                 target_size.map_or(0, |r| r.w),
                 target_size.map_or(0, |r| r.h),
                 if fallback.is_some() { "gone, main window's used" } else { "found" },
                 size,
+                if keep_fullscreen { " (went away fullscreen: stays so)" } else { "" },
             ));
         }
         // Measured against the screen it is aimed at, every time (not only when
@@ -1062,7 +1134,8 @@ fn present_on_monitor(app: &AppHandle, label: &str, monitor: MonitorRect, size: 
         // One look at the round trip ([`hop_tick`]), from a window-state report
         // (its new state) or the poll (the window's current one).
         let step = std::rc::Rc::new({
-            let (run, gtk_win, screen) = (run.clone(), gtk_win.clone(), screen.clone());
+            let (run, gtk_win, screen, win) = (run.clone(), gtk_win.clone(), screen.clone(), win.clone());
+            let (kept_app, kept_label) = (on_main.clone(), label.clone());
             move |reported: Option<bool>| {
                 let hop = run.hop.get();
                 if hop == MonitorHop::Done {
@@ -1101,6 +1174,7 @@ fn present_on_monitor(app: &AppHandle, label: &str, monitor: MonitorRect, size: 
                     settled: run.left_at.get().map_or(std::time::Duration::ZERO, |t| now.duration_since(t)),
                     mapped: gtk_win.is_mapped(),
                     retry_left: run.attempt.get() < MONITOR_HOP_RETRIES,
+                    keep_fullscreen,
                 };
                 // One line per change of what is seen, never one per poll.
                 let seen = (hop, fullscreen, answer);
@@ -1143,6 +1217,17 @@ fn present_on_monitor(app: &AppHandle, label: &str, monitor: MonitorRect, size: 
                             run.attempt.get() + 1
                         ));
                         gtk_win.fullscreen_on_monitor(&screen, index);
+                    }
+                    HopAction::KeepFullscreen => {
+                        say(format!(
+                            "stays fullscreen (it went away fullscreen): gdk={answer:?} target={index}"
+                        ));
+                        // tao's own record, which F11's toggle reads: the hop
+                        // went fullscreen through GTK directly. A no-op for GTK.
+                        let _ = win.set_fullscreen(true);
+                        // And the page's own record (its fullscreen button).
+                        use tauri::Emitter;
+                        let _ = kept_app.emit(&format!("{FULLSCREEN_KEPT_EVENT_PREFIX}{kept_label}"), ());
                     }
                     HopAction::GiveUp => {
                         say(format!(
@@ -1250,7 +1335,13 @@ fn respawn_restore(size: Size, monitor: MonitorRect, scale: f64) -> RespawnResto
 }
 
 #[cfg(not(target_os = "linux"))]
-fn present_on_monitor(app: &AppHandle, label: &str, _monitor: MonitorRect, _size: Option<Size>) {
+fn present_on_monitor(
+    app: &AppHandle,
+    label: &str,
+    _monitor: MonitorRect,
+    _size: Option<Size>,
+    _keep_fullscreen: bool,
+) {
     spawn_first_paint_nudge(app.clone(), label.to_string());
 }
 
@@ -1581,7 +1672,9 @@ pub fn show_detached_windows(
                     Some(monitor) => {
                         let size = saved
                             .map(|b| Size::Physical(PhysicalSize::new(b.w, b.h)));
-                        present_on_monitor(app, label, monitor, size);
+                        let keep_fullscreen =
+                            win_registry.lock_ok().detached_fullscreen.contains(label);
+                        present_on_monitor(app, label, monitor, size, keep_fullscreen);
                     }
                     None => {
                         let _ = win.show();
@@ -1831,6 +1924,10 @@ pub fn sync_detached_scope(
     sync_detached_visibility(&app, &win_registry, &scope);
 }
 
+/// Event (suffixed with the label) telling a respawned popout it came back
+/// fullscreen ([`HopAction::KeepFullscreen`]): its fullscreen mode is on.
+pub const FULLSCREEN_KEPT_EVENT_PREFIX: &str = "detached-fullscreen-kept-";
+
 /// Event a popout listens on (suffixed with its label) for "your scope was
 /// left: save what autosave would, and say whether anything unsaved remains".
 pub const RETIRE_REQUEST_EVENT_PREFIX: &str = "detached-retire-request-";
@@ -2020,6 +2117,33 @@ fn record_popout(reg: &WindowRegistryState, win: &tauri::WebviewWindow, label: &
 /// good record with GDK's guess or the hop's fullscreen size.
 fn remember_wayland_bounds(reg: &WindowRegistryState, win: &tauri::WebviewWindow, label: &str) {
     record_popout(reg, win, label, Say::Always);
+    // GDK's own state, not tao's `is_fullscreen` (its cache of its last
+    // `set_fullscreen`, blind to the hop's and the compositor's).
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::WidgetExt;
+        let fullscreen = win
+            .gtk_window()
+            .ok()
+            .and_then(|g| g.window())
+            .is_some_and(|w| w.state().contains(gtk::gdk::WindowState::FULLSCREEN));
+        record_retire_fullscreen(&mut reg.lock_ok(), label, fullscreen);
+    }
+}
+
+/// Whether a popout went away (retired or hidden, native Wayland) fullscreen,
+/// so its respawn stays fullscreen ([`HopAction::KeepFullscreen`]). A reading
+/// taken while its placement hop runs is the hop's own fullscreen, or its
+/// leave, and says nothing about the user's: the last mark stands.
+pub fn record_retire_fullscreen(reg: &mut WindowRegistry, label: &str, fullscreen: bool) {
+    if reg.is_detached_placing(label) {
+        return;
+    }
+    if fullscreen {
+        reg.detached_fullscreen.insert(label.to_string());
+    } else {
+        reg.detached_fullscreen.remove(label);
+    }
 }
 
 /// One popout's screen and size for the saved layout (native Wayland).
@@ -2759,6 +2883,42 @@ mod tests {
     }
 
     #[test]
+    fn a_retire_remembers_the_fullscreen_through_the_windows_death() {
+        let mut reg = WindowRegistry::default();
+        let label = "detached-p1-g-1";
+        reg.windows.insert(label.to_string(), tracked(label, None));
+        reserve_detached_seq(&mut reg, label);
+        record_retire_fullscreen(&mut reg, label, true);
+        reg.detached_retire.mark_retiring(label);
+        on_detached_destroyed(&mut reg, label);
+        assert!(reg.detached_fullscreen.contains(label), "the respawn must still know");
+        // Retired windowed the next time: the mark goes.
+        record_retire_fullscreen(&mut reg, label, false);
+        assert!(!reg.detached_fullscreen.contains(label));
+        // A death that is not a retire (docked, closed) drops it.
+        record_retire_fullscreen(&mut reg, label, true);
+        on_detached_destroyed(&mut reg, label);
+        assert!(!reg.detached_fullscreen.contains(label));
+    }
+
+    #[test]
+    fn a_retire_mid_placement_keeps_the_last_users_fullscreen() {
+        let mut reg = WindowRegistry::default();
+        let label = "detached-p1-g-1";
+        record_retire_fullscreen(&mut reg, label, false);
+        // Retired again while the hop holds it fullscreen: that is the hop's.
+        reg.set_detached_placing(label, true);
+        record_retire_fullscreen(&mut reg, label, true);
+        assert!(!reg.detached_fullscreen.contains(label));
+        // And the user's fullscreen is not lost to the hop's leave either.
+        reg.set_detached_placing(label, false);
+        record_retire_fullscreen(&mut reg, label, true);
+        reg.set_detached_placing(label, true);
+        record_retire_fullscreen(&mut reg, label, false);
+        assert!(reg.detached_fullscreen.contains(label));
+    }
+
+    #[test]
     fn a_respawn_on_the_main_windows_screen_is_capped_to_it() {
         let laptop = MonitorRect { x: 0, y: 0, w: 1280, h: 800 };
         let big = Size::Physical(PhysicalSize::new(2400, 1300));
@@ -2943,6 +3103,7 @@ mod tests {
                     settled: settle_from.map_or(Duration::ZERO, |t| Duration::from_millis(now - t)),
                     mapped: true,
                     retry_left: out.attempts - 1 < MONITOR_HOP_RETRIES,
+                    keep_fullscreen: false,
                 };
                 let (next, action) = policy(hop, view, target);
                 if next == MonitorHop::Settling && hop != MonitorHop::Settling {
@@ -3072,7 +3233,34 @@ mod tests {
             settled: Duration::ZERO,
             mapped: true,
             retry_left: true,
+            keep_fullscreen: false,
         }
+    }
+
+    #[test]
+    fn a_popout_that_went_away_fullscreen_stays_fullscreen_once_shown() {
+        use std::time::Duration;
+        use HopAction::*;
+        use MonitorHop::*;
+        let keep = HopView { fullscreen: true, answer: Some(1), guess: Some(0), keep_fullscreen: true, ..view() };
+        // Shown on its screen: done, still fullscreen; no leave, no size.
+        assert_eq!(hop_tick(Entering, keep, 1), (Done, KeepFullscreen));
+        // Not shown there yet: wait, as any hop does.
+        assert_eq!(hop_tick(Entering, HopView { answer: Some(0), ..keep }, 1), (Entering, Nothing));
+        // Never proven but past the delay, or past the timeout: stays fullscreen.
+        let unproven = HopView { answer: Some(1), guess: Some(1), ..keep };
+        assert_eq!(hop_tick(Entering, unproven, 1), (Entering, Nothing));
+        assert_eq!(
+            hop_tick(Entering, HopView { elapsed: Duration::from_millis(700), ..unproven }, 1),
+            (Done, KeepFullscreen)
+        );
+        let slow = HopView { elapsed: MONITOR_HOP_TIMEOUT + Duration::from_millis(1), answer: Some(0), ..keep };
+        assert_eq!(hop_tick(Entering, slow, 1), (Done, KeepFullscreen));
+        // Something else took it out of fullscreen: respected, checked as usual.
+        let lost = HopView { fullscreen: false, lost_fullscreen: true, ..keep };
+        assert_eq!(hop_tick(Entering, lost, 1), (Settling, RestoreSize));
+        // Out of fullscreen at the timeout: the usual give-up.
+        assert_eq!(hop_tick(Entering, HopView { fullscreen: false, ..slow }, 1), (Done, GiveUp));
     }
 
     #[test]
