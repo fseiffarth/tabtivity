@@ -234,6 +234,7 @@ export function PresentedStop({
         fit={slide.after.fit}
         background={slide.after.background}
         advance={slide.after.advance}
+        loop={slide.after.loop}
         onEnded={onEnded}
         drivesAdvance={drivesAdvance}
       />

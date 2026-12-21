@@ -11,7 +11,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
-import { type DeckObject, type Slide, rotatedCorners, visibleAt } from "../../../lib/viewers/deck/model";
+import { type DeckObject, type Slide, clipPasses, rotatedCorners, visibleAt } from "../../../lib/viewers/deck/model";
 import type { TextMetrics } from "../../../lib/viewers/deck/fonts";
 import { DeckObjectView } from "./DeckObjectView";
 import { paintPage, warmPage } from "./pageCache";
@@ -224,6 +224,8 @@ export interface InterstitialViewProps {
   fit: "contain" | "cover";
   background: string;
   advance: { on: "manual" } | { on: "end" } | { on: "end-after"; loops: number };
+  /** `false`: a `manual` clip plays once and holds its last frame. */
+  loop?: false;
   onEnded: () => void;
   /**
    * Whether **this** copy of the clip is allowed to advance the talk when it
@@ -249,6 +251,7 @@ export function InterstitialView({
   fit,
   background,
   advance,
+  loop,
   onEnded,
   drivesAdvance = true,
 }: InterstitialViewProps) {
@@ -258,15 +261,16 @@ export function InterstitialView({
   endedRef.current = onEnded;
   const drivesRef = useRef(drivesAdvance);
   drivesRef.current = drivesAdvance;
-  const loops = advance.on === "end" ? 1 : advance.on === "end-after" ? advance.loops : Infinity;
+  const loops = clipPasses({ advance, loop });
   // Only an `end`/`end-after` clip ends its stop; `manual` waits for the speaker.
   const endsItself = advance.on !== "manual";
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !gif) return;
-    // `manual` loops until the speaker advances — the right default for a clip
-    // you talk over. The others stop themselves and hand the stop on.
+    // `manual` loops (or, `loop: false`, holds its last frame) until the speaker
+    // advances — the right default for a clip you talk over. The others hand
+    // the stop on after their passes.
     return playGif(canvas, gif, {
       fit,
       background,

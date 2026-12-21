@@ -32,6 +32,7 @@ import {
   type Slide,
   blankSlide,
   emptyDeck,
+  clipPasses,
   isVideoInterstitial,
   resetIdCounter,
   setIdSuffixSource,
@@ -959,6 +960,23 @@ describe("a video interstitial", () => {
     expect(withAfter({ ...base, start: -5, end: 3000 }).slides[0].after).toMatchObject({ end: 3000 });
     expect(withAfter({ ...base, start: -5 }).slides[0].after).not.toHaveProperty("start");
     expect(withAfter({ ...base, sound: "yes" }).slides[0].after).not.toHaveProperty("sound");
+  });
+
+  it("keeps loop: false through a round trip and drops any other loop value", () => {
+    const base = { id: "g1", src: "a.gif", fit: "contain", background: "#000000", advance: { on: "manual" }, poster: 0 };
+    const off = withAfter({ ...base, loop: false });
+    expect(off.slides[0].after).toMatchObject({ loop: false });
+    expect(parseDeck(serializeDeck(off)).deck.slides[0].after).toMatchObject({ loop: false });
+    expect(withAfter({ ...base, loop: true }).slides[0].after).not.toHaveProperty("loop");
+    expect(withAfter({ ...base, loop: "no" }).slides[0].after).not.toHaveProperty("loop");
+  });
+
+  it("counts a clip's passes: manual loops unless loop is off", () => {
+    expect(clipPasses({ advance: { on: "manual" } })).toBe(Infinity);
+    expect(clipPasses({ advance: { on: "manual" }, loop: false })).toBe(1);
+    expect(clipPasses({ advance: { on: "end" }, loop: false })).toBe(1);
+    expect(clipPasses({ advance: { on: "end-after", loops: 3 }, loop: false })).toBe(3);
+    expect(clipPasses({ advance: { on: "end-after", loops: 0 } })).toBe(1);
   });
 
   it("never gives a GIF entry a trim or sound", () => {

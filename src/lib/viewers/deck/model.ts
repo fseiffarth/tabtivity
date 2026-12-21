@@ -262,8 +262,9 @@ export type ObjectList = DeckObject[];
 /**
  * How an interstitial ends.
  *
- * `manual` loops until the presenter advances — the right default for a clip the
- * speaker talks over. `end` plays once and advances itself, for a short sting.
+ * `manual` waits for the presenter to advance — the right default for a clip the
+ * speaker talks over; it loops meanwhile unless `Interstitial.loop` is `false`.
+ * `end` plays once and advances itself, for a short sting.
  */
 export type InterstitialAdvance =
   | { on: "manual" }
@@ -304,6 +305,23 @@ export interface Interstitial {
   end?: number;
   /** Video only: play the clip's own sound. Absent = silent. */
   sound?: boolean;
+  /**
+   * `false`: a `manual` clip plays once and holds its last frame until the
+   * presenter advances. Absent = it loops. Written only when off, so an older
+   * build reads the same file as looping. `end`/`end-after` ignore it.
+   */
+  loop?: false;
+}
+
+/**
+ * Passes a clip plays before it stops: `Infinity` = until the presenter
+ * advances. Only an `end`/`end-after` clip advances the talk when they are done.
+ */
+export function clipPasses(a: Pick<Interstitial, "advance" | "loop">): number {
+  const adv = a.advance;
+  if (adv.on === "end") return 1;
+  if (adv.on === "end-after") return Math.max(1, adv.loops);
+  return a.loop === false ? 1 : Infinity;
 }
 
 /** True when the interstitial is a video, by its file extension. */

@@ -381,6 +381,25 @@ export function DeckAnimate({
               />
             </label>
           )}
+          {after.advance.on === "manual" && (
+            <label className="deck-check" title={t("deckAnimate.loopTitle")}>
+              <input
+                type="checkbox"
+                checked={after.loop !== false}
+                onChange={(e) =>
+                  onSlideChange((s) => {
+                    if (!s.after) return s;
+                    const next = { ...s.after };
+                    if (e.target.checked) delete next.loop;
+                    else next.loop = false;
+                    return { ...s, after: next };
+                  })
+                }
+              />
+              <span>{t("deckAnimate.loopLabel")}</span>
+              <UntestedTag id="deckAnimate.loop" />
+            </label>
+          )}
           {isVideo ? (
             <>
               <div className="deck-field">

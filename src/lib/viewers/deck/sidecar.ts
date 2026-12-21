@@ -383,6 +383,7 @@ function normalizeInterstitial(v: unknown): Interstitial | null {
     ...(start > 0 ? { start } : {}),
     ...(end > start ? { end } : {}),
     ...(video && o.sound === true ? { sound: true } : {}),
+    ...(o.loop === false ? { loop: false as const } : {}),
   };
 }
 

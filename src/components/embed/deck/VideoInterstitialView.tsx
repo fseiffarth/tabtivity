@@ -16,7 +16,7 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import type { Interstitial } from "../../../lib/viewers/deck/model";
+import { type Interstitial, clipPasses } from "../../../lib/viewers/deck/model";
 import { basename } from "../../../lib/paths";
 import { useT } from "../../../lib/i18n";
 import { useVideoPosterStill } from "./deckAssets";
@@ -25,11 +25,6 @@ import { useVideoPosterStill } from "./deckAssets";
 export const VIDEO_FAIL_ADVANCE_MS = 3000;
 /** A clip whose metadata has not arrived by now is not going to play. */
 const METADATA_TIMEOUT_MS = 8000;
-
-/** Passes an interstitial plays before it ends itself; `Infinity` = until advanced. */
-export function clipLoops(advance: Interstitial["advance"]): number {
-  return advance.on === "end" ? 1 : advance.on === "end-after" ? advance.loops : Infinity;
-}
 
 export interface VideoInterstitialViewProps {
   clip: Interstitial;
@@ -72,7 +67,9 @@ export function VideoInterstitialView({
   const soundRef = useRef(sound);
   soundRef.current = sound;
   const cannotPlay = failed || broken;
-  const loops = clipLoops(clip.advance);
+  const loops = clipPasses(clip);
+  // Only an `end`/`end-after` clip ends its stop; `manual` waits for the speaker.
+  const endsItself = clip.advance.on !== "manual";
 
   // A replaced file is a new try.
   useEffect(() => setBroken(false), [url]);
@@ -114,14 +111,16 @@ export function VideoInterstitialView({
     };
     const finishedPass = () => {
       seen += 1;
-      // The mirroring copy keeps looping; only the owner ends the stop.
-      if (!drivesRef.current || seen < loops) {
+      // The mirroring copy of a clip that ends itself keeps looping; only the
+      // owner ends the stop. A `manual` clip with `loop: false` holds its last
+      // frame in both windows until the speaker advances.
+      if (seen < loops || (endsItself && !drivesRef.current)) {
         begin();
         return;
       }
       done = true;
       v.pause();
-      endedRef.current();
+      if (endsItself) endedRef.current();
     };
     const watch = () => {
       raf = requestAnimationFrame(watch);
@@ -159,7 +158,7 @@ export function VideoInterstitialView({
       v.removeEventListener("loadedmetadata", onMeta);
       v.pause();
     };
-  }, [url, clip.start, clip.end, loops]);
+  }, [url, clip.start, clip.end, loops, endsItself]);
 
   // The talk never stops on a clip that cannot play.
   useEffect(() => {

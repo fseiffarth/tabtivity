@@ -94,7 +94,9 @@ Switch on **Deck presenter** in **Settings → System → Experimental**. Then:
 - **Builds** give objects steps (appear, fade in, rise, scale, wipe, draw);
   **Transition** sets how a slide leaves (cut, fade, push or wipe) and plays
   the new page over the old one, so a fade is a crossfade; **Animation after
-  this slide** plays a GIF or a video between slides. A Beamer frame's overlay pages
+  this slide** plays a GIF or a video between slides; one that waits for you
+  loops meanwhile, or, with **Loop** off, plays once and stays on its last
+  frame. A Beamer frame's overlay pages
   (`\pause`, `\only<2>`, `\uncover<3->` …) count as steps of one slide while
   you present. Writing all of this by hand: see "Animations in the deck file"
   below.
@@ -355,8 +357,10 @@ on the first press and draws an arrow on the second:
 - **`after`** on a slide plays a GIF or a video between it and the next slide:
   `{ "id": "g1", "src": "figs/loop.gif", "fit": "contain",
   "background": "#000000", "advance": { "on": "manual" }, "poster": 0 }`.
-  `advance.on` is `manual` (loops until you advance), `end` (plays once, then
-  moves on) or `end-after` (with `"loops": 3`). The `src` extension decides:
+  `advance.on` is `manual` (waits until you advance), `end` (plays once, then
+  moves on) or `end-after` (with `"loops": 3`). A `manual` clip loops while it
+  waits; `"loop": false` plays it once and holds its last frame instead (the
+  **Loop** checkbox in Animate, on by default). The `src` extension decides:
   `.mp4`, `.m4v`, `.webm`, `.mov`, `.mkv` or `.ogv` is a video, anything else
   a GIF. For a GIF `poster` is a frame number; for a video it is **milliseconds**
   into the clip. A video also takes `"start"` and `"end"` (ms, play only that

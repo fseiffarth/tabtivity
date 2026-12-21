@@ -133,6 +133,24 @@ describe("a playing clip", () => {
     expect(onEnded).not.toHaveBeenCalled();
   });
 
+  it("a manual clip with loop off plays once and holds its last frame in both windows", async () => {
+    const owner = view(clip({ loop: false }), { drivesAdvance: true });
+    const mirror = view(clip({ loop: false }), { drivesAdvance: false });
+    await flush();
+    for (const v of [owner, mirror]) {
+      fake(v.video).time = 10;
+      fake(v.video).ended = true;
+      fake(v.video).paused = true;
+    }
+    await frame();
+    await frame();
+    for (const v of [owner, mirror]) {
+      expect(fake(v.video).time).toBe(10);
+      expect(fake(v.video).paused).toBe(true);
+      expect(v.onEnded).not.toHaveBeenCalled();
+    }
+  });
+
   it("only the owning window advances: the mirroring copy loops on (V #95)", async () => {
     const owner = view(clip({ advance: { on: "end" } }), { drivesAdvance: true });
     const mirror = view(clip({ advance: { on: "end" } }), { drivesAdvance: false });
