@@ -1,3 +1,14 @@
+/// Only a server daemon ends the sessions naming the port it lost; a
+/// desktop's Mobile host leaves them to the reattach record, and a port
+/// kept (or never remembered) ends nothing.
+#[test]
+fn only_a_server_daemon_ends_the_sessions_of_a_lost_tools_port() {
+    use super::*;
+    assert_eq!(lost_port_to_end(true, Some(41_000)), Some(41_000));
+    assert_eq!(lost_port_to_end(false, Some(41_000)), None);
+    assert_eq!(lost_port_to_end(true, None), None);
+}
+
 #[tokio::test]
 async fn cockpit_route_is_an_exclusive_lane() {
     use super::*;

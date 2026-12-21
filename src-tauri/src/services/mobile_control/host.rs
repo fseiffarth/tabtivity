@@ -723,6 +723,7 @@ fn catalog_unfiltered(state: &HostState) -> Result<Catalog, (StatusCode, Json<se
             .lock_ok()
             .load(&state.config.state_dir, &key)
     })
+    .map(|catalog| windowless_listing(state, catalog))
     .map_err(|_| api_error(StatusCode::SERVICE_UNAVAILABLE, "catalog_unavailable"))
 }
 
@@ -739,7 +740,7 @@ fn catalog_fresh(state: &HostState, phone: &Phone) -> Result<Catalog, (StatusCod
             .lock_ok()
             .load_fresh(&state.config.state_dir, &key)
     })
-    .map(|catalog| catalog.for_device(phone.device_id(), shells))
+    .map(|catalog| windowless_listing(state, catalog).for_device(phone.device_id(), shells))
     .map_err(|_| api_error(StatusCode::SERVICE_UNAVAILABLE, "catalog_unavailable"))
 }
 
@@ -1167,7 +1168,10 @@ async fn status(State(state): State<HostState>, headers: HeaderMap) -> impl Into
     (
         StatusCode::OK,
         Json(
-            json!({ "desktop_available": desktop_available, "host": state.config.host.display_name, "show_untested_tags": show_untested_tags, "color_scheme": color_scheme, "ui_style": ui_style, "hidden_sections": hidden_sections(&state, &phone), "ai_off": ai_is_off(&state), "linked_desktops": linked_desktops, "vpn": vpn, "sign_in_ways": sign_in_ways }),
+            // `server`: this host is a server daemon, which never has a window
+            // (`server_window_codes`): the phone words its "no window" notes
+            // for a server and leaves out what only a window answers.
+            json!({ "desktop_available": desktop_available, "server": state.web.on_server(), "host": state.config.host.display_name, "show_untested_tags": show_untested_tags, "color_scheme": color_scheme, "ui_style": ui_style, "hidden_sections": hidden_sections(&state, &phone), "ai_off": ai_is_off(&state), "linked_desktops": linked_desktops, "vpn": vpn, "sign_in_ways": sign_in_ways }),
         ),
     )
 }
@@ -1612,7 +1616,9 @@ async fn project(
         }
     }
     let host_files = has_host_files(project) && files::files_open(&state.config.state_dir);
-    let diverged_offered = has_diverged_list(project) && files::files_open(&state.config.state_dir);
+    // Only a window answers the Diverged list (it holds the host's session):
+    // a server daemon never has one, so its drawer leaves the entry out.
+    let diverged_offered = has_diverged_list(project) && files::files_open(&state.config.state_dir) && !state.web.on_server();
     (
         StatusCode::OK,
         Json(
@@ -1643,8 +1649,9 @@ async fn project(
                 "create": project.create,
                 // Whether the phone may offer a new shell (`phone_shells`).
                 "shells": phone_shells(&state, &phone),
-                // Whether the ＋ sheet offers Desktop (`desktop_images_open`).
-                "desktop_images": desktop_images_open(&state.config.state_dir),
+                // Whether the ＋ sheet offers Desktop (`desktop_images_open`);
+                // never on a server, which has no desktop screen.
+                "desktop_images": !state.web.on_server() && desktop_images_open(&state.config.state_dir),
                 // `tmux` where tabs attach through tmux; `unsupported` on a
                 // host with none (Windows), where the phone hides ＋, Schedule
                 // and Mark up's Submit (`terminals_support`).
@@ -1948,6 +1955,17 @@ async fn assistant_choices(state: &HostState) -> Vec<super::assistant::Choice> {
     }
 }
 
+/// The folders the owner may start `project`'s agent in with no window
+/// (`git_overview::launch_worktrees`, the window's own list), read off the
+/// async thread; empty where `headless::worktree_launches` says none.
+async fn launch_worktrees(state: &HostState, project: &super::discovery::ResolvedProject) -> Vec<git_overview::LaunchWorktree> {
+    if !headless::worktree_launches(project) {
+        return Vec::new();
+    }
+    let (root, key) = (project.root.clone(), host_key(state));
+    tokio::task::spawn_blocking(move || git_overview::launch_worktrees_of(&root, &key)).await.unwrap_or_default()
+}
+
 /// A create answered by the owner with no window: `headless::create_tab`
 /// through the host's spawn seam, then the new row once the catalog lists
 /// it (not `available` — no window is attached, and in a test no tmux
@@ -1967,7 +1985,14 @@ async fn create_headless(
     let state_dir = &state.config.state_dir;
     let agents = headless::agents(state_dir, &host_key(state), &*state.spawner.installed);
     let assistant = if request.assistant.is_some() { assistant_choices(state).await } else { Vec::new() };
-    let created = headless::create_tab(state_dir, &host_key(state), project, request, &agents, &assistant, &state.spawner.launch).await;
+    // The worktree a request names, among the ones `launch-options` listed.
+    let worktrees = if request.worktree.is_some() {
+        launch_worktrees(state, project).await
+    } else {
+        Vec::new()
+    };
+    let created =
+        headless::create_tab_at(state_dir, &host_key(state), project, request, &agents, &assistant, &worktrees, &state.spawner.launch).await;
     match created {
         Ok(created) => {
             poke_window(state, Some(&project.raw_id), &["workspace"]);
@@ -2016,6 +2041,7 @@ fn headless_create_error(refusal: headless::CreateRefusal) -> (StatusCode, Json<
     api_error(
         match refusal {
             headless::CreateRefusal::DesktopUnavailable => StatusCode::SERVICE_UNAVAILABLE,
+            headless::CreateRefusal::WorktreeNotFound => StatusCode::NOT_FOUND,
             headless::CreateRefusal::LaunchFailed(_) | headless::CreateRefusal::Persist(_) => StatusCode::BAD_GATEWAY,
             headless::CreateRefusal::UnknownAgent | headless::CreateRefusal::Assistant(_) | headless::CreateRefusal::Cloud(_) => StatusCode::BAD_REQUEST,
             headless::CreateRefusal::NotAttachable => StatusCode::CONFLICT,
@@ -2776,17 +2802,19 @@ async fn launch_options(
     .await;
     if desktop_down(&response) {
         // No window: the ＋ sheet offers what the owner can start — the
-        // project folder, a shell, a plain agent (headless owner plan, H3)
-        // and a project's cloud sessions. Worktrees, sign-ins, local models
-        // and API-key agents wait for the window, so none is listed.
+        // project folder, a shell, a plain agent (headless owner plan, H3),
+        // a project's cloud sessions, and a local project's agent in one of
+        // its linked worktrees (`headless::create_tab_at`). Sign-ins, local
+        // models and API-key agents wait for the window, so none is listed.
         let cloud = if project.public.kind == ScopeKind::Project && !project.pinned {
             headless::cloud_options(&headless::agents(&state.config.state_dir, &host_key(&state), &*state.spawner.installed))
         } else {
             Vec::new()
         };
+        let worktrees: Vec<_> = launch_worktrees(&state, project).await.into_iter().map(|wt| wt.row).collect();
         return (
             StatusCode::OK,
-            Json(json!({ "worktrees": [], "cloud": cloud, "sign_in": [], "local": null, "desktop_available": false, "here": !project.pinned })),
+            Json(json!({ "worktrees": worktrees, "cloud": cloud, "sign_in": [], "local": null, "desktop_available": false, "here": !project.pinned })),
         );
     }
     match response {
@@ -7639,6 +7667,13 @@ async fn desktop_images(
         Ok(phone) => phone,
         Err(error) => return error,
     };
+    // A server has no desktop screen, clipboard or screenshots of the
+    // reader's: the folders a no-window answer would list are the server
+    // account's, which is not what "From the desktop" means. Said before the
+    // switch, which is about a desktop there is none of.
+    if state.web.on_server() {
+        return api_error(StatusCode::NOT_IMPLEMENTED, SERVER_NO_WINDOW);
+    }
     if !desktop_images_open(&state.config.state_dir) {
         return desktop_image_error("desktop_images_off");
     }
@@ -7690,6 +7725,9 @@ async fn attach_desktop_image(
         Ok(phone) => phone,
         Err(error) => return error,
     };
+    if state.web.on_server() {
+        return api_error(StatusCode::NOT_IMPLEMENTED, SERVER_NO_WINDOW);
+    }
     if !desktop_images_open(&state.config.state_dir) {
         return desktop_image_error("desktop_images_off");
     }
@@ -10233,8 +10271,9 @@ fn router(state: HostState) -> Router {
         // The browser desktop client's routes (`/desktop/*`, its socket) sit
         // under the same limits and headers; `/desktop/…` outranks the PWA's
         // catch-all by its static prefix.
-        .merge(web_client::routes(state.web))
+        .merge(web_client::routes(state.web.clone()))
         .layer(DefaultBodyLimit::max(MAX_CONTROL_MESSAGE))
+        .layer(middleware::from_fn_with_state(state.web.on_server(), server_window_codes))
         .layer(middleware::from_fn(feature_gate))
         .layer(middleware::from_fn_with_state(header_state, security_headers))
 }
@@ -10694,75 +10733,13 @@ mod decks;
 /// The phone's routes on markup objects (`docs/markup_objects_plan.md` §2.5).
 mod markup_objects;
 
+/// What a server daemon, which never has a window, answers in a window's place.
+mod server_window;
+use server_window::{server_window_codes, windowless_listing, SERVER_NO_WINDOW};
+
 #[cfg(test)]
 mod tests;
-
 #[cfg(test)]
-mod validator_tests {
-    use super::{valid_calendar_month, valid_mail_id};
-
-    /// The month path segment is exactly `YYYY-MM` with a real month number;
-    /// anything looser would reach the desktop's calendar store unvalidated.
-    #[test]
-    fn a_calendar_month_is_exactly_yyyy_mm_with_a_real_month() {
-        assert!(valid_calendar_month("2026-09"));
-        assert!(valid_calendar_month("2026-01"));
-        assert!(valid_calendar_month("2026-12"));
-        assert!(!valid_calendar_month("2026-00"));
-        assert!(!valid_calendar_month("2026-13"));
-        assert!(!valid_calendar_month("2026-9"));
-        assert!(!valid_calendar_month("2026/09"));
-        assert!(!valid_calendar_month("2026-09-01"));
-        assert!(!valid_calendar_month("202a-09"));
-        assert!(!valid_calendar_month(""));
-        assert!(!valid_calendar_month("２０２６-09"), "fullwidth digits are 3 bytes each");
-    }
-
-    /// A mail id is an opaque handle: bounded, ASCII, and never a path.
-    #[test]
-    fn a_mail_id_is_a_bounded_opaque_ascii_handle() {
-        assert!(valid_mail_id("m_7f3-AbC"));
-        assert!(valid_mail_id(&"a".repeat(128)));
-        assert!(!valid_mail_id(&"a".repeat(129)));
-        assert!(!valid_mail_id(""));
-        assert!(!valid_mail_id("../etc"));
-        assert!(!valid_mail_id("id with space"));
-        assert!(!valid_mail_id("id.json"));
-        assert!(!valid_mail_id("ünïcode"));
-    }
-}
-
+mod validator_tests;
 #[cfg(test)]
-mod embedded_bundle_tests {
-    use super::*;
-    use axum::body::to_bytes;
-
-    /// Threat recheck 2026-10-08, gap 20: the phone app comes from the bundle
-    /// compiled into the binary and nowhere else. The dev-only overlay that
-    /// served `target/mobile-pwa/` (any agent could write there) is gone, and
-    /// the generated asset table names no folder to read one from.
-    #[tokio::test]
-    async fn the_phone_app_is_served_from_the_binary_only() {
-        let generated = include_str!(concat!(env!("OUT_DIR"), "/mobile_assets.rs"));
-        assert_eq!(generated.matches("pub ").count(), 1, "only MOBILE_ASSETS is generated");
-        assert!(generated.starts_with("pub static MOBILE_ASSETS:"));
-
-        let embedded = |name: &str| {
-            MOBILE_ASSETS.iter().find(|(asset, _, _)| *asset == name).map(|(_, bytes, _)| bytes.to_vec())
-        };
-        let body = |response: Response<Body>| async move {
-            let status = response.status();
-            (status, to_bytes(response.into_body(), usize::MAX).await.unwrap().to_vec())
-        };
-        let shell = embedded("/index.html").expect("an index is always embedded");
-        for path in ["/", "/index.html", "/some/app/route"] {
-            assert_eq!(body(asset_response(path)).await, (StatusCode::OK, shell.clone()), "{path}");
-        }
-        assert_eq!(body(asset_response("/assets/index-planted.js")).await.0, StatusCode::NOT_FOUND);
-        let frame = body(pdf_frame_response(&HeaderMap::new(), &[], false)).await;
-        match embedded(PDF_FRAME_PATH) {
-            Some(bytes) => assert_eq!(frame, (StatusCode::OK, bytes)),
-            None => assert_eq!(frame.0, StatusCode::NOT_FOUND),
-        }
-    }
-}
+mod embedded_bundle_tests;
