@@ -32,6 +32,11 @@ const AUTO_LABEL_CAP = 200;
  *  of the task: Claude's `[Image #1]`, `[Pasted text #2 +40 lines]`. */
 const ATTACHMENT_RE = /\[(?:Image|Pasted text|Pasted image|File)[^\]]*\]/gi;
 
+/** A file mention (`@src/a.ts`, `@inbox/clip.png`): an `@` word with a
+ *  `/` or `.` in it, which a pasted screenshot puts in front of the task. An
+ *  `@name` without one, or an address (`me@example.org`), stays. */
+const FILE_MENTION_RE = /(^|\s)@\S*[/.]\S*/g;
+
 /** Launch arguments that resume a conversation: its first prompt is long gone,
  *  so a reopened conversation keeps the name it comes back with. */
 const RESUME_FLAGS = new Set(["--resume", "--continue", "-c", "-r"]);
@@ -40,7 +45,7 @@ const RESUME_FLAGS = new Set(["--resume", "--continue", "-c", "-r"]);
  *  a slash command (`/model`, `/init`) is not one; `/goal <text>` names the
  *  goal. Whitespace collapsed, cut at a word near `AUTO_TAB_NAME_MAX`. */
 export function promptTabName(prompt: string): string | null {
-  let text = prompt.replace(ATTACHMENT_RE, " ").replace(/\s+/g, " ").trim();
+  let text = prompt.replace(ATTACHMENT_RE, " ").replace(FILE_MENTION_RE, " ").replace(/\s+/g, " ").trim();
   if (text.startsWith("/")) {
     const goal = /^\/goal\s+(.+)$/i.exec(text);
     if (!goal) return null;

@@ -8,10 +8,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { availableMonitors, getCurrentWindow } from "@tauri-apps/api/window";
 import { subscribeTauri } from "../../../../hooks/useTauriListener";
 import { useT } from "../../../../lib/i18n";
 import type { Deck } from "../../../../lib/viewers/deck/model";
+import type { ClipControl } from "../../../../lib/viewers/deck/clipControl";
 import { serializeDeck } from "../../../../lib/viewers/deck/sidecar";
 import {
   type Blank,
@@ -19,6 +20,7 @@ import {
   type PresentNav,
   type PresentReady,
   type PresentSeed,
+  type PresentState,
   PRESENT_CLOSED,
   PRESENT_NAV,
   PRESENT_READY,
@@ -26,6 +28,12 @@ import {
   presentStateEvent,
   presenterLabel,
 } from "../../../../lib/viewers/deck/present";
+import {
+  DECK_SCREEN_KEY,
+  type MonitorPick,
+  readPresentScreen,
+  writePresentScreen,
+} from "../../../../lib/viewers/pdfPresent";
 
 export interface AudienceLinkOptions {
   deck: Deck;
@@ -35,8 +43,16 @@ export interface AudienceLinkOptions {
   /** Where the talk is, streamed to the window and carried by each seed. */
   index: number;
   blank: Blank;
+  /** Whether the video on screen plays its sound, given only on a video stop:
+   *  the audience window plays it, so it rides the state message. */
+  sound?: boolean;
+  /** The speaker's controls for the clip on screen, given only on a clip stop:
+   *  the audience window's copy is paused, re-sped and jumped with this one. */
+  clip?: ClipControl;
   /** A key pressed over there; this window decides what it means. */
   onNav: (action: NavAction) => void;
+  /** Open the window as the talk starts, as if `D` had been pressed. Read once. */
+  openOnStart?: boolean;
 }
 
 export interface AudienceLink {
@@ -45,6 +61,20 @@ export interface AudienceLink {
   linkError: string | null;
   close: () => void;
   toggle: () => void;
+  /** Connected monitors, counted when the window opens; 0 until then. */
+  screens: number;
+  /** Put the audience window on this window's screen and this window on the
+   *  one it left; the audience screen is remembered for the next talk. */
+  swapScreens: () => void;
+}
+
+/** Connected monitors; 0 when they cannot be counted (the swap stays hidden). */
+async function countScreens(): Promise<number> {
+  try {
+    return (await availableMonitors()).length;
+  } catch {
+    return 0;
+  }
 }
 
 const closeWindow = (label: string) =>
@@ -52,10 +82,21 @@ const closeWindow = (label: string) =>
     // A window already gone is the state we wanted.
   });
 
-export function useAudienceLink({ deck, path, scope, index, blank, onNav }: AudienceLinkOptions): AudienceLink {
+export function useAudienceLink({
+  deck,
+  path,
+  scope,
+  index,
+  blank,
+  sound,
+  clip,
+  onNav,
+  openOnStart = false,
+}: AudienceLinkOptions): AudienceLink {
   const t = useT();
   const [audience, setAudience] = useState<string | null>(null);
   const [linkError, setLinkError] = useState<string | null>(null);
+  const [screens, setScreens] = useState(0);
   const label = useMemo(() => presenterLabel(path), [path]);
 
   // Read through refs so the callbacks and subscriptions below depend on the
@@ -70,8 +111,8 @@ export function useAudienceLink({ deck, path, scope, index, blank, onNav }: Audi
   onNavRef.current = onNav;
   // Seeding carries the index but must not depend on it, or every keypress of
   // the talk would re-serialize the whole deck.
-  const whereRef = useRef({ index, blank });
-  whereRef.current = { index, blank };
+  const whereRef = useRef({ index, blank, sound, clip });
+  whereRef.current = { index, blank, sound, clip };
   const mountedRef = useRef(true);
 
   const open = useCallback(async () => {
@@ -80,7 +121,7 @@ export function useAudienceLink({ deck, path, scope, index, blank, onNav }: Audi
     // if the deck is renamed meanwhile.
     const opening = labelRef.current;
     try {
-      await invoke("open_presenter_window", { label: opening });
+      await invoke("open_presenter_window", { label: opening, monitor: readPresentScreen(DECK_SCREEN_KEY) });
       // Torn down while the window was still coming up: the unmount close saw no
       // audience yet, so close the window that just landed.
       if (!mountedRef.current) {
@@ -88,6 +129,7 @@ export function useAudienceLink({ deck, path, scope, index, blank, onNav }: Audi
         return;
       }
       setAudience(opening);
+      void countScreens().then((n) => mountedRef.current && setScreens(n));
       // Take focus back: over there N, G, D and digit-goto are inert, so the
       // speaker's next keys would land on the projector and do nothing (TODO V
       // #103c). The audience window still forwards the keys it claims.
@@ -110,6 +152,18 @@ export function useAudienceLink({ deck, path, scope, index, blank, onNav }: Audi
     else void open();
   }, [close, open]);
 
+  const swapScreens = useCallback(() => {
+    const opened = audienceRef.current;
+    if (!opened) return;
+    void invoke<MonitorPick | null>("presenter_swap_screens", { label: opened })
+      .then((pick) => {
+        if (pick) writePresentScreen(pick, DECK_SCREEN_KEY);
+        // The moved console keeps the keys, as after opening (TODO V #103c).
+        return getCurrentWindow().setFocus();
+      })
+      .catch(() => {});
+  }, []);
+
   const seed = useCallback(() => {
     if (!audience) return;
     const payload: PresentSeed = {
@@ -120,6 +174,10 @@ export function useAudienceLink({ deck, path, scope, index, blank, onNav }: Audi
       deck: serializeDeck(deck),
       index: whereRef.current.index,
       blank: whereRef.current.blank,
+      // The window may open or reload mid-clip: its state message went out
+      // before it listened, so the seed has to carry the live sound too.
+      ...(whereRef.current.sound === undefined ? {} : { sound: whereRef.current.sound }),
+      ...(whereRef.current.clip === undefined ? {} : { clip: whereRef.current.clip }),
     };
     void emit(presentSeedEvent(audience), payload);
   }, [audience, deck, path, scope]);
@@ -142,8 +200,13 @@ export function useAudienceLink({ deck, path, scope, index, blank, onNav }: Audi
   // Where we are: small and frequent, while the seed carries the deck.
   useEffect(() => {
     if (!audience) return;
-    void emit(presentStateEvent(audience), { index, blank });
-  }, [audience, index, blank]);
+    // `sound` rides along only on a video stop and `clip` on a clip stop, so the
+    // message is the old one elsewhere.
+    const state: PresentState = { index, blank };
+    if (sound !== undefined) state.sound = sound;
+    if (clip !== undefined) state.clip = clip;
+    void emit(presentStateEvent(audience), state);
+  }, [audience, index, blank, sound, clip]);
 
   useEffect(() => {
     if (!audience) return;
@@ -174,5 +237,14 @@ export function useAudienceLink({ deck, path, scope, index, blank, onNav }: Audi
     };
   }, []);
 
-  return { audience, linkError, close, toggle };
+  // Once per talk, so D closing the window is not undone by a re-render. An open
+  // that lands after a StrictMode remount still shows: `mountedRef` is true again.
+  const startedRef = useRef(!openOnStart);
+  useEffect(() => {
+    if (startedRef.current) return;
+    startedRef.current = true;
+    void open();
+  }, [open]);
+
+  return { audience, linkError, close, toggle, screens, swapScreens };
 }

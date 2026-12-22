@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { FileTree } from "./FileTree";
+import { SidePanelDockContext, SidePanelViewTitle } from "./SidePanelViewTitle";
 import { DownloadsSection } from "./DownloadsSection";
 import { GitHistory } from "./GitHistory";
 import { ProjectFilesSettingsDialog, useProjectFileFilters } from "./ProjectFilesSettings";
@@ -875,6 +876,9 @@ export function ProjectFilesPane({
   takeReveals = false,
 }: Props) {
   const t = useT();
+  // In the dock the view's name is its toolbar row's title; the actions' own
+  // row (a box, a disconnected host: no tree draws the row) starts with it.
+  const docked = useContext(SidePanelDockContext);
   const { activeBox, boxRoots } = useBoxRoots(scope);
   const memberOrder = useMemo(
     () => boxRoots.filter((r) => r.variant === "member").map((r) => r.rootId),
@@ -1204,8 +1208,9 @@ export function ProjectFilesPane({
       {/* The actions' own row, where no single tree carries them in its
           toolbar: a box (one row of actions over all its sections) and a
           remote source whose tree is not mounted while disconnected. */}
-      {toolbarActions !== undefined && (!!activeBox || (isRemoteProject && (source === "remote" || pinned) && remoteBlocked)) && (
+      {(toolbarActions !== undefined || docked) && (!!activeBox || (isRemoteProject && (source === "remote" || pinned) && remoteBlocked)) && (
         <div className="sp-toolbar files-actions-row">
+          {docked && <SidePanelViewTitle view="files" />}
           <div className="sp-toolbar-end">{toolbarActions}</div>
         </div>
       )}
@@ -1429,6 +1434,7 @@ export function ProjectFilesPane({
                 onSearchOpenChange={onSearchOpenChange}
                 refreshNonce={refreshNonce}
                 toolbarEnd={toolbarActions}
+                rootTitle={docked}
                 takeReveals={takeReveals}
                 notices={paneNotices}
               />

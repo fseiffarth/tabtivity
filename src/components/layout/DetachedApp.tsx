@@ -5,6 +5,7 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { detachedWindowVisible } from "../../lib/window/detachedVisibility";
 import { askPopoutRepaint } from "../../lib/window/popoutRepaint";
 import { answerRetireRequests } from "../../lib/window/unsavedWork";
+import { followKeptFullscreen } from "../../lib/window/fullscreenMode";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { subscribeTauri, useTauriListener } from "../../hooks/useTauriListener";
 import { useCrossWindowAppearance } from "../../hooks/useCrossWindowAppearance";
@@ -381,6 +382,9 @@ export function DetachedApp({ param }: Props) {
   // keeps the window alive (minimized) instead. Attaching the listener also
   // announces this popout as able to answer (`detached_retire_ready`).
   useTauriListener(() => answerRetireRequests(label), [label]);
+  // A popout that went away fullscreen comes back so (the backend's placement):
+  // its fullscreen mode follows, for the button and the next F11.
+  useTauriListener(() => followKeptFullscreen(label), [label]);
 
   // Which window this is, for the popout view (`stores/popoutView`): steering
   // and the cross-window handover address this popout by its label. The tree,

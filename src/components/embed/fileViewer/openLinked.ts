@@ -86,12 +86,15 @@ export function openLinkedFile(
  *  (`onMarkdownLinkClick`'s `open`): open `target` in a tab beside the linking
  *  one (`openLinkedFile`), jump to a `:line` hint, and hand a cross-file
  *  `#fragment` to the target markdown view. `mdPath` is the markdown file the
- *  link sits in. */
+ *  link sits in. `openFolder` (`useOpenFolderLink`) takes a target that is a
+ *  folder first, so it lands in a Files tab instead of a text editor that
+ *  cannot open it. */
 export function openMarkdownTarget(
   tabKey: string | undefined,
   mdPath: string,
+  openFolder?: (target: string) => Promise<boolean>,
 ): (target: string, href: string) => void {
-  return (target, href) => {
+  const openFile = (target: string, href: string) => {
     const hinted = splitLineHint(href);
     openLinkedFile(tabKey, dirname(mdPath), {
       path: target,
@@ -108,6 +111,14 @@ export function openMarkdownTarget(
     if (fragment && viewerForPath(target) === "markdown") {
       useMdAnchorStore.getState().requestAnchor(target, fragment);
     }
+  };
+  if (!openFolder) return openFile;
+  return (target, href) => {
+    void openFolder(target)
+      .catch(() => false)
+      .then((opened) => {
+        if (!opened) openFile(target, href);
+      });
   };
 }
 

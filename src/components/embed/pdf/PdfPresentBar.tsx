@@ -111,6 +111,7 @@ export function PdfPresentBar(p: PdfPresentBarProps) {
         <UntestedTag id="pdfPresent.barLabel" />
         <UntestedTag id="pdfPresent.autoReload" />
         <UntestedTag id="pdfPresent.nextScreen" />
+        {p.laser && <UntestedTag id="presentationOverlay.laserLine" />}
       </div>
 
       <div className="pdf-present-bar-group is-nav">

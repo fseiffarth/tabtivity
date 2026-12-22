@@ -222,6 +222,10 @@ export interface ViewerState {
   // first time (or by an older build with no field) gets the current default
   // rather than a stale one baked into the file.
   deckRailWidth?: number;
+  // The deck editor's current slide, by slide id (a reorder must not move it to
+  // another slide), so a restart, a popout or a waking pane reopens there. An
+  // id the reloaded deck no longer has is inert: the first slide.
+  deckSlideId?: string;
   // --- TeX workspace (`viewer:"texworkspace"`) --------------------------------
   // These ride the single workspace tab whose `embedPath` is the resolved
   // build root, so its layout survives a reopen/restart like every other viewer's

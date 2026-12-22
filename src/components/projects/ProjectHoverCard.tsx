@@ -16,6 +16,10 @@ import { OrbitSpinner } from "../common/OrbitSpinner";
 import { useT, type TranslationKey } from "../../lib/i18n";
 import { formatWorkedTime } from "../../lib/formatWorkedTime";
 import { useHoverAnchorGuard } from "../../lib/useHoverAnchorGuard";
+import { categoryColor, projectCategories } from "../../lib/theme/categoryColor";
+import { isLocalModelsOnly } from "../../lib/projects/localModelsOnly";
+import { usePhonesInProject } from "../../stores/phonePresence";
+import { LockIcon, PhoneIcon } from "../common/icons/Icon";
 
 const POPUP_GAP = 6;
 const POPUP_MARGIN = 8;
@@ -199,22 +203,30 @@ export function useProjectHoverCard(project: ProjectEntry | undefined) {
 
 export type ProjectHoverState = ReturnType<typeof useProjectHoverCard>;
 
-/** The hover popup shown for a project — description, type tags (optional),
- *  paths, git address, pending git state, status, today's time and CPU. Rendered into a portal at
- *  `state.popupPos`; returns null while closed. `showTags` is off in the right
- *  file-viewer, where the type tags already sit beside the project name. */
+/** The hover popup shown for a project, in the shared `.hover-card` sections:
+ *  its name and status, description, type tags (optional) and the user's tags;
+ *  paths, git address and pending git state; a phone in the project, the VM's
+ *  state, "local models only"; today's time and CPU on one closing line.
+ *  The tags, phone, VM and privacy lines are the marks the project pill used to
+ *  carry (they describe the project, they ask nothing). Rendered into a portal
+ *  at `state.popupPos`; returns null while closed. `showTags` is off in the
+ *  right file-viewer, where the type tags already sit beside the project name.
+ *  `vmRunning` is the pill's own VM poll, absent for a project without a VM. */
 export function ProjectHoverCard({
   project,
   state,
   showTags = true,
+  vmRunning,
 }: {
   project: ProjectEntry;
   state: ProjectHoverState;
   showTags?: boolean;
+  vmRunning?: boolean;
 }) {
   const t = useT();
   const { popupPos, timeToday, cpu, scaffoldMissing, isLiveProject, timerPaused } = state;
   const gitState = useGitDirtyStore((s) => s.byId[project.id]);
+  const phones = usePhonesInProject(project.id);
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
 
@@ -234,7 +246,7 @@ export function ProjectHoverCard({
       top: popupPos.y + POPUP_GAP,
     };
     setPos((prev) => (prev && prev.left === next.left && prev.top === next.top ? prev : next));
-  }, [popupPos, project, timeToday, cpu, scaffoldMissing, gitState, showTags]);
+  }, [popupPos, project, timeToday, cpu, scaffoldMissing, gitState, showTags, phones, vmRunning]);
   if (!popupPos) return null;
 
   const description = projectDescription(project);
@@ -242,11 +254,16 @@ export function ProjectHoverCard({
   const localMirror = resolveLocalMirror(project);
   const gitRemote = formatGitRemote(project.git_origin_url);
   const typeTags = showTags ? projectTypeTags(project, scaffoldMissing, t) : [];
+  const userTags = projectCategories(project);
+  const localOnly = isLocalModelsOnly(project);
+  const phoneList = phones
+    .map((p) => (p.watched ? p.name : t("phoneHere.screenAway", { name: p.name })))
+    .join(", ");
 
   return createPortal(
     <div
       ref={ref}
-      className="project-pill-popup"
+      className="project-pill-popup hover-card"
       style={{
         left: pos?.left ?? popupPos.x,
         top: pos?.top ?? popupPos.y,
@@ -255,59 +272,125 @@ export function ProjectHoverCard({
         visibility: pos ? "visible" : "hidden",
       }}
     >
-      {description && <span className="pill-popup-description">{description}</span>}
-      {typeTags.length > 0 && (
-        <span className="pill-popup-tags">
-          {typeTags.map((t) => (
-            <span
-              key={t.key}
-              className="pill-popup-tag"
-              title={t.title}
-              style={{ "--tag-color": t.color } as React.CSSProperties}
-            >
-              {t.label}
-            </span>
-          ))}
-          {typeTags.some((tag) => tag.key === "remoteOnly") && <UntestedTag id="projectType.tagRemoteOnly" />}
-        </span>
-      )}
-      {project.remote ? (
-        <>
-          <span className="pill-popup-path-row">
-            <span className="pill-popup-path-label">{t("projectHoverCard.remoteLabel")}</span>
-            <span className="pill-popup-path">{formatRemoteTarget(project.remote)}</span>
+      <span className="hover-card-section">
+        <span className="pill-popup-head">
+          <span className="pill-popup-name">{project.name}</span>
+          <span className={`pill-popup-status ${project.status === "inactive" ? "inactive" : "active"}`}>
+            {statusLabel(t, project.status)}
           </span>
-          {localMirror && (
+          <UntestedTag id="hoverCards.sections" />
+        </span>
+        {description && <span className="pill-popup-description">{description}</span>}
+        {(typeTags.length > 0 || userTags.length > 0) && (
+          <span className="pill-popup-tags">
+            {typeTags.map((t) => (
+              <span
+                key={t.key}
+                className="pill-popup-tag"
+                title={t.title}
+                style={{ "--tag-color": t.color } as React.CSSProperties}
+              >
+                {t.label}
+              </span>
+            ))}
+            {typeTags.some((tag) => tag.key === "remoteOnly") && <UntestedTag id="projectType.tagRemoteOnly" />}
+            {userTags.length > 0 && (
+              <span className="pill-popup-user-tags" aria-label={t("pill.categoriesLabel", { list: userTags.join(", ") })}>
+                {userTags.map((tag) => (
+                  <span
+                    key={tag.toLowerCase()}
+                    className="pill-popup-tag"
+                    style={{ "--tag-color": categoryColor(tag) } as React.CSSProperties}
+                  >
+                    {tag}
+                  </span>
+                ))}
+              </span>
+            )}
+          </span>
+        )}
+      </span>
+      {(project.remote || dir || gitRemote || (gitState && gitState !== "clean")) && (
+        <span className="hover-card-section hover-card-grid">
+          {project.remote ? (
+            <>
+              <span className="pill-popup-path-row">
+                <span className="pill-popup-path-label">{t("projectHoverCard.remoteLabel")}</span>
+                <span className="pill-popup-path">{formatRemoteTarget(project.remote)}</span>
+              </span>
+              {localMirror && (
+                <span className="pill-popup-path-row">
+                  <span className="pill-popup-path-label">{t("projectHoverCard.localLabel")}</span>
+                  <span className="pill-popup-path">{localMirror}</span>
+                </span>
+              )}
+            </>
+          ) : (
+            dir && (
+              <span className="pill-popup-path-row">
+                <span className="pill-popup-path-label">{t("projectHoverCard.pathLabel")}</span>
+                <span className="pill-popup-path">{dir}</span>
+              </span>
+            )
+          )}
+          {gitRemote && (
             <span className="pill-popup-path-row">
-              <span className="pill-popup-path-label">{t("projectHoverCard.localLabel")}</span>
-              <span className="pill-popup-path">{localMirror}</span>
+              <span className="pill-popup-path-label">{t("projectHoverCard.originLabel")}</span>
+              <span className="pill-popup-path">{gitRemote}</span>
             </span>
           )}
-        </>
-      ) : (
-        dir && <span className="pill-popup-path">{dir}</span>
-      )}
-      {gitRemote && (
-        <span className="pill-popup-path-row">
-          <span className="pill-popup-path-label">{t("projectHoverCard.originLabel")}</span>
-          <span className="pill-popup-path">{gitRemote}</span>
+          {gitState && gitState !== "clean" && (
+            <span className="pill-popup-path-row">
+              <span className="pill-popup-path-label">
+                {t("projectHoverCard.gitLabel")}
+                {gitState === "unknown" && <> <UntestedTag id="pill.gitUnknown" /></>}
+              </span>
+              <span className={`pill-popup-git git-${gitState}`}>{t(GIT_STATE_LABEL_KEY[gitState])}</span>
+            </span>
+          )}
         </span>
       )}
-      {gitState && gitState !== "clean" && (
-        <span className={`pill-popup-git git-${gitState}`}>{t(GIT_STATE_LABEL_KEY[gitState])}</span>
-      )}
-      {gitState === "unknown" && <UntestedTag id="pill.gitUnknown" />}
-      <span className={`pill-popup-status ${project.status === "inactive" ? "inactive" : "active"}`}>
-        {statusLabel(t, project.status)}
-      </span>
-      {timeToday !== null && (
-        <span className="pill-popup-time">
-          {t("projectHoverCard.todayPrefix")} {formatWorkedTime(t, timeToday)}
-          {isLiveProject && timerPaused && ` ${t("projectHoverCard.pausedSuffix")}`}
-          {isLiveProject && !timerPaused && <OrbitSpinner />}
+      {(phones.length > 0 || vmRunning !== undefined || localOnly) && (
+        <span className="hover-card-section pill-popup-flags">
+          {phones.length > 0 && (
+            <span className="pill-popup-flag">
+              <PhoneIcon size={12} />
+              {t("phoneHere.projectTitle", { list: phoneList })}
+            </span>
+          )}
+          {vmRunning !== undefined && (
+            <span className="pill-popup-flag">
+              <span aria-hidden>{vmRunning ? "▣" : "▢"}</span>
+              {t(vmRunning ? "projectHoverCard.vmRunning" : "projectHoverCard.vmOff")}
+            </span>
+          )}
+          {localOnly && (
+            <span className="pill-popup-flag">
+              <LockIcon size={12} />
+              {t("agentPrivacy.badgeLabel")}
+            </span>
+          )}
+          <UntestedTag id="topBar.hoverFlags" />
         </span>
       )}
-      {cpu !== null && <span className="pill-popup-cpu">{t("projectHoverCard.cpuPrefix")} {formatCpu(t, cpu)}</span>}
+      {(timeToday !== null || cpu !== null) && (
+        <span className="hover-card-section pill-popup-foot">
+          {timeToday !== null && (
+            <span className="pill-popup-time">
+              <span className="pill-popup-foot-label">{t("projectHoverCard.todayPrefix")}</span>
+              {formatWorkedTime(t, timeToday)}
+              {isLiveProject && timerPaused && ` ${t("projectHoverCard.pausedSuffix")}`}
+              {isLiveProject && !timerPaused && <OrbitSpinner />}
+            </span>
+          )}
+          {cpu !== null && (
+            <span className="pill-popup-cpu">
+              <span className="pill-popup-foot-label">{t("projectHoverCard.cpuPrefix")}</span>
+              {formatCpu(t, cpu)}
+            </span>
+          )}
+        </span>
+      )}
     </div>,
     document.body,
   );

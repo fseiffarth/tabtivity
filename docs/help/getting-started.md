@@ -15,14 +15,21 @@ is the shortest path from a fresh install to a working agent tab.
   projects and the window controls. The project pills get the whole width.
 - **Status bar** — the thin bar at the bottom of the window. On the left, the
   machine state (VPN, machines, CPU/RAM/GPU, the phone link, ending in the ›
-  chevron that unfolds the rest), then the active project: its name, its git
-  branch (with how far it is ahead of or behind its upstream, for a project on
-  this machine) and how many of its agents are working or waiting on you. On the
-  right, mail, calendar (with your next event of the day beside it), to-do
-  board, then Tabby, the cockpit, inbox, agents, models, help, the settings gear
-  and the clock. Their menus open upward. Right-click an icon to pin it or fold
-  it behind the › chevron, or drag it sideways to reorder it. The status bar
-  stays put in fullscreen, where the header slides away.
+  chevron that unfolds the rest). In the middle, the active project's chip: its
+  name, its git branch (with ↑ how far it is ahead of and ↓ behind its upstream,
+  for a project on this machine) and how many of its agents are working or
+  waiting on you. Hover the branch for its state and **Open Git view** (a click
+  opens it too); hover the agent counts for the list of those agents and click
+  one to jump to its tab (a click on the counts jumps to the first one waiting on
+  you). On the right, in three groups: mail, calendar (with your next event of
+  the day beside it) and to-do board; the cockpit, inbox, agents, models and
+  Tabby; help and the settings gear; then the clock. A count beside an icon is
+  grey when it is only news, in the accent colour when something waits on you
+  (fresh mail, an overdue to-do, an agent asking) and red only for a real alert
+  (a mail check that failed); on a narrow window the counts become dots. Their
+  menus open upward. Right-click an icon to pin it or fold it behind the ›
+  chevron, or drag it sideways to reorder it. The status bar stays put in
+  fullscreen, where the header slides away.
 - **Center** — the active project's tabs: agents, shells, file viewers. Drag a
   tab onto a pane edge to split the view.
 - **File panel** — push the cursor to the right edge to reveal the project's

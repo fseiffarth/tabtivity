@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useBarHidden } from "../../lib/projects/barHidden";
 import { invoke } from "@tauri-apps/api/core";
 
 import { storageKey } from "../../lib/brand";
@@ -96,6 +97,9 @@ export function displayName(name: string): string {
  */
 export function InboxIndicator() {
   const t = useT();
+  // Hide mode is also the presenting switch: no counts or titles on show, and
+  // no list opening on a hover or focus.
+  const hideMode = useBarHidden().solo;
   const [files, setFiles] = useState<GlobalInboxFile[]>([]);
   const [uploads, setUploads] = useState<PhoneUpload[]>([]);
   const [kept, setKept] = useState<string[]>(readKept);
@@ -248,7 +252,7 @@ export function InboxIndicator() {
   return (
     <div
       className="global-apps-menu inbox-indicator no-drag"
-      onMouseEnter={reveal}
+      onMouseEnter={hideMode ? undefined : reveal}
       onMouseLeave={scheduleClose}
     >
       <button
@@ -268,12 +272,14 @@ export function InboxIndicator() {
           setMenuOpen(false);
           void invoke("global_inbox_reveal").catch(() => undefined);
         }}
-        onFocus={reveal}
+        onFocus={hideMode ? undefined : reveal}
       >
         <InboxGlyph className="inbox-indicator-icon" />
-        <span className="inbox-indicator-badge" aria-hidden="true">
-          {count > 99 ? "99+" : count}
-        </span>
+        {!hideMode && (
+          <span className="inbox-indicator-badge" aria-hidden="true">
+            {count > 99 ? "99+" : count}
+          </span>
+        )}
       </button>
       {menuOpen && (
         <div

@@ -4,6 +4,7 @@ import { AGENT_CLI_ROWS } from "../../lib/agents/agentCliTable";
 import { deriveAgentRosterState } from "../../lib/agents/agentRoster";
 import { useT } from "../../lib/i18n";
 import { lanternLook, LOCAL_CLI, SHELL_CLI, type LanternLook, type LanternState } from "../../lib/lantern/look";
+import { currentViewerId } from "../../lib/viewers/fileUtils";
 import { lastTabReadAt, tabMarkedUnreadAt, useActivityStore, type AttentionKind } from "../../stores/activity";
 import type { TabEntry, TabKind } from "../../stores/tabs";
 
@@ -17,6 +18,18 @@ import type { TabEntry, TabKind } from "../../stores/tabs";
 /** Agent, local-model and shell tabs carry a lamp; viewers do not. */
 export function isLampTab(kind: TabKind): boolean {
   return kind === "agent" || kind === "local_agent" || kind === "shell";
+}
+
+/** A deck tab (`*.tabdeck.json` in the presenter's editor). Under Lantern it
+ *  wears a still lamp with a screen symbol so the strip names it like an agent
+ *  or a shell; it has no state, so the lamp never moves and has no bloom. */
+export function isDeckTab(tab: Pick<TabEntry, "kind" | "viewer">): boolean {
+  return tab.kind === "embed" && currentViewerId(tab.viewer) === "tabdeck";
+}
+
+/** Whether a tab strip draws a lamp for this tab ({@link TabLamp}). */
+export function wearsTabLamp(tab: Pick<TabEntry, "kind" | "viewer">): boolean {
+  return isLampTab(tab.kind) || isDeckTab(tab);
 }
 
 /** The CLI a lamp names: a registry id for an agent tab (its monogram),

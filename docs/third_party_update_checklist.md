@@ -988,6 +988,69 @@ Claude's `/fast` — different thing.
   whether the Tabby assistant's `--strict-mcp-config` keeps it out needs a subscription login),
   MCP event subscriptions, a live tab, the phone.
 
+- **2.1.354 (2026-12-21, Linux), outside Tabtivity, beside 2.1.353** (npm
+  `@anthropic-ai/claude-code-linux-x64`, `latest`; changelog read) — one fix, outside the readers.
+  Run on both, stub model, no login, outside this repo (`VERIFY_OUT`): `--help` of the command and 16
+  subcommands identical; `turn_hooks.py` all 24 cases (same events and keys; the `subagent` order
+  races); `sedcheck.py`/`pscheck.py` the same; `otel.py`, `inject.py`, `mcpset.py`, `attach.py`,
+  `repo_trust.py`, `login.sh` and `pins.py` the same (pins: the default model is now
+  `claude-opus-5-6`); `claude doctor` the same `API connectivity` section in all three cases;
+  `stubbed.py` prompt, `/model` (also expanded) and all five Chat sends the same; `startup.py` all 12
+  cases; frame replay: 158 frames the same, 12 differ (the login link's token, the stub's port in the
+  auto-mode text, the effort below), and every `/model` frame, whose rows now name Opus 5.6 and
+  Sonnet 5.6, read right. **Fixed:** 2.1.354 makes Opus 5.6 and Sonnet 5.6 the default Opus and
+  Sonnet; `services::api_prices` knew neither, so the API-key proxy's spending meter priced them at
+  the dearest rate (Fable 5.1, $10/$50): 2.5× and 5× over. Added at 5.5's rates (pricing page
+  re-read 2026-12-21), with Fable/Mythos 5.2 ($8/$40), which the 2.1.353 picker already listed and
+  the table lacked (`claude_code_2_1_354s_default_models_and_fable_5_2_are_priced`). **New screens,
+  checked with `resume_open.py`:** a `--resume <id>` while the session is still open in another tmux
+  pane prints one transcript line, `∷ This conversation is also open in tmux pane …, and the two
+  can't see each other's work`; a MEMORY.md over 200 lines prints a `⚠ Auto-memory's MEMORY.md is
+  over 200 lines` line at start-up. Neither is a question: the next prompt goes, no reader takes
+  either for a question or a decision (`AgentReaderLive.test.ts` "reads 2.1.354's resume and memory
+  notices…", `agentPrompt.test.ts`). Opus 5.6 starts at `◐ medium · /effort` (the status line's
+  effort reads it). Also new, not reaching the app: Shift+Up/Down set effort (off with telemetry
+  off, so the stub run could not draw it; a plain tab passes the keys through), the "Sandbox
+  blocked" line removed (nothing read it), `/usage` Stats counting each response once (the app's
+  own token stats already dedupe by message id), CLAUDE.md imports through a symlink now asking (box
+  docs use Markdown links, not `@` imports), connector file transfers, `sandbox.filesystem.ask`.
+  Not exercised: `hooks.sh` and `meta.py` (login), the subscription `/usage`, the real `/model`
+  picker of a subscription (Enterprise keeps 5.5 as default), `esc_early.py` and `send_now.py`
+  (login home), the effort keys, a live tab, the phone.
+
+- **2.1.353 (2026-12-20, Linux), outside Tabtivity, beside 2.1.352** (npm
+  `@anthropic-ai/claude-code-linux-x64`, `latest` and `next`, integrity matches the registry;
+  changelog read) — one fix, one test added per reader. Run on both, stub model, no login, outside
+  this repo (`VERIFY_OUT`): `--help` of the command and 19 subcommands identical but the
+  `--strict-mcp-config` wording (below; in the command, `agents`, `plugin`, `stop` and `update`);
+  `turn_hooks.py` all 24 cases (same events and keys; the `subagent` and `tui_elicit` orders race); `sedcheck.py`/`pscheck.py` over
+  172 payloads (the same three misses as in 2.1.348); `otel.py` the same span names and attribute
+  keys; `claude doctor` byte-identical `API connectivity` section in all three cases (plain, proxy,
+  Bedrock; the new Chrome section and sandbox warnings show only under a policy); `inject.py` the
+  same three verdicts (§1.7); `stubbed.py` prompt, `/model` (also expanded) and all five Chat sends,
+  `startup.py` all 12 cases, `attach.py`, `login.sh` and `pins.py` the same; frame replay: 137 frames
+  the same, 17 differ (the login link's token, the stub's port in the auto-mode text, and the trust
+  screens below). **Fixed:** 2.1.353 shortened the trust dialogs ("Changed the folder trust dialog …
+  in place of lists of its rules, hooks and settings files"): `Trust this folder?` /
+  `Yes, I trust this folder`, and for a trusted folder inside an untrusted git repository `Trust
+  this repository?` / `Yes, I trust this repository` (default row `No, exit` or `No, continue
+  without trusting the repository`). The repository screen has no "folder" in it, so
+  `showsAgentTrustDialog` (the last look before a tab types its first line, whose Enter confirms the
+  default row) no longer saw it; it does now (`TerminalControl.test.ts`, `AgentTrustPrompt.test.tsx`
+  "types nothing while Claude 2.1.353's repository question is on screen"; `AgentReaderLive.test.ts`
+  holds the Reader's reading of both screens, built from `startup.py trust` and `repo_trust.py
+  sub_skills`). `repo_trust.py` now also counts the new title as the question. **Changed upstream
+  that the app can meet:** `--strict-mcp-config` is "only built-in MCP servers and those from
+  `--mcp-config`" (it kept out only the others before); with no login both versions load just the
+  lane and `WebSearch` under Tabby's flags (`mcpset.py`), but a login-gated built-in (the Claude
+  Platform plugin) cannot show offline: ticketed in `todo/group-s-agents.md`. Also new, not
+  reaching the app: `earlier_results` in `-p --output-format json`, `ctrl+x d` to deny a blocked
+  site, `SubagentStop` hooks that can block a `SubagentHandback` reporter, image thumbnails, doctor's
+  Chrome and sandbox-path warnings, many fixes (rewind, MCP reconnects, auto mode asking why for a
+  file). Not exercised: `hooks.sh` and `meta.py` (login), the subscription `/usage`, `esc_early.py`
+  and `send_now.py` (login home), the auto-mode reason line for a file, Chrome or workflow (the stub
+  has no classifier), the sandbox network prompt, a live tab, the phone.
+
 - **2.1.352 (2026-12-17, Linux), outside Tabtivity, beside 2.1.351** (npm
   `@anthropic-ai/claude-code-linux-x64`, `latest` and `next`, integrity matches the registry;
   changelog read) — nothing to fix; one test added. Run on both, stub model, no login, outside this
@@ -1248,9 +1311,40 @@ tab and resume/fork remain tagged for live verification.
   with the highlight (PageUp/PageDown page it), drops the queue's heading and
   ends `enter submit ^] skip option N/M shift+→ main prompt` (wrapped on a
   narrow pane); rows are read by their printed number (`readQueuedPicker`).
+- **0.179.0 (2026-12-20, Linux), outside Tabtivity, beside 0.178.0** (npm
+  `@openai/codex@0.179.0-linux-x64`, same layout as the release asset; no
+  `codex-exec-server`, as before). Release notes read (retry outside the sandbox
+  needs its own approval, `/model` slash row, `--approve-for-me` kept by the resume
+  picker's Esc, initial git snapshot reused in the rollout header, `exec
+  --subagents`, `app-server --log-dir`). Run on both, offline, stub model:
+  `flags.sh` (only `exec --subagents/--no-subagents`, `app-server --log-dir`),
+  `config_keys.py` (every key `ok`, the same `error` rows), `tools_offered.py`
+  (Tabby's pin holds, same tool lists), `screens.sh` (trust, idle, both `/model`
+  steps, Plan mode at 100 and 60 columns: same options, titles and rows; the
+  idle screen draws a logo and the old build's update box is gone, so rows start
+  elsewhere), `writer_lock.py`, `turn_hooks.py` (every phase: the same hook
+  events and keys; `added` opens on "Hooks need review"), `title.py` (the
+  `[ ! ]`/`[ . ]` pair), `async_question.py`, `queue.py` (all cases: the same
+  rollout order), `rollout_fd.py`, `headless.py` (the same 19 rollout records),
+  the rollout's 15 (type, payload type, keys) shapes (the `session_meta` keys
+  too), `codex debug models` (byte-identical), `app-server generate-json-schema`
+  (`approvalId` description, `workspaceAnnouncements`), `account/rateLimits/read`
+  and `exec` signed out (the same refusals). Frame replay: 143 the same, the
+  rest only row numbers (the old build's update box). **New: a startup
+  warning.** The TUI now says once per launch `-c/--config is deprecated for
+  <keys>. Save defaults in config.toml.` as an entry behind the footer's `⚠ N
+  warnings · f2 to view` (`codex/launch_warnings.py`); probed keys that count: `model_reasoning_effort`,
+  `web_search`, `approvals_reviewer`; none of `features.*`, `model_provider`,
+  `oss_provider`, `developer_instructions`, `mcp_servers.*`, `tui.*`,
+  `projects.*`, `model_providers.*`. Tabtivity passes the first two
+  (`agent_defaults.rs`, `local_drivers.rs`, Tabby's pin in `assistant.rs`):
+  those tabs carry a warning count; the readers take `⚠ 2 warnings`
+  (`StatusLineCodex.test.ts`). Ticketed in `todo/group-s-agents.md`. Not
+  exercised: a retry outside the sandbox (the fence here has no user
+  namespaces), the signed-in model list and usage read, a live tab.
 - **0.179.0 (2026-12-18, Windows), outside Tabtivity, beside 0.178.0** (npm
-  `@openai/codex@<v>-win32-x64`; no tmux there, so no screen was drawn and the four
-  `VERIFIED` rows stay at 0.178.0). Release notes read: sidebars hide with `Ctrl+X o`, Vim
+  `@openai/codex@<v>-win32-x64`; no tmux there, so no screen was drawn; the Linux round above
+  bumped the four `VERIFIED` rows). Release notes read: sidebars hide with `Ctrl+X o`, Vim
   motions in transcript select mode, grouped transcript entries expand per command, `/model`
   in the slash menu shows the selected model, a command retried outside the sandbox needs
   its own approval (app-server: the retry keeps the `itemId` and gets an `approvalId`),
@@ -2419,6 +2513,41 @@ services::agent::` runs pass. Not verified: a real model, a tool-approval
 prompt (the local provider is only an on-device model; echo makes no calls),
 the free-text question row, sign-in, the Update click.
 
+**1.5.1** (2026-12-20, the channel's version `1.5.1-R11278.1`, beside 1.5.0;
+the binary from the release manifest, sha256 `2b1058e2…fbec` checked, outside
+Tabtivity, scratch homes, Linux). The public changelog still ends at 1.5.0, so
+it was read off `--help` and the binary. `--version` keeps its shape
+(`Muse Code 1.5.1 (1.5.1-R11278.1)`). `--help` adds a line (`/feedback` sends
+feedback in the TUI when available), drops `openai-apply-patch` from `--preset`, and rewords
+`--reasoning-effort`: the default is now the Meta model's own, and **a tier
+saved in `settings.json` (per model or for all) wins over the default**
+(todo, group S: whether the flag the app passes, `agent_defaults.rs`, still
+wins over a saved tier needs a real tab); `model-profile` takes the model
+without `show`; `acp`, `attach`, `auth`, `login`, `plugins`, `resume`,
+`sessions`, `usage` and `voice` help are identical. The launcher is
+byte-identical to 1.5.0's (still version 4). `resume.py` 14/14 on 1.5.1 and on
+1.5.0 beside it. `turns.py events` and `shared`: identical events and fields.
+The session store has the same 21 record kinds and the same files;
+`reads_a_real_muse_store` reads the 1.5.1 store (prompt, answer, five chats).
+`remote.py`: the same facts, apart from **one process per tab** now (1.5.0
+had a second helper holding nothing); it holds `session.jsonl` and the
+`route_facts` pid names it, so the remote Chat's read is unaffected. Echo
+frames and the busy row read the same through the readers; the first launch
+in a fresh home asks the trust question as `⟩ 1  Trust and continue` (the
+decision lamp reads it), a launch in a terminal that does not answer the
+background query adds a `Terminal background not detected` notice above the
+warnings (a tmux harness shows it; nothing reads it), and the `/` menu is the
+same question list (the frame's visible window shifted by the notice; `/feedback`
+was not on screen). The binary names `BatchEditArgs` (a batch
+`edit_file` with an `edits` list) for the first time, which the Chat's work
+block already reads as `multiedit` (`muse_session.rs` `muse_tool`); the other
+tool-name and record-kind strings it reads are present in both binaries.
+The vitest (`agentPrompt`, `AgentVersionTabCard`) and `cargo test -p tabtivity
+--lib muse` / `agent_versions` runs pass. Not verified: a real model, a
+tool-approval prompt (echo makes no calls), a real tool-call log (so the
+batch-edit step and the `reasoning` mapping stay unchecked), the free-text
+question row, sign-in, the Update click.
+
 **Cursor** (`cursor-agent`; `cursor_session.rs` and `cursor_session/hook.rs`,
 `agent_hint.rs`'s `sessionStart` entry, `agent_install.rs`'s
 `--disable-auto-update`, `agent_relocate.rs`'s `.cursor/chats` `FolderStore`,
@@ -3177,6 +3306,42 @@ alternate screen under device policy; remote sessions following the host's
 policies. Real sign-in, model pickers and a model's own output were not
 exercised.
 
+Re-checked **1.0.129** (2026-12-20, `npm pack @github/copilot-linux-x64`, beside
+1.0.128, offline against the stub, `round.sh` plus `stop.py`, `pathaccess.sh`,
+`ask.sh`, `scroll.sh` (default, `VERIFY_TOOL=bash`, `VERIFY_ROWS=9`),
+`assisted.sh`, `help_topics.py`, `inject.py`): all six probes exit 0 once
+`hooks.py turn` is rerun (its first run could not build the app's hooks: another
+session's half-edited `MarkupRequest` broke the lib test build; rerun, 12 of 12
+pass), `chat_send.py` all five word for word, `inject.py` unchanged (JSON
+`additionalContext` reaches the model on `postToolUse` and `userPromptSubmitted`,
+a bare word does not); `--help` and `login --help` differ only in the version;
+`stop.py`, `pathaccess.sh`, `scroll*.sh` print the same; `remote_store.py` the
+same; the runtime names `authTokens`/`copilotTokens` (1 file each),
+`storeTokenPlaintext` (2), `lastLoggedInUser` (1), `COPILOT_GITHUB_TOKEN` (3) and
+`COPILOT_AGENT_SESSION_ID` (4) as often as 1.0.128; an app-shaped `settings.json`
+(`storeTokenPlaintext`) and a commented `config.json` draw no settings warning
+(`1.0.129` now warns on invalid settings and exits 1 non-interactively on
+malformed JSON). `sessionStart` and `userPromptSubmitted` fire within 10 ms with
+the process of `sessionStart` started first; the dump file's order of the two
+raced in this run (the app's hooks do not depend on it). `help permissions`
+documents `/add-dir <dir> --save`, `/list-dirs`, `/remove-dir` (saved in
+`~/.copilot/permissions-config.json` of the scope's home). Frame replay: 80 the
+same; the rest differ by scratch paths, the banner row above a prompt, times or
+the moment a capture was taken. **One real change:** a path-access approval whose
+paths are folders (the `assisted.sh` compound call; a single file keeps three
+answers) gets a "Saving grants future sessions read and write file access to
+these folders ..." paragraph and a fourth answer after `No (Esc)`, `4. Yes,
+always allow access to these folders in this repository`; the readers and the
+lamp take it as written (`Copilot129Contract.test.ts`). Changelog items near
+what Tabtivity reads, not exercised: project skills from `.copilot/skills/` and
+MCP servers from `.copilot/mcp-config.json` in trusted workspaces (the CLI's own
+folder-trust question gates it, inside the fence); `copilot sessions list`
+table; Fusion progress while the timeline is collapsed; MCP sign-in waiting
+notices; the `Computer Use`/`sandbox.computerUseBypass` setting; the resume
+command printed on exit reflecting the active permissions. The judge's verdict
+was not drawn (stub). Real sign-in, model pickers and a model's own output were
+not exercised.
+
 **`/model` picker** (2026-12-15, 1.0.125 signed in, isolated `COPILOT_HOME`
 holding a copy of a tab's `config.json`, captured through a ConPTY driver
 since this host has no tmux; nothing was picked but one session-only Copilot
@@ -3911,7 +4076,95 @@ Tabby's pin, `chat_send`, `queue`, `takeback`, the frame replay. Notes 2.6.3 and
 2.6.4 to re-check on Linux: pipe-backed shell commands now get `TERM=dumb`,
 `NO_COLOR=1` and pager defaults; long tool outputs are cut from the middle with a
 marker (the stored tool output and `shell_mask` tails); `Ctrl+Shift+P` and
-`Super+K` open the command palette.
+`Super+K` open the command palette. (All three re-checked on Linux in the 2.6.5 round below.)
+
+**2.6.5** (2026-12-20, Linux, local stub, npm `@opencode/cli-linux-x64` beside
+2.6.1, both run at once; the notes of 2.6.3, 2.6.4 and 2.6.5 read, 2.6.2 never
+having been released). No reader, plugin or pin code change was needed, no test
+needed a new frame. `--help` and every subcommand's help (18 files) are
+byte-identical; `OPENCODE_DISABLE_AUTOUPDATE`, `OPENCODE_MODELS_URL`,
+`blob_ref_v2`, `session_asset` and `"blobs"` are still in the binary. `round.sh`
+gives the same nine PASS verdicts as 2.6.1: the plugin's hook sequence per case
+is unchanged (startup now also lists `project.updated`; the `.turn` word ends
+`done` after every case, the nested run moves neither record; the intermediate
+words differ only by where the poll caught them), the store has the same
+tables, columns and row counts but one new column, `session_v2.doorbell` (the
+resume bookkeeping beside `time_suspended` and `resume_attempts`; the store
+reader names its columns and tolerates missing ones, the export copies the whole
+database), `remote_store.py` (12 of 12 snapshots) and the resume probes read the
+same, the store reader (`verify_cli_reads_a_captured_store`) reads 18 entries,
+the subagent and two changes as on 2.6.1, `cargo test -q -p tabtivity --lib
+opencode` passes (115, 2 ignored) and so do the six OpenCode vitest files
+(`MobileOpenCodeMini`, `MobileOpenCodeQuestion`, `StatusLineOpenCode`,
+`OpenCodeSubagentStop`, `MobileFocusQuestion`, `SteeringPromptOpenCodeModel`),
+and `opencode models --standalone` lists 21 models against 22
+(`opencode/tidepool-alpha-free` left the refreshed bundled catalog; the local
+Ollama rows are the same). The Chat probes
+(`chat_send`, `queue`, `takeback`, `subagent_stop`, `scrollback` mini, `picture`,
+all new in `extras.sh`) print the same on both. `parsers/frames.probe.ts`
+(fresh homes on both sides, `2.6.1n` beside `2.6.5`): the frames both runs
+captured read the same outside `live.screen`. What moved, none of it reached
+by a tab:
+- **2.6.4's shell changes** (`shelloutput.py`, new, `opencode run` on the stub):
+  a pipe-backed shell command now sees `TERM=dumb`, `NO_COLOR=1`, `COLORTERM=`,
+  `PAGER=cat`, `GIT_PAGER=cat`, `GIT_TERMINAL_PROMPT=0`, `GIT_EDITOR=false`,
+  `DEBIAN_FRONTEND=noninteractive` (2.6.1: `TERM` as given, `GIT_EDITOR=true`).
+  The middle cut of long output is not new: 2.6.1 already stored a 20000-line
+  `seq` as head and tail with `[lines 1001-19000 of 20000 cut (97 KB); full output
+  saved to …/shell/<hash>/sh_….out]` between and `metadata.truncated`, and
+  2.6.5 stores the same (10150 chars, 2003 lines). The store reader and
+  `shell_mask` take the text as stored.
+- **`read` on a picture** (`picture.py`): the tool's result now carries the
+  picture's relative path as text beside the image (2.6.4's "path and MIME type
+  on read media results"); the count of pictures reaching the model is
+  unchanged for `@path`, pasted path, the composer's writes and `read`.
+- **Cache telemetry in the TUI and mini** (2.6.5): `cache.py` rows are
+  byte-identical to 2.6.1's at 120, 80, 60 and 40 columns (`80% cache`, `$0.00
+  sub`); the stub's cached-token report is the only trigger tried.
+- **`--continue` now opens the session timeline at once** with a delayed loading
+  overlay: `resume.py` (`--session`, `--continue`, mini) shows the history in
+  every case and no picker; the overlay is not seen at stub speed.
+Changelog items checked and not reached by a tab: Home, themes, sidebar,
+shortcuts and the Desktop/Web UI work of 2.6.3 to 2.6.5; the HTTP server's
+keep-alive, gzip `/api/event` and ETag revalidation (the app does not talk to
+`serve`); Gemini Helium as the Google AI plan default; `claude-agent` bare tool
+names; empty-stop continuation and the first streamed delta published at once
+(the stub always answers non-empty); Code Mode `llm()` stateless. Not run:
+`Ctrl+Shift+P` and `Super+K` (tmux sends no Kitty-protocol modifiers; the
+Chat opens the palette with Ctrl+P, which `turns.py` still reaches), a real
+provider, a Console sign-in, a quota notice, a cache hit reported by a real
+model, the update check with `OPENCODE_DISABLE_AUTOUPDATE` unset.
+Harness traps met: a probe's reused home (a rerun's `write` says "Wrote", stored
+prompts and subagent rows double up, and an edit's permission dialog then shows
+its diff body) reads as a version difference. Compare against a fresh label
+(`2.6.1n`), as above.
+[OpenCode release notes](https://github.com/anomalyco/opencode/releases/tag/v2.6.5)
+(also [2.6.3](https://github.com/anomalyco/opencode/releases/tag/v2.6.3) and
+[2.6.4](https://github.com/anomalyco/opencode/releases/tag/v2.6.4))
+
+**2.6.6** (2026-12-20, Linux, local stub, npm `@opencode/cli-linux-x64` beside
+2.6.5, both run at once on fresh homes; the 2.6.6 notes read). No code or test
+change was needed. The release is Desktop/Web work (GUI plugins on Web and
+remote servers, sidebar headers, Media panel, startup and idle-CPU work); its
+one Core line adds `include=files`/`revision` to `GET /api/plugin/gui`, which
+the app never calls. `--help` and all 18 subcommand helps are byte-identical;
+`OPENCODE_DISABLE_AUTOUPDATE`, `OPENCODE_MODELS_URL`, `blob_ref_v2`,
+`session_asset` and `doorbell` occur as often as in 2.6.5. `round.sh` gives the
+same nine PASS verdicts and the same hook sequence per case (only the words the
+poll caught between `working` and `done` and the timings differ); the store has
+identical tables and columns; `remote_store.py` (WAL restarts/frames/commits per
+turn identical) and the resume probes read the same; `extras.sh` (`chat_send`,
+`queue`, `takeback`, `subagent_stop`, `scrollback`, `picture`) is identical after
+masking ids and times; `cache.py` rows are byte-identical at 120, 80, 60 and 40
+columns. `parsers/frames.probe.ts` (`2.6.5r` beside `2.6.6`): 184 frames read the
+same, 11 differ only in `live.screen` or in the binary's path inside a
+permission title. The store reader reads the same entries on both
+(`h-pmini`: 18 entries, the subagent, two changes), `cargo test -q -p tabtivity
+--lib opencode` passes (115, 2 ignored), the six OpenCode vitest files pass
+(116 tests), and `opencode models --standalone` lists the same 21 models.
+Not run: a real provider, a Console sign-in, the update check with
+`OPENCODE_DISABLE_AUTOUPDATE` unset, and everything only a window shows.
+[OpenCode release notes](https://github.com/anomalyco/opencode/releases/tag/v2.6.6)
 
 Pictures, 2026-12-12 (`picture.py`, new): a pasted or typed `@<picture>`
 reaches the model as those words only; a pasted path, relative too, is
@@ -4711,6 +4964,40 @@ reached: a login (`server start`, a real quota, sign-in), the window, the
 phone. [Antigravity release
 notes](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.0)
 
+**1.6.1 (2026-12-20, Linux).** The updater manifest's tarball (sha512 checked,
+manifest shape unchanged) beside 1.6.0, read-only, hash unchanged after the
+runs. **One reader fix, an old gap 1.6.1 widened:** while a subagent runs the
+footer gains a count after the model (1.6.0 `Gemini 3.1 Pro · low · 1
+subagent(s)`, 1.6.1 `… · 1 subagent · /agents`; under about 50 columns the
+model alone). `antigravityFooter` read that as a fourth column and gave no
+model, so the phone's model chip went blank for the subagent's length (also on
+1.6.0, never seen before). It now cuts the count (`SUBAGENT_TAIL`, beside
+`AGENT_VIEW_TAIL`, either order); test in `MobileAntigravity.test.ts`, 1.6.0
+and 1.6.1 subagent block. New probe `subagent.py` (a subagent held 40 s by
+`STUB:SLOW`). `--help` differs only in `remote-control unpair`. `round.sh` on
+1.6.1 against a fresh 1.6.0 round (every probe exit 0): the same hook events,
+keys and `ANTIGRAVITY_AGENT=1` (only the order of a final `Stop` against the
+step's printout moved, timing), the same approval order and `statusLine` keys,
+the same store schemas and stored model, `remote.py` locks and WAL salts as
+before; `login`, `quota` (signed out exit 1), `headless`, `effort`, `usage`
+and `limit` print the same. Frame replay (`frames.probe.ts`, 117 frames): 108
+the same, the rest only `live.screen` on one frame or frames the old label
+lacks. Strings with equal counts: `AGY_CLI_DISABLE_AUTO_UPDATE`,
+`ANTIGRAVITY_AGENT`, `You have exhausted your quota`, `Switch Model`, `?
+for shortcuts`, `Run /upgrade to unlock.`. Changelog items near what
+Tabtivity reads, not exercised: Agent Plugins 1.1.0 `hooks.json` loading
+(`hooks.py format` still runs the app's hook from `~/.gemini/config/hooks.json`),
+`/upgrade` and the `PLAN` section of `/usage` and the `Run /upgrade to unlock.`
+hint on plan-locked models in `/model` (hidden for API-key and signed-out
+sessions, so never drawn here: the `Paid plan · …` note reader is as last
+checked), media-only prompts and `(attached media)` rows (not sent), OSC 7501
+titles on every state (xterm.js answers no probe, so tabs see none) and OSC 9;4
+on in `tmux` (tmux drops it unless `progressbar` is a terminal feature), the
+`read_file` line prefix gone. Still open from 1.6.0: `media_cas/` in the
+history roots, `Shared Server` set by a user. Not reached: a login, the
+window, the phone. [Antigravity release
+notes](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.1)
+
 `--version` alone updated nothing, which the daily probe relies on: a writable
 1.4.5 stayed 1.4.5 for 90 s after one, in an empty home and a configured one
 (2026-10-30). Since at least 1.2.9 an underline row
@@ -4940,8 +5227,26 @@ managed config/hooks read from `/etc/mistral-vibe` (macOS
 plans the user lacks, tips that clear when the reply ends.
 [Vibe release notes](https://github.com/mistralai/mistral-vibe/releases/tag/v3.2.4)
 
-**Vibe 3.2.7 (2026-12-18, Windows, no tmux: partial, row left at 3.2.4).**
-Headless only (`scripts/verify-cli/vibe/headless.py`, `vibe -p` on the stub, 3.2.4
+**Vibe 3.2.7 (2026-12-18; Windows headless pass 12-18, full Linux round 12-20; row at 3.2.7).**
+**Linux round (2026-12-20, offline beside 3.2.4 in two venvs; 3.2.5 and 3.2.6 read from the
+changelog):** `resume.py` 23/23 on 3.2.7 (as on 3.2.4); `turn_hooks.py` fires the same hooks with the
+same keys per step (`diff` of the two logs is empty); `--help`/`logout` help byte-identical.
+Frame replay: 50 the same, 7 differ only in `live.screen`: the shell approval dialog gains the call's
+`description` as a row above the command (new `vibe/approval.py`; the dialog and its four answers are
+unchanged, the lamp reads both), the quit screen prints the full session UUID in "Or: vibe --resume
+<id>" (was 8 characters) and a token total of 0 where 3.2.4 read 300 (nothing reads either). A fresh home
+still opens on "Welcome to Mistral Vibe" + Enter (the app server takes ~10 s to start; "Starting the
+app server…" shows first). `local_config.py`: `__no_tools__` still drops nothing (same eight native
+tools; no new config key switches them off; new `sandbox`/`experimental_enable_sandbox`,
+`max_resident_sessions` keys unread), a tools-on tab's list gains `unified_harness_scratchpad` (`/scratchpad`).
+New file in the OIDC bundle's neighbourhood: `oidc_tokens.sign_out_pending`, written only on Windows
+(read from source: beside the sealed file or under `%LOCALAPPDATA%\MistralVibe`), a marker for a
+sign-out the keyring did not finish; not shared through `auth_paths` (a state flag, not a login;
+Windows only, unexercised). Not exercised (needs a Mistral login or
+billing): the 3.2.5 sign-in recovery/migration screen on HTTP 401, `/org`, `/usage`, background
+update download ("downloads a pending update in the background", lives in the Rust app server;
+the fence sets `VIBE_ENABLE_UPDATE_CHECKS=false` and mounts the install read-only).
+**Windows headless pass:** headless only (`scripts/verify-cli/vibe/headless.py`, `vibe -p` on the stub, 3.2.4
 beside 3.2.7 in two uv venvs; 3.2.5 and 3.2.6 read from the changelog). `--help` and
 every subcommand's help are byte-identical. Same on both: hook types and payload keys
 (`session_start`, `pre_agent`, `pre_llm`, `post_llm`, `post_agent`, `notification`,
@@ -5017,12 +5322,12 @@ CLI's branch off (in `agent_session.rs`' shared script, `copilot_session/turn.sh
 
 | CLI | Event | Output shape | Result | Branch |
 |-----|-------|--------------|--------|--------|
-| Claude 2.1.352 | `PostToolUse` | `{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":…}}` | reaches the model after the tool result; a bare word does not | on |
-| Claude 2.1.352 | `UserPromptSubmit` | bare stdout | reaches the model beside the prompt (in code since v1) | on |
+| Claude 2.1.353 | `PostToolUse` | `{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":…}}` | reaches the model after the tool result; a bare word does not | on |
+| Claude 2.1.353 | `UserPromptSubmit` | bare stdout | reaches the model beside the prompt (in code since v1) | on |
 | Codex 0.178.0 | `PostToolUse` | the same JSON | reaches the model after the tool output; a bare word does not | on |
 | Codex 0.178.0 | `UserPromptSubmit` | bare stdout (the JSON shape works too) | reaches the model beside the prompt | on |
-| Copilot 1.0.128 | `postToolUse` | `{"additionalContext":…}` | reaches the model after the tool result; a bare word does not | on |
-| Copilot 1.0.128 | `userPromptSubmitted` | `{"additionalContext":…}` | reaches the model beside the prompt; a bare word does not | on |
+| Copilot 1.0.129 | `postToolUse` | `{"additionalContext":…}` | reaches the model after the tool result; a bare word does not | on |
+| Copilot 1.0.129 | `userPromptSubmitted` | `{"additionalContext":…}` | reaches the model beside the prompt; a bare word does not | on |
 | Antigravity | `PreInvocation` | `injectSteps` system message | `antigravity/inject.py` written, not run: it needs a read-only copy of the `agy` binary (it updates itself in place) and none may be made from the user's install | off |
 | OpenCode 2.6.1 | plugin | — | not probed: OpenCode 2's plugin API (`ctx.session.hook`, `ctx.tool.hook`) has no documented way to add model context, to be read from its SDK first | off |
 | Muse | hook | — | not run: a bare `muse` writes into its own install folder; `--provider echo` shows no request to read, so a probe needs a signed-in run | off |

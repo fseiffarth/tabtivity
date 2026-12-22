@@ -391,7 +391,7 @@
 - [ ] OpenCode 2 structured model/form APIs: evaluate replacing picker scrolling
   and question screen scraping with authenticated, per-tab server data. Keep
   browser payloads opaque and preserve the CLI's own permission choices.
-- [ ] OpenCode 2.6.4 round on Linux (2026-12-18): the Windows round had no tmux, so
+- [x] OpenCode 2.6.4 round on Linux (2026-12-18; done 2026-12-20 as the 2.6.5 round, checklist §1.5): the Windows round had no tmux, so
   only the store, plugin record and help text were compared (checklist §1.5,
   "2.6.4, partial"). Run `scripts/verify-cli/opencode/round.sh` on 2.6.1 and 2.6.4,
   then bump the row. Look at: pipe-backed shell commands now get `TERM=dumb`/`NO_COLOR`
@@ -3541,6 +3541,30 @@ unchanged; the new agents are additive.
   CodeBuddy, Droid, Cursor, Vibe, Pi, Kimi, Crush, Amp, Goose, Kiro): check
   with `verify-cli` whether each reads user skills from its home, and from
   which folder; add the ones that do to `agent_hint::SKILL_DIRS`.
+
+### Lane skills — `docs/mcp_skill_split_plan.md`
+
+- [x] Built 2026-12-21: the tabs, markup and git servers' `instructions`
+  trimmed to the rules that hold without a skill; the routine, limits and
+  budgets moved into `tabtivity-tabs`, `tabtivity-markup`, `tabtivity-git`
+  (`agent/lane_skills.rs`), written beside the send skill. Cockpit text
+  shortened (per-tool list dropped, rename rule kept). Gates only, not live.
+- [ ] 🖐️ Manual test — in a new Claude, Codex, Copilot and OpenCode tab the
+  skill list shows `tabtivity-tabs`, `tabtivity-markup` and `tabtivity-git`
+  **once** each. Ask "tell the other tabs I'm about to commit": the agent
+  posts with `tabs_send` to all. Ask for a push: it uses `git_push`, never a
+  shell `git push`. Send a markup round: it ticks with `markup_done`. A new
+  tab still renames itself on the first prompt (Codex too).
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Linux (Wayland)
+    - [ ] ❌ Doesn't work on Linux (Wayland)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS
+- [ ] verify-cli: whether Codex and Copilot hand an MCP server's
+  `instructions` to the model at all.
 - [ ] Question mark, Claude: decision from `PermissionRequest` at once, and
   kept while the pane still shows a dialog after an answer (2026-11-10).
   Claude 2.1.322 sent its `permission_prompt` notice 6 s after the dialog
@@ -4339,6 +4363,8 @@ unchanged; the new agents are additive.
     - [ ] ❌ Doesn't work on macOS
 - [ ] Codex 0.179.0: `codex exec --subagents` / `--no-subagents` set the subagent tools for a new local thread (kept on resume and fork; `features.multi_agent_v2` outranks them). Tabby's pin still uses `features.multi_agent=false` (`assistant.rs`, verified unchanged on 0.179.0), so nothing is replaced. A per-tab "subagents on/off" switch in Manage CLIs could pass the flag. Waited: `exec`-only flag (the TUI's launch takes no such flag in `--help`), and Tabtivity injects no tool-set choice outside the assistant scope (AGENTS.md).
 - [ ] Codex 0.179.0: the TUI's `/model` slash-menu row now shows the selected model. The two-step `/model` sheet reader (`readModelPicker`) reads the sheet, not the menu, so it is untouched. The menu row could feed the Chat card's model chip without opening the sheet. Waited: no frame of the menu (no tmux on the Windows round); `screens.sh` on Linux first.
+- [ ] Codex 0.179.0: the TUI now warns once per launch about `-c` overrides it deprecates ("`-c/--config is deprecated for approvals_reviewer, model_reasoning_effort, web_search. Save defaults in config.toml.`", a second entry behind the footer's `⚠ N warnings · f2 to view`; `features.*`, `model_provider`, `oss_provider`, `developer_instructions`, `mcp_servers.*`, `tui.*` and `projects.*` are not, probe `tmp/verify-cli/codex/extra/cdep-warning/`). Tabtivity passes two of them: `model_reasoning_effort` (`agent_defaults.rs` for a configured effort default, `local_drivers.rs` `non_thinking_args` for local-model tabs) and Tabby's `web_search="live"` (`assistant.rs` `codex_pinned_args`; the dedicated flag is `--search`). Nothing breaks (the readers already take `⚠ 2 warnings`, `StatusLineCodex.test.ts`) but every such tab opens with a warning count, and the help calls `-c` "Deprecated", so a later release may drop the keys. Fix by writing the effort into the scope's agent-home `config.toml` at spawn (as `place_codex_runtime` does for the provider block) or a `-p <profile>` file, and `--search` for Tabby after a stub turn shows `web_search` still offered. Waited: both change how a per-tab effort is set (a saved effort would also hold for a user's later `/model` change), and no release has removed the keys yet.
 - [ ] Vibe 3.2.7: a Vibe tab has no Chat-card transcript reader (`CHAT_AGENTS` lists `vibe`, `agent_transcript.rs`/`agentReader.ts` read nothing). The unified store (`logs/session/unified/<id>/journal/*.jsonl`, `meta.json`, `listing-summary.json`) is identical on 3.2.4 and 3.2.7 and `post_llm` hands `response_text`, `usage` and `finish_reason`, so a reader and a token-usage record are possible. Waited: the journal's event shapes are unprobed (the Windows round had no tmux for a tool-call turn), and `/usage` (3.2.5: plan usage, reset date) has no non-interactive form to read.
 - [ ] Vibe 3.2.6: queued prompts now run one turn each (before, merged). Tabtivity has no Vibe-specific queue workaround to remove (no code in `src/` or `src-tauri/` batches prompts for it), but the Chat card's "queued" and the phone's send assume the lamp goes busy once per send: check live that two quick phone sends give two `pre_agent`/`post_agent` pairs. 3.2.7: a prompt that starts with `/` or `!` opens command or shell mode and keeps the text, so a phone send of such text to a Vibe tab runs a command; verify it matches what the other CLIs do before sending slash text unescaped.
 - [ ] Vibe local-model tools-off: still no setting stops Vibe sending its own tools (3.2.7: `enabled_tools = ["__no_tools__"]`, `["nonexistent"]` and `disabled_tools = ["*"]` all still offer `search_tool_functions`, `run_typescript`, `wait`, `read_file`, `write_file`, `edit`, `bash`, `skill`; `--enabled-tools` is headless-only). So `prepare_local_agent_blocking` keeps refusing a model without Ollama's `tools` capability; `scripts/verify-cli/vibe/headless.py` (`VERIFY_VIBE_NOTOOLS`, `VERIFY_VIBE_ARGS`) tries another switch each round.
+- [ ] Claude 2.1.353: `--strict-mcp-config` now means "only built-in MCP servers and those from `--mcp-config`" (2.1.352: only `--mcp-config`). Tabby's Claude launch (`assistant.rs` `launch_line`, `--tools WebSearch --strict-mcp-config`; local form `--tools "" --strict-mcp-config`) leans on it to keep every other MCP tool out, and `--tools` does not name MCP tools. Offline, with the stub and no login, both versions load only `WebSearch` and the lane (`scripts/verify-cli/claude/mcpset.py`: `init.json` of the `assistant`, `bare` and `local` cases is the same on 2.1.352 and 2.1.353), but a built-in server that needs a claude.ai login (the Claude Platform plugin, 2.1.349) cannot show there. Check with a subscription login's HOME: run `mcpset.py` and look for an `mcp__*` tool beside the lane; if one appears, add `--disallowedTools` for it (or `--allowedTools` the lane and help only) in `launch_line` and a test next to `cloud_claude_is_pinned_to_search_and_the_lane`.

@@ -20,7 +20,6 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
-import type { PDFDocumentProxy } from "pdfjs-dist";
 import { osFullscreenChord } from "../../../lib/shortcuts/shortcutHint";
 import {
   type NavAction,
@@ -32,14 +31,13 @@ import {
   keyToAction,
   presentSeedEvent,
   presentStateEvent,
+  gifWindow,
+  videoWindow,
   withFrom,
 } from "../../../lib/viewers/deck/present";
-import { type Deck, sequence } from "../../../lib/viewers/deck/model";
-import { parseDeck, pdfPathForDeck } from "../../../lib/viewers/deck/sidecar";
-import { type TextMetrics, loadMetrics } from "../../../lib/viewers/deck/fonts";
-import { loadBase } from "./deckBase";
-import { useDeckFonts } from "./deckFonts";
-import { dirOf, interstitialsOf, resolveRel, useDeckGifs, useDeckImages } from "./deckAssets";
+import { sequence } from "../../../lib/viewers/deck/model";
+import { useSeededDeck } from "./useSeededDeck";
+import { useDeckGifs, useDeckVideos } from "./deckAssets";
 import { PresentedStop } from "./PresentedStop";
 import { AudienceInk } from "./AudienceInk";
 import { UntestedTag } from "../../common/UntestedTag";
@@ -77,6 +75,8 @@ export function DeckAudienceApp({ label }: DeckAudienceAppProps) {
 
   const [seed, setSeed] = useState<PresentSeed | null>(null);
   const [state, setState] = useState<PresentState>({ index: 0, blank: null });
+  // The speaker's Zoom box, as a transform for the slide layer (`AudienceInk`).
+  const [zoom, setZoom] = useState<string | null>(null);
 
   const { unanswered } = useSeedRequest<PresentSeed>({
     label,
@@ -84,7 +84,10 @@ export function DeckAudienceApp({ label }: DeckAudienceAppProps) {
     readyEvent: PRESENT_READY,
     onSeed: (next) => {
       setSeed(next);
-      setState({ index: next.index, blank: next.blank });
+      const at: PresentState = { index: next.index, blank: next.blank };
+      if (next.sound !== undefined) at.sound = next.sound;
+      if (next.clip !== undefined) at.clip = next.clip;
+      setState(at);
     },
   });
 
@@ -95,61 +98,7 @@ export function DeckAudienceApp({ label }: DeckAudienceAppProps) {
 
   // --- deck + base plate ---------------------------------------------------
 
-  const [deck, setDeck] = useState<Deck | null>(null);
-  const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
-  const [metrics, setMetrics] = useState<TextMetrics | null>(null);
-
-  useEffect(() => {
-    let live = true;
-    void loadMetrics().then((m) => {
-      if (live) setMetrics(m);
-    });
-    return () => {
-      live = false;
-    };
-  }, []);
-
-  // A re-seed whose sidecar does not parse keeps the deck already up.
-  useEffect(() => {
-    if (!seed) return;
-    const parsed = parseDeck(seed.deck);
-    if (!parsed.error) setDeck(parsed.deck);
-  }, [seed]);
-
-  useEffect(() => {
-    if (!seed || !deck) return;
-    let cancelled = false;
-    let opened: PDFDocumentProxy | null = null;
-    const basePath = resolveRel(dirOf(seed.path), deck.base ?? pdfPathForDeck(seed.path));
-    void (async () => {
-      try {
-        opened = (await loadBase(basePath, seed.scope)).doc;
-      } catch {
-        // No plate: the layers still present. The presenter window shows the
-        // same deck and reports the problem there; a talk in progress should
-        // not gain an error banner on the projector.
-        return;
-      }
-      if (cancelled) opened.loadingTask.destroy();
-      else setDoc(opened);
-    })();
-    return () => {
-      cancelled = true;
-      opened?.loadingTask.destroy();
-      setDoc(null);
-    };
-    // Re-anchoring is the presenter window's job; this one only needs the pages.
-    // Keyed on the resolved base path so a re-seed with the same plate does not
-    // tear down and re-open the document mid-talk.
-  }, [seed?.path, seed?.scope, deck?.base]);
-
-  const interstitials = useMemo(() => interstitialsOf(deck), [deck]);
-  const { assets } = useDeckImages(deck, seed?.path ?? "", seed?.scope ?? null);
-  const { gifs } = useDeckGifs(interstitials, seed?.path ?? "", seed?.scope ?? null);
-  // This window is its own webview with its own `document`, so it installs its
-  // own `@font-face` rules and registers its own metrics rather than being handed
-  // the editor's: the same reason `deckAssets` exists (#120).
-  useDeckFonts(deck, seed?.path ?? "", seed?.scope ?? null, metrics);
+  const { deck, doc, plateLoading, metrics, assets } = useSeededDeck(seed);
 
   // --- keys ----------------------------------------------------------------
   //
@@ -235,6 +184,11 @@ export function DeckAudienceApp({ label }: DeckAudienceAppProps) {
 
   const stops = useMemo(() => (deck ? sequence(deck) : []), [deck]);
   const stop = stops[state.index];
+  // This window's own copies of the video clips near the stop shown.
+  const wantedVideos = useMemo(() => (deck ? videoWindow(deck, stops, state.index) : []), [deck, stops, state.index]);
+  const { videos, failed: failedVideos } = useDeckVideos(wantedVideos, seed?.path ?? "", seed?.scope ?? null);
+  const wantedGifs = useMemo(() => (deck ? gifWindow(deck, stops, state.index) : []), [deck, stops, state.index]);
+  const { gifs, failed: failedGifs } = useDeckGifs(wantedGifs, seed?.path ?? "", seed?.scope ?? null);
 
   // `cursor: none` is scoped to fullscreen. An arrow parked in the middle of a
   // projected slide is the most-noticed artefact of presenting from a laptop,
@@ -248,8 +202,27 @@ export function DeckAudienceApp({ label }: DeckAudienceAppProps) {
       <div className="deck-presenter-main">
         {deck && stop ? (
           <div className="presentation-host deck-presenter-stage">
-            <PresentedStop deck={deck} stop={stop} doc={doc} metrics={metrics} assets={assets} gifs={gifs} />
-            <AudienceInk label={label} />
+            <div className="deck-zoom-layer" style={zoom ? { transform: zoom } : undefined}>
+              <PresentedStop
+                deck={deck}
+                stop={stop}
+                doc={doc}
+                plateLoading={plateLoading}
+                metrics={metrics}
+                assets={assets}
+                gifs={gifs}
+                failedGifs={failedGifs}
+                videos={videos}
+                failedVideos={failedVideos}
+                deckPath={seed?.path ?? ""}
+                scope={seed?.scope ?? null}
+                // The speaker's window decides, this one plays it.
+                soundOn={state.sound}
+                // Paused, re-sped and jumped with the speaker's copy.
+                clipControl={state.clip}
+              />
+            </div>
+            <AudienceInk label={label} onZoom={setZoom} />
           </div>
         ) : (
           <div className="deck-presenter-fit deck-presenter-loading">

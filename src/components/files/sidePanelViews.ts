@@ -20,24 +20,29 @@ import {
  * gets the same glyph and label in both, so the rail and the row can never
  * read differently.
  */
+/** The three groups the rail and the Files-tab strip draw a hairline gap
+ *  between: what is the project's, what is running, what is app-wide. */
+export type SidePanelViewGroup = "project" | "running" | "app";
+
 export interface SidePanelViewDef {
   view: FilesPanelView;
   labelKey: TranslationKey;
+  group: SidePanelViewGroup;
   Icon: (props: { className?: string }) => JSX.Element;
 }
 
 export const SIDE_PANEL_VIEWS: ReadonlyArray<SidePanelViewDef> = [
-  { view: "files", labelKey: "projectFilesView.tabFiles", Icon: RailFilesIcon },
-  { view: "git", labelKey: "projectFilesView.tabGit", Icon: RailGitIcon },
-  { view: "windows", labelKey: "projectFilesView.tabApps", Icon: RailAppsIcon },
-  { view: "agents", labelKey: "projectFilesView.tabAgents", Icon: RailAgentsIcon },
-  { view: "clis", labelKey: "cliOverview.tab", Icon: RailClisIcon },
-  { view: "orange", labelKey: "projectFilesView.tabDiverged", Icon: RailDivergedIcon },
-  { view: "sessions", labelKey: "projectFilesView.tabSessions", Icon: RailSessionsIcon },
-  { view: "archive", labelKey: "tabArchive.tab", Icon: RailArchiveIcon },
-  { view: "jobs", labelKey: "projectFilesView.tabJobs", Icon: RailJobsIcon },
-  { view: "remarks", labelKey: "projectFilesView.tabRemarks", Icon: RailRemarksIcon },
-  { view: "todo", labelKey: "projectFilesView.tabTodo", Icon: RailTodoIcon },
+  { view: "files", labelKey: "projectFilesView.tabFiles", group: "project", Icon: RailFilesIcon },
+  { view: "git", labelKey: "projectFilesView.tabGit", group: "project", Icon: RailGitIcon },
+  { view: "remarks", labelKey: "projectFilesView.tabRemarks", group: "project", Icon: RailRemarksIcon },
+  { view: "todo", labelKey: "projectFilesView.tabTodo", group: "project", Icon: RailTodoIcon },
+  { view: "orange", labelKey: "projectFilesView.tabDiverged", group: "project", Icon: RailDivergedIcon },
+  { view: "agents", labelKey: "projectFilesView.tabAgents", group: "running", Icon: RailAgentsIcon },
+  { view: "windows", labelKey: "projectFilesView.tabApps", group: "running", Icon: RailAppsIcon },
+  { view: "sessions", labelKey: "projectFilesView.tabSessions", group: "running", Icon: RailSessionsIcon },
+  { view: "jobs", labelKey: "projectFilesView.tabJobs", group: "running", Icon: RailJobsIcon },
+  { view: "clis", labelKey: "cliOverview.tab", group: "app", Icon: RailClisIcon },
+  { view: "archive", labelKey: "tabArchive.tab", group: "app", Icon: RailArchiveIcon },
 ];
 
 /** What decides which of the views a scope offers. */

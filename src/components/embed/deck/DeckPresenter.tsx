@@ -5,10 +5,11 @@
  * slide at a build step, or an interstitial — so `←` steps a build back instead
  * of losing the slide, and a GIF between two slides is one more stop.
  *
- * One presenter, one or two screens. Alone it is the fullscreen talk with an
- * optional notes column (`N`). `D` opens the audience window on another screen
- * (`presenter/useAudienceLink`) and this window becomes the speaker's console;
- * it keeps owning the stop either way.
+ * One presenter, one or two screens. The talk starts with the audience window
+ * open on another screen (`presenter/useAudienceLink`), which makes this window
+ * the speaker's console with the notes; `D` closes or reopens it. Alone it is
+ * the fullscreen talk with an optional notes column (`N`). It keeps owning the
+ * stop either way.
  *
  * The marker and laser are `PresentationOverlay`, mirrored to the audience
  * window while one is open. Portaled into `#root`, not `document.body`: a
@@ -21,37 +22,61 @@ import { createPortal } from "react-dom";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { PresentationOverlay } from "../PresentationOverlay";
 import { isToolArmed, usePresentationStore } from "../../../stores/viewers/presentation";
-import { type Deck, sequence } from "../../../lib/viewers/deck/model";
-import { type Blank, type NavAction, applyNav, clampStop, slideStopIndex } from "../../../lib/viewers/deck/present";
+import { type Deck, sequence, stopGroup, talkFrame } from "../../../lib/viewers/deck/model";
+import { type Blank, type NavAction, applyNav, clampStop, gifWindow, slideStopIndex, videoWindow } from "../../../lib/viewers/deck/present";
 import { nextTarget } from "../../../lib/viewers/talkClock";
 import type { TextMetrics } from "../../../lib/viewers/deck/fonts";
-import { type DecodedGif, disposeGif } from "./gifPlayback";
-import { PresentedStop, talkPosition } from "./PresentedStop";
+import { PresentedStop } from "./PresentedStop";
+import { useDeckGifs, useDeckVideos } from "./deckAssets";
 import { useScreenAwake } from "../present/useScreenAwake";
 import { useT } from "../../../lib/i18n";
-import { type PresenterCommand, navCommand, nextTalkSlide, presenterKey } from "./presenter/presenterLogic";
+import {
+  CLIP_PLAYING,
+  type ClipControl,
+  type ClipPosition,
+  clipAfter,
+  clipSeekTo,
+} from "../../../lib/viewers/deck/clipControl";
+import {
+  type PresenterCommand,
+  clipAt,
+  clipSoundOn,
+  navCommand,
+  nextTalkSlide,
+  presenterKey,
+  videoClipAt,
+} from "./presenter/presenterLogic";
 import { nextNotesSize, usePresenterPrefs } from "./presenter/presenterPrefs";
 import { useAudienceLink } from "./presenter/useAudienceLink";
 import { useFullscreenHold } from "./presenter/useFullscreenHold";
+import { useRemoteLink } from "./presenter/useRemoteLink";
 import { TalkTimer, WallClock, usePresenterClock } from "./presenter/PresenterClock";
 import { PresenterGrid } from "./presenter/PresenterGrid";
 import { PresenterNotes } from "./presenter/PresenterNotes";
+import { PresenterNextClip } from "./presenter/PresenterNextClip";
+import { PresenterClipControls } from "./presenter/PresenterClipControls";
 import { PresenterBar } from "./presenter/PresenterBar";
 import { PresenterHelp } from "./presenter/PresenterHelp";
 
 export interface DeckPresenterProps {
   deck: Deck;
   doc: PDFDocumentProxy | null;
+  /** The base PDF is still loading (`useSeededDeck`): slides say so. */
+  plateLoading?: boolean;
   metrics: TextMetrics | null;
   assets: ReadonlyMap<string, string>;
-  /** Interstitial id → decoded clip, or `undefined` while it loads. */
-  gifs: ReadonlyMap<string, DecodedGif>;
   /** The deck's sidecar path — names the audience window and locates its assets. */
   path: string;
   /** File scope the audience window reads its own bytes under. */
   scope: string | null;
   /** Stop to open on. */
   startAt?: number;
+  /** Fullscreen the window for the talk (the in-tab presenter). The speaker
+   *  window leaves its own size to the speaker. Read once. */
+  holdFullscreen?: boolean;
+  /** Open the audience window as the talk starts (default), so Present gives
+   *  the speaker's notes window and the slides window together. Read once. */
+  openAudience?: boolean;
   onClose: () => void;
 }
 
@@ -68,12 +93,14 @@ function usePresentingFlag(): void {
 export function DeckPresenter({
   deck,
   doc,
+  plateLoading = false,
   metrics,
   assets,
-  gifs,
   path,
   scope,
   startAt = 0,
+  holdFullscreen = true,
+  openAudience = true,
   onClose,
 }: DeckPresenterProps) {
   const t = useT();
@@ -85,11 +112,23 @@ export function DeckPresenter({
   const [notesOpen, setNotesOpen] = useState(false);
   const [help, setHelp] = useState(false);
   const [goto, setGoto] = useState("");
+  // The speaker's live sound toggle for the video on screen: per stop, so
+  // leaving the clip forgets it, and never written to the deck.
+  const [soundFlip, setSoundFlip] = useState<{ at: number; on: boolean }>({ at: -1, on: false });
+  // Seconds left of the clip playing (the speaker's own copy), for the notes.
+  const [clipLeft, setClipLeft] = useState<{ at: number; s: number } | null>(null);
+  // The speaker's pause/speed/jumps for the clip on screen: per stop like the
+  // sound toggle, mirrored to the audience window, never written to the deck.
+  const [clipCtl, setClipCtl] = useState<{ at: number; ctl: ClipControl }>({ at: -1, ctl: CLIP_PLAYING });
+  // Where the speaker's copy of the clip is, written by it every frame.
+  const clipPosRef = useRef<ClipPosition | null>(null);
+  // The overlay's Zoom box, as a transform for the slide layer.
+  const [zoom, setZoom] = useState<string | null>(null);
   const { prefs, update: updatePrefs } = usePresenterPrefs();
   const timer = usePresenterClock();
   const rootRef = useRef<HTMLDivElement | null>(null);
 
-  useFullscreenHold();
+  useFullscreenHold(holdFullscreen);
   useScreenAwake("Presenting a deck");
   usePresentingFlag();
 
@@ -97,8 +136,20 @@ export function DeckPresenter({
   // the index past the end, which rendered nothing under a live talk.
   const at = clampStop(stops, index);
   const stop = stops[at];
+  // Leaving the stop drops its toggle: coming back to the clip starts afresh.
+  useEffect(() => setSoundFlip((f) => (f.at === at ? f : { at: -1, on: false })), [at]);
+  useEffect(() => {
+    clipPosRef.current = null;
+    setClipCtl((c) => (c.at === at ? c : { at: -1, ctl: CLIP_PLAYING }));
+  }, [at]);
   const stopsRef = useRef(stops);
   stopsRef.current = stops;
+  // The video clips near this stop, in memory; the rest are freed.
+  const wantedVideos = useMemo(() => videoWindow(deck, stops, at), [deck, stops, at]);
+  const { videos, failed: failedVideos } = useDeckVideos(wantedVideos, path, scope);
+  // And the GIF clips near it: each window holds its own few, not the deck's all.
+  const wantedGifs = useMemo(() => gifWindow(deck, stops, at), [deck, stops, at]);
+  const { gifs, failed: failedGifs } = useDeckGifs(wantedGifs, path, scope);
   const move = useCallback((action: NavAction) => {
     setIndex((i) => applyNav(stopsRef.current, clampStop(stopsRef.current, i), action));
   }, []);
@@ -115,7 +166,24 @@ export function DeckPresenter({
   // does not hold these; a blank screen does, same as here.
   const onNav = useCallback((action: NavAction) => runRef.current(navCommand(action, blankRef.current)), []);
 
-  const link = useAudienceLink({ deck, path, scope, index: at, blank, onNav });
+  const videoClip = videoClipAt(deck, stop);
+  const clipNow = clipAt(deck, stop);
+  // Read against this stop only: the reset effect lands a render after a move.
+  const ctl = clipNow && clipCtl.at === at ? clipCtl.ctl : CLIP_PLAYING;
+  const soundOn = videoClip ? clipSoundOn(videoClip, soundFlip.at === at && soundFlip.on) : undefined;
+  const link = useAudienceLink({
+    deck,
+    path,
+    scope,
+    index: at,
+    blank,
+    sound: soundOn,
+    clip: clipNow ? ctl : undefined,
+    onNav,
+    openOnStart: openAudience,
+  });
+  // The phone's clicker: publishes the talk and takes presses through `onNav`.
+  useRemoteLink({ deck, stops, at, path, scope, blank, clock: timer.clock, onNav });
 
   // Closing the talk takes the audience window with it: a slide left glowing on
   // the projector after the speaker sat down is worse than no second display.
@@ -133,7 +201,13 @@ export function DeckPresenter({
           setGrid(!grid);
         } else if (cmd.what === "notes") setNotesOpen((v) => !v);
         else if (cmd.what === "help") setHelp((v) => !v);
-        else link.toggle();
+        else if (cmd.what === "sound") {
+          // M does nothing off a video stop.
+          if (videoClip) setSoundFlip((f) => ({ at, on: f.at === at ? !f.on : true }));
+        } else link.toggle();
+        return;
+      case "swapScreens":
+        link.swapScreens();
         return;
       case "peel":
         if (cmd.layer === "help") setHelp(false);
@@ -166,6 +240,13 @@ export function DeckPresenter({
       case "move":
         move(cmd.action);
         return;
+      case "clip":
+        // The clip keys do nothing off a clip, like M.
+        if (clipNow) setClipCtl({ at, ctl: clipAfter(ctl, cmd.op, clipPosRef.current, videoClip !== null) });
+        return;
+      case "clipSeek":
+        if (videoClip) setClipCtl({ at, ctl: clipSeekTo(ctl, cmd.ms, clipPosRef.current) });
+        return;
     }
   };
 
@@ -192,8 +273,13 @@ export function DeckPresenter({
   const root = typeof document !== "undefined" ? document.getElementById("root") : null;
   if (!root || !stop) return null;
 
-  const { pos, total } = talkPosition(deck, stop.slide);
+  // Counted in frames: a Beamer frame's overlay pages are one slide to the
+  // speaker, its pages the steps of it (`model.talkFrame`).
+  const { pos, total, step: frameStep, steps: frameSteps } = talkFrame(deck, stop.slide);
   const nextSlide = nextTalkSlide(deck, stops, at);
+  // The clip the next press plays, if it is one: previewed running in the notes.
+  const nextStop = stops[at + 1];
+  const upcomingClip = nextStop?.kind === "interstitial" ? deck.slides[nextStop.slide]?.after : undefined;
   const audience = link.audience;
 
   return createPortal(
@@ -209,17 +295,36 @@ export function DeckPresenter({
         {/* The overlay's position:relative host is the slide area, not the
             window, so strokes stay anchored to the slide. */}
         <div className="presentation-host deck-presenter-stage">
-          <PresentedStop
-            deck={deck}
-            stop={stop}
-            doc={doc}
-            metrics={metrics}
-            assets={assets}
-            gifs={gifs}
-            drivesAdvance
-            onEnded={next}
-          />
-          <PresentationOverlay mirrorTo={audience} resetKey={stop.slide} />
+          <div className="deck-zoom-layer" style={zoom ? { transform: zoom } : undefined}>
+            <PresentedStop
+              deck={deck}
+              stop={stop}
+              doc={doc}
+              plateLoading={plateLoading}
+              metrics={metrics}
+              assets={assets}
+              gifs={gifs}
+              failedGifs={failedGifs}
+              videos={videos}
+              failedVideos={failedVideos}
+              deckPath={path}
+              scope={scope}
+              // With an audience window open it plays the sound; two copies would echo.
+              silent={audience !== null}
+              soundOn={soundOn}
+              onClipProgress={(s) => setClipLeft((c) => (c && c.at === at && c.s === s ? c : { at, s }))}
+              clipControl={ctl}
+              onClipPosition={(p) => {
+                clipPosRef.current = p;
+              }}
+              drivesAdvance
+              onEnded={next}
+              // The frame is the speaker's: with the notes away and no audience
+              // window, this window is what the room sees.
+              clipFrame={notesOpen || audience !== null}
+            />
+          </div>
+          <PresentationOverlay mirrorTo={audience} resetKey={stopGroup(stop)} onZoom={setZoom} />
         </div>
 
         {/* Blanking is for the ROOM: with an audience window the speaker keeps
@@ -246,12 +351,51 @@ export function DeckPresenter({
           stop={stop}
           pos={pos + 1}
           total={total}
+          frameStep={frameStep}
+          frameSteps={frameSteps}
           next={nextSlide}
+          nextIsAnimation={nextStop?.kind === "interstitial"}
+          nextClip={
+            upcomingClip ? (
+              <PresenterNextClip
+                clip={upcomingClip}
+                gifs={gifs}
+                failedGifs={failedGifs}
+                videos={videos}
+                failedVideos={failedVideos}
+                deckPath={path}
+                scope={scope}
+              />
+            ) : undefined
+          }
           doc={doc}
+          plateLoading={plateLoading}
           metrics={metrics}
           assets={assets}
           notesSize={prefs.notesSize}
           audienceOpen={audience !== null}
+          clip={
+            clipNow
+              ? {
+                  soundOn: videoClip ? soundOn === true : undefined,
+                  leftS: videoClip && clipLeft && clipLeft.at === at ? clipLeft.s : null,
+                  paused: ctl.paused,
+                  rate: ctl.rate,
+                }
+              : undefined
+          }
+          clipControls={
+            clipNow ? (
+              <PresenterClipControls
+                key={at}
+                control={ctl}
+                video={videoClip !== null}
+                position={clipPosRef}
+                onOp={(op) => run({ kind: "clip", op })}
+                onSeek={(ms) => run({ kind: "clipSeek", ms })}
+              />
+            ) : undefined
+          }
           linkError={link.linkError}
           timer={
             <TalkTimer
@@ -271,6 +415,9 @@ export function DeckPresenter({
       <PresenterBar
         pos={pos + 1}
         total={total}
+        slide={stop.slide + 1}
+        slides={deck.slides.length}
+        onGoto={(slide) => run({ kind: "goto", slide })}
         notesOpen={notesOpen}
         grid={grid}
         audienceOpen={audience !== null}
@@ -280,6 +427,12 @@ export function DeckPresenter({
         onNotes={() => run({ kind: "toggle", what: "notes" })}
         onGrid={() => run({ kind: "toggle", what: "grid" })}
         onAudience={() => run({ kind: "toggle", what: "audience" })}
+        onSwapScreens={audience !== null && link.screens > 1 ? () => run({ kind: "swapScreens" }) : undefined}
+        sound={videoClip ? { on: soundOn === true } : undefined}
+        onSound={() => run({ kind: "toggle", what: "sound" })}
+        clip={clipNow ? { paused: ctl.paused } : undefined}
+        onClipToggle={() => run({ kind: "clip", op: "toggle" })}
+        onClipRestart={() => run({ kind: "clip", op: "restart" })}
         onHelp={() => run({ kind: "toggle", what: "help" })}
         onExit={end}
       />
@@ -289,5 +442,3 @@ export function DeckPresenter({
     root,
   );
 }
-
-export { disposeGif };

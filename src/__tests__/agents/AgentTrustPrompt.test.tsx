@@ -290,6 +290,46 @@ describe("auto-typed initial input vs. Claude's trust dialog", () => {
     expect(writes()).toHaveLength(0);
   });
 
+  it("types nothing while Claude 2.1.353's repository question is on screen, though the folder is trusted", async () => {
+    invoke.mockImplementation((cmd: unknown) =>
+      Promise.resolve(cmd === "claude_folder_trusted" ? true : undefined),
+    );
+    // Captured from 2.1.353 (`scripts/verify-cli/claude/repo_trust.py`, `sub_skills`): a trusted
+    // folder inside a git repository that is not. No "folder" in a row, and the default row is
+    // `No, continue without trusting the repository` (`No, exit` where the repository pre-approves tools).
+    screen.lines = [
+      "──────────────────────────────────────────────────────────────────────────────────────────",
+      " Trust this repository?",
+      "",
+      ` /home/u/${BRAND.slug}/projects/audio`,
+      "",
+      " An earlier Yes doesn't cover it.",
+      " Files here can run code without asking. Learn more",
+      "",
+      " ❯ No, continue without trusting the repository",
+      "   Yes, I trust this repository",
+      "",
+      " enter to confirm · esc to cancel",
+    ];
+    const id = "p9:t3";
+    await act(async () => {
+      render(
+        <TerminalView
+          id={id}
+          cmd="claude"
+          cwd={`/home/u/${BRAND.slug}/projects/audio`}
+          kind="agent"
+          initialInput="/hooks"
+          visible
+          focused
+        />,
+      );
+    });
+    await launch(id);
+
+    expect(writes()).toHaveLength(0);
+  });
+
   it.each([
     ["codex", [`> You are in /home/u/${BRAND.slug}/projects/new`, "  Do you trust the contents of this directory? Working with untrusted", "  contents comes with higher risk of prompt injection.", "› 1. Yes, continue", "  2. No, quit"]],
     ["gemini", [" Do you trust the files in this folder?", " ● 1. Trust folder (new)", "   2. Trust parent folder (projects)", "   3. Don't trust"]],

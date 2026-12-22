@@ -2,6 +2,8 @@ import { useState, type ReactNode } from "react";
 import { CheckboxIcon, PaperclipIcon, SquareIcon } from "../../../src/components/common/icons/Icon";
 import { useT } from "../../../src/lib/i18n";
 import { usePhonePicks, type PickedFile } from "./phonePicks";
+import { onQuestionLink, QuestionText } from "./QuestionText";
+import type { LinkHandlers } from "./LinkSheet";
 
 /** The mark Claude Code asks agents to put on the option they would pick. It
  * is shown as a tag beside the label rather than as part of it — the agent's
@@ -43,7 +45,7 @@ export type QuestionRow = {
  * pasted into it — each sent to the agent's inbox and typed into the answer
  * as its `@` reference.
  */
-export function QuestionRows({ rows, disabled, sendingLabel, onPick, onType, typeLabel, typeMax, typeNote, attach }: {
+export function QuestionRows({ rows, disabled, sendingLabel, onPick, onType, typeLabel, typeMax, typeNote, attach, links }: {
   rows: readonly QuestionRow[];
   /** No row can be tapped (an answer is on its way). */
   disabled: boolean;
@@ -61,6 +63,10 @@ export function QuestionRows({ rows, disabled, sendingLabel, onPick, onType, typ
    * `@`); rejects with the sentence saying why not. Absent where the answer
    * cannot carry files (a markup question, a tab on another host). */
   attach?: (file: File) => Promise<string>;
+  /** The chat's link taps (`useChatLinks`): given, a web address in a
+   * label or description is a link (`QuestionText`), and a tap on it asks to open it
+   * rather than answering with the row. */
+  links?: LinkHandlers;
 }) {
   const t = useT();
   /** The free-text row tapped: its field is open under it until sent. */
@@ -83,7 +89,7 @@ export function QuestionRows({ rows, disabled, sendingLabel, onPick, onType, typ
     },
   });
   const attaching = picks.rows.some((pick) => pick.state === "sending");
-  return <ul className="option-list question-list">{rows.map((row) => {
+  return <ul className="option-list question-list" {...links}>{rows.map((row) => {
     const recommended = RECOMMENDED.exec(row.label);
     const send = () => {
       if (!typed.trim() || attaching) return;
@@ -100,13 +106,13 @@ export function QuestionRows({ rows, disabled, sendingLabel, onPick, onType, typ
         aria-pressed={row.checked}
         aria-expanded={row.freeText ? typing === row.key : undefined}
         disabled={disabled}
-        onClick={() => row.freeText && !picked ? setTyping((open) => open === row.key ? null : row.key) : onPick(row)}>
+        onClick={(event) => links && onQuestionLink(event.target) ? undefined : row.freeText && !picked ? setTyping((open) => open === row.key ? null : row.key) : onPick(row)}>
         <span>
           <strong>
             {row.box && <span className="question-box" aria-hidden="true">{picked ? <CheckboxIcon /> : <SquareIcon />} </span>}
-            {row.title ?? (recommended ? row.label.slice(0, recommended.index) : row.label)}{recommended && <em className="question-recommended">{recommended[1]}</em>}
+            {links ? <QuestionText text={row.title ?? (recommended ? row.label.slice(0, recommended.index) : row.label)} /> : row.title ?? (recommended ? row.label.slice(0, recommended.index) : row.label)}{recommended && <em className="question-recommended">{recommended[1]}</em>}
           </strong>
-          {row.description && <small>{row.description}</small>}
+          {row.description && <small>{links ? <QuestionText text={row.description} /> : row.description}</small>}
           {row.preview && <code className="question-preview">{row.preview}</code>}
         </span>
         {row.pending && <span className="sheet-pending" role="status">{sendingLabel}</span>}

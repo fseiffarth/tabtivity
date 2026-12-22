@@ -2723,6 +2723,80 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
 .reader-overview-row:hover:not(:disabled) { color: var(--text-primary); background: var(--bg-hover); }
 .reader-overview-row:disabled { opacity: 0.7; cursor: var(--cur-default, default); }
 .reader-overview-row.more { color: var(--text-muted); }
+/* The file the Data tab's viewer shows: the file tree's soft accent fill. */
+.reader-overview-row.active, .reader-overview-row.active:hover { color: var(--text-primary); background: var(--accent-soft); }
+.reader-overview-lines > .added { color: var(--success); }
+.reader-overview-lines > .removed { color: var(--danger); }
+/* The Files groups: changed, read, mentioned, each in its theme colour
+   (`--chat-file-*`, themes.css) on its heading's dot and its rows' edge. */
+.reader-overview-group { --chat-file: var(--chat-file-mentioned); margin-top: var(--space-2); }
+.reader-overview-group.created { --chat-file: var(--chat-file-created); }
+.reader-overview-group.changed { --chat-file: var(--chat-file-changed); }
+.reader-overview-group.read { --chat-file: var(--chat-file-read); }
+.reader-overview-files > h3 { display: flex; align-items: center; gap: var(--space-2); }
+.reader-overview-group > h4 { margin: 0 0 2px; }
+.reader-overview-group > h4 > button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--chat-file);
+  text-align: left;
+  cursor: var(--cur-pointer, pointer);
+}
+.reader-overview-group > h4 > button > .app-icon { flex: none; color: var(--text-muted); }
+.reader-overview-group > h4 > button:hover > .app-icon { color: var(--text-primary); }
+.reader-overview-group > h4 > button > i { width: 7px; height: 7px; border-radius: 50%; background: var(--chat-file); }
+.reader-overview-group > h4 > button > small { font-weight: 500; font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.reader-overview-group > .reader-overview-row {
+  border-left: 2px solid var(--chat-file);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+.reader-overview-group > .reader-overview-row.more { border-left-color: transparent; }
+/* An edited file: the name opens the file, its lines open Diffs at it. */
+.reader-overview-group > .reader-overview-split {
+  display: flex;
+  align-items: stretch;
+  border-left: 2px solid var(--chat-file);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+.reader-overview-split > .reader-overview-row { flex: 1 1 auto; min-width: 0; border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
+.reader-overview-split > .reader-overview-lines {
+  flex: none;
+  padding: 0 var(--space-2);
+  font: inherit;
+  font-size: var(--text-md);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: var(--cur-pointer, pointer);
+}
+.reader-overview-split > .reader-overview-lines:hover { background: var(--bg-hover); }
+/* Actions: the chat's tool actions, folded at first under a heading that
+   opens them. */
+.reader-overview-actions > h3 { display: flex; align-items: center; gap: var(--space-2); }
+.reader-overview-actions > h3 > button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: var(--cur-pointer, pointer);
+}
+.reader-overview-actions > h3 > button:hover { color: var(--text-primary); }
+.reader-overview-actions > h3 > button > small { font-weight: 500; font-variant-numeric: tabular-nums; }
+.reader-overview-actions > .reader-overview-row.error > .app-icon { color: var(--danger); }
 /* The prompts on one line through time; the one being read opens onto the
    headings of its answer. */
 .reader-overview-line { position: relative; }
@@ -2875,16 +2949,17 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
 /* The files a prompt sent from the phone (`ReaderInbox`, the phone's
    `InboxAlbum`): pictures as one album above the words, other files as slim
    cards. Built from the theme's tokens; the markup and class names are the
-   phone's, so the two stay one component. */
+   phone's, so the two stay one component. In a prompt bubble each album
+   stands in a full-width row (`.terminal-reader-album-row`, `ReaderPromptBody`)
+   while the album keeps a picture's width: a long prompt never stretches it,
+   and a caption never wraps in beside it onto the picture's bottom edge. */
 .terminal-reader-turn .inbox-album {
   display: grid;
   gap: 4px;
   width: min(300px, 60vw);
-  margin-bottom: 6px;
+  max-width: 100%;
 }
-.terminal-reader-turn .inbox-album:last-child {
-  margin-bottom: 0;
-}
+.terminal-reader-turn.user.with-files { row-gap: 8px; }
 /* An answer's pictures and PDFs (`ReaderAnswerFiles`) sit under its words. */
 .terminal-reader-turn.agent .inbox-album {
   margin: 6px 0 0;
@@ -3119,6 +3194,19 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
 .work-block .added { color: var(--success); }
 .work-block .removed, .work-block .bad { color: var(--danger); }
 .work-block-fill { flex: 1 1 auto; min-width: 0; }
+.work-block-only {
+  padding: 0 4px;
+  margin: 0 -4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: var(--cur-pointer, pointer);
+}
+.work-block-only:hover { text-decoration: underline; }
+.work-block-only[aria-pressed="true"] { background: color-mix(in srgb, var(--text-muted) 18%, transparent); color: var(--text-primary); }
+.work-block-only.bad[aria-pressed="true"] { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
 .work-block-now {
   min-width: 0;
   overflow: hidden;
@@ -3217,6 +3305,24 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
   overflow-wrap: anywhere;
 }
 .work-block-command { color: var(--text-primary); }
+.work-block-detail.whole { max-height: 32em; }
+.work-block-whole {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  margin: -2px 6px 6px 34px;
+  font-size: var(--text-xs, 11px);
+}
+.work-block-whole-toggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: var(--cur-pointer, pointer);
+}
+.work-block-whole-toggle:hover { text-decoration: underline; }
+.work-block-whole-toggle:disabled { color: var(--text-muted); cursor: var(--cur-default, default); text-decoration: none; }
 .work-block-group {
   margin: 0 6px 6px 34px;
   padding: 0 0 0 var(--space-3);
@@ -3238,25 +3344,6 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
 }
 .work-block-text { padding: 4px 6px 4px 34px; color: var(--text-primary); }
 .work-block-dropped { padding: 3px 6px 3px 34px; color: var(--text-muted); font-size: var(--text-xs, 11px); }
-/* The dock's working chip names the call at work; a click opens its block. */
-button.terminal-reader-working-step {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: var(--cur-pointer, pointer);
-}
-button.terminal-reader-working-step:hover { color: var(--text-primary); text-decoration: underline; }
-.terminal-reader-working-step > b { font-weight: 600; }
-.terminal-reader-agent-dock-working > button.terminal-reader-working-step {
-  flex: 0 100 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 /* The model a turn's final answer ran on, where it differs from the turn before. */
 .terminal-reader-model-chip {
   display: block;
@@ -3442,12 +3529,14 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
    stands out, and a leave-the-app arrow after; on a line of its own a chip —
    globe, then the host and path (or the label, its host greyed after it).
    Opening always asks first (`onOpenUrl`). Nothing animates. */
-.terminal-reader-md {
+.terminal-reader-md,
+.terminal-reader-question {
   --web-link-icon-out: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 4h6v6'/%3E%3Cpath d='M20 4l-9 9'/%3E%3Cpath d='M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5'/%3E%3C/svg%3E");
   --web-link-icon-globe: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M3 12h18'/%3E%3Cpath d='M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18z'/%3E%3C/svg%3E");
 }
 .markdown-body.terminal-reader-md .web-link,
-.markdown-body.terminal-reader-md .md-link[data-app-link] {
+.markdown-body.terminal-reader-md .md-link[data-app-link],
+.terminal-reader-question .web-link {
   color: var(--accent);
   text-decoration: underline;
   text-decoration-color: var(--accent);
@@ -3458,13 +3547,15 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   cursor: var(--cur-pointer, pointer);
 }
 .markdown-body.terminal-reader-md .web-link:hover,
-.markdown-body.terminal-reader-md .md-link[data-app-link]:hover {
+.markdown-body.terminal-reader-md .md-link[data-app-link]:hover,
+.terminal-reader-question .web-link:hover {
   text-decoration-thickness: 2.5px;
   background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 .terminal-reader-md .web-link .web-link-scheme,
 .terminal-reader-md .web-link .web-link-path { color: var(--text-secondary); }
-.terminal-reader-md .web-link::after {
+.terminal-reader-md .web-link::after,
+.terminal-reader-question .web-link::after {
   content: "";
   display: inline-block;
   width: 0.8em;
@@ -3994,25 +4085,33 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   padding: 6px calc(var(--reader-margin, 0px) + 18px);
 }
 .terminal-reader-agent-dock:empty { display: none; }
-/* The dock floats over the chat's bottom edge from this zero-height anchor, so
-   it coming and going with every turn never resizes the chat's scroller; the
-   turns keep its height free at their end, so the newest line is never under
-   it once scrolled to the bottom. The fill is the Reader's own. */
-.terminal-reader-agent-dock-anchor {
-  position: relative;
-  flex: none;
-  height: 0;
-  z-index: 3;
-}
-.terminal-reader-agent-dock-anchor > .terminal-reader-agent-dock {
-  position: absolute;
-  left: 0;
-  right: 0;
+/* The dock's slot: the chat's last row, sticky at the scroller's bottom edge,
+   so it sits right under the newest work block in a short chat and stays in
+   sight over the chat's bottom when scrolled up. The slot holds the dock's
+   height with or without a turn running, so it coming and going never moves
+   what the user reads. It reaches across the turns' side padding; empty, it
+   lets presses through to the chat under it. The fill is the Reader's own. */
+.terminal-reader-agent-dock-slot {
+  position: sticky;
   bottom: 0;
-  background: var(--reader-page);
+  z-index: 3;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 48px;
+  margin: 0 calc(-1 * (var(--reader-margin, 0px) + 18px + min(var(--reader-margin, 0px), 18px))) -24px;
+  pointer-events: none;
 }
-.terminal-reader:has(> .terminal-reader-agent-dock-anchor) .terminal-reader-turns {
-  padding-bottom: 54px;
+.terminal-reader-agent-dock-slot > .terminal-reader-agent-dock {
+  flex: 1 0 auto;
+  background: var(--reader-page);
+  pointer-events: auto;
+}
+/* The Subagents list opens down when the chat above has no room for it
+   (`ReaderSubagentDock`). */
+.terminal-reader-agents-done .terminal-reader-subagent-list.below {
+  top: calc(100% + 6px);
+  bottom: auto;
 }
 /* The stream's working row, minus its stream-only layout. It keeps its width
    while there is room; in a narrow pane its words ellipsise (the facts first)
@@ -4323,7 +4422,10 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   background: var(--bg-subtle);
 }
 .terminal-changes-body > .terminal-changes-list { min-width: 0; }
-/* The Files tab: the picked file's viewer beside the list. */
+/* The Data tab: the picked file's viewer, its list on the right like the
+   Chat's overview (the Diffs tab keeps its list on the left). */
+.terminal-files > .terminal-changes-body { flex-direction: row-reverse; }
+.terminal-files > .terminal-changes-body > .terminal-changes-files { border-right: none; border-left: 1px solid var(--border-subtle); }
 .terminal-files-viewer { position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .terminal-files-viewer > .file-viewer { flex: 1 1 auto; min-height: 0; }
 /* ‹ › on the viewer's edges step through the file list; n / N under them.
@@ -4439,6 +4541,8 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
 @media (max-width: 600px) {
   .terminal-changes-body { flex-direction: column; }
   .terminal-changes-body > .terminal-changes-files { width: auto; max-height: 25%; border-right: none; border-bottom: 1px solid var(--border-subtle); }
+  .terminal-files > .terminal-changes-body { flex-direction: column; }
+  .terminal-files > .terminal-changes-body > .terminal-changes-files { border-left: none; }
 }
 .terminal-changes-head {
   flex: none;
@@ -4480,7 +4584,9 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   overflow-y: auto;
   border-bottom: 1px solid var(--border-subtle);
 }
-.terminal-changes-files button {
+/* Not the Files groups' rows (`ReaderFileGroups`): those keep the Chat
+   overview's look in the Data column too. */
+.terminal-changes-files button:not(.reader-file-groups button) {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -4495,9 +4601,9 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
 }
 /* Rows read as the side panel's file tree (.file-entry): a soft accent fill
    for the picked one, no edge bar (a bar on a rounded row bends). */
-.terminal-changes-files button:hover { background: var(--pill-hover-bg); }
-.terminal-changes-files button.active,
-.terminal-changes-files button.active:hover { background: var(--accent-soft); }
+.terminal-changes-files button:not(.reader-file-groups button):hover { background: var(--pill-hover-bg); }
+.terminal-changes-files button.active:not(.reader-file-groups button),
+.terminal-changes-files button.active:not(.reader-file-groups button):hover { background: var(--accent-soft); }
 .terminal-changes-files small { color: var(--text-muted); }
 /* The Files tab's column: a Files group and a Links group (headed only once both exist). */
 .terminal-files-group { display: flex; flex-direction: column; gap: 2px; }
@@ -5377,9 +5483,6 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
 .terminal-reader-facts-chips:empty { display: none; }
 .terminal-reader-facts-chips .terminal-reader-chips { position: static; flex: none; }
 .terminal-reader-facts-chips .terminal-reader-commit-menu { left: auto; right: calc(var(--reader-margin, 0px) + 14px); }
-/* Context left keeps its little bar beside the words too. */
-.terminal-reader-context-fact > .terminal-reader-limit-bar { width: 44px; height: 4px; }
-.terminal-reader-context-fact:not(.high) > .terminal-reader-limit-bar > span { background: var(--success); }
 .terminal-reader-picker {
   position: absolute;
   left: calc(var(--reader-margin, 0px) + 14px);
@@ -5594,6 +5697,12 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   margin: 0;
   font-weight: 600;
   white-space: pre-wrap;
+}
+/* The question as formatted text (`PromptText`): its line breaks are the
+   renderer's `<br>`s, so the markup's own newlines must not show. */
+.terminal-reader-question-ask .terminal-reader-md {
+  font-weight: inherit;
+  white-space: normal;
 }
 /* An agent question's headers (Claude Code's tab row), answered ones ticked. */
 .terminal-reader-question-tabs {

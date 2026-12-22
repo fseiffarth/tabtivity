@@ -17,6 +17,11 @@ finished, its last prompt and the model it runs. **Sort** puts what needs
 you first (or by last finished, or tab order); **Go to** shows the tab. The
 same states colour the project pills and the tab bar, and reach the phone.
 
+Under the two computed sorts the tabs sit in groups, **Needs you**, **Working**,
+**Finished** and **Idle**, in that order, each group ordered by the sort; an
+empty group is left out. A tab that waits on you is tinted and has an **Open**
+button. With **Tab order** the list stays one list you can drag to reorder.
+
 Claude and Codex report their state through hooks Tabtivity installs in their
 agent homes; for other agents it is a best guess from their output.
 

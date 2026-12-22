@@ -96,15 +96,17 @@ describe("the Reader's Changes panel", () => {
     expect(panel.textContent).toContain("2 files · 3 changes");
   });
 
-  it("narrows to one file, folds a diff, and opens the file", async () => {
+  it("narrows to one file, opened, folds a diff, and opens the file", async () => {
     reader(host, true);
     const files = await screen.findByRole("listbox", { name: "Changed files" });
+    // The created file's card mounted folded (only the newest opens): picking
+    // the file opens it, not an empty head.
+    expect(host.querySelectorAll(".terminal-changes-diff").length).toBe(1);
     fireEvent.click(within(files).getByTitle("/p/docs/b.md"));
     const panel = host.querySelector<HTMLElement>(".terminal-changes")!;
     expect(panel.querySelectorAll(".terminal-changes-card").length).toBe(1);
     const card = panel.querySelector<HTMLElement>(".terminal-changes-card")!;
-    fireEvent.click(within(card).getByRole("button", { expanded: false }));
-    expect(card.querySelector(".terminal-changes-diff")).not.toBeNull();
+    expect(card.querySelector(".terminal-changes-diff")?.textContent).toContain("# B");
     fireEvent.click(within(card).getByRole("button", { expanded: true }));
     expect(card.querySelector(".terminal-changes-diff")).toBeNull();
     fireEvent.click(within(card).getByRole("button", { name: "Open the file" }));

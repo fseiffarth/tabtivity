@@ -38,11 +38,16 @@
  */
 
 import { storageKey } from "../../../src/lib/brand";
+import type { ModelViewState } from "../../../shared/model3d/view";
 import { tickedMarks, tickGroups, type Layer, type Mark, type MarkTick } from "./layer";
 import { MAX_PAST_ROUNDS, type PastRound, type RoundUndo } from "./submitState";
 
 /** The handle a markup is named by: `mk-` + 8 lowercase hex. Not a path. */
 export type MarkupId = string;
+
+/** What a markup marks: a PDF, a picture, or a frozen view of a 3D model
+ *  (`docs/model_markup_plan.md`: a picture of the model, plus its `view`). */
+export type MarkupKind = "pdf" | "image" | "model";
 /** `mk-` and eight lowercase hex digits. */
 export const MARKUP_ID = /^mk-[0-9a-f]{8}$/;
 
@@ -97,12 +102,14 @@ export type MarkupTickRecord = MarkTick & { by: string; at: string };
 export type MarkupObject<F = MarkupFile> = {
   v: 1;
   id: MarkupId;
-  kind: "pdf" | "image";
+  kind: MarkupKind;
   file: F;
   created: string;
   updated: string;
   rev: number;
   fingerprint: MarkupFingerprint | null;
+  /** The camera a `model` markup was drawn on; absent otherwise. */
+  view?: ModelViewState | null;
   pages: Record<number, WirePage>;
   sent: { pages: Record<number, WirePage>; rounds: number; log: WireRound[]; logRev: number };
   message: string;
@@ -116,8 +123,10 @@ export type ChangePage = { size: [number, number]; marks: Mark[] } | null;
 
 /** What a write names (§1.2): only the pieces it changed. */
 export type MarkupChange = {
-  kind?: "pdf" | "image";
+  kind?: MarkupKind;
   fingerprint?: MarkupFingerprint;
+  /** A `model` markup's camera. Only while the object holds no marks. */
+  view?: ModelViewState;
   pages?: Record<number, ChangePage>;
   sentPages?: Record<number, ChangePage>;
   sentRounds?: number;
@@ -145,7 +154,7 @@ export type MarkupSummaryRound = {
  *  own row, or null where it may not open the file. */
 export type MarkupSummary<F = string> = {
   id: MarkupId;
-  kind: "pdf" | "image";
+  kind: MarkupKind;
   file: F;
   fileName: string;
   missing: boolean;

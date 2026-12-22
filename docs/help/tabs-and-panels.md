@@ -30,14 +30,24 @@ Settings → Agents → Manage CLIs (see `agent-clis`).
 In Classic and Lantern alike, the **Focus pane** button (four corners pointing
 out) beside the file viewer button on a main window tab bar lets that pane take
 the whole workspace: its tabs and the project header stay visible while the
-other panes and the side panel hide; in Lantern the Quay row and the Tide strip
-stay too, as they belong to the window. While a pane is focused its frame turns
+other panes and the side panel hide; in Lantern the Quay row
+stays too, as it belongs to the window. While a pane is focused its frame turns
 the accent colour and its tab bar shows how many panes are hidden and a
 **Restore · Esc** chip. Click the chip or press **Escape** outside an editor or
 dialog to get the same layout back. Switching projects or moving to a different
 pane also ends Focus. (To work in a shell beside a pane, open a shell tab and
 drag it onto the pane's edge.)
 
+- What a tab shows: a working agent, or a shell running a command, says so
+  only in its mark (the lamp in Lantern, ••• or ▶ in Classic). A tab that wants
+  you is outlined: amber while its agent asks, green when it finished and you
+  have not looked, red when its turn was interrupted. The tab you are on takes
+  the pane's own colour and opens into it, with a line across its top (amber
+  while its agent asks there). Long names fade out at a steady width; the hover
+  card shows the whole name.
+- When a bar holds more tabs than fit, it scrolls: the edges fade, and each
+  arrow shows how many tabs are hidden on its side. An arrow turns amber while
+  one of those hidden tabs is waiting for you.
 - Drag a tab left/right in its bar to reorder it.
 - Drag a tab onto a pane's top/bottom/left/right edge to split; drop it in the
   middle to move it into that pane.
@@ -138,9 +148,25 @@ and a status line of your own can show that nearer mark. Under each answer, the 
 button copies it and **→** continues from it in a new chat.
 
 On a wide pane, **In this chat** stands at the right: your prompts in order,
-the one you are reading opened onto the headings of its answer, then the files
-the conversation names and its subagents. Click a prompt or a heading to scroll
-there, a file to open it in **Data**, a subagent to open its conversation. **›**
+the one you are reading opened onto the headings of its answer, then its
+**Files** and its subagents. Files come in coloured groups, each file once:
+**Created** (the agent made the file new in this chat), **Changed** (it
+edited a file that was already there; both the last edited first, with the
+lines added and removed: click the name to open the file, the lines to see
+the changes in Diffs), **Read** (it read the file but did not change it)
+and **Mentioned** (only named in a prompt, an answer or a shell command).
+Created needs the CLI to record that a write made a new file (Claude, Codex,
+Gemini); with other CLIs a new file shows under Changed. Each theme has its
+own colours. Click a group's name to fold it shut or open
+it again; the folded groups are remembered. Click a prompt or a heading to scroll there,
+a created or changed file to open the **Diffs** tab at that file, any other file to open
+it in **Data**, a subagent to open its conversation. Under them, **Actions**
+lists what the agent did through its tools, newest first: the tabs it
+messaged (**Messaged** a tab, or all tabs, with the message beside it), a new
+name it gave this tab, and any other tool that acts, such as a push. Look-ups
+and the reads, edits and commands the other lists show are left out. Actions
+starts folded: click its name to open it, and the choice is remembered. Click
+an action to scroll to it in the chat. **›**
 hides it and the **Overview** button at the top right brings it back; the choice
 is remembered. On a narrower pane only the chat shows.
 
@@ -151,9 +177,41 @@ is remembered. On a narrower pane only the chat shows.
   panel docks beside your work. Auto-hide (right-click the bar, or Settings)
   brings back the reveal-on-hover overlay. It can be resized (drag it narrow to
   close it, double-click the edge to reset) and moved to the left edge.
-- The edge rail switches views, and the panel heading shows the current view
-  and its actions. In Classic, on narrow windows the panel opens over the
+- The edge rail switches views, and each view's own title row names it and holds
+  its actions. In Classic, on narrow windows the panel opens over the
   workspace so a split keeps its width.
+- The panel's head is two lines: the project's mark, name and a **⋯** menu, then
+  one quiet line of its facts (Git, host, scaffold) as words. Hover the name for
+  the project card, right-click it for the project pill's menu. The **⋯** menu
+  holds what used to sit beside the name: **Open in <IDE>** (where the folder
+  has IDE markers), **Phone access…** (while the Mobile host is running),
+  **Hide other projects**, **Remote machines…**, **Disconnect from <host>**
+  and **Project settings…**; its last line is the running version and build
+  commit. A remote project adds one connection row under the head, in every
+  view: **Connected**, **Connecting** or **Not connected** in words, the
+  Remote/Local switch, the machine scripts run on, and a **Connect** button
+  while the host is down. Subwindows you hide wait in a bar at the panel's
+  foot, "N hidden windows": click it to list them (rename, restore, close).
+  The Files toolbar's **+** menu holds Import files…, Import folder…, Open in
+  file manager and Recent downloads.
+- The rail (and the view row of a Files tab) draws the views in three groups with
+  a thin line between them: the project's own (**Files**, **Git**, **Remarks**,
+  **To-do**, **Diverged**), what is running (**Agents**, **Apps**, **Sessions**,
+  **Jobs**) and the app-wide ones (**CLIs**, **Archive**). The number keys 1–9 follow
+  that order. A number on a button is something to act on: diverged files, live
+  sessions, queued jobs. It shows the panel's last reading and stays off until the
+  panel has read it once. A dot is a state: Git's next step, and Agents while one
+  of the project's agent tabs waits for your decision (the button's tooltip says
+  so in words). Archive has no badge.
+- Each view has one title row: its name, a count, then its actions. In the
+  docked panel the Files view's row is the breadcrumb itself (**Files** / folder
+  / subfolder), and the folder total and the sort move to a thin column header
+  under it (Name and Size when the panel is narrow; click a cell to sort).
+  **Archive** groups its tabs Today, This week and Older (Older starts folded; the
+  search icon opens the filter, the trash icon deletes what is shown, and each row
+  has its own Restore). **To-do** groups show a progress bar and "N of M done",
+  **Remarks** wrap in full with done ones struck through, and **CLIs** are one card
+  per CLI with its usage meters as label, bar and percent.
 - The available views include **Files**
   (tree with git markers and a context menu; its 🔍 searches file names and
   contents; in a wide panel the tree shows Git, Modified, Size and Share-of-folder
@@ -168,6 +226,19 @@ is remembered. On a narrower pane only the chat shows.
   adds **Diverged** (the ± sync view), **Sessions** and, with SLURM, **Jobs**.
   Ctrl+click a path link in a terminal to show the file in the Files tree; the
   Sessions view highlights the active tab's session.
+- **Git**, **Diverged**, **Sessions**, **Jobs** and **Apps** each start with one
+  title row holding the view's name and its actions. **Git** shows the branch
+  as a chip, ↑ and ↓ counts against its upstream, the worktree and Fetch /
+  Refresh; a dot after the title carries the next step (add, commit, push). Under
+  it a line says "Nothing to commit …" when the tree is clean and whether
+  commits are still missing from the upstream. In the history, commits the
+  upstream lacks have a hollow green dot and "not pushed". The footer's
+  next step is the solid button. **Diverged** shows how many files differ and
+  **Take newer for all**; a row's arrow says which side is newer (↑ here, ↓ on
+  the host, + only here). **Sessions** keeps "End sessions without a tab" and
+  "End all…" in a footer, per machine. **Jobs** shows a workspace's remaining
+  days as a bar, tinted in its last week with **Extend…**. **Apps** gives each
+  tracked window a letter badge.
 - Double-click a file to open it in Tabtivity's built-in viewers: PDF, LaTeX,
   Markdown, notebooks, YAML/JSON, tables/CSV, SQLite, images, audio/video,
   code and more. Right-click → **Set default app…** sends a type to an

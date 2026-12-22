@@ -70,7 +70,7 @@ const fileOf = (entry: FileEntry): ReaderFile => ({ entry, label: entry.name, fr
 const a = entryOf("a.md");
 const b = entryOf("b.md");
 // No in-app viewer: the ↗ button is hidden for it, so `o` does nothing.
-const stl = entryOf("part.stl", ".stl");
+const blend = entryOf("part.blend", ".blend");
 const pr: ChatLink = { url: "https://github.com/o/r/pull/7", host: "github.com", rest: "/o/r/pull/7", from: "agent" };
 const doc: ChatLink = { url: "https://docs.example.org/guide", host: "docs.example.org", rest: "/guide", from: "you" };
 
@@ -255,12 +255,12 @@ describe("steering inside the Reader's Files view", () => {
   });
 
   it("opens no tab for a file no viewer shows", () => {
-    const m = mount({ files: [fileOf(stl)], links: [], picked: stl });
+    const m = mount({ files: [fileOf(blend)], links: [], picked: blend });
     stepInside();
     press({ key: "o" });
     expect(m.onOpenTab).not.toHaveBeenCalled();
     press({ key: "v" });
-    expect(m.onPick).toHaveBeenCalledWith(stl);
+    expect(m.onPick).toHaveBeenCalledWith(blend);
   });
 
   it("S / F scroll the shown file half a screen (Shift: a whole one) and never the terminal", () => {

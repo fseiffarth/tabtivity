@@ -39,6 +39,7 @@ import { ChatTabsRail } from "../components/ChatTabsRail";
 import { ChatOverview, type OverviewMode } from "../components/ChatOverview";
 import { SubagentIndexGroups } from "../components/SubagentIndexGroups";
 import { RAIL_WIDE_QUERY, railLayout, railOffered, rememberRailTabs, rememberedRailTabs, sameRailTabs } from "../chatRail";
+import { rememberedTranscript } from "../screenCache";
 import { useVisiblePoll } from "../visiblePoll";
 import { Fragment, memo, useContext, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import "@xterm/xterm/css/xterm.css";
@@ -125,6 +126,7 @@ import { CommitFiles } from "./CommitFiles";
 import { agentWork } from "../terminal/agentBusy";
 import { chatTurns, isLiveEcho } from "../terminal/chatTurns";
 import { answerHtml, promptHtml } from "../terminal/answerMarkdown";
+import { QuestionText } from "../components/QuestionText";
 import { useTapOutside } from "../tapOutside";
 import { fileKey, useViewableNamed } from "../terminal/chatFiles";
 import { linkPathsInHtml } from "../../../src/lib/terminal/pathCandidates";
@@ -206,6 +208,9 @@ const MODE_SETTLE = 340;
  * so a mode that is genuinely offered is always reached — and a mode that is
  * not ends the walk where it started. */
 const MODE_CYCLE_LIMIT = 6;
+/** How often a chat without the tablet's tabs rail rereads the project detail,
+ * for its own tab's label: a rename since opening reaches the header. */
+const TAB_LABEL_POLL = 15_000;
 /** A model tag's trailing ` · <level>`, one of Claude's `/effort` levels. */
 const CLAUDE_EFFORT_SUFFIX = new RegExp(` · (${CLAUDE_EFFORTS.join("|")})$`, "u");
 
@@ -260,8 +265,8 @@ const ReadableRow = memo(function ReadableRow({ line, plain }: { line: ReadableL
   if (line.spans.length === 0) return <div className="readable-blank" aria-hidden="true" />;
   return <div className="readable-line">{line.spans.map((span, index) => (
     span.className || (!plain && (span.color || span.background))
-      ? <span key={index} className={span.className} style={plain ? undefined : { color: span.color, background: span.background }}>{span.text}</span>
-      : <span key={index}>{span.text}</span>
+      ? <span key={index} className={span.className} style={plain ? undefined : { color: span.color, background: span.background }}>{plain ? <QuestionText text={span.text} /> : span.text}</span>
+      : <span key={index}>{plain ? <QuestionText text={span.text} /> : span.text}</span>
   ))}</div>;
 });
 
@@ -498,12 +503,12 @@ const TranscriptTurns = memo(function TranscriptTurns({ entries, part, cutLabel,
         <WorkBlockCard
           block={block}
           live={blockLive(block, turns, busy)}
-          now={now.getTime()}
           renderText={(text, cut) => <><AnswerText text={text} links={links} paths={answerFiles?.links} />{cut && <small className="transcript-cut">{cutLabel}</small>}</>}
           renderSubject={(_step, text) => answerFiles?.links.get(text)
             ? <button type="button" className="work-block-path" onClick={() => openPath(text)}>{text}</button>
             : text}
           untested={isUntested("mobile.transcript.workBlock") ? <em className="work-block-untested">{t("mobile.focus.untested")}</em> : undefined}
+          failedUntested={isUntested("terminal.reader.work.onlyFailed") ? <em className="work-block-untested">{t("mobile.focus.untested")}</em> : undefined}
         />
         {renderPost && turns.slice(block.first, block.last + 1).flatMap((covered) => turnPosts?.get(covered.index) ?? []).map((post) => <Fragment key={post.key}>{renderPost(post)}</Fragment>)}
       </Fragment>;
@@ -532,7 +537,7 @@ const TranscriptTurns = memo(function TranscriptTurns({ entries, part, cutLabel,
       : turn.kind === "step"
       ? null
       : turn.questions
-      ? <AskedCard questions={turn.questions} label={t("mobile.transcript.asked")} notAnswered={t(turn.asking ? "mobile.transcript.asyncWaiting" : "mobile.transcript.notAnswered")} untested={(turn.asking ? isUntested("mobile.transcript.asyncAsk") : isUntested("mobile.focus.askedCard")) ? t("mobile.focus.untested") : ""} time={time} press={tap(turn.key, () => turn.text)}
+      ? <AskedCard questions={turn.questions} label={t("mobile.transcript.asked")} notAnswered={t(turn.asking ? "mobile.transcript.asyncWaiting" : "mobile.transcript.notAnswered")} untested={(turn.asking ? isUntested("mobile.transcript.asyncAsk") : isUntested("mobile.focus.askedCard")) ? t("mobile.focus.untested") : ""} time={time} press={tap(turn.key, () => turn.text)} links={links}
           answer={turn.asking && asyncAsk ? { sending: asyncAsk.sending?.key === turn.key ? asyncAsk.sending : null, label: t("mobile.transcript.answering"), pick: (question, given) => (turn.questions?.[question] && asyncAsk.pick(turn.key, turn.questions[question], question, given)) } : undefined} />
       : turn.command
       ? !runs.folded.has(index) && <CommandDivider command={turn.command} text={[runs.lead.get(index), commandText(turn.command)].filter(Boolean).join(COMMAND_SEPARATOR)} label={promptLabel} press={tap(turn.key, () => turn.text)} inbox={inbox} links={links} />
@@ -606,7 +611,7 @@ function noSessionReason(transcript: SessionTranscript | null): TranslationKey {
  * is shown as a tag beside the label rather than as part of it. */
 const RECOMMENDED = /\s+\((Recommended)\)$/u;
 
-function QuestionList({ prompt, tabs, tabFocus, tabSubmit, question, sent, sendingLabel, onPick, onType, onStep, attach }: {
+function QuestionList({ prompt, tabs, tabFocus, tabSubmit, question, links, sent, sendingLabel, onPick, onType, onStep, attach }: {
   prompt: SelectPrompt;
   /** The headers of the questions the dialog asks (`readQuestionTabs`). */
   tabs: readonly QuestionTab[];
@@ -620,6 +625,8 @@ function QuestionList({ prompt, tabs, tabFocus, tabSubmit, question, sent, sendi
    * (`plain`): a TUI paints its dialog in its own theme, and Codex's light
    * card dropped into this dark view is a white slab. */
   question: readonly ReadableLine[];
+  /** Taps on a web address in `question` (`useChatLinks`). */
+  links: LinkHandlers;
   /** The printed number of the row a tap answered with, while the session has
    * not redrawn yet: that row says so, and no row can be tapped again. */
   sent?: number;
@@ -659,7 +666,7 @@ function QuestionList({ prompt, tabs, tabFocus, tabSubmit, question, sent, sendi
         onClick={() => (tabFocus === null ? onStep(0, 1) : onStep(tabFocus, tabFocus + 1))}>→</button>
       {isUntested("mobile.question.steps") && <em>{t("mobile.focus.untested")}</em>}
     </div>}
-    {question.length > 0 && <div className="question-ask">
+    {question.length > 0 && <div className="question-ask" {...links}>
       {question.map((line) => <ReadableRow key={line.key} line={line} plain />)}
     </div>}
     <QuestionRows
@@ -682,6 +689,7 @@ function QuestionList({ prompt, tabs, tabFocus, tabSubmit, question, sent, sendi
       onType={(row, text) => { const option = prompt.options.find((entry) => entry.number === row.key); if (option) onType(option, text); }}
       typeNote={(isUntested("mobile.question.freeText") || (attach && isUntested("mobile.question.freeTextFiles"))) && <em>{t("mobile.focus.untested")}</em>}
       attach={attach}
+      links={links}
     />
     {(prompt.options.some((option) => option.toggle) ? isUntested("mobile.question.toggleForm") : prompt.options.some((option) => option.keys) && isUntested("mobile.question.codexHooksPage")) && <em>{t("mobile.focus.untested")}</em>}
     {prompt.readOnly && <small className="question-waiting" role="status">{t("terminal.reader.questionWaiting")}{isUntested("mobile.question.waiting") && <em> · {t("mobile.focus.untested")}</em>}</small>}
@@ -705,8 +713,10 @@ const PINNED_PROMPT_HEIGHT = 56;
 const CHAT_TIPS: readonly HintKey[] = ["statusModel", "composerAttach", "composerKeys", "composerPlanGoal", "composerClear", "composerCommit", "composerMic", "statusLamp", "statusMode", "statusWorktree", "sendHold", "chatMenu", "sentFiles", "fileHold", "markup", "pdfBlackOut", "codeCopy", "resumeChat", "handsFree", "voiceNavigate", "chatSwipe"];
 const TABBY_TIPS: readonly HintKey[] = ["sendHold", "chatMenu", "chatSwipe"];
 
-function AskedCard({ questions, label, notAnswered, untested, time, press, answer }: {
+function AskedCard({ questions, label, notAnswered, untested, time, press, links, answer }: {
   questions: readonly AskedQuestion[];
+  /** Taps on a web address in a question (`useChatLinks`). */
+  links: LinkHandlers;
   label: string;
   notAnswered: string;
   untested: string;
@@ -723,7 +733,7 @@ function AskedCard({ questions, label, notAnswered, untested, time, press, answe
       const typed = asked.answer !== undefined && !asked.options?.some((option) => option.chosen);
       return <Fragment key={index}>
         {asked.header && <div className="question-tabs"><span>{asked.header}</span></div>}
-        <div className="question-ask"><div className="readable-line">{asked.question}</div></div>
+        <div className="question-ask" {...links}><div className="readable-line"><QuestionText text={asked.question} /></div></div>
         {answer && asked.answer === undefined ? <QuestionRows
           // The last row takes typed words: the only one where the question
           // came without options.
@@ -739,13 +749,14 @@ function AskedCard({ questions, label, notAnswered, untested, time, press, answe
           onPick={(row) => answer.pick(index, Number(row.key))}
           onType={(_row, text) => answer.pick(index, text)}
           typeNote={isUntested("mobile.transcript.asyncAskTyped") && <em>{t("mobile.focus.untested")}</em>}
-        /> : <ul className="option-list question-list asked-list">
+          links={links}
+        /> : <ul className="option-list question-list asked-list" {...links}>
           {asked.options?.map((option, row) => {
             const recommended = RECOMMENDED.exec(option.label);
             return <li key={row} className={option.chosen ? "chosen" : undefined}>
               <span>
-                <strong>{recommended ? option.label.slice(0, recommended.index) : option.label}{recommended && <em className="question-recommended">{recommended[1]}</em>}</strong>
-                {option.description && <small>{option.description}</small>}
+                <strong><QuestionText text={recommended ? option.label.slice(0, recommended.index) : option.label} />{recommended && <em className="question-recommended">{recommended[1]}</em>}</strong>
+                {option.description && <small><QuestionText text={option.description} /></small>}
               </span>
               {option.chosen && <span className="asked-check" aria-hidden="true">✓</span>}
             </li>;
@@ -1299,9 +1310,10 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     else if (markupReturn && !awayMarkups.has(tab.id)) awayMarkups.set(tab.id, markupReturn);
   }, [markupAway, markupReturn, tab.id]);
   /** The stored session behind an agent tab (`getTranscript`): `null` until
-   * the first read answers. Focus reads from it whenever it is available and
+   * the first read answers, unless the tab was open earlier on this page
+   * (`screenCache.ts`). Focus reads from it whenever it is available and
    * the reader has not switched the view to the screen. */
-  const [transcript, setTranscript] = useState<SessionTranscript | null>(null);
+  const [transcript, setTranscript] = useState<SessionTranscript | null>(() => rememberedTranscript(tab.id));
   /** Prompts the composer sent that the stored session does not hold yet,
    * shown as the reader's bubbles at the end of the session chat. Those the
    * desktop still holds come back with the tab (`heldPrompts.ts`). */
@@ -1472,11 +1484,18 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
    * project's detail below, and while the rail is on screen at the project
    * screen's cadence. The last list of the project stands in until then. */
   const [railTabs, setRailTabs] = useState<readonly TabRow[] | null>(() => rememberedRailTabs(project));
+  /** The tab's label as the desktop names it now. `tab` is the row this
+   *  screen opened with, so a rename since — the agent's own `tab_rename`, the
+   *  desktop's, the phone's — showed only after leaving and coming back. Taken
+   *  from fresh reads alone: the remembered rail list can be older than `tab`. */
+  const [tabLabel, setTabLabel] = useState(tab.label);
   const takeRailTabs = useCallback((tabs: readonly TabRow[] | undefined) => {
     if (!project || !Array.isArray(tabs)) return;
+    const label = tabs.find((row) => row.id === tab.id)?.label?.trim();
+    if (label) setTabLabel(label);
     rememberRailTabs(project, tabs);
     setRailTabs((current) => sameRailTabs(current, tabs) ? current : tabs);
-  }, [project]);
+  }, [project, tab.id]);
   /** The rail folded to its tiles: the stored preference (`chatRailFolded`),
    * and under 1120 px always, without writing the preference. */
   const [railFoldPref, setRailFoldPref] = useState(() => readFlag("chatRailFolded"));
@@ -1503,7 +1522,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const closeChatIndex = useCallback(() => setOpenChatIndex(null), []);
   const toggleChatIndex = (index: NonNullable<typeof openChatIndex>) => setOpenChatIndex((open) => open === index ? null : index);
   const subagentListOpen = openChatIndex === "subagents";
-  const { askUrl: askIndexLink, close: closeIndexLink, sheet: indexLinkSheet } = useChatLinks();
+  const { askUrl: askIndexLink, close: closeIndexLink, sheet: indexLinkSheet, links: questionLinks } = useChatLinks();
   // The Antigravity document a tapped answer link opened (`ArtifactSheet`).
   const [artifactTarget, setArtifactTarget] = useState<string | null>(null);
   /** The strip over the chat: a tap anywhere else shuts its open list. */
@@ -1563,7 +1582,10 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     // message, which is nothing at all for most of them (`drafts.ts`).
     const lifted = liftedDraft(readDraft(tab.id));
     setDraft(lifted.text);
-    setTranscript(null);
+    // The session as this tab last showed it, until the first read (asked by
+    // its version) answers: going back and forth with the project screen drew
+    // the loading row for a whole desktop round trip each time.
+    setTranscript(rememberedTranscript(tab.id));
     // What the desktop still holds for this tab is still the reader's.
     const held = readHeld(tab.id);
     pendingId.current = held.reduce((last, prompt) => Math.max(last, prompt.id), pendingId.current);
@@ -2333,11 +2355,12 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     };
   }, [project, takeRailTabs]);
   // The other tabs' states, kept current while the rail is on screen: the
-  // project screen's poll at its cadence. Opening the chat and coming back to
-  // the page are the read above.
+  // project screen's poll at its cadence. Without the rail only this tab's own
+  // label is wanted (an agent names its tab after the first prompt), at a third
+  // of it. Opening the chat and coming back to the page are the read above.
   useVisiblePoll((signal) => project && getProjectDetail(project, signal).then((detail) => {
     if (!signal.aborted) takeRailTabs(detail.tabs);
-  }), PROJECT_DETAIL_POLL, { enabled: railShown, immediate: false, catchUp: false }, [project]);
+  }), railShown ? PROJECT_DETAIL_POLL : TAB_LABEL_POLL, { enabled: !!project, immediate: false, catchUp: false }, [project]);
   const filesSwipe = filesLabel !== null && view === "focus";
   /** The drawer is on screen (what `filesOpen` asks, once the project allows it). */
   const filesShown = filesOpen && !!project && filesLabel !== null;
@@ -2659,7 +2682,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const [headerBloom, setHeaderBloom] = useState(false);
   const headerLook = tabLook(tab, liveQuestion ? "question" : liveBusy ? "working" : lamp);
   const headerActions = bloomActions({ place: "chat", asking: !!liveQuestion && view === "focus", busy: sessionBusy, connected });
-  const headerLampLabel = lampLabel(t, tab, headerLook);
+  const headerLampLabel = lampLabel(t, { ...tab, label: tabLabel }, headerLook);
   const headerBloomAct = (action: BloomAction) => {
     setHeaderBloom(false);
     if (action === "stop") stopTurn();
@@ -3047,7 +3070,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
                 background subagent works on. */}
             {sessionBusy && stopButton}
           </div>}
-          <RunningShells shells={shownShells(subTranscript.shells, subagentWorking)} untested={shellsUntested} onShowTerminal={() => setView("terminal")} />
+          <RunningShells shells={shownShells(subTranscript.shells)} untested={shellsUntested} onShowTerminal={() => setView("terminal")} />
         </div>}
   </>;
   const shownBranch = statusBranch ?? linkedBranch ?? cwdBranch;
@@ -3109,11 +3132,11 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
           expanded: assistantSheet,
         }} />
         : switchProject && headProject
-        ? <div className="terminal-title can-switch"><h1>{tab.label}</h1><small className="project-switch-line">
+        ? <div className="terminal-title can-switch"><h1>{tabLabel}</h1><small className="project-switch-line">
           <button type="button" className="project-switch" onClick={switchProject} aria-haspopup="dialog" aria-label={t("mobile.wheel.openFrom", { project: headProject })} title={t("mobile.wheel.title")}><span>{headProject}</span><span className="view-caret" aria-hidden="true" /></button>
           {worktreeCaption.length > 0 && <span className="project-switch-rest">{["", ...worktreeCaption].join(" · ")}</span>}
         </small></div>
-        : <div className="terminal-title"><h1>{tab.label}</h1><small>{tablet && projectName ? [projectName, ...worktreeCaption].join(" · ") : [t(tab.kind === "agent" ? "mobile.focus.agentSession" : "mobile.focus.shellSession"), ...worktreeCaption].join(" · ")}</small></div>}
+        : <div className="terminal-title"><h1>{tabLabel}</h1><small>{tablet && projectName ? [projectName, ...worktreeCaption].join(" · ") : [t(tab.kind === "agent" ? "mobile.focus.agentSession" : "mobile.focus.shellSession"), ...worktreeCaption].join(" · ")}</small></div>}
       {/* A tablet has the width to keep the model and the queue in the header
           (a phone has them in the facts row and under the queued bubbles). */}
       {tablet && isUntested("mobile.tablet") && <span className="untested">{t("mobile.newTab.untested")}</span>}
@@ -3341,7 +3364,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
                   {transcript?.truncated && !sinceClear && <button className="readable-earlier" onClick={() => setTranscriptLimit((limit) => limit + TRANSCRIPT_STEP)} data-prompt={cutPrompt ? pinnedPromptText(cutPrompt.text) : undefined} data-prompt-time={cutPromptTime}>{t("mobile.transcript.earlier")}</button>}
                   <SentFileHold.Provider value={fileMenu.hold}><TranscriptTurns entries={sessionEntries} part="settled" cutLabel={t("mobile.transcript.cut")} promptLabel={t("mobile.transcript.prompt")} planLabel={t("mobile.transcript.plan")} planUntested={planUntested} agentLabel={t("mobile.subagent.region")} agentUntested={subagentUntested} busy={sessionBusy} onOpenAgent={openSubagentTurn} onResend={resendPrompt} onEdit={startEdit} asyncAsk={connected ? asyncAsk : undefined} posts={chatPosts} renderPost={renderPost} inbox={chatInbox} answerFiles={answerFiles} onOpenArtifact={setArtifactTarget} /></SentFileHold.Provider>
                   {liveQuestion && <div className="transcript-screen" role="group" aria-label={t("mobile.transcript.question")} data-live-question="">
-                    <small>{t("mobile.transcript.question")}{(isUntested("mobile.focus.onScreen") || (handsFree && isUntested("mobile.voice.handsFreeQuestion"))) && <> · {t("mobile.focus.untested")}</>}</small>
+                    <small>{t("mobile.transcript.question")}{(isUntested("mobile.focus.onScreen") || isUntested("mobile.question.links") || (handsFree && isUntested("mobile.voice.handsFreeQuestion"))) && <> · {t("mobile.focus.untested")}</>}</small>
                     {/* The screen the dialog was drawn onto, as the screen drew
                         it — in Claude Code's permission dialog the file and the
                         diff it is asking about. Bounded by `readSelectPrompt`
@@ -3358,7 +3381,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
                       {permission.subject && <code>{permission.subject}</code>}
                     </p>}
                     {liveQuestion.stash && <p className="transcript-screen-note">{t("mobile.transcript.questionStash")}{isUntested("mobile.transcript.questionStash") && <em> · {t("mobile.focus.untested")}</em>}</p>}
-                    <QuestionList prompt={liveQuestion} tabs={questionTabs} tabFocus={questionTabFocus} tabSubmit={questionTabSubmit} question={questionAsk} sent={sentSignature === questionSignature ? questionSent?.number : undefined} sendingLabel={t("mobile.transcript.answering")} onPick={answerQuestion} onType={answerQuestionText} onStep={stepQuestion} attach={tab.on_host ? undefined : attachToAnswer} />
+                    <QuestionList prompt={liveQuestion} tabs={questionTabs} tabFocus={questionTabFocus} tabSubmit={questionTabSubmit} question={questionAsk} links={questionLinks} sent={sentSignature === questionSignature ? questionSent?.number : undefined} sendingLabel={t("mobile.transcript.answering")} onPick={answerQuestion} onType={answerQuestionText} onStep={stepQuestion} attach={tab.on_host ? undefined : attachToAnswer} />
                   </div>}
                   {unreadQuestion && <div className="transcript-screen" role="group" aria-label={t("mobile.transcript.question")} data-testid="question-unread" data-live-question="">
                     <small>{t("mobile.transcript.question")}{isUntested("mobile.focus.questionUnread") && <> · {t("mobile.focus.untested")}</>}</small>
@@ -3374,7 +3397,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
                     </small>}
                     {stopButton}
                   </div>}
-                  <RunningShells shells={shownShells(transcript?.shells, sessionBusy)} untested={shellsUntested} onShowTerminal={() => setView("terminal")} />
+                  <RunningShells shells={shownShells(transcript?.shells)} untested={shellsUntested} onShowTerminal={() => setView("terminal")} />
                   {/* A prompt sent while the agent worked waits below its work
                       until the desktop types it in: not taken yet. */}
                   {/* Both act on the CLI's whole queue, so every queued bubble
@@ -3765,7 +3788,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       look={headerLook}
       glyph={<TabRowGlyph tab={tab} />}
       label={headerLampLabel}
-      title={tab.label}
+      title={tabLabel}
       tabId={tab.id}
       agent={tab.kind === "agent"}
       chatCard={false}

@@ -2,6 +2,11 @@
   min-height: 38px;
   padding-top: 0;
   align-items: center;
+  /* Classic's centred bar keeps its bottom border: its own current tab
+     (below) already meets the pane, so the base bar's painted-in line
+     (projects-tabs.css) is not needed here. */
+  border-bottom: 1px solid var(--subwindow-header-border);
+  background-image: none;
 }
 
 :root:not([data-ui="lantern"]) .app-shell .pane-layout-button {

@@ -91,13 +91,13 @@ async function renderPanel() {
 }
 
 describe("side panel view memory", () => {
-  it("uses the rail as the only view switcher and keeps Files actions in the heading", async () => {
+  it("uses the rail as the only view switcher and keeps Files actions in the tree's toolbar row", async () => {
     settingsState.settings = { side_panel_view_by_project: { "proj-1": "sessions" } };
     await act(async () => { render(<SidePanel open railViewSwitcher />); });
-    const heading = screen.getByRole("heading", { name: "Files" });
-    expect(heading.dataset.view).toBe("files");
+    // No heading row of the dock's own: the view's toolbar row carries the actions.
+    expect(document.querySelector(".side-dock-view")).toBeNull();
     expect(document.querySelector(".side-panel-views")).toBeNull();
-    expect(heading.parentElement?.querySelector("[data-steering-search-toggle]")).toBeTruthy();
+    expect(document.querySelector(".sp-toolbar [data-steering-search-toggle]")).toBeTruthy();
     expect(settingsState.updateSettings).not.toHaveBeenCalledWith(
       expect.objectContaining({ side_panel_view: "files" }),
     );

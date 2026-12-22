@@ -501,7 +501,7 @@ export function FileBrowser({ projectDir, projectId, active }: Props) {
                   onDoubleClick={(e) => activate(entry, e)}
                   onContextMenu={(e) => showEntryContextMenu(e, entry)}
                 >
-                  <span><b><FileIcon ext={entry.extension} isDir={entry.is_dir} /></b>{entry.name}</span>
+                  <span><b><FileIcon ext={entry.extension} name={entry.name} isDir={entry.is_dir} /></b>{entry.name}</span>
                   <span>{entry.is_dir ? t("fileBrowser.folder") : entry.extension || entry.mime || t("fileBrowser.file")}</span>
                   <span>{entry.is_dir ? "" : fmtSize(entry.size)}</span>
                   <span>{fmtModified(entry.modified_secs)}</span>
@@ -518,7 +518,7 @@ export function FileBrowser({ projectDir, projectId, active }: Props) {
                   onDoubleClick={(e) => activate(entry, e)}
                   onContextMenu={(e) => showEntryContextMenu(e, entry)}
                 >
-                  <span><FileIcon ext={entry.extension} isDir={entry.is_dir} /></span>
+                  <span><FileIcon ext={entry.extension} name={entry.name} isDir={entry.is_dir} /></span>
                   <b>{entry.name}</b>
                 </button>
               );

@@ -48,6 +48,36 @@ describe("Mobile project screen — first load", () => {
   });
 });
 
+describe("Mobile project screen — coming back from a tab", () => {
+  it("draws the tabs it showed last at once, and reads them again", async () => {
+    const answer = (label: string) => new Response(JSON.stringify({
+      project: { id: "p", label: "Alpha", status: "active", live_sessions: 1 },
+      desktop_available: true,
+      tabs: [{ id: "t1", label, kind: "agent", available: true, viewer_busy: false }],
+      agents: [],
+    }), { status: 200 });
+    fetchMock.mockImplementation((input: string | URL | Request) => String(input).endsWith("/outbox")
+      ? new Promise<Response>(() => {})
+      : Promise.resolve(answer("Fix login")));
+    const first = render(<Project id="p" back={() => {}} terminal={() => {}} />);
+    await screen.findByText("Fix login");
+    first.unmount();
+
+    // Back from the tab: the desktop's answer is still on its way.
+    let release: (value: Response) => void = () => {};
+    fetchMock.mockReset();
+    fetchMock.mockImplementation((input: string | URL | Request) => String(input).endsWith("/outbox")
+      ? new Promise<Response>(() => {})
+      : new Promise<Response>((resolve) => { release = resolve; }));
+    render(<Project id="p" back={() => {}} terminal={() => {}} />);
+    expect(screen.getByText("Fix login")).toBeTruthy();
+    expect(screen.queryByText("Loading the project…")).toBeNull();
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url) === "/api/v1/projects/p")).toBe(true));
+    release(answer("Login fixed"));
+    expect(await screen.findByText("Login fixed")).toBeTruthy();
+  });
+});
+
 describe("Mobile project screen — tab order", () => {
   it("lists a question, then the ready tabs, then working tabs, then the rest by last finished turn", async () => {
     const row = (id: string, extra: Record<string, unknown>) => ({ id, label: id, kind: "agent", available: true, viewer_busy: false, ...extra });

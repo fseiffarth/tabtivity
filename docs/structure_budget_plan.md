@@ -1,21 +1,260 @@
-# Structure budget — plan
+# Structure budget (core + add-ons v2 dropped)
 
-> **Status (screened against code 2026-11-22):** NOT-STARTED. No size-budget gate (no script under `scripts/`, nothing in `scripts/gates.sh` or `ci-cd.yml`), no import-boundary
-> gate, no dead-code report and no `CONTRIBUTING.md`. The file-split work it builds on landed (`docs/code_screen_plan.md` S5/S7). Not live-tested unless the doc/todo says so.
+> **Status · 2026-12-21 · Plan only, add-ons dropped.** The user decided on
+> 2026-12-21 to drop the core + add-ons idea entirely, the import-boundary
+> gate included. The plan keeps the size budget, the untested ratchet, one
+> refactor, the backlog triage, the dead-code report and CONTRIBUTING.md.
+> See [Scope decision](#scope-decision-2026-12-21). Step 1 (the size
+> budget gate) landed on 2026-12-21, not yet run by CI; the rest is not
+> implemented.
 
-History: plan only (2026-10-26), reviewed by two plan reviewers the same day.
-Revised 2026-11-14, not re-reviewed: step 4 is an import-boundary gate
-instead of per-add-on Cargo features; raising a baseline number needs the
-user's say-so; a new plan declares core or add-on; the numbers are
-re-counted. No code changed and no step has landed. Builds on
-`docs/code_screen_plan.md` section S, which owns the file splits; its S5 and
-S7 landed on 2026-10-26 (`docs/code_screen_handoff.md`), so nothing here
-waits for them any more. This plan adds the guard that keeps the result from
-regrowing, a boundary for the optional features, and the process rules
-around them. U1–U3 decided 2026-10-26, U5 and U6 on 2026-11-14 (see "User
-decisions"); U4 is approved at step 5.
+The [v2 scope](#core-and-add-ons-v2) superseded the October and November
+classifications (U1, U2 and U5) and is itself dropped by the scope decision
+below. The original size and maintenance work remains. The 2026-11-22
+review recorded those gates as unimplemented.
+The earlier S5 and S7 file splits landed separately
+([code screen handoff](code_screen_handoff.md)). Historical measurements
+below describe the November tree. Recount before setting any baseline.
 
-## Why
+## Scope decision (2026-12-21)
+
+**Active:** step 1 (size budget), step 2 (burn-down), the
+`install_crypto_provider` move from step 4.1 as a plain refactor, step 5's
+untested ratchet and backlog triage, step 6, step 7.
+
+**Dropped:** the core/add-on classification (U1, U2, U5), presets, the
+installation/Settings page, upgrade migration, delivery phases A–H, the
+product acceptance checks, step 3 (inventory), step 4 (boundary gate,
+`scripts/addon-boundary.*`), the rest of 4.1, and step 5's rules (a) and
+(c). No plan carries a `Class:` line. Existing feature switches stay as
+they are; none is added for this. The dropped sections stay below as a
+record, each marked. Reopen a product split only with measured install and
+download sizes for a core-only build and outside users asking for one.
+
+**Why the product split went.** Recount on 2026-12-21 by decision 1's
+rule, against 2026-11-14: 902k lines (716k), 123 files over 1,500 lines
+(104), 144k lines over the limit (107k), `mobile_control/host.rs` 10,768
+(9,220), 1,466 open untested pills (1,019). Step 1 had not landed. A rough
+path-name classification puts v2's core at ~55% of the tree and Phone at
+~15%; Mail is under 5% and 12 of the 22 add-ons under 2% each. Of ~165k
+net new lines since mid-November, 57% went to core and 20% to Phone, so
+add-on walls would not have held the growth. The per-add-on verification
+matrix (enable, use, disable, restart, re-enable, each integration with a
+participant missing, four platforms, two builds) lands on the one tester
+the untested count already outruns. Payload savings were never measured:
+the heavy frontend parts are lazy chunks and Voice is a Cargo feature.
+
+**Why the boundary gate went too.** Rough count on 2026-12-21 of non-test
+files outside an area that reach into it (name-matching greps, wiring
+files included):
+
+| Area | Rust files | TS files | Net lines since mid-November |
+|---|---|---|---|
+| Remote, Sync, VPN, HPC, Containers, VMs | 113 | 101 | +10k |
+| Phone | 88 | not counted | +33k |
+| Server & Sharing | 46 | not counted | small |
+| Mail | 36 (21 only for `install_crypto_provider`) | 20 | +1.4k |
+| Calendar + To-do | 18 | 31 | +49 |
+| Voice | 1 | 18 | +2.4k |
+
+Remote and Phone are woven through the rest: a project is local or remote
+everywhere, and the phone exposes everything. Their baselines would be
+hundreds of entries that never shrink. Voice and the server crates are
+fenced by the compiler already (a Cargo feature, separate crates). That
+leaves Mail and Calendar, ~7% of the tree and the two areas that barely
+moved, against the cost of an inventory, a script, a baseline, CI wiring
+and a say-so stop on every legitimate crossing.
+
+## Core and add-ons v2
+
+> **Dropped 2026-12-21** by the scope decision above. Kept as the record
+> of what a product split would need.
+
+### Core scope (U1)
+
+A person with **Core only** can create or import a local project, start an
+agent, coordinate work, review and commit changes, recover from mistakes
+and resume after a restart. Every preset includes all the capabilities
+below, including Minimal. None has an add-on switch.
+
+| Area | Core responsibilities |
+|---|---|
+| Projects | Local folders, tags, boxes, project settings, switching, import and export |
+| Git | Repository workflows, branches, worktrees, staging, commits, history, pull and push, hosting, PRs, CI and Git MCP |
+| Workspace | Tabs, panes, detached windows, Classic and Lantern, side panel, command palette, terminal and session host |
+| Agents | CLI installation and updates, sign-in, homes, skills, configuration, model selection, generic provider interface |
+| Local Models | Ollama, llama.cpp, LM Studio, Lemonade, oMLX, model installation, queues and benchmarks |
+| Remote Models | Remote inference endpoints, vLLM and model runtime tunnels |
+| Tabby | Personal assistant, web research and navigation |
+| AI Suggestions | Next prompts, prompt and editor completion, including Copilot completion |
+| Interaction | Chat and terminal, work blocks, questions, approvals, context and usage indicators, attachments, changed files and basic diffs |
+| Coordination | Agent tasks, tab messaging, helpers, file claims, project Board and handoffs |
+| Sessions and automation | History, resume, stop and wake, schedules, prompt charts, warm-ups and auto-continue |
+| Cockpit | Root console, projects, agents, pending decisions and upcoming work |
+| Files and recovery | File tree, search, basic text editing, checkpoints and restore |
+| Print | Print manager, printer integration and print MCP |
+| System Monitor | Hardware, resource and disk usage analysis |
+| Statistics | Detailed usage analysis, time tracking and daily recap |
+| Platform | Fences, trust, permissions, credentials, data-loss protection, settings, themes, updates, notifications, help, onboarding and add-on management |
+
+Core inclusion preserves existing feature switches, consent and access
+controls. Choosing a preset does not install model runtimes, download
+weights or connect to a model server. Keep model-specific connections
+and tunnels usable without the Remote project add-on.
+
+Ordinary pull and push work independently of Remote and Sync. Sync owns
+lockstep between a local mirror and its remote project. If the Git executable
+is missing, explain which operations need it and keep other workflows usable.
+Checkpoints still require opt-in and a compatible Git version.
+
+Keep the agent Board distinct from personal To-do. Preserve basic diff review
+without a full viewer. An optional execution environment never replaces the
+agent fence.
+
+### Proposed add-on inventory (U2)
+
+Each of the 22 names is a separate choice. Groups organize the page.
+Maintenance status is independent of classification. This proposal retires
+the blanket freeze rule and treats TabDeck as an active application,
+including the presenter.
+
+| Group | Add-on | Owns |
+|---|---|---|
+| Connectivity | Phone | Pairing, mobile host, phone and tablet UI, steering, offline files, notifications and linked desktops |
+| Connectivity | Remote | SSH, SFTP, machines, port forwarding, remote projects and agent execution |
+| Connectivity | Sync | Local mirrors, byte-sync, Git lockstep and divergence resolution |
+| Connectivity | VPN | OpenVPN profiles, connection management and keep-connected |
+| Connectivity | HPC | Cluster workspaces, Slurm, jobs and queues |
+| Connectivity | Containers | Docker project environments |
+| Connectivity | Virtual Machines | VM project environments |
+| Connectivity | Server & Sharing | Hosted gateway, daemon deployment, browser client, users and shared projects |
+| Development & AI | Voice | Dictation, read-aloud, hands-free use and voice navigation |
+| Development & AI | Developer Tools | Python debugging, development servers, localhost previews and TensorBoard |
+| Viewers & Editors | Code Editor | Advanced editing, language tools and completion UI |
+| Viewers & Editors | Document Viewers | PDF, Markdown, HTML and OpenDocument |
+| Viewers & Editors | Data Viewers | Tables, spreadsheets, structured JSON and YAML, SQLite and notebooks |
+| Viewers & Editors | Media Viewers | Images, GIFs, audio and video |
+| Viewers & Editors | 3D Viewer | STL, OBJ, PLY, GLB and 3MF, measurements and cross-sections |
+| Viewers & Editors | Markup | Shared project markup objects, PDF ink, image annotation, frozen 3D views, agent review rounds and markup MCP |
+| Viewers & Editors | LaTeX | TeX workspace, compilation, SyncTeX, Beamer and bibliography tools |
+| Viewers & Editors | TabDeck | Creation, editing, animations, presenter, speaker console and phone controls |
+| Productivity | Mail | Accounts, messages, composer, OpenPGP, mail AI and reply autocomplete |
+| Productivity | Calendar | Events, CalDAV and shared calendars |
+| Productivity | To-do | Personal boards, tasks and reminders |
+| Productivity | Browser | Interactive web browsing |
+
+The December revision draws on [agent coordination](tab_coordination_plan.md),
+[model runtimes](context/local_runtimes.md), [markup objects](context/markup_objects.md),
+[3D files](help/files-and-viewers.md), [mobile](help/mobile.md) and
+[TabDeck](help/latex-and-presenter.md). [Deck editing and control on the
+phone](phone_deck_plan.md) was in progress on 2026-12-20. The table assigns
+ownership for that work too. Step 3 still needs to verify the code paths.
+
+### Installation and Settings
+
+**Open the Add-ons page during installation.** Use the same page, catalog,
+dependency resolver and saved selection as **Settings → Add-ons**. The first
+bundled release presents it automatically in the desktop first-run wizard
+(`HowToStart`). Once selective downloads ship, present it before downloading
+optional components. Carry the selection into first launch without asking
+twice. A browser session never configures the host installation.
+
+1. Welcome, language and appearance.
+2. Choose a workspace preset. Fresh installs start with **Minimal**.
+3. Open **Add-ons** for every preset, including Minimal and Full. Let the
+   user review, customize and confirm the selection.
+4. Offer agent setup, retaining the existing optional import and sign-in choices.
+5. Open the workspace. Tailor lessons and follow-up setup prompts to enabled
+   features. Keep the existing ability to skip or resume setup steps.
+
+| Preset | Starting selection in addition to core |
+|---|---|
+| Minimal | None |
+| Developer | Code Editor, Developer Tools |
+| Researcher | Developer plus Remote, HPC, LaTeX, Data Viewers, Document Viewers, Markup and TabDeck |
+| Personal workspace | Phone, Mail, Calendar, To-do, Browser, Voice |
+| Full | All supported add-ons |
+| Custom | Edit the current selection |
+
+Presets set initial choices. Changing a preset definition later must never
+change an existing installation. Show **Select all**, **Core only** and
+**Restore preset**. Give each row an icon, short description, dependencies,
+external software requirements, experimental status and additional size.
+Show total install size, counting shared components once. Label bundled
+components as included and unknown sizes as unknown. Do not promise disk
+savings from a runtime switch.
+
+Show and automatically select required dependencies before confirmation.
+Explain what needs them. When deselecting a requirement, offer to disable
+affected dependents together or cancel. Keep optional integrations optional.
+Unsupported choices explain why they are unavailable. Back and resume keep
+the draft. Skipping without confirmation uses Minimal on a fresh install.
+Reopening onboarding must never reset a saved selection.
+
+**Upgrade migration.** Preserve existing feature availability, explicit
+off switches, consent and access restrictions. Distinguish an existing
+profile without a selection from a new install. Migrate once, then leave
+newly introduced add-ons off until selected. Never start a listener, connect
+a VPN, pair a device or grant a permission just because a preset includes
+that feature. Existing experimental and service-specific switches still apply.
+
+### Registration and integrations (U5)
+
+Core owns the catalog and extension points. Each add-on declares a stable ID,
+availability, requirements, optional integrations and contributions to tabs,
+panels, settings, search, file handlers, cockpit cards, commands, MCP tools,
+routes, background services, onboarding and help. For example, the cockpit
+renders pending decisions and Mail supplies its own cards.
+
+Use shared interfaces for optional interactions. Activate a contribution only
+when every participant is available, enabled and authorized. Step 3 separates
+hard requirements from integrations before the installer selects dependencies.
+
+| Combination | What becomes available |
+|---|---|
+| Phone | Project and agent workflows, Git review and local model controls, subject to device permissions |
+| Phone + Mail or TabDeck | Independently expose mail or deck editing and clicker controls |
+| Phone + 3D Viewer | Inspect models on the phone |
+| Markup + Document Viewers, Media Viewers or 3D Viewer | Annotate PDFs, images or frozen model views respectively, with one shared record per marked file |
+| LaTeX + TabDeck | Edit slide source and use Beamer overlays |
+| Mail | Use a configured local model for mail AI and reply suggestions |
+| Remote | Offer configured model runtimes to agents in remote projects |
+| Remote + HPC | Submit and monitor cluster jobs |
+| Voice | Navigate through Tabby by voice |
+| Code Editor | Use core AI Suggestions in the advanced editor |
+
+TabDeck can present on desktop without Phone. Calendar and To-do can each
+operate alone and must preserve the other's records on every shared-store
+write. Extract shared
+rendering, sanitization and storage helpers where needed. Tabby's web lane
+must retain its isolation even with Browser and Mail disabled.
+
+Disabling an add-on removes its UI and contributions, stops its background
+work and rejects direct calls through every backend entry point. Keep the
+manager accessible. Resolve unsaved edits and active jobs before applying a
+change. A disabled project provider leaves its projects visible but inactive.
+Never reopen a remote, container or VM project as a local one. Preserve data,
+settings and restorable tabs through disable, restart and re-enable.
+
+### Delivery sequence
+
+| Phase | Deliverable | Exit condition |
+|---|---|---|
+| A | Inventory and boundaries (steps 3–4) | Map ownership and existing dependencies. Block new direct imports. |
+| B | Registry, migration and shared installation/Settings page | Verify fresh setup and upgrade with a pilot add-on such as Voice. |
+| C | Extract applications | Browser, TabDeck, Mail, Calendar and To-do can be switched independently. Tabby retains isolated web access. |
+| D | Extract viewers and creation tools | Each viewer group, Code Editor, Markup and LaTeX works with optional integrations absent. |
+| E | Extract development and voice tools | Developer Tools and Voice can be disabled independently of core AI features. |
+| F | Extract infrastructure | Remote, Sync, VPN, HPC, Containers and Virtual Machines can be omitted safely. |
+| G | Extract Phone and Server & Sharing | Each host exposes only available, authorized contributions. All core acceptance checks pass with add-ons disabled. |
+| H | Selective packaging and CI | Ship a smaller core-only build and verify it alongside the full build. Installation downloads only the selected components and their requirements. |
+
+During extraction, expose a switch only when it controls the complete feature.
+Keep the setup flow in development until Minimal can deliver the promised
+core-only experience. The size budget and other maintenance steps below can
+proceed independently of the product rollout.
+
+## Why a size budget
 
 The tree was ~870k lines on 2026-10-26 (desktop TS 490k, Rust 340k, phone
 37k), written in five months, mostly by agents, with one human maintainer.
@@ -38,17 +277,11 @@ and alone. Two goals:
 
 1. **Maintainability:** every file small enough to read whole; a split that
    lands stays split.
-2. **Scope:** the three pillars (project desktop, remote/HPC, phone) are the
-   core; the workspace apps around them are add-ons that can be frozen and
-   that the core does not depend on.
+2. **Scope:** keep all core workflows usable on their own. Let
+   people choose the rest at installation and change it later. The November
+   estimate of add-on size used the old boundary and cannot size this split.
 
-The add-ons are about a tenth of the tree (appendix: ~47k Rust, ~38k TS) and
-hold 63 of the 1,019 open untested pills (`npm run untested -- list`,
-2026-11-14: mobile 326, agents 141, layout 112, projects 90, embed 75,
-files 64; mail 46, calendar 17). Freezing add-ons bounds little by itself;
-the size gate and step 5's rules are what act on the core.
-
-## Fixed decisions
+### Budget and compatibility rules
 
 1. **The size budget counts lines of non-test source.** `.ts`, `.tsx`, `.rs`
    (and `.mjs` under `scripts/`) that are tracked or untracked-not-ignored.
@@ -57,8 +290,9 @@ the size gate and step 5's rules are what act on the core.
    most from code screen S1) and crate `tests/` dirs (`src-tauri/tests/`),
    `src/lib/i18n/{en,de,es,fr,it}.ts` (dictionaries), generated files —
    first line starts `// Generated from` (`src/lib/transport/commandClasses.ts`,
-   `src/lib/agents/agentCliTable.ts`) — and `src-tauri/patches/` (the vendored
-   `drag`). There is no `vendor/`. An inline
+   `src/lib/agents/agentCliTable.ts`) — `src-tauri/patches/` (the vendored
+   `drag`) and `src/lib/untested.ts` (the pill register: one row per new
+   feature, 281 commits in the 30 days before 2026-12-21; decided that day). There is no `vendor/`. An inline
    `#[cfg(test)] mod tests { … }` still counts: 24 of the oversize Rust files
    are over only because of one. That keeps code screen S1's direction
    (tests in a sibling `tests.rs`); the gate's failure message names the
@@ -76,15 +310,12 @@ the size gate and step 5's rules are what act on the core.
    `max-lines` (ESLint never sees the Rust half, and ~100 per-file overrides
    would swamp `eslint.config.js`) and not clippy `too_many_lines` (pedantic,
    hundreds of hits today). Function length is not gated in this plan.
-5. **Add-ons reuse what exists.** Runtime switch: the existing
-   `useExperimental` flags (`src/lib/experimental.ts`) and the plain settings
-   toggles that already gate an add-on (`todo_board`, `daily_stats_recap`, …).
-   Boundary: an import check in the size budget's shape (step 4), for Rust
-   and TypeScript alike. No new Cargo feature (`voice` keeps its own), no
-   add-on framework, no per-add-on frontend bundle.
-6. **Nothing is deleted by this plan.** Freezing or removing an add-on is the
-   user's call (U2, decided: four frozen, none removed). Frozen = bug and
-   security fixes only.
+5. **Separate selection, availability and authorization.** The add-on
+   registry owns selection. A component must also be present in the build
+   and allowed by existing settings and access checks. Step 4 enforces the
+   source boundary. Phase H addresses physical packaging.
+6. **Keep user state.** Disabling a feature preserves its data. A core-only
+   build must round-trip state written by a full build.
 7. **The backlog is moved, never deleted.** Stale items go to
    `todo/someday.md`; 🖐️ manual boxes and their platform children stay where
    they are.
@@ -97,49 +328,11 @@ the size gate and step 5's rules are what act on the core.
    implementers list their edits in the handoff and the main agent applies
    them at merge.
 
-## User decisions
+### Retained maintenance decisions
 
-U1–U3 decided 2026-10-26, U5 and U6 on 2026-11-14; the Cargo-feature
-column of U2 was dropped on 2026-11-14 with step 4's change.
-
-- **U1 Core — decided:** project desktop + boxes, agents and terminals,
-  files/viewers/editors (incl. PDF and LaTeX), Git, remote/HPC/sync, phone
-  app, the fence. Never frozen. Everything else is an add-on; U5 says
-  where the subsystems this list does not name belong.
-- **U2 Add-on fate — decided:**
-
-  | Add-on | Frozen (fixes only) |
-  |---|---|
-  | Print manager (+ the print MCP lane) | yes |
-  | Deck presenter | yes |
-  | Daily recap | yes |
-  | Web browser | yes |
-  | Mail (+ mail AI, OpenPGP) | no, active |
-  | Calendar/CalDAV + to-do board | no, active; **one** add-on (shared store) |
-  | Tabby assistant, Copilot completion | no, active (not asked: default) |
-  | Voice | no, active |
-
-  Nothing is removed. Every row is an add-on in step 4's boundary table.
-  Freezing the web browser also freezes what Tabby's web lane can gain
-  through `browser_engine::fetch_for_agent`; a fix there is still allowed.
-  Couplings the boundary baseline starts with: calendar and to-do share one
-  store (`calendar_load`/`_save` carry both; `services::server::features_of`);
-  Tabby's web lane fetches through the browser's
-  `browser_engine::fetch_for_agent` and sanitises with mail's
-  `mail_sanitize`; mail, calendar and to-do are also served by the daemon
-  and have a runtime switch there (gateway `policy.json` `features`, the
-  user's `disabled_features`).
 - **U3 Limit — decided:** 1,500 lines.
 - **U4 Wording** of the three AGENTS.md rules in step 5 — still open; the
   step-5 implementer drafts it and the user approves before it lands.
-- **U5 Subsystems U1 does not name — decided 2026-11-14: all core.** The
-  hosted server (gateway, daemon, sharing), the root console and cockpit,
-  the agent MCP lanes (cockpit, git push, markup, help), checkpoints and
-  diff notes, the localhost and TensorBoard viewers and scaffold files each
-  extend a pillar U1 names, so they are core and never frozen. Only the
-  print MCP lane is an add-on (part of the print manager, above). So that
-  the list cannot go stale again, a new plan states its class (step 5,
-  rule c).
 - **U6 Form of step 5's rule (b) — decided 2026-11-14: ratchet with the
   user's say-so.** As written on 2026-10-26 ("a new feature in an active
   area lands with, or after, a fix or a verified item in the same area") the
@@ -147,7 +340,24 @@ column of U2 was dropped on 2026-11-14 with step 4's change.
   cap on the open untested pills, raised only with the user's say-so
   (step 5).
 
-## Steps
+- **`lib.rs` headroom — decided 2026-12-21:** `src-tauri/src/lib.rs` entered
+  the baseline at 3,500, not its measured 3,358. Every Tauri command adds a
+  line to its `generate_handler!` list (~1,000 lines), so a zero-growth
+  number would have failed the next new command in any session. Moving its
+  non-list code out is the first item of step 2; after that the file sits
+  far under the limit and the entry drops. First cut, 2026-12-21: the
+  crash logger and the test module moved out (3,358 → 2,549), and the
+  number went to 2,691, the same 142 lines of room. Until then never run
+  `--update` on that path or on the whole tree: it would lower the number
+  to the measured count and the headroom is gone (the check's "can
+  tighten" note for it is expected).
+- **Expect the gate to bite — measured 2026-12-21:** 197 of the 547
+  non-merge commits of the previous 14 days grew a file now on the
+  baseline. Each such change now needs an offsetting cut, a split or the
+  user's say-so. The cheapest relief is step 2's first batch: 32 Rust files
+  are over only because of an inline test module.
+
+## Maintenance and boundary steps
 
 ### Step 1 — Size budget gate
 
@@ -216,6 +426,15 @@ A later change to the script alone selects no vitest in gates.sh
 
 ### Step 2 — Burn-down order (extends code screen S7)
 
+> **Progress · 2026-12-21.** Landed: the crash logger and the test module
+> out of `lib.rs` (3,358 → 2,549; still over, `run()` and the desktop
+> window code remain), and the inline test modules of 32 Rust files moved
+> to sibling files. Baseline 122 → 90 files, 144k → 133k lines over the
+> limit. Two things a test move trips: the privacy scan reads moved lines
+> as new (private-range addresses in fixtures), and
+> `tests/project_tree_intent.rs` exempts files by exact path. Next: the
+> rest of `lib.rs`, then the S7b list.
+
 S5 and S7 landed on 2026-10-26 and several files they touched are still
 among the largest (`commands/mail.rs` 5,849, `commands/projects.rs` 5,640,
 `stores/tabs.ts` 4,665, `commands/ollama.rs` 4,227, `git_peer.rs` 4,167,
@@ -223,8 +442,9 @@ among the largest (`commands/mail.rs` 5,849, `commands/projects.rs` 5,640,
 splits were not done). So the order is taken fresh from `--report` on the
 day this step starts, never from a list in this file.
 
-First, cheapest: the Rust files over only because of an inline
-`mod tests { … }` (24 by a rough recount on 2026-11-14; `--report` lists
+First, `src-tauri/src/lib.rs`: move its non-list code out (the headroom
+decision above). Then, cheapest: the Rust files over only because of an inline
+`mod tests { … }` (32 on 2026-12-21; `--report` lists
 them) get S1's move to a sibling `tests.rs` — mechanical, check
 `include_str!` source-scan tests first.
 
@@ -259,26 +479,38 @@ the original to the part that keeps most of it, for blame.
 
 ### Step 3 — Add-on inventory (read-only)
 
-For each add-on of U2, one row in the appendix (a head start is there):
+> **Dropped 2026-12-21** (scope decision). Kept as a record.
+
+For each add-on in the v2 inventory, record the following fields. Start
+from the historical appendix and re-check every path. Include required and
+optional dependencies, background work, persistent data, settings for the
+upgrade migration, platform support and shared code. Identify services that
+must remain available for safe restore, export and migration in core only.
 
 | Add-on | Runtime gate | Its paths (Rust / desktop TS / phone) | Rust module names | Wiring files | Core → add-on crossings | Lines (TS / Rust) | Daemon? |
+|---|---|---|---|---|---|---|---|
 
 Sources: `src/lib/experimental.ts`, `src-tauri/src/schema/settings.rs`, the
 filemaps, `services::command_class`, `services::server::features_of`,
 `commands/mod.rs`, `mobile_control/host.rs`'s `/api/v1/*` routes, the root
 MCP tool families (`root_mcp_security.rs`). "Its paths" and "Rust module
 names" become step 4's `addons` table. "Wiring files" are the places where
-an add-on is registered, listed, migrated or exported, and nothing else is
-done with it; step 4 allows those. "Core → add-on crossings" is everything
+an add-on is registered, listed, migrated or exported. Limit exemptions to
+those roles. Split mixed files before treating them as wiring. "Core → add-on crossings" is everything
 else outside the add-on that reaches into it; step 4 records those as the
-baseline and 4.1 cuts the cheap ones. No user question (U2 is decided).
+baseline and 4.1 removes the simplest ones. Record runtime calls as well.
+The daemon's command class `core` describes transport access and says
+nothing about membership in the product core.
 
 ### Step 4 — Add-on boundary gate
 
+> **Dropped 2026-12-21** (scope decision). Kept as a record; no
+> `scripts/addon-boundary.*` is built.
+
 The boundary is a rule on imports, checked in both languages: **code outside
 an add-on does not reach into it**, except from a wiring file. An add-on may
-use the core freely. One add-on reaching into another is a crossing too
-(Tabby → browser → mail's sanitiser), so those couplings stay visible.
+use the core freely. Track both core imports of add-ons (Tabby reaching into
+Browser) and imports between add-ons (Browser using Mail's sanitiser).
 
 New `scripts/addon-boundary.mjs`, no dependency, the size budget's shape:
 
@@ -330,8 +562,8 @@ New `scripts/addon-boundary.json`, three parts:
   entry or a wiring file is a hand edit, visible in the diff, and needs the
   user's say-so, named in the commit message.
 
-Head start, rough counts on 2026-11-14 (step 3 re-checks; wiring files not
-yet taken out). Rust files outside the add-on that name one of its modules:
+Historical counts from 2026-11-14 use the previous scope and include wiring
+files. Recount against U2 in step 3. Rust files outside each former grouping:
 mail 38 (most only for `install_crypto_provider`), calendar + to-do 19,
 browser ~12, Tabby ~8. TS files outside that import from it: calendar +
 to-do 30, mail 19, voice 17, Tabby 6, presenter 5, browser 4, recap 3,
@@ -357,7 +589,11 @@ passes and `--update` drops it once it is gone; `--update` never adds; a
 Rust mention in a comment and an import from a test file are ignored; an
 add-on → add-on import fails.
 
-#### 4.1 — Cuts (optional, one per commit)
+#### 4.1 — Initial dependency cleanup (one change per commit)
+
+> **Dropped 2026-12-21** (scope decision). Only the
+> `install_crypto_provider` move stays, as a plain refactor with no
+> baseline to update.
 
 Each is a pure move that empties part of the baseline; the commit runs
 `--update <its files>`.
@@ -377,15 +613,15 @@ Each is a pure move that empties part of the baseline; the commit runs
   names which are helpers that belong in `src/lib/` and which are real
   uses of the add-on.
 
-No Cargo feature is added by this plan; why, and when mail's comes back,
-is under "Later".
+Keep these initial moves independent from the packaging work in phase H.
 
 ### Step 5 — Process rules and backlog triage
 
-- `AGENTS.md` Conventions, wording per U4:
-  (a) *Frozen add-ons (print manager, deck presenter, daily recap, web
-  browser): bug and security fixes only; a new feature there needs the
-  user's say-so.*
+- `AGENTS.md` Conventions, wording per U4. Rules (a) and (c) were dropped
+  on 2026-12-21 (scope decision); only (b) remains:
+  (a) *Keep every core workflow usable with all add-ons
+  disabled. Register optional contributions through shared interfaces.
+  Enforce availability and authorization at the backend too.*
   (b) *An area's open untested pills never exceed its number in
   `scripts/untested-baseline.json`: a new pill needs one of that area
   stamped tested first, or the user's say-so to raise the number.*
@@ -474,26 +710,27 @@ refuses any other author/committer email), the gates (`scripts/gates.sh`,
 the size budget and the add-on boundary; `scripts/ci-local.sh` before a
 push), `AGENTS.md`
 invariants for anyone using an agent, the brand check, `develop` as the PR
-target (`main` releases), the file maps, the frozen add-ons, how to pick an
+target (`main` releases), the file maps, the add-on catalog and contribution rules, how to pick an
 issue. The plan proposes five good-first-issue
 candidates (small, one subsystem, testable without a live window); labelling
 them on GitHub is the user's step.
 
-### Later — mail as a Cargo feature or its own crate (not scheduled)
+## Phase H — packaging constraints
 
-Per-add-on Cargo features were step 4 until 2026-11-14 and were dropped
-(see "Not done"). Mail's comes back when something needs a build without
-mail — a mail-free daemon or package — or as the first move of a crate
-extraction. Preconditions: mail's boundary baseline is empty (the core
-reaches mail through wiring files only) and has stayed empty for a month;
-and code screen S9 (`schema/` in `app-core`), which is still shelved and
-needs the user's go-ahead. Both are necessary, not
-sufficient: mail also reaches `services::server` (vault/secrets, 17 refs),
-`root_mcp`, `agent_fence`, `openvpn`, `vm_proxy`, `ai_switch` and `storage`,
-which must sit in `app-core` or behind a trait first; and its commands stay
-in `tabtivity` (`build.rs` reads only `src-tauri/src/commands/*.rs`, the
-`command_class` test only `commands::…` paths), so a crate holds the
-services alone.
+> **Dropped 2026-12-21** (scope decision). Kept as a record.
+
+Measure installed size, download size and startup work for Minimal and Full
+on each supported platform. Use frontend bundles, Rust features or separate
+packages where they remove real payload. Keep one catalog across installer,
+desktop and backend. A missing component stays unavailable until a compatible
+package installs successfully. A failed download must preserve the previous
+working selection. Support adding components later from Settings.
+
+Mail is a useful stress test. The November review found dependencies on
+server vault rotation, root MCP, the fence, OpenVPN, VM proxy, AI settings
+and storage. Resolve those crossings and verify that a build without Mail
+can still migrate, export and re-key saved state. Revisit the shelved S9
+schema move separately if a service crate needs it.
 
 The cfg-gating constraints verified on 2026-10-26 are step 4 of this file
 at commit 22ded3530 — `build.rs` copying only a single-line `#[cfg]`,
@@ -502,10 +739,10 @@ at commit 22ded3530 — `build.rs` copying only a single-line `#[cfg]`,
 staying compiled, never a cfg on a `schema/` field, the daemon's and the
 cross-OS feature lists. Re-verify them before use.
 
-## Organisation
+## Organisation of the maintenance steps
 
-Shape: **small, low risk**. No step changes behaviour; 4.1's cuts are pure
-moves.
+Steps 1–7 cover maintenance and enforcement. The product phases above
+change user-visible behaviour and have separate acceptance checks.
 
 - Step 1: one implementer, first and alone; covered by the final review.
 - Step 3: one read-only investigator; its table is step 4's input.
@@ -527,7 +764,7 @@ step 5's untested ratchet; step 5's three rules wait for the user's U4
 approval, and rule (c) for step 4's table; the backlog triage and step 6
 are independent; 7 goes last (it names the gates of steps 1, 4 and 5).
 
-### Order
+### Maintenance order
 
 1. **Step 1, now.** Every week before `--init` raises the numbers it
    freezes (five more oversize files and 1,268 more lines in `host.rs`
@@ -559,6 +796,39 @@ measure that day, and the split's own commits lower the numbers with
 
 ## Verification
 
+### Product acceptance checks
+
+> **Dropped 2026-12-21** (scope decision). Kept as a record.
+
+- **Fresh install.** Exercise each preset, Core only, Select all, Restore
+  preset, dependency changes, Back, Skip and resume. Confirm the page opens
+  automatically, appears once and shows the same choices later in Settings.
+  Check sizes, unsupported components and onboarding with add-ons disabled.
+- **Upgrade.** Test an existing full profile, a profile with explicit opt-outs
+  and a previously migrated profile. Check saved access restrictions, accounts,
+  projects and open tabs. A newly introduced add-on stays off.
+- **Core only.** Create a project, start an agent, answer a question, coordinate
+  a helper, review a diff and resume after restart. With all add-ons off,
+  stage and commit changes, inspect history, push to and pull from a test
+  repository and exercise opt-in checkpoint restore. Verify that a missing
+  Git executable leaves unrelated workflows usable.
+- **Core services.** With all add-ons off, verify Print and its MCP tools
+  without a viewer, System Monitor and Statistics including daily recap.
+  Exercise local and remote inference, including a model tunnel without
+  Remote. Check prompt suggestions without Code Editor and Tabby's isolated
+  web research without Browser or Mail. Verify that disabled AI settings
+  and existing permissions still apply.
+- **Per add-on.** Enable, use, disable, restart and re-enable. Check saved data,
+  absent UI, idle services and rejected direct calls, including MCP, mobile and
+  daemon routes where applicable. Test unsaved work and unavailable project
+  providers. Exercise each integration with each participant missing.
+- **Packaging.** Build and test both Minimal and Full in CI, including frontend
+  and Rust coverage, alongside the daemon checks. Verify omitted assets, failed
+  downloads and subsequent installation from Settings. Check installation and
+  upgrades on Linux, Windows and macOS before shipping.
+
+### Maintenance checks
+
 - Size budget: its tests (the over-limit file lives in their temp repo —
   never a scratch file in the shared tree, where other sessions' gates
   would trip on it or commit it); `scripts/gates.sh -n` shows `run size`
@@ -580,35 +850,26 @@ measure that day, and the split's own commits lower the numbers with
   `- [ ]`/`- [x]` boxes before = after (moved, not lost); `rg -c '🖐️'
   todo/group-*.md` unchanged per file.
 - Dead-code report: exits 0 with a tool missing and names it.
-- Nothing here is run live, and nothing needs to be: no step changes what
-  the app does.
 
-## Not done
+## Outside this plan
 
-- Deleting or disabling any feature (U2 removes nothing).
-- Per-add-on Cargo features, a `built_addons` command and an all-off clippy
-  gate (step 4 until 2026-11-14). Dropped because the features would be on
-  by default, so no package changes and the off build is one nobody ships or
-  runs; they need a "not built" path on four surfaces (desktop, phone, root
-  MCP, daemon) and one more clippy variant in every gate run; and they guard
-  only the Rust half — the TypeScript side has no per-add-on bundle to
-  compile out. Print manager, deck presenter and calendar have 0–3 crates of
-  their own, so nothing is saved there either. Mail's (~63 crates) is under
-  "Later".
+- Deleting user data or removing existing features from the full product.
 - ESLint `max-lines`, clippy `too_many_lines`, function-length gates.
 - Splitting `src/styles/*.css` (`@import` order is load-bearing; code screen
   decision 5), regrouping `commands/*.rs` (`build.rs` parses the flat list).
-- Per-add-on frontend bundles.
 
-## Appendix — add-on inventory (step 3)
+## Appendix — historical inventory for step 3
 
-Head start from the plan review (2026-10-26, rough; step 3 re-checks every
-cell and adds the paths, module-name, wiring and line columns; `?` = not
-checked). The "Own crates" column is kept for "Later"; step 4 does not use
-it. Crossing counts from 2026-11-14 are in step 4.
+These October–November estimates cover only the earlier scope. Preserve
+them as leads for the inventory, including old runtime gates and command
+classes. Use U1 and U2 for current ownership. Print, Tabby, daily recap
+(Statistics) and Copilot completion (AI Suggestions) now belong to core.
+Deck editing and presenting belong to TabDeck. A question mark indicates
+an unchecked entry.
+
 Crates are Linux, of ~800 in the tree. Rough lines: mail ~26k Rust / ~12k TS,
 calendar ~6k / ~6k, to-do ~4k TS, presenter 0.8k / ~11k (deck files, some
-may be core viewer), print 1.5k / 2.4k, Tabby 3.8k / 0.8k, browser 3.3k /
+were previously counted as core viewer), print 1.5k / 2.4k, Tabby 3.8k / 0.8k, browser 3.3k /
 1.2k, Copilot 2.2k Rust, voice 3.8k Rust, recap 0.8k TS.
 
 | Add-on | Runtime gate | Rust (commands' class) | Core → add-on calls | Own crates | Daemon? |

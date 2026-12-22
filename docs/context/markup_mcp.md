@@ -33,6 +33,11 @@ only with `markup_ask`, never in the reply or the CLI's own picker. The
 prompt's second line names the handle and round and points at `markup_read`
 "if you have it" (`markup::handle_line`).
 
+**Instructions vs skill.** The server's `instructions` hold only the rules that
+must hold without a skill; the routine, limits and budgets are the
+`<slug>-markup` skill (`agent::lane_skills`, tests pin them to the lane's
+constants). `docs/mcp_skill_split_plan.md` says why.
+
 ## Why it is shaped this way
 
 - **The markup is the address, not the tab.** Before, asks and ticks lived

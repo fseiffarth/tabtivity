@@ -12,13 +12,20 @@
  * .deck-presenter-stage`, after the slide (and before a blank layer, so blanking
  * the screen hides the ink too). It never takes the pointer. With no slide on
  * screen (an interstitial) it paints nothing. Its rAF loop runs only while a
- * laser dot or trail is live — the speaker's pointer is the work in progress.
+ * laser dot, trail or fading laser line is live — the speaker's pointer is the
+ * work in progress.
+ *
+ * The speaker's Focus and Zoom boxes come the same way (`view` messages): the
+ * blur is drawn here (`FocusBlur`), the zoom handed to the host for its slide
+ * layer (`onZoom`), fitted to this window's own stage.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 import { subscribeTauri } from "../../../hooks/useTauriListener";
+import { FocusBlur } from "./FocusBlur";
 import {
+  type InkBox,
   type InkPoint,
   type PresentInk,
   PRESENT_INK_READY,
@@ -27,15 +34,20 @@ import {
 import {
   EMPTY_PICTURE,
   type InkPicture,
+  type ReceivedLaserLine,
   type Rect,
   applyInk,
+  applyLaserLine,
   findInkFrame,
   frameRectIn,
   fromFrame,
   laserScale,
+  viewRect,
+  viewTransform,
   widthPx,
+  zoomView,
 } from "../../../lib/viewers/deck/ink";
-import { LASER_LIFETIME, paintLaserFrame, paintStrokes } from "../laserPaint";
+import { LASER_LIFETIME, liveLaserLines, paintLaserFrame, paintStrokes } from "../laserPaint";
 
 /** A received laser sample: slide fractions + arrival time. */
 interface TrailPoint {
@@ -46,7 +58,15 @@ interface TrailPoint {
 /** Spacing given to samples that arrived together, so a batch still fades in order. */
 const SAMPLE_SPACING_MS = 4;
 
-export function AudienceInk({ label }: { label: string }) {
+export function AudienceInk({
+  label,
+  onZoom,
+}: {
+  label: string;
+  /** The CSS transform (origin top-left) for the host's slide layer while the
+   *  speaker has a Zoom box set, null without one. */
+  onZoom?: (transform: string | null) => void;
+}) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const inkRef = useRef<HTMLCanvasElement | null>(null);
   const laserRef = useRef<HTMLCanvasElement | null>(null);
@@ -54,15 +74,40 @@ export function AudienceInk({ label }: { label: string }) {
   const picture = useRef<InkPicture>(EMPTY_PICTURE);
   const trail = useRef<TrailPoint[]>([]);
   const head = useRef<InkPoint | null>(null);
+  const lines = useRef<ReceivedLaserLine[]>([]);
   const laserColor = useRef("#ff3b3b");
   const rafRef = useRef<number | null>(null);
+  const [focusBox, setFocusBox] = useState<InkBox | null>(null);
+  const zoomRef = useRef<InkBox | null>(null);
+  const focusRef = useRef<InkBox | null>(null);
+  const onZoomRef = useRef(onZoom);
+  onZoomRef.current = onZoom;
+  // Bumped when the slide's box moves while a box is set, to re-lay the blur.
+  const [, setLayoutTick] = useState(0);
 
-  /** The slide's box in this layer's CSS px, or null (no slide on screen). */
-  const slideRect = useCallback((): Rect | null => {
+  /** The slide's laid-out box in the host (unzoomed) and the zoom on it. */
+  const slideLayout = useCallback(() => {
     const host = rootRef.current?.parentElement;
     const frame = findInkFrame(host);
-    return host && frame ? frameRectIn(frame, host) : null;
+    if (!host || !frame) return null;
+    const base = frameRectIn(frame, host);
+    const z = zoomRef.current;
+    return { base, view: z ? zoomView(z, base, host.clientWidth, host.clientHeight) : null };
   }, []);
+
+  /** The slide's box as shown in this layer's CSS px (zoom applied), or null
+   *  (no slide on screen). */
+  const slideRect = useCallback((): Rect | null => {
+    const l = slideLayout();
+    return l ? viewRect(l.base, l.view) : null;
+  }, [slideLayout]);
+
+  /** Hand the host the zoom for its slide layer, and re-lay the blur. */
+  const syncView = useCallback(() => {
+    const l = slideLayout();
+    onZoomRef.current?.(l ? viewTransform(l.view) : null);
+    if (zoomRef.current || focusRef.current) setLayoutTick((n) => n + 1);
+  }, [slideLayout]);
 
   const sizeCanvases = useCallback(() => {
     const root = rootRef.current;
@@ -109,8 +154,9 @@ export function AudienceInk({ label }: { label: string }) {
     const c = laserRef.current;
     const now = performance.now();
     trail.current = trail.current.filter((s) => now - s.t < LASER_LIFETIME);
+    lines.current = liveLaserLines(lines.current, now);
     const r = slideRect();
-    if (!c || !r || (!head.current && trail.current.length === 0)) {
+    if (!c || !r || (!head.current && trail.current.length === 0 && lines.current.length === 0)) {
       stopLaser();
       return;
     }
@@ -122,9 +168,13 @@ export function AudienceInk({ label }: { label: string }) {
       laserColor.current,
       now,
       laserScale(r.height),
+      lines.current.map((l) => ({ pts: l.pts.map((p) => fromFrame(p, r)), end: l.end })),
     );
-    // A resting dot with no trail is a still picture: stop until the next sample.
-    if (trail.current.length > 0) rafRef.current = requestAnimationFrame(tick);
+    // A resting dot with no trail and no line fading is a still picture: stop
+    // until the next sample. A line still being drawn (no end yet) is still too.
+    if (trail.current.length > 0 || lines.current.some((l) => l.end != null)) {
+      rafRef.current = requestAnimationFrame(tick);
+    }
   }, [slideRect, stopLaser]);
 
   const wakeLaser = useCallback(() => {
@@ -142,15 +192,33 @@ export function AudienceInk({ label }: { label: string }) {
         wakeLaser();
         return;
       }
+      if (msg.kind === "laserLine" || msg.kind === "laserClear") {
+        lines.current = applyLaserLine(lines.current, msg, performance.now());
+        wakeLaser();
+        return;
+      }
+      if (msg.kind === "view" || msg.kind === "off") {
+        const focus = msg.kind === "view" ? msg.focus : null;
+        zoomRef.current = msg.kind === "view" ? msg.zoom : null;
+        focusRef.current = focus;
+        setFocusBox(focus);
+        syncView();
+        if (msg.kind === "view") {
+          drawInk();
+          if (head.current || lines.current.length) wakeLaser();
+          return;
+        }
+      }
       if (msg.kind === "off") {
         trail.current = [];
         head.current = null;
+        lines.current = [];
         stopLaser();
       }
       picture.current = applyInk(picture.current, msg);
       drawInk();
     },
-    [drawInk, stopLaser, wakeLaser],
+    [drawInk, stopLaser, wakeLaser, syncView],
   );
   const onInkRef = useRef(onInk);
   onInkRef.current = onInk;
@@ -174,8 +242,9 @@ export function AudienceInk({ label }: { label: string }) {
   useLayoutEffect(() => {
     const redraw = () => {
       sizeCanvases();
+      syncView();
       drawInk();
-      if (head.current) wakeLaser();
+      if (head.current || lines.current.length) wakeLaser();
     };
     redraw();
     const root = rootRef.current;
@@ -183,7 +252,7 @@ export function AudienceInk({ label }: { label: string }) {
     const ro = new ResizeObserver(redraw);
     ro.observe(root);
     return () => ro.disconnect();
-  }, [sizeCanvases, drawInk, wakeLaser]);
+  }, [sizeCanvases, drawInk, wakeLaser, syncView]);
 
   // The slide box is replaced on every slide change and fits itself after the
   // stage resizes; follow it. No deps on purpose — the host re-renders this on
@@ -198,14 +267,16 @@ export function AudienceInk({ label }: { label: string }) {
     frameRo.current = null;
     if (frame && typeof ResizeObserver !== "undefined") {
       frameRo.current = new ResizeObserver(() => {
+        syncView();
         drawInk();
-        if (head.current) wakeLaser();
+        if (head.current || lines.current.length) wakeLaser();
       });
       frameRo.current.observe(frame);
     }
+    syncView();
     drawInk();
     // Onto a slide or off it: repaint (or clear) the resting dot.
-    if (head.current) wakeLaser();
+    if (head.current || lines.current.length) wakeLaser();
     else if (!frame) stopLaser();
   });
   useEffect(
@@ -219,6 +290,8 @@ export function AudienceInk({ label }: { label: string }) {
     [],
   );
 
+  const shownSlide = focusBox ? slideRect() : null;
+
   return (
     <div
       ref={rootRef}
@@ -226,6 +299,7 @@ export function AudienceInk({ label }: { label: string }) {
       aria-hidden="true"
       style={{ position: "absolute", inset: 0, pointerEvents: "none", overflow: "hidden" }}
     >
+      {focusBox && shownSlide && <FocusBlur slide={shownSlide} box={focusBox} />}
       <canvas ref={inkRef} className="presentation-canvas" />
       <canvas ref={laserRef} className="presentation-canvas" />
     </div>

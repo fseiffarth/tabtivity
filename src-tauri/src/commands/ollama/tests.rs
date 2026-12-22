@@ -599,7 +599,7 @@ fn a_missing_binary_is_not_reported_as_a_model_problem() {
 fn every_local_driver_needs_tools() {
     // vibe is not in this list (it has its own home and config path) but needs
     // tools too: it sends its own with every request whatever its config says
-    // (3.1.5 to 3.2.4), so it is refused on a model without them like the rest
+    // (3.1.5 to 3.2.7), so it is refused on a model without them like the rest
     // (`list_local_drivers`'s runtime rows, `prepare_local_agent`). If an entry
     // here ever stops needing tools, this assertion is where to say so.
     assert!(LOCAL_DRIVERS.iter().all(|d| d.needs_tools));
@@ -1310,7 +1310,7 @@ fn prepare_local_agent_config_structure() {
 /// The config a tool model gets keeps Vibe's own tools: no `enabled_tools` line
 /// at all, which Vibe reads as every tool. The tools-off form (`false`) is what
 /// an older build wrote into a home and what `local_vibe_launch` still vouches
-/// for; nothing writes it for a new tab any more (3.1.5 to 3.2.4 send their tools
+/// for; nothing writes it for a new tab any more (3.1.5 to 3.2.7 send their tools
 /// whatever it says, so such a model is refused: `a_model_without_tools_is_refused_before_a_vibe_home_is_written`).
 #[test]
 fn vibe_tools_follow_the_models_tools_capability() {

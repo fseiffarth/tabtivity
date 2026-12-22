@@ -132,3 +132,6 @@ d3a111d45808625b32d0af81a910f48f54871dd1:src-tauri/src/services/local_runtime/la
 274d83d1492a00b964d0fa500626b9b1fb18fd8f:src/__tests__/layout/TabHelperHost.test.tsx:generic-api-key:46
 274d83d1492a00b964d0fa500626b9b1fb18fd8f:src/__tests__/cockpit/TabHelperRequests.test.tsx:generic-api-key:32
 274d83d1492a00b964d0fa500626b9b1fb18fd8f:src/__tests__/terminal/ReaderHelperDock.test.tsx:generic-api-key:38
+# tests moved into tests.rs files (6cd5836b): the made-up "…-s3cret" token values the
+# tmux argv test asserts never reach an argument
+6cd5836bc35ad783e927635490b1489fa79f664b:src-tauri/src/services/tmux_local/tests.rs:generic-api-key:412

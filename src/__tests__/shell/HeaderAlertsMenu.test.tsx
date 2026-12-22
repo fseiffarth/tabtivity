@@ -68,6 +68,17 @@ describe("header Alerts bell", () => {
     expect(screen.getByText("Hand in the report")).toBeTruthy();
   });
 
+  it("in hide mode opens on a click only, never on hover or focus", () => {
+    useSettingsStore.setState({ settings: { files_alerts: true, bar_solo: true } as never, updateSettings } as never);
+    render(<AlertsToggle />);
+    const bell = screen.getByRole("button");
+    fireEvent.mouseEnter(bell.parentElement!);
+    fireEvent.focus(bell);
+    expect(screen.queryByRole("menu")).toBeNull();
+    fireEvent.click(bell);
+    expect(screen.getByText("Hand in the report")).toBeTruthy();
+  });
+
   it("says so when nothing needs the user", () => {
     feed.value = { ...feed.value, items: [] };
     render(<AlertsToggle />);

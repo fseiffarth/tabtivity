@@ -65,17 +65,32 @@ guided SLURM wizard. See `remote-projects`.
 
 ## Working with pills
 
-- Click a pill to switch to that project; drag pills to reorder them.
-- Hover a pill for its path, status and today's active time.
-- Small bars under a pill show its busy tabs, one each (up to six): working,
-  waiting for you, finished or interrupted. Hover a bar for that tab's own
-  hover card (turn state, how long, model, last prompt, subagents at work);
-  click it to jump to the tab.
+- Click a pill to switch to that project; drag pills to reorder them. The
+  project you are in stands out on a raised pill with its folder in the accent
+  colour. Long names fade out at the pill's edge; hover for the whole name.
+- The dot on a pill's folder is its git state: grey for uncommitted changes,
+  green for commits not pushed yet, red when the repository is broken, a hollow
+  ring when nobody could read it (the host is down). No dot: nothing pending.
+- When the pills don't all fit, the rest fold into a **+N** pill at the end of
+  the row (the project you are in never folds). An amber dot on it means an
+  agent is waiting in one of them; click it for the list, waiting projects
+  first, and pick one to open it.
+- Hover a pill for its path, status and today's active time, and for what
+  is not drawn on the pill: its tags, a phone looking into it, whether its VM
+  is running, and **Local models only**.
+- Small dots under a pill show its busy tabs, one each (up to six). A hollow
+  ring is still working (an agent's ring fills and empties; a shell command's
+  holds still); a solid dot has stopped: amber is waiting for you, green
+  finished, red interrupted. Hover a dot for that tab's own hover card (turn
+  state, how long, model, last prompt, subagents at work); click it to jump to
+  the tab.
 - Right-click a pill for project actions: container settings, remote
   machines, **Extend to remote…**, **Publish to GitHub / GitLab…**, **Export
   project…** and more.
-- The × on a pill closes the project (it stays registered). The search box
-  finds projects that are not open.
+- The × on a pill closes the project (it stays registered). It is always on
+  the current pill and shows on the others when you hover them. The
+  magnifier right of the `+` opens the search box, which finds projects that
+  are not open.
 - Right-click a pill → **Hide from All projects** keeps an open project off
   the All projects row; it stays open, in its boxes and in search, and shows
   while it is the project you are in. A box pill's **Hide its projects from
@@ -90,7 +105,13 @@ guided SLURM wizard. See `remote-projects`.
   hide mode**. The box pills leave the row too (only the box you are in keeps
   its pill; the ▾ counts the rest). While it is on, an eye stands beside the
   logo's ▾: click it, untick the box, or pick **Show other projects** to bring
-  everything back. A box's own row ignores hide mode.
+  everything back. A box's own row ignores hide mode. Hide mode also keeps
+  private things off the screen while you present: the row of waiting cards
+  under the header shows only the current project's agents and no alerts,
+  and the mail, calendar, to-do and inbox buttons drop their counts (the
+  calendar also its next appointment). Their lists no longer open when the
+  pointer passes over them: the bell and the inbox open theirs on a click,
+  and the mail, calendar and to-do buttons open their app.
 - Drop one pill on another (Alt-drag) to group them into a box. See
   `containers-boxes`.
 
@@ -101,8 +122,8 @@ can carry several, and each tag has its own colour.
 
 - **Tag a project**: right-click its pill → **Tags…**, then click a tag that
   other projects use or type a new one and press Enter. New project and
-  Import have the same **Tags** field. The pill shows a dot per tag; the
-  first tag also colours the project in the project cloud.
+  Import have the same **Tags** field. A pill's hover card lists its tags;
+  the first tag also colours the project in the project cloud.
 - **Show only one tag's projects**: type the tag in the search box and pick
   its **#tag** row (or **Show only** in **Manage tags…**). The project bar then
   lists only the projects carrying it, closed ones too, tinted in the tag's

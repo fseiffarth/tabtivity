@@ -2,6 +2,8 @@ import { useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { subscribeTauri } from "../../hooks/useTauriListener";
+import { liveTalks, watchDeckRemote } from "../../stores/deckRemote";
+import { DECK_REMOTE_CMD, type RemoteCommand } from "../../lib/viewers/deck/present";
 import { restoreProjectScope, useProjectsStore } from "../../stores/projects";
 import { localChoiceRows } from "./localChoiceRows";
 import { BOX_SCOPE_PREFIX, boxMembersOfScope, boxScopeId, hydrateBoxScopeFromDisk, useBoxesStore } from "../../stores/boxes";
@@ -360,6 +362,8 @@ type DesktopRequest =
   | { type: "markup_questions"; request_id: string; project_id: string; tmux_session: string; path?: string | null }
   | { type: "markup_answer"; request_id: string; project_id: string; tmux_session: string; ask_id: string; answers: MobileMarkupAnswer[]; device_id?: string }
   | { type: "markup_dismiss"; request_id: string; project_id: string; tmux_session: string; ask_id: string }
+  | { type: "present_state"; request_id: string; project_id: string }
+  | { type: "present_step"; request_id: string; project_id: string; talk: string; action: PresentRemoteAction; from?: number | null }
   | { type: "refresh"; request_id: string; project_id?: string | null; slices: string[] }
   | { type: "local_models"; request_id: string }
   | { type: "local_model_mutate"; request_id: string; action: LocalModelAction }
@@ -406,10 +410,38 @@ type DesktopResponse =
   | { status: "worktree_moved"; moved: "carried" | "fresh" }
   | { status: "attached"; attachment: InboxAttachment }
   | { status: "markup_questions"; asks: MobileMarkupAsk[]; ticks: MarkupTick[] }
+  | { status: "present_state"; talks: MobilePresentTalk[] }
   | ({ status: "local_models" } & MobileLocalModelList)
   | Extract<MobileVpnResponse, { status: "vpn" }>
   | { status: "cli_overview"; clis: CliOverviewRow[] }
   | { status: "error"; code: string; message: string };
+
+/** The five presses the phone's clicker may send a deck presenter
+ * (`protocol::PresentAction`); never end, goto or the grid. */
+export type PresentRemoteAction = "next" | "prev" | "next_slide" | "prev_slide" | "black";
+
+/** One talk a deck presenter runs, as the phone's clicker reads it
+ * (`protocol::MobilePresentTalk`, camelCase on every hop): an opaque talk id
+ * and the deck's leaf name — never a path or a project id. `stop` is the stop
+ * index the phone echoes back as `from`. The sidecar re-checks every field.
+ * `path` (the deck file) goes to the sidecar only, which matches it against
+ * the phone's deck token and never sends it on. */
+export interface MobilePresentTalk {
+  id: string;
+  name: string;
+  path?: string;
+  slide: number;
+  total: number;
+  step: number;
+  steps: number;
+  overlay?: number;
+  overlays?: number;
+  stop: number;
+  notes: string;
+  black: boolean;
+  elapsedMs: number;
+  paused: boolean;
+}
 
 /** One agent tab closed in the scope, as the phone's "Recently closed" row
  * shows it: the opaque id minted at close, never the session id. */
@@ -3266,6 +3298,42 @@ function markTabInput(projectId: string, tmuxSession: string, interrupt = false)
 // clipboard read and the inbox write, and answers a refusal with a wire code
 // the phone maps to a sentence.
 
+/** The deck presenters of one project the phone may see: running talks the
+ * window's registry holds (`stores/deckRemote`), for a project whose Mobile
+ * switch is on. Wire shape: no project id, no path — an opaque talk id and the
+ * deck's leaf name. */
+function presentStateFor(projectId: string): DesktopResponse {
+  if (!mobileScope(projectId)?.project) return { status: "present_state", talks: [] };
+  const talks = liveTalks(projectId).map((row): MobilePresentTalk => ({
+    id: row.talk,
+    name: row.name,
+    // For the sidecar only: it matches the phone's deck token and drops it.
+    ...(row.path ? { path: row.path } : {}),
+    slide: row.slide,
+    total: row.total,
+    step: row.step,
+    steps: row.steps,
+    ...(row.overlay !== undefined && row.overlays !== undefined ? { overlay: row.overlay, overlays: row.overlays } : {}),
+    stop: row.stop,
+    notes: row.notes,
+    black: row.black,
+    elapsedMs: Math.round(row.elapsedMs),
+    paused: row.paused,
+  }));
+  return { status: "present_state", talks };
+}
+
+/** One clicker press: only for a talk of this project that is still running
+ * (an unknown or another project's talk is `not_presenting`, the same words),
+ * relayed to that presenter on `DECK_REMOTE_CMD` — it applies `from` itself. */
+async function presentStep(projectId: string, talk: string, action: PresentRemoteAction, from?: number | null): Promise<DesktopResponse> {
+  const known = mobileScope(projectId)?.project && liveTalks(projectId).some((row) => row.talk === talk);
+  if (!known) return { status: "error", code: "not_presenting", message: "No deck is being presented" };
+  const command: RemoteCommand = { talk, action, ...(typeof from === "number" ? { from } : {}) };
+  await Promise.resolve(emit(DECK_REMOTE_CMD, command)).catch(() => undefined);
+  return { status: "seen" };
+}
+
 async function desktopImagesFor(projectId: string): Promise<DesktopResponse> {
   if (!mobileScope(projectId)) {
     return { status: "error", code: "project_ineligible", message: "Project is not enabled for Mobile access" };
@@ -3531,6 +3599,9 @@ async function handleRequest(
     case "markup_questions": return markupQuestionsFor(request.project_id, request.tmux_session, request.path ?? undefined);
     case "markup_answer": return answerMarkupFromPhone(request.project_id, request.tmux_session, request.ask_id, request.answers, request.device_id);
     case "markup_dismiss": return dismissMarkupFromPhone(request.project_id, request.tmux_session, request.ask_id);
+    // The phone's clicker (`docs/phone_deck_plan.md`, Step 3).
+    case "present_state": return presentStateFor(request.project_id);
+    case "present_step": return presentStep(request.project_id, request.talk, request.action, request.from);
     case "refresh": return refreshSlices(request.project_id, request.slices);
     // Both check the host-wide switch first (`lib/mobileLocalModels`).
     case "local_models": return localModelsList();
@@ -3584,6 +3655,8 @@ export function mutationDomain(type: DesktopRequest["type"]): string | null {
     case "mail_mark": case "mail_reply": return "mail";
     // A markup answer queues its prompt as a phone hold does.
     case "schedule_mutate": case "prompt_mutate": case "hold_prompt": case "edit_held_prompt": case "markup_answer": case "markup_dismiss": return "schedules";
+    // A clicker press: taps reach the presenter in the order they were made.
+    case "present_step": return "present";
     // Phone loads, unloads and starts run one at a time, in arrival order.
     case "local_model_mutate": return "local_models";
     case "vpn_mutate": return "vpn";
@@ -3612,6 +3685,8 @@ export function MobileBridgeHost() {
   // feed stays exactly as opt-in as before, arming no timer and reading no store.
   const mobileHostOn = useSettingsStore((s) => s.settings?.[MOBILE_HOST_KEY]?.enabled ?? false);
   const alerts = useAlertsFeed({ ignoreVisibility: mobileHostOn });
+  // The presenters' state for the phone's clicker, kept only while the host is on.
+  useEffect(() => (mobileHostOn ? watchDeckRemote() : undefined), [mobileHostOn]);
   const alertsRef = useRef(alerts);
   const tRef = useRef(t);
   alertsRef.current = alerts;

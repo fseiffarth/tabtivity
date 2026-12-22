@@ -12,6 +12,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { clampPage } from "../../../lib/viewers/pdfPresent";
+import { renderOffFrames } from "../../../lib/viewers/pdfRender";
 
 function useWindowSize() {
   const [size, setSize] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
@@ -67,7 +68,7 @@ export function PdfPresentSheet({
       if (!canvas || !ctx || !offCtx) return;
       off.width = w;
       off.height = h;
-      task = sheet.render({ canvas: off, canvasContext: offCtx, viewport });
+      task = renderOffFrames(sheet, { canvas: off, canvasContext: offCtx, viewport });
       try {
         await task.promise;
       } catch {

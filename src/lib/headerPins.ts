@@ -106,7 +106,9 @@ export function toggleHeaderPin(
  *  folded). An item's built-in place is the group listed here; a drag across
  *  the boundary moves it to the other one. */
 export const HEADER_GROUPS = {
-  apps: ["mail", "calendar", "todo", "assistant", "cockpit", "inbox", "agents", "models", "help", "settings"],
+  // Your data, then the agents (Tabby last among them), then the app itself:
+  // the status bar parts the three with hairlines (`StatusBar` `appKind`).
+  apps: ["mail", "calendar", "todo", "cockpit", "inbox", "agents", "models", "assistant", "help", "settings"],
   status: ["alerts", "conn", "battery", "mobile", "vpn", "machines", "resources", "devBuild"],
 } as const satisfies Record<string, readonly HeaderItemId[]>;
 
@@ -207,15 +209,18 @@ export function setHeaderPin(
 
 /**
  * How far a bar folds itself at a width, in px of the bar. The bottom status
- * bar (`StatusBar`, `.app-statusbar`): tier 1 folds the apps' badges, tier 2
- * the clock too, tier 3 collapses the status cluster. The top bar (`HeaderBar`)
+ * bar (`StatusBar`, `.app-statusbar`): only tier 0 writes words beside the
+ * glyphs (VPN, CPU/RAM, the next event), tier 2 turns the badges into dots and
+ * drops the chip's branch, tier 3 collapses the status cluster and the clock. The top bar (`HeaderBar`)
  * reads its own tier only for the box-pill budget (`boxPillBudget`).
  * Automatic and never stored; the user's pins stay what they are. Read off the
  * bar's real width by a ResizeObserver, because the window is what resizes and
  * a media query answers for the screen's zoom.
  */
 export function headerWidthTier(width: number): HeaderWidthTier {
-  if (width >= 1280) return 0;
+  // The words (CPU/RAM figures above all) need the room of a wide screen
+  // beside the project chip.
+  if (width >= 1600) return 0;
   if (width >= 1100) return 1;
   if (width >= 900) return 2;
   return 3;

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Resolve the newest native-crash entry in crash.log to file:line.
 #
-# The signal handler in src-tauri/src/lib.rs writes a glibc backtrace as
+# The signal handler in src-tauri/src/crash_log.rs writes a glibc backtrace as
 # `module(+offset) [abs]` lines — no symbols, because resolving them is not
 # async-signal-safe. This turns each Tabtivity frame into `function at file:line`
 # with addr2line against the executable named on the crash's `exe=` line (the

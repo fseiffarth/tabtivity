@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { useBarHidden } from "../../lib/projects/barHidden";
 import type { CalendarTask } from "../../types";
 import { calendarColor, useCalendarStore } from "../../stores/calendar/calendar";
 import { isViewShown, useViewShown } from "../../stores/rootOverlay";
@@ -62,6 +63,9 @@ const SECTION_ROWS = 6;
  */
 export function TodoIndicator() {
   const t = useT();
+  // Hide mode is also the presenting switch: no counts or titles on show, and
+  // no list opening on a hover or focus.
+  const hideMode = useBarHidden().solo;
   const use24h = useUse24h();
   const enabled = useSettingsStore((s) => s.settings?.todo_board ?? true);
   const tasks = useCalendarStore((s) => s.tasks);
@@ -255,7 +259,7 @@ export function TodoIndicator() {
        what makes a menu hanging below the button walkable into at all. */
     <div
       className="global-apps-menu todo-indicator no-drag"
-      onMouseEnter={reveal}
+      onMouseEnter={hideMode ? undefined : reveal}
       onMouseLeave={scheduleClose}
     >
       <button
@@ -278,10 +282,10 @@ export function TodoIndicator() {
         }}
         // Keyboard reach: tabbing to the button is the one way in no pointer will
         // ever open, and Escape is its way back out.
-        onFocus={reveal}
+        onFocus={hideMode ? undefined : reveal}
       >
         <TodoGlyph className="todo-indicator-icon" />
-        {count > 0 && (
+        {count > 0 && !hideMode && (
           <span
             className={"todo-indicator-badge" + (overdue ? " overdue" : "")}
             aria-hidden="true"

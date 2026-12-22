@@ -74,7 +74,7 @@ export function MarkupCard({ projectId, summary, tabs, onActions, onOpen }: {
   const name = summary.file?.name ?? summary.fileName;
   return <div className={`tab-card file-tab-card markup-card${open ? "" : " is-desktop-only"}`}>
     <div className="tab-card-head">
-      <span className="tab-card-tile file" aria-hidden="true"><FileGlyph kind={summary.file?.kind ?? (summary.kind === "image" ? "image/png" : "application/pdf")} /></span>
+      <span className="tab-card-tile file" aria-hidden="true"><FileGlyph kind={summary.file?.kind ?? (summary.kind === "image" ? "image/png" : summary.kind === "model" ? "application/octet-stream" : "application/pdf")} /></span>
       <div className="card tab-card-main">
         <span>
           <span className="tab-card-title"><strong>{name}</strong>{isUntested("mobile.markup.objects") && <span className="untested">{t("mobile.newTab.untested")}</span>}</span>

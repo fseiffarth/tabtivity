@@ -76,7 +76,7 @@ image pan come back when you reopen the file or restart Tabtivity.
 | Viewer | Files | What you can do |
 |---|---|---|
 | Text / code | `.txt`, `.py`, `.ts`, `.rs`, `.cpp`, `.toml` and many more, plus `Dockerfile` and similar | Edit with syntax highlighting, find, find and replace, save |
-| Markdown | `.md`, `.markdown`, `.mdx` | Rendered preview with an Edit/Preview toggle; `mermaid` diagrams and `$…$` math; links to local files open them, and so do file paths written in the text |
+| Markdown | `.md`, `.markdown`, `.mdx` | Rendered preview with an Edit/Preview toggle; `mermaid` diagrams and `$…$` math; links to local files open them (a link to a folder opens it in a Files tab), and so do file paths written in the text |
 | YAML / JSON | `.yaml`, `.yml`, `.json` | Edit as a tree (Tree/Source toggle) |
 | BibTeX | `.bib`, `.bibtex` | One card per entry, editable fields, filter, duplicate keys flagged |
 | LaTeX | `.tex` | A workspace tab per document — see `latex-and-presenter` |
@@ -93,6 +93,22 @@ image pan come back when you reopen the file or restart Tabtivity.
 | SQLite | `.db`, `.sqlite`, `.sqlite3` | Read-only table list and rows |
 | HTML / SVG | `.html`, `.htm`, `.svg` | Edit the source beside a preview that runs no scripts |
 | Audio / video | `.mp3`, `.mp4`, `.webm`, `.wav`, … | Built-in player |
+| 3D model | `.stl`, `.obj`, `.ply`, `.glb`, `.3mf` | Orbit, zoom and pan; **Fit**; Smooth, Flat or Wireframe; an **Up: Z / Y** switch (STL, PLY and 3MF start Z-up, OBJ and GLB Y-up); **Cut** along X, Y or Z with a slider and Flip; **Measure** two points on the surface (Escape clears it); the size and triangle count. Reloads in place, keeping the camera, mode and cut, once the file has stopped changing on disk; a model that took over a second to open is not re-read on its own: a short notice with **Reload** appears instead; a changed file that cannot be read leaves the previous model with a short notice. **Mark up** freezes the view as a picture to mark (below). A 3MF from a slicer shows its plate as built, objects placed and mirrored halves included, in the colours the file gives its materials (painted colours and slicer settings are not read). Drawn on your graphics card; no unit is assumed (most STL and 3MF files are millimetres). A GLB with Draco, meshopt or KTX2 compression, a model past 5 million triangles, or a machine without WebGL shows a message with **Open externally** |
+
+**Mark up a 3D model.** The 3D viewer's **Mark up** (beside Measure, in
+projects with an agent tab to send to) freezes the view you are looking at as a
+picture and marks it with the same strip as a PDF or a picture: pen, boxes,
+notes and stamps. Orbiting and the model buttons wait until you leave Mark up,
+which gives the live model back as it was. **Send to agent** sends the picture
+with your marks, the model file and the camera (where it looks from, the up
+axis, the mode and the cut) in plain words. Once a markup holds a mark its view
+is locked: opening Mark up again restores that exact view, so the marks stay on
+what they were drawn on. A model that changes on disk is read again under the
+marks. The picture is drawn again on each device, so colours can differ a
+little between the desktop and the phone, and the model file is never uploaded
+for it (a model larger than a PDF markup takes still works). The Markups list,
+the pen beside the file in the Files tree and the cockpit open a model straight
+into Mark up.
 
 Word, PowerPoint and other office files (`.docx`, `.pptx`, `.ods`, …) open in
 their external app.
@@ -133,8 +149,15 @@ read-only instead of guessing. **Source** always opens the full text editor.
 
 ## Annotating images
 
-**✎ Annotate** in the image viewer adds pen, rectangle, arrow and text marks
-with colour and width controls, undo and clear. Saving flattens them into a
+Choose **✎ Annotate** in the image viewer. Drag to draw with the pen, highlight
+an area, or add rectangles, ellipses, lines and arrows. Hold Shift for squares,
+circles or lines and arrows at 45° intervals. Click to place text or numbered
+pins. Use **+** to work on details, scroll to move around and click the zoom
+percentage to fit the image again.
+
+Choose **Select and move** to drag a mark, change its colour or size, edit
+text, or press Delete to remove it. Undo (Ctrl/Cmd+Z) and redo (Ctrl/Cmd+Shift+Z)
+also work after Clear. Saving flattens the marks into a full-resolution PNG
 copy (`<name>-annotated.png`), or overwrites a `.png` if you choose.
 
 **Mark up**, beside it, works as on a PDF: draw on the picture, then **Send to agent**

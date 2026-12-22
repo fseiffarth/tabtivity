@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type PointerEvent } from "react";
 import type { MarkupOpen } from "../markup/openTarget";
 import { CloseIcon } from "../glyphs";
 import { useT } from "../../../src/lib/i18n";
@@ -6,6 +6,7 @@ import { isMedia, markablePicture, openOutside, refreshProjectFile, sentName, vi
 import { shareAs, shareSize, useOutboxShare } from "../outboxShare";
 import { ShareSizeSheet } from "./ShareSizeSheet";
 import { formatBytes } from "../../../src/lib/formatBytes";
+import { isDeckFile } from "../../../src/lib/viewers/fileUtils";
 import { isUntested } from "../../../src/lib/untested";
 import { MarkupView } from "./MarkupView";
 import type { AgentSignal } from "../markup/submitState";
@@ -16,6 +17,66 @@ import { keepOpened, useKeepOpened } from "../offline/keep";
 import { buildPreviewDoc } from "../../../src/lib/viewers/format";
 import { isHtmlPage, outsideHosts, pageUrl, type PageMode } from "../htmlPage";
 import { HtmlOpenSheet } from "./HtmlOpenSheet";
+// Startup code: only the three-free halves of the model core. The viewer
+// itself (three) is a lazy chunk, fetched when a model is opened.
+import { modelFormatOf } from "../../../shared/model3d/formats";
+import { modelByteCap } from "../../../shared/model3d/limits";
+import { modelDetail, modelReason, type ModelFailure } from "./modelReason";
+import type { ModelShooter } from "../markup/modelSnapshot";
+
+type ModelViewerProps = {
+  url: string;
+  format: NonNullable<ReturnType<typeof modelFormatOf>>;
+  bytes?: ArrayBuffer;
+  onBytes?: (bytes: ArrayBuffer) => void;
+  onReady: () => void;
+  onFailed: (failure: ModelFailure) => void;
+  /** Mark up is open over the viewer: the stage stops taking touches. */
+  paused?: boolean;
+  /** The stage's snapshot door for Mark up, handed up once the model is drawn
+   * and `null` when the stage goes (`MarkupView`'s `model`). */
+  onShooter?: (shoot: ModelShooter | null) => void;
+};
+
+/** What stands in for the viewer when its chunk did not arrive (offline, a
+ * build that moved on): the card says so, with Save. */
+function ModelUnavailable({ onFailed }: ModelViewerProps) {
+  const report = useRef(onFailed);
+  report.current = onFailed;
+  useEffect(() => { report.current({ code: "chunk_failed" }); }, []);
+  return null;
+}
+
+let loadedModelViewer: ComponentType<ModelViewerProps> | null = null;
+/** The 3D viewer and three: its own chunk, fetched once a model is opened, so
+ * the phone's entry bundle carries none of it. A chunk that did not arrive is
+ * forgotten, so the next model asks for it again. */
+function modelViewer(): ComponentType<ModelViewerProps> {
+  loadedModelViewer ??= lazy<ComponentType<ModelViewerProps>>(() => import("./ModelViewer").catch(() => {
+    loadedModelViewer = null;
+    return { default: ModelUnavailable };
+  }));
+  return loadedModelViewer;
+}
+
+/** What stands in for the deck editor when its chunk did not arrive: the file
+ * is shown as the text it is. */
+function DeckUnavailable({ onFallback }: { onFallback: () => void }) {
+  const report = useRef(onFallback);
+  report.current = onFallback;
+  useEffect(() => { report.current(); }, []);
+  return null;
+}
+
+/** The deck editor (`deck/DeckPhoneView`) and the desktop's deck renderer it
+ * draws with: its own chunk, fetched when a deck is opened. */
+import { DeckClickerEntry } from "./deck/PresentingCard";
+const DeckPhoneView = lazy(() => import("./deck/DeckPhoneView").catch(() => ({ default: DeckUnavailable as unknown as typeof import("./deck/DeckPhoneView").default })));
+
+/** A deck the touch editor opens (`deck/DeckPhoneView`): offered by a host that
+ * knows the folder lists decks (`listing.decks`); `editable` is the folder's
+ * `listing.uploads`, so without it the deck opens read-only. */
+export type DeckTarget = { editable: boolean };
 
 /** How a markup prompt left: into the agent's queue (it was working), typed
  * straight in, or not at all. */
@@ -162,7 +223,7 @@ const UNSURE_PICTURES = new Set(["image/heic", "image/heif", "image/avif"]);
  * zooms the whole page and then cannot pan it. A swipe steps only while the
  * picture is at its fitted size; zoomed in, a drag moves the picture.
  */
-export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, newTab, startMarking = false, paned = false, offline, onSwitch }: {
+export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, newTab, startMarking = false, paned = false, offline, onSwitch, deck }: {
   /** Where the bytes come from: the outbox, or the project's own tree (the
    * read-only file browser, `ProjectFiles`) — the same viewer for both. */
   scope: ViewerScope;
@@ -194,9 +255,16 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
    * nothing asked of the host. Its marks are kept under the project and
    * folder the online view keys them by, and sent from there. */
   offline?: OfflineSource;
+  /** Given, a deck sidecar of the project (`*.tabdeck.json`) opens as the
+   * touch editor instead of its JSON text. */
+  deck?: DeckTarget;
 }) {
   const t = useT();
   const [marking, setMarking] = useState(startMarking);
+  /** A deck the editor handed back: it could not be shown as one, so it is the text. */
+  const [deckFallback, setDeckFallback] = useState(false);
+  const showText = useCallback(() => setDeckFallback(true), []);
+  const deckView = !!deck && !deckFallback && !offline && "files" in scope && scope.on !== "host" && isDeckFile(file.name);
   /** The offline bytes as a `blob:` URL, for a picture, Save and the reader. */
   const offlineUrl = useMemo(() => offline ? URL.createObjectURL(new Blob([offline.bytes], { type: file.kind })) : null, [offline, file.kind]);
   useEffect(() => () => { if (offlineUrl) URL.revokeObjectURL(offlineUrl); }, [offlineUrl]);
@@ -227,7 +295,10 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
   }>({ pointers: new Map(), startView: FIT, start: { x: 0, y: 0 }, distance: 0, pinched: false, lastTap: null });
   const [text, setText] = useState<string | null>(null);
   const [failure, setFailure] = useState("");
-  const isText = file.kind.startsWith("text/");
+  /** A 3D model, picked by its name: the host's MIME guesses for these are
+   * inconsistent, and an `.obj` may even come as `text/*`. */
+  const modelFormat = modelFormatOf(file.name);
+  const isText = !deckView && file.kind.startsWith("text/") && !modelFormat;
   /** An HTML file: drawn in the viewer with its scripts off (Source shows
    * its text), and opened in the browser's tab as a sandboxed page. */
   const html = isText && isHtmlPage(file);
@@ -253,7 +324,18 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
   const [picture, setPicture] = useState<{ url: string; state: "loaded" | "failed" } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const pictureState = picture?.url === url ? picture.state : "loading";
-  const settled = !showsImage || pictureState !== "loading";
+  // A model's own state, by its URL: ready once drawn, or why it was not.
+  const [model, setModel] = useState<{ url: string; failure?: ModelFailure } | null>(null);
+  const modelFailure = model?.url === url ? model.failure : undefined;
+  /** Past the phone's byte cap for its format (tighter than `viewLimits`),
+   * a model is never fetched: it is named, with Save. */
+  const modelTooBig = !!modelFormat && file.size > modelByteCap(modelFormat, "phone");
+  const drawsModel = !!modelFormat && limits.show && !modelTooBig;
+  const showsModel = drawsModel && !modelFailure;
+  const modelState = model?.url === url ? (model.failure ? "failed" : "ready") : "loading";
+  /** The drawn model's snapshot door, for Mark up (`ModelViewer`'s `onShooter`). */
+  const [shooter, setShooter] = useState<{ shoot: ModelShooter } | null>(null);
+  const settled = (!showsImage || pictureState !== "loading") && (!showsModel || modelState !== "loading");
   // The whole of a long text is read in here, not handed to the browser's
   // own tab: on an iPhone or iPad the installed app could not be got back to
   // from there. Only a text too big for that still goes out — where it can.
@@ -286,7 +368,7 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
   useEffect(() => clearPrint, []);
   // Fetch the bytes on opening, so a tap on Share shares at once rather than
   // after the radio — the button itself does not wait for them.
-  useEffect(() => { if (settled && shareable) prepare(file); }, [prepare, file, settled, shareable]);
+  useEffect(() => { if (settled && shareable && !deckView) prepare(file); }, [prepare, file, settled, shareable, deckView]);
   useEffect(() => {
     // Marking up, the arrow keys belong to the note being typed.
     if (!onStep || marking || (!previous && !next)) return;
@@ -409,6 +491,10 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
   const offlineMarks = !!offline && !!target && !target.startsWith("tab:");
   const canMarkHere = !!(markup || fresh || offlineMarks);
   const markable = canMarkHere && showsImage && markablePicture(file.kind);
+  /** A drawn 3D model: Mark up freezes its view as a picture (`MarkupView`'s
+   * `model`); the viewer stays mounted beneath, for the stage. */
+  const markableModel = canMarkHere && showsModel && !!modelFormat;
+  const modelMarking = marking && markableModel;
   const row = file.file_row;
   /** An outbox copy of a project file the drawer would list (`file_row`):
    * the PDF reader and Mark up open that file itself, through the drawer's
@@ -435,12 +521,14 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
   /** What Mark up (and a PDF's reader) shows: the project file, or the file. */
   const marked = shared ?? { scope, file, place: markup?.place ?? fresh?.place ?? offline?.place, folder: markup?.folder ?? fresh?.folder ?? offline?.folder, refresh: markup?.refresh ?? fresh?.refresh, legacyCopy: undefined };
   // Mark up and a PDF's reader are a `MarkupView`, which takes Back itself.
-  useBackLayer(onClose, !(marking && canMarkHere) && !isPdf);
+  useBackLayer(onClose, !(marking && canMarkHere) && !isPdf && !deckView);
   // Everything opened is kept for offline (`offline/keep.ts`): a picture or
   // text once on screen; a PDF from its reader's own fetch.
   const keepContext = { layerProject: target, place: marked.place, folder: marked.folder };
-  useKeepOpened(scope, file, !offline && !isPdf && settled && limits.save, keepContext);
+  // A model drawn here hands its own bytes over (`onBytes`): not read twice.
+  useKeepOpened(scope, file, !offline && !isPdf && !drawsModel && !deckView && settled && limits.save, keepContext);
   const keepPdf = offline ? undefined : (bytes: ArrayBuffer) => keepOpened(marked.scope, marked.file, bytes, keepContext);
+  const keepModel = offline ? undefined : (bytes: ArrayBuffer) => keepOpened(scope, file, bytes, keepContext);
   const offlineSource = offline && offlineUrl ? { bytes: offline.bytes, url: offlineUrl } : undefined;
   const offlineSend = offlineMarks ? () => false as const : undefined;
   /** Share… inside marking, where the head's actions are not shown. */
@@ -450,7 +538,14 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
     ready: sharing.ready === file.name,
     failed: sharing.failed === file.name,
   } : undefined;
-  if (marking && canMarkHere) {
+  // A deck is edited by the touch editor, which takes Back itself.
+  if (deckView && deck && "files" in scope) {
+    return <Suspense fallback={<div className="outbox-viewer" role="dialog" aria-modal="true" aria-label={file.name}><p className="outbox-viewer-status" role="status">{t("mobile.outbox.loading")}</p></div>}>
+      <DeckPhoneView projectId={scope.files} file={file} editable={deck.editable} onClose={onClose} onFallback={showText} headExtra={<DeckClickerEntry projectId={scope.files} deckName={file.name} deckToken={file.ref} />} />
+    </Suspense>;
+  }
+  // A model's Mark up is drawn over the viewer (below), not in place of it.
+  if (marking && canMarkHere && !modelFormat) {
     return <><MarkupView tabId={markup?.tabId} projectId={target} scope={marked.scope} file={marked.file} place={marked.place} folder={marked.folder}
       offline={offlineSource} onSend={markup?.onSend ?? offlineSend} newTab={fresh} agent={markup?.agent} model={markup?.model} pickModel={markup?.pickModel} dialog={markup?.dialog} refresh={marked.refresh} legacyCopy={marked.legacyCopy} toChat={markup?.toChat} onClose={() => setMarking(false)} share={shareWhileMarking} onSwitch={onSwitch} />{sizeAsk}</>;
   }
@@ -489,6 +584,7 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
     {t(sharing.ready === file.name ? "mobile.outbox.shareReady" : strands ? "mobile.outbox.saveOrShare" : "mobile.outbox.share")}
   </button>;
   const actions = <>
+    {markableModel && <button className="outbox-action" disabled={modelState !== "ready"} onClick={() => setMarking(true)} aria-label={t("mobile.markup.openFile", { name: sentName(file) })}>{t("mobile.markup.open")}</button>}
     {html && <button className="outbox-action" aria-pressed={htmlSource} onClick={() => setHtmlSource((source) => !source)}>{t(htmlSource ? "mobile.outbox.html.preview" : "mobile.outbox.html.source")}</button>}
     {canOpenPage && <button className="outbox-action" disabled={text === null && !failure} onClick={openInBrowser} aria-label={t("mobile.outbox.html.openFile", { name: sentName(file) })}>{t("mobile.outbox.html.open")}</button>}
     {markable && <button className="outbox-action" onClick={() => setMarking(true)} aria-label={t("mobile.markup.openFile", { name: sentName(file) })}>{t("mobile.markup.open")}</button>}
@@ -506,7 +602,7 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
       newTab={fresh} agent={markup?.agent} model={markup?.model} pickModel={markup?.pickModel} dialog={markup?.dialog} toChat={markup?.toChat} refresh={marked.refresh} scope={marked.scope} file={marked.file} legacyCopy={marked.legacyCopy} onClose={onClose}
       startMarking={startMarking} paned={paned} reader={{ actions, alert: sharing.failed === file.name ? t("mobile.outbox.shareError") : undefined }} share={shareWhileMarking} onSwitch={onSwitch} />{sizeAsk}</>;
   }
-  return <div className={`outbox-viewer${isText ? " outbox-text-sheet" : ""}${paned ? " paned" : ""}`} role="dialog" aria-modal={!paned} aria-label={sentName(file)}>
+  return <><div className={`outbox-viewer${isText ? " outbox-text-sheet" : ""}${paned ? " paned" : ""}${modelMarking ? " outbox-viewer-behind" : ""}`} role="dialog" aria-modal={!paned} aria-label={sentName(file)} aria-hidden={modelMarking || undefined}>
     <div className="outbox-viewer-head">
       <button className="sheet-close" onClick={onClose} aria-label={t("mobile.outbox.close")}><CloseIcon size="1em" /></button>
       <div className="outbox-viewer-title">
@@ -515,8 +611,10 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
           {stepping && `${t("mobile.outbox.position", { index: index + 1, count: steps.length })} · `}{formatBytes(file.size)}
           {((stepping && isUntested("mobile.outbox.step")) || (isImage && isUntested("mobile.outbox.zoom"))
             || (isText && file.size > INLINE_LIMIT && isUntested("mobile.outbox.wholeText"))
-            || (!isText && !showsImage && !showsMedia && isUntested("mobile.outbox.noPreview"))
+            || (!isText && !showsImage && !showsMedia && !showsModel && isUntested("mobile.outbox.noPreview"))
             || (showsMedia && isUntested("mobile.outbox.media"))
+            || (showsModel && isUntested("mobile.outbox.model"))
+            || (markableModel && isUntested("mobile.markup.model3d"))
             || (html && isUntested("mobile.outbox.html")))
             && <span className="untested">{t("mobile.outbox.untested")}</span>}
         </small>
@@ -552,7 +650,14 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
       {file.kind.startsWith("video/")
         ? <video src={url} controls playsInline preload="metadata" aria-label={sentName(file)} onError={() => setBroken(url)} />
         : <audio src={url} controls preload="metadata" aria-label={sentName(file)} onError={() => setBroken(url)} />}
-    </div> : <div className="outbox-no-preview">
+    </div> : showsModel && modelFormat ? <Suspense fallback={<div className="outbox-viewer-stage"><p className="outbox-viewer-status" role="status">{t("mobile.outbox.loading")}</p></div>}>
+      {(() => {
+        const ModelViewer = modelViewer();
+        return <ModelViewer key={attempt} url={url} format={modelFormat} bytes={offline?.bytes} onBytes={keepModel}
+          onReady={() => setModel({ url })} onFailed={(failure) => setModel({ url, failure })}
+          paused={modelMarking} onShooter={(shoot) => setShooter(shoot ? { shoot } : null)} />;
+      })()}
+    </Suspense> : <div className="outbox-no-preview">
       {/* A kind the phone cannot draw (an office file, an archive, a film it
           cannot play), or one too large to be handed over: named, with Save
           where it can. */}
@@ -560,12 +665,20 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
       <strong>{sentName(file)}</strong>
       <small>{formatBytes(file.size)}</small>
       <p>{tooLarge ? t("mobile.outbox.tooLarge")
+        : modelFormat && (modelFailure || modelTooBig) ? modelReason(t, modelFailure ?? { code: "too_large", bytes: file.size, byteLimit: modelByteCap(modelFormat, "phone") })
         : (isImage || file.kind === "application/pdf") && !limits.show ? t("mobile.outbox.tooLargeToShow")
         : t("mobile.outbox.noPreview")}</p>
+      {/* The core's own words (a loader's message), as plain text only. */}
+      {modelFailure && modelDetail(modelFailure) && <small>{modelDetail(modelFailure)}</small>}
+      {(modelFailure?.code === "fetch_failed" || modelFailure?.code === "chunk_failed") && <button className="outbox-action"
+        onClick={() => { setModel(null); setAttempt((n) => n + 1); }}>{t("mobile.app.retry")}</button>}
       {!tooLarge && (strands ? shareable && shareButton
         : <a className="outbox-action" href={saveUrl} download={sentName(file)}>{t("mobile.outbox.save")}</a>)}
     </div>}
     {sizeAsk}
     {pageAsk}
-  </div>;
+  </div>
+  {modelMarking && <MarkupView tabId={markup?.tabId} projectId={target} scope={marked.scope} file={marked.file} place={marked.place} folder={marked.folder}
+    offline={offlineSource} onSend={markup?.onSend ?? offlineSend} newTab={fresh} agent={markup?.agent} model={markup?.model} pickModel={markup?.pickModel} dialog={markup?.dialog} refresh={marked.refresh} legacyCopy={marked.legacyCopy} toChat={markup?.toChat}
+    onClose={() => setMarking(false)} share={shareWhileMarking} onSwitch={onSwitch} modelMarkup={{ shoot: shooter?.shoot ?? null }} />}</>;
 }

@@ -53,7 +53,10 @@ export function CockpitIndicator() {
       >
         <CockpitGlyph className="cockpit-indicator-icon" />
         {badge.total > 0 && (
-          <span className={"cockpit-indicator-badge" + (badge.asking > 0 ? " asking" : "")} aria-hidden="true">
+          <span
+            className={"cockpit-indicator-badge" + (badge.asking + badge.agentAsks > 0 ? " asking" : "")}
+            aria-hidden="true"
+          >
             {badge.total > 99 ? "99+" : badge.total}
           </span>
         )}

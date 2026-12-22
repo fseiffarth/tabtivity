@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { useT } from "../../lib/i18n";
 import { wrapStep } from "../../lib/wrapStep";
 import { dockModel, type DockAgent } from "../../lib/agents/subagentDock";
@@ -65,6 +65,23 @@ export function ReaderSubagentDock({ working, agents, phases = false, earlier, a
     if (!selectedKey || !active) return;
     navRef.current?.querySelector<HTMLElement>(".terminal-reader-agent-pill.selected")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [selectedKey, active]);
+
+  // The list opens up from the done pill; in a short chat the dock sits high
+  // in it, so the list opens down when the chat above has no room for it.
+  const listRef = useRef<HTMLDivElement>(null);
+  const [listBelow, setListBelow] = useState(false);
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!listShown || !list) {
+      setListBelow(false);
+      return;
+    }
+    const scroller = list.closest(".terminal-reader-list");
+    if (!scroller || list.classList.contains("below")) return;
+    const room = scroller.getBoundingClientRect();
+    const at = list.getBoundingClientRect();
+    if (at.top < room.top && room.bottom - at.bottom > at.height) setListBelow(true);
+  }, [listShown]);
 
   // A click elsewhere or Esc closes the list; Esc hands the focus back to
   // whatever opened it.
@@ -173,7 +190,7 @@ export function ReaderSubagentDock({ working, agents, phases = false, earlier, a
                 </button>
               )}
               {listShown && (
-                <div id={listId} className="terminal-reader-subagent-list" onKeyDown={(event) => {
+                <div ref={listRef} id={listId} className={listBelow ? "terminal-reader-subagent-list below" : "terminal-reader-subagent-list"} onKeyDown={(event) => {
                   if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
                   event.preventDefault();
                   const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];

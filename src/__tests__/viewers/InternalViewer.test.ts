@@ -75,6 +75,17 @@ describe("internalViewerFor", () => {
     expect(internalViewerFor(file("icon.svg", ".svg"), new Set(["html"]))).toBeNull();
   });
 
+  it("maps 3D model files to the model viewer, and falls back to the external app when it is off", () => {
+    for (const ext of [".stl", ".obj", ".ply", ".glb", ".3mf"]) {
+      expect(internalViewerFor(file(`part${ext}`, ext))).toBe("model");
+    }
+    expect(internalViewerFor(file("PART.STL", ".STL"))).toBe("model");
+    // .gltf points at separate buffers: not one of ours.
+    expect(internalViewerFor(file("scene.gltf", ".gltf"))).toBeNull();
+    // Binary bytes: no text fallback when the viewer is opted out.
+    expect(internalViewerFor(file("part.stl", ".stl"), new Set<InternalViewer>(["model"]))).toBeNull();
+  });
+
   it("maps audio/video to the media player", () => {
     expect(internalViewerFor(file("song.mp3", ".mp3"))).toBe("media");
     expect(internalViewerFor(file("clip.mp4", ".mp4"))).toBe("media");

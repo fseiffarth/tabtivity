@@ -3,6 +3,8 @@ import { ViewerHeader } from "./fileViewer/ViewerHeader";
 import { useReadonlyFile } from "./fileViewer/editableFile";
 import { useViewerState } from "./fileViewer/viewerState";
 import { openMarkdownTarget } from "./fileViewer/openLinked";
+import { useOpenFolderLink } from "./fileViewer/textPathLinks";
+import { useFileScope } from "../../lib/files/fileAccess";
 import { escapeHtml } from "../../lib/textSafety";
 import { renderMarkdown } from "../../lib/viewers/markdown";
 import { onMarkdownLinkClick } from "../../lib/viewers/markdownLinks";
@@ -39,6 +41,8 @@ export function NotebookView({
   useViewerState(tabKey);
 
   const { content, error, loaded } = useReadonlyFile(path);
+  const scope = useFileScope();
+  const openFolder = useOpenFolderLink(path, scope);
 
   // Parse once per content load; guard a malformed notebook so a parse failure
   // shows an error state rather than crashing the pane. `parseNotebook` is itself
@@ -65,7 +69,7 @@ export function NotebookView({
       <div
         className="notebook-viewer-body"
         onClick={(e) =>
-          onMarkdownLinkClick(e, { basePath: path, open: openMarkdownTarget(tabKey, path) })
+          onMarkdownLinkClick(e, { basePath: path, open: openMarkdownTarget(tabKey, path, openFolder) })
         }
       >
         {error != null ? (

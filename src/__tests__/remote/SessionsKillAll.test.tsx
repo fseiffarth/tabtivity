@@ -2,7 +2,8 @@
  * The Sessions view's per-machine "Kill all" and "Kill closed": one confirm,
  * then a kill for exactly the rows that machine's group lists (all, or those
  * with no owning tab and no attached client) — never the other machine's, and
- * every killed row drops from the shared list once its kill lands.
+ * every killed row drops from the shared list once its kill lands. The bulk
+ * kills sit in the view's `.sp-foot`, out of the scrolling list.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, act, fireEvent, within } from "@testing-library/react";
@@ -97,7 +98,7 @@ describe("Sessions view: kill all per machine", () => {
     await within(primary).findByText("a");
 
     await act(async () => {
-      fireEvent.click(within(primary).getByRole("button", { name: "Kill all sessions on gpu.example" }));
+      fireEvent.click(screen.getByRole("button", { name: "Kill all sessions on gpu.example" }));
     });
     const dialog = await screen.findByRole("dialog");
     expect(dialog.textContent).toContain("2");
@@ -120,7 +121,7 @@ describe("Sessions view: kill all per machine", () => {
     const worker = await screen.findByRole("region", { name: /worker/ });
     await within(worker).findByText("c");
     await act(async () => {
-      fireEvent.click(within(worker).getByRole("button", { name: "Kill all sessions on worker" }));
+      fireEvent.click(screen.getByRole("button", { name: "Kill all sessions on worker" }));
     });
     const dialog = await screen.findByRole("dialog");
     await act(async () => {
@@ -136,7 +137,7 @@ describe("Sessions view: kill all per machine", () => {
     const primary = await screen.findByRole("region", { name: /gpu\.example/ });
     await within(primary).findByText("a");
     await act(async () => {
-      fireEvent.click(within(primary).getByRole("button", { name: "Kill closed sessions on gpu.example" }));
+      fireEvent.click(screen.getByRole("button", { name: "Kill closed sessions on gpu.example" }));
     });
     const dialog = await screen.findByRole("dialog");
     await act(async () => {
@@ -148,5 +149,23 @@ describe("Sessions view: kill all per machine", () => {
     expect(kills).toEqual(["primary/b"]);
     const rows = useHostSessionsStore.getState().byProject[PID].map((r) => `${r.hostId}/${r.session.name}`);
     expect(rows.sort()).toEqual(["primary/a", "w1/c"]);
+  });
+
+  it("keeps the bulk kills in the view's foot, one row per machine, and the title row names the count", async () => {
+    await act(async () => {
+      render(<SidePanel open={true} />);
+    });
+    const primary = await screen.findByRole("region", { name: /gpu\.example/ });
+    await within(primary).findByText("a");
+    const foot = document.querySelector(".sessions-view")!.parentElement!.querySelector(".sp-foot")!;
+    expect(foot).not.toBeNull();
+    expect(foot.closest(".sessions-view")).toBeNull();
+    const buttons = [...foot.querySelectorAll("button")].map((b) => b.textContent);
+    expect(buttons).toEqual([
+      "End sessions without a tab", "End all…",
+      "End sessions without a tab", "End all…",
+    ]);
+    expect(within(primary).queryByRole("button", { name: /Kill all sessions/ })).toBeNull();
+    expect(document.querySelector(".sessions-view .sp-toolbar")!.textContent).toContain("3 live on 2 machines");
   });
 });

@@ -277,6 +277,7 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("agent_session_export_write", Core),
     ("agent_cli_handoff_prepare", Core),
     ("agent_tab_artifact", Core),
+    ("agent_tab_step_output", Core),
     ("agent_transcript_unwatch", Core),
     ("agent_tab_undo_clear", Core),
     ("agent_tab_resume_pinned", Core),
@@ -865,7 +866,10 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("open_presenter_window", Client),
     ("presenter_inhibit_sleep", Client),
     ("presenter_next_monitor", Client),
+    ("presenter_park_talks", Client),
     ("presenter_release_sleep", Client),
+    ("presenter_swap_screens", Client),
+    ("presenter_unpark_talks", Client),
     ("presenting_state", Client),
     ("privacy_curtain_set", Client),
     // commands/printing.rs

@@ -24,6 +24,7 @@ import { useTapHolds } from "../newTabDefault";
 import { useModalFocus } from "../modalFocus";
 import { useMediaQuery } from "../useMediaQuery";
 import { useDocumentScanner } from "../scan/useDocumentScanner";
+import { modelFormatOf } from "../../../shared/model3d/formats";
 
 /** One folder on the way down: its sealed token (none for the project root)
  * and the name the reader tapped. */
@@ -1049,7 +1050,7 @@ export function FilesLibrary({ projectId, label, onClose, markup: markupOffer, s
     if (entry.kind === "dir") actions.push({ key: "color", label: t("mobile.files.item.color"), run: () => setSheet({ kind: "color", place: savedPlace(item), name: entry.name }) });
     if (hit) actions.push({ key: "show", label: t("mobile.files.item.show"), run: () => showHit(hit) });
     if (saved) actions.push({ key: "show", label: t("mobile.files.item.show"), run: () => showSaved(saved) });
-    if ((markup || showTab) && markable(entry.kind)) {
+    if ((markup || showTab) && (markable(entry.kind) || modelFormatOf(entry.name))) {
       actions.push({ key: "markup", label: t("mobile.markup.open"), run: () => saved ? openSaved(saved, true) : open(entry, at, true) });
     }
     if (entry.kind === "dir" && !onHost && !saved) {
@@ -1067,7 +1068,8 @@ export function FilesLibrary({ projectId, label, onClose, markup: markupOffer, s
   const place = placeOf(trail);
   const viewer = fileOpen && <OutboxViewer key={fileOpen.ref} scope={scope} file={fileOpen} pictures={pictures} startMarking={markOnOpen} paned={paned}
     onStep={(next) => { setMarkOnOpen(false); setFileOpen(next); }} onClose={() => setFileOpen(null)}
-    markup={markup && { ...markup, projectId, place, folder: here.token, refresh }} newTab={showTab && { projectId, place, folder: here.token, refresh, show: showTab, linked }} />;
+    markup={markup && { ...markup, projectId, place, folder: here.token, refresh }} newTab={showTab && { projectId, place, folder: here.token, refresh, show: showTab, linked }}
+    deck={!onHost && !searching && !showRecents && listing?.decks ? { editable: listing.uploads === true } : undefined} />;
 
   const openLabel = (entry: ProjectFileEntry) =>
     entry.kind === "dir" ? t("mobile.files.openFolder", { name: entry.name }) : t("mobile.files.openFile", { name: entry.name });

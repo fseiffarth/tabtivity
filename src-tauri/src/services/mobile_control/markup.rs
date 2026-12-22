@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{files, inbox, markup_pdf, outbox};
 use crate::services::markup_rounds::{self, NoUndo};
+use crate::services::markups::{is_model_name, ModelView};
 
 /// The request body's ceiling — handwriting is many points, but vectors, not
 /// pictures (the layers went up through the inbox already).
@@ -414,6 +415,11 @@ pub struct MarkupRequest {
     /// names its handle.
     #[serde(skip)]
     pub handle: Option<String>,
+    /// The camera of a 3D model's view (`services::markups::ModelView`), set
+    /// by the caller from the markup object (or this Submit's own change)
+    /// after resolving it, never read from the wire: the prompt words it.
+    #[serde(skip)]
+    pub view: Option<ModelView>,
 }
 
 /// Why a submit was refused, as the phone's wire code.
@@ -621,6 +627,16 @@ impl ResolvedSource {
         }
     }
 
+    /// Whether the file is a 3D model, by its extension (`.stl .obj .ply
+    /// .glb .3mf`, any case): Mark up takes it as a picture of its view.
+    pub fn is_model(&self) -> bool {
+        let leaf = match self {
+            ResolvedSource::Files(rel) => rel.rsplit('/').next().unwrap_or_default(),
+            ResolvedSource::Outbox(name) => outbox::sent_name(name),
+        };
+        is_model_name(leaf)
+    }
+
     /// The name the marked copy is called after — the leaf's stem, without
     /// the send stamps an outbox leaf carries.
     fn stem(&self) -> String {
@@ -700,7 +716,7 @@ pub fn submit_in(
 ) -> Result<Submitted, MarkupError> {
     speakable(source)?;
     layers_present(inbox_root, request)?;
-    let (bytes, kind) = read_source(root, source)?;
+    let (bytes, kind) = read_or_probe_source(root, source)?;
     bake_and_prompt(root, inbox_root, source, request, send_back, bytes, kind, undo)
 }
 
@@ -736,6 +752,24 @@ fn layers_present(root: &Path, request: &MarkupRequest) -> Result<(), MarkupErro
     Ok(())
 }
 
+/// What the source is called when it is a 3D model: never read (a model may
+/// be far over `MAX_OUTBOX_FILE`); the Submit is the picture of its view.
+const MODEL_KIND: &str = "model/3d";
+
+/// [`read_source`], except that a 3D model is only looked for — it must be
+/// there as a plain file — and answers no bytes.
+fn read_or_probe_source(root: &Path, source: &ResolvedSource) -> Result<(Vec<u8>, &'static str), MarkupError> {
+    if !source.is_model() {
+        return read_source(root, source);
+    }
+    match source {
+        ResolvedSource::Files(rel) if files::exists(root, rel) => Ok((Vec::new(), MODEL_KIND)),
+        ResolvedSource::Files(_) => Err(MarkupError::Files(files::FilesError::NotFound)),
+        ResolvedSource::Outbox(name) if outbox::exists(root, name) => Ok((Vec::new(), MODEL_KIND)),
+        ResolvedSource::Outbox(_) => Err(MarkupError::Outbox(outbox::OutboxError::NotFound)),
+    }
+}
+
 fn read_source(root: &Path, source: &ResolvedSource) -> Result<(Vec<u8>, &'static str), MarkupError> {
     match source {
         ResolvedSource::Files(rel) => files::read(root, rel).map_err(MarkupError::Files),
@@ -756,7 +790,9 @@ fn bake_and_prompt(
     undo: Result<UndoTarget, NoUndo>,
 ) -> Result<Submitted, MarkupError> {
     let is_pdf = kind == "application/pdf";
-    let is_picture = kind.starts_with("image/");
+    let is_model = kind == MODEL_KIND;
+    // A model is marked as the picture of one view of it.
+    let is_picture = kind.starts_with("image/") || is_model;
     // A picture is one page with its composed copy; a PDF has no such copy.
     if !(is_pdf || is_picture)
         || (is_picture && (request.picture.is_none() || request.pages.len() != 1 || request.pages[0].n != 1))
@@ -814,6 +850,7 @@ fn bake_and_prompt(
         round: request.round.as_deref(),
         list_round: mode == Mode::List,
         send_back,
+        model: is_model.then_some(ModelBrief { view: request.view.as_ref() }),
     };
     let listing = listing(&parts);
     let prompt = prompt(&parts);
@@ -965,7 +1002,7 @@ pub fn submit_local(
     round: Option<String>,
 ) -> Result<Submitted, MarkupError> {
     let list = UndoRequest { mode: Mode::List, target: Err(NoUndo::Failed) };
-    submit_local_with_undo(root, path, pages, None, instruction, ask, round, None, list)
+    submit_local_with_undo(root, path, pages, None, instruction, ask, round, None, None, list)
 }
 
 /// What a desktop Submit asks of its undo: the mode its switch asked for and
@@ -993,6 +1030,7 @@ pub fn submit_local_with_undo(
     ask: Option<u8>,
     round: Option<String>,
     handle: Option<String>,
+    view: Option<ModelView>,
     undo: UndoRequest,
 ) -> Result<Submitted, MarkupError> {
     let source = resolve_local_source(root, path)?;
@@ -1024,8 +1062,12 @@ pub fn submit_local_with_undo(
         origin: Origin::Viewer,
         markup: None,
         handle,
+        view,
     };
     validate_body(&request)?;
+    if view.is_some_and(|view| !view.valid()) {
+        return Err(MarkupError::Invalid);
+    }
     let mut total = 0usize;
     for png in &layers {
         check_layer_png(png)?;
@@ -1038,11 +1080,15 @@ pub fn submit_local_with_undo(
         check_picture_png(png)?;
     }
     speakable(&source)?;
-    let (bytes, kind) = read_source(root, &source)?;
-    // A PDF bakes its own marked copy; a picture brings its composed one.
+    let (bytes, kind) = read_or_probe_source(root, &source)?;
+    // A PDF bakes its own marked copy; a picture (or a model's view) brings
+    // its composed one.
     let pdf = kind == "application/pdf" && picture_png.is_none();
     // Checked before the first write, as `bake_and_prompt` will again.
-    let picture = kind.starts_with("image/") && picture_png.is_some() && request.pages.len() == 1 && request.pages[0].n == 1;
+    let picture = (kind.starts_with("image/") || kind == MODEL_KIND)
+        && picture_png.is_some()
+        && request.pages.len() == 1
+        && request.pages[0].n == 1;
     if !(pdf || picture) {
         return Err(MarkupError::Unsupported);
     }
@@ -1086,6 +1132,27 @@ pub struct Prompt<'a> {
     /// button is the go-ahead, said in `LIST_GO_AHEAD`.
     pub list_round: bool,
     pub send_back: bool,
+    /// The source is a 3D model: the picture is a rendered view of it.
+    pub model: Option<ModelBrief<'a>>,
+}
+
+/// What the prompt says of a 3D model's view: the camera it was drawn from,
+/// when the markup recorded one.
+#[derive(Clone, Copy)]
+pub struct ModelBrief<'a> {
+    pub view: Option<&'a ModelView>,
+}
+
+/// The line that says the picture is a rendered view of the 3D model and
+/// from where: the prompt's, and the first of the round's listing.
+pub fn model_view_line(view: Option<&ModelView>) -> String {
+    match view {
+        Some(view) => format!(
+            "The picture is a rendered view of the 3D model, not the model's own contents; the marks are on that view. The view: {}.",
+            view.words()
+        ),
+        None => "The picture is a rendered view of the 3D model, not the model's own contents; the marks are on that view (its camera was not recorded).".into(),
+    }
 }
 
 /// The PDF's own words in double quotes, `"` and `\` escaped: a page whose
@@ -1279,7 +1346,11 @@ fn mark_lines(parts: &Prompt, pages: &[&MarkupPage]) -> Vec<String> {
 pub fn listing(parts: &Prompt) -> String {
     let mut pages: Vec<&MarkupPage> = parts.pages.iter().collect();
     pages.sort_by_key(|page| page.n);
-    mark_lines(parts, &pages).join("\n")
+    let mut lines = mark_lines(parts, &pages);
+    if let Some(model) = &parts.model {
+        lines.insert(0, model_view_line(model.view));
+    }
+    lines.join("\n")
 }
 
 /// The chat message: deterministic, English (it is read by the agent, not
@@ -1291,15 +1362,21 @@ pub fn listing(parts: &Prompt) -> String {
 /// line instead of reading pictures and the whole PDF first. The marked copy
 /// is named without `@` then, so it is not read unless needed.
 pub fn prompt(parts: &Prompt) -> String {
-    let what = if parts.picture { "picture" } else { "PDF" };
+    let what = if parts.model.is_some() { "model" } else if parts.picture { "picture" } else { "PDF" };
     let mut pages: Vec<&MarkupPage> = parts.pages.iter().collect();
     pages.sort_by_key(|page| page.n);
     let composed = !parts.picture && pages.iter().all(|page| page.composed);
     let some_composed = !parts.picture && pages.iter().any(|page| page.composed);
 
-    let mut head = vec![format!("I marked these changes by hand on `{}`.", parts.source)];
+    let mut head = vec![match &parts.model {
+        Some(_) => format!("I marked these changes by hand on a rendered view of the 3D model `{}`.", parts.source),
+        None => format!("I marked these changes by hand on `{}`.", parts.source),
+    }];
     if let Some(handle) = parts.markup {
         head.push(handle_line(handle, parts.source, parts.round));
+    }
+    if let Some(model) = &parts.model {
+        head.push(model_view_line(model.view));
     }
     let mut copy = Vec::new();
     match (parts.marked, parts.failure) {
@@ -1517,7 +1594,7 @@ mod tests {
     }
 
     fn request(source: MarkupSource, pages: Vec<MarkupPage>) -> MarkupRequest {
-        MarkupRequest { source, pages, picture: None, instruction: None, ask: None, round: None, mode: Mode::List, origin: Origin::Chat, markup: None, handle: None }
+        MarkupRequest { source, pages, picture: None, instruction: None, ask: None, round: None, mode: Mode::List, origin: Origin::Chat, markup: None, handle: None, view: None }
     }
 
     fn project() -> tempfile::TempDir {
@@ -1618,6 +1695,122 @@ mod tests {
         assert!(!done.prompt.contains(&root.to_string_lossy().to_string()), "no absolute path in the prompt");
     }
 
+    fn model_view() -> ModelView {
+        serde_json::from_value(serde_json::json!({
+            "v": 1, "position": [10, 12.5, -3], "target": [0, 0, 0], "up": "y", "mode": "wireframe", "cut": null,
+        }))
+        .unwrap()
+    }
+
+    fn model_request(source: MarkupSource, root: &Path) -> MarkupRequest {
+        let p1 = layer(root, "20261001-120000-part-p1-marked.png");
+        let mut req = request(source, vec![page(1, &p1)]);
+        req.picture = Some(layer(root, "20261001-120000-part-marked.png"));
+        req.view = Some(model_view());
+        req
+    }
+
+    #[test]
+    fn a_model_is_marked_as_the_picture_of_its_view_without_reading_its_bytes() {
+        let dir = project();
+        let root = dir.path();
+        // A 3D model is recognised by its extension in any case, and may be far
+        // over what a file read serves: only its presence is looked at.
+        for (name, len) in [("docs/part.stl", 20u64), ("docs/PART.Glb", outbox::MAX_OUTBOX_FILE + 1), ("docs/scan.ply", 3), ("docs/p.OBJ", 0)] {
+            fs::File::create(root.join(name)).unwrap().set_len(len).unwrap();
+            let source = ResolvedSource::Files(name.into());
+            assert!(source.is_model(), "{name}");
+            let req = model_request(MarkupSource::Files("tok".into()), root);
+            assert_eq!(validate(&req), Ok(()));
+            let done = submit(root, &source, &req, false).unwrap();
+            assert_eq!(done.marked, req.picture, "the picture with the marks is the marked copy: {name}");
+            assert!(done.prompt.starts_with(&format!("I marked these changes by hand on a rendered view of the 3D model `{name}`.")), "{}", done.prompt);
+            assert!(done.prompt.contains("camera at (10, 12.5, -3) looking at (0, 0, 0)"), "{}", done.prompt);
+            assert!(done.prompt.contains("Y axis up, drawn in wireframe") && !done.prompt.contains("cut by"), "{}", done.prompt);
+            assert!(done.prompt.contains(&format!("The picture with my marks drawn on it:\n@{}", done.marked.clone().unwrap())), "{}", done.prompt);
+            assert_eq!((done.mode, done.undo, done.no_undo), (Mode::List, None, None));
+            assert!(done.listing.lines().next().unwrap().starts_with("The picture is a rendered view of the 3D model"), "{}", done.listing);
+            assert!(done.listing.contains("camera at (10, 12.5, -3)"), "{}", done.listing);
+            assert_eq!(fs::metadata(root.join(name)).unwrap().len(), len, "the model is left alone");
+        }
+        // The answer to the agent when it must send the model back.
+        let mut req = model_request(MarkupSource::Files("tok".into()), root);
+        req.round = Some("r1".into());
+        let done = submit(root, &ResolvedSource::Files("docs/part.stl".into()), &req, true).unwrap();
+        assert!(done.prompt.contains("Once you have rebuilt the model, send it to me"), "{}", done.prompt);
+        assert!(done.prompt.contains("`m<mark>`, all on page 1") && done.prompt.contains("- m1: red pen mark"), "{}", done.prompt);
+        assert!(done.listing.lines().nth(1).unwrap().starts_with("- m1: red pen mark"), "{}", done.listing);
+    }
+
+    #[test]
+    fn a_model_in_the_outbox_works_too_and_a_missing_or_pictureless_one_is_refused() {
+        let dir = project();
+        let root = dir.path();
+        fs::create_dir_all(root.join(outbox::OUTBOX_DIR)).unwrap();
+        fs::write(root.join(outbox::OUTBOX_DIR).join("20261001-090000-part.stl"), b"solid x").unwrap();
+        let source = ResolvedSource::Outbox("20261001-090000-part.stl".into());
+        let req = model_request(MarkupSource::Outbox("20261001-090000-part.stl".into()), root);
+        let done = submit(root, &source, &req, false).unwrap();
+        assert!(done.prompt.contains(concat!("`.", crate::app_slug!(), "/outbox/20261001-090000-part.stl`")), "{}", done.prompt);
+        // Missing: not found, not unsupported.
+        let gone = ResolvedSource::Files("docs/missing.stl".into());
+        assert_eq!(submit(root, &gone, &req, false), Err(MarkupError::Files(files::FilesError::NotFound)));
+        let gone = ResolvedSource::Outbox("20261001-090000-nothing.stl".into());
+        assert_eq!(submit(root, &gone, &req, false), Err(MarkupError::Outbox(outbox::OutboxError::NotFound)));
+        // A model without its picture, or with more than one page, is no markup.
+        fs::write(root.join("docs/part.stl"), b"solid x").unwrap();
+        let source = ResolvedSource::Files("docs/part.stl".into());
+        let mut no_picture = model_request(MarkupSource::Files("tok".into()), root);
+        no_picture.picture = None;
+        assert_eq!(submit(root, &source, &no_picture, false), Err(MarkupError::Unsupported));
+        let mut two = model_request(MarkupSource::Files("tok".into()), root);
+        let second = layer(root, "20261001-120000-part-p2-marked.png");
+        two.pages.push(page(2, &second));
+        assert_eq!(submit(root, &source, &two, false), Err(MarkupError::Unsupported));
+        // A folder or a link named like a model is not a file to mark.
+        fs::create_dir_all(root.join("docs/dir.stl")).unwrap();
+        assert_eq!(
+            submit(root, &ResolvedSource::Files("docs/dir.stl".into()), &model_request(MarkupSource::Files("tok".into()), root), false),
+            Err(MarkupError::Files(files::FilesError::NotFound))
+        );
+    }
+
+    #[test]
+    fn a_model_in_apply_mode_runs_as_a_list_without_a_snapshot() {
+        let dir = project();
+        let root = dir.path();
+        fs::write(root.join("docs/part.stl"), b"solid x").unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let mut req = model_request(MarkupSource::Files("tok".into()), root);
+        req.mode = Mode::Apply;
+        let owner = markup_rounds::Owner::Desktop { project: "p".into() };
+        let undo = Ok(UndoTarget { state_dir: state.path(), owner });
+        let done = submit_with_undo(root, &ResolvedSource::Files("docs/part.stl".into()), &req, false, undo).unwrap();
+        assert_eq!((done.mode, done.undo, done.no_undo), (Mode::List, None, Some(NoUndo::NotPdf)));
+        assert_eq!(fs::read_dir(state.path()).unwrap().count(), 0, "no snapshot was begun");
+    }
+
+    #[test]
+    fn a_model_prompt_without_a_view_says_so_and_a_source_that_is_not_a_model_is_unchanged() {
+        let dir = project();
+        let root = dir.path();
+        fs::write(root.join("docs/part.stl"), b"solid x").unwrap();
+        let mut req = model_request(MarkupSource::Files("tok".into()), root);
+        req.view = None;
+        let done = submit(root, &ResolvedSource::Files("docs/part.stl".into()), &req, false).unwrap();
+        assert!(done.prompt.contains("its camera was not recorded"), "{}", done.prompt);
+        // The same picture sent for a PNG source reads as before.
+        fs::write(root.join("docs/plot.png"), PNG).unwrap();
+        let mut picture = model_request(MarkupSource::Files("tok".into()), root);
+        picture.view = Some(model_view());
+        let done = submit(root, &ResolvedSource::Files("docs/plot.png".into()), &picture, false).unwrap();
+        assert!(done.prompt.starts_with("I marked these changes by hand on `docs/plot.png`."), "{}", done.prompt);
+        assert!(!done.prompt.contains("3D model") && !done.listing.contains("3D model"), "{}", done.prompt);
+        // A name that only looks like one is no model.
+        assert!(!ResolvedSource::Files("docs/stl".into()).is_model() && !ResolvedSource::Files("docs/.stl".into()).is_model());
+        assert!(ResolvedSource::Outbox("20261001-090000-part.PLY".into()).is_model());
+    }
+
     #[test]
     fn an_unreadable_pdf_still_sends_the_layers() {
         let dir = project();
@@ -1691,7 +1884,7 @@ mod tests {
     #[test]
     fn the_prompt_is_deterministic_and_ordered() {
         let pages = vec![page(7, concat!(".", crate::app_slug!(), "/inbox/b.png")), page(3, concat!(".", crate::app_slug!(), "/inbox/a.png"))];
-        let parts = Prompt { markup: None, source: "docs/paper/draft.pdf", picture: false, marked: Some(concat!(".", crate::app_slug!(), "/inbox/m.pdf")), failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: None, origin: Origin::Chat, list_round: false, send_back: true };
+        let parts = Prompt { markup: None, source: "docs/paper/draft.pdf", picture: false, marked: Some(concat!(".", crate::app_slug!(), "/inbox/m.pdf")), failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: None, origin: Origin::Chat, list_round: false, send_back: true, model: None };
         let text = prompt(&parts);
         assert_eq!(text, prompt(&parts));
         assert_eq!(
@@ -1727,7 +1920,7 @@ mod tests {
             Mark::Text { color: Color::Black, at: [10.0, 600.0], size: 12.0, text: "hi".into() },
         ];
         let pages = vec![first];
-        let parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("r1"), origin: Origin::Chat, list_round: false, send_back: false };
+        let parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("r1"), origin: Origin::Chat, list_round: false, send_back: false, model: None };
         let text = prompt(&parts);
         // The key explains the styles only; colours carry no meaning.
         assert!(
@@ -1809,7 +2002,7 @@ mod tests {
             Anchor { mark: 6, how: How::On, words: "two words".into(), line: String::new() },
         ];
         let pages = vec![first];
-        let parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("r1"), origin: Origin::Chat, list_round: false, send_back: false };
+        let parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("r1"), origin: Origin::Chat, list_round: false, send_back: false, model: None };
         let text = prompt(&parts);
         assert!(
             text.contains(concat!(
@@ -1844,7 +2037,7 @@ mod tests {
         let mut seventh = page(7, concat!(".", crate::app_slug!(), "/inbox/b.png"));
         seventh.marks = vec![note("three")];
         let pages = vec![seventh, third];
-        let mut parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("abc123"), origin: Origin::Chat, list_round: false, send_back: false };
+        let mut parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("abc123"), origin: Origin::Chat, list_round: false, send_back: false, model: None };
         let text = prompt(&parts);
         // The unread stroke is listed by its place, pointing at the picture —
         // the views map `m<n>` to index n − 1 of the page's submitted marks.
@@ -1885,7 +2078,7 @@ mod tests {
             stroke(302.0, 300.0),
         ];
         let pages = vec![third];
-        let parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("abc123"), origin: Origin::Chat, list_round: false, send_back: false };
+        let parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("abc123"), origin: Origin::Chat, list_round: false, send_back: false, model: None };
         let text = prompt(&parts);
         assert!(
             text.contains(concat!(
@@ -2022,7 +2215,7 @@ mod tests {
     #[test]
     fn the_phone_instruction_replaces_the_default() {
         let pages = vec![page(1, concat!(".", crate::app_slug!(), "/inbox/a.png"))];
-        let mut parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: Some("  Fix only the typos.\nAsk me first.  "), ask: None, round: None, origin: Origin::Chat, list_round: false, send_back: false };
+        let mut parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: Some("  Fix only the typos.\nAsk me first.  "), ask: None, round: None, origin: Origin::Chat, list_round: false, send_back: false, model: None };
         let text = prompt(&parts);
         assert!(text.ends_with(&format!("Page 1: @.{}/inbox/a.png\nFix only the typos.\nAsk me first.\n{}", crate::app_slug!(), ASK_LINES[2])), "{text}");
         assert!(!text.contains(DEFAULT_INSTRUCTION));
@@ -2034,7 +2227,7 @@ mod tests {
     fn the_ask_dial_picks_its_line_after_the_instruction() {
         let pages = vec![page(1, concat!(".", crate::app_slug!(), "/inbox/a.png"))];
         for (stop, line) in ASK_LINES.iter().enumerate() {
-            let parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, round: None, ask: Some(stop as u8), origin: Origin::Chat, list_round: false, send_back: true };
+            let parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, round: None, ask: Some(stop as u8), origin: Origin::Chat, list_round: false, send_back: true, model: None };
             let text = prompt(&parts);
             assert!(text.contains(&format!("{DEFAULT_INSTRUCTION}\n{line}\n")), "{text}");
             assert_eq!(ASK_LINES.iter().filter(|other| text.contains(*other)).count(), 1, "one asking line per prompt");
@@ -2050,7 +2243,7 @@ mod tests {
     #[test]
     fn a_list_round_from_a_viewer_waits_for_the_button_not_a_reply() {
         let pages = vec![page(1, concat!(".", crate::app_slug!(), "/inbox/a.png"))];
-        let mut parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, round: None, ask: None, origin: Origin::Viewer, list_round: true, send_back: false };
+        let mut parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, round: None, ask: None, origin: Origin::Viewer, list_round: true, send_back: false, model: None };
         let viewer = prompt(&parts);
         assert!(viewer.ends_with(&format!("{}\n{LIST_GO_AHEAD}", ask_line(None, Origin::Viewer))), "{viewer}");
         // In the chat the reader sees a go-ahead asked there; an apply round asks for none.
@@ -2065,7 +2258,7 @@ mod tests {
     fn a_round_from_outside_the_chat_asks_only_through_markup_ask() {
         let pages = vec![page(1, concat!(".", crate::app_slug!(), "/inbox/a.png"))];
         for (stop, chat_line) in ASK_LINES.iter().enumerate() {
-            let mut parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, round: None, ask: Some(stop as u8), origin: Origin::Viewer, list_round: false, send_back: false };
+            let mut parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, round: None, ask: Some(stop as u8), origin: Origin::Viewer, list_round: false, send_back: false, model: None };
             let viewer = prompt(&parts);
             parts.origin = Origin::Chat;
             let chat = prompt(&parts);

@@ -626,6 +626,37 @@ describe(`${BRAND.display} Mobile — Antigravity 1.6.0, a waiting approval`, ()
   });
 });
 
+// Captured from 1.6.0 and 1.6.1 (Linux, the stub's `invoke_subagent` held 40 s
+// by `STUB:SLOW`) at 100 and 60 columns. While a subagent runs the footer gains
+// a count after the model: 1.6.0 `1 subagent(s)`, 1.6.1 `1 subagent · /agents`
+// (under about 50 columns it draws the model alone). The count made the
+// footer a fourth column, so the model chip went blank for the subagent's
+// length. 1.6.0's own run printed the same row shape, so this was an old gap.
+describe(`${BRAND.display} Mobile — Antigravity 1.6.0 and 1.6.1, a subagent running`, () => {
+  const model = { model: "Gemini 3.1 Pro", effort: "low" };
+  const rows = [
+    "? for shortcuts                                          Gemini 3.1 Pro · low · 1 subagent · /agents",
+    "? for shortcuts  Gemini 3.1 Pro · low · 1 subagent · /agents",
+    "? for shortcuts                                                 Gemini 3.1 Pro · low · 1 subagent(s)",
+    "? for shortcuts         Gemini 3.1 Pro · low",
+  ];
+
+  it("reads the model past the subagent count", () => {
+    for (const row of rows) expect(antigravityFooter(row)).toEqual(model);
+    expect(sessionStatus(capturedScreen(["  ● Agent(probe: Probe helper) · Gemini 3.1 Pro  Working · 15s", rows[0]]), LABEL)).toEqual(model);
+  });
+
+  it("cuts the count beside the Agent View's counter, either order, and a plural", () => {
+    expect(antigravityFooter("? for shortcuts       Gemini 3.1 Pro · low · 2 subagents · /agents · ⚑ 1 needs you · alt+[ agents")).toEqual(model);
+    expect(antigravityFooter("? for shortcuts       Gemini 3.1 Pro · low · ⚑ 1 needs you · alt+[ agents · 2 subagents · /agents")).toEqual(model);
+  });
+
+  it("names no model where the pane keeps only the hint and the count", () => {
+    expect(isAntigravityHintRow("esc to cancel   1 subagent · /agents")).toBe(true);
+    expect(antigravityFooter("esc to cancel   1 subagent · /agents")).toBeNull();
+  });
+});
+
 // Transcribed from a user's screenshot of 1.5.16 (not a pty capture): Enter
 // on a model the account's plan lacks leaves the dialog up, greys the row and
 // prints why under the list, with no effort slider.

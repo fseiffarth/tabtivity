@@ -4,7 +4,6 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useT } from "../../lib/i18n";
 import { useProjectsStore } from "../../stores/projects";
 import { useWindowsStore } from "../../stores/windows";
-import { ContextMenuPortal } from "../common/ContextMenuPortal";
 import { UntestedTag } from "../common/UntestedTag";
 
 /** One row of `detect_project_ides` (`commands::ide::IdeCandidate`). */
@@ -155,90 +154,6 @@ export function IdeMenuItems({ projectId, onClose }: Props) {
           </span>
         );
       })}
-    </>
-  );
-}
-
-/** Code-brackets glyph for the side panel's IDE button; `currentColor`. */
-function IdeIcon() {
-  return (
-    <svg
-      className="side-panel-mobile-btn-icon"
-      viewBox="0 0 16 16"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-hidden="true"
-    >
-      <path
-        d="M5.4 4.2L1.8 8l3.6 3.8M10.6 4.2L14.2 8l-3.6 3.8M9.1 2.6L6.9 13.4"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
-/**
- * The side panel header's "Open in IDE" button: absent for a project without
- * IDE markers. With one detected IDE whose program was found, a click opens
- * the project in it; otherwise (several IDEs, or a program to pick) the click
- * opens the same rows the pill menu shows. Right-click always opens the rows,
- * which is where the program is chosen or reset.
- */
-export function IdeHeaderButton({ projectId, projectName }: { projectId: string; projectName: string }) {
-  const t = useT();
-  const { ides, launch } = useProjectIdes(projectId);
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-
-  if (ides.length === 0) return null;
-
-  const only = ides.length === 1 && ides[0].exec ? ides[0] : null;
-  const openMenu = (el: HTMLElement) => {
-    const r = el.getBoundingClientRect();
-    setMenu({ x: r.left, y: r.bottom + 2 });
-  };
-
-  return (
-    <>
-      <button
-        type="button"
-        className="side-panel-mobile-btn side-panel-ide-btn"
-        aria-haspopup={only ? undefined : "menu"}
-        aria-label={t("projectFilesView.openInIdeAria", { name: projectName })}
-        title={
-          only
-            ? t("pill.openInIdeTitle", {
-              ide: only.displayName ?? only.label,
-              marker: only.markerPath,
-              exec: only.exec ?? "",
-            })
-            : t("projectFilesView.openInIdeMenuTitle", {
-              ides: ides.map((ide) => ide.displayName ?? ide.label).join(", "),
-            })
-        }
-        onClick={(e) => {
-          if (only) void launch(only);
-          else openMenu(e.currentTarget);
-        }}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          openMenu(e.currentTarget);
-        }}
-      >
-        <IdeIcon />
-      </button>
-      <UntestedTag id="projectFilesView.openInIde" />
-      {menu && (
-        <ContextMenuPortal x={menu.x} y={menu.y} onClose={() => setMenu(null)}>
-          <div className="context-menu-group">
-            <div className="context-menu-group-label">{t("projectFilesView.openInIdeGroup")}</div>
-            <IdeMenuItems projectId={projectId} onClose={() => setMenu(null)} />
-          </div>
-        </ContextMenuPortal>
-      )}
     </>
   );
 }

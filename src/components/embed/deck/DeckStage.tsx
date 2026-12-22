@@ -94,6 +94,8 @@ export interface DeckStageProps {
   /** The deck-wide footer, drawn under the objects so it reads as part of the
    *  plate rather than as something on the slide. Not selectable. */
   footer?: DeckObject | null;
+  /** The base page finished drawing on the stage's canvas. */
+  onPagePainted?: () => void;
 }
 
 type Gesture =
@@ -126,8 +128,12 @@ export function DeckStage({
   onEditObject,
   onTextChange,
   footer = null,
+  onPagePainted,
 }: DeckStageProps) {
   const t = useT();
+  /** Latest `onPagePainted`, so a new callback identity never re-renders the page. */
+  const onPagePaintedRef = useRef(onPagePainted);
+  onPagePaintedRef.current = onPagePainted;
   const hostRef = useRef<HTMLDivElement | null>(null);
   const pageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -188,7 +194,9 @@ export function DeckStage({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !doc || size.w <= 0) return;
-    return renderPage(doc, slide.anchor.page, canvas, size.w, size.h);
+    return renderPage(doc, slide.anchor.page, canvas, size.w, size.h, {
+      onPainted: () => onPagePaintedRef.current?.(),
+    });
   }, [doc, slide.anchor.page, size.w, size.h]);
 
   // --- geometry helpers --------------------------------------------------

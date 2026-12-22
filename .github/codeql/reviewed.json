@@ -200,14 +200,6 @@
     "reason": "The phone API's single body parse (every mobile_control/host.rs route calls it). serde_json builds only the concrete type the caller names: no type tag in the input selects a type and no code runs during the parse, so there is nothing to reach beyond a typed struct (most with deny_unknown_fields) or a serde_json::Value whose fields the route checks. Bodies are capped by the router's body limit; every route authenticates before parsing."
   },
   {
-    "path": "src-tauri/src/services/api/api_proxy.rs",
-    "line": 1915,
-    "source": "\"[api-proxy] {}\",",
-    "rule": "rust/cleartext-logging",
-    "sha256": "b5e23712083e430d14a6e21eb8200d12a29288ab40b6852716d604a3489b8897",
-    "reason": "Logs the refusal text for a loopback listener owned by another Unix user: a numeric uid and the upstream's host, neither a credential."
-  },
-  {
     "path": "src-tauri/src/services/local_runtime/tests.rs",
     "line": 489,
     "source": "assert!(!err.to_ascii_lowercase().contains(\"ollama\"), \"a runtime's refusal names no Ollama setting: {err}\");",
@@ -672,14 +664,6 @@
     "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints a computed cost estimate in dollars; no API key is involved."
   },
   {
-    "path": "src-tauri/src/commands/assistant.rs",
-    "line": 438,
-    "source": "assert!(crate::services::agent_session::is_uuid_shaped(&chat.uid), \"{}\", chat.uid);",
-    "rule": "rust/cleartext-logging",
-    "context_sha256": "a6aab4cc44df810792eb24dee86bcd57dd3224bad15f5d9cdb1dacf51b332cf1",
-    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints a freshly generated chat uid when the uuid-shape assertion fails; a uid is not a credential."
-  },
-  {
     "path": "src-tauri/src/services/local_runtime/host_bound_tests.rs",
     "line": 261,
     "source": "assert!(err.starts_with(TUNNEL_DOWN), \"{err}\");",
@@ -718,5 +702,13 @@
     "rule": "rust/cleartext-logging",
     "context_sha256": "6f6af33166682603db2937fab85238501ce36a8b1477a653c29ba88271b5cc03",
     "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints a made-up account name ('eve' plus filler) when the cleaning assertion fails; a Unix account name is not a credential."
+  },
+  {
+    "path": "src-tauri/src/services/api/api_proxy.rs",
+    "line": 1915,
+    "source": "eprintln!(\"[api-proxy] {refused}\");",
+    "rule": "rust/cleartext-logging",
+    "sha256": "fbe922f139d7e1614bfc083ee96967df04496ff60e55f9866265a49d46cbbe39",
+    "reason": "Logs the refusal text for a loopback listener owned by another Unix user: a numeric uid and the upstream's host, neither a credential."
   }
 ]

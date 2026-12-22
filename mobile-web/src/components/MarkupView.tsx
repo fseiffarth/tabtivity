@@ -34,8 +34,10 @@ import {
 import { openMarkupTab, useOpenedTabAgent } from "../markup/newTab";
 import { REDACT_KEY, REMARKS_KEY, adoptLegacyLayer, clearLayer, clearPending, clearUndo, fingerprintChanged, layerKey, loadLayer, loadPending, loadUndo, moveLayer, pendingKey, saveLayer, savePending, saveUndo, stale, stampOf, type Fingerprint, type SaveResult, type SaveStamp } from "../markup/store";
 import { createMarkupSync, type MarkupSync } from "../markup/sync";
+import { sameModelView } from "../../../shared/model3d/view";
+import { shotAsk, type ModelMarkup, type ModelShooter, type ModelShot } from "../markup/modelSnapshot";
 import { encodeChange, internSteps, type DecodedMarkup } from "../markup/wire";
-import { landing, newestRound, rememberCarry, roundCarry, viewRounds } from "../markup/object";
+import { landing, newestRound, type MarkupKind, rememberCarry, roundCarry, viewRounds } from "../markup/object";
 import { nextMarkup, tabStateOf } from "../markup/markupRows";
 import { caughtUp, nextChip, questionStops, type NextChip } from "../markup/nextChip";
 import { markupOpenOf, type MarkupOpen } from "../markup/openTarget";
@@ -158,6 +160,7 @@ const FAILURE_KEYS: Record<Failure, TranslationKey> = {
   fetch: "mobile.markup.failed.fetch",
   timeout: "mobile.markup.failed.timeout",
   picture: "mobile.markup.failed.picture",
+  model: "mobile.markup.failed.model",
 };
 
 /** Why a step of Submit failed, in the reader's words. */
@@ -400,7 +403,7 @@ type Gesture =
  * the new marks. Once the agent has finished, **Reload PDF** draws the file
  * as it is now (or its newer copy, `refresh`) under the same layer.
  */
-export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file: givenFile, place, folder, onSend, newTab, agent: givenAgent = "idle", model: givenModel, pickModel, dialog, refresh, onClose, reader, share, legacyCopy, toChat, startMarking = false, paned = false, offline, onBytes, onSwitch }: {
+export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file: givenFile, place, folder, onSend, newTab, agent: givenAgent = "idle", model: givenModel, pickModel, dialog, refresh, onClose, reader, share, legacyCopy, toChat, startMarking = false, paned = false, offline, onBytes, onSwitch, modelMarkup }: {
   tabId?: string;
   /** The project the file belongs to — the phone-side layer's key. */
   projectId?: string;
@@ -465,6 +468,11 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
    * head's file switcher and the Next chip's "Next: file" go through it.
    * Absent, neither is offered. */
   onSwitch?: (open: MarkupOpen) => void;
+  /** A 3D model's Mark up (`docs/model_markup_plan.md`): the file is the
+   * model, but what is marked is a frozen view of it, a picture the viewer's
+   * stage shoots (`shoot`; `null` until the stage is up). The marks go to the
+   * object as a `model` markup with that view, and Submit is the picture's. */
+  modelMarkup?: ModelMarkup;
 }) {
   const t = useT();
   /** The file shown — the host's, until a Reload finds a newer one. */
@@ -924,8 +932,13 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   messageRef.current = message;
   const readingRef = useRef(reading);
   readingRef.current = reading;
-  const kindRef = useRef<"pdf" | "image">(isPdf ? "pdf" : "image");
-  kindRef.current = isPdf ? "pdf" : "image";
+  const isModel = modelMarkup !== undefined;
+  const kindRef = useRef<MarkupKind>(isModel ? "model" : isPdf ? "pdf" : "image");
+  kindRef.current = isModel ? "model" : isPdf ? "pdf" : "image";
+  /** The snapshot the marks are drawn on, and the stage that shot it. */
+  const [shot, setShot] = useState<ModelShot | null>(null);
+  const shotRef = useRef<{ shot: ModelShot; by: ModelShooter } | null>(null);
+  const shoot = modelMarkup?.shoot ?? null;
   /** "Markup finished": the object ended by itself (its last marks approved,
    * finished elsewhere) — a toast, and a reader falls back to reading. */
   const endedHere = () => {
@@ -1109,6 +1122,29 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [object]);
 
+  // A model's snapshot: shot once the object is read and the stage is up — of
+  // the stored view at the stored page size while the object holds marks or a
+  // round is out (`shotAsk`), else of the stage's view as it is. Shot again
+  // when another device's marks bring another view, or the stage was made
+  // anew (the viewer reloaded). The picture is never stored.
+  useEffect(() => {
+    if (!isModel || !loaded || !shoot) return;
+    const ask = shotAsk(objectRef.current);
+    const have = shotRef.current;
+    if (have && have.by === shoot && (!ask.view || (sameModelView(have.shot.view, ask.view) && (!ask.size || (have.shot.size[0] === ask.size[0] && have.shot.size[1] === ask.size[1]))))) return;
+    let live = true;
+    shoot(ask.view, ask.size).then((next) => {
+      if (!live) { if (next) URL.revokeObjectURL(next.url); return; }
+      if (!next) { setFailure("model"); return; }
+      setFailure((was) => (was === "model" ? null : was));
+      shotRef.current = { shot: next, by: shoot };
+      setShot(next);
+    }, () => { if (live) setFailure("model"); });
+    return () => { live = false; };
+  }, [isModel, loaded, shoot, object, setFailure]);
+  // The snapshot's object URL is given back when another replaces it, and on close.
+  useEffect(() => () => { if (shot) URL.revokeObjectURL(shot.url); }, [shot]);
+
   /** Puts a layer to the store, after the saves before it and checked against
    * what this view last saw of the key's record (`saveLayer`'s `seen`): `null`
    * where saving is off for the key (its record could not be read, or the key
@@ -1181,7 +1217,10 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     if (!stamp && handed.current && handed.current.layer === present && handed.current.message === message) return;
     handed.current = { layer: present, message };
     pastOf.current.set(present, history.past);
-    sync.save({ layer: present, message, fingerprint: objectPrint, kind: kindRef.current, stamp });
+    // A model's view rides every draft: the sync writes it only while the
+    // object has none or another (never once marks hold it — then it is the
+    // stored one the snapshot was shot from).
+    sync.save({ layer: present, message, fingerprint: objectPrint, kind: kindRef.current, stamp, ...(shotRef.current ? { view: shotRef.current.shot.view } : {}) });
     // `history.past` moves with `present`: no dependency of its own.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, legacyPath, history.present, message, fingerprint]);
@@ -3475,13 +3514,14 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
         {!failure && <iframe key={generation} ref={frame} className="markup-frame" title="pdf" sandbox="allow-scripts" src={pdfFrameUrl()} />}
       </> : <div ref={pagesBox} className="markup-pages markup-picture" style={{ width: cssWidth, marginLeft: insetAt(zoom) }}>
         <div className="markup-page" style={sizes ? { width: cssWidth, height: cssWidth * sizes[0][1] / sizes[0][0] } : { width: cssWidth }}>
-          <img ref={pictureImage} src={url} alt={sentName(file)} draggable={false}
+          {isModel && !shot && !failure && <p className="markup-loading">{t("mobile.markup.loading")}</p>}
+          {(!isModel || shot) && <img ref={pictureImage} src={shot?.url ?? url} alt={sentName(file)} draggable={false}
             onLoad={(event) => {
               const { naturalWidth, naturalHeight } = event.currentTarget;
               if (naturalWidth > 0 && naturalHeight > 0) setSizes([[naturalWidth, naturalHeight]]);
               else setFailure("picture");
             }}
-            onError={() => setFailure("picture")} />
+            onError={() => setFailure("picture")} />}
           {sizes && layerCanvas(1, sizes[0])}
           {sizes && agentShown && tickLayer(1, sizes[0])}
           {sizes && noteEditor(1, sizes[0])}

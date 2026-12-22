@@ -28,6 +28,7 @@ import { newDropToken, probeDropTarget } from "../../lib/window/dropClaim";
 import { type FileEntry, type InternalViewer, internalViewerFor } from "../../lib/viewers/fileUtils";
 import { resolveMoveTarget, createSpringLoader, type ResolvedMoveTarget } from "../../lib/projects/fileMove";
 import { BRAND, NAMES } from "../../lib/brand";
+import { hoverFileDropZone, takeFileDropZone } from "../../lib/files/fileDropZones";
 
 // Native drag-out (tauri-plugin-drag) needs the OS drag-preview icon as a base64
 // PNG data URL (its icon field rejects a bare path), read synchronously inside
@@ -203,6 +204,8 @@ export function startEntryPointerDrag(
     .map((en) => ({ path: en.path, name: en.name, viewer: internalViewerFor(en, disabledViewerSet) ?? undefined }));
   const canDrop = isMultiDrag ? dragFiles.length > 0 : canTab;
   const draggedDirRels = dragEntries.filter((en) => en.is_dir).map(relForEntry);
+  // What a viewer's own drop zone is offered (`lib/files/fileDropZones`): files only.
+  const dropZonePaths = dragEntries.filter((en) => !en.is_dir).map((en) => en.path);
   // Ctrl held at the press → straight to the OS drag (export to another app).
   // The row arms HTML5 `draggable` while `ctrlHeld` (see renderEntry); its
   // onDragStart suppresses the broken WebKitGTK drag and hands off to the
@@ -315,6 +318,7 @@ export function startEntryPointerDrag(
     // The in-app drop targets are meaningless while the OS owns the drag.
     spring.cancel();
     setMoveTarget(null);
+    hoverFileDropZone(null, dropZonePaths);
     detached.hover(null, { x: 0, y: 0 }, entry.name);
     void beginNativeFileDrag(dragEntries.map((en) => en.path), endFromOs).then((started) => {
       // Refused (no pointer grab left, a backend without the command): the
@@ -472,6 +476,9 @@ export function startEntryPointerDrag(
       draggedDirRels,
     });
     setMoveTarget(resolved, resolved?.crossRoot ? moveEl : null);
+    // A viewer's drop zone under the pointer (a deck's slide rail); a folder
+    // target wins.
+    hoverFileDropZone(resolved ? null : { x, y }, dropZonePaths);
     // Spring-loading: hovering a folder row / crumb / ↑ of THIS tree navigates
     // there after a dwell, so the drag can reach folders the current listing
     // doesn't show. Same tree only — another tree's `load` is out of reach
@@ -516,6 +523,7 @@ export function startEntryPointerDrag(
     document.documentElement.removeEventListener("mouseleave", onDocumentLeave);
     spring.cancel();
     setMoveTarget(null);
+    takeFileDropZone();
     stopPoll?.();
     unlistenEnded?.();
     unlistenEnded = null;
@@ -544,6 +552,7 @@ export function startEntryPointerDrag(
     // file just stayed put). See git dfcb6e0, which introduced the read below
     // the cleanup() call.
     const moveTarget = moveTargetRef.current;
+    const dropZone = takeFileDropZone();
     cleanup();
     // A release on the row the drag began on still fires its click, which on
     // a folder would navigate into it. Swallow that one click.
@@ -566,6 +575,13 @@ export function startEntryPointerDrag(
       for (const de of dragEntries) {
         await moveEntryToFolder(relForEntry(de), de.name, moveTarget, de.path);
       }
+      return;
+    }
+    // Released over a viewer's own drop zone: the viewer takes the files, and
+    // no tab opens.
+    if (dropZone) {
+      useDragStore.getState().end();
+      dropZone.zone.drop(dropZone.target, dropZone.paths);
       return;
     }
     const d = useDragStore.getState().drag;

@@ -285,6 +285,7 @@ export function MarkupToggle({
   disabled,
   onToggle,
   endedNote = false,
+  title: pictureTitle,
 }: {
   marking: boolean;
   markup: PdfMarkup;
@@ -295,6 +296,9 @@ export function MarkupToggle({
   /** The markup ended by itself while marking (`useMarkupHost`): said beside
    *  the button until marking starts again. */
   endedNote?: boolean;
+  /** The words for the button's title where the host's file is not a PDF or a
+   *  plain picture (a frozen view of a 3D model). */
+  title?: TranslationKey;
 }) {
   const t = useT();
   const waits = !marking && markup.waiting;
@@ -303,7 +307,7 @@ export function MarkupToggle({
       ? "pdfMarkup.toggleArranged"
       : waits
         ? "markupObjects.toggleWaiting"
-        : markup.picture ? "pdfMarkup.picture.toggleTitle" : "pdfMarkup.toggleTitle";
+        : (pictureTitle ?? (markup.picture ? "pdfMarkup.picture.toggleTitle" : "pdfMarkup.toggleTitle"));
   return (
     <>
     <button

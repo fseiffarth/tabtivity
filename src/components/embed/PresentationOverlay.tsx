@@ -5,8 +5,11 @@ import { subscribeTauri } from "../../hooks/useTauriListener";
 import { usePresentationStore } from "../../stores/viewers/presentation";
 import { useT, type TranslationKey } from "../../lib/i18n";
 import { CloseIcon, TrashIcon } from "../common/icons/Icon";
-import { type LaserPoint, paintLaserFrame, paintStrokes } from "./laserPaint";
+import { type LaserLine, type LaserPoint, liveLaserLines, paintLaserFrame, paintStrokes } from "./laserPaint";
+import { FocusBlur } from "./deck/FocusBlur";
 import {
+  type InkBox,
+  type InkPoint,
   type InkStroke,
   type PresentInk,
   type PresentReady,
@@ -16,13 +19,18 @@ import {
 import {
   type InkBatcher,
   type Rect,
+  BOX_CLICK_PX,
+  boxFrom,
   createInkBatcher,
   findInkFrame,
   frameRectIn,
   onFrame,
   toFrame,
+  viewRect,
+  viewTransform,
   widthFrac,
   wirePoint,
+  zoomView,
 } from "../../lib/viewers/deck/ink";
 
 /**
@@ -34,8 +42,9 @@ import {
  *    Strokes live on a `<canvas>` in NORMALIZED (0..1) pane coordinates, so they
  *    rescale when the pane is resized rather than drifting off the content.
  *  - **Laser** — a glowing dot that follows the cursor with a short fading
- *    trail, drawn on its own transient canvas driven by rAF. Nothing it draws
- *    is kept; it exists only while the pointer moves.
+ *    trail, drawn on its own transient canvas driven by rAF. Holding the left
+ *    button draws a laser line that stays lit until the button comes up, then
+ *    fades out slowly (`laserPaint.ts`). Nothing it draws is kept.
  *
  * It is mounted ONCE by `FileViewerPane` over the chosen viewer, so no
  * per-viewer wiring is needed. When no tool is active the whole overlay is
@@ -53,9 +62,23 @@ import {
  * `AudienceInk`, so the room sees what the speaker points at (`deck/ink.ts`
  * has the geometry). Over an interstitial there is no slide: the laser shows on
  * the speaker's screen only and the marker does not draw.
+ *
+ * The deck presenter also gets two box tools. Drag a box on the slide with
+ * **Focus** and the slide outside it blurs (`FocusBlur`); with **Zoom** the box
+ * is magnified to fill the stage (`onZoom` hands the host the transform for its
+ * slide layer; strokes, laser and blur follow it through `slideRect`). A new
+ * drag replaces the box, a plain click with the tool removes it, and so do the
+ * next slide, Clear and Esc with no tool armed. Both boxes reach the room.
  */
 
-type Tool = "off" | "marker" | "laser";
+type Tool = "off" | "marker" | "laser" | "focus" | "zoom";
+
+/** A laser line, plus its id and slide-fraction copy for the audience window
+ *  (null: no slide was on screen when it began, so it stays on this screen). */
+interface OverlayLaserLine extends LaserLine {
+  id: number;
+  wire: InkPoint[] | null;
+}
 
 /** One completed marker stroke: it carries the color, width and opacity it was
  *  drawn WITH, so changing the menu never restyles marks already on the page. */
@@ -99,9 +122,12 @@ export interface PresentationOverlayProps {
   /** Deck presenter: changing it clears the marker strokes (the tool stays
    *  armed). The presenter passes the slide index. */
   resetKey?: string | number;
+  /** Deck presenter: the CSS transform (origin top-left) for the host's slide
+   *  layer while a Zoom box is set, null without one. */
+  onZoom?: (transform: string | null) => void;
 }
 
-export function PresentationOverlay({ mirrorTo, resetKey }: PresentationOverlayProps = {}) {
+export function PresentationOverlay({ mirrorTo, resetKey, onZoom }: PresentationOverlayProps = {}) {
   const t = useT();
   // Neither prop → the pane overlay, exactly as it always was.
   const deckMode = mirrorTo !== undefined || resetKey !== undefined;
@@ -114,6 +140,13 @@ export function PresentationOverlay({ mirrorTo, resetKey }: PresentationOverlayP
   const [alpha, setAlpha] = useState(MARKER_ALPHA);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [strokes, setStrokes] = useState<Stroke[]>([]);
+  // Deck only: the Focus and Zoom boxes (slide fractions), and the box being
+  // dragged (overlay px) for its outline.
+  const [focusBox, setFocusBox] = useState<InkBox | null>(null);
+  const [zoomBox, setZoomBox] = useState<InkBox | null>(null);
+  const [boxDrag, setBoxDrag] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
+  // Bumped when the slide's box moves while a box is set, to re-lay the blur.
+  const [, setLayoutTick] = useState(0);
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const markerRef = useRef<HTMLCanvasElement | null>(null);
@@ -128,6 +161,10 @@ export function PresentationOverlay({ mirrorTo, resetKey }: PresentationOverlayP
   // fading trail so the dot stays lit while the pointer is STILL; null once the
   // cursor leaves the pane.
   const laserPos = useRef<{ x: number; y: number } | null>(null);
+  // Laser lines on screen (pane-local px) and the one the held button draws.
+  const laserLines = useRef<OverlayLaserLine[]>([]);
+  const drawingLine = useRef<OverlayLaserLine | null>(null);
+  const lineId = useRef(0);
   const rafRef = useRef<number | null>(null);
   // Latest tool/strokes/color/width/alpha for callbacks that close over stale state.
   const toolRef = useRef(tool);
@@ -143,8 +180,23 @@ export function PresentationOverlay({ mirrorTo, resetKey }: PresentationOverlayP
   // Mirroring: the sender while an audience is linked, and the draft's id.
   const batcherRef = useRef<InkBatcher | null>(null);
   const draftId = useRef(0);
+  // Read by the slide geometry, which runs outside renders.
+  const zoomRef = useRef(zoomBox);
+  zoomRef.current = zoomBox;
+  const focusRef = useRef(focusBox);
+  focusRef.current = focusBox;
+  const onZoomRef = useRef(onZoom);
+  onZoomRef.current = onZoom;
+  const boxStart = useRef<{ x: number; y: number } | null>(null);
+  const clearBoxes = useCallback(() => {
+    zoomRef.current = null;
+    focusRef.current = null;
+    setZoomBox(null);
+    setFocusBox(null);
+  }, []);
 
   const active = tool !== "off";
+  const hasBox = focusBox !== null || zoomBox !== null;
 
   // ── Canvas sizing ─────────────────────────────────────────────────────────
   // Keep both canvases matched to the pane's pixel size (× DPR for crispness);
@@ -167,14 +219,31 @@ export function PresentationOverlay({ mirrorTo, resetKey }: PresentationOverlayP
     }
   }, []);
 
-  /** The slide's box in the overlay's CSS px (deck mode), or null when this
-   *  stop has no slide. The pane overlay never calls it. */
-  const slideRect = useCallback((): Rect | null => {
-    const root = rootRef.current;
-    const host = root?.parentElement;
+  /** The slide's laid-out box in the host (unzoomed) and the zoom on it. */
+  const slideLayout = useCallback(() => {
+    const host = rootRef.current?.parentElement;
     const frame = findInkFrame(host);
-    return host && frame ? frameRectIn(frame, host) : null;
+    if (!host || !frame) return null;
+    const base = frameRectIn(frame, host);
+    const z = zoomRef.current;
+    return { base, view: z ? zoomView(z, base, host.clientWidth, host.clientHeight) : null };
   }, []);
+
+  /** The slide's box as shown, in the overlay's CSS px (deck mode, zoom
+   *  applied), or null when this stop has no slide. The pane overlay never
+   *  calls it. */
+  const slideRect = useCallback((): Rect | null => {
+    const l = slideLayout();
+    return l ? viewRect(l.base, l.view) : null;
+  }, [slideLayout]);
+
+  /** Hand the host the zoom for its slide layer, and re-lay the blur. */
+  const syncView = useCallback(() => {
+    if (!deckModeRef.current) return;
+    const l = slideLayout();
+    onZoomRef.current?.(l ? viewTransform(l.view) : null);
+    if (zoomRef.current || focusRef.current) setLayoutTick((n) => n + 1);
+  }, [slideLayout]);
 
   const drawMarker = useCallback(() => {
     const c = markerRef.current;
@@ -216,11 +285,18 @@ export function PresentationOverlay({ mirrorTo, resetKey }: PresentationOverlayP
     if (!root || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => {
       sizeCanvases();
+      syncView();
       drawMarker();
     });
     ro.observe(root);
     return () => ro.disconnect();
-  }, [sizeCanvases, drawMarker]);
+  }, [sizeCanvases, drawMarker, syncView]);
+
+  // A new or removed Zoom box moves the slide, and the strokes with it.
+  useLayoutEffect(() => {
+    syncView();
+    drawMarker();
+  }, [zoomBox, syncView, drawMarker]);
 
   // Redraw the committed strokes whenever they change.
   useEffect(() => {
@@ -241,9 +317,13 @@ export function PresentationOverlay({ mirrorTo, resetKey }: PresentationOverlayP
     frameRo.current?.disconnect();
     frameRo.current = null;
     if (frame) {
-      frameRo.current = new ResizeObserver(() => drawMarker());
+      frameRo.current = new ResizeObserver(() => {
+        syncView();
+        drawMarker();
+      });
       frameRo.current.observe(frame);
     }
+    syncView();
     drawMarker();
   });
   useEffect(
@@ -266,8 +346,24 @@ export function PresentationOverlay({ mirrorTo, resetKey }: PresentationOverlayP
     drawing.current = null;
     strokesRef.current = [];
     setStrokes((prev) => (prev.length ? [] : prev));
+    // The boxes belong to the slide too; the zoom goes before the new slide paints.
+    if (zoomRef.current || focusRef.current) {
+      zoomRef.current = null;
+      focusRef.current = null;
+      setZoomBox(null);
+      setFocusBox(null);
+      onZoomRef.current?.(null);
+      batcherRef.current?.send({ kind: "view", focus: null, zoom: null });
+    }
     drawMarker();
     batcherRef.current?.send({ kind: "strokes", strokes: [] });
+    // A laser line belongs to the slide it was drawn over, like a stroke.
+    // (One still held keeps drawing — on this screen only.)
+    if (laserLines.current.length) {
+      laserLines.current = drawingLine.current ? [drawingLine.current] : [];
+      if (drawingLine.current) drawingLine.current.wire = null;
+      batcherRef.current?.send({ kind: "laserClear" });
+    }
   }, [resetKey, drawMarker]);
 
   // ── Mirroring to the audience window ──────────────────────────────────────
@@ -299,6 +395,7 @@ export function PresentationOverlay({ mirrorTo, resetKey }: PresentationOverlayP
       listen<PresentReady>(PRESENT_INK_READY, (e) => {
         if (e.payload.label === label) {
           batcher.send({ kind: "strokes", strokes: wireStrokes(strokesRef.current) });
+          batcher.send({ kind: "view", focus: focusRef.current, zoom: zoomRef.current });
         }
       }),
     );
@@ -316,14 +413,24 @@ export function PresentationOverlay({ mirrorTo, resetKey }: PresentationOverlayP
     batcherRef.current?.send({ kind: "strokes", strokes: wireStrokes(strokes) });
   }, [strokes, mirrorTo, wireStrokes]);
 
+  // Likewise every Focus/Zoom change. (The slide change's clear is sent by the
+  // reset itself, ahead of the projector moving on.)
+  useEffect(() => {
+    batcherRef.current?.send({ kind: "view", focus: focusBox, zoom: zoomBox });
+  }, [focusBox, zoomBox, mirrorTo]);
+
   // ── Laser animation ───────────────────────────────────────────────────────
   useEffect(() => {
     if (tool !== "laser") {
       if (trail.current.length || laserPos.current) {
         batcherRef.current?.laser(null, colorRef.current);
       }
+      const held = drawingLine.current;
+      if (held?.wire) batcherRef.current?.line(held.id, held.wire, true);
       trail.current = [];
       laserPos.current = null;
+      laserLines.current = [];
+      drawingLine.current = null;
       if (rafRef.current != null) {
         cancelAnimationFrame(rafRef.current);
         rafRef.current = null;
@@ -335,7 +442,11 @@ export function PresentationOverlay({ mirrorTo, resetKey }: PresentationOverlayP
     }
     const tick = () => {
       const c = laserRef.current;
-      if (c) trail.current = paintLaserFrame(c, trail.current, laserPos.current, colorRef.current, performance.now());
+      const now = performance.now();
+      laserLines.current = liveLaserLines(laserLines.current, now);
+      if (c) {
+        trail.current = paintLaserFrame(c, trail.current, laserPos.current, colorRef.current, now, 1, laserLines.current);
+      }
       rafRef.current = requestAnimationFrame(tick);
     };
     rafRef.current = requestAnimationFrame(tick);
@@ -370,19 +481,87 @@ export function PresentationOverlay({ mirrorTo, resetKey }: PresentationOverlayP
     const p = { x: e.clientX - r.left, y: e.clientY - r.top };
     laserPos.current = p;
     trail.current.push({ ...p, t: performance.now() });
+    const line = drawingLine.current;
+    if (line) line.pts.push(p);
     const batcher = batcherRef.current;
     if (batcher) {
       // The room sees the dot only while it is on the slide.
       const frame = slideRect();
       const f = frame ? toFrame(p.x, p.y, frame) : null;
       batcher.laser(f && onFrame(f) ? f : null, colorRef.current);
+      // A line runs on past the slide's edge, as a marker stroke does there.
+      if (line?.wire && f) {
+        line.wire.push(f);
+        batcher.line(line.id, line.wire, false);
+      }
     }
+  };
+
+  /** Left button down with the laser: start a line at the pointer. */
+  const startLaserLine = () => {
+    lineId.current += 1;
+    // In the deck the line crosses to the room only if it starts on a slide.
+    const line: OverlayLaserLine = {
+      id: lineId.current,
+      pts: [],
+      end: null,
+      wire: batcherRef.current && slideRect() ? [] : null,
+    };
+    drawingLine.current = line;
+    laserLines.current.push(line);
+  };
+
+  const endLaserLine = () => {
+    const line = drawingLine.current;
+    if (!line) return;
+    drawingLine.current = null;
+    line.end = performance.now();
+    if (line.wire) batcherRef.current?.line(line.id, line.wire, true);
+  };
+
+  /** Overlay-local px of a pointer event. */
+  const localPoint = (e: React.PointerEvent) => {
+    const r = rootRef.current!.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+
+  /** Focus/Zoom: the drag ended at `e`. A click removes that tool's box; a
+   *  drag sets (or replaces) it with the part of the slide it spans. */
+  const finishBox = (e: React.PointerEvent) => {
+    const start = boxStart.current;
+    boxStart.current = null;
+    setBoxDrag(null);
+    const which = toolRef.current;
+    if (!start || (which !== "focus" && which !== "zoom")) return;
+    const set = (b: InkBox | null) => {
+      if (which === "zoom") {
+        zoomRef.current = b;
+        setZoomBox(b);
+      } else {
+        focusRef.current = b;
+        setFocusBox(b);
+      }
+    };
+    const end = localPoint(e);
+    if (Math.abs(end.x - start.x) < BOX_CLICK_PX && Math.abs(end.y - start.y) < BOX_CLICK_PX) {
+      set(null);
+      return;
+    }
+    const frame = slideRect();
+    if (!frame) return;
+    const b = boxFrom(toFrame(start.x, start.y, frame), toFrame(end.x, end.y, frame));
+    if (b) set(b);
   };
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (toolRef.current === "off") return;
     (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
-    if (toolRef.current === "marker") {
+    if (toolRef.current === "focus" || toolRef.current === "zoom") {
+      if (e.button !== 0) return;
+      const p = localPoint(e);
+      boxStart.current = p;
+      setBoxDrag({ x0: p.x, y0: p.y, x1: p.x, y1: p.y });
+    } else if (toolRef.current === "marker") {
       const p = relPoint(e);
       if (!p) return;
       drawing.current = {
@@ -396,12 +575,17 @@ export function PresentationOverlay({ mirrorTo, resetKey }: PresentationOverlayP
       batcherRef.current?.draft(draftId.current, draftWire(drawing.current));
       drawMarker();
     } else if (toolRef.current === "laser") {
+      if (e.button === 0) startLaserLine();
       pushLaser(e);
     }
   };
 
   const onPointerMove = (e: React.PointerEvent) => {
-    if (toolRef.current === "marker") {
+    const start = boxStart.current;
+    if (start) {
+      const p = localPoint(e);
+      setBoxDrag({ x0: start.x, y0: start.y, x1: p.x, y1: p.y });
+    } else if (toolRef.current === "marker") {
       if (!drawing.current) return;
       const p = relPoint(e);
       if (!p) return;
@@ -413,7 +597,19 @@ export function PresentationOverlay({ mirrorTo, resetKey }: PresentationOverlayP
     }
   };
 
-  const onPointerUp = () => {
+  const onPointerUp = (e: React.PointerEvent) => {
+    finishBox(e);
+    endStroke();
+  };
+
+  const onPointerCancel = () => {
+    boxStart.current = null;
+    setBoxDrag(null);
+    endStroke();
+  };
+
+  const endStroke = () => {
+    endLaserLine();
     if (toolRef.current === "marker" && drawing.current) {
       const s = drawing.current;
       drawing.current = null;
@@ -458,25 +654,35 @@ export function PresentationOverlay({ mirrorTo, resetKey }: PresentationOverlayP
   // to keep Escape from ending the talk when all the speaker meant was to put the
   // laser away — see `stores/viewers/presentation` for why this cannot be a prop or a
   // context.
+  // A Focus or Zoom box on screen counts as armed too: Esc takes it away
+  // rather than ending the talk.
+  const armed = active || hasBox;
   useEffect(() => {
-    if (!active) return;
+    if (!armed) return;
     const { setArmed } = usePresentationStore.getState();
     setArmed(true);
     return () => setArmed(false);
-  }, [active]);
+  }, [armed]);
 
-  // Esc leaves the active tool (back to click-through) without closing the bar.
+  // Esc leaves the active tool (back to click-through) without closing the bar;
+  // with no tool armed it removes the Focus and Zoom boxes.
   useEffect(() => {
-    if (!active) return;
+    if (!armed) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setTool("off");
+      if (e.key !== "Escape") return;
+      if (toolRef.current !== "off") setTool("off");
+      else clearBoxes();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active]);
+  }, [armed, clearBoxes]);
 
   const undo = () => setStrokes((prev) => prev.slice(0, -1));
-  const clear = () => setStrokes([]);
+  const clear = () => {
+    setStrokes([]);
+    clearBoxes();
+  };
+  const shownSlide = deckMode && (focusBox || boxDrag) ? slideRect() : null;
 
   const showSwatches = open && (tool === "marker" || tool === "laser");
 
@@ -488,8 +694,21 @@ export function PresentationOverlay({ mirrorTo, resetKey }: PresentationOverlayP
       // (which re-enables pointer events on itself) stays clickable.
       style={{ pointerEvents: "none" }}
     >
+      {focusBox && shownSlide && <FocusBlur slide={shownSlide} box={focusBox} />}
       <canvas ref={markerRef} className="presentation-canvas" />
       <canvas ref={laserRef} className="presentation-canvas" />
+      {boxDrag && (
+        <div
+          className={`presentation-box-drag is-${tool}`}
+          aria-hidden="true"
+          style={{
+            left: Math.min(boxDrag.x0, boxDrag.x1),
+            top: Math.min(boxDrag.y0, boxDrag.y1),
+            width: Math.abs(boxDrag.x1 - boxDrag.x0),
+            height: Math.abs(boxDrag.y1 - boxDrag.y0),
+          }}
+        />
+      )}
       {active && (
         <div
           ref={captureRef}
@@ -497,7 +716,7 @@ export function PresentationOverlay({ mirrorTo, resetKey }: PresentationOverlayP
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
-          onPointerCancel={onPointerUp}
+          onPointerCancel={onPointerCancel}
           onPointerLeave={onPointerLeave}
           style={{ cursor: tool === "laser" ? "none" : "crosshair" }}
         />
@@ -531,6 +750,30 @@ export function PresentationOverlay({ mirrorTo, resetKey }: PresentationOverlayP
             >
               <LaserIcon />
             </button>
+            {deckMode && (
+              <>
+                <button
+                  className={`presentation-tool${tool === "focus" ? " on" : ""}`}
+                  title={t("presentationOverlay.focusTitle")}
+                  aria-label={t("presentationOverlay.focusTitle")}
+                  aria-pressed={tool === "focus"}
+                  onClick={() => setTool((cur) => (cur === "focus" ? "off" : "focus"))}
+                >
+                  <FocusIcon />
+                </button>
+                {onZoom && (
+                  <button
+                    className={`presentation-tool${tool === "zoom" ? " on" : ""}`}
+                    title={t("presentationOverlay.zoomTitle")}
+                    aria-label={t("presentationOverlay.zoomTitle")}
+                    aria-pressed={tool === "zoom"}
+                    onClick={() => setTool((cur) => (cur === "zoom" ? "off" : "zoom"))}
+                  >
+                    <ZoomIcon />
+                  </button>
+                )}
+              </>
+            )}
 
             {showSwatches && (
               <div className="presentation-swatches">
@@ -611,7 +854,7 @@ export function PresentationOverlay({ mirrorTo, resetKey }: PresentationOverlayP
               className="presentation-tool"
               title={t("presentationOverlay.clearTitle")}
               aria-label={t("presentationOverlay.clearTitle")}
-              disabled={strokes.length === 0}
+              disabled={strokes.length === 0 && !hasBox}
               onClick={clear}
             >
               <TrashIcon />
@@ -628,7 +871,11 @@ export function PresentationOverlay({ mirrorTo, resetKey }: PresentationOverlayP
               <CloseIcon />
             </button>
             <UntestedTag id="presentationOverlay.1" />
+            {tool === "laser" && <UntestedTag id="presentationOverlay.laserLine" />}
             {deckMode && <UntestedTag id="presentationOverlay.deck" />}
+            {deckMode && (tool === "focus" || tool === "zoom" || hasBox) && (
+              <UntestedTag id="presentationOverlay.focusZoom" />
+            )}
           </div>
         )}
       </div>
@@ -684,6 +931,24 @@ function SlidersIcon() {
       <circle cx="15" cy="6" r="2" fill="currentColor" />
       <circle cx="9" cy="12" r="2" fill="currentColor" />
       <circle cx="17" cy="18" r="2" fill="currentColor" />
+    </svg>
+  );
+}
+
+function FocusIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3" />
+      <rect x="8" y="8" width="8" height="8" rx="1.5" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+function ZoomIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="10.5" cy="10.5" r="6.5" />
+      <path d="M15.5 15.5L21 21M10.5 7.5v6M7.5 10.5h6" />
     </svg>
   );
 }

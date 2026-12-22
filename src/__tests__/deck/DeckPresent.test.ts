@@ -25,6 +25,8 @@ import {
   presentStateEvent,
   nextSlideOf,
   presenterLabel,
+  isSpeakerLabel,
+  speakerLabel,
   slideStopIndex,
   stepSlide,
   withFrom,
@@ -89,6 +91,16 @@ describe("window identity", () => {
     // window permissions by, and what the backend validates.
     expect(a.startsWith("present-")).toBe(true);
     expect(/^present-[A-Za-z0-9_-]+$/.test(a)).toBe(true);
+  });
+
+  it("names the speaker window after its audience window's hash", () => {
+    const path = "/home/x/talk.tabdeck.json";
+    const speaker = speakerLabel(path);
+    // Same hash: the backend closes `present-<hash>` when `present-spk-<hash>` dies.
+    expect(speaker).toBe(presenterLabel(path).replace("present-", "present-spk-"));
+    expect(isSpeakerLabel(speaker)).toBe(true);
+    expect(isSpeakerLabel(presenterLabel(path))).toBe(false);
+    expect(parsePresentParam(`?present=${speaker}`)).toBe(speaker);
   });
 
   it("accepts only a well-formed ?present= label", () => {

@@ -1273,6 +1273,64 @@ pub struct MobileMarkupAnswer {
     pub other: Option<String>,
 }
 
+/// What the phone's clicker may press: the five actions of the presenter's
+/// keys `Space`/`←` (build or slide), `↓`/`↑` (slide) and `B` (black screen).
+/// Never end, goto or the grid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PresentAction {
+    Next,
+    Prev,
+    NextSlide,
+    PrevSlide,
+    Black,
+}
+
+/// One talk a deck presenter runs, as the window publishes it and the phone's
+/// clicker reads it (camelCase on both hops). `id` is an opaque random id
+/// minted when the presenter mounted, `name` the deck's leaf name; `slide` /
+/// `total` count the talk's frames, `step` / `steps` the build step,
+/// `overlay` / `overlays` the Beamer overlay page, and `stop` is the stop
+/// index the phone echoes back as `from`. No path, no project id.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MobilePresentTalk {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    /// The deck file, as the window knows it. Window → sidecar only: the
+    /// sidecar matches it against the phone's deck token
+    /// (`deck::place_talks`) and never serializes it on.
+    #[serde(default, skip_serializing)]
+    pub path: Option<String>,
+    /// The deck's folder leaf, set by the sidecar only when two running talks
+    /// share a name, so the phone can tell them apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    #[serde(default)]
+    pub slide: u32,
+    #[serde(default)]
+    pub total: u32,
+    #[serde(default)]
+    pub step: u32,
+    #[serde(default)]
+    pub steps: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlays: Option<u32>,
+    #[serde(default)]
+    pub stop: u32,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub black: bool,
+    #[serde(default)]
+    pub elapsed_ms: u64,
+    #[serde(default)]
+    pub paused: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DesktopRequest {
@@ -1788,6 +1846,26 @@ pub enum DesktopRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         markup_id: Option<String>,
     },
+    /// The talks a deck presenter runs in the window for this project (the
+    /// phone's clicker, `docs/phone_deck_plan.md`): the presenter in the main
+    /// window or the speaker window publishes its state, the main window's
+    /// bridge answers from that. Answered `PresentState`; nothing path-shaped.
+    PresentState {
+        request_id: String,
+        project_id: String,
+    },
+    /// One clicker press for one talk of this project (`PresentAction`), with
+    /// the stop the phone saw (`from`) so a retry moves the talk one stop, not
+    /// two. Answered `Seen`, or `Error { code: "not_presenting" }` when the
+    /// talk is gone or belongs to another project.
+    PresentStep {
+        request_id: String,
+        project_id: String,
+        talk: String,
+        action: PresentAction,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<u32>,
+    },
     /// The desktop's installed Ollama models, their residency and the
     /// server's state (`lib/mobileLocalModels.ts`). Host-wide: no project or
     /// path is involved. Answered `LocalModels`; there is no headless answer.
@@ -2027,6 +2105,8 @@ impl DesktopRequest {
             | Self::MarkupAnswer { request_id, .. }
             | Self::MarkupDismiss { request_id, .. }
             | Self::MarkupAsks { request_id, .. }
+            | Self::PresentState { request_id, .. }
+            | Self::PresentStep { request_id, .. }
             | Self::LocalModels { request_id }
             | Self::Vpn { request_id }
             | Self::VpnMutate { request_id, .. }
@@ -2079,6 +2159,9 @@ impl DesktopRequest {
             // Polled every few seconds while a markup view or the Focus chat
             // is on screen; a wedged window just shows no card.
             Self::MarkupQuestions { .. } | Self::MarkupAsks { .. } => 3,
+            // A clicker press and the clicker's 1 s poll: a window that does
+            // not answer in a moment is as good as down for a remote.
+            Self::PresentState { .. } | Self::PresentStep { .. } => 3,
             // One SFTP stat per tracked file; the window then answers with
             // what it last knew.
             Self::SyncDiverged { .. } => 15,
@@ -2106,6 +2189,7 @@ impl DesktopRequest {
             Self::MoveLocation { .. } => 30,
             Self::AssistantModels { .. } => 28,
             Self::GitStates { .. } | Self::MarkupQuestions { .. } | Self::MarkupAsks { .. } => 2,
+            Self::PresentState { .. } | Self::PresentStep { .. } => 2,
             Self::SyncDiverged { .. } => 12,
             Self::SyncPreview { .. } | Self::SyncDiff { .. } => 25,
             Self::SyncResolve { .. } => 120,
@@ -2142,6 +2226,8 @@ impl DesktopRequest {
             | Self::EditHeldPrompt { .. }
             | Self::MarkupAnswer { .. }
             | Self::MarkupDismiss { .. }
+            // A clicker press changes what the presenter shows.
+            | Self::PresentStep { .. }
             | Self::MoveWorktree { .. }
             | Self::ResumeChat { .. }
             | Self::MoveLocation { .. }
@@ -2179,6 +2265,7 @@ impl DesktopRequest {
             | Self::AttachDesktopImage { .. }
             | Self::MarkupQuestions { .. }
             | Self::MarkupAsks { .. }
+            | Self::PresentState { .. }
             | Self::LocalModels { .. }
             | Self::Vpn { .. }
             | Self::CliOverview { .. }
@@ -2674,6 +2761,13 @@ pub enum DesktopResponse {
     MarkupAsks {
         #[serde(default)]
         projects: std::collections::BTreeMap<String, Vec<crate::services::markup_mcp::AskView>>,
+    },
+    /// Answers [`DesktopRequest::PresentState`]: the talks of that project the
+    /// window's presenters are running, as the window mapped them. The sidecar
+    /// re-checks every field (`deck::clean_talk`) before the phone sees one.
+    PresentState {
+        #[serde(default)]
+        talks: Vec<MobilePresentTalk>,
     },
     /// Answers [`DesktopRequest::Vpn`] and a [`DesktopRequest::VpnMutate`]
     /// that opened no tab. `connect` is how a connect would run: `direct`,

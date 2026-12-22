@@ -106,8 +106,14 @@ impl FileRef {
     }
 
     fn kind(&self) -> Kind {
-        let name = self.file_name().to_ascii_lowercase();
-        if name.ends_with(".pdf") { Kind::Pdf } else { Kind::Image }
+        let name = self.file_name();
+        if name.to_ascii_lowercase().ends_with(".pdf") {
+            Kind::Pdf
+        } else if is_model_name(&name) {
+            Kind::Model
+        } else {
+            Kind::Image
+        }
     }
 }
 
@@ -136,11 +142,123 @@ pub fn identity(root: &Path, source: &ResolvedSource) -> FileRef {
     FileRef::from(source)
 }
 
+/// The 3D model files Mark up takes (`shared/model3d/formats.ts`
+/// `MODEL_EXTENSIONS`), lower case, without the dot.
+pub const MODEL_EXTENSIONS: [&str; 5] = ["stl", "obj", "ply", "glb", "3mf"];
+
+/// Whether `name` ends in a model extension, in any case.
+pub fn is_model_name(name: &str) -> bool {
+    let Some((stem, ext)) = name.rsplit_once('.') else { return false };
+    !stem.is_empty() && MODEL_EXTENSIONS.iter().any(|m| ext.eq_ignore_ascii_case(m))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Pdf,
     Image,
+    /// A frozen view of a 3D model (`docs/model_markup_plan.md`): a picture
+    /// of the model, with the camera it was drawn on in `view`.
+    Model,
+}
+
+/// The largest coordinate a view may hold (`shared/model3d/view.ts`).
+pub const VIEW_MAX_COORD: f64 = 1e9;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ViewUp {
+    Y,
+    Z,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ViewMode {
+    Smooth,
+    Flat,
+    Wireframe,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ViewAxis {
+    X,
+    Y,
+    Z,
+}
+
+/// The cut plane of a view: along `axis`, `at` 0..1 across the model's box.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ViewCut {
+    pub axis: ViewAxis,
+    pub at: f64,
+    pub flip: bool,
+}
+
+/// The camera a model markup was drawn on (`ModelViewState` in
+/// `shared/model3d/view.ts`): in the viewer's world frame, the model centred
+/// on the origin and turned to `up`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelView {
+    pub v: u32,
+    pub position: [f64; 3],
+    pub target: [f64; 3],
+    pub up: ViewUp,
+    pub mode: ViewMode,
+    #[serde(default)]
+    pub cut: Option<ViewCut>,
+}
+
+impl ModelView {
+    /// What `parseModelView` accepts: version 1, finite coordinates within
+    /// [`VIEW_MAX_COORD`], a camera that is not at its target, a cut inside
+    /// the box.
+    pub fn valid(&self) -> bool {
+        let coord = |n: &f64| n.is_finite() && n.abs() <= VIEW_MAX_COORD;
+        self.v == 1
+            && self.position.iter().all(coord)
+            && self.target.iter().all(coord)
+            && self.position != self.target
+            && self.cut.is_none_or(|c| c.at.is_finite() && (0.0..=1.0).contains(&c.at))
+    }
+
+    /// The view in plain words, for a prompt or a listing: where the camera
+    /// stands and looks, which axis is up, how it is drawn, any cut.
+    pub fn words(&self) -> String {
+        let n = |v: f64| {
+            let r = (v * 1000.0).round() / 1000.0;
+            if r == 0.0 { "0".to_string() } else { format!("{r}") }
+        };
+        let p = |v: &[f64; 3]| format!("({}, {}, {})", n(v[0]), n(v[1]), n(v[2]));
+        let up = match self.up {
+            ViewUp::Y => "Y",
+            ViewUp::Z => "Z",
+        };
+        let mode = match self.mode {
+            ViewMode::Smooth => "smooth shading",
+            ViewMode::Flat => "flat shading",
+            ViewMode::Wireframe => "wireframe",
+        };
+        let mut text = format!(
+            "camera at {} looking at {} (the model is centred on the origin, in its own units), {up} axis up, drawn in {mode}",
+            p(&self.position),
+            p(&self.target)
+        );
+        if let Some(cut) = self.cut {
+            let axis = match cut.axis {
+                ViewAxis::X => "X",
+                ViewAxis::Y => "Y",
+                ViewAxis::Z => "Z",
+            };
+            let side = if cut.flip { "low" } else { "high" };
+            text.push_str(&format!(
+                ", cut by a plane across the {axis} axis at {}% of the model's extent (the {side} side kept)",
+                (cut.at * 100.0).round()
+            ));
+        }
+        text
+    }
 }
 
 /// The file the marks were drawn on, as the view saw it.
@@ -246,6 +364,9 @@ pub struct MarkupObject {
     pub rev: u64,
     #[serde(default)]
     pub fingerprint: Option<Fingerprint>,
+    /// The camera of a `Model` object; locked while it holds marks or a round.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<ModelView>,
     #[serde(default)]
     pub pages: BTreeMap<u32, Page>,
     #[serde(default)]
@@ -275,6 +396,7 @@ impl MarkupObject {
             updated: now,
             rev: 0,
             fingerprint: None,
+            view: None,
             pages: BTreeMap::new(),
             sent: Sent::default(),
             message: String::new(),
@@ -343,6 +465,10 @@ pub struct MarkupChange {
     pub kind: Option<Kind>,
     #[serde(default)]
     pub fingerprint: Option<Fingerprint>,
+    /// A model markup's camera: only on a `Model` object, and only while it
+    /// holds no marks and no round is out (else `conflict`).
+    #[serde(default)]
+    pub view: Option<ModelView>,
     #[serde(default)]
     pub pages: BTreeMap<u32, Option<PageChange>>,
     #[serde(default)]
@@ -447,11 +573,24 @@ fn check_message(message: &str) -> Result<(), MarkupsError> {
     Ok(())
 }
 
+/// A change's view against the object it is written to: well formed, and on a
+/// `Model` object (the change's own `kind` counts).
+fn check_view(object: &MarkupObject, change: &MarkupChange) -> Result<(), MarkupsError> {
+    let Some(view) = &change.view else { return Ok(()) };
+    if !view.valid() || change.kind.unwrap_or(object.kind) != Kind::Model {
+        return Err(MarkupsError::Invalid);
+    }
+    Ok(())
+}
+
 /// Whether `change` may be written over `object` seen at `base`: every piece
-/// it names was not written since.
+/// it names was not written since, and a new view is only for an object that
+/// holds no mark and no round out (its view is what the marks were drawn on).
 fn fits(object: &MarkupObject, base: u64, change: &MarkupChange) -> bool {
+    let view_ok = change.view.is_none_or(|view| object.view == Some(view) || object.is_empty());
     let page_ok = |pages: &BTreeMap<u32, Page>, n: &u32| pages.get(n).is_none_or(|p| p.rev <= base);
-    change.pages.keys().all(|n| page_ok(&object.pages, n))
+    view_ok
+        && change.pages.keys().all(|n| page_ok(&object.pages, n))
         && change.sent_pages.keys().all(|n| page_ok(&object.sent.pages, n))
         && ((change.log.is_none() && change.sent_rounds.is_none()) || object.sent.log_rev <= base)
         && (change.message.is_none() || object.message_rev <= base)
@@ -472,8 +611,15 @@ fn apply(object: &mut MarkupObject, rev: u64, change: MarkupChange) -> Result<()
             }
         }
     };
+    check_view(object, &change)?;
     if let Some(kind) = change.kind {
         object.kind = kind;
+        if kind != Kind::Model {
+            object.view = None;
+        }
+    }
+    if let Some(view) = change.view {
+        object.view = Some(view);
     }
     if let Some(fingerprint) = change.fingerprint {
         object.fingerprint = Some(fingerprint);
@@ -763,6 +909,9 @@ pub fn save(state_dir: &Path, project: &str, file: &FileRef, base: Option<u64>, 
     if let Some(log) = change.log.as_deref() {
         check_log(log)?;
     }
+    if change.view.is_some_and(|view| !view.valid()) {
+        return Err(MarkupsError::Invalid);
+    }
     let existing = find(state_dir, project, file)?;
     if existing.is_none() {
         if base.is_some() {
@@ -783,6 +932,7 @@ pub fn save(state_dir: &Path, project: &str, file: &FileRef, base: Option<u64>, 
         if &object.file != file {
             return Err(MarkupsError::Conflict);
         }
+        check_view(object, &change)?;
         if !fits(object, base, &change) {
             return Err(MarkupsError::Conflict);
         }
@@ -803,6 +953,16 @@ pub fn save(state_dir: &Path, project: &str, file: &FileRef, base: Option<u64>, 
     };
     changed(project);
     Ok(saved)
+}
+
+/// The camera a Submit's prompt names: the view the Submit's own change
+/// carries (it is what the marks are on), else the stored object's. `None`
+/// for a file that is no model, or one whose view was never recorded.
+pub fn view_for_submit(state_dir: &Path, project: &str, handle: Option<&str>, change_view: Option<ModelView>) -> Option<ModelView> {
+    change_view.filter(ModelView::valid).or_else(|| {
+        let object = get(state_dir, project, handle?).ok().flatten()?;
+        object.view.filter(ModelView::valid)
+    })
 }
 
 /// The object of `file`, made empty if it has none (an agent asks about a
@@ -1115,360 +1275,4 @@ pub fn summary(object: &MarkupObject, root: Option<&Path>, asks: usize) -> Summa
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn ink(x: f64) -> Value {
-        json!({"kind": "ink", "color": "red", "width": 2, "points": [[x, 10, 0.5], [x + 5.0, 20, 0.5]]})
-    }
-
-    fn page(marks: Vec<Value>) -> Option<PageChange> {
-        Some(PageChange { size: [600.0, 800.0], marks })
-    }
-
-    fn pages(entries: Vec<(u32, Option<PageChange>)>) -> MarkupChange {
-        MarkupChange { pages: entries.into_iter().collect(), ..MarkupChange::default() }
-    }
-
-    fn paper() -> FileRef {
-        FileRef::Files("docs/paper.pdf".into())
-    }
-
-    fn round(id: &str, state: RoundState) -> Round {
-        Round {
-            id: id.into(),
-            at: now(),
-            target: Some("t1".into()),
-            origin: Origin::Desktop,
-            mode: markup::Mode::List,
-            undo: None,
-            no_undo: None,
-            marked: None,
-            listing: "- p1 m1: red pen mark".into(),
-            state,
-            owner: Some(Owner::Desktop { project: "p".into() }),
-        }
-    }
-
-    #[test]
-    fn the_first_save_makes_the_object_and_later_saves_find_it() {
-        let state = tempfile::tempdir().unwrap();
-        let s = state.path();
-        assert!(find(s, "p", &paper()).unwrap().is_none());
-        // Nothing to keep: no object.
-        let none = save(s, "p", &paper(), None, MarkupChange::default()).unwrap();
-        assert_eq!((none.id.as_str(), none.ended), ("", true));
-        assert!(list(s, "p").unwrap().is_empty());
-        let saved = save(s, "p", &paper(), None, pages(vec![(1, page(vec![ink(10.0)]))])).unwrap();
-        assert!(valid_handle(&saved.id), "{}", saved.id);
-        assert_eq!((saved.rev, saved.ended, saved.empty), (1, false, false));
-        let object = find(s, "p", &paper()).unwrap().unwrap();
-        assert_eq!((object.id.as_str(), object.kind, object.pages[&1].rev), (saved.id.as_str(), Kind::Pdf, 1));
-        assert_eq!(get(s, "p", &saved.id).unwrap().unwrap(), object);
-        // A second first save of the same file lands in the same object.
-        let again = save(s, "p", &paper(), None, pages(vec![(2, page(vec![ink(30.0)]))])).unwrap();
-        assert_eq!((again.id.as_str(), again.rev), (saved.id.as_str(), 2));
-        assert_eq!(list(s, "p").unwrap().len(), 1);
-        // Another project, another store.
-        assert!(find(s, "q", &paper()).unwrap().is_none());
-        // On disk under the state dir's sessions, owner-only.
-        let file = s.join("sessions").join("p").join("markups").join(format!("{}.json", saved.id));
-        assert!(file.is_file());
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
-        }
-    }
-
-    #[test]
-    fn writes_are_compared_page_by_page() {
-        let state = tempfile::tempdir().unwrap();
-        let s = state.path();
-        let first = save(s, "p", &paper(), None, pages(vec![(1, page(vec![ink(10.0)])), (2, page(vec![ink(10.0)]))])).unwrap();
-        // Two writers saw rev 1: one writes page 1, the other page 3 — both go in.
-        let a = save(s, "p", &paper(), Some(1), pages(vec![(1, page(vec![ink(10.0), ink(40.0)]))])).unwrap();
-        let b = save(s, "p", &paper(), Some(1), pages(vec![(3, page(vec![ink(50.0)]))])).unwrap();
-        assert_eq!((first.rev, a.rev, b.rev), (1, 2, 3));
-        // A third that also saw rev 1 and writes page 1: conflict, nothing changes.
-        let before = find(s, "p", &paper()).unwrap().unwrap();
-        assert_eq!(save(s, "p", &paper(), Some(1), pages(vec![(1, page(vec![]))])), Err(MarkupsError::Conflict));
-        assert_eq!(find(s, "p", &paper()).unwrap().unwrap(), before);
-        // Seen at rev 2 it goes in; a null page removes it.
-        let c = save(s, "p", &paper(), Some(2), pages(vec![(1, None)])).unwrap();
-        let after = find(s, "p", &paper()).unwrap().unwrap();
-        assert!(!after.pages.contains_key(&1));
-        assert_eq!((c.rev, after.pages[&2].rev, after.pages[&3].rev), (4, 1, 3));
-        // The message and the log are pieces of their own.
-        let m = MarkupChange { message: Some("hi".into()), ..MarkupChange::default() };
-        save(s, "p", &paper(), Some(4), m.clone()).unwrap();
-        assert_eq!(save(s, "p", &paper(), Some(4), m), Err(MarkupsError::Conflict));
-        let log = MarkupChange { sent_rounds: Some(1), log: Some(vec![]), ..MarkupChange::default() };
-        save(s, "p", &paper(), Some(4), log.clone()).unwrap();
-        assert_eq!(save(s, "p", &paper(), Some(5), log), Err(MarkupsError::Conflict));
-        // A base on an object that is gone is a conflict too.
-        assert_eq!(save(s, "p", &FileRef::Files("docs/other.pdf".into()), Some(3), pages(vec![(1, page(vec![ink(1.0)]))])), Err(MarkupsError::Conflict));
-    }
-
-    #[test]
-    fn marks_are_checked_and_unknown_fields_survive() {
-        let state = tempfile::tempdir().unwrap();
-        let s = state.path();
-        let mut newer = ink(10.0);
-        newer["group"] = json!(7);
-        let saved = save(s, "p", &paper(), None, pages(vec![(1, page(vec![newer.clone()]))])).unwrap();
-        assert_eq!(get(s, "p", &saved.id).unwrap().unwrap().pages[&1].marks[0], newer, "a field a newer view adds rides along");
-        let bad = [
-            json!({"kind": "laser", "color": "red"}),
-            json!({"kind": "ink", "color": "teal", "width": 2, "points": [[1, 1, 0.5]]}),
-            json!({"kind": "ink", "color": "red", "width": 2, "points": [[900, 1, 0.5]]}),
-            json!({"kind": "box", "color": "red", "rect": [1, 1, 2, 2], "comment": "x".repeat(markup::MAX_COMMENT + 1)}),
-            json!({"kind": "text", "color": "red", "at": [1, 1], "size": 12, "text": "x".repeat(markup::MAX_PAGE_TEXT + 1)}),
-            json!("not a mark"),
-        ];
-        for mark in bad {
-            assert_eq!(save(s, "p", &paper(), Some(1), pages(vec![(2, page(vec![mark.clone()]))])), Err(MarkupsError::Invalid), "{mark}");
-        }
-        assert_eq!(save(s, "p", &paper(), Some(1), pages(vec![(0, page(vec![ink(1.0)]))])), Err(MarkupsError::Invalid));
-        let huge = PageChange { size: [0.0, 800.0], marks: vec![ink(1.0)] };
-        assert_eq!(save(s, "p", &paper(), Some(1), pages(vec![(2, Some(huge))])), Err(MarkupsError::Invalid));
-        // Too many unsent marks in all; the sent side takes four times as many.
-        let many: Vec<Value> = (0..1001).map(|i| ink(f64::from(i % 500))).collect();
-        let five = (1..=5).map(|n| (n, page(many.clone()))).collect::<BTreeMap<_, _>>();
-        assert_eq!(save(s, "p", &paper(), Some(1), MarkupChange { pages: five.clone(), ..MarkupChange::default() }), Err(MarkupsError::Invalid));
-        save(s, "p", &paper(), Some(1), MarkupChange { sent_pages: five, ..MarkupChange::default() }).unwrap();
-        let control = MarkupChange { message: Some("a\u{7}b".into()), ..MarkupChange::default() };
-        assert_eq!(save(s, "p", &paper(), Some(9), control), Err(MarkupsError::Invalid));
-        let log = MarkupChange { log: Some(vec![WireRound { id: "R1".into(), pages: BTreeMap::new(), words: None }]), ..MarkupChange::default() };
-        assert_eq!(save(s, "p", &paper(), Some(9), log), Err(MarkupsError::Invalid));
-    }
-
-    #[test]
-    fn the_size_cap_refuses_a_write_and_keeps_the_object() {
-        let state = tempfile::tempdir().unwrap();
-        let s = state.path();
-        let saved = save(s, "p", &paper(), None, pages(vec![(1, page(vec![ink(1.0)]))])).unwrap();
-        // Big newer-view fields ride along unchecked, but not past the cap.
-        let mut fat = ink(2.0);
-        fat["extra"] = json!("x".repeat(MAX_OBJECT_BYTES));
-        assert_eq!(save(s, "p", &paper(), Some(1), pages(vec![(2, page(vec![fat]))])), Err(MarkupsError::Invalid));
-        assert_eq!(get(s, "p", &saved.id).unwrap().unwrap().rev, 1);
-    }
-
-    #[test]
-    fn an_object_ends_when_emptied_or_finished_and_leaves_a_tombstone() {
-        let state = tempfile::tempdir().unwrap();
-        let s = state.path();
-        let saved = save(s, "p", &paper(), None, pages(vec![(1, page(vec![ink(1.0)]))])).unwrap();
-        // Erasing the last mark leaves it empty; an open ask keeps it.
-        let emptied = save(s, "p", &paper(), Some(1), pages(vec![(1, None)])).unwrap();
-        assert!(emptied.empty && !emptied.ended);
-        assert!(!end_if_empty(s, "p", &saved.id, true).unwrap(), "an ask holds it open");
-        assert!(get(s, "p", &saved.id).unwrap().is_some());
-        assert!(end_if_empty(s, "p", &saved.id, false).unwrap());
-        assert!(get(s, "p", &saved.id).unwrap().is_none() && find(s, "p", &paper()).unwrap().is_none());
-        assert!(list(s, "p").unwrap().is_empty());
-        // A writer still holding the handle cannot bring it back.
-        assert_eq!(record_round(s, "p", &saved.id, round("r1", RoundState::Out), None), Err(MarkupsError::NotFound));
-        assert_eq!(add_ticks(s, "p", &saved.id, "r1", &[(1, 1)], "t1"), Err(MarkupsError::NotFound));
-        // The file's next first mark makes a new object.
-        let next = save(s, "p", &paper(), None, pages(vec![(1, page(vec![ink(1.0)]))])).unwrap();
-        assert_ne!(next.id, saved.id);
-        // A round out keeps an object that has no marks.
-        record_round(s, "p", &next.id, round("r1", RoundState::Out), None).unwrap();
-        save(s, "p", &paper(), Some(2), pages(vec![(1, None)])).unwrap();
-        assert!(!end_if_empty(s, "p", &next.id, false).unwrap(), "a round is out");
-        let done = set_round_state(s, "p", &next.id, "r1", RoundState::Done).unwrap();
-        assert!(done.empty);
-        assert!(end_if_empty(s, "p", &next.id, false).unwrap());
-        // Finish ends one whatever it holds; finishing it again is not found.
-        let full = save(s, "p", &paper(), None, pages(vec![(1, page(vec![ink(1.0)]))])).unwrap();
-        finish(s, "p", &full.id).unwrap();
-        assert!(find(s, "p", &paper()).unwrap().is_none());
-        assert_eq!(finish(s, "p", &full.id), Err(MarkupsError::NotFound));
-        assert_eq!(finish(s, "p", "mk-nothere"), Err(MarkupsError::NotFound));
-        // The tombstone stays a while, then a listing takes it away.
-        let tomb = s.join("sessions").join("p").join("markups").join(format!("{}.json", full.id));
-        assert!(tomb.exists());
-        crate::storage::patch_json(&tomb, None::<MarkupObject>, |o| {
-            o.as_mut().unwrap().updated = "2020-01-01T00:00:00+00:00".into();
-            Ok(())
-        })
-        .unwrap();
-        list(s, "p").unwrap();
-        assert!(!tomb.exists());
-    }
-
-    #[test]
-    fn rounds_are_capped_and_undo_ids_find_their_owner() {
-        let state = tempfile::tempdir().unwrap();
-        let s = state.path();
-        let saved = save(s, "p", &paper(), None, pages(vec![(1, page(vec![ink(1.0)]))])).unwrap();
-        let mut held = round("rout", RoundState::Out);
-        held.undo = Some("u-1".into());
-        record_round(s, "p", &saved.id, held, None).unwrap();
-        for n in 0..MAX_ROUNDS + 3 {
-            record_round(s, "p", &saved.id, round(&format!("r{n}"), RoundState::Done), None).unwrap();
-        }
-        let object = get(s, "p", &saved.id).unwrap().unwrap();
-        assert_eq!(object.rounds.len(), MAX_ROUNDS);
-        assert_eq!(object.rounds[0].id, "rout", "a round still out is kept");
-        assert_eq!(object.rounds.last().unwrap().id, format!("r{}", MAX_ROUNDS + 2));
-        let (id, found) = round_by_undo(s, "p", "u-1").unwrap();
-        assert_eq!((id.as_str(), found.owner), (saved.id.as_str(), Some(Owner::Desktop { project: "p".into() })));
-        assert!(round_by_undo(s, "p", "u-2").is_none());
-        // The owner never reaches a client.
-        let view = client_view(&object);
-        assert!(view["rounds"].as_array().unwrap().iter().all(|r| r.get("owner").is_none()));
-        assert_eq!(view["rounds"][0]["state"], "out");
-        assert!(view.get("ended").is_none());
-    }
-
-    #[test]
-    fn a_round_with_a_conflicting_change_is_still_recorded() {
-        let state = tempfile::tempdir().unwrap();
-        let s = state.path();
-        let saved = save(s, "p", &paper(), None, pages(vec![(1, page(vec![ink(1.0)]))])).unwrap();
-        save(s, "p", &paper(), Some(1), pages(vec![(1, page(vec![ink(1.0), ink(9.0)]))])).unwrap();
-        let moved = MarkupChange { pages: [(1, None)].into_iter().collect(), sent_pages: [(1, page(vec![ink(1.0)]))].into_iter().collect(), ..MarkupChange::default() };
-        let late = record_round(s, "p", &saved.id, round("r1", RoundState::Out), Some((Some(1), moved.clone()))).unwrap();
-        assert!(!late.saved);
-        let object = get(s, "p", &saved.id).unwrap().unwrap();
-        assert_eq!((object.rounds.len(), object.pages[&1].marks.len(), object.rev), (1, 2, late.rev));
-        let ok = record_round(s, "p", &saved.id, round("r2", RoundState::Out), Some((Some(late.rev), moved))).unwrap();
-        assert!(ok.saved);
-        let object = get(s, "p", &saved.id).unwrap().unwrap();
-        assert!(object.pages.is_empty() && object.sent.pages[&1].marks.len() == 1);
-    }
-
-    #[test]
-    fn ticks_are_kept_once_capped_and_counted_against_the_log() {
-        let state = tempfile::tempdir().unwrap();
-        let s = state.path();
-        let file = paper();
-        let legacy = [SubmittedPage { n: 2, size: [600.0, 800.0], marks: vec![known_mark(&ink(1.0)).unwrap(), known_mark(&ink(30.0)).unwrap()] }];
-        let rec = record_legacy_submit(s, "p", &file, &legacy, round("r1", RoundState::Out)).unwrap();
-        assert_eq!(add_ticks(s, "p", &rec.id, "r1", &[(2, 1), (2, 2), (2, 1)], "t1").unwrap(), 2);
-        assert_eq!(add_ticks(s, "p", &rec.id, "r1", &[(2, 1)], "t1").unwrap(), 0, "a tick already there");
-        add_ticks(s, "p", &rec.id, "r9", &[(1, 1)], "t2").unwrap();
-        add_ticks(s, "p", &rec.id, "r1", &[(2, 3)], "t2").unwrap();
-        let object = get(s, "p", &rec.id).unwrap().unwrap();
-        assert_eq!((object.ticks.len(), object.ticked()), (4, 2), "only ticks of a logged round's marks count");
-        let marks: Vec<(u32, u32)> = (1..=MAX_TICKS as u32 + 5).map(|m| (1, m)).collect();
-        add_ticks(s, "p", &rec.id, "r2", &marks, "t1").unwrap();
-        let object = get(s, "p", &rec.id).unwrap().unwrap();
-        assert_eq!(object.ticks.len(), MAX_TICKS);
-        assert_eq!((object.ticks[0].round.as_str(), object.ticks[0].mark), ("r2", 6), "the oldest went");
-        let row = summary(&object, None, 3);
-        assert_eq!((row.sent, row.unsent, row.asks, row.missing, row.file_name.as_str()), (2, 0, 3, false, "paper.pdf"));
-    }
-
-    #[test]
-    fn an_old_submit_moves_its_marks_to_the_sent_side_and_logs_them() {
-        let state = tempfile::tempdir().unwrap();
-        let s = state.path();
-        let file = paper();
-        let saved = save(s, "p", &file, None, pages(vec![(1, page(vec![ink(1.0), ink(40.0)]))])).unwrap();
-        let sent = [SubmittedPage { n: 1, size: [600.0, 800.0], marks: vec![known_mark(&ink(1.0)).unwrap()] }];
-        let rec = record_legacy_submit(s, "p", &file, &sent, round("r1", RoundState::Out)).unwrap();
-        assert_eq!(rec.id, saved.id);
-        let object = get(s, "p", &saved.id).unwrap().unwrap();
-        assert_eq!(object.pages[&1].marks, vec![ink(40.0)]);
-        assert_eq!(object.sent.pages[&1].marks.len(), 1);
-        assert_eq!(object.sent.rounds, 1);
-        assert_eq!(object.sent.log[0].pages[&1], vec![json!({"at": 0})]);
-        assert_eq!(object.rounds[0].id, "r1");
-    }
-
-    #[test]
-    fn an_unreadable_object_is_an_error_and_never_overwritten() {
-        let state = tempfile::tempdir().unwrap();
-        let s = state.path();
-        let saved = save(s, "p", &paper(), None, pages(vec![(1, page(vec![ink(1.0)]))])).unwrap();
-        let path = s.join("sessions").join("p").join("markups").join(format!("{}.json", saved.id));
-        std::fs::write(&path, b"{ not json").unwrap();
-        assert!(matches!(get(s, "p", &saved.id), Err(MarkupsError::Io(_))));
-        assert!(matches!(save(s, "p", &paper(), Some(1), pages(vec![(2, page(vec![ink(1.0)]))])), Err(MarkupsError::Io(_))));
-        assert!(matches!(finish(s, "p", &saved.id), Err(MarkupsError::Io(_))));
-        assert_eq!(std::fs::read(&path).unwrap(), b"{ not json");
-        assert!(list(s, "p").unwrap().is_empty(), "left out of the list, left alone");
-        assert!(path.exists());
-    }
-
-    #[test]
-    fn reserved_scopes_and_bad_handles_are_refused() {
-        let state = tempfile::tempdir().unwrap();
-        let s = state.path();
-        for project in ["root", "assistant", " Assistant", ""] {
-            assert_eq!(save(s, project, &paper(), None, pages(vec![(1, page(vec![ink(1.0)]))])), Err(MarkupsError::Project), "{project:?}");
-            assert_eq!(list(s, project), Err(MarkupsError::Project));
-        }
-        for bad in ["mk-1234567", "mk-123456789", "mk-ABCDEF12", "mk-../../x", "../mk-12345678", "12345678"] {
-            assert!(!valid_handle(bad), "{bad}");
-            assert_eq!(get(s, "p", bad), Ok(None));
-        }
-        assert!(valid_handle(&mint_handle()));
-    }
-
-    #[test]
-    fn the_open_cap_refuses_a_new_object() {
-        let state = tempfile::tempdir().unwrap();
-        let s = state.path();
-        let dir = open_dir(s, "p").unwrap();
-        std::fs::create_dir_all(&dir).unwrap();
-        let mut index = Index { v: 1, open: BTreeMap::new() };
-        for n in 0..MAX_OPEN {
-            index.open.insert(format!("files:f{n}.pdf"), format!("mk-{n:08x}"));
-        }
-        std::fs::write(dir.join(INDEX_FILE), serde_json::to_vec(&index).unwrap()).unwrap();
-        assert_eq!(save(s, "p", &paper(), None, pages(vec![(1, page(vec![ink(1.0)]))])), Err(MarkupsError::Full));
-        assert_eq!(MarkupsError::Full.code(), "markups_full");
-    }
-
-    #[test]
-    fn an_outbox_copy_with_a_recorded_source_is_its_files_object() {
-        let project = tempfile::tempdir().unwrap();
-        let root = project.path();
-        std::fs::create_dir_all(root.join("docs")).unwrap();
-        std::fs::write(root.join("docs").join("paper.pdf"), b"%PDF-1.4\n").unwrap();
-        let ob = root.join(outbox::OUTBOX_DIR);
-        std::fs::create_dir_all(&ob).unwrap();
-        std::fs::write(ob.join("20261216-120000-paper.pdf"), b"%PDF-1.4\n").unwrap();
-        std::fs::write(ob.join(".20261216-120000-paper.pdf.src"), "docs/paper.pdf\n").unwrap();
-        std::fs::write(ob.join("20261216-120001-gone.pdf"), b"%PDF-1.4\n").unwrap();
-        std::fs::write(ob.join(".20261216-120001-gone.pdf.src"), "docs/gone.pdf\n").unwrap();
-        std::fs::write(ob.join("20261216-120002-plain.png"), b"\x89PNG").unwrap();
-        let copy = ResolvedSource::Outbox("20261216-120000-paper.pdf".into());
-        assert_eq!(identity(root, &copy), paper());
-        let gone = ResolvedSource::Outbox("20261216-120001-gone.pdf".into());
-        assert_eq!(identity(root, &gone), FileRef::Outbox("20261216-120001-gone.pdf".into()), "its file is gone");
-        let plain = ResolvedSource::Outbox("20261216-120002-plain.png".into());
-        assert_eq!(identity(root, &plain), FileRef::Outbox("20261216-120002-plain.png".into()));
-        assert_eq!(identity(root, &ResolvedSource::Files("docs/paper.pdf".into())), paper());
-        // One object for the copy and the file.
-        let state = tempfile::tempdir().unwrap();
-        let s = state.path();
-        let a = save(s, "p", &identity(root, &copy), None, pages(vec![(1, page(vec![ink(1.0)]))])).unwrap();
-        assert_eq!(find(s, "p", &paper()).unwrap().unwrap().id, a.id);
-        let outboxed = FileRef::Outbox("20261216-120002-plain.png".into());
-        assert_eq!((outboxed.rel(), outboxed.file_name(), outboxed.kind()), (format!("{}/20261216-120002-plain.png", outbox::OUTBOX_DIR), "plain.png".into(), Kind::Image));
-        let row = summary(&find(s, "p", &paper()).unwrap().unwrap(), Some(root), 0);
-        assert!(!row.missing);
-        std::fs::remove_file(root.join("docs").join("paper.pdf")).unwrap();
-        assert!(summary(&find(s, "p", &paper()).unwrap().unwrap(), Some(root), 0).missing, "a missing file is listed as such");
-    }
-
-    #[test]
-    fn ensure_makes_an_empty_object_once() {
-        let state = tempfile::tempdir().unwrap();
-        let s = state.path();
-        let id = ensure(s, "p", &paper(), None).unwrap();
-        assert_eq!(ensure(s, "p", &paper(), None).unwrap(), id);
-        let object = get(s, "p", &id).unwrap().unwrap();
-        assert!(object.is_empty() && object.rev == 0);
-        // Its first saved mark goes into it.
-        assert_eq!(save(s, "p", &paper(), None, pages(vec![(1, page(vec![ink(1.0)]))])).unwrap().id, id);
-        assert_eq!(serde_json::to_value(&object.file).unwrap(), json!({"files": "docs/paper.pdf"}));
-    }
-}
+mod tests;

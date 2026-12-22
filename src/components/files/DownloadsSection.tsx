@@ -516,7 +516,7 @@ export function DownloadsSection({
                 </span>
                 <span className="sp-row-main file-main">
                   <span className="file-icon">
-                    <FileIcon ext={entry.extension} isDir={entry.is_dir} />
+                    <FileIcon ext={entry.extension} name={entry.name} isDir={entry.is_dir} />
                   </span>
                   <span className="file-name">{entry.name}</span>
                 </span>

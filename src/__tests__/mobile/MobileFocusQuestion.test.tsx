@@ -406,6 +406,32 @@ describe(`${BRAND.display} Mobile Focus — the question an agent is waiting on`
     ]);
   });
 
+  it("makes a web address in a question a link that opens only through the sheet", async () => {
+    render(<Terminal tab={TAB} back={() => {}} />);
+    await act(async () => {});
+    await paint(AGENT_QUESTION.replace("Windows/CodeQL fix?", "fix? (Canvas: https://example.com/canvas/abc)")
+      .replace("Push develop with all four commits.", "Push develop, see https://example.com/push.")
+      .replace("2. Push everything", "2. Push everything https://example.com/all"));
+
+    const ask = question().querySelector(".question-ask .readable-line")!;
+    // Plain text as written: the bracket after the address stays outside it.
+    expect(ask.textContent).toBe("Four other-session commits sit unpushed on develop. How should I land my fix? (Canvas: https://example.com/canvas/abc)");
+    const link = within(question()).getByRole("link", { name: "https://example.com/canvas/abc" });
+    fireEvent.click(link);
+    expect(screen.getByTestId("link-sheet-url").textContent).toBe("https://example.com/canvas/abc");
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    // An address in an option's description is a link too: the sheet, not the row's answer.
+    fireEvent.click(within(question()).getByRole("link", { name: "https://example.com/push" }));
+    expect(screen.getByTestId("link-sheet-url").textContent).toBe("https://example.com/push");
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    // …and one in an option's label.
+    fireEvent.click(within(question()).getByRole("link", { name: "https://example.com/all" }));
+    expect(screen.getByTestId("link-sheet-url").textContent).toBe("https://example.com/all");
+    await act(async () => {});
+    // A tap on an address answered nothing.
+    expect(FakeWebSocket.sent).toEqual([]);
+  });
+
   it("leaves screen fragments above an agent's question out of its card", async () => {
     // Off a live phone: no message of the agent's above the tab row, only a
     // half-erased row of the answer before and a thinking preview's last rows.

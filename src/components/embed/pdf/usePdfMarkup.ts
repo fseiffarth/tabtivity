@@ -166,7 +166,8 @@ import {
 import { adoptLegacyLayer, clearUndo, fingerprintChanged, layerKey, loadUndo, saveUndo, type Fingerprint } from "../../../../mobile-web/src/markup/store";
 import { createMarkupSync, type MarkupSync } from "../../../../mobile-web/src/markup/sync";
 import { encodeChange, type DecodedMarkup } from "../../../../mobile-web/src/markup/wire";
-import { rememberCarry, roundCarry, viewRounds, type MarkupFile, type MarkupTickRecord } from "../../../../mobile-web/src/markup/object";
+import { rememberCarry, roundCarry, viewRounds, type MarkupFile, type MarkupKind, type MarkupTickRecord } from "../../../../mobile-web/src/markup/object";
+import { sameModelView, type ModelViewState } from "../../../../shared/model3d/view";
 import { finishMarkup, MARKUPS_CHANGED, markupsTransport, setMarkupRoundState } from "../../../lib/viewers/markups";
 import { useMarkupsStore, useProjectMarkups } from "../../../stores/viewers/markups";
 import { markupMessageRoom, withMarkupMessage } from "../../../../mobile-web/src/markupInstruction";
@@ -436,6 +437,8 @@ export function usePdfMarkup({
   doc = null,
   picture = null,
   isPicture = false,
+  isModel = false,
+  modelView = null,
 }: {
   /** The project the viewer is scoped to, when markup is offered at all. */
   projectId: string | null;
@@ -462,6 +465,13 @@ export function usePdfMarkup({
   /** The viewer marks a picture (from the first render, before it loads): the
    *  panel and the dock say picture, not PDF — returned as `picture`. */
   isPicture?: boolean;
+  /** The viewer marks a frozen view of a 3D model (`docs/model_markup_plan.md`):
+   *  a picture as far as marks and Submit go, whose object is kind `model`. */
+  isModel?: boolean;
+  /** The camera the picture shown was rendered from. It rides the first save
+   *  (and a Submit's) while the object holds no marks; once it does, the
+   *  object's own view is locked (`lockedView`) and this one is never sent. */
+  modelView?: ModelViewState | null;
 }) {
   const t = useT();
   const instructionSetting = useSettingsStore((s) => s.settings?.pdf_markup_instruction);
@@ -601,8 +611,20 @@ export function usePdfMarkup({
   fingerprintRef.current = fingerprint;
   const docSizeRef = useRef(docSize);
   docSizeRef.current = docSize;
-  const kindRef = useRef<"pdf" | "image">(isPicture ? "image" : "pdf");
-  kindRef.current = isPicture ? "image" : "pdf";
+  const kindRef = useRef<MarkupKind>(isModel ? "model" : isPicture ? "image" : "pdf");
+  kindRef.current = isModel ? "model" : isPicture ? "image" : "pdf";
+  /** The view of a model markup the object keeps for its marks: set once the
+   *  object holds a mark (unsent or sent) or a round is out, then it is the
+   *  view entering Mark up restores. Null while the view may still change. */
+  const lockedView = useMemo(() => {
+    if (!isModel || !object?.view) return null;
+    const holds = !isEmpty(object.layer) || hasSent(object.layer) || object.rounds.some((round) => round.state === "out");
+    return holds ? object.view : null;
+  }, [isModel, object]);
+  const lockedViewRef = useRef(lockedView);
+  lockedViewRef.current = lockedView;
+  const modelViewRef = useRef(modelView);
+  modelViewRef.current = modelView;
 
   // ── The file's fingerprint, read again after every load ──────────────────
   useEffect(() => {
@@ -737,7 +759,11 @@ export function usePdfMarkup({
       }
       if (!live) return;
       // §7: a layer this window kept before markup objects is adopted once.
-      const adopted = await adoptLegacyLayer(layerKey(projectId, { files: path }), sync, { kind: kindRef.current });
+      // A model markup is new with objects: it has no legacy layer.
+      const legacyKind = kindRef.current === "model" ? null : kindRef.current;
+      const adopted = legacyKind
+        ? await adoptLegacyLayer(layerKey(projectId, { files: path }), sync, { kind: legacyKind })
+        : { result: "none" as const, layer: null };
       if (!live) return;
       const state = sync.current();
       const steps = state && adopted.result !== "adopted" ? await loadUndo(state.id, state.rev) : [];
@@ -801,7 +827,9 @@ export function usePdfMarkup({
     if (!arrived && handed.current && handed.current.layer === present && handed.current.message === message) return;
     handed.current = { layer: present, message };
     pastOf.current.set(present, history.past);
-    sync.save({ layer: present, message, fingerprint, kind: kindRef.current, stamp: arrived });
+    // A model's camera rides along until the object holds marks.
+    const view = kindRef.current === "model" && !lockedViewRef.current ? modelViewRef.current : null;
+    sync.save({ layer: present, message, fingerprint, kind: kindRef.current, ...(view ? { view } : {}), stamp: arrived });
     // `history.past` moves with `present`: no dependency of its own.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [history.present, message, fingerprint, loaded]);
@@ -1732,7 +1760,11 @@ export function usePdfMarkup({
       const known = sync?.current() ?? null;
       const change = encodeChange(known?.layer ?? EMPTY_LAYER, after);
       if (known?.message) change.message = "";
-      if (!known) change.kind = picture || isPicture ? "image" : "pdf";
+      if (!known) change.kind = kindRef.current;
+      // The camera of a model markup goes with the first write; once the
+      // object holds marks it is the object's, and the backend refuses a change.
+      const view = modelViewRef.current;
+      if (kindRef.current === "model" && view && !lockedViewRef.current && !sameModelView(view, known?.view)) change.view = view;
       const answer = await submitPdfMarkup(projectId, path, body, instruction, pdfMarkupAsk(settings?.pdf_markup_ask), direct ? "apply" : "list", roundId, picturePng, {
         target: target.scheduleTargetId,
         ...(sync ? { markup: { base: known ? known.rev : null, change } } : {}),
@@ -1792,7 +1824,7 @@ export function usePdfMarkup({
     restoredFinish.current = null;
     beginRound(target, startRound(queued, Date.now(), false, stacked.undo, roundId));
     setSending(false);
-  }, [projectId, target, sending, note, pdfStale, outdated, checkTex, history.present, pageCount, path, doc, picture, isPicture, t, beginRound]);
+  }, [projectId, target, sending, note, pdfStale, outdated, checkTex, history.present, pageCount, path, doc, picture, t, beginRound]);
 
   // An `apply` round's snapshot is settled each time the round finishes — a
   // later turn (an answered question) moves it on, and the last one wins. A
@@ -2087,6 +2119,11 @@ export function usePdfMarkup({
   return {
     key,
     picture: isPicture,
+    model: isModel,
+    /** A model markup's view while its marks lock it; null while it may change. */
+    lockedView,
+    /** The markup object has been read (or is known to be absent) for this file. */
+    loaded,
     storage,
     changed,
     edit,

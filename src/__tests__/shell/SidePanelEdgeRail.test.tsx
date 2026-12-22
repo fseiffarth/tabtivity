@@ -141,6 +141,10 @@ vi.mock("../../hooks/useKeyboard", () => ({
 
 import { AppShell } from "../../components/layout/AppShell";
 import { useHpcJobsStore } from "../../stores/remote/hpc/hpcJobs";
+import { useGitDirtyStore } from "../../stores/gitDirty";
+import { useSidePanelCountsStore } from "../../stores/sidePanelCounts";
+import { useActivityStore } from "../../stores/activity";
+import { useTabsStore } from "../../stores/tabs";
 
 async function mount() {
   await act(async () => {
@@ -154,6 +158,9 @@ const reset = (settings: Record<string, unknown> = {}) => {
   shared.store.settings = { side_panel_view_by_project: { other: "git" }, ...settings };
   shared.store.projects = [];
   useHpcJobsStore.setState({ slurmByProject: {} });
+  useGitDirtyStore.setState({ byId: {} });
+  useSidePanelCountsStore.setState({ byScope: {} });
+  useActivityStore.setState({ attentionByScope: {} });
 };
 const viewPatches = () =>
   shared.updateSettings.mock.calls.filter(
@@ -166,6 +173,85 @@ const click = (title: string) =>
 
 describe("side panel rail — docked (default)", () => {
   beforeEach(() => reset());
+
+  it("marks the Git button with the project's next git step, and nothing when clean", async () => {
+    useGitDirtyStore.setState({ byId: { "proj-1": "dirty" } });
+    await mount();
+    // The dot's word rides in the title ("Show the Git panel (changes to commit)").
+    const flag = () => screen.getByTitle(/^Show the Git panel/).querySelector(".side-panel-rail-flag");
+    expect((flag() as HTMLElement).style.backgroundColor).toBe("var(--warning)");
+    await act(async () => {
+      useGitDirtyStore.setState({ byId: { "proj-1": "unpushed" } });
+    });
+    expect((flag() as HTMLElement).style.backgroundColor).toBe("var(--success)");
+    await act(async () => {
+      useGitDirtyStore.setState({ byId: { "proj-1": "clean" } });
+    });
+    expect(flag()).toBeNull();
+    expect(screen.getByTitle("Show the Files panel").querySelector(".side-panel-rail-flag")).toBeNull();
+  });
+
+  it("draws the views in three groups with a hairline between them, in the table's order", async () => {
+    shared.store.projects = [{ id: "proj-1", remote: { host: "h" } }];
+    useHpcJobsStore.getState().setSlurm("proj-1", true);
+    await mount();
+    const group = screen.getByTitle("Show the Files panel").parentElement as HTMLElement;
+    const items = Array.from(group.children).filter(
+      (el) => el.hasAttribute("data-rail-view") || el.getAttribute("role") === "separator",
+    );
+    expect(items.map((el) => el.getAttribute("data-rail-view") ?? "|").join(" ")).toBe(
+      "files git remarks orange | agents windows sessions jobs | clis archive",
+    );
+    for (const sep of group.querySelectorAll('[role="separator"]')) {
+      expect(sep.previousElementSibling?.getAttribute("data-rail-group")).not.toBe(
+        sep.nextElementSibling?.getAttribute("data-rail-group"),
+      );
+    }
+  });
+
+  it("badges a number for Diverged, Sessions and Jobs and nothing for Archive, from the panel's last counts", async () => {
+    shared.store.projects = [{ id: "proj-1", remote: { host: "h" } }];
+    useHpcJobsStore.getState().setSlurm("proj-1", true);
+    const scope = useTabsStore.getState().scope;
+    useSidePanelCountsStore.getState().setCounts(scope, { diverged: 3, sessions: 2, jobs: 12 });
+    await mount();
+    const badge = (label: string) =>
+      screen.getByTitle(new RegExp(`^Show the ${label} panel`)).querySelector(".sp-view-badge")?.textContent;
+    expect(badge("Diverged")).toBe("3");
+    expect(badge("Sessions")).toBe("2");
+    expect(badge("Jobs")).toBe("12");
+    expect(badge("Archive")).toBeUndefined();
+    expect(badge("Files")).toBeUndefined();
+    // The number is spoken, not only drawn.
+    expect(screen.getByTitle("Show the Diverged panel (3 diverged)")).toBeTruthy();
+    // A count that moves moves on the rail.
+    await act(async () => {
+      useSidePanelCountsStore.getState().setCounts(scope, { sessions: 5 });
+    });
+    expect(badge("Sessions")).toBe("5");
+  });
+
+  it("leaves a number out until it is known, and a zero out for good", async () => {
+    shared.store.projects = [{ id: "proj-1", remote: { host: "h" } }];
+    const scope = useTabsStore.getState().scope;
+    useSidePanelCountsStore.getState().setCounts(scope, { sessions: 0 });
+    await mount();
+    for (const label of ["Diverged", "Sessions"]) {
+      expect(screen.getByTitle(`Show the ${label} panel`).querySelector(".sp-view-badge")).toBeNull();
+    }
+  });
+
+  it("puts an amber dot on Agents while a tab of the scope needs a decision, and not for a finished one", async () => {
+    const scope = useTabsStore.getState().scope;
+    useActivityStore.setState({ attentionByScope: { [scope]: "done" } });
+    await mount();
+    expect(screen.getByTitle("Show the Agents panel").querySelector(".side-panel-rail-flag")).toBeNull();
+    await act(async () => {
+      useActivityStore.setState({ attentionByScope: { [scope]: "decision" } });
+    });
+    const dot = screen.getByTitle("Show the Agents panel (an agent needs a decision)").querySelector(".side-panel-rail-flag");
+    expect((dot as HTMLElement).style.backgroundColor).toBe("var(--warning)");
+  });
 
   it("offers the chevron, one tab per panel view and the side switch, panel closed", async () => {
     await mount();

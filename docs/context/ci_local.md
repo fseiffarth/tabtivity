@@ -1,17 +1,19 @@
-# Before pushing: full gates, local CI, toolchain bumps
+# Full gates, local CI, toolchain bumps
 
-`AGENTS.md` § Gates holds the per-change gates; this file holds the pre-push
-routine and the cross-checks behind it. Read it before a push or a Rust
+`AGENTS.md` § Gates holds the per-change gates; this file holds the full
+local check and the cross-checks behind it. A push needs only
+`scripts/privacy-check.sh` (`AGENTS.md` § CI & pushing): CI does the full
+run. Read this when the user asks for a full check, or before a Rust
 toolchain bump.
 
-Before pushing, run `scripts/gates.sh --all`, then `scripts/ci-local.sh`
+The full check: `scripts/gates.sh --all`, then `scripts/ci-local.sh`
 (`--fast` for a small change): every Linux step of `ci-cd.yml` plus the
 cross-checks below; CI fails if they drift.
 
 `scripts/ci-local.sh` also runs the Windows clippy/check (msvc shims
 `~/.local/bin/*-msvc-{rc,lib}-shim`), the `aarch64-apple-darwin` check and the
 daemon's `ldd` (no GTK/WebKit/X11/dbus); a missing target or shim is reported,
-so read its output before pushing backend changes to paths, process spawning,
+so read its output when the change touches backend paths, process spawning,
 `cfg(...)` code or the daemon.
 
 Rust is pinned in `rust-toolchain.toml`, and CI installs the same version
@@ -30,16 +32,12 @@ file still compiles everywhere), so main, which release.yml releases from,
 always runs every OS; a `workflow_dispatch` run is a full run too. Package
 jobs accept a test job ci-plan skipped.
 
-The same plan skips a package job on a branch push when that job already
-passed on the same *packaging key*: a hash of the packaging inputs only
-(bundler config, icons, manifests and lockfiles with the version bump
-blanked, the toolchain, the voice GPU code, the package scripts, ci-cd.yml).
-Verdicts are `package-passed-<job>-<key>` artifacts. Why: branch packaging
-is only an early warning, since release.yml releases main's own run and main
-always packages, and building every bundle on every develop push cost an
-hour-plus of runners for nothing a test job didn't already check. A
-cancelled run records no verdict, so the next push packages instead. Limits:
-a release-profile-only break in other code first shows up on main.
+Package jobs run on main pushes only (the user's call, 2026-12-20), so
+ci-plan plans no package job. Why: release.yml releases main's own push run
+out of that run's bundles, a PR from develop runs nothing, and building every
+bundle on a develop push cost an hour-plus of runners (package-macos alone
+~70 min) for an early warning nobody asked for. Limits: a packaging or
+release-profile-only break first shows up on main, i.e. on the release merge.
 
 ## A cargo step that rebuilds everything, or never ends
 

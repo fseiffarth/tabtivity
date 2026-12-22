@@ -113,6 +113,7 @@ import { usePdfOutline } from "./usePdfOutline";
 import { usePdfTextSelection } from "./usePdfTextSelection";
 import { usePdfFind } from "./usePdfFind";
 import { usePageJump } from "./usePageJump";
+import { PdfPageTools, usePageTurn } from "./PdfPageTools";
 import { usePdfLinks } from "./usePdfLinks";
 import { usePdfPresent } from "./usePdfPresent";
 import { usePdfMetadata } from "./usePdfMetadata";
@@ -1073,6 +1074,7 @@ function PdfCanvas({
     closePageJump,
     commitPageJump,
   } = usePageJump({ pages, pagesRef, contentRef, scrollRef, visiblePage, visiblePageRef });
+  const turnPages = usePageTurn({ pagesRef, visiblePageRef, applyEdit, scrollRef, contentRef });
 
   const {
     linkBack,
@@ -1548,7 +1550,9 @@ function PdfCanvas({
     const el = scrollRef.current;
     if (!el) return;
     const page = await d.getPage(1);
-    const vp = page.getViewport({ scale: 1 });
+    // As it stands in the arrangement: a turned first page is fitted turned.
+    const turn = pagesRef.current.find((r) => r.src === SELF && r.page === 1)?.rot;
+    const vp = page.getViewport(turn ? { scale: 1, rotation: (page.rotate + turn) % 360 } : { scale: 1 });
     const avail = el.clientWidth - 24; // leave room for page margins
     if (avail > 0 && vp.width > 0) {
       const availH = el.clientHeight - 24;
@@ -2062,29 +2066,14 @@ function PdfCanvas({
         {/* ── Page arranging (#page-arrange) ────────────────────────────────
             Edits live in memory until Save, so a stray delete is always one Ctrl+Z
             away and never touches the file. */}
-        <button
-          className={`file-viewer-zoom-btn${railOpen ? " active" : ""}`}
-          onClick={() => setRailOpen((v) => !v)}
+        <PdfPageTools
           disabled={!doc || marking}
-          title={t("pdfViewer.arrangePagesTitle")}
-          aria-label={t("pdfViewer.arrangePagesTitle")}
-          aria-pressed={railOpen}
-        >
-          ▤
-        </button>
-        <button
-          className="file-viewer-zoom-btn"
-          onClick={() => setPickerOpen(true)}
-          disabled={!doc || !pdfProjectDir || marking}
-          title={
-            pdfProjectDir
-              ? t("pdfViewer.insertPdfTitle")
-              : t("pdfViewer.insertPdfNoProjectTitle")
-          }
-          aria-label={t("pdfViewer.insertPdfLabel")}
-        >
-          ⊕
-        </button>
+          railOpen={railOpen}
+          onToggleRail={() => setRailOpen((v) => !v)}
+          canInsert={!!pdfProjectDir}
+          onInsert={() => setPickerOpen(true)}
+          onTurn={turnPages}
+        />
         <button
           className="file-viewer-zoom-btn"
           onClick={marking ? markup.undo : undo}

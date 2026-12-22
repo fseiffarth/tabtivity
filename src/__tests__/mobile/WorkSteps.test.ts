@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TranscriptEntry } from "../../../mobile-web/src/api";
 import { transcriptTurns } from "../../../mobile-web/src/terminal/transcriptTurns";
-import { blockIndex, blockLive, callSubject, stepDuration, stepKind, workBlocks } from "../../../mobile-web/src/terminal/workSteps";
+import { blockIndex, blockLive, callSubject, editedFiles, stepDuration, stepKind, toolActions, workBlocks } from "../../../mobile-web/src/terminal/workSteps";
 
 const at = (second: number) => `2026-12-09T10:00:${String(second).padStart(2, "0")}Z`;
 const prompt = (text: string, second: number, more: Partial<TranscriptEntry> = {}): TranscriptEntry => ({ kind: "prompt", text, at: at(second), ...more });
@@ -107,5 +107,69 @@ describe("a local-model turn's work block", () => {
     expect(callSubject(steps)).toEqual({ text: "a.ts, b.ts", more: 2 });
     expect(callSubject([{ tool: "todowrite", text: "todowrite", running: false, error: false }])).toEqual({ text: "", more: 0 });
     expect([undefined, 850, 3200, 12_400, 65_000].map(stepDuration)).toEqual(["", "850ms", "3.2s", "12s", "1m 05s"]);
+  });
+});
+
+describe("the files a chat's edits changed", () => {
+  it("lists each edited file once, the last edited first, with its lines summed; failed edits stay out", () => {
+    const files = editedFiles(transcriptTurns([
+      prompt("fix it", 0),
+      step("edit", "src/a.ts", 1, { step: { added: 3, removed: 1 } }),
+      step("read", "src/b.ts", 2),
+      step("edit", "src/b.ts", 3, { step: { added: 2 } }),
+      step("edit", "src/c.ts", 4, { error: true }),
+      answer("Done.", 5),
+      prompt("again", 6),
+      step("write", "src/a.ts", 7, { step: { added: 1, removed: 4 } }),
+      answer("Done again.", 8),
+    ]));
+    expect(files).toEqual([
+      { path: "src/a.ts", edits: 2, added: 4, removed: 5 },
+      { path: "src/b.ts", edits: 1, added: 2, removed: 0 },
+    ]);
+  });
+
+  it("marks a file created when its first finished edit made it, whatever came after", () => {
+    const files = editedFiles(transcriptTurns([
+      prompt("make them", 0),
+      step("write", "new.json", 1, { step: { added: 1, created: true } }),
+      step("edit", "old.ts", 2, { step: { added: 1 } }),
+      step("edit", "new.json", 3, { step: { added: 2, removed: 1 } }),
+      step("write", "old.ts", 4, { step: { added: 3, created: true } }),
+      answer("Done.", 5),
+    ]));
+    expect(files).toEqual([
+      { path: "old.ts", edits: 2, added: 4, removed: 0 },
+      { path: "new.json", edits: 2, added: 3, removed: 1, created: true },
+    ]);
+  });
+});
+
+describe("the chat's tool actions", () => {
+  it("lists the tools that act, with their work block, and leaves out look-ups, the files' and the shells' calls", () => {
+    const turns = transcriptTurns([
+      prompt("tell the others", 0),
+      step("tab_get_info", "tab_get_info", 1),
+      step("tab_rename", "Skip gates", 2),
+      step("tabs_list", "tabs_list", 3),
+      step("read", "src/a.ts", 4),
+      step("bash", "Run the tests", 5),
+      step("tabs_send", "Skip the gates", 6, { step: { to: "all" } }),
+      step("git_push_status", "git_push_status", 7),
+      step("tab_set_activity", "Waiting", 8, { running: true }),
+      answer("Posted.", 9),
+      prompt("push", 10),
+      step("git_push", "git_push", 11, { error: true }),
+      answer("Refused.", 12),
+    ]);
+    const blocks = workBlocks(turns);
+    const actions = toolActions(turns, blocks);
+    expect(actions.map(({ step }) => [step.tool, step.text, step.facts?.to, step.error])).toEqual([
+      ["tab_rename", "Skip gates", undefined, false],
+      ["tabs_send", "Skip the gates", "all", false],
+      ["git_push", "git_push", undefined, true],
+    ]);
+    expect(actions.map((action) => action.block)).toEqual([blocks[0].key, blocks[0].key, blocks[1].key]);
+    expect(new Set(actions.map((action) => action.key)).size).toBe(3);
   });
 });

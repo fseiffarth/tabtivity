@@ -1190,6 +1190,8 @@ export interface StepFacts {
   /** The lines an edit or write added and removed. */
   added?: number;
   removed?: number;
+  /** An edit or write that made a new file, where the CLI's record says so. */
+  created?: boolean;
   /** A search's hits (matches, or the files a glob listed). */
   matches?: number;
   /** A shell call's exit code. */
@@ -1205,6 +1207,20 @@ export interface StepFacts {
   /** On the first step a read kept of a long run: the earlier calls of that
    * run it left out. */
   dropped?: number;
+  /** On a step whose `detail` is not all it gave back: the CLI's call id the
+   * desktop Chat reads the whole output by (`agent_tab_step_output`). Never
+   * on the phone's reads. */
+  full?: string;
+  /** A message to another tab (`tabs_send`): where it went, `all` for every
+   * tab, else the tab's label. */
+  to?: string;
+}
+
+/** What `agent_tab_step_output` answers: a call's whole output, or its last
+ * 512 KiB when `cut`. */
+export interface StepOutput {
+  text: string;
+  cut: boolean;
 }
 
 export interface TranscriptEntry {
@@ -1869,9 +1885,13 @@ export interface ProjectFileEntry {
  * desktop's "Phone may add files to projects" switch is on and no folder on
  * the way down starts with a dot. An older desktop omits it (no uploads).
  * `remarks`: whether the PDF reader's **Remarks** may write into a PDF of the
- * project ("Phone may write remarks into PDFs"); omitted by an older desktop. */
+ * project ("Phone may write remarks into PDFs"); omitted by an older desktop.
+ * `decks`: whether a deck sidecar (`*.tabdeck.json`) of this folder opens as
+ * the touch editor — the desktop's deck presenter experiment and the project
+ * files are on; omitted by an older desktop and always false on the remote
+ * side, where a deck stays its JSON text. Saving it also needs `uploads`. */
 export interface ProjectFileListing {
-  entries: ProjectFileEntry[]; truncated: boolean; uploads?: boolean; remarks?: boolean
+  entries: ProjectFileEntry[]; truncated: boolean; uploads?: boolean; remarks?: boolean; decks?: boolean
   /** git could not say which rows it ignores, so ignored ones sit among the rest. Missing when it could, or from an older desktop. */
   git_unread?: boolean
   /** The project root's catalog docs and the state each is in (the desktop tree's "Project docs" group; names only, in the catalog's order). Root of this computer's side only; missing in any folder, on the remote side, from an older desktop, or when the read timed out — the plain group then. A ghost row is `state === "missing" && creatable`. */
@@ -2053,6 +2073,113 @@ export async function saveRemarks(projectId: string, token: string, body: { size
   );
   if (!answer.file?.token) throw new ApiError(200, "malformed_response");
   return answer.file;
+}
+
+/** `GET /api/v1/projects/{id}/files/deck?f=<token>` — a deck sidecar and what
+ * it draws (`deck.rs`). `text` is the file as written (the phone parses it
+ * with `parseDeck`); `version` is the SHA-256 hex of those bytes, which
+ * `saveDeckFile` hands back so the desktop saves only over the file the phone
+ * read. `base` is the base PDF's files row (null: none, not a PDF, or not
+ * found) and `assets` the images the deck's objects draw, keyed by the `src`
+ * the deck wrote — both are ordinary rows the phone loads through
+ * `viewerFileUrl`, never paths. Errors (`ApiError.code`): `files_off`,
+ * `project_not_found`, `files_unavailable`, `decks_off` (the experiment is off
+ * on the desktop), `file_not_found`, `unsupported` (not a deck's name; 415),
+ * `file_too_large` (over 4 MiB; 413 — show the text view), `timeout`. */
+export interface DeckFileRead {
+  text: string; version: string; base: ProjectFileEntry | null; assets: Record<string, ProjectFileEntry>
+}
+export async function readDeckFile(projectId: string, token: string, signal?: AbortSignal): Promise<DeckFileRead> {
+  const answer = await api<Partial<DeckFileRead>>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/files/deck?f=${encodeURIComponent(token)}`,
+    { signal },
+    MARKUP_TIMEOUT,
+  );
+  if (typeof answer.text !== "string" || typeof answer.version !== "string") throw new ApiError(200, "malformed_response");
+  return { text: answer.text, version: answer.version, base: answer.base ?? null, assets: answer.assets ?? {} };
+}
+
+/** The largest deck the desktop reads or writes (`deck::MAX_DECK`, bytes of
+ * UTF-8): a bigger text is not sent — the save would be refused with 413. */
+export const MAX_DECK_FILE = 4 * 1024 * 1024;
+
+/** What a deck save answers: the new `version` (the next save names it) and
+ * the file's fresh row (token, size, modified). */
+export interface DeckFileSaved { version: string; file: ProjectFileEntry }
+
+/** `POST /api/v1/projects/{id}/files/deck?f=<token>&version=<hex>` — saves the
+ * deck over its own file, the **raw deck text as the body** (what
+ * `serializeDeck` writes), provided the file's bytes still hash to `version`
+ * (the one `readDeckFile` or the last save answered). Needs the deck
+ * experiment and "Phone may add files to projects" (`listing.uploads`). Never
+ * creates a file and writes only a deck's own name. Errors (`ApiError.code`,
+ * status): `file_changed` (409 — the file changed since the phone read it: stop
+ * saving, offer Reload), `uploads_off` (403 — the switch is off, or a
+ * dot-folder), `decks_off` (404), `file_not_found` (404 — gone, or a link),
+ * `unsupported` (415), `invalid` (400 — not a deck object with a numeric
+ * `version` and a `slides` array, or a malformed version), `file_too_large`
+ * (413), `deck_failed` (500 — the write failed and the old bytes were put
+ * back), `invalid_origin` (403), `files_off`, `project_not_found`, `timeout`,
+ * `offline`. A failed save left the file as it was, so it may be retried. */
+export async function saveDeckFile(projectId: string, token: string, version: string, text: string): Promise<DeckFileSaved> {
+  const answer = await api<Partial<DeckFileSaved>>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/files/deck?f=${encodeURIComponent(token)}&version=${encodeURIComponent(version)}`,
+    { method: "POST", body: text, headers: { "Content-Type": "text/plain; charset=utf-8" } },
+    MARKUP_TIMEOUT,
+  );
+  if (typeof answer.version !== "string" || !answer.file?.token) throw new ApiError(200, "malformed_response");
+  return { version: answer.version, file: answer.file };
+}
+
+/** The five presses a clicker may send; never end, goto or the grid. `next` /
+ * `prev` are the presenter's Space / ← (a build step, else a slide);
+ * `next_slide` / `prev_slide` its ↓ / ↑; `black` its B. */
+export type PresentAction = "next" | "prev" | "next_slide" | "prev_slide" | "black"
+
+/** One talk a deck presenter runs on the desktop (`protocol::MobilePresentTalk`).
+ * `id` is opaque and lives as long as the presenter does; `name` is the deck's
+ * leaf name. `slide` / `total` count the talk's frames (what the presenter's
+ * header counts), `step` / `steps` the build step of the slide,
+ * `overlay` / `overlays` the Beamer overlay page (absent when the frame has
+ * none), `stop` the stop index to echo as `from`. `notes` is the current
+ * slide's speaker notes (at most 8 KiB, control characters stripped; newlines
+ * kept). `black`: the screen is blanked. `elapsedMs` / `paused`: the talk's
+ * clock as of the answer — tick it locally between polls. */
+export interface PresentingTalk {
+  /** `folder`: the deck's folder name, only when two running talks share `name`. */
+  id: string; name: string; folder?: string; slide: number; total: number; step: number; steps: number
+  overlay?: number; overlays?: number; stop: number; notes: string; black: boolean; elapsedMs: number; paused: boolean
+}
+
+/** `GET /api/v1/projects/{id}/presenting` — the talks of this project a deck
+ * presenter runs in the desktop window right now (none: `talks` is empty).
+ * Cheap while idle: the sidecar answers `{ talks: [] }` without asking the
+ * window whenever the deck experiment is off. `desktop_available: false`: no
+ * desktop window is open. Errors: `project_not_found`, `files_off`,
+ * `files_unavailable` (a box or the root console), `desktop_unavailable`
+ * (503). A caller that only decorates a screen treats any error as no talks.
+ * `deckToken` (the open deck's files token) narrows the answer to that very
+ * file's talks, so same-named decks in other folders never match. */
+export async function listPresenting(projectId: string, signal?: AbortSignal, deckToken?: string): Promise<{ talks: PresentingTalk[]; desktop_available?: boolean }> {
+  const only = deckToken ? `?f=${encodeURIComponent(deckToken)}` : "";
+  const answer = await api<{ talks?: PresentingTalk[]; desktop_available?: boolean }>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/presenting${only}`,
+    { signal },
+  );
+  return { talks: Array.isArray(answer.talks) ? answer.talks : [], desktop_available: answer.desktop_available };
+}
+
+/** `POST /api/v1/projects/{id}/presenting/{talk}/step` — one clicker press for
+ * a talk `listPresenting` named. `from` is the talk's `stop` as the phone saw it:
+ * the presenter then moves only if it still stands there, so a double tap or a
+ * retry moves one stop, not two. Errors: `not_presenting` (404 — the talk ended
+ * or is another project's: stop and say so), `desktop_unavailable` (503),
+ * `decks_off` (404), `invalid_request` (400), `invalid_origin`. */
+export async function stepPresenting(projectId: string, talk: string, action: PresentAction, from?: number): Promise<void> {
+  await api<{ seen: boolean }>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/presenting/${encodeURIComponent(talk)}/step`,
+    { method: "POST", body: JSON.stringify(from === undefined ? { action } : { action, from }) },
+  );
 }
 
 /** `DELETE …/outbox/{name}` — drop one of those files. The sidecar deletes
@@ -2358,7 +2485,7 @@ function readSummary(value: unknown): MobileMarkupSummary | null {
   const file = row.file && typeof row.file === "object" && typeof row.file.token === "string" && typeof row.file.name === "string" ? row.file : null;
   return {
     id: row.id,
-    kind: row.kind === "image" ? "image" : "pdf",
+    kind: row.kind === "image" || row.kind === "model" ? row.kind : "pdf",
     file,
     fileName: row.fileName,
     missing: row.missing === true,

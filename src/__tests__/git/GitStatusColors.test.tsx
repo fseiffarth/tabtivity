@@ -4,7 +4,7 @@
  *   staged=info, unpushed=success, ignored=muted — theme TOKENS, never
  *   hardcoded hexes, so the light themes' own palettes apply; never the danger
  *   token, which is for errors and destructive actions; see lib/theme/gitColors)
- * - SidePanel git action buttons have correct color bars
+ * - SidePanel git action buttons: no state lamp, one solid primary
  * - Expanding a change group shows its files and line stats
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -112,7 +112,7 @@ describe("STATUS_COLOR", () => {
   });
 });
 
-describe("git action button bars", () => {
+describe("git action buttons", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     // The panel seeds its git bar and tree from module-level snapshots so a
@@ -128,40 +128,51 @@ describe("git action button bars", () => {
     await act(async () => {
       result = render(<SidePanel open={true} />);
     });
-    await userEvent.setup().click(screen.getByRole("button", { name: "Git" }));
+    await userEvent.setup().click(screen.getByRole("button", { name: /^Git\b/ }));
     return result!;
   }
 
-  it("Add button has the modified (warning) status dot", async () => {
+  it("Add is the solid primary when it is the next step, with no state lamp", async () => {
     setupInvoke({ untracked: 1 });
     await renderOpenPanel();
-    const bar = await screen.findByTestId("add-bar");
-    expect(bar.style.background).toBe("var(--warning)");
+    const add = await screen.findByTestId("add-bar");
+    expect(add.className).toContain("primary");
+    expect(add.querySelector(".git-step-dot")).toBeNull();
+  });
+
+  it("only the next step is solid: Commit is primary and Add quiet while both are possible", async () => {
+    setupInvoke({ untracked: 1, staged: 1 });
+    await renderOpenPanel();
+    const commit = await screen.findByTestId("commit-bar");
+    const add = await screen.findByTestId("add-bar");
+    expect(commit.className).toContain("primary");
+    expect(add.className).not.toContain("primary");
+    expect(add.className).toContain("btn-quiet");
   });
 
   it("flags the Git button with the next pending action colour", async () => {
     setupInvoke({ staged: 1 });
     await renderOpenPanel();
     await screen.findByTestId("commit-bar");
-    const flag = await screen.findByRole("button", { name: "Git" }).then((button) =>
+    const flag = await screen.findByRole("button", { name: /^Git\b/ }).then((button) =>
       button.querySelector(".toolbar-btn-flag"),
     );
     expect(flag).not.toBeNull();
     expect((flag as HTMLElement).style.backgroundColor).toBe("var(--info)");
   });
 
-  it("Commit button has the staged (info) status dot", async () => {
+  it("Commit is the solid primary once something is staged", async () => {
     setupInvoke({ staged: 1 });
     await renderOpenPanel();
-    const bar = await screen.findByTestId("commit-bar");
-    expect(bar.style.background).toBe("var(--info)");
+    const commit = await screen.findByTestId("commit-bar");
+    expect(commit.className).toContain("primary");
   });
 
-  it("Push button has the success status dot when remote present and commits ahead", async () => {
+  it("Push is shown with commits ahead and a remote, and is the primary when nothing else is", async () => {
     setupInvoke({ has_remote: true, unpushedCommits: ["abc123"] });
     await renderOpenPanel();
-    const bar = await screen.findByTestId("push-bar");
-    expect(bar.style.background).toBe("var(--success)");
+    const push = await screen.findByTestId("push-bar");
+    expect(push.className).toContain("primary");
   });
 
   it("Push button is absent when no remote", async () => {
@@ -206,7 +217,7 @@ describe("git change groups", () => {
     await act(async () => {
       result = render(<SidePanel open={true} />);
     });
-    await userEvent.setup().click(screen.getByRole("button", { name: "Git" }));
+    await userEvent.setup().click(screen.getByRole("button", { name: /^Git\b/ }));
     return result!;
   }
 

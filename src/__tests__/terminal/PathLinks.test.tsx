@@ -365,7 +365,22 @@ describe("the Reader's path links", () => {
     useProjectsStore.setState({ projects: [] });
   });
 
-  it("draws an answer with its existing paths already linked, and a click opens the file", async () => {
+  it("draws the first read before its path lookup answers, then links the paths", async () => {
+    const base = invoke.getMockImplementation()!;
+    let answer: (() => void) | undefined;
+    invoke.mockImplementation((command: string, args?: { candidates?: string[] }) =>
+      command === "resolve_text_paths"
+        ? new Promise((done) => { answer = () => done(base(command, args)); })
+        : base(command, args));
+    render(<TerminalReaderView host={host} ptyId="p:agent-1" scope="p" tabKey="agent-1" cwd="/p" visible focused />);
+    expect((await screen.findByText(/nope\.md/)).textContent).toContain("docs/plan.md");
+    expect(host.querySelector("a.file-link")).toBeNull();
+    await waitFor(() => expect(answer).toBeDefined());
+    await act(async () => { answer!(); });
+    expect((await screen.findByText((_, el) => el?.tagName === "A" && el.textContent === "docs/plan.md")).classList.contains("file-link")).toBe(true);
+  });
+
+  it("links an answer's existing paths, and a click opens the file", async () => {
     render(<TerminalReaderView host={host} ptyId="p:agent-1" scope="p" tabKey="agent-1" cwd="/p" visible focused />);
     const link = await screen.findByText((_, el) => el?.tagName === "A" && el.textContent === "docs/plan.md");
     expect(link.classList.contains("file-link")).toBe(true);
@@ -422,6 +437,10 @@ describe("the Reader's path links", () => {
         : base(command, args));
     const onOpenUrl = vi.fn();
     render(<TerminalReaderView host={host} ptyId="p:agent-1" scope="p" tabKey="agent-1" cwd="/p" visible focused onOpenUrl={onOpenUrl} />);
+    // The first read is drawn before its paths are looked up: the answer is
+    // drawn again once they are, so take the link from that drawing.
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("resolve_text_paths", expect.anything()));
+    await act(async () => {});
     const link = await screen.findByText("guide");
     expect(link.classList.contains("web-link")).toBe(true);
     await act(async () => { fireEvent.click(link); });

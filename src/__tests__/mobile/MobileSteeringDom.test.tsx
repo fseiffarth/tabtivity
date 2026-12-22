@@ -199,7 +199,7 @@ describe("topModal and ownKeysUp", () => {
   });
 
   it("names the two surface classes", () => {
-    expect(OWN_KEYS_SELECTOR).toBe(".files-library, .outbox-viewer");
+    expect(OWN_KEYS_SELECTOR).toBe(".files-library, .outbox-viewer, .clicker");
   });
 });
 

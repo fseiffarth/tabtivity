@@ -9,7 +9,8 @@
 //! Tool names are put into OpenCode's lowercase vocabulary (`read`, `edit`,
 //! `grep`, `bash`, `webfetch`, …): the chats' kinds and the phone's masking
 //! (`mobile_control::host::mask_steps`) key on it. A tool outside it keeps
-//! only its own name, never its arguments. Only a read that asks for them
+//! only its own name, never its arguments, but for the app's own tab tools
+//! ([`app_subject`]): a message's words, a new tab name. Only a read that asks for them
 //! (`steps`, the chats') carries any: the handoff, the next-prompt
 //! suggestion and the helpers' reads stay prompts and answers.
 
@@ -83,6 +84,24 @@ pub(crate) fn step_entry(tool: &str, subject: Option<&str>, at: Option<String>) 
     Some(entry)
 }
 
+/// What one of the app's own tab tools did, for the chat overview's Actions:
+/// the message `tabs_send` left, the name `tab_rename` gave, the line
+/// `tab_set_activity` published.
+fn app_subject(tool: &str, input: &Value) -> Option<String> {
+    let key = match tool {
+        "tabs_send" | "tab_set_activity" => "text",
+        "tab_rename" => "label",
+        _ => return None,
+    };
+    one_line(input.get(key)?.as_str()?, SUBJECT_CHARS)
+}
+
+/// The facts a call's arguments already give: a board post's recipient.
+fn app_facts(tool: &str, input: &Value) -> StepFacts {
+    let board = tool == "tabs_send" && input.get("to").and_then(Value::as_str) == Some("all");
+    StepFacts { to: board.then(|| "all".to_string()), ..Default::default() }
+}
+
 /// What a Claude call works on, by its shared tool name.
 fn claude_subject(tool: &str, input: &Value) -> Option<String> {
     let field = |key: &str| input.get(key).and_then(Value::as_str);
@@ -93,7 +112,7 @@ fn claude_subject(tool: &str, input: &Value) -> Option<String> {
         "bash" => field("description").or_else(|| field("command").and_then(|c| c.lines().map(str::trim).find(|l| !l.is_empty()))),
         "webfetch" => field("url"),
         "websearch" => field("query"),
-        _ => None,
+        _ => return app_subject(tool, input),
     }?;
     one_line(raw, SUBJECT_CHARS)
 }
@@ -124,10 +143,12 @@ pub(super) fn claude_calls(value: &Value, at: Option<&str>) -> Vec<(String, Tran
             let tool = claude_tool_name(block.get("name")?.as_str()?)?;
             let input = &block["input"];
             let mut entry = step_entry(&tool, claude_subject(&tool, input).as_deref(), at.map(str::to_string))?;
-            if tool == "bash" {
-                let facts = StepFacts { command: input.get("command").and_then(Value::as_str).and_then(first_line), ..Default::default() };
-                entry.step = Some(facts).filter(|facts| !facts.is_empty());
-            }
+            let facts = if tool == "bash" {
+                StepFacts { command: input.get("command").and_then(Value::as_str).and_then(first_line), ..Default::default() }
+            } else {
+                app_facts(&tool, input)
+            };
+            entry.step = Some(facts).filter(|facts| !facts.is_empty());
             Some((call, entry))
         })
         .collect()
@@ -206,6 +227,7 @@ pub(super) fn claude_result(entry: &mut TranscriptEntry, block: &Value, record: 
         }
         "edit" | "multiedit" | "write" if !error => {
             let hunks = result.and_then(|r| r.get("structuredPatch")).and_then(Value::as_array).filter(|hunks| !hunks.is_empty());
+            facts.created = result.and_then(|r| r.get("type")).and_then(Value::as_str) == Some("create");
             if let Some(hunks) = hunks {
                 let (added, removed) = patch_counts(hunks);
                 (facts.added, facts.removed) = (Some(added), Some(removed));
@@ -216,6 +238,12 @@ pub(super) fn claude_result(entry: &mut TranscriptEntry, block: &Value, record: 
         "grep" | "glob" if !error => {
             facts.matches = result.and_then(|r| r.get("numMatches").or_else(|| r.get("numFiles"))).and_then(Value::as_u64);
             facts.detail = Some(head_lines(&text, DETAIL_LINES));
+        }
+        "tabs_send" if !error => {
+            // The reply names the tab a direct message went to.
+            if let Some(to) = serde_json::from_str::<Value>(&text).ok().and_then(|reply| reply.get("to")?.as_str().and_then(|to| one_line(to, SUBJECT_CHARS))) {
+                facts.to = Some(to);
+            }
         }
         "todowrite" => {
             if let Some(todos) = result.and_then(|r| r.get("newTodos")).and_then(Value::as_array) {
@@ -229,6 +257,7 @@ pub(super) fn claude_result(entry: &mut TranscriptEntry, block: &Value, record: 
         facts.detail = Some(head_lines(&text, DETAIL_LINES));
     }
     facts.detail = facts.detail.filter(|detail| !detail.trim().is_empty());
+    mark_full(&mut facts, block.get("tool_use_id").and_then(Value::as_str), &text);
     entry.error = error;
     entry.running = false;
     entry.step = Some(facts).filter(|facts| !facts.is_empty());
@@ -265,12 +294,13 @@ pub(super) fn codex_item(value: &Value) -> Vec<TranscriptEntry> {
             };
             let command = first_line(&command);
             let output = item["aggregated_output"].as_str().unwrap_or_default();
-            let facts = StepFacts {
+            let mut facts = StepFacts {
                 exit: item["exit_code"].as_i64(),
                 command: command.clone(),
-                detail: Some(tail_lines(output, DETAIL_LINES)),
+                detail: Some(tail_lines(output, DETAIL_LINES)).filter(|detail| !detail.trim().is_empty()),
                 ..Default::default()
             };
+            mark_full(&mut facts, item["id"].as_str(), output);
             let Some(mut entry) = step_entry("bash", command.as_deref(), at) else { return Vec::new() };
             if facts.exit.is_some_and(|code| code != 0) {
                 entry.error = true;
@@ -308,7 +338,7 @@ pub(super) fn codex_item(value: &Value) -> Vec<TranscriptEntry> {
                     let facts = if failed {
                         StepFacts { detail: item["stderr"].as_str().map(|e| head_lines(e, DETAIL_LINES)), ..Default::default() }
                     } else {
-                        StepFacts { added: Some(added), removed: Some(removed), ..Default::default() }
+                        StepFacts { added: Some(added), removed: Some(removed), created: change["type"] == "add", ..Default::default() }
                     };
                     Some(with(entry, facts))
                 })
@@ -316,7 +346,8 @@ pub(super) fn codex_item(value: &Value) -> Vec<TranscriptEntry> {
         }
         Some("McpToolCall") => {
             let Some(tool) = item["tool"].as_str().filter(|name| tool_name_ok(name)).map(short_tool) else { return Vec::new() };
-            step_entry(&tool, None, at).map(|entry| with(entry, StepFacts::default())).into_iter().collect()
+            let args = &item["arguments"];
+            step_entry(&tool, app_subject(&tool, args).as_deref(), at).map(|entry| with(entry, app_facts(&tool, args))).into_iter().collect()
         }
         Some("Extension") if item["kind"] == "web.search" => {
             step_entry("websearch", item["query"].as_str().and_then(|q| one_line(q, SUBJECT_CHARS)).as_deref(), at)
@@ -398,6 +429,8 @@ pub(crate) fn bound_steps(entries: &mut Vec<TranscriptEntry>) {
         let Some(len) = facts.detail.as_ref().map(String::len) else { continue };
         if len > budget {
             facts.detail = None;
+            // The whole output is still one click away.
+            facts.full = facts.call.clone();
             budget = 0;
         } else {
             budget -= len;
@@ -470,6 +503,74 @@ fn plain(text: &str) -> String {
         }
     }
     out
+}
+
+/// Note the call id `call` on a step whose detail came from `text`, and as
+/// [`StepFacts::full`] when that detail is not all of `text`. A step with no
+/// detail keeps none: there is nothing more to show.
+fn mark_full(facts: &mut StepFacts, call: Option<&str>, text: &str) {
+    let Some(call) = call.filter(|call| call_id_ok(call)) else { return };
+    let Some(detail) = facts.detail.as_deref() else { return };
+    let count = |text: &str| text.trim().chars().count();
+    if count(&plain(text)) > count(detail) {
+        facts.full = Some(call.to_string());
+    }
+    facts.call = Some(call.to_string());
+}
+
+/// A CLI's call id as the chats pass it back: short, letters, digits, `_`
+/// and `-` (Claude's `toolu_…`, Codex's `call_…`).
+pub(crate) fn call_id_ok(call: &str) -> bool {
+    (1..=128).contains(&call.len()) && call.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
+
+/// The longest output [`step_output`] answers, from the end.
+pub(crate) const FULL_OUTPUT_CHARS: usize = 512 * 1024;
+
+/// What one call gave back, whole ([`step_output`]).
+#[derive(Debug, Clone, Default, serde::Serialize, PartialEq, Eq)]
+pub struct StepOutput {
+    pub text: String,
+    /// It ran past [`FULL_OUTPUT_CHARS`]: `text` is its end.
+    pub cut: bool,
+}
+
+/// The whole output of the call `call` in the transcript at `path`: a
+/// Claude `tool_result`'s text or a Codex command's `aggregated_output`,
+/// without terminal escapes, its last [`FULL_OUTPUT_CHARS`] at most. `None`
+/// when the file holds no such call. Reads line by line and parses only the
+/// lines that name the id.
+pub fn step_output(path: &std::path::Path, kind: super::TranscriptKind, call: &str) -> Option<StepOutput> {
+    use std::io::BufRead;
+    if !call_id_ok(call) {
+        return None;
+    }
+    let file = std::fs::File::open(path).ok()?;
+    let mut found = None;
+    for line in std::io::BufReader::new(file).lines() {
+        let Ok(line) = line else { break };
+        if !line.contains(call) {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(line.trim()) else { continue };
+        let text = match kind {
+            super::TranscriptKind::Claude => claude_results(&value).into_iter().find(|(id, _)| id == call).map(|(_, block)| result_text(block)),
+            super::TranscriptKind::Codex => {
+                let item = &value["payload"]["item"];
+                (value["type"] == "event_msg" && value["payload"]["type"] == "item_completed" && item["id"].as_str() == Some(call))
+                    .then(|| item["aggregated_output"].as_str().or_else(|| item["stderr"].as_str()).unwrap_or_default().to_string())
+            }
+            _ => None,
+        };
+        // The last record of the call wins (a resumed session may repeat it).
+        if text.is_some() {
+            found = text;
+        }
+    }
+    let text = plain(&found?);
+    let text = text.trim_end();
+    let skip = text.chars().count().saturating_sub(FULL_OUTPUT_CHARS);
+    Some(StepOutput { text: text.chars().skip(skip).collect(), cut: skip > 0 })
 }
 
 /// The first `lines` lines of `text`, within [`DETAIL_CHARS`].

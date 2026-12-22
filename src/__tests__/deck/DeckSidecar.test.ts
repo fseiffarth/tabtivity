@@ -18,6 +18,7 @@ import {
   deckPathForPdf,
   resolveDeckPathForPdf,
   fingerprint,
+  legacyFingerprint,
   normalizeDeck,
   parseDeck,
   pdfPathForDeck,
@@ -31,6 +32,8 @@ import {
   type Slide,
   blankSlide,
   emptyDeck,
+  clipPasses,
+  isVideoInterstitial,
   resetIdCounter,
   setIdSuffixSource,
 } from "../../lib/viewers/deck/model";
@@ -358,6 +361,14 @@ describe("fingerprint", () => {
     expect(new Set(prints).size).toBe(3);
   });
 
+  it("ignores page numbers, so a footline's \"5 / 42\" survives a recompile", () => {
+    // One inserted frame renumbers every later page, and a total in the
+    // footline changes every page: digits made every fingerprint go stale.
+    expect(fingerprint({ width: 364, height: 205, items: 4, text: "Method Our approach 5 / 42" })).toBe(
+      fingerprint({ width: 364, height: 205, items: 4, text: "Method Our approach 6 / 43" }),
+    );
+  });
+
   it("ignores whitespace and case, which the extractor varies", () => {
     expect(fingerprint({ width: 1, height: 1, text: "  A   B \n C " })).toBe(
       fingerprint({ width: 1, height: 1, text: "a b c" }),
@@ -585,6 +596,94 @@ describe("reconcile", () => {
     expect(r.detached).toBe(0); // still never loses anything
   });
 
+  it("does NOT cry ambiguous for slides still on their recorded, matching pages", () => {
+    // Overlay steps share one print, so none is unique, and a deleted page keeps
+    // the deck off the fast path. Each slide still sits on the page it recorded
+    // with a matching print: nothing was guessed, and the saved deck must not be
+    // held again on every load after the author chose "Edit anyway".
+    const pages = ["Step", "Step", "Step", "Backup"].map((t, i) => page(i + 1, t));
+    const deck: Deck = {
+      ...emptyDeck("talk.pdf"),
+      slides: ["a", "b", "c"].map((id, i) => ({
+        ...blankSlide(i + 1),
+        id,
+        anchor: { page: i + 1, print: fingerprint(pages[i]) },
+        objects: [textObj(`o${id}`)],
+      })),
+      skippedPrints: [fingerprint(pages[3])],
+    };
+    const r = reconcile(deck, pages);
+    expect(r.ambiguous).toBe(false);
+    expect(r.deck.slides.map((s) => s.anchor.page)).toEqual([1, 2, 3]);
+  });
+
+  it("reloads a deck with a deleted page BEFORE shared-print slides unchanged", () => {
+    // Deleting a slide takes the deck off the fast path for good. The order
+    // fallback then handed the deleted page to the next slide, shifting every
+    // later one by a page and holding the autosave on every reload of a PDF
+    // that never changed.
+    const pages = ["Step", "Backup", "Step", "Step"].map((t, i) => page(i + 1, t));
+    const deck: Deck = {
+      ...emptyDeck("talk.pdf"),
+      slides: [1, 3, 4].map((n) => ({
+        ...blankSlide(n),
+        id: `s${n}`,
+        anchor: { page: n, print: fingerprint(pages[n - 1]) },
+        objects: [textObj(`o${n}`)],
+      })),
+      skippedPrints: [fingerprint(pages[1])],
+    };
+    const r = reconcile(deck, pages);
+    expect(r.ambiguous).toBe(false);
+    expect(r.moved).toBe(0);
+    expect(r.added).toBe(0);
+    expect(r.deck.slides.map((s) => s.anchor.page)).toEqual([1, 3, 4]);
+  });
+
+  it("reloads an overlay frame with a deleted step unchanged (SyncTeX lines)", () => {
+    // The k-th slide of a line took the k-th page of that line, so deleting step
+    // 2 moved step 3's layer onto step 2 and resurrected step 4 as a blank.
+    const pages = [
+      page(1, "Frame a", [12]),
+      page(2, "Frame a b", [12]),
+      page(3, "Frame a b c", [12]),
+      page(4, "Frame a b c d", [12]),
+    ];
+    const deck: Deck = {
+      ...emptyDeck("talk.pdf", "talk.tex"),
+      slides: [1, 3, 4].map((n) => ({
+        ...blankSlide(n),
+        id: `s${n}`,
+        anchor: { page: n, line: 12, print: fingerprint(pages[n - 1]) },
+        objects: [textObj(`o${n}`)],
+      })),
+      skippedPrints: [fingerprint(pages[1])],
+    };
+    const r = reconcile(deck, pages);
+    expect(r.moved).toBe(0);
+    expect(r.added).toBe(0);
+    expect(r.ambiguous).toBe(false);
+    expect(r.deck.slides.map((s) => s.anchor.page)).toEqual([1, 3, 4]);
+  });
+
+  it("reloads a duplicated overlay step unchanged (SyncTeX lines)", () => {
+    const pages = [page(1, "Frame a", [12]), page(2, "Frame a b", [12]), page(3, "Frame a b c", [12])];
+    const at = (id: string, n: number): Slide => ({
+      ...blankSlide(n),
+      id,
+      anchor: { page: n, line: 12, print: fingerprint(pages[n - 1]) },
+      objects: [textObj(`o${id}`)],
+    });
+    const deck: Deck = {
+      ...emptyDeck("talk.pdf", "talk.tex"),
+      slides: [at("s1", 1), at("s1copy", 1), at("s2", 2), at("s3", 3)],
+    };
+    const r = reconcile(deck, pages);
+    expect(r.moved).toBe(0);
+    expect(r.detached).toBe(0);
+    expect(r.deck.slides.map((s) => s.anchor.page)).toEqual([1, 1, 2, 3]);
+  });
+
   it("does NOT cry ambiguous for a single edited slide", () => {
     // The ordinary case — one slide's text changed, so only its own fingerprint
     // went stale. One order placement is evidence-free but unambiguous.
@@ -635,6 +734,151 @@ describe("reconcile", () => {
     ]);
   });
 
+  it("still matches a print stored before digits were left out", () => {
+    // Prints without the `v2:` prefix were hashed with digits in. A deck saved
+    // then must not lose every anchor on its first load in this build.
+    const texts = ["Intro", "Method 2", "Results 3"];
+    const pages = texts.map((t, i) => ({ ...page(i + 1, t), items: 2 }));
+    const deck: Deck = {
+      ...emptyDeck("talk.pdf"),
+      slides: pages.map((p, i) => ({
+        ...blankSlide(i + 1),
+        id: `s${i + 1}`,
+        anchor: { page: i + 1, print: legacyFingerprint(p) },
+      })),
+    };
+    expect(reconcile(deck, pages).unchanged).toBe(true);
+    // Reordered: the legacy prints are what places the slides.
+    const shuffled = { ...deck, slides: [deck.slides[2], deck.slides[0], deck.slides[1]] };
+    const r = reconcile(shuffled, pages);
+    expect(r.ambiguous).toBe(false);
+    expect(r.deck.slides.map((s) => s.anchor.page)).toEqual([3, 1, 2]);
+  });
+
+  /** Slides with a layer each, anchored to `lines` with stale prints: only the
+   *  source lines can place them. */
+  function lineDeck(lines: number[]): Deck {
+    return {
+      ...emptyDeck("talk.pdf", "talk.tex"),
+      slides: lines.map((line, i) => ({
+        ...blankSlide(i + 1),
+        id: lines.indexOf(line) === i ? `L${line}` : `L${line}#${i}`,
+        anchor: { page: i + 1, line, print: "stale" },
+        objects: [textObj(`o${line}`)],
+      })),
+    };
+  }
+  const pageOf = (s: Slide) => s.anchor.page;
+
+  it("follows frames whose lines shifted because lines were added above them", () => {
+    // Three lines added inside the first frame: every later `\begin{frame}`
+    // moved down by three, so no line below it matches exactly any more.
+    const deck = lineDeck([10, 20, 30, 40]);
+    const pages = [10, 23, 33, 43].map((l, i) => page(i + 1, `P${i}`, [l, l + 2]));
+    const r = reconcile(deck, pages);
+    expect(r.ambiguous).toBe(false);
+    expect(r.detached).toBe(0);
+    expect(r.added).toBe(0);
+    expect(r.deck.slides.map((s) => [s.id, pageOf(s)])).toEqual([
+      ["L10", 1],
+      ["L20", 2],
+      ["L30", 3],
+      ["L40", 4],
+    ]);
+  });
+
+  it("finds each edit's own shift, around an inserted frame", () => {
+    // A new frame (lines 26–33) went in after line 25, shifting what follows by
+    // 8; three more lines after 45 shift the rest by 11 in all. The page order
+    // is NOT the deck order any more (a blank slide comes in), and the deck
+    // order is reversed to prove placement does not lean on it.
+    const deck = lineDeck([10, 20, 30, 40, 50, 60]);
+    deck.slides.reverse();
+    const newLines = [10, 20, 26, 38, 48, 61, 71];
+    const pages = newLines.map((l, i) => page(i + 1, `P${i}`, [l]));
+    const r = reconcile(deck, pages);
+    expect(r.ambiguous).toBe(false);
+    expect(r.detached).toBe(0);
+    expect(r.added).toBe(1);
+    const at = (id: string) => pageOf(r.deck.slides.find((s) => s.id === id)!);
+    expect([at("L10"), at("L20"), at("L30"), at("L40"), at("L50"), at("L60")]).toEqual([
+      1, 2, 4, 5, 6, 7,
+    ]);
+  });
+
+  it("keeps overlay pages together when their frame shifted", () => {
+    const deck = lineDeck([5, 12, 12, 12, 30]);
+    const pages = [
+      page(1, "Title", [5]),
+      page(2, "C", [16]),
+      page(3, "C more", [16]),
+      page(4, "C most", [16]),
+      page(5, "End", [34]),
+    ];
+    const r = reconcile(deck, pages);
+    expect(r.ambiguous).toBe(false);
+    expect(r.deck.slides.map(pageOf)).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it("pairs a gap by order when no shift is shared, and says so when it is a guess", () => {
+    // Lines 20 and 30 moved by different amounts between two matched frames:
+    // no shared shift, so the gap is paired in source order — a guess for two
+    // content slides, which must still hold the autosave.
+    const deck = lineDeck([10, 20, 30, 40]);
+    const pages = [10, 22, 35, 40].map((l, i) => page(i + 1, `P${i}`, [l]));
+    const r = reconcile(deck, pages);
+    expect(r.deck.slides.map(pageOf)).toEqual([1, 2, 3, 4]);
+    expect(r.ambiguous).toBe(true);
+    // One frame alone between matched neighbours is no guess.
+    const one = reconcile(lineDeck([10, 20, 30]), [10, 22, 30].map((l, i) => page(i + 1, `P${i}`, [l])));
+    expect(one.ambiguous).toBe(false);
+    expect(one.deck.slides.map(pageOf)).toEqual([1, 2, 3]);
+  });
+
+  /** Every slide carries a layer and records its page's print from `texts`. */
+  function contentDeck(texts: string[]): Deck {
+    return {
+      ...emptyDeck("talk.pdf"),
+      slides: texts.map((t, i) => ({
+        ...blankSlide(i + 1),
+        id: `s${i + 1}`,
+        anchor: { page: i + 1, print: fingerprint(page(i + 1, t)) },
+        objects: [textObj(`o${i + 1}`)],
+      })),
+    };
+  }
+
+  it("does not pile slides that shared a print onto the one page that still has it", () => {
+    // Three identical placeholder pages; the rebuilt base rewords two of them
+    // and the rest. Same page count, same order: nothing may move.
+    const deck = contentDeck(["A", "Gif", "Gif", "Gif", "B", "C"]);
+    const pages = ["A new", "Gif", "Gif x", "Gif y", "B new", "C new"].map((t, i) => page(i + 1, t));
+    const r = reconcile(deck, pages);
+    expect(r.deck.slides.map((s) => s.anchor.page)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(r.moved).toBe(0);
+    expect(r.added).toBe(0);
+    expect(r.ambiguous).toBe(false);
+  });
+
+  it("keeps a reworded plate's slides in place without holding the autosave", () => {
+    // A rebuild without SyncTeX reworded most pages; the two that still match
+    // kept their page numbers, so the order did not change.
+    const deck = contentDeck(["A", "B", "C", "D", "E"]);
+    const pages = ["A", "B new", "C new", "D", "E new"].map((t, i) => page(i + 1, t));
+    const r = reconcile(deck, pages);
+    expect(r.deck.slides.map((s) => s.anchor.page)).toEqual([1, 2, 3, 4, 5]);
+    expect(r.ambiguous).toBe(false);
+  });
+
+  it("still holds when an insertion and a deletion keep the page count", () => {
+    // "NEW" went in after A and E went away: D's match moved by one, so the
+    // order is not the evidence and the reworded slides are guesses.
+    const deck = contentDeck(["A", "B", "C", "D", "E"]);
+    const pages = ["A", "NEW", "B new", "C new", "D"].map((t, i) => page(i + 1, t));
+    const r = reconcile(deck, pages);
+    expect(r.ambiguous).toBe(true);
+  });
+
   it("writes the source line back, so the anchor exists on the NEXT load too", () => {
     // The producer half of the line anchor: it was documented and consumed but
     // never written, so the mechanism did not exist at runtime (V #100a).
@@ -665,5 +909,96 @@ describe("reattach", () => {
     };
     expect(reattach(deck, 0, 9)).toEqual(deck);
     expect(reattach(deck, 9, 0)).toEqual(deck);
+  });
+});
+
+describe("a video interstitial", () => {
+  const withAfter = (after: unknown): Deck =>
+    normalizeDeck({
+      slides: [{ id: "s1", anchor: { page: 1 }, objects: [], after }],
+    }).deck;
+
+  it("round-trips a video entry with its trim and sound", () => {
+    const after = {
+      id: "g1",
+      src: "clips/run.mp4",
+      fit: "cover" as const,
+      background: "#101010",
+      advance: { on: "end-after" as const, loops: 2 },
+      poster: 4200,
+      start: 1000,
+      end: 9000,
+      sound: true,
+    };
+    const deck = withAfter(after);
+    expect(deck.slides[0].after).toEqual(after);
+    expect(parseDeck(serializeDeck(deck)).deck.slides[0].after).toEqual(after);
+  });
+
+  it("keeps the old fields when the new ones are absent (what an older build wrote)", () => {
+    const deck = withAfter({
+      id: "g1",
+      src: "run.webm",
+      fit: "contain",
+      background: "#000000",
+      advance: { on: "manual" },
+      poster: 1500,
+    });
+    expect(deck.slides[0].after).toEqual({
+      id: "g1",
+      src: "run.webm",
+      fit: "contain",
+      background: "#000000",
+      advance: { on: "manual" },
+      poster: 1500,
+    });
+  });
+
+  it("repairs a bad trim: end must follow start, both >= 0, sound a boolean", () => {
+    const base = { id: "g1", src: "a.mov", advance: { on: "manual" } };
+    expect(withAfter({ ...base, start: 5000, end: 2000 }).slides[0].after).not.toHaveProperty("end");
+    expect(withAfter({ ...base, start: -5, end: 3000 }).slides[0].after).toMatchObject({ end: 3000 });
+    expect(withAfter({ ...base, start: -5 }).slides[0].after).not.toHaveProperty("start");
+    expect(withAfter({ ...base, sound: "yes" }).slides[0].after).not.toHaveProperty("sound");
+  });
+
+  it("keeps loop: false through a round trip and drops any other loop value", () => {
+    const base = { id: "g1", src: "a.gif", fit: "contain", background: "#000000", advance: { on: "manual" }, poster: 0 };
+    const off = withAfter({ ...base, loop: false });
+    expect(off.slides[0].after).toMatchObject({ loop: false });
+    expect(parseDeck(serializeDeck(off)).deck.slides[0].after).toMatchObject({ loop: false });
+    expect(withAfter({ ...base, loop: true }).slides[0].after).not.toHaveProperty("loop");
+    expect(withAfter({ ...base, loop: "no" }).slides[0].after).not.toHaveProperty("loop");
+  });
+
+  it("counts a clip's passes: manual loops unless loop is off", () => {
+    expect(clipPasses({ advance: { on: "manual" } })).toBe(Infinity);
+    expect(clipPasses({ advance: { on: "manual" }, loop: false })).toBe(1);
+    expect(clipPasses({ advance: { on: "end" }, loop: false })).toBe(1);
+    expect(clipPasses({ advance: { on: "end-after", loops: 3 }, loop: false })).toBe(3);
+    expect(clipPasses({ advance: { on: "end-after", loops: 0 } })).toBe(1);
+  });
+
+  it("never gives a GIF entry a trim or sound", () => {
+    const after = withAfter({
+      id: "g1",
+      src: "a.gif",
+      advance: { on: "manual" },
+      start: 100,
+      end: 900,
+      sound: true,
+    }).slides[0].after;
+    expect(after).not.toHaveProperty("start");
+    expect(after).not.toHaveProperty("end");
+    expect(after).not.toHaveProperty("sound");
+  });
+
+  it("tells a video from a GIF by extension, any case", () => {
+    for (const ext of ["mp4", "M4V", "webm", "mov", "mkv", "ogv"]) {
+      expect(isVideoInterstitial({ src: `x/clip.${ext}` })).toBe(true);
+    }
+    for (const src of ["a.gif", "a.GIF", "mp4", "dir.mp4/a.gif", "a.mp4.gif"]) {
+      expect(isVideoInterstitial({ src })).toBe(false);
+    }
   });
 });

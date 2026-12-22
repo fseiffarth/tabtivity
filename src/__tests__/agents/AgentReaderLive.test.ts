@@ -789,6 +789,75 @@ describe("the desktop Reader's live screen", () => {
     expect(live.question?.title).toBe("Accessing workspace:");
   });
 
+  it("reads 2.1.353's short folder and repository trust questions", () => {
+    // Captured on 2.1.353 (`startup.py trust`, `repo_trust.py sub_skills`, 110×36): the rules, hooks and
+    // settings lists are gone; the repository question is the one a trusted folder inside an untrusted
+    // git repository gets, and `No, exit` or `No, continue without trusting the repository` is highlighted.
+    const folder = [
+      "─".repeat(60),
+      " Trust this folder?",
+      "",
+      " /home/user/projects/a",
+      "",
+      " Files here can run code without asking. Learn more",
+      "",
+      " ❯ No, exit",
+      "   Yes, I trust this folder",
+      "",
+      " enter to confirm · esc to cancel",
+    ];
+    const live = readReaderLive(plainBuffer(folder), "Claude", 60);
+    expect(live.question?.title).toBe("Trust this folder?");
+    expect(live.question?.options.map((option) => option.label)).toEqual(["No, exit", "Yes, I trust this folder"]);
+    expect(live.ask).toContain("/home/user/projects/a");
+
+    const repo = [
+      "─".repeat(60),
+      " Trust this repository?",
+      "",
+      " /home/user/projects",
+      "",
+      " An earlier Yes doesn't cover it.",
+      " Files here can run code without asking. Learn more",
+      "",
+      " ❯ No, continue without trusting the repository",
+      "   Yes, I trust this repository",
+      "",
+      " enter to confirm · esc to cancel",
+    ];
+    const repoLive = readReaderLive(plainBuffer(repo), "Claude", 60);
+    expect(repoLive.question?.title).toBe("Trust this repository?");
+    expect(repoLive.question?.options.map((option) => option.label)).toEqual([
+      "No, continue without trusting the repository",
+      "Yes, I trust this repository",
+    ]);
+    expect(repoLive.question?.current).toBe(0);
+    expect(answerKeys(repoLive.question!, repoLive.question!.options[1])).toEqual(["\u001b[B", "\r"]);
+  });
+
+  it("reads 2.1.354's resume and memory notices as an idle box, not a question", () => {
+    // Captured on 2.1.354 (`resume_open.py open` and `memory`, 110×36): `--resume <id>` while the
+    // session is still open in another tmux pane prints a `∷` line, and a MEMORY.md over 200 lines a
+    // `⚠` line at start-up. Both are transcript lines above the box; a first prompt still goes.
+    const rows = [
+      "⚠ Auto-memory’s MEMORY.md is over 200 lines · the end won’t load · ask Claude to move detail to topic files",
+      "❯ first turn",
+      "● stub answer done",
+      "✻ Churned for 0s · done 21:37",
+      "∷ This conversation is also open in tmux pane p:@0.%0 ",
+      "  (/home/user/projects/a), and the two can't see each other's work",
+      `${" ".repeat(90)}◐ medium · /effort`,
+      "─".repeat(110),
+      "❯  ",
+      "─".repeat(110),
+      "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents",
+    ];
+    const live = readReaderLive(plainBuffer(rows), "Claude", 110);
+    expect(live.question).toBeNull();
+    expect(live.stray).toBe(false);
+    expect(live.status).toMatchObject({ mode: "auto", effort: "medium" });
+  });
+
   it("reads no unnumbered dialog without its footer, or under an input box", () => {
     const rows = TRUST_FOLDER.slice(0, -4);
     expect(readReaderLive(plainBuffer(rows), "Claude", 60).question).toBeNull();

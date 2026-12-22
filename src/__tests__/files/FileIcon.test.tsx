@@ -21,6 +21,13 @@ describe("fileIconKind", () => {
     expect(fileIconKind(".sh")).toBe("script");
   });
 
+  it("tells a deck sidecar from plain JSON by its name", () => {
+    expect(fileIconKind(".json", "talk.tabdeck.json")).toBe("deck");
+    expect(fileIconKind(".json", "/p/Talk.ELDECK.JSON")).toBe("deck");
+    expect(fileIconKind(".json", ".tabdeck.json")).toBe("data");
+    expect(fileIconKind(".json", "talk.json")).toBe("data");
+  });
+
   it("falls back to the plain page for unknown or missing extensions", () => {
     expect(fileIconKind(".xyz")).toBe("file");
     expect(fileIconKind("")).toBe("file");
@@ -36,6 +43,12 @@ describe("FileIcon", () => {
     expect(svg?.getAttribute("aria-hidden")).toBe("true");
     expect(svg?.querySelector("g")?.getAttribute("stroke")).toBe("currentColor");
     expect(container.textContent).toBe("");
+  });
+
+  it("draws a deck differently from JSON", () => {
+    const deck = render(<FileIcon ext=".json" name="talk.tabdeck.json" />).container.innerHTML;
+    const json = render(<FileIcon ext=".json" name="data.json" />).container.innerHTML;
+    expect(deck).not.toBe(json);
   });
 
   it("draws a folder for directories whatever the extension", () => {

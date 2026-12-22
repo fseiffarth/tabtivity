@@ -9400,3 +9400,256 @@ async fn the_board_route_reads_the_mailbox_file_masks_it_and_leaks_nothing() {
     }
     assert_eq!(std::fs::read_to_string(&file).unwrap().matches("hello").count(), 1, "nothing was written");
 }
+
+/// The deck experiment, the browser and the upload switch as `settings.json`
+/// holds them (`deck_presenter` is top level; the others sit under the host).
+fn deck_switches(host: &Fixture, files: bool, uploads: bool, presenter: Option<bool>) {
+    let mut settings = json!({ "assistant": false, crate::brand::MOBILE_HOST_KEY: { "enabled": true, "project_files": files, "project_uploads": uploads } });
+    if let Some(on) = presenter {
+        settings["deck_presenter"] = json!(on);
+    }
+    std::fs::write(host.state.config.state_dir.join("settings.json"), settings.to_string()).unwrap();
+}
+
+fn deck_text(slides: usize) -> String {
+    let slide = json!({ "id": "s", "anchor": { "page": 1 }, "objects": [], "notes": "" });
+    format!("{}\n", json!({ "version": 1, "base": null, "slides": vec![slide; slides] }))
+}
+
+#[tokio::test]
+async fn a_deck_opens_behind_the_experiment_and_saves_behind_the_upload_switch_by_content() {
+    let host = Fixture::with_project();
+    let cookie = host.pair_device(&signing_key(61)).await.0;
+    let (_, _, body) = host.send(get_as("/api/v1/projects?view=search&q=aurora", &cookie)).await;
+    let project_id = json(&body)["projects"][0]["id"].as_str().expect("opaque project id").to_string();
+    let base = format!("/api/v1/projects/{project_id}/files");
+    std::fs::create_dir_all(host.root.join("talks")).unwrap();
+    std::fs::write(host.root.join("talks").join("talk.tabdeck.json"), deck_text(1)).unwrap();
+    std::fs::write(host.root.join("talks").join("talk.pdf"), crate::services::mobile_control::markup_pdf::tests::classic_pdf(&[0], false)).unwrap();
+    std::fs::write(host.root.join("talks").join("data.json"), "{}").unwrap();
+    let folder_token = |entries: &Value, name: &str| entries["entries"].as_array().unwrap().iter().find(|e| e["name"] == name).expect(name)["token"].as_str().unwrap().to_string();
+    let refused = |answer: (StatusCode, HeaderMap, String)| (answer.0, json(&answer.2)["error"].clone());
+
+    deck_switches(&host, true, true, Some(false));
+    let (_, _, root_list) = host.send(get_as(&base, &cookie)).await;
+    assert_eq!(json(&root_list)["decks"], false, "{root_list}");
+    let talks = folder_token(&json(&root_list), "talks");
+    let (_, _, list) = host.send(get_as(&format!("{base}?dir={talks}"), &cookie)).await;
+    let (deck_row, data_row) = (folder_token(&json(&list), "talk.tabdeck.json"), folder_token(&json(&list), "data.json"));
+    let read = |token: &str| get_as(&format!("{base}/deck?f={token}"), &cookie);
+    let save = |token: &str, version: &str, origin: &str, body: String| {
+        Request::builder()
+            .method("POST")
+            .uri(format!("{base}/deck?f={token}&version={version}"))
+            .header(header::ORIGIN, origin)
+            .header(header::COOKIE, cookie_pair(&cookie))
+            .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
+            .body(Body::from(body))
+            .expect("request")
+    };
+    let zero = "0".repeat(64);
+
+    // The experiment off: nothing opens and nothing saves.
+    assert_eq!(refused(host.send(read(&deck_row)).await), (StatusCode::NOT_FOUND, json!("decks_off")));
+    assert_eq!(refused(host.send(save(&deck_row, &zero, ORIGIN, deck_text(2))).await), (StatusCode::NOT_FOUND, json!("decks_off")));
+    // The browser off: the files routes' own answer.
+    deck_switches(&host, false, true, Some(true));
+    assert_eq!(refused(host.send(read(&deck_row)).await), (StatusCode::NOT_FOUND, json!("files_off")));
+    assert_eq!(refused(host.send(save(&deck_row, &zero, ORIGIN, deck_text(2))).await), (StatusCode::NOT_FOUND, json!("files_off")));
+
+    deck_switches(&host, true, false, Some(true));
+    let (_, _, list) = host.send(get_as(&format!("{base}?dir={talks}"), &cookie)).await;
+    assert_eq!((json(&list)["decks"].clone(), json(&list)["uploads"].clone()), (json!(true), json!(false)), "{list}");
+    let (status, _, body) = host.send(read(&deck_row)).await;
+    assert_eq!(status, StatusCode::OK, "answered: {body}");
+    let answer = json(&body);
+    let version = answer["version"].as_str().unwrap().to_string();
+    assert_eq!((answer["text"].as_str(), version.as_str()), (Some(deck_text(1).as_str()), crate::digest::sha256_hex(deck_text(1).as_bytes()).as_str()));
+    assert_eq!((answer["base"]["name"].as_str(), answer["base"]["kind"].as_str()), (Some("talk.pdf"), Some("application/pdf")), "{body}");
+    assert!(answer["assets"].as_object().unwrap().is_empty());
+    for leak in [host.root.to_str().unwrap(), RAW_PROJECT, "talks/"] {
+        assert!(!body.contains(leak), "{leak} leaked: {body}");
+    }
+    assert_eq!(refused(host.send(read(&data_row)).await), (StatusCode::UNSUPPORTED_MEDIA_TYPE, json!("unsupported")));
+    assert_eq!(refused(host.send(get_as(&format!("{base}/deck?f=garbage"), &cookie)).await), (StatusCode::NOT_FOUND, json!("file_not_found")));
+    assert_eq!(refused(host.send(get_as(&format!("{base}/deck?f={deck_row}&on=host"), &cookie)).await), (StatusCode::NOT_FOUND, json!("decks_off")));
+
+    // The write needs "Phone may add files to projects" on top.
+    assert_eq!(refused(host.send(save(&deck_row, &version, ORIGIN, deck_text(2))).await), (StatusCode::FORBIDDEN, json!("uploads_off")));
+    deck_switches(&host, true, true, Some(true));
+    let (_, _, list) = host.send(get_as(&format!("{base}?dir={talks}"), &cookie)).await;
+    assert_eq!(json(&list)["uploads"], true, "{list}");
+    assert_eq!(refused(host.send(save(&deck_row, &version, "https://elsewhere.example", deck_text(2))).await), (StatusCode::FORBIDDEN, json!("invalid_origin")));
+    assert_eq!(refused(host.send(save(&deck_row, &zero, ORIGIN, deck_text(2))).await), (StatusCode::CONFLICT, json!("file_changed")));
+    assert_eq!(refused(host.send(save(&deck_row, "nothex", ORIGIN, deck_text(2))).await), (StatusCode::BAD_REQUEST, json!("invalid")));
+    for bad in ["", "not json", "[]", "{\"version\":1}", "{\"slides\":[]}"] {
+        assert_eq!(refused(host.send(save(&deck_row, &version, ORIGIN, bad.into())).await), (StatusCode::BAD_REQUEST, json!("invalid")), "{bad:?}");
+    }
+    assert_eq!(refused(host.send(save(&data_row, &zero, ORIGIN, deck_text(2))).await), (StatusCode::UNSUPPORTED_MEDIA_TYPE, json!("unsupported")), "only a deck is saved over");
+    assert_eq!(std::fs::read_to_string(host.root.join("talks").join("talk.tabdeck.json")).unwrap(), deck_text(1), "nothing written yet");
+    assert_eq!(std::fs::read_to_string(host.root.join("talks").join("data.json")).unwrap(), "{}");
+    let over = save(&deck_row, &version, ORIGIN, "x".repeat(crate::services::mobile_control::deck::MAX_DECK + 2));
+    assert_eq!(host.send(over).await.0, StatusCode::PAYLOAD_TOO_LARGE);
+    let no_version = Request::builder().method("POST").uri(format!("{base}/deck?f={deck_row}")).header(header::ORIGIN, ORIGIN).header(header::COOKIE, cookie_pair(&cookie)).body(Body::from(deck_text(2))).unwrap();
+    assert_eq!(refused(host.send(no_version).await), (StatusCode::BAD_REQUEST, json!("invalid")));
+
+    let (status, _, body) = host.send(save(&deck_row, &version, ORIGIN, deck_text(2))).await;
+    assert_eq!(status, StatusCode::OK, "answered: {body}");
+    let saved = json(&body);
+    assert_eq!(saved["version"].as_str(), Some(crate::digest::sha256_hex(deck_text(2).as_bytes()).as_str()));
+    assert_eq!(saved["file"]["name"], "talk.tabdeck.json");
+    assert_eq!(saved["file"]["size"].as_u64(), Some(deck_text(2).len() as u64), "the fresh row: {body}");
+    assert!(!body.contains(host.root.to_str().unwrap()) && !body.contains(RAW_PROJECT), "{body}");
+    assert_eq!(std::fs::read_to_string(host.root.join("talks").join("talk.tabdeck.json")).unwrap(), deck_text(2));
+    let mut left: Vec<String> = std::fs::read_dir(host.root.join("talks")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    left.sort();
+    assert_eq!(left, ["data.json", "talk.pdf", "talk.tabdeck.json"], "no temp file, and the phone log is not touched");
+    // The version the phone read is stale now, and the new one saves.
+    assert_eq!(refused(host.send(save(&deck_row, &version, ORIGIN, deck_text(3))).await), (StatusCode::CONFLICT, json!("file_changed")));
+    let newer = saved["version"].as_str().unwrap();
+    let (status, ..) = host.send(save(&deck_row, newer, ORIGIN, deck_text(3))).await;
+    assert_eq!(status, StatusCode::OK);
+    // The desktop wrote in between: refused, and the desktop's text is kept.
+    std::fs::write(host.root.join("talks").join("talk.tabdeck.json"), deck_text(7)).unwrap();
+    let (status, ..) = host.send(save(&deck_row, &crate::digest::sha256_hex(deck_text(3).as_bytes()), ORIGIN, deck_text(4))).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(std::fs::read_to_string(host.root.join("talks").join("talk.tabdeck.json")).unwrap(), deck_text(7));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_deck_save_never_follows_a_link_and_the_remote_side_never_opens_one() {
+    let host = Fixture::with_project();
+    let cookie = host.pair_device(&signing_key(62)).await.0;
+    let (_, _, body) = host.send(get_as("/api/v1/projects?view=search&q=aurora", &cookie)).await;
+    let project_id = json(&body)["projects"][0]["id"].as_str().unwrap().to_string();
+    let base = format!("/api/v1/projects/{project_id}/files");
+    deck_switches(&host, true, true, Some(true));
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("other.tabdeck.json"), deck_text(1)).unwrap();
+    std::os::unix::fs::symlink(outside.path().join("other.tabdeck.json"), host.root.join("linked.tabdeck.json")).unwrap();
+    std::fs::write(host.root.join("real.tabdeck.json"), deck_text(1)).unwrap();
+    let (_, _, list) = host.send(get_as(&base, &cookie)).await;
+    // A link is not even listed, so the phone cannot name it.
+    assert!(!list.contains("linked.tabdeck.json"), "{list}");
+    let token = json(&list)["entries"].as_array().unwrap().iter().find(|e| e["name"] == "real.tabdeck.json").unwrap()["token"].as_str().unwrap().to_string();
+    // Swapped for a link after the phone got its token: refused, the target untouched.
+    std::fs::remove_file(host.root.join("real.tabdeck.json")).unwrap();
+    std::os::unix::fs::symlink(outside.path().join("other.tabdeck.json"), host.root.join("real.tabdeck.json")).unwrap();
+    let version = crate::digest::sha256_hex(deck_text(1).as_bytes());
+    let post = Request::builder().method("POST").uri(format!("{base}/deck?f={token}&version={version}")).header(header::ORIGIN, ORIGIN).header(header::COOKIE, cookie_pair(&cookie)).body(Body::from(deck_text(2))).unwrap();
+    let (status, _, body) = host.send(post).await;
+    assert_eq!((status, json(&body)["error"].clone()), (StatusCode::NOT_FOUND, json!("file_not_found")), "{body}");
+    assert_eq!(std::fs::read_to_string(outside.path().join("other.tabdeck.json")).unwrap(), deck_text(1));
+    let (status, _, body) = host.send(get_as(&format!("{base}/deck?f={token}"), &cookie)).await;
+    assert_eq!((status, json(&body)["error"].clone()), (StatusCode::NOT_FOUND, json!("file_not_found")), "{body}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_clicker_relays_one_of_five_presses_and_shows_talks_cleaned_and_unpathed() {
+    let host = Fixture::with_project();
+    let cookie = host.pair_device(&signing_key(63)).await.0;
+    let (_, _, body) = host.send(get_as("/api/v1/projects?view=search&q=aurora", &cookie)).await;
+    let project_id = json(&body)["projects"][0]["id"].as_str().unwrap().to_string();
+    let list = format!("/api/v1/projects/{project_id}/presenting");
+    let step_uri = |talk: &str| format!("{list}/{talk}/step");
+    let press = |talk: &str, body: Value, origin: &str| {
+        Request::builder()
+            .method("POST")
+            .uri(step_uri(talk))
+            .header(header::ORIGIN, origin)
+            .header(header::COOKIE, cookie_pair(&cookie))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .expect("request")
+    };
+    let refused = |answer: (StatusCode, HeaderMap, String)| (answer.0, json(&answer.2)["error"].clone());
+
+    // The experiment off: an idle poll answers without asking the window (no
+    // socket here, and still no `desktop_available`), and a press is refused.
+    deck_switches(&host, true, false, Some(false));
+    let (status, _, body) = host.send(get_as(&list, &cookie)).await;
+    assert_eq!((status, json(&body)), (StatusCode::OK, json!({ "talks": [] })), "{body}");
+    assert_eq!(refused(host.send(press("t1", json!({ "action": "next" }), ORIGIN)).await), (StatusCode::NOT_FOUND, json!("decks_off")));
+    // On, with no window: headless says so, and a press cannot be delivered.
+    deck_switches(&host, true, false, Some(true));
+    let (status, _, body) = host.send(get_as(&list, &cookie)).await;
+    assert_eq!((status, json(&body)), (StatusCode::OK, json!({ "talks": [], "desktop_available": false })), "{body}");
+    assert_eq!(refused(host.send(press("t1", json!({ "action": "next" }), ORIGIN)).await), (StatusCode::SERVICE_UNAVAILABLE, json!("desktop_unavailable")));
+    // Not the phone's project, not signed in.
+    let (status, ..) = host.send(get_as("/api/v1/projects/nope/presenting", &cookie)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, ..) = host.send(get_request(&list)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let socket = host.state.config.control_dir.join("desktop-control.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).expect("bind");
+    let seen: Arc<Mutex<Vec<DesktopRequest>>> = Arc::default();
+    let log = seen.clone();
+    let dirty = crate::services::mobile_control::protocol::MobilePresentTalk {
+        id: "0b9e6f9a-1c2d-4e3f-8a4b-5c6d7e8f9a0b".into(),
+        name: "/home/me/aurora/talks/talk.tabdeck.json".into(),
+        slide: 3, total: 12, step: 1, steps: 2, overlay: Some(2), overlays: Some(3), stop: 7,
+        notes: format!("first\nsecond\u{1b}[31m{}", "n".repeat(20_000)),
+        black: true, elapsed_ms: 61_000, paused: false, path: Some("/home/me/aurora/talks/talk.tabdeck.json".into()), folder: None,
+    };
+    let mut hostile = dirty.clone();
+    hostile.id = "../../etc".into();
+    let desktop = tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let Ok(request) = admin::read_frame::<DesktopRequest>(&mut stream).await else { continue };
+            let response = match &request {
+                DesktopRequest::PresentState { .. } => DesktopResponse::PresentState { talks: vec![dirty.clone(), hostile.clone()] },
+                DesktopRequest::PresentStep { talk, .. } if talk == "gone" => DesktopResponse::Error { code: "not_presenting".into(), message: "ended".into() },
+                DesktopRequest::PresentStep { .. } => DesktopResponse::Seen,
+                other => panic!("unexpected request {other:?}"),
+            };
+            log.lock().unwrap().push(request);
+            admin::write_frame(&mut stream, &response).await.expect("answer");
+        }
+    });
+
+    let (status, _, body) = host.send(get_as(&list, &cookie)).await;
+    assert_eq!(status, StatusCode::OK, "answered: {body}");
+    let talks = json(&body)["talks"].clone();
+    assert_eq!(talks.as_array().map(Vec::len), Some(1), "the row with a path-shaped id is dropped: {body}");
+    assert_eq!(talks[0]["name"], "talk.tabdeck.json", "a leaf, never a path");
+    assert_eq!((talks[0]["slide"].clone(), talks[0]["total"].clone(), talks[0]["stop"].clone(), talks[0]["elapsedMs"].clone()), (json!(3), json!(12), json!(7), json!(61_000)));
+    assert_eq!((talks[0]["overlay"].clone(), talks[0]["black"].clone()), (json!(2), json!(true)));
+    let notes = talks[0]["notes"].as_str().unwrap();
+    assert!(notes.starts_with("first\nsecond[31m") && notes.len() <= 8 * 1024 && !notes.contains('\u{1b}'), "{}", notes.len());
+    for leak in [RAW_PROJECT, host.root.to_str().unwrap(), "/home/me", "scope"] {
+        assert!(!body.contains(leak), "{leak} leaked: {body}");
+    }
+    // The window was asked about the raw project id, which the phone never sees.
+    assert!(matches!(seen.lock().unwrap()[0], DesktopRequest::PresentState { ref project_id, .. } if project_id == RAW_PROJECT));
+
+    let talk = "0b9e6f9a-1c2d-4e3f-8a4b-5c6d7e8f9a0b";
+    for action in ["next", "prev", "next_slide", "prev_slide", "black"] {
+        let (status, _, body) = host.send(press(talk, json!({ "action": action, "from": 7 }), ORIGIN)).await;
+        assert_eq!((status, json(&body)), (StatusCode::OK, json!({ "seen": true })), "{action}: {body}");
+    }
+    let relayed: Vec<_> = seen.lock().unwrap().iter().filter_map(|r| match r {
+        DesktopRequest::PresentStep { project_id, talk, action, from, .. } => Some((project_id.clone(), talk.clone(), *action, *from)),
+        _ => None,
+    }).collect();
+    assert_eq!(relayed.len(), 5);
+    assert!(relayed.iter().all(|(project, id, _, from)| project == RAW_PROJECT && id == talk && *from == Some(7)));
+    assert_eq!(relayed[4].2, crate::services::mobile_control::protocol::PresentAction::Black);
+    // No stop named is fine.
+    let (status, ..) = host.send(press(talk, json!({ "action": "next" }), ORIGIN)).await;
+    assert_eq!(status, StatusCode::OK);
+    // The window says the talk is gone.
+    assert_eq!(refused(host.send(press("gone", json!({ "action": "next" }), ORIGIN)).await), (StatusCode::NOT_FOUND, json!("not_presenting")));
+    // Only the five, nothing else on the body, a sound talk id, the exact origin.
+    let before = seen.lock().unwrap().len();
+    for bad in [json!({ "action": "end" }), json!({ "action": "goto", "slide": 3 }), json!({ "action": "grid" }), json!({ "action": "next", "extra": 1 }), json!({ "action": "next", "from": -1 }), json!({})] {
+        assert_eq!(refused(host.send(press(talk, bad.clone(), ORIGIN)).await), (StatusCode::BAD_REQUEST, json!("invalid_request")), "{bad}");
+    }
+    assert_eq!(refused(host.send(press("a..b%2Fc", json!({ "action": "next" }), ORIGIN)).await).0, StatusCode::BAD_REQUEST);
+    assert_eq!(refused(host.send(press(talk, json!({ "action": "next" }), "https://elsewhere.example")).await), (StatusCode::FORBIDDEN, json!("invalid_origin")));
+    assert_eq!(seen.lock().unwrap().len(), before, "nothing refused reached the window");
+    desktop.abort();
+}

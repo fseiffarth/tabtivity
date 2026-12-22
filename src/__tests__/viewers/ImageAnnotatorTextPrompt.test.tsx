@@ -35,8 +35,9 @@ beforeEach(() => {
   });
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => ({
     drawImage: vi.fn(),
-    getImageData: vi.fn(() => ({})),
-    putImageData: vi.fn(),
+    clearRect: vi.fn(),
+    beginPath: vi.fn(),
+    measureText: () => ({ width: 20 }),
     fillText,
   }) as unknown as CanvasRenderingContext2D);
 });
@@ -54,8 +55,10 @@ async function mountOnText() {
   fireEvent.click(screen.getByTitle("Text"));
   const overlay = r.container.querySelector(".image-annotator__canvas--overlay") as HTMLCanvasElement;
   await waitFor(() => expect(r.container.querySelector(".image-annotator__loading")).toBeNull());
+  vi.spyOn(overlay, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 80, 60));
+  overlay.setPointerCapture = vi.fn();
   fireEvent.pointerDown(overlay, { clientX: 5, clientY: 5, pointerId: 1 });
-  return { onClose };
+  return { onClose, overlay };
 }
 
 describe("ImageAnnotator text tool", () => {
@@ -67,6 +70,39 @@ describe("ImageAnnotator text tool", () => {
     await user.keyboard("{Enter}");
     await waitFor(() => expect(fillText).toHaveBeenCalledTimes(1));
     expect(fillText.mock.calls[0][0]).toBe("look here");
+  });
+
+  it("undoes and redoes text and restores cleared marks", async () => {
+    const user = userEvent.setup();
+    const { overlay } = await mountOnText();
+    await user.type(await screen.findByRole("textbox"), "first{Enter}");
+    await waitFor(() => expect(fillText).toHaveBeenCalled());
+    await user.keyboard("{Control>}z{/Control}");
+    expect(screen.getByTitle("Undo last mark")).toHaveProperty("disabled", true);
+    await user.keyboard("{Control>}{Shift>}z{/Shift}{/Control}");
+    expect(fillText).toHaveBeenCalledTimes(2);
+    await user.click(screen.getByTitle("Clear all marks"));
+    expect(screen.getByTitle("Clear all marks")).toHaveProperty("disabled", true);
+    await user.click(screen.getByTitle("Undo last mark"));
+    expect(fillText).toHaveBeenCalledTimes(3);
+    expect(overlay.width).toBe(40);
+  });
+
+  it("moves text in natural pixels, edits and deletes it", async () => {
+    const user = userEvent.setup();
+    const { overlay } = await mountOnText();
+    await user.type(await screen.findByRole("textbox"), "first{Enter}");
+    await user.click(screen.getByTitle("Select and move"));
+    fireEvent.pointerDown(overlay, { clientX: 6, clientY: 6, pointerId: 2 });
+    fireEvent.pointerUp(overlay, { clientX: 26, clientY: 16, pointerId: 2 });
+    expect(fillText).toHaveBeenLastCalledWith("first", 12.5, 7.5);
+    await user.click(screen.getByText("Edit"));
+    const input = await screen.findByRole("textbox");
+    await user.clear(input);
+    await user.type(input, "second{Enter}");
+    expect(fillText).toHaveBeenLastCalledWith("second", 12.5, 7.5);
+    await user.keyboard("{Delete}");
+    expect(screen.getByTitle("Clear all marks")).toHaveProperty("disabled", true);
   });
 
   it("Escape cancels the prompt and keeps the annotator open", async () => {

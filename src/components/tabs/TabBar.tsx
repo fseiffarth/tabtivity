@@ -58,6 +58,7 @@ import { useModelsOverlayStore } from "../../stores/modelsOverlay";
 import { reseedDetached, startDetachedDropSession } from "./detachedDropTargets";
 import { TabHoverCard, shellLaunch } from "./TabHoverCard";
 import { TabMemberChip, tabMemberInfo, tabMemberTitle, useScopeMemberTable } from "./TabMemberChip";
+import { StripChevron } from "./StripChevron";
 import { TabStackChip, type StackMember } from "./TabStackChip";
 import { stackNames, stripItems } from "../../lib/tabStacks";
 import { useDialogs } from "../common/PromptDialogs";
@@ -117,13 +118,13 @@ import { AgentScheduleDialog } from "../agents/AgentScheduleDialog";
 import { CliHandoffDialog } from "../agents/CliHandoffDialog";
 import { CliHandoffMenuItem } from "../agents/CliHandoffMenuItem";
 import { useTabSchedule } from "../../lib/agents/useTabSchedule";
-import { observeStripResize } from "../../lib/observeStripResize";
+import { useStripOverflow } from "../../lib/tabs/stripOverflow";
 import { useHoverAnchorGuard } from "../../lib/useHoverAnchorGuard";
 import { useUiStyle } from "../../hooks/useUiStyle";
 import { TabLamp } from "../lantern/TabLamp";
-import { isLampTab } from "../lantern/tabLantern";
+import { wearsTabLamp } from "../lantern/tabLantern";
 import { openPalette, openQuickOpen, openTabSearch } from "../../lib/shortcuts/paletteEvent";
-import { ArchiveIcon, ChevronLeftIcon, ChevronRightIcon, ClockIcon, CloseIcon, GripIcon, PencilIcon, SearchIcon, WindowIcon } from "../common/icons/Icon";
+import { ArchiveIcon, ClockIcon, CloseIcon, GripIcon, PencilIcon, SearchIcon, WindowIcon } from "../common/icons/Icon";
 
 /** Default fly-out card size when no live pane thumbnail is available. */
 const DETACH_CARD_W = 240;
@@ -360,7 +361,7 @@ const TabItem = memo(function TabItem({
           : undefined
       }
     >
-      {lantern && isLampTab(tab.kind) ? (
+      {lantern && wearsTabLamp(tab) ? (
         <TabLamp scope={scope} tab={tab} />
       ) : (
         <TabStatusMark stateClass={stateClass} slots={statusMarkSlots(tab.kind)} />
@@ -710,10 +711,10 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
   const addBtnRef = useRef<HTMLButtonElement>(null);
   // The tabs live in their own horizontally-scrolling strip; chevrons flank it
   // and appear only when the strip overflows in that direction (the native
-  // scrollbar is hidden — see `.tab-strip` in themes.css).
+  // scrollbar is hidden — see `.tab-strip` in themes.css), each counting the
+  // tabs hidden on its side (`lib/tabs/stripOverflow`).
   const stripRef = useRef<HTMLDivElement>(null);
-  const [canScrollLeft, setCanScrollLeft] = useState(false);
-  const [canScrollRight, setCanScrollRight] = useState(false);
+  const [overflow, updateScrollState] = useStripOverflow(stripRef);
   const menuOpen = menuPos !== null;
   // An install in a terminal tab sends no registry event, so each opening re-reads
   // the CLIs: a new one is in the menu that was just opened.
@@ -741,34 +742,6 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
     onClose: () => setMenuPos(null),
     t,
   });
-
-  const updateScrollState = useCallback(() => {
-    const el = stripRef.current;
-    if (!el) {
-      setCanScrollLeft(false);
-      setCanScrollRight(false);
-      return;
-    }
-    setCanScrollLeft(el.scrollLeft > 1);
-    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
-  }, []);
-
-  // Track overflow so the chevrons toggle with the strip's size/content. Resize
-  // catches the strip shrinking; the tabs-length effect below catches scrollWidth
-  // changes from adding/removing tabs (which don't alter the strip's own box).
-  useEffect(() => {
-    const el = stripRef.current;
-    if (!el) return;
-    updateScrollState();
-    const onScroll = () => updateScrollState();
-    el.addEventListener("scroll", onScroll, { passive: true });
-    // Children too: a tab growing inside a capped strip changes no strip box.
-    const stopResize = observeStripResize(el, updateScrollState);
-    return () => {
-      el.removeEventListener("scroll", onScroll);
-      stopResize();
-    };
-  }, [updateScrollState]);
 
   // Scroll one chevron-press worth (most of the visible width) toward `dir`.
   const scrollStrip = useCallback((dir: number) => {
@@ -1790,20 +1763,22 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
       >
         ⧉
       </button>
-      {canScrollLeft && (
-        <button
-          className="tab-scroll-btn left"
-          title={t("tabBar.scrollLeftTitle")}
-          // Keep the chevron out of the bar's move-drag and tab pointer flow.
-          onPointerDown={(e) => e.stopPropagation()}
-          onMouseEnter={() => startHoverScroll(-1)}
-          onMouseLeave={stopHoverScroll}
-          onClick={() => scrollStrip(-1)}
-        >
-          <ChevronLeftIcon />
-        </button>
+      {overflow.canLeft && (
+        <StripChevron
+          dir="left"
+          count={overflow.left}
+          waiting={overflow.leftWaiting}
+          scrollTitle={t("tabBar.scrollLeftTitle")}
+          onHoverStart={() => startHoverScroll(-1)}
+          onHoverEnd={stopHoverScroll}
+          onScroll={() => scrollStrip(-1)}
+        />
       )}
-      <div className="tab-strip" ref={stripRef} onWheel={onStripWheel}>
+      <div
+        className={`tab-strip${overflow.canLeft ? " fade-left" : ""}${overflow.canRight ? " fade-right" : ""}`}
+        ref={stripRef}
+        onWheel={onStripWheel}
+      >
       {/* Empty bar that's a drop target: the placeholder is the only slot. */}
       {isDropTarget && tabs.length === 0 && (
         <Fragment key="drop-marker">{dropPlaceholder}</Fragment>
@@ -1887,17 +1862,16 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
         <Fragment key="drop-marker-end">{dropPlaceholder}</Fragment>
       )}
       </div>
-      {canScrollRight && (
-        <button
-          className="tab-scroll-btn right"
-          title={t("tabBar.scrollRightTitle")}
-          onPointerDown={(e) => e.stopPropagation()}
-          onMouseEnter={() => startHoverScroll(1)}
-          onMouseLeave={stopHoverScroll}
-          onClick={() => scrollStrip(1)}
-        >
-          <ChevronRightIcon />
-        </button>
+      {overflow.canRight && (
+        <StripChevron
+          dir="right"
+          count={overflow.right}
+          waiting={overflow.rightWaiting}
+          scrollTitle={t("tabBar.scrollRightTitle")}
+          onHoverStart={() => startHoverScroll(1)}
+          onHoverEnd={stopHoverScroll}
+          onScroll={() => scrollStrip(1)}
+        />
       )}
       {/* The + lives OUTSIDE the scrolling strip, beside the grip, the chevrons
           and the controls cluster — and for their reason: it is the only way to
@@ -2312,6 +2286,9 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
           >
             <span className="tab-new-menu-dot tab-new-menu-dot--accent"><PencilIcon /></span>
             {t("common.rename")}
+            {/* Carries the tab strip redesign's register row: no spot on the
+                strip itself fits a pill. */}
+            <UntestedTag id="tabBar.redesign" />
           </button>
           {/* The picker keeps the menu OPEN after a pick: the tab recolours behind
               it, so trying a second hue is one more click rather than another

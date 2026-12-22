@@ -110,7 +110,8 @@ async function settle(ms = 200) {
   });
 }
 
-const gitButton = () => screen.getByRole("button", { name: "Git" });
+// The button's label carries its badge word ("Git, changes"), so it is found by its view.
+const gitButton = () => document.querySelector<HTMLButtonElement>('button[data-view="git"]')!;
 
 describe("git bar refresh", () => {
   it("follows the repo under the Files view through the pill dot, not the full counts", async () => {

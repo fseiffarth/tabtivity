@@ -603,6 +603,20 @@ load; **Open without internet**, or closing the message, opens the page with
 nothing loaded from outside. The button is missing in the iPhone and iPad Home
 Screen app, which could not be got back to from a browser tab.
 
+**3D models.** An `.stl`, `.obj`, `.ply`, `.glb` or `.3mf` (from the files, the chat or
+the agent's outbox) opens in a 3D viewer: one finger turns it, two fingers pinch
+to zoom and pan, and its size and triangle count show at the top. The bar below
+has **Fit**; a button that steps through Smooth, Flat and Wireframe; **Up** (Z or
+Y); **Cut**, a small sheet with X, Y or Z, a slider across the model, **Flip**
+and **Cut off**; and **Measure** (tap two points on the surface for the
+distance). A model past 1.5 million triangles, a file past 48 MB (24 MB for an
+OBJ, ASCII STL or ASCII PLY), a compressed GLB or a browser without WebGL shows a
+message and **Save**. The file is kept for Offline files like any other you open.
+**Mark up** (in the head, where a picture has it) freezes the view you are looking at as a
+picture and marks it with the picture's tools; **Send to agent** sends the picture with your
+marks, the model file and the camera. Once a markup holds a mark its view is locked: opening it
+again, also from the Markups list, restores that exact view.
+
 **Remarks.** With **Phone may write remarks into PDFs** on (Settings → Mobile,
 off by default, needs **Project files on the phone**), a project PDF opened from
 the files offers **Remarks**: highlights and sticky-note remarks are written
@@ -624,9 +638,12 @@ files, and they go into the folder the drawer stands in, one after another,
 under their own name. A row per file says **Uploading…**, then **Added to
 <folder>** with the name the file got, and the folder's list refreshes.
 
-- Nothing is ever overwritten: a name already taken gets `-2`, `-3`, … before
-  the extension (`report-2.pdf`). Spaces and symbols become `_`, and a name
-  starting with a dot loses the dot.
+- An upload never overwrites a file: a name already taken gets `-2`, `-3`, …
+  before the extension (`report-2.pdf`). Spaces and symbols become `_`, and a
+  name starting with a dot loses the dot. The one thing the same switch lets
+  the phone save over is a deck (`.tabdeck.json`) it has opened to edit, and
+  only that file: that save is not an upload, is not in the inbox and has no
+  Undo (git is the undo).
 - Folders whose name starts with a dot (`.github`, `.cargo`, `.vscode`, …)
   and everything inside them take nothing: there the button is missing and
   the drawer's note still says read-only. Elsewhere the note reads
@@ -649,6 +666,37 @@ under their own name. A row per file says **Uploading…**, then **Added to
 - Switching the setting off takes the button away at the next folder
   listing; an upload or Undo still on its way is refused ("uploads were
   switched off on the desktop").
+
+### Edit a deck on the phone
+
+A deck (`*.tabdeck.json`, the desktop's slide layers over a base PDF) opened
+from the Files drawer is a touch editor instead of its JSON text. It shows only
+with **Project files on the phone** on and the desktop's **Deck presenter**
+experiment on (Settings → Experimental); otherwise a deck is still the text.
+
+The stage shows the slide's base page with its text, shapes, pictures and icons
+drawn over it, and a rail of the slides (under the stage, or in a column on an
+iPad held sideways). **Tap** an object to select it, **drag** it to move it,
+pull the round **corner** to resize it, **double-tap** a text box (or **Edit
+text**) to change its words. **Text** and **Shape** add a box in the middle;
+**⋯** on a selection duplicates, deletes, brings forward or sends back;
+**Notes** edits the slide's speaker notes; the **⋯** over the rail adds,
+duplicates, moves, skips or deletes a slide (a deleted slide's layers are kept
+in the deck, as on the desktop). ↶ ↷ undo and redo.
+
+The phone does not reconcile the deck with a recompiled PDF, edit builds, the
+theme, fonts or TeX figures, or insert pictures, and it does not rotate
+objects; pictures and TeX figures are drawn and can be moved or deleted. Do
+those on the desktop, which reconciles the deck on its next load.
+
+It saves by itself (**Saving…**, **Saved**) a moment after the last edit and
+when you close it, but only where **Phone may add files to projects** is on:
+without it the deck opens read-only and says which switch to turn on. A deck
+this version cannot keep whole (written by a newer version, or holding
+something it cannot model) is read-only too. If the file changed on the desktop
+after the phone opened it, the phone stops saving and offers **Reload**, which
+drops its unsaved edits: nothing is merged. Opening and closing a deck without
+an edit writes nothing; git is the undo for a save.
 
 ### Scan a document
 

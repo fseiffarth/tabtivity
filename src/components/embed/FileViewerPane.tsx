@@ -36,6 +36,7 @@ import {
   GitMergeView,
   OdtView,
   MediaView,
+  ModelView,
 } from "./fileViewer/lazyViewers";
 import { ViewerHeaderInfoContext, localMirrorRootFor, autoSyncRel } from "./fileViewer/ViewerHeader";
 import { TextView } from "./fileViewer/TextView";
@@ -358,6 +359,9 @@ export function FileViewerPane({ viewer, path, projectId, tabKey, visible = true
     view = <OdtView path={effectivePath} onOpenExternally={openExternally} tabKey={tabKey} />;
   } else if (viewer === "media") {
     view = <MediaView path={effectivePath} onOpenExternally={openExternally} tabKey={tabKey} />;
+  } else if (viewer === "model") {
+    // STL / OBJ / PLY / GLB on `shared/model3d`; three.js stays in this lazy chunk.
+    view = <ModelView path={effectivePath} onOpenExternally={openExternally} tabKey={tabKey} />;
   } else if (viewer === "html") {
     // HTML is now the editable base editor with a sandboxed live preview, keyed
     // to its own per-type prefs.

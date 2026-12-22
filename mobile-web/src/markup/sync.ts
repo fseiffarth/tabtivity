@@ -40,8 +40,9 @@
  * `sync.unsaved()` when a write failed, replayed later with `sync.replay`.
  */
 
+import { sameModelView, type ModelViewState } from "../../../shared/model3d/view";
 import { EMPTY_LAYER, isEmpty, hasSent, type Layer } from "./layer";
-import { isConflict, markupCallCode, type MarkupChange, type MarkupFingerprint, type MarkupSaved, type MarkupTransport } from "./object";
+import { isConflict, markupCallCode, type MarkupChange, type MarkupFingerprint, type MarkupKind, type MarkupSaved, type MarkupTransport } from "./object";
 import { decodeObject, encodeChange, foreignPieces, isEmptyChange, rebaseLayer, rebaseMessage, type DecodedMarkup } from "./wire";
 
 /** What a view hands `save`: its layer and message as shown now; the file's
@@ -50,7 +51,11 @@ export type MarkupDraft = {
   layer: Layer;
   message?: string;
   fingerprint?: MarkupFingerprint | null;
-  kind?: "pdf" | "image";
+  kind?: MarkupKind;
+  /** The camera a `model` markup is drawn on. Written when the object has
+   *  none or a different one, so a host sends it only while the object is
+   *  new or holds no marks (the backend refuses a change with marks). */
+  view?: ModelViewState | null;
   /** Write the fingerprint even when nothing else changed — the marks now sit
    *  on a new version of the file (a Reload under them). Only an object that
    *  exists is stamped. */
@@ -166,6 +171,7 @@ export function createMarkupSync<S, F>(transport: MarkupTransport<S, F>, source:
     if (isEmptyChange(change) && !restamp) return change;
     if (draft.fingerprint && !sameFingerprint(draft.fingerprint, server?.fingerprint)) change.fingerprint = draft.fingerprint;
     if (draft.kind && (!server || draft.kind !== server.kind)) change.kind = draft.kind;
+    if (draft.view && !sameModelView(draft.view, server?.view)) change.view = draft.view;
     return change;
   };
 
@@ -260,6 +266,7 @@ export function createMarkupSync<S, F>(transport: MarkupTransport<S, F>, source:
             ...(server ?? { file: undefined as F, rounds: [], ticks: [], fingerprint: null }),
             id: saved.id,
             kind: change.kind ?? server?.kind ?? draft.kind ?? "pdf",
+            view: change.view ?? server?.view ?? draft.view ?? null,
             rev: saved.rev,
             fingerprint: change.fingerprint ?? server?.fingerprint ?? null,
             layer: draft.layer,
@@ -352,6 +359,7 @@ export function createMarkupSync<S, F>(transport: MarkupTransport<S, F>, source:
       server = {
         ...(server ?? { file: undefined as F, rounds: [], ticks: [], fingerprint: null, kind: draft.kind ?? "pdf" }),
         id: saved.id,
+        view: change.view ?? server?.view ?? draft.view ?? null,
         rev: saved.rev,
         layer: draft.layer,
         message: draft.message ?? messageOf(),
@@ -369,14 +377,14 @@ export function createMarkupSync<S, F>(transport: MarkupTransport<S, F>, source:
       if (disposed) return;
       const theirs = server;
       if (!theirs) {
-        waiting = { layer: draft.layer, message: draft.message, fingerprint: draft.fingerprint, kind: draft.kind };
+        waiting = { layer: draft.layer, message: draft.message, fingerprint: draft.fingerprint, kind: draft.kind, view: draft.view };
       } else if (draft.rev !== null && draft.rev === theirs.rev) {
-        waiting = { layer: draft.layer, message: draft.message, fingerprint: draft.fingerprint, kind: draft.kind };
+        waiting = { layer: draft.layer, message: draft.message, fingerprint: draft.fingerprint, kind: draft.kind, view: draft.view };
       } else {
         const foreign = foreignPieces(draft.base, draft.rev ?? 0, theirs);
         const layer = rebaseLayer(draft.base, draft.layer, theirs, foreign);
         const message = rebaseMessage(draft.baseMessage, draft.message ?? draft.baseMessage, theirs.message);
-        waiting = { layer, message, fingerprint: draft.fingerprint, kind: draft.kind };
+        waiting = { layer, message, fingerprint: draft.fingerprint, kind: draft.kind, view: draft.view };
         options.onForeign?.(layer, message, theirs);
       }
       void pump();

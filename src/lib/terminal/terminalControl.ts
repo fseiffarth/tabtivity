@@ -113,13 +113,17 @@ export function initialInputForPty(input: string, kind: TabKind, windowsConsole 
  *  - Claude 2.1.274: "Trust this directory?" / "Yes, I trust this folder" /
  *    "No, exit" — the cursor starts on `No, exit`, so an Enter kills the tab;
  *    older builds asked "Is this a project you created or one you trust?".
+ *  - Claude 2.1.353 words both questions short: "Trust this folder?" / "Yes, I
+ *    trust this folder", and for a trusted folder in an untrusted git repository
+ *    "Trust this repository?" / "Yes, I trust this repository" (`No, exit` or
+ *    `No, continue without trusting the repository` is the highlighted row).
  *  - Codex 0.154: "Do you trust the contents of this directory?"
  *  - Gemini (and its Qwen fork): "Do you trust the files in this folder?" /
  *    "Trust folder (…)" / "Don't trust".
  *  Whatever the default row, the answer is the user's: nothing may be
  *  auto-typed at a screen that asks it. */
 export function showsAgentTrustDialog(text: string): boolean {
-  return /one you trust|trust this (?:folder|directory)|trust the (?:files|contents) (?:in|of) this (?:folder|directory)/i.test(
+  return /one you trust|trust this (?:folder|directory|repository)|trust the (?:files|contents) (?:in|of) this (?:folder|directory)/i.test(
     text.replace(/\s+/g, " "),
   );
 }

@@ -63,7 +63,7 @@ import type { ChordDescriptor } from "../../lib/shortcuts/shortcuts";
 import { IdeMenuItems } from "../projects/IdeMenuItems";
 import { RenameDialog, containingFolderLabel } from "./RenameDialog";
 import { useDialogs } from "../common/PromptDialogs";
-import { Dropdown } from "../common/Dropdown";
+import { SidePanelViewTitle } from "./SidePanelViewTitle";
 import { FileIcon } from "../common/icons/FileIcon";
 import { ArrowDownIcon, ArrowUpIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, DiffIcon, HomeIcon, PencilIcon, PlayIcon, PlusIcon, RefreshIcon, SearchIcon } from "../common/icons/Icon";
 import { markupMarks, useProjectMarkups } from "../../stores/viewers/markups";
@@ -119,20 +119,6 @@ function sizeTitle(
       })
     : fallback;
 }
-
-/** Sort keys as the breadcrumb's dropdown labels them. Lives here now that the
- *  control sits in the ⌂ row rather than in a row of its own above the tree. */
-const SORT_KEY_LABEL: Record<TreeSortKey, TranslationKey> = {
-  name: "sortKey.name",
-  size: "sortKey.size",
-  type: "sortKey.type",
-  created: "sortKey.created",
-  modified: "sortKey.modified",
-  git: "sortKey.git",
-};
-
-/** The compact sort control's keys, in its menu's order. */
-const TREE_SORT_KEYS: TreeSortKey[] = ["name", "size", "type", "created", "modified", "git"];
 
 /** The wide layout's sortable column heads, left to right (Share of folder,
  *  the last column, is a plain label). */
@@ -220,6 +206,10 @@ interface Props {
    *  total on the left, actions on the right. Omitted by hosts that draw their
    *  actions elsewhere (a box's member roots, a bare tree). */
   toolbarEnd?: React.ReactNode;
+  /** The docked side panel's tree: the root crumb reads the view's name
+   *  ("Files / sections", `SidePanelViewTitle`) instead of ⌂, so the toolbar
+   *  row is the view's one heading. */
+  rootTitle?: boolean;
   /** The host's own notices (the Files pane's lockstep and transfer lines),
    *  floated over the rows with the tree's own, under the toolbar. */
   notices?: React.ReactNode;
@@ -653,7 +643,7 @@ export const FileRow = React.memo(function FileRow({
       <GitMarker status={ignored ? undefined : status} />
       <span className="sp-row-act file-act">{act}</span>
       <span className="sp-row-main file-main">
-        <span className="file-icon"><FileIcon ext={e.extension} isDir={e.is_dir} /></span>
+        <span className="file-icon"><FileIcon ext={e.extension} name={e.name} isDir={e.is_dir} /></span>
         <span className="file-name">{e.name}</span>
         {markup && (
           <span
@@ -762,6 +752,7 @@ export function FileTree({
   sharedSearch,
   refreshNonce,
   toolbarEnd,
+  rootTitle = false,
   notices,
   takeReveals = false,
 }: Props) {
@@ -2909,16 +2900,30 @@ export function FileTree({
                     <ArrowUpIcon />
                   </button>
                 )}
-                <button
-                  className={`file-tree-crumb file-tree-crumb--home${!relPath ? " current" : ""}${moveTargetRel === "" ? " move-drop-target" : ""}`}
-                  data-move-rel=""
-                  {...moveTargetAttrs}
-                  onClick={() => load("", { reuseSizes: true })}
-                  title={t("fileTree.projectRootTitle")}
-                  aria-label={t("fileTree.projectRootTitle")}
-                >
-                  <HomeIcon />
-                </button>
+                {rootTitle ? (
+                  <SidePanelViewTitle view="files">
+                    <button
+                      className={`file-tree-crumb file-tree-crumb--title${!relPath ? " current" : ""}${moveTargetRel === "" ? " move-drop-target" : ""}`}
+                      data-move-rel=""
+                      {...moveTargetAttrs}
+                      onClick={() => load("", { reuseSizes: true })}
+                      title={t("fileTree.projectRootTitle")}
+                    >
+                      {t("projectFilesView.tabFiles")}
+                    </button>
+                  </SidePanelViewTitle>
+                ) : (
+                  <button
+                    className={`file-tree-crumb file-tree-crumb--home${!relPath ? " current" : ""}${moveTargetRel === "" ? " move-drop-target" : ""}`}
+                    data-move-rel=""
+                    {...moveTargetAttrs}
+                    onClick={() => load("", { reuseSizes: true })}
+                    title={t("fileTree.projectRootTitle")}
+                    aria-label={t("fileTree.projectRootTitle")}
+                  >
+                    <HomeIcon />
+                  </button>
+                )}
                 {relPath.split("/").filter(Boolean).map((seg, i, arr) => {
                   const target = arr.slice(0, i + 1).join("/");
                   const isLast = i === arr.length - 1;
@@ -2954,48 +2959,13 @@ export function FileTree({
               </div>
             );
           })()}
-          {/* The context half of the row: the folder total, then the compact sort
-              control (the narrow layout's; the wide one sorts by its column
-              heads, so the container query hides this there). */}
-          {!searching && pathEdit === null && renderGroupTotal(
+          {/* The folder total, in the toolbar only where the column header (which
+              carries it, with the sort cells) is not drawn: a host that keeps
+              the row minimal (the compact docked subwindow). */}
+          {!searching && pathEdit === null && !onSortChange && renderGroupTotal(
             groupSizes.regular,
             groupSizes.regularPartial,
             sizeTitle(t, groupSizes.regular, groupSizes.regularIgnored, t("fileTree.totalSizeShown")),
-          )}
-          {!searching && onSortChange && (
-            <span
-              className="file-tree-sort"
-              /* The whole row opens the path editor on right-click; the sort
-                 control keeps its clicks to itself. */
-              onContextMenu={(e) => e.stopPropagation()}
-            >
-              <Dropdown
-                className="file-tree-sort-key"
-                value={sortKey}
-                onChange={(v) => onSortChange(v as TreeSortKey, descending)}
-                title={t("projectFilesPane.sortByTitle", { key: t(SORT_KEY_LABEL[sortKey]) })}
-                options={TREE_SORT_KEYS.map(
-                  (key) => ({ value: key, label: t(SORT_KEY_LABEL[key]) }),
-                )}
-              />
-              <button
-                type="button"
-                className="file-tree-sort-dir"
-                onClick={() => onSortChange(sortKey, !descending)}
-                title={t(
-                  descending
-                    ? "projectFilesPane.sortDescendingTitle"
-                    : "projectFilesPane.sortAscendingTitle",
-                )}
-                aria-label={t(
-                  descending
-                    ? "projectFilesPane.sortDescendingTitle"
-                    : "projectFilesPane.sortAscendingTitle",
-                )}
-              >
-                {descending ? <ArrowDownIcon /> : <ArrowUpIcon />}
-              </button>
-            </span>
           )}
           {hostOwnsSearchChrome && folderSyncSlot}
           {hostOwnsSearchChrome && syncProgress && (
@@ -3160,9 +3130,11 @@ export function FileTree({
       {!canSearch && (searchOpen || !hostOwnsSearchChrome) && (
         <div className="file-tree-search-remote-hint">{t("fileTree.searchRemoteHint")}</div>
       )}
-      {/* The wide layout's column header (hidden in the narrow one by the
-          container query in file-tree.css). Its cells are the sort control:
-          a click sorts by that column, a second click reverses it. */}
+      {/* The column header: one quiet line under the toolbar. Narrow it holds
+          Name and Size (plus the column the list is sorted by, if another) and
+          the folder total; from 720 px it is the full column head (container
+          query in file-tree.css). Its cells are the sort control: a click sorts
+          by that column, a second click reverses it. */}
       {!searching && onSortChange && (
         <div className="file-cols" role="row">
           <span className="file-cols-pad" aria-hidden="true" />
@@ -3173,7 +3145,7 @@ export function FileTree({
               <span
                 key={key}
                 role="columnheader"
-                className={`file-cols-cell ${cls}`}
+                className={`file-cols-cell ${cls}${on ? " is-on" : ""}`}
                 aria-sort={on ? (descending ? "descending" : "ascending") : "none"}
               >
                 <button
@@ -3210,6 +3182,12 @@ export function FileTree({
             <UntestedTag id="fileTree.columns" />
             <UntestedTag id="fileTree.columnResize" />
           </span>
+          {renderGroupTotal(
+            groupSizes.regular,
+            groupSizes.regularPartial,
+            sizeTitle(t, groupSizes.regular, groupSizes.regularIgnored, t("fileTree.totalSizeShown")),
+            "file-cols-total",
+          )}
         </div>
       )}
       </div>

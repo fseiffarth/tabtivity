@@ -41,9 +41,14 @@ const KNOWN_COLLISIONS: Record<string, { files: string[]; selector: string }> = 
   // BoxScopeChip passes `className="inline"` to PillStatusBars (root row of the
   // box chip menu). Tailwind's `.inline{display:inline}` lost to the later
   // `.pill-status-bars{display:flex}` (equal specificity), so it never applied.
-  // SteeringProjectJump passes it to the same bars beside a result's name.
+  // SteeringProjectJump passes it to the same bars beside a result's name, and
+  // PillOverflow beside a folded project's name in the "+N" menu.
   inline: {
-    files: ["src/components/projects/BoxScopeChip.tsx", "src/components/layout/SteeringProjectJump.tsx"],
+    files: [
+      "src/components/projects/BoxScopeChip.tsx",
+      "src/components/layout/SteeringProjectJump.tsx",
+      "src/components/projects/PillOverflow.tsx",
+    ],
     selector: ".pill-status-bars.inline",
   },
   // PillStatusBars marks non-interactive bars `static`. Tailwind's

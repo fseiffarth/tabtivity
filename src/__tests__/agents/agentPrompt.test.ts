@@ -25,6 +25,11 @@ describe("looksLikeDecisionPrompt", () => {
     ].join("\n");
     expect(looksLikeDecisionPrompt(frame)).toBe(true);
     expect(looksLikeDecisionPrompt("1. [ ] a todo list\n2. [ ] with boxes")).toBe(false);
+    // Claude 2.1.354's resume notice (`resume_open.py open`) under an idle box is no decision.
+    expect(looksLikeDecisionPrompt(
+      "∷ This conversation is also open in tmux pane p:@0.%0\n  (/home/user/a), and the two can't see each other's work\n"
+      + "─".repeat(40) + "\n❯ \n" + "─".repeat(40) + "\n  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents",
+    )).toBe(false);
   });
 
   it("detects OpenCode question and review footers without arrow markers or yes/no rows", () => {

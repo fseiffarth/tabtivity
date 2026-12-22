@@ -226,12 +226,12 @@ describe("file tree folder sizes", () => {
       Array.from(container.querySelectorAll(".file-entry .file-name")).map((el) => el.textContent);
     await waitFor(() => expect(container.querySelectorAll(".file-entry .file-size")).toHaveLength(3));
 
-    const sortKey = container.querySelector(".file-tree-sort-key .dropdown-trigger") as HTMLElement;
-    fireEvent.click(sortKey);
-    fireEvent.click(screen.getByRole("option", { name: "size" }));
+    // The column header's Size cell is the sort control (narrow: Name + Size).
+    const sizeHead = () => container.querySelector(".file-cols-size .file-cols-sort") as HTMLElement;
+    fireEvent.click(sizeHead());
     expect(rowNames()).toEqual(["small", "mid", "big"]);
 
-    fireEvent.click(container.querySelector(".file-tree-sort-dir") as HTMLElement);
+    fireEvent.click(sizeHead());
     expect(rowNames()).toEqual(["big", "mid", "small"]);
   });
   it("keeps recently measured sizes when the panel is shown again, and re-walks stale ones", async () => {

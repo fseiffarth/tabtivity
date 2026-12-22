@@ -92,6 +92,21 @@ describe(`${BRAND.display} Mobile service worker`, () => {
     await expect(dispatch("/assets/index-new.js")).rejects.toThrow("Failed to fetch");
   });
 
+  it("caches the 3D model parse worker like any lazy chunk: it is not precached, it is under /assets/", async () => {
+    // `shared/model3d/parse.ts` starts `parseWorker-<hash>.js` from the page.
+    // Vite emits it under /assets/, so the `isAsset` branch answers it from the
+    // cache once an online open fetched it, and stores it on that fetch.
+    const worker: Record<string, unknown> = { ...script, body: "(()=>{})()", clone: () => worker };
+    const { dispatch, stored } = boot({}, () => Promise.resolve(worker));
+    await expect(dispatch("/assets/parseWorker-5yjIr7P-.js", "same-origin")).resolves.toBe(worker);
+    expect(stored).toContain("/assets/parseWorker-5yjIr7P-.js");
+    // Offline afterwards: the cached copy answers.
+    const offline = boot({ "/assets/parseWorker-5yjIr7P-.js": worker }, () => Promise.reject(new TypeError("Failed to fetch")));
+    await expect(offline.dispatch("/assets/parseWorker-5yjIr7P-.js", "same-origin")).resolves.toBe(worker);
+    // The stamped precache list holds only the shell's entry assets, not lazy chunks.
+    expect(shellAssets(INDEX)).not.toContain("/assets/parseWorker-5yjIr7P-.js");
+  });
+
   it("falls back to the shell for a navigation the network cannot serve", async () => {
     const { dispatch } = boot({ "/": html }, () => Promise.reject(new TypeError("Failed to fetch")));
     await expect(dispatch("/some/deep/link", "navigate")).resolves.toBe(html);

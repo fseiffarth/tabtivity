@@ -1019,11 +1019,14 @@ describe("the Reader's subagents", () => {
     term = fakeTerminal(["> survey", "", "✻ Thinking… (9s · esc to interrupt)", ">", "~/p (develop) · Opus 4.1 · 85% context left"]);
     registerTerminal("p:agent-1", term);
     reader(host);
-    // The session's working row sits in the dock, outside the scrolling chat.
+    // The session's working row sits in the dock, the chat's sticky last row.
     const sessionRow = (await screen.findByText("Opus is working…")).closest(".terminal-reader-working")!;
     expect(sessionRow.closest(".terminal-reader-agent-dock")).not.toBeNull();
     expect(sessionRow.classList.contains("terminal-reader-agent-dock-working")).toBe(true);
-    expect(sessionRow.closest(".terminal-reader-list")).toBeNull();
+    const slot = sessionRow.closest(".terminal-reader-agent-dock-slot")!;
+    expect(slot).not.toBeNull();
+    expect(slot.parentElement?.lastElementChild).toBe(slot);
+    expect(slot.parentElement?.classList.contains("terminal-reader-turns")).toBe(true);
     // A pill for the one at work, with its dots; the two others fold into done.
     const pills = [...dock()!.querySelectorAll<HTMLButtonElement>(".terminal-reader-agent-pill:not(.done):not(.main)")];
     expect(pills.map((pill) => pill.querySelector(".terminal-reader-agent-pill-task")?.textContent)).toEqual(["Find the parser"]);
@@ -1429,6 +1432,37 @@ describe("the Reader's live rows", () => {
     expect(group.querySelector(".terminal-reader-recommended")?.textContent).toBe("Recommended");
   });
 
+  it("makes a web address in a question a link that opens only through the ask", async () => {
+    term = fakeTerminal([
+      "> pick a look", "",
+      "☐ Thread look", "",
+      "Which look? (Canvas: https://example.com/canvas/abc) Today they arc.", "",
+      "❯ 1. Under-rail", "     Lanes under the tabs (https://example.com/rail).",
+      "  2. Low arc www.example.com/arc", "     Today's curve.",
+      "", "Enter to select · ↑/↓ to navigate · Esc to cancel",
+    ]);
+    registerTerminal("p:agent-1", term);
+    const onOpenUrl = vi.fn();
+    render(<TerminalReaderView host={host} ptyId="p:agent-1" scope="p" tabKey="agent-1" cwd="/p" visible focused onOpenUrl={onOpenUrl} />);
+    const group = await screen.findByRole("group", { name: "Waiting for your answer" });
+    const ask = group.querySelector(".terminal-reader-question-ask")!;
+    // Plain text as written: the link's own text, the bracket after it outside.
+    expect(ask.textContent).toBe("Which look? (Canvas: https://example.com/canvas/abc) Today they arc.");
+    const link = within(group).getByRole("link", { name: "https://example.com/canvas/abc" });
+    written.length = 0;
+    fireEvent.click(link);
+    expect(onOpenUrl).toHaveBeenCalledWith("https://example.com/canvas/abc");
+    // An address in an option's description is a link too, and its click
+    // asks to open it rather than answering with the row.
+    fireEvent.click(within(group).getByRole("link", { name: "https://example.com/rail" }));
+    expect(onOpenUrl).toHaveBeenLastCalledWith("https://example.com/rail");
+    // …and one in an option's label.
+    fireEvent.click(within(group).getByRole("link", { name: "www.example.com/arc" }));
+    expect(onOpenUrl).toHaveBeenLastCalledWith("https://www.example.com/arc");
+    await act(async () => {});
+    expect(written).toEqual([]);
+  });
+
   it("keeps every paragraph of an agent's question under its header as the question", async () => {
     // Only the paragraph over the rows was read as the question: the header
     // and the first paragraph landed in the unwrapped context box.
@@ -1580,15 +1614,26 @@ describe("the Reader's live rows", () => {
     expect(written).toEqual(["\u001b"]);
   });
 
-  it("shows the shell at work under the working row, and its whole command on a click", async () => {
-    const command = "cargo test -q --manifest-path src-tauri/Cargo.toml \\\n  -- --test-threads=1";
+  it("leaves a shell the agent waits on to the work block, even while it works", async () => {
     invoke.mockImplementation((name: string) => Promise.resolve(name === "agent_tab_transcript"
-      ? { ...transcript, shells: [{ command, description: "Run the backend tests", at: "2026-09-30T08:03:00Z" }] }
+      ? { ...transcript, shells: [{ command: "sleep 999", description: "Wait for the gates" }] }
       : []));
     term = fakeTerminal(["> fix it", "", "✻ Thinking… (9s · ↓ 1.2k tokens · esc to interrupt)", "> ", "  ? for shortcuts"]);
     registerTerminal("p:agent-1", term);
     reader(host);
-    const line = await screen.findByText("Shell is running…");
+    await screen.findByText("Agent is working…");
+    expect(screen.queryByText("Shell is running…")).toBeNull();
+  });
+
+  it("shows a background shell under the working row, and its whole command on a click", async () => {
+    const command = "cargo test -q --manifest-path src-tauri/Cargo.toml \\\n  -- --test-threads=1";
+    invoke.mockImplementation((name: string) => Promise.resolve(name === "agent_tab_transcript"
+      ? { ...transcript, shells: [{ command, description: "Run the backend tests", at: "2026-09-30T08:03:00Z", background: true }] }
+      : []));
+    term = fakeTerminal(["> fix it", "", "✻ Thinking… (9s · ↓ 1.2k tokens · esc to interrupt)", "> ", "  ? for shortcuts"]);
+    registerTerminal("p:agent-1", term);
+    reader(host);
+    const line = await screen.findByText("Background shell running…");
     const toggle = line.closest("button")!;
     expect(toggle.textContent).toMatch(/Run the backend tests/);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
@@ -1656,8 +1701,7 @@ describe("the Reader's live rows", () => {
     expect(facts.textContent).not.toContain("5h 29%");
     expect(screen.getByRole("button", { name: "week 6%" }).getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "week 6%" }));
-    // In words only the context keeps its bar.
-    expect(facts.querySelectorAll(".terminal-reader-limit-bar")).toHaveLength(1);
+    expect(facts.querySelector(".terminal-reader-limit-bar")).toBeNull();
     expect(facts.textContent).toContain("5h 29%");
   });
 
@@ -1672,9 +1716,9 @@ describe("the Reader's live rows", () => {
     await screen.findByText("Opus is working…");
     const fact = () => host.querySelector<HTMLElement>(".terminal-reader-facts .terminal-reader-context-fact");
     expect(fact()?.textContent).toContain("85% context left");
-    expect(fact()?.querySelector<HTMLElement>(".terminal-reader-limit-bar > span")?.style.width).toBe("85%");
+    expect(fact()?.querySelector(".terminal-reader-limit-bar")).toBeNull();
     expect(fact()?.classList.contains("high")).toBe(false);
-    // Its click flips it, with the limits, to the bar without the words.
+    // Its click flips it, with the limits, to a bar of what is left.
     fireEvent.click(fact()!);
     expect(fact()?.textContent).not.toContain("85% context left");
     expect(fact()?.querySelector<HTMLElement>(".terminal-reader-limit-bar > span")?.style.width).toBe("85%");

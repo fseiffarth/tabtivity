@@ -93,6 +93,11 @@ see which files each tab has changed and not yet committed (`tabs_files`).
 A claim is a courtesy: nothing is locked, and an overlap only tells the
 earlier tab.
 
+Each local agent tab also holds three skills that walk the agent through
+these tools when it needs them: `tabtivity-tabs` (claims, messages, helpers),
+`tabtivity-markup` (handling your markup rounds) and `tabtivity-git` (push,
+CI, release). In Claude they are also slash commands, such as `/tabtivity-tabs`.
+
 A message reaches the other agent as written by another agent tab, never as
 your prompt. The other agent learns of it when it reads its inbox. A Claude,
 Codex or Copilot tab also gets one short fixed hint ("read your inbox") beside
@@ -465,7 +470,10 @@ agent asks something — a permission prompt ("Do you want to make this
 edit?") or a question with choices — the choices show as buttons under the
 chat; click one to answer. While the agent works, a **working** row shows
 how long it has been busy, and its **Stop** button interrupts it (in a Cursor
-tab that is Ctrl+C, the one key Cursor stops a turn on). Press Esc in
+tab that is Ctrl+C, the one key Cursor stops a turn on). Hover the row (or,
+with the chat in the side panel, the working line over the box) for more: the full model name, the effort, when the turn started, its time and
+tokens so far, shells running in the background, subagents at work and
+prompts waiting. Press Esc in
 that box, or click **Terminal**, to go back. The terminal keeps running
 underneath, so nothing is lost by switching. The chat is optional: tabs
 open on their terminal until you pick Chat. The choice is kept per agent
@@ -501,8 +509,13 @@ Chat when OpenCode or Claude Code drives it.
   the CLI writes out sit in one **work block** with time, calls, files
   edited and failures; each call has a verb, its subject and result. Click
   (or tap) a row to open its detail: the reasoning that led to it, a
-  command's output, a search's hits or the error. Edits have a **Diff**
-  button.
+  command's output, a search's hits or the error. Click (or tap) the red
+  **N failed** in the header to see only the failed calls with their
+  errors, or **N edited** to see only the edits; **Show all** brings
+  back the rest, and pressing the same count again folds the block. Edits have a **Diff**
+  button. A Claude or Codex command's output is cut to its last lines; on
+  the desktop, **Show full output** under it reads the whole output (up to
+  the last 512 KB) from the conversation, and **Show less** goes back.
 - A prompt still queued behind a busy turn shows **Send now** (Claude sends
   it into the turn with its own Ctrl+X Ctrl+S, so a running command moves to
   the background; Codex takes it in at its next step; OpenCode stops the turn)
@@ -577,8 +590,10 @@ checkpoints on, you can also put the files back to before one of your prompts
 
 Beside Chat and Terminal, **Data** lists the files the conversation names
 (files its answers mention, pictures and PDFs it shows, files your phone
-sent), newest first within three groups (**Sent by the agent**, **Mentioned in
-its answers**, **Sent by you**), and shows the one you pick in its viewer. Clicking a
+sent) in a column on the right, in the same groups as the Chat's overview
+(**Created**, **Changed**, **Read**, **Mentioned**; each folds from its
+heading, and an edited file's +/− counts open Diffs at it), newest first
+within a group, and shows the one you pick in its viewer. Clicking a
 file in the chat opens it there instead of in a new tab. To open it as a tab
 anyway, click ↗ above the viewer, or Ctrl+click the file.
 
@@ -590,9 +605,9 @@ only opens your browser once you confirm; Tabtivity never loads the page itself.
 Data also lists **Shell commands** the conversation ran, grouped by program and
 by kind (files opened, searches, scripts and tools run, files changed, git,
 other), with a search box; pick one to read it whole, copy it, or open a file
-it named. A file no viewer shows (an STL or `.blend`, say) offers **Open with its
+it named. A file no viewer shows (a `.blend` or a `.docx`, say) offers **Open with its
 app…** and **Show in folder**. The previous / next arrows above the viewer
-step through the list's files. Drag a file row or link onto a tab bar or pane
+step through the list's files, wrapping from the last back to the first. Drag a file row or link onto a tab bar or pane
 to open it, or out of the window to copy it into another app. When you follow
 an agent's file link to a tab of its own, that tab has a **Back to <agent>**
 button; it returns to the agent and closes the file tab if the link opened it

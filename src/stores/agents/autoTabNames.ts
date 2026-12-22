@@ -33,6 +33,14 @@ import { useAgentModelsStore } from "./agentModels";
 /** Prompts of the conversation a `/clear` ended, per composed PTY id. */
 const clearedPrompts = new Map<string, Set<string>>();
 
+/** Tabs whose name so far came off the screen echo (`promptByTab` without a
+ *  timed tail). A turn's start reads the screen before the CLI has written
+ *  the prompt to its transcript, and the echo read can take a CLI's own notice
+ *  for a prompt (a Codex "Watch now / Don't ask again" box once named a
+ *  tab). The transcript's first prompt, once read, replaces such a name. In
+ *  memory only, like `clearedPrompts`. */
+const screenNamed = new Set<string>();
+
 const promptKey = (text: string, at = "") => `${at}\u0000${text}`;
 
 /** The prompts this store knows for `ptyId`, as baseline keys. */
@@ -51,15 +59,16 @@ function autoNamesOn(): boolean {
 }
 
 /** The prompts that may name `ptyId`, oldest first: the timed tail where the
- *  transcript has one, else the one line the screen echo found. */
-function namingPrompts(ptyId: string, baseline: Set<string> | undefined): string[] {
+ *  transcript has one, else the one line the screen echo found (`screen`). */
+function namingPrompts(ptyId: string, baseline: Set<string> | undefined): { prompts: string[]; screen: boolean } {
   const state = useAgentModelsStore.getState();
   const recent = state.recentByTab[ptyId];
   if (recent?.length) {
-    return recent.filter((prompt) => !baseline?.has(promptKey(prompt.text, prompt.at))).map((prompt) => prompt.text);
+    const prompts = recent.filter((prompt) => !baseline?.has(promptKey(prompt.text, prompt.at))).map((prompt) => prompt.text);
+    return { prompts, screen: false };
   }
   const last = state.promptByTab[ptyId];
-  return last && !baseline?.has(promptKey(last)) ? [last] : [];
+  return { prompts: last && !baseline?.has(promptKey(last)) ? [last] : [], screen: true };
 }
 
 /** Name `ptyId`'s tab from its prompts, when it is waiting for a name. */
@@ -70,12 +79,13 @@ export function autoNameTab(ptyId: string): void {
   let tab = useTabsStore.getState().tabsByScope[parts.scope]?.find((entry) => entry.key === parts.key);
   // Phone-created and older/restored tabs may predate autoLabel. A default
   // CLI label is eligible; a custom label or a broken existing match is not.
-  if (tab && tab.autoLabel === undefined && !isResumeLaunch(tab.args) && namingPrompts(ptyId, undefined).length
+  if (tab && tab.autoLabel === undefined && !isResumeLaunch(tab.args) && namingPrompts(ptyId, undefined).prompts.length
       && useTabsStore.getState().armAutoLabelInScope(parts.scope, parts.key)) {
     tab = useTabsStore.getState().tabsByScope[parts.scope]?.find((entry) => entry.key === parts.key);
   }
   if (!tab || !holdsAutoLabel(tab)) {
     clearedPrompts.delete(ptyId);
+    screenNamed.delete(ptyId);
     return;
   }
   // The CLI's own title, once it has one, outranks the first prompt. Not while
@@ -84,15 +94,21 @@ export function autoNameTab(ptyId: string): void {
   const generated = useAgentModelsStore.getState().titleByTab[ptyId];
   const titled = generated && !clearedPrompts.has(ptyId) ? promptTabName(generated) : null;
   if (titled) {
+    screenNamed.delete(ptyId);
     if (tab.taskName !== titled || !tab.autoNamed) useTabsStore.getState().autoNameTabInScope(parts.scope, parts.key, titled);
     return;
   }
   const baseline = clearedPrompts.get(ptyId);
-  if (tab.autoNamed && !baseline) return;
-  const name = firstPromptTabName(namingPrompts(ptyId, baseline));
+  const reading = namingPrompts(ptyId, baseline);
+  // Named once — unless that name came off the screen and the transcript has
+  // since given the first prompt itself.
+  if (tab.autoNamed && !baseline && !(screenNamed.has(ptyId) && !reading.screen)) return;
+  const name = firstPromptTabName(reading.prompts);
   if (!name) return;
   clearedPrompts.delete(ptyId);
-  useTabsStore.getState().autoNameTabInScope(parts.scope, parts.key, name);
+  if (reading.screen) screenNamed.add(ptyId);
+  else screenNamed.delete(ptyId);
+  if (tab.taskName !== name || !tab.autoNamed) useTabsStore.getState().autoNameTabInScope(parts.scope, parts.key, name);
 }
 
 /** A tab's session (re)started (`agent-session-roll`): after a `/clear`, a
@@ -145,4 +161,5 @@ export function startAutoTabNames(): () => void {
 /** Test seam. */
 export function _resetAutoTabNamesForTest(): void {
   clearedPrompts.clear();
+  screenNamed.clear();
 }

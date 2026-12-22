@@ -76,6 +76,15 @@
   touch-action: none;
 }
 
+/* The box a Focus/Zoom drag spans, until the button comes up. */
+.presentation-box-drag {
+  position: absolute;
+  pointer-events: none;
+  border: 2px dashed rgba(255, 255, 255, 0.9);
+  outline: 1px solid rgba(0, 0, 0, 0.45);
+  border-radius: 4px;
+}
+
 .presentation-toolbar {
   position: absolute;
   right: 10px;
@@ -138,6 +147,11 @@
 .presentation-tool.on {
   background: var(--accent);
   border-color: var(--accent);
+  color: var(--bg-panel);
+}
+/* The generic hover outranks `.on`: without this its accent icon vanishes on
+   the accent fill. */
+.presentation-tool.on:hover:not(:disabled) {
   color: var(--bg-panel);
 }
 
@@ -831,6 +845,81 @@ select.file-viewer-run-args-input {
      caret/text drift toward the end of long lines. Pinning both layers to
      geometricPrecision makes their advances identical so they stay aligned. */
   text-rendering: geometricPrecision;
+}
+
+/* 3D model viewer (ModelView): the canvas fills the body, the core sizes the
+   renderer from it (no width/height attributes). Touch gestures belong to
+   OrbitControls. */
+.model-view-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* The stage: the canvas and its cards; under Mark up the frozen picture,
+   with the panel and the marks list as flex siblings of it. */
+.model-view-stage {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  outline: none;
+}
+
+/* Marking: the canvas stays mounted (so the stage and its context live on)
+   but unseen under the picture. */
+.model-view-stage.is-marking .model-view-canvas {
+  visibility: hidden;
+}
+
+.model-view-snapshot {
+  position: absolute;
+}
+
+.model-view-snapshot-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.model-view-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  outline: none;
+}
+
+.model-view-canvas[hidden] {
+  display: none;
+}
+
+.model-view-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.model-view-controls {
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+
+.model-view-range {
+  width: 90px;
+}
+
+.model-view-info {
+  flex-shrink: 0;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 /* Zoom controls in the image viewer header. */
@@ -7482,6 +7571,7 @@ select.file-viewer-run-args-input {
 .project-remarks-list { flex:1; min-height:0; overflow-y:auto; padding-bottom: var(--space-2); }
 .project-remarks-position { min-width: 36px; text-align:center; font-size: var(--text-sm); color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .project-remarks-walk .sp-toolbar-meta { margin-left: 6px; }
+.project-remarks-walk .sp-toolbar-end { gap: 2px; }
 .project-remarks-file { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family: var(--font-mono); font-weight:400; color: var(--text-primary); }
 .project-remark-row { align-items:start; padding-top: var(--space-1); padding-bottom: var(--space-1); }
 .project-remark-row > .sp-row-state,
@@ -7489,7 +7579,8 @@ select.file-viewer-run-args-input {
 .project-remark-row input[type="checkbox"] { margin:0; }
 .project-remark-go { display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px; padding:0; }
 .project-remark-text { white-space:pre-wrap; overflow-wrap:anywhere; line-height: 20px; }
-.project-remark-row.done .project-remark-text { color: var(--text-muted); }
+.project-remark-row.done .project-remark-text { color: var(--text-muted); text-decoration: line-through; }
+.project-remark-row.done .project-remark-sub { color: var(--text-muted); }
 .project-remark-row.missing .project-remark-sub { color: var(--warning); }
 .project-remark-actions { gap:0; }
 .project-remark-actions .btn-quiet { display:inline-flex; align-items:center; padding: var(--space-1); }
@@ -7501,6 +7592,7 @@ select.file-viewer-run-args-input {
 .dev-todo-notice { color:var(--text-secondary); }
 .dev-todo-group-head:hover { background: var(--pill-hover-bg); }
 .dev-todo-chevron { color:var(--text-muted); }
+.dev-todo-group-head .sp-head-end { display:inline-flex; align-items:center; gap: var(--space-2); }
 .dev-todo-group-title { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .markdown-body.dev-todo-body { padding: var(--space-1) var(--space-3) 10px calc(var(--space-3) + 18px); font-size: var(--text-md); }
 .file-delete-dialog textarea.file-paste-name { resize:vertical; }

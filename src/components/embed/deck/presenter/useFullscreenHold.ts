@@ -13,8 +13,10 @@ import { useEffect } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { PLATFORM } from "../../../../lib/platform";
 
-export function useFullscreenHold(): void {
+export function useFullscreenHold(enabled = true): void {
   useEffect(() => {
+    // The speaker window is the speaker's to arrange (F11 there).
+    if (!enabled) return;
     const win = getCurrentWindow();
     let restore: (() => void) | undefined;
     let cancelled = false;
@@ -41,5 +43,5 @@ export function useFullscreenHold(): void {
       cancelled = true;
       restore?.();
     };
-  }, []);
+  }, [enabled]);
 }

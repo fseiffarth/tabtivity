@@ -32,6 +32,9 @@ vi.mock("@tauri-apps/api/core", () => ({
     case "tex_capability":
       return { available: false, engines: [], bibtex: false, latexmk: false };
     case "open_presenter_window":
+      // No speaker window here: Present falls back to the in-tab presenter,
+      // whose audience window these tests watch.
+      if (String(args.label).startsWith("present-spk-")) throw new Error("no window");
       if (openGate) await openGate;
       return null;
     default:
@@ -46,7 +49,9 @@ vi.mock("@tauri-apps/api/event", () => ({
 }));
 
 vi.mock("@tauri-apps/api/window", () => ({
+  availableMonitors: () => Promise.resolve([]),
   getCurrentWindow: () => ({
+    label: "main",
     isFullscreen: () => Promise.resolve(true),
     isMaximized: () => Promise.resolve(true),
     setFullscreen: () => Promise.resolve(),
@@ -112,20 +117,22 @@ async function startTalk() {
   );
   await settle();
   await click(
-    [...document.querySelectorAll("button")].find((b) => b.title.startsWith("Present fullscreen")) ?? null,
+    [...document.querySelectorAll("button")].find((b) => b.title.startsWith("Present from this slide")) ?? null,
   );
+  await settle();
   expect(document.querySelector(".deck-presenter")).toBeTruthy();
   return view;
 }
 
 const closes = () => calls.filter((c) => c.cmd === "close_presenter_window");
+/** The audience window's open, past the speaker window Present tried first. */
+const audienceOpen = () =>
+  calls.find((c) => c.cmd === "open_presenter_window" && !String(c.args.label).startsWith("present-spk-"));
 
 describe("DeckPresenter audience window on unmount", () => {
   it("closes the audience window when the deck tab goes away mid-talk", async () => {
     const view = await startTalk();
-    await click(document.querySelector('button[aria-label="Second display"]'));
-    await settle();
-    const opened = calls.find((c) => c.cmd === "open_presenter_window");
+    const opened = audienceOpen();
     expect(opened).toBeTruthy();
     expect(closes()).toHaveLength(0);
 
@@ -140,8 +147,7 @@ describe("DeckPresenter audience window on unmount", () => {
       release = r;
     });
     const view = await startTalk();
-    await click(document.querySelector('button[aria-label="Second display"]'));
-    const opened = calls.find((c) => c.cmd === "open_presenter_window");
+    const opened = audienceOpen();
     expect(opened).toBeTruthy();
 
     view.unmount();
@@ -164,13 +170,10 @@ describe("DeckPresenter audience window after a rename mid-talk", () => {
       doc: null,
       metrics: null,
       assets: new Map<string, string>(),
-      gifs: new Map(),
       scope: null,
       onClose: () => {},
     };
     const view = render(<DeckPresenter {...props} path={path} />);
-    await settle();
-    await click(document.querySelector('button[aria-label="Second display"]'));
     await settle();
     const opened = calls.find((c) => c.cmd === "open_presenter_window");
     expect(opened).toBeTruthy();

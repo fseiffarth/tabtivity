@@ -75,7 +75,7 @@ box's projects and takes the box's colour, and the selected pill shows a ✕.
 The ✕, **All projects** in the ▣ list, and the first row of the header search
 all leave again, back to the project you were on. In the list a ✓ marks the
 box you are in and bold marks the box the strip shows. On a narrow window the
-pills fold into the logo's list, and its ▾ counts them as **▾ +N**. Ctrl+Shift+PageDown/PageUp
+pills fold into the logo's list, and its ▾ counts them as **+N ▾**. Ctrl+Shift+PageDown/PageUp
 walk home → each box → back to the project you came from. Clicking a coloured
 swatch on a project's pill opens that box.
 
@@ -96,7 +96,7 @@ swatch on a project's pill opens that box.
   The `⋯` on a header offers Files/Git, the file manager, project settings,
   **Open as tab**, **Fold the other projects** and **Open all projects**; the search field above the sections searches every open
   project; drag a header's grip to reorder the projects.
-- The box pill's status bars count the agents of the box and of its member
+- The box pill's status dots count the agents of the box and of its member
   projects.
 
 **Find and manage.** Focusing the header search lists your boxes (and, inside a

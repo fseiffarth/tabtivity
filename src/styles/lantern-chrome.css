@@ -102,7 +102,16 @@
   gap: 8px;
   flex: 1 1 auto;
   min-width: 0;
+  /* Scrolls sideways only. A chip's lamp halo (1.6× the lamp) spills 3px past
+     the 26px chip; with `overflow-x` alone the other axis computes to `auto`,
+     so that spill made the row scroll vertically under the wheel and the chips
+     slid up, their top edge cut off. The padding takes the spill inside the
+     row's own box (the negative margin keeps its 26px footprint), and
+     `overflow-y: hidden` stops a wheel from moving it. */
   overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: 3px;
+  margin-block: -3px;
   scrollbar-width: none;
 }
 :root[data-ui="lantern"] .ln-quay-row::-webkit-scrollbar {
@@ -463,234 +472,6 @@
   border-top-color: var(--ln-hairline);
 }
 
-/* ── B6 · The Tide: one fixed 20 px strip along the bottom edge (its height
-   never changes: a reflow would resize every terminal above it). The dots
-   sit on a hairline between two compact count chips, shown only with
-   something on their side; hour labels fade in while the pointer or the
-   focus is on the track; a transparent range input over the track takes the
-   drag and the keys. A pick floats one pill over the marker, absolutely, so
-   the track keeps its width. Nothing here moves on its own. ───────────── */
-:root[data-ui="lantern"] .ln-tide {
-  --ln-tide-y: 13px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 0 0 auto;
-  height: 20px;
-  padding: 0 10px;
-  border-top: 1px solid var(--ln-hairline);
-  background: var(--ln-ground);
-  color: var(--ln-text-2);
-  font-family: var(--ln-font-ui);
-  font-size: var(--text-xs);
-}
-:root[data-ui="lantern"] .ln-tide[data-held] {
-  visibility: hidden;
-}
-:root[data-ui="lantern"] .ln-tide-chip {
-  flex: none;
-  height: 16px;
-  padding: 0 7px;
-  border: 0;
-  border-radius: var(--ln-r-full);
-  background: var(--ln-chip);
-  color: var(--ln-text-3);
-  font-family: var(--ln-font-ui);
-  font-size: var(--text-xs);
-  line-height: 16px;
-  white-space: nowrap;
-  cursor: var(--cur-pointer, pointer);
-}
-:root[data-ui="lantern"] .ln-tide-chip:hover {
-  color: var(--ln-text-1);
-}
-:root[data-ui="lantern"] .ln-tide-chip:focus-visible {
-  outline: 2px solid var(--ln-accent);
-  outline-offset: 1px;
-}
-:root[data-ui="lantern"] .ln-tide-track {
-  position: relative;
-  flex: 1 1 auto;
-  align-self: stretch;
-  min-width: 120px;
-  border-radius: var(--ln-r-sm);
-}
-:root[data-ui="lantern"] .ln-tide-line {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: var(--ln-tide-y);
-  height: 1px;
-  background: var(--ln-line);
-  pointer-events: none;
-}
-:root[data-ui="lantern"] .ln-tide-tick {
-  position: absolute;
-  top: calc(var(--ln-tide-y) - 2px);
-  width: 1px;
-  height: 5px;
-  background: var(--ln-line);
-  transform: translateX(-50%);
-  pointer-events: none;
-}
-:root[data-ui="lantern"] .ln-tide-tick-label {
-  position: absolute;
-  bottom: 4px;
-  left: 50%;
-  transform: translateX(-50%);
-  color: var(--ln-text-3);
-  font-family: var(--ln-font-mono);
-  font-size: var(--text-xs);
-  line-height: 1;
-  white-space: nowrap;
-  opacity: 0;
-  transition: opacity var(--ln-t-enter) var(--ln-ease-out);
-}
-:root[data-ui="lantern"] .ln-tide-track:is(:hover, :focus-within) .ln-tide-tick-label {
-  opacity: 0.8;
-}
-:root[data-ui="lantern"]:is([data-calm], [data-software-paint], [data-energy-saver="on"]) .ln-tide-tick-label {
-  transition: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  :root[data-ui="lantern"] .ln-tide .ln-tide-tick-label {
-    transition: none;
-  }
-}
-:root[data-ui="lantern"] .ln-tide-dot {
-  position: absolute;
-  top: var(--ln-tide-y);
-  width: 6px;
-  height: 6px;
-  border-radius: var(--ln-r-full);
-  background: var(--ln-idle);
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-}
-:root[data-ui="lantern"] .ln-tide-dot[data-past] {
-  opacity: 0.6;
-}
-:root[data-ui="lantern"] .ln-tide-dot[data-state="working"] {
-  background: var(--ln-working);
-}
-:root[data-ui="lantern"] .ln-tide-dot[data-state="question"] {
-  background: var(--ln-asking);
-}
-:root[data-ui="lantern"] .ln-tide-dot[data-state="interrupted"],
-:root[data-ui="lantern"] .ln-tide-dot[data-overdue] {
-  background: var(--ln-error);
-}
-:root[data-ui="lantern"] .ln-tide-dot:is([data-kind="schedule"], [data-kind="warmup"], [data-kind="chart"]) {
-  background: var(--ln-accent);
-}
-:root[data-ui="lantern"] .ln-tide-dot:is([data-kind="event"], [data-kind="todo"]):not([data-overdue]) {
-  background: var(--ln-shell);
-}
-:root[data-ui="lantern"] .ln-tide-dot[data-kind="milestone"] {
-  border-radius: 1px;
-  transform: translate(-50%, -50%) rotate(45deg);
-}
-:root[data-ui="lantern"] .ln-tide-dot[data-picked] {
-  opacity: 1;
-  outline: 1.5px solid var(--ln-text-1);
-  outline-offset: 1px;
-}
-:root[data-ui="lantern"] .ln-tide-now,
-:root[data-ui="lantern"] .ln-tide-marker {
-  position: absolute;
-  top: calc(var(--ln-tide-y) - 6px);
-  height: 12px;
-  width: 2px;
-  border-radius: var(--ln-r-full);
-  transform: translateX(-50%);
-  pointer-events: none;
-}
-:root[data-ui="lantern"] .ln-tide-now {
-  background: var(--ln-accent);
-}
-:root[data-ui="lantern"] .ln-tide-marker {
-  background: var(--ln-text-1);
-}
-:root[data-ui="lantern"] .ln-tide-range {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  opacity: 0;
-  cursor: var(--cur-pointer, pointer);
-}
-:root[data-ui="lantern"] .ln-tide-track:has(.ln-tide-range:focus-visible) {
-  outline: 2px solid var(--ln-accent);
-  outline-offset: -1px;
-}
-/* The pick's pill: over the marker, above the strip, under hints, dialogs
-   and menus; its inward edge follows `tidePillAnchor`. */
-:root[data-ui="lantern"] .ln-tide-pill {
-  position: absolute;
-  bottom: calc(100% + 6px);
-  z-index: calc(var(--z-hint) - 1);
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  max-width: min(60ch, 70vw);
-  height: 24px;
-  padding: 0 3px 0 10px;
-  border: 1px solid var(--ln-line);
-  border-radius: var(--ln-r-full);
-  background: var(--ln-surface-3);
-  box-shadow: var(--ln-e1);
-  color: var(--ln-text-1);
-  font-family: var(--ln-font-ui);
-  font-size: var(--text-sm);
-  white-space: nowrap;
-  transform: translateX(-50%);
-  cursor: var(--cur-pointer, pointer);
-}
-:root[data-ui="lantern"] .ln-tide-pill[data-anchor="start"] {
-  transform: translateX(-10px);
-}
-:root[data-ui="lantern"] .ln-tide-pill[data-anchor="end"] {
-  transform: translateX(calc(-100% + 10px));
-}
-:root[data-ui="lantern"] .ln-tide-pill[aria-disabled] {
-  padding-right: 10px;
-  cursor: var(--cur-default, default);
-}
-:root[data-ui="lantern"] .ln-tide-pill:focus-visible {
-  outline: 2px solid var(--ln-accent);
-  outline-offset: 1px;
-}
-:root[data-ui="lantern"] .ln-tide-caption {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-:root[data-ui="lantern"] .ln-tide-go {
-  flex: none;
-  height: 18px;
-  padding: 0 8px;
-  border: 1px solid var(--ln-line);
-  border-radius: var(--ln-r-full);
-  color: var(--ln-text-2);
-  line-height: 16px;
-}
-:root[data-ui="lantern"] .ln-tide-pill:hover:not([aria-disabled]) .ln-tide-go {
-  background: var(--ln-chip);
-  color: var(--ln-text-1);
-}
-:root[data-ui="lantern"] .ln-tide > .untested-tag {
-  line-height: 12px;
-}
-:root[data-ui="lantern"] .ln-tide-live {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
 /* ── B7 · Threads: thin arcs between lamps, drawn over the window but under
    hints, dialogs and menus, never taking a click. The one dot per fresh
    message moves by transform (Web Animations) and rests invisible. ────── */
@@ -701,19 +482,51 @@
   overflow: visible;
   pointer-events: none;
 }
-:root[data-ui="lantern"] .ln-thread path {
+:root[data-ui="lantern"] .ln-thread {
+  /* Set per thread from its age (`threadStrength`); focus overrides it. */
+  opacity: var(--ln-thread-strength, 0.6);
+}
+:root[data-ui="lantern"] .ln-threads[data-focus] .ln-thread {
+  opacity: 0.15;
+}
+:root[data-ui="lantern"] .ln-threads[data-focus] .ln-thread[data-focused] {
+  opacity: 1;
+}
+:root[data-ui="lantern"] .ln-thread-rail,
+:root[data-ui="lantern"] .ln-thread-head {
   fill: none;
   stroke: var(--ln-accent);
   stroke-width: 1.5;
   stroke-linecap: round;
-  opacity: 0.55;
+  stroke-linejoin: round;
 }
-:root[data-ui="lantern"] .ln-thread[data-kind="handoff"] path {
-  stroke-dasharray: 4 4;
+:root[data-ui="lantern"] .ln-thread[data-kind="handoff"] .ln-thread-rail {
+  stroke-dasharray: 3 3;
+}
+/* The one part of the overlay that takes the pointer: a thin invisible band
+   along the rail, for the thread's hover card. Clicks stop here too. */
+:root[data-ui="lantern"] .ln-thread-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 5;
+  pointer-events: stroke;
 }
 :root[data-ui="lantern"] .ln-thread-dot {
   fill: var(--ln-accent);
   opacity: 0;
+}
+/* A focused thread's partner lamp: a static soft ring, nothing animates. */
+:root[data-ui="lantern"] .ln-tab-lamp[data-ln-thread-partner] {
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px var(--ln-accent-soft);
+}
+:root[data-ui="lantern"] .ln-thread-card {
+  max-width: 340px;
+}
+:root[data-ui="lantern"] .ln-thread-card-message {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 :root[data-ui="lantern"] .ln-quay-from {
   display: inline-flex;
@@ -731,32 +544,14 @@
   text-overflow: ellipsis;
 }
 
-/* ── The side panel (side-dock.css is its structure): the view's name, the
-   project and the view's actions read as one header on the panel's own
-   surface, without rules; rows are rounded and stand off the edges. ───── */
+/* ── The side panel (side-dock.css is its structure): the project's two lines
+   (mark, name, ⋯; one status line) read as one header on the panel's own
+   surface, without rules; rows are rounded and stand off the edges. ──────── */
 :root[data-ui="lantern"] .app-shell .side-panel .side-dock-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  flex: 0 0 auto;
-  gap: 2px var(--space-2);
   padding: var(--space-2) var(--space-3) var(--space-1);
 }
-:root[data-ui="lantern"] .app-shell .side-panel .side-dock-view {
-  display: contents;
-}
-:root[data-ui="lantern"] .app-shell .side-panel .side-dock-view-title {
-  order: 1;
-  font-size: var(--text-lg);
-}
-/* The view's name and its actions make the first row; the project row takes
-   the whole second one on a single line (its tags shrink and clip), so it no
-   longer wraps in the narrow space beside the name. */
-:root[data-ui="lantern"] .app-shell .side-panel .side-panel-header {
-  order: 2;
-  flex: 1 1 100%;
-  flex-wrap: nowrap;
-  gap: var(--space-1);
+:root[data-ui="lantern"] .app-shell .side-panel .side-dock-head > .side-panel-header {
+  gap: 0;
   min-width: 0;
   padding: 0;
   border: 0;
@@ -766,25 +561,33 @@
   letter-spacing: 0;
   text-transform: none;
 }
-:root[data-ui="lantern"] .app-shell .side-panel .side-dock-view > .untested-tag {
-  order: 1;
+:root[data-ui="lantern"] .app-shell .side-panel .side-panel-name {
+  color: var(--ln-text-1);
+  font-size: var(--text-lg);
 }
-:root[data-ui="lantern"] .app-shell .side-panel .side-panel-header .side-panel-type-tags {
-  flex-wrap: nowrap;
-  flex-shrink: 1;
-  min-width: 0;
-  overflow: hidden;
-  margin-left: var(--space-1);
+:root[data-ui="lantern"] .app-shell .side-panel .side-panel-mark {
+  border-radius: var(--ln-r-sm);
+  background: color-mix(in srgb, var(--mark-color, var(--ln-accent)) 22%, transparent);
+  color: var(--mark-color, var(--ln-accent));
 }
-:root[data-ui="lantern"] .app-shell .side-panel .side-panel-header .side-panel-type-tags > * {
-  flex-shrink: 0;
-}
-:root[data-ui="lantern"] .app-shell .side-panel .side-dock-view-actions {
-  order: 1;
-}
-:root[data-ui="lantern"] .app-shell .side-panel .side-dock-view-actions .toolbar-btn--icon {
+:root[data-ui="lantern"] .app-shell .side-panel .project-menu-btn {
   width: 26px;
   height: 26px;
+  border-radius: var(--ln-r-sm);
+}
+:root[data-ui="lantern"] .app-shell .side-panel .side-panel-status {
+  color: var(--ln-text-3);
+}
+:root[data-ui="lantern"] .app-shell .side-panel .conn-strip {
+  margin-inline: var(--space-2);
+  border: 0;
+  border-radius: var(--ln-r-sm);
+}
+:root[data-ui="lantern"] .app-shell .side-panel .hidden-subwindows {
+  border-top: 0;
+  margin: var(--space-1) var(--space-2) var(--space-2);
+  border-radius: var(--ln-r-sm);
+  background: var(--ln-surface-1);
 }
 :root[data-ui="lantern"] .app-shell .side-panel .side-panel-toolbar {
   background: none;
@@ -792,6 +595,9 @@
 }
 :root[data-ui="lantern"] .app-shell .side-panel-reveal-rail {
   border-color: var(--ln-hairline);
+}
+:root[data-ui="lantern"] .app-shell .side-panel-reveal-rail .srr-gap {
+  background: var(--ln-hairline);
 }
 :root[data-ui="lantern"] .app-shell .side-panel-reveal-rail .side-panel-reveal-handle {
   width: 36px;

@@ -114,6 +114,38 @@ export function chatLinkUrl(raw: string | null | undefined): string | null {
   return url.href;
 }
 
+/** A bare web address in plain text, as the renderer autolinks one: after a
+ * line start, a space or an opening parenthesis. */
+const BARE_ADDRESS = /(^|[\s(])((?:https?:\/\/|www\.)[^\s<]+)/g;
+/** Sentence punctuation an address leaves outside, as the renderer does. */
+const ADDRESS_TRAIL = ".,;:!?)]}";
+
+/**
+ * Plain text — shown as written, never formatted — cut into its words and its
+ * bare web addresses (`{ url, shown }`), in order. An address is cut as the
+ * chat's renderer autolinks one (trailing sentence punctuation stays text) and
+ * kept only where `chatLinkUrl` accepts it; `url` is that normalized address,
+ * `shown` the text as written. Joined back, the parts are the text.
+ */
+export function webAddressParts(text: string): (string | { url: string; shown: string })[] {
+  const parts: (string | { url: string; shown: string })[] = [];
+  let from = 0;
+  for (const match of text.matchAll(BARE_ADDRESS)) {
+    const raw = match[2];
+    let cut = raw.length;
+    while (cut > 0 && ADDRESS_TRAIL.includes(raw[cut - 1])) cut--;
+    const shown = raw.slice(0, cut);
+    const url = chatLinkUrl(shown.startsWith("www.") ? `https://${shown}` : shown);
+    if (!url) continue;
+    const start = (match.index ?? 0) + match[1].length;
+    if (start > from) parts.push(text.slice(from, start));
+    parts.push({ url, shown });
+    from = start + shown.length;
+  }
+  if (from < text.length) parts.push(text.slice(from));
+  return parts;
+}
+
 function inert(html: string): string {
   return allowlisted(html
     .replace(/<a\b(?:[^>]*?\shref="([^"]*)")?[^>]*>/g, (_m, href?: string) =>

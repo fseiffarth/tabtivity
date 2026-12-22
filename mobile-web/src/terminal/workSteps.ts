@@ -1,4 +1,4 @@
-import type { TranscriptTurn, TurnStep } from "./transcriptTurns";
+import { stepText, type TranscriptTurn, type TurnStep } from "./transcriptTurns";
 
 /**
  * A local-model turn's work as one block (`docs/opencode_work_block_plan.md`):
@@ -225,6 +225,69 @@ function workSummary(span: readonly TranscriptTurn[]): WorkSummary {
   };
 }
 
+/** A file the conversation's edits changed: its finished edits counted, and
+ * the lines they added and removed. */
+export interface EditedFile {
+  path: string;
+  edits: number;
+  added: number;
+  removed: number;
+  /** Its first finished edit in these turns made it a new file. */
+  created?: true;
+}
+
+/** The files the turns' finished edits changed, the last one edited first:
+ * what the desktop overview's Diffs lists. Failed and running edits are left
+ * out, as the work block's Diff button leaves them. */
+export function editedFiles(turns: readonly TranscriptTurn[]): EditedFile[] {
+  const files = new Map<string, EditedFile>();
+  for (const turn of turns) {
+    for (const step of turn.steps ?? []) {
+      const path = stepText(step);
+      if (!path || step.error || step.running || stepKind(step.tool) !== "edit") continue;
+      const was = files.get(path);
+      files.delete(path);
+      files.set(path, {
+        path,
+        edits: (was?.edits ?? 0) + 1,
+        added: (was?.added ?? 0) + (step.facts?.added ?? 0),
+        removed: (was?.removed ?? 0) + (step.facts?.removed ?? 0),
+        ...((was ? was.created : step.facts?.created) ? { created: true as const } : {}),
+      });
+    }
+  }
+  return [...files.values()].reverse();
+}
+
+/** A tool call the desktop overview lists under Actions: `block` is the key
+ * of the work block that draws it, where one does. */
+export interface ToolAction {
+  key: string;
+  block?: string;
+  step: TurnStep;
+}
+
+/** Tools that only look something up: no action of the chat's. */
+const LOOKUP = /^(?:toolsearch|tab_get_info)$|_(?:list|status|read|inbox|files|search|topics|runs?|alerts)$/;
+
+/** What the turns did beyond reading, searching, running and editing (the
+ * Files list and the shell lines show those): messages to other tabs, a new
+ * tab name, a push, any other tool that acts, oldest first. Look-ups and
+ * running calls are left out. */
+export function toolActions(turns: readonly TranscriptTurn[], blocks: readonly WorkBlock[]): ToolAction[] {
+  const actions: ToolAction[] = [];
+  let at = 0;
+  turns.forEach((turn, index) => {
+    while (at < blocks.length && blocks[at].last < index) at += 1;
+    const block = blocks[at] && blocks[at].first <= index ? blocks[at].key : undefined;
+    (turn.steps ?? []).forEach((step, n) => {
+      if (step.running || stepKind(step.tool) !== "other" || LOOKUP.test(step.tool.toLowerCase())) return;
+      actions.push({ key: `${turn.key}:${n}`, block, step });
+    });
+  });
+  return actions;
+}
+
 /** The block each turn index starts, and the indexes a block covers past its
  * first: what a chat skips while it maps its turns. */
 export function blockIndex(blocks: readonly WorkBlock[]): { starts: ReadonlyMap<number, WorkBlock>; inside: ReadonlySet<number> } {
@@ -263,7 +326,8 @@ export function stepDuration(ms: number | undefined): string {
 }
 
 /** Whether a row has detail to open: an output, hits or an error, a
- * command, a folded run's own calls, or the reasoning that led to it. */
+ * command, a whole output to read, a folded run's own calls, or the
+ * reasoning that led to it. */
 export function hasDetail(item: Extract<WorkItem, { kind: "calls" }>): boolean {
-  return item.steps.length > 1 || !!item.thought || item.steps.some((step) => !!step.facts?.detail || !!step.facts?.command);
+  return item.steps.length > 1 || !!item.thought || item.steps.some((step) => !!step.facts?.detail || !!step.facts?.command || !!step.facts?.full);
 }

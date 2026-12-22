@@ -196,6 +196,20 @@
   white-space: nowrap;
 }
 
+/* The mode switch (Design · Animate · Notes · TeX · Deck) is the shared `.seg`,
+   sized down to sit in the 18px-button toolbar row without growing it. */
+.seg.deck-mode-seg {
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+  padding: 1px;
+}
+.seg.deck-mode-seg > button {
+  height: 20px;
+  padding: 0 8px;
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
 .deck-save-state {
   padding: 0 10px;
   font-size: var(--text-sm);
@@ -239,6 +253,7 @@
 }
 
 .deck-rail-head {
+  flex: 0 0 auto;
   font-size: var(--text-sm);
   font-weight: 600;
   text-transform: uppercase;
@@ -249,6 +264,10 @@
 
 .deck-rail-item {
   position: relative;
+  /* Never shrink: the rail is a column flexbox and `overflow: hidden` drops an
+     item's automatic minimum height to 0, so a deck taller than the rail
+     squashed every slide into a stripe instead of scrolling. */
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -282,6 +301,10 @@
   inset: 0;
   width: 100%;
   height: 100%;
+  /* `renderPage` sizes the canvas inline to the rail's width, which does not
+     know about a scrollbar; the caps keep it inside the item instead. */
+  max-width: 100%;
+  max-height: 100%;
   display: block;
   border-radius: var(--radius-sm);
   background: #ffffff;
@@ -297,10 +320,10 @@
   font-variant-numeric: tabular-nums;
 }
 
-.deck-rail-badge,
-.deck-rail-gif {
+.deck-rail-badge {
   position: absolute;
   bottom: 2px;
+  right: 2px;
   font-size: var(--text-xs);
   line-height: 1;
   padding: 1px 3px;
@@ -309,8 +332,124 @@
   color: var(--bg-main);
 }
 
-.deck-rail-badge { right: 2px; }
-.deck-rail-gif { left: 2px; background: var(--accent-secondary); }
+/* The clip that plays after a slide: its own framed row under that slide,
+   indented, on a line that runs from the slide above to the one below, so it
+   reads as a stop between the two (`DeckRailClip`). The frame is the colour the
+   speaker's view frames the playing clip in (`.deck-clip-box.is-framed`). */
+.deck-rail-clip {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  margin-left: 14px;
+  padding: 2px 3px 2px 6px;
+  border: 2px solid var(--accent-secondary);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent-secondary) 16%, var(--bg-panel));
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  cursor: var(--cur-grab, grab);
+  touch-action: none;
+  user-select: none;
+}
+
+.deck-rail-clip::before {
+  content: "";
+  position: absolute;
+  left: -11px;
+  top: -9px;
+  bottom: -9px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent-secondary);
+  pointer-events: none;
+}
+
+.deck-rail-clip > svg {
+  flex: 0 0 auto;
+  color: var(--accent-secondary);
+}
+
+.deck-rail-clip:hover,
+.deck-rail-clip.active {
+  background: color-mix(in srgb, var(--accent-secondary) 30%, var(--bg-panel));
+}
+
+.deck-rail-clip:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.deck-rail-clip-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deck-rail-clip-x {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: var(--cur-pointer, pointer);
+}
+
+.deck-rail-clip-x:hover {
+  background: var(--danger);
+  color: #fff;
+}
+
+/* Lifted off the rail and following the pointer (`useRailClips`). */
+.deck-rail-clip.is-dragging {
+  z-index: 5;
+  opacity: 0.9;
+  cursor: var(--cur-grabbing, grabbing);
+  pointer-events: none;
+}
+
+.deck-rail-clip.is-dragging::before {
+  display: none;
+}
+
+/* A clip is being dragged over this slide: it will play after it. */
+.deck-rail-item.clip-drop {
+  border-color: var(--accent-secondary);
+  outline: 2px solid var(--accent-secondary);
+  outline-offset: 1px;
+}
+
+.deck-rail-item.clip-drop .deck-rail-actions {
+  opacity: 0;
+}
+
+.deck-rail-drop {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 2px 4px;
+  background: var(--accent-secondary);
+  color: var(--bg-main);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1.3;
+  pointer-events: none;
+}
 
 .deck-rail-actions {
   position: absolute;
@@ -390,8 +529,32 @@
   pointer-events: none;
 }
 
+/* A Beamer frame's overlay pages (`model.overlaySteps`): one bracket down the
+   left of the run, pulled together so the run reads as one slide in steps,
+   with "k/n" in the corner. A flat accent edge, not a shadow or an animation. */
+.deck-rail-item.in-frame {
+  border-left: 3px solid var(--accent-secondary);
+}
+
+.deck-rail-item.frame-step {
+  margin-top: -4px;
+}
+
+.deck-rail-frame {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  padding: 0 3px;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  border-radius: var(--radius-sm);
+  background: var(--accent-secondary);
+  color: var(--bg-main);
+}
+
 /* The one affordance that is not per-slide: growing the deck from its foot. */
 .deck-rail-add {
+  flex: 0 0 auto;
   margin: 6px 4px 10px;
   padding: 5px var(--space-1);
   font-size: var(--text-sm);
@@ -410,6 +573,35 @@
 
 /* --- stage --- */
 
+/* Animate mode's ▶ Play (`DeckAnimatePlayer`): the talk's own slide renderer
+   in the stage's place, with a slim bar under it. */
+/* Two classes: `.deck-stage` (below) centres its children, and with one class
+   each its later `align-items: center` won, so the play stage shrank to its
+   content's width and a GIF's canvas, which has none of its own, came out a
+   300px strip. */
+.deck-stage.deck-anim-play {
+  flex-direction: column;
+  align-items: stretch;
+  padding: var(--space-3);
+  gap: var(--space-2);
+}
+
+.deck-anim-play-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.deck-anim-play-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
 .deck-stage {
   flex: 1;
   min-width: 0;
@@ -418,6 +610,251 @@
   justify-content: center;
   overflow: hidden;
   background: var(--bg-main);
+}
+
+/* --- Animate: all animations ---
+   The table that takes the stage's place (`DeckAnimations`): one row per
+   slide, its build steps, its transition and the clip after it. The clip is
+   the rail's own row (`.deck-rail-clip`), in the same frame colour. */
+
+.deck-stage.deck-anims {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  padding: var(--space-3);
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.deck-anims-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.deck-anims-summary {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-secondary);
+}
+
+.deck-anims-picked {
+  color: var(--accent);
+}
+
+.deck-anims-hint {
+  flex: 0 0 auto;
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.deck-anims-cols,
+.deck-anims-row {
+  display: grid;
+  grid-template-columns: 172px minmax(84px, 0.6fr) 112px minmax(190px, 2fr) 28px;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.deck-anims-cols {
+  flex: 0 0 auto;
+  padding: 0 8px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+}
+
+.deck-anims-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 2px;
+}
+
+.deck-anims-row {
+  flex: 0 0 auto;
+  padding: 5px 6px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  cursor: var(--cur-pointer, pointer);
+}
+
+.deck-anims-row:hover {
+  background: var(--control-hover-bg);
+}
+
+.deck-anims-row.picked {
+  background: var(--pill-active-bg);
+}
+
+.deck-anims-row.active {
+  border-color: var(--accent);
+}
+
+.deck-anims-row:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+/* A slide with nothing that moves: still a row (it can take a clip), toned. */
+.deck-anims-row.quiet > :is(.deck-anims-slide, .deck-anims-builds),
+.deck-anims-row.skipped > .deck-anims-slide {
+  opacity: 0.6;
+}
+
+.deck-anims-row.clip-drop {
+  border-color: var(--accent-secondary);
+  outline: 2px solid var(--accent-secondary);
+  outline-offset: 1px;
+}
+
+.deck-anims-slide {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.deck-anims-thumb {
+  position: relative;
+  flex: 0 0 auto;
+  width: 112px;
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+}
+
+.deck-anims-num {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.deck-anims-frame,
+.deck-anims-skip,
+.deck-anims-chip {
+  padding: 0 5px;
+  border-radius: var(--radius-full);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.deck-anims-frame {
+  background: var(--accent-secondary);
+  color: var(--bg-main);
+}
+
+.deck-anims-skip {
+  background: var(--text-secondary);
+  color: var(--bg-main);
+}
+
+.deck-anims-builds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.deck-anims-chip {
+  background: var(--control-bg);
+  border: 1px solid var(--border-color);
+  color: var(--text-primary);
+}
+
+.deck-anims-none {
+  color: var(--text-muted);
+}
+
+.deck-anims-trans > select,
+.deck-anims-then {
+  width: 100%;
+  min-width: 0;
+}
+
+.deck-anims-clip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* The rail's clip row, here beside its slide: no indent and no line down the rail. */
+.deck-anims-clip > .deck-rail-clip {
+  flex: 1 1 0;
+  min-width: 0;
+  margin-left: 0;
+}
+
+.deck-anims-clip > .deck-rail-clip::before {
+  display: none;
+}
+
+.deck-anims-then {
+  flex: 1 1 0;
+}
+
+.deck-anims-add {
+  padding: 3px 8px;
+  border: 1px dashed var(--border-color);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  cursor: var(--cur-pointer, pointer);
+}
+
+.deck-anims-add:hover {
+  color: var(--text-primary);
+  background: var(--control-hover-bg);
+  border-style: solid;
+}
+
+.deck-anims-drop {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-secondary);
+  color: var(--bg-main);
+  font-weight: 600;
+}
+
+.deck-anims-play {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--control-bg);
+  color: var(--text-primary);
+  cursor: var(--cur-pointer, pointer);
+}
+
+.deck-anims-play:hover:not(:disabled) {
+  background: var(--control-hover-bg);
+}
+
+.deck-anims-play:disabled {
+  opacity: 0.3;
+  cursor: var(--cur-default, default);
 }
 
 .deck-stage-empty {
@@ -664,6 +1101,11 @@
   cursor: var(--cur-pointer, pointer);
 }
 
+/* `flex: 1` shares a row's width; a button sitting straight in the inspector's
+   column would grow in height instead (the notes Import button took half the
+   panel). */
+.deck-inspector > .deck-inspector-btn { flex: 0 0 auto; }
+
 .deck-inspector-btn:hover { background: var(--control-hover-bg); }
 .deck-inspector-btn:disabled {
   opacity: 0.5;
@@ -694,6 +1136,10 @@
   border: 1px solid var(--control-border);
   border-radius: var(--radius-sm);
   resize: none;
+}
+
+.deck-notes-import {
+  margin-top: var(--space-2);
 }
 
 /* --- TeX-figures list mode --- */
@@ -753,6 +1199,107 @@
 .deck-tex-list-actions .deck-inspector-btn {
   font-size: var(--text-sm);
   padding: 3px 6px;
+}
+
+/* This slide's LaTeX, above the figure index. The panel widens while it holds
+   a frame: code wants columns that a 260 px inspector does not have. */
+.deck-tex-panel.with-slide-source {
+  width: min(460px, 42%);
+  min-width: 260px;
+}
+
+.deck-slide-tex {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.deck-slide-tex.has-source {
+  flex: 1 0 auto;
+  min-height: 0;
+}
+
+.deck-slide-tex-where {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.deck-slide-tex-dirty {
+  color: var(--warning);
+  font-style: italic;
+}
+
+.deck-slide-tex-editor {
+  height: clamp(220px, 46vh, 640px);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.deck-slide-tex-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.deck-slide-tex-actions .deck-inspector-btn {
+  font-size: var(--text-sm);
+  padding: 3px 6px;
+}
+
+.deck-slide-tex-msg {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.deck-slide-tex-msg.error {
+  color: var(--danger);
+}
+
+/* The toolbar's slide position between ‹ and ›. */
+.deck-slide-counter {
+  min-width: 4.5em;
+  text-align: center;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+/* A button (a click types a slide number), drawn as the plain counter. */
+button.deck-slide-counter {
+  padding: 0 var(--space-1);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: var(--cur-text, text);
+}
+
+button.deck-slide-counter:hover:not(:disabled) { background: var(--bg-hover); }
+
+/* `SlideNumberField` while typing, in the editor's toolbar and the speaker's bar. */
+.deck-goto-field {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+}
+
+.deck-goto-field input {
+  height: 20px;
+  padding: 0 var(--space-1);
+  color: var(--text-primary);
+  background: var(--bg-input, transparent);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  text-align: center;
 }
 
 /* A text box shorter than its text. A hairline, not a banner: it is an
@@ -881,6 +1428,30 @@
   white-space: nowrap;
 }
 
+.deck-animate-poster-video {
+  width: 100%;
+  max-height: 140px;
+  background: #000;
+  border-radius: var(--radius-sm);
+}
+
+.deck-animate-poster-at {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.deck-animate-unplayable {
+  color: var(--warning);
+}
+
+.deck-rail-clip.is-unplayable {
+  border-color: var(--warning);
+}
+
+.deck-rail-clip.is-unplayable > svg {
+  color: var(--warning);
+}
+
 /* A numbered badge on every object with a build step. Without it the reveal
    order is invisible and the mode is unusable. */
 .deck-build-badge {
@@ -1007,6 +1578,35 @@
   flex: 1;
   min-width: 0;
   display: flex;
+  /* A zoomed slide layer stays inside the stage, off the notes column. */
+  overflow: hidden;
+}
+
+/* The slide layer the Focus/Zoom tools' zoom transforms (from the stage's
+   top-left; `PresentationOverlay`/`AudienceInk` compute it). Its layout is the
+   stage's, so the ink geometry measures the slide unzoomed. */
+.deck-zoom-layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  transform-origin: 0 0;
+}
+
+/* Focus: blur layers with the box cut out and a veil around it, clipped to the
+   slide (`FocusBlur`). No fade-in: an ancestor below opacity 1 is a backdrop
+   root, so the blur would show nothing until the fade ends. The veil's blurred
+   shadow is static. */
+.deck-focus,
+.deck-focus-blur,
+.deck-focus-veil {
+  position: absolute;
+  pointer-events: none;
+}
+.deck-focus {
+  overflow: hidden;
+}
+.deck-focus-blur {
+  inset: 0;
 }
 
 .deck-presenter-fit {
@@ -1039,6 +1639,47 @@
   width: 100%;
   height: 100%;
   display: block;
+}
+
+/* The base PDF is still loading: said on the slide box itself, which stays
+   hidden (its children inherit that, so this one opts back in). */
+.deck-presenter-page-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  visibility: visible;
+  background: #111;
+  color: #bbb;
+  font-size: var(--text-base);
+}
+
+.deck-presenter-video {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.deck-presenter-video-failed {
+  align-items: center;
+  justify-content: center;
+}
+
+.deck-presenter-video-poster {
+  width: 100%;
+  height: 100%;
+}
+
+.deck-presenter-video-card {
+  /* The clip's background decides (`clipTextColor`, set on the parent). */
+  color: inherit;
+  font-size: var(--text-base);
+  opacity: 0.8;
+  padding: 0 24px;
+  text-align: center;
+  overflow-wrap: anywhere;
 }
 
 .deck-presenter-loading {
@@ -1168,11 +1809,15 @@
 
 .deck-presenter-notes {
   flex: 0 0 auto;
-  width: 300px;
+  /* Grows with the window: a fixed 300px column read as a strip of 11px text
+     and a postage-stamp preview on a 1080p+ speaker screen. */
+  width: clamp(300px, 30vw, 560px);
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px;
+  gap: 12px;
+  padding: 16px;
+  font-size: var(--text-base);
   color: var(--text-primary);
   background: var(--bg-panel);
   border-left: 1px solid var(--border-color);
@@ -1183,7 +1828,7 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  font-size: var(--text-sm);
+  font-size: var(--text-lg);
   color: var(--text-secondary);
   padding-bottom: var(--space-2);
   border-bottom: 1px solid var(--border-subtle);
@@ -1191,7 +1836,7 @@
 
 .deck-presenter-timer {
   font-family: var(--font-mono);
-  font-size: var(--text-lg);
+  font-size: var(--text-xl);
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
 }
@@ -1225,12 +1870,13 @@
 
 .deck-presenter-notes-body {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   /* Stepper-driven (`--deck-notes-size`), not a fixed 13px: notes read from
      across a lectern in a fixed-width column need to be legible to the person
      reading them, and nobody's eyes are the developer's (TODO V #126). */
-  font-size: var(--deck-notes-size, 13px);
-  line-height: 1.55;
+  font-size: var(--deck-notes-size, 19px);
+  line-height: 1.5;
   white-space: pre-wrap;
   color: var(--text-primary);
 }
@@ -1240,8 +1886,8 @@
 .deck-presenter-next {
   padding-top: var(--space-2);
   border-top: 1px solid var(--border-subtle);
-  font-size: var(--text-sm);
-  color: var(--text-muted);
+  font-size: var(--text-lg);
+  color: var(--text-secondary);
 }
 
 /* --- presenter: control bar ---
@@ -1265,7 +1911,16 @@
   transition: opacity var(--transition);
 }
 
-.deck-presenter-bar:hover { opacity: 1; }
+.deck-presenter-bar:hover,
+.deck-presenter-bar:focus-within { opacity: 1; }
+
+/* The marker/laser toolbar sits at the slide area's bottom-right, but the bar
+   is centred on the whole window and drawn above it: with the notes column
+   open that corner lands mid-window, under the bar. Lift it clear of the bar
+   (bottom 14px + 24px buttons + padding + border, then a 10px gap). */
+.deck-presenter-stage .presentation-toolbar {
+  bottom: calc(14px + 24px + 2 * var(--space-1) + 2px + 10px);
+}
 
 .deck-presenter-bar button {
   min-width: 26px;
@@ -1287,6 +1942,12 @@
   font-size: var(--text-sm);
   color: rgba(255, 255, 255, 0.8);
   font-variant-numeric: tabular-nums;
+}
+
+/* The counter turned into a slide-number field (`SlideNumberField`). */
+.deck-goto-field.deck-presenter-pos input {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.12);
 }
 
 /* --- presenter: shortcut list (`?`) --- */
@@ -1357,13 +2018,27 @@
    software rendering that is a paint killer, and a stutter mid-talk is the one
    place it would actually be noticed. */
 
-.deck-build { will-change: transform, opacity; }
+/* The entrance plays on a box the size of the object (`buildBox` in
+   `DeckSlideView`), so a clip reveals the object and a scale grows from its
+   centre; `.deck-build-page` puts the page origin back under the object. */
+.deck-build {
+  position: absolute;
+  will-change: transform, opacity;
+}
+
+.deck-build-page {
+  position: absolute;
+}
 
 .deck-build-fade  { animation: deck-fade 260ms ease both; }
 .deck-build-rise  { animation: deck-rise 300ms ease both; }
 .deck-build-scale { animation: deck-scale 260ms ease both; }
-.deck-build-wipe  { animation: deck-wipe 320ms ease both; }
-.deck-build-draw  { animation: deck-draw 420ms ease both; }
+/* The clip entrances keep their start state only (`backwards`): once in, the
+   object is not clipped at all, so a stroke or arrowhead past the slack of the
+   box still shows. */
+.deck-build-wipe  { animation: deck-wipe 320ms ease backwards; }
+.deck-build-draw  { animation: deck-wipe 420ms ease backwards; }
+.deck-build-draw.is-tall { animation-name: deck-draw; }
 
 @keyframes deck-fade {
   from { opacity: 0; }
@@ -1411,11 +2086,76 @@
    Transform and opacity only, for the same paint-cost reason as the build
    entrances. `push` and `wipe` are directionless on purpose: a deck can be
    navigated backwards, and a push that always goes left reads as broken when
-   you step back through it. */
+   you step back through it.
+
+   Every one plays the new page over the page it replaces: `PresentedStop`
+   keeps that one up in `.deck-stop-out` until the new page is drawn and in.
+   So `fade` is a crossfade — what two pages share (a Beamer frame's title and
+   earlier overlay steps) holds perfectly still while the new part fades in —
+   and `none` is a cut with no empty page between the two. */
+
+.deck-stop-layers {
+  position: relative;
+  /* Its own stacking context: the z-indexes below order the two pages against
+     each other only. Without it they outrank the projector's ink layer
+     (`AudienceInk`, a later sibling with no z-index) and hide the laser and
+     marker from the room. */
+  isolation: isolate;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.deck-stop-out,
+.deck-stop-out-inner {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  pointer-events: none;
+}
+
+/* Beneath the new page (it fades or pushes in over this one)… */
+.deck-stop-out {
+  z-index: 0;
+}
+
+.deck-stop-layers > .deck-presenter-fit {
+  position: relative;
+  z-index: 1;
+}
+
+/* …except for `wipe`, where the page being LEFT is uncovered away: it sits on
+   top, and once the new page is drawn (`is-going`) its box slides right while
+   its content slides left by the same amount, so the content stays put and
+   only the edge moves. Two counter-running transforms, compositor-only — not an
+   animated `clip-path`, which repaints the whole page with its pdf.js canvas
+   in software on every frame (TODO V #115). */
+.deck-stop-out.is-wipe {
+  z-index: 2;
+  overflow: hidden;
+}
+
+.deck-stop-out.is-wipe.is-going {
+  animation: deck-out-wipe 300ms ease both;
+}
+
+.deck-stop-out.is-wipe.is-going > .deck-stop-out-inner {
+  animation: deck-out-wipe-inner 300ms ease both;
+}
+
+@keyframes deck-out-wipe {
+  from { transform: translateX(0); }
+  to { transform: translateX(100%); }
+}
+
+@keyframes deck-out-wipe-inner {
+  from { transform: translateX(0); }
+  to { transform: translateX(-100%); }
+}
 
 .deck-trans-fade { animation: deck-trans-fade 240ms ease both; }
 .deck-trans-push { animation: deck-trans-push 280ms ease both; }
-.deck-trans-wipe { position: relative; }
 
 @keyframes deck-trans-fade {
   from { opacity: 0; }
@@ -1427,32 +2167,80 @@
   to { opacity: 1; transform: none; }
 }
 
-/* Wipe, as a MASK that slides off — not as an animated `clip-path` on the slide.
-   The clipped element here is the whole page including the pdf.js canvas, so a
-   `clip-path` animation was a full-slide software repaint at 60fps for 300ms on
-   every slide change, on a transition the deck ships as a choice and a machine
-   that may also be driving a second webview (TODO V #115). A pseudo-element
-   translating out of the way is transform-only, which the compositor can do. */
-.deck-trans-wipe::after {
-  content: "";
+/* --- deck: the clip between two slides ---
+   It plays in the slide's own box and is handed over like a page, always as a
+   crossfade: over the slide being left (`.deck-stop-out`) on the way in,
+   beneath the next slide (`is-out`) on the way out. Out of flow in both roles,
+   so changing role moves nothing. */
+
+.deck-clip-layer {
   position: absolute;
   inset: 0;
-  z-index: 50;
-  background: var(--bg-main);
-  transform-origin: left center;
-  animation: deck-trans-wipe 300ms ease both;
+  z-index: 1;
+  display: flex;
+}
+
+.deck-clip-layer.is-out {
+  z-index: 0;
   pointer-events: none;
 }
 
-@keyframes deck-trans-wipe {
-  from { transform: translateX(0); }
-  to { transform: translateX(100%); }
+/* Invisible until its first frame is there (`ClipLayer`): the slide being left
+   shows through until then. */
+.deck-clip-box {
+  position: relative;
+  display: flex;
+  opacity: 0;
+}
+
+.deck-clip-box.is-in {
+  opacity: 1;
+  animation: deck-trans-fade 280ms ease both;
+}
+
+.deck-clip-inner {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+/* The speaker's frame: the clip sits inside it, a few pixels smaller, with a
+   tag saying what it is. The room's copy has neither (`clipFrame`). */
+.deck-clip-box.is-framed {
+  box-sizing: border-box;
+  padding: 4px;
+  border-radius: var(--radius-lg);
+  background: var(--accent-secondary);
+}
+
+.deck-clip-box.is-framed > .deck-clip-inner {
+  border-radius: var(--radius);
+}
+
+.deck-clip-tag {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px 3px 6px;
+  border-radius: var(--radius) 0 var(--radius) 0;
+  background: var(--accent-secondary);
+  color: var(--bg-main);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1.2;
+  pointer-events: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .deck-trans-fade,
   .deck-trans-push,
-  .deck-trans-wipe::after {
+  .deck-clip-box.is-in,
+  .deck-stop-out.is-wipe.is-going,
+  .deck-stop-out.is-wipe.is-going > .deck-stop-out-inner {
     animation-duration: 1ms;
   }
 }
@@ -1476,8 +2264,10 @@
   cursor: none;
 }
 
+/* The speaker does not need their own copy of the slide at full width (the
+   room has it): the console gives the next slide and the notes the room. */
 .deck-presenter.is-dual .deck-presenter-notes {
-  width: 340px;
+  width: clamp(340px, 40vw, 820px);
 }
 
 .deck-presenter-audience-note {
@@ -1505,23 +2295,190 @@
 }
 
 .deck-presenter-next-preview {
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
-.deck-presenter-next-label {
+/* Animation marks: motion the PDF page cannot show, told to the speaker. */
+.deck-presenter-anim-marks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.deck-presenter-anim-mark {
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--accent, #4a90d9);
+  color: var(--text-primary);
+  font-size: var(--text-md);
+}
+
+/* The speaker's controls for the clip on screen (`PresenterClipControls`). */
+.deck-clip-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.deck-clip-track {
+  position: relative;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--bg-hover);
+  overflow: hidden;
+}
+
+.deck-clip-track.is-seekable { cursor: var(--cur-pointer, pointer); }
+
+.deck-clip-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--accent);
+}
+
+.deck-clip-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.deck-clip-row button {
+  min-width: 26px;
+  height: 24px;
+  padding: 0 6px;
   font-size: var(--text-sm);
+  color: var(--text-secondary);
+  background: var(--control-bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  cursor: var(--cur-pointer, pointer);
+}
+
+.deck-clip-row button:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: var(--control-hover-bg);
+}
+
+.deck-clip-row button.active {
+  color: var(--bg-main);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.deck-clip-row button:disabled { opacity: 0.4; cursor: var(--cur-default, default); }
+
+.deck-clip-time {
+  padding: 0 var(--space-1);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.deck-clip-speed {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+}
+
+.deck-clip-rate {
+  min-width: 3.2em;
+  text-align: center;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.deck-clip-rate.is-changed { color: var(--accent); font-weight: 600; }
+
+.deck-presenter-next-badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--accent, #4a90d9);
+  color: var(--accent-contrast, #fff);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.deck-presenter-next-label {
+  font-size: var(--text-md);
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--text-muted);
 }
 
-/* A fixed-height frame: the preview must not resize as slides of different
-   aspect go by, or the notes below it would jump on every advance. */
+/* A fixed-aspect frame, scaled with the column: the preview must not resize as
+   slides of different aspect go by, or the notes below it would jump on every
+   advance. The cap keeps room for the notes on a short screen. */
 .deck-presenter-next-frame {
   position: relative;
-  height: 150px;
+  aspect-ratio: 16 / 9;
+  max-height: 42vh;
+  display: flex;
+  background: #000;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+/* The next press plays a clip, not this slide: the clip's frame colour
+   (`.deck-clip-box.is-framed`) says so before the press. */
+.deck-presenter-next-frame.is-clip-next {
+  border: 3px solid var(--accent-secondary);
+}
+
+.deck-presenter-next-frame.is-clip-next > .deck-presenter-next-badge {
+  background: var(--accent-secondary);
+  color: var(--bg-main);
+}
+
+/* The clip itself, playing in the Next frame (`PresenterNextClip`), under the
+   stage's own "Animation" tag so the two read as the same thing. */
+.deck-presenter-next-frame > .deck-clip-tag {
+  top: 0;
+  left: 0;
+  z-index: 2;
+}
+
+.deck-presenter-next-clip {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+
+.deck-presenter-next-label.is-clip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent-secondary);
+  font-weight: 600;
+}
+
+/* The slide after the clip, small: the speaker still sees where the talk
+   lands, without it competing with the clip above. */
+.deck-presenter-next-then {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.deck-presenter-next-then-frame {
+  position: relative;
+  flex: 0 0 auto;
+  width: 34%;
+  aspect-ratio: 16 / 9;
   display: flex;
   background: #000;
   border: 1px solid var(--border-subtle);
