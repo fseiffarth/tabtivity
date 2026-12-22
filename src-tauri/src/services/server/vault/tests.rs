@@ -79,8 +79,18 @@ fn k_opens_only_after_a_device_releases_it_and_survives_a_restart_not_a_flush() 
     assert_eq!(restarted.credential("imap:alice@mail.example").as_deref(), Some("hunter2"));
     assert_eq!(restarted.start_unlock(ORIGIN, &phone.id).unwrap(), UnlockStart::Unlocked);
 
+    // The fenced Copilot keeper stores a sign-in only while the store is open.
+    #[cfg(target_os = "linux")]
+    {
+        use crate::services::copilot_auth::store_closed;
+        assert!(!store_closed(None), "the desktop has a keyring, not a vault");
+        assert!(!store_closed(Some(&restarted)));
+    }
+
     // A reboot (the keyring flushed): locked until the phone releases K.
     hold.clear().unwrap();
+    #[cfg(target_os = "linux")]
+    assert!(crate::services::copilot_auth::store_closed(Some(&restarted)), "locked: the file is left where Copilot put it");
     assert!(restarted.key().is_none());
     assert_eq!(restarted.credential("imap:alice@mail.example"), None, "locked reads like nothing saved");
     assert!(restarted.set_credential("smtp:x", Some("y")).is_err(), "and refuses writes");

@@ -282,6 +282,12 @@ fn process_config(file: &HomeFile) -> bool {
     let Some(found) = preferred_token(&config) else {
         return true;
     };
+    // A server user's store is sealed until a paired device releases the key,
+    // and may never be set up: leave the file and try again later, silently —
+    // this runs every few seconds for as long as the daemon does.
+    if store_closed(crate::services::server::vault::vault()) {
+        return false;
+    }
     let stored = stored_token();
     let refused = signed_out().lock_ok().clone();
     let adopt = should_adopt(stored.as_deref(), &found, &refused, |s| {
@@ -303,6 +309,12 @@ fn process_config(file: &HomeFile) -> bool {
         return false;
     }
     true
+}
+
+/// This process is a server daemon (`vault` is its sealed store) that cannot
+/// write it now. Never on the desktop, which has no vault.
+pub(crate) fn store_closed(vault: Option<&crate::services::server::vault::Vault>) -> bool {
+    vault.is_some_and(|vault| vault.key().is_none())
 }
 
 /// The regular file's modification time, read off the opened inode.

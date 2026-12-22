@@ -20,6 +20,7 @@ mod cli {
   role NAME admin|user\n\
   device-revoke NAME DEVICE_ID\n\
   cli-install ID            (install or update an agent CLI, as {cli})\n\
+  cli-remove ID             (remove one that cli-install installed)\n\
   oidc-set --issuer https://IDP --client-id ID --name LABEL\n\
                             (sign-in through an identity provider; the client\n\
                              secret is read from stdin)\n\
@@ -106,6 +107,7 @@ mod cli {
             }
             "device-revoke" => helper::plan_device_revoke(&db()?, positional(&args, 1)?, positional(&args, 2)?)?,
             "cli-install" => helper::plan_cli_install(positional(&args, 1)?)?,
+            "cli-remove" => helper::plan_cli_remove(positional(&args, 1)?)?,
             "oidc-set" => {
                 let issuer = value(&mut args, "--issuer")?.ok_or("oidc-set needs --issuer https://IDP")?;
                 let client = value(&mut args, "--client-id")?.ok_or("oidc-set needs --client-id ID")?;
