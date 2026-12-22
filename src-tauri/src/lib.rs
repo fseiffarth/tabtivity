@@ -726,6 +726,7 @@ fn core_state(
     usage_watch: &services::usage_stats::UsageWatchState,
     mobile_desktop: &commands::mobile_control::MobileDesktopState,
     pick_grants: &services::pick_grants::PickGrantsState,
+    pdf_clipboard: &commands::pdf_clip::PdfClipboardState,
 ) -> app_core::CoreState {
     app_core::CoreState::new()
         .manage(pty_registry.clone())
@@ -743,6 +744,7 @@ fn core_state(
         .manage(usage_watch.clone())
         .manage(mobile_desktop.clone())
         .manage(pick_grants.clone())
+        .manage(pdf_clipboard.clone())
 }
 
 /// The process-wide singletons every host manages (`core_state`), built in
@@ -788,6 +790,8 @@ struct Singletons {
     /// Picked server files as single-use grants for the browser client's mail
     /// file commands (`services::pick_grants`); empty in the window.
     pick_grants: services::pick_grants::PickGrantsState,
+    /// PDF pages in transit between viewers (`commands::pdf_clip`).
+    pdf_clipboard: commands::pdf_clip::PdfClipboardState,
 }
 
 impl Singletons {
@@ -810,6 +814,7 @@ impl Singletons {
             usage_watch: services::usage_stats::new_state(),
             mobile_desktop: commands::mobile_control::MobileDesktopState::default(),
             pick_grants: services::pick_grants::new_state(),
+            pdf_clipboard: Default::default(),
         }
     }
 
@@ -831,6 +836,7 @@ impl Singletons {
             &self.usage_watch,
             &self.mobile_desktop,
             &self.pick_grants,
+            &self.pdf_clipboard,
         )
     }
 }
@@ -967,6 +973,7 @@ pub fn run() {
         usage_watch,
         mobile_desktop,
         pick_grants,
+        pdf_clipboard,
     } = s;
 
     with_macos_permission_deny(with_macos_menu(with_webview_crash_reporter(tauri::Builder::default())))
@@ -975,9 +982,6 @@ pub fn run() {
         .manage(workspace)
         .manage(fs_watch)
         .manage(remote_pool)
-        // Carries PDF pages between two Tabtivity windows: they are separate WebViews
-        // with separate JS heaps, so the bytes must cross the process boundary.
-        .manage(commands::pdf_clip::PdfClipboard::default())
         .manage(commands::connect::ConnectBridgeState::default())
         .manage(sync_manifest)
         .manage(auto_sync)
@@ -989,6 +993,8 @@ pub fn run() {
         .manage(usage_watch.clone())
         .manage(mobile_desktop.clone())
         .manage(pick_grants)
+        // PDF pages between two windows: separate JS heaps, one process.
+        .manage(pdf_clipboard)
         // A reload (`src/` hot-reloads into the window) drops the page that
         // showed the mic was on; the mic goes off with it. Every webview's
         // own load handler still runs as well.
@@ -1334,6 +1340,7 @@ pub fn run() {
             commands::mobile_control::project_inbox_describe,
             commands::mobile_control::global_inbox_list,
             commands::mobile_control::global_inbox_open,
+            commands::inbox_download::global_inbox_read,
             commands::mobile_control::global_inbox_reveal,
             commands::mobile_control::global_inbox_delete,
             commands::mobile_control::phone_uploads_list,
@@ -1914,6 +1921,7 @@ pub fn run() {
             commands::terminal::register_host_bound_tab,
             commands::terminal::pty_drop_files,
             commands::terminal::pty_paste_clipboard_image,
+            commands::terminal::pty_paste_image,
             commands::terminal::pty_write,
             commands::terminal::pty_resize,
             commands::terminal::pty_kill,

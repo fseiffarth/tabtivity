@@ -125,6 +125,7 @@ import { TabLamp } from "../lantern/TabLamp";
 import { wearsTabLamp } from "../lantern/tabLantern";
 import { openPalette, openQuickOpen, openTabSearch } from "../../lib/shortcuts/paletteEvent";
 import { ArchiveIcon, ClockIcon, CloseIcon, GripIcon, PencilIcon, SearchIcon, WindowIcon } from "../common/icons/Icon";
+import { isServerClient } from "../../lib/transport/linkState";
 
 /** Default fly-out card size when no live pane thumbnail is available. */
 const DETACH_CARD_W = 240;
@@ -1488,7 +1489,6 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
         }
       }
     };
-
     const onCommit = async (shiftKey: boolean) => {
       cleanup();
       if (!dragging) {
@@ -1544,7 +1544,7 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
         };
         // Send-off animation toward the edge the tab exited through, before the
         // drag state (and its ghost) tears down.
-        playDetachFlyOut(lastClient.x, lastClient.y, tab.label, d.previewW, d.previewH);
+        if (!isServerClient()) playDetachFlyOut(lastClient.x, lastClient.y, tab.label, d.previewW, d.previewH);
         detachTab(tab.key, bounds);
         useDragStore.getState().end();
       };
@@ -1753,7 +1753,7 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
       {group?.name && (
         <span className="subwindow-name" title={group.name}>{group.name}</span>
       )}
-      <button
+      {!isServerClient() && <button
         className="tab-scroll-btn tab-popout-btn"
         title={t("tabBar.popOutTitle")}
         aria-label={t("tabBar.popOutTitle")}
@@ -1762,7 +1762,7 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
         onClick={() => detachGroup(groupId, { allowLastGroup: true })}
       >
         ⧉
-      </button>
+      </button>}
       {overflow.canLeft && (
         <StripChevron
           dir="left"

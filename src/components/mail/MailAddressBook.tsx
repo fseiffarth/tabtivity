@@ -33,6 +33,7 @@ import { useDialogs } from "../common/PromptDialogs";
 import { MailRecipientField } from "./MailRecipientField";
 import { parseRecipients } from "./MailComposeDialog";
 import { CloseIcon } from "../common/icons/Icon";
+import { isServerClient } from "../../lib/transport/linkState";
 
 /**
  * The Address Book — the mail window's Thunderbird-style contacts tab.
@@ -323,16 +324,19 @@ export function MailAddressBook({ tab }: { tab: MailContactsTab }) {
         >
           {t("mail.contacts.import")}
         </button>
-        <button
-          type="button"
-          className="settings-btn"
-          disabled={busy}
-          title={t("mail.contacts.importThunderbirdHint")}
-          onClick={() => void doImport(mailContactsImportThunderbird)}
-        >
-          {t("mail.contacts.importThunderbird")}
-        </button>
-        <UntestedTag id="mail.contacts.thunderbird" />
+        {/* Thunderbird profiles of the machine the user sits at. */}
+        {!isServerClient() && <>
+          <button
+            type="button"
+            className="settings-btn"
+            disabled={busy}
+            title={t("mail.contacts.importThunderbirdHint")}
+            onClick={() => void doImport(mailContactsImportThunderbird)}
+          >
+            {t("mail.contacts.importThunderbird")}
+          </button>
+          <UntestedTag id="mail.contacts.thunderbird" />
+        </>}
         <button
           type="button"
           className="settings-btn"

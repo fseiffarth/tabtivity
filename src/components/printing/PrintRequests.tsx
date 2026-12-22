@@ -13,6 +13,7 @@ import { useTabsStore } from "../../stores/tabs";
 import { stripInvisible, tabLabelForPty } from "../layout/RootReviewStrip";
 import { ErrorNote } from "../common/ErrorNote";
 import { UntestedTag } from "../common/UntestedTag";
+import { isServerClient } from "../../lib/transport/linkState";
 
 /**
  * Agent print requests (`services::print_mcp`): an agent tab asked to print a
@@ -90,7 +91,7 @@ export function PrintRequestsCard() {
     <section className="print-card print-requests">
       <div className="print-card-head">
         <span className="print-printer-name">{t("printRequest.cardTitle")}</span>
-        <UntestedTag id="printMcp" />
+        <UntestedTag id="printMcp" /> {isServerClient() && <UntestedTag id="server.printMcp" />}
       </div>
       {error && <ErrorNote className="print-strip error" error={error} />}
       <table className="print-jobs">
@@ -148,7 +149,7 @@ export function PrintRequestsHost() {
       <div className="cal-alarm-head">
         <span className="cal-alarm-title">
           {shown.length === 1 ? t("printRequest.popupOne") : t("printRequest.popupMany", { count: shown.length })}
-          {" "}<UntestedTag id="printMcp" />
+          {" "}<UntestedTag id="printMcp" /> {isServerClient() && <UntestedTag id="server.printMcp" />}
         </span>
         <button type="button" className="btn-quiet" onClick={() => putOff(shown.map((r) => r.id))}>
           {t("printRequest.later")}

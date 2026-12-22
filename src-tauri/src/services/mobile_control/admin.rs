@@ -67,7 +67,7 @@ fn cancel_left_behind(context: &AdminContext, why: &str) {
 /// plane: a slow push service must not hold the desktop's call, and nothing it
 /// answers changes the reply.
 /// `allowed` narrows it to the phones an agent notice's scope is open to.
-fn queue_notice(auth: &Arc<Mutex<AuthStore>>, notice: &Notice, allowed: Option<&[String]>) -> AdminResponse {
+pub(super) fn queue_notice(auth: &Arc<Mutex<AuthStore>>, notice: &Notice, allowed: Option<&[String]>) -> AdminResponse {
     let deliveries = match auth.lock_ok().push_deliveries(notice, allowed) {
         Ok(deliveries) => deliveries,
         Err(message) => return AdminResponse::Error { message },

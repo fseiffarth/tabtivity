@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
+import { isServerClient } from "../../../lib/transport/linkState";
 import { subscribeTauri } from "../../../hooks/useTauriListener";
 import { writeFileBytes, fileMtime, describeFileErrorKey } from "../../../lib/files/fileAccess";
 import { useExperimental } from "../../../lib/experimental";
@@ -112,7 +113,23 @@ export function usePdfPresent({
   // number, which is the trap `DeckPresenter` documents.
   const seedPresentRef = useRef(seedPresent);
   seedPresentRef.current = seedPresent;
+  // The browser client has one window: present in this page, fullscreen. Asked
+  // for here, inside the click, where a browser still grants it.
+  const [inline, setInline] = useState<{ seed: PdfPresentSeed; label: string; onClose: () => void } | null>(null);
+  const presentInline = useCallback(() => {
+    const entered = !document.fullscreenElement;
+    if (entered) void document.documentElement.requestFullscreen?.().catch(() => {});
+    setInline({
+      label: presentLabel,
+      seed: { path, scope, page: visiblePage },
+      onClose: () => {
+        if (entered && document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+        setInline(null);
+      },
+    });
+  }, [presentLabel, path, scope, visiblePage]);
   const openPresentWindow = useCallback(() => {
+    if (isServerClient()) return presentInline();
     void (async () => {
       try {
         // `fullscreen: true` is what makes this different from the deck's
@@ -133,7 +150,7 @@ export function usePdfPresent({
         setError(t(describeFileErrorKey(e)));
       }
     })();
-  }, [presentLabel, seedPresent, t, setError]);
+  }, [presentLabel, seedPresent, presentInline, t, setError]);
 
   // The present window asks until it is answered (it and this listener race on
   // open). Subscribed only once this tab has opened one: a listener per PDF tab
@@ -147,5 +164,5 @@ export function usePdfPresent({
     );
   }, [presentOpen, presentLabel]);
 
-  return { deckEnabled, makingDeck, openAsDeck, openPresentWindow };
+  return { deckEnabled, makingDeck, openAsDeck, openPresentWindow, inline };
 }

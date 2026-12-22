@@ -159,10 +159,24 @@ pub fn ollama_target(endpoint: &str) -> Result<server::Target, String> {
     relay_ports(endpoint, None)?;
     let (judge_addr, connect_addr) = (endpoint.to_string(), endpoint.to_string());
     Ok(server::Target::Ollama {
-        judge: Arc::new(move |model| oc::model_is_local_at(&judge_addr, model)),
+        // On a server the administrator's allowlist holds here too: the lane
+        // is a request path that names a model like any command's.
+        judge: Arc::new(move |model| {
+            judge_model(model, crate::services::model_allowlist::check_model, |model| oc::model_is_local_at(&judge_addr, model))
+        }),
         connect: Arc::new(move || oc::connect_ollama(&connect_addr)),
         host: endpoint.to_string(),
     })
+}
+
+/// A lane's verdict on a named model: allowed here, then local.
+fn judge_model<E>(
+    model: &str,
+    allowed: impl Fn(&str) -> Result<(), E>,
+    local: impl Fn(&str) -> Result<(), &'static str>,
+) -> Result<(), &'static str> {
+    allowed(model).map_err(|_| policy::MODEL_NOT_ALLOWED)?;
+    local(model)
 }
 
 /// The MCP target: Tabtivity's own server on `127.0.0.1:<port>`.

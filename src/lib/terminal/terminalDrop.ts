@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { currentPlatform, shellQuote } from "./pythonRun";
 import type { TranslationKey } from "../i18n";
 import { parseDroppedFiles, type DroppedFile } from "../files/droppedFiles";
+import { isServerClient } from "../transport/linkState";
+import { pngBytes, toBase64 } from "../transport/browserClipboard";
 
 /**
  * Files dropped from the OS file manager onto a terminal tab
@@ -17,6 +19,10 @@ import { parseDroppedFiles, type DroppedFile } from "../files/droppedFiles";
  *
  * An image pasted from the clipboard (`pasteClipboardImage`) arrives the same
  * way, written as a PNG by the backend.
+ *
+ * The browser desktop client has no paths for a device's files, so a drop
+ * delivers nothing there; a picture pasted into a box comes with its bytes
+ * and is uploaded (`pty_paste_image`).
  */
 
 interface PtyDropped {
@@ -53,6 +59,8 @@ export async function deliverDrop(
   files: readonly DroppedFile[],
   agent: boolean,
 ): Promise<{ text: string; error: TranslationKey | null }> {
+  // `pty_drop_files` reads this machine's disk; the dropped paths are not on it.
+  if (isServerClient()) return { text: "", error: "terminal.drop.browser" };
   try {
     const dropped = await invoke<PtyDropped>("pty_drop_files", {
       id: ptyId,
@@ -74,6 +82,7 @@ export async function deliverDrop(
 const PASTE_ERRORS: Record<string, TranslationKey> = {
   remote_tab: "terminal.paste.imageRemote",
   inbox_full: "terminal.paste.imageInboxFull",
+  file_too_large: "terminal.drop.tooLarge",
 };
 
 /** Paste the OS clipboard's image into tab `ptyId`, for a paste that found no
@@ -96,6 +105,24 @@ export async function pasteClipboardImage(
   }
 }
 
+/** The pictures a browser paste carries as files, uploaded one by one. */
+async function uploadPastedImages(
+  ptyId: string,
+  files: readonly File[],
+): Promise<{ text: string; error: TranslationKey | null }> {
+  const items: string[] = [];
+  for (const file of files) {
+    try {
+      const png = file.type.startsWith("image/") ? await pngBytes(file) : null;
+      if (!png) return { text: items.length ? dropText(items, true) : "", error: "terminal.drop.browser" };
+      items.push(await invoke<string>("pty_paste_image", { id: ptyId, agent: true, content: toBase64(png) }));
+    } catch (err) {
+      return { text: dropText(items, true), error: PASTE_ERRORS[String(err)] ?? "terminal.paste.imageFailed" };
+    }
+  }
+  return { text: dropText(items, true), error: null };
+}
+
 /** A paste into a box that types for agent tab `ptyId` — the Reader's
  *  composer, its answer field under a question's "Type something." row, the
  *  steering prompt. Files copied in the file manager go to the tab folder's
@@ -114,6 +141,12 @@ export function pasteIntoAgentBox(
   // formatting. Leave text insertion and selection replacement to the box.
   const plain = data.getData("text/plain");
   const uriList = data.getData("text/uri-list");
+  // A browser hands a pasted picture over as a file with bytes and no path.
+  if (isServerClient() && data.files?.length && !plain) {
+    event.preventDefault();
+    void uploadPastedImages(ptyId, Array.from(data.files)).then((pasted) => done({ ...pasted, image: true }));
+    return true;
+  }
   const files = data.files?.length || uriList ? parseDroppedFiles(data) : [];
   if (plain && !data.files?.length && plain.trim() !== uriList.trim()
       && plain.trim() !== files.map(file => file.path).join("\n")) return false;

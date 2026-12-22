@@ -257,6 +257,8 @@ const FAILURE_TEXT: Record<string, TranslationKey> = {
   mail_reply_disabled: "mobile.failure.mailReplyDisabled",
   mail_mark_failed: "mobile.failure.mailMarkFailed",
   mail_reply_failed: "mobile.failure.mailReplyFailed",
+  // A server's mail store after a restart (`mail_crypt::DEVICE_LOCKED`).
+  mail_locked: "mobile.failure.mailLocked",
   no_reply_address: "mobile.failure.noReplyAddress",
   folder_not_found: "mobile.failure.folderNotFound",
   message_not_found: "mobile.failure.messageNotFound",

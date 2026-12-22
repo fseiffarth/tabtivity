@@ -136,6 +136,7 @@ import { usePaneSleepHold } from "../../lib/sleepWhenHidden";
 import { useTabArchive } from "../../stores/tabArchive";
 import { TabArchiveList } from "../tabs/TabArchiveList";
 import { SidePanelViewTitle } from "./SidePanelViewTitle";
+import { isServerClient } from "../../lib/transport/linkState";
 
 /** How long the pointer must rest on a session row before its stats card opens
  *  (TODO #85) — same value and rationale as `FileTree`'s `TOOLTIP_DWELL_MS`:
@@ -1185,7 +1186,6 @@ function ProjectFilesViewBody({
       await invoke("remote_connect", { projectId, viaLogin: true, background: false }).catch(
         () => {},
       );
-
       // Re-anchor: the record file gains a line naming the new workspace, and the
       // `workspace` symlink re-points. This is exactly the history the record
       // exists for — a project passes through several workspaces in a year.
@@ -1297,7 +1297,7 @@ function ProjectFilesViewBody({
               setScaffoldTagMenu({ x: r.left, y: r.bottom + 4 });
             }
           : undefined,
-        onLocalOnlyClick: projectId ? () => setShowAgentPrivacy(true) : undefined,
+        onLocalOnlyClick: projectId && !isServerClient() ? () => setShowAgentPrivacy(true) : undefined,
       })
     : [];
 
@@ -1870,7 +1870,7 @@ function ProjectFilesViewBody({
               </button>
             </>
           )}
-          {projectDir && !hostPinned && (
+          {projectDir && !hostPinned && !isServerClient() && (
             <button
               onClick={() => {
                 setImportMenu(null);

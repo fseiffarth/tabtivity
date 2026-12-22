@@ -5,6 +5,7 @@ import { subscribeTauri } from "../../hooks/useTauriListener";
 import { liveTalks, watchDeckRemote } from "../../stores/deckRemote";
 import { DECK_REMOTE_CMD, type RemoteCommand } from "../../lib/viewers/deck/present";
 import { restoreProjectScope, useProjectsStore } from "../../stores/projects";
+import { phoneAlertDetail } from "../../lib/mobileAlertDetail";
 import { localChoiceRows } from "./localChoiceRows";
 import { BOX_SCOPE_PREFIX, boxMembersOfScope, boxScopeId, hydrateBoxScopeFromDisk, useBoxesStore } from "../../stores/boxes";
 import { RESUMABLE_AGENTS } from "../../lib/agents/agentClis";
@@ -2309,14 +2310,13 @@ async function alertsSnapshot(feed: AlertsFeed): Promise<MobileAlerts> {
     // mobile home needs a timeline, not a second control surface. The one
     // exception is a card row's `task_id`, and it is not a widening of the
     // boundary: it is the *same* opaque id `todoSnapshot` already hands this
-    // device for that card, so tapping the alert can open the card it names —
-    // the header's own to-do list has routed to the card rather than the board
-    // since it existed, for the reason it exists at all.
+    // device for that card, so tapping the alert can open the card it names, as
+    // the header's own to-do list does.
     items: await Promise.all(feed.items.map(async (item) => ({
       kind: item.kind,
       severity: item.severity,
       title: item.title,
-      detail: item.detail,
+      detail: phoneAlertDetail(item, useProjectsStore.getState().projects),
       at: item.at ?? undefined,
       all_day: item.allDay,
       minutes_away: item.minutesAway ?? undefined,

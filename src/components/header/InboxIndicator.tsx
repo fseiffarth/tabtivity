@@ -11,6 +11,7 @@ import { UntestedTag } from "../common/UntestedTag";
 import { InboxGlyph } from "./HeaderGlyphs";
 import { usePoll } from "../../lib/usePoll";
 import { CloseIcon } from "../common/icons/Icon";
+import { isServerClient } from "../../lib/transport/linkState";
 
 const MENU_ID = "inbox";
 
@@ -199,6 +200,8 @@ export function InboxIndicator() {
     window.clearTimeout(closeTimer.current);
     // The phone chose this file: ask first, and the backend refuses a
     // launcher or executable (threat recheck gap 21, C2).
+    // A browser downloads the file instead: nothing of this device opens it.
+    if (isServerClient()) return void invoke("global_inbox_open", { name }).catch(() => void load());
     void confirmOsOpen(name, () => invoke("global_inbox_open", { name, checkOnly: true }))
       .then((asked) => (asked === "open" ? invoke("global_inbox_open", { name }) : undefined))
       .catch(() => void load());
@@ -264,8 +267,8 @@ export function InboxIndicator() {
         aria-expanded={menuOpen}
         onClick={() => {
           window.clearTimeout(closeTimer.current);
-          // Only uploads listed: there is no folder of theirs to show.
-          if (files.length === 0) {
+          // Only uploads listed: there is no folder of theirs to show (nor any in a browser).
+          if (files.length === 0 || isServerClient()) {
             setMenuOpen(true);
             return;
           }
@@ -362,7 +365,7 @@ export function InboxIndicator() {
               </div>
             </>
           )}
-          {files.length > 0 && (
+          {files.length > 0 && !isServerClient() && (
             <button
               type="button"
               role="menuitem"

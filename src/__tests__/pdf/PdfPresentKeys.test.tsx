@@ -128,4 +128,18 @@ describe("<PdfPresentApp /> keys", () => {
     fireEvent.keyDown(window, { key: "n", ctrlKey: true });
     expect(page()).toBe(3);
   });
+
+  it("as the browser client's overlay, closes back to the page on Esc and keeps the key from it", async () => {
+    const onClose = vi.fn();
+    const behind = vi.fn();
+    window.addEventListener("keydown", behind);
+    render(<PdfPresentApp label={label} inline={{ seed: { ...start, scope: "p" }, onClose }} />);
+    await settle();
+    key("Escape");
+    await settle();
+    window.removeEventListener("keydown", behind);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(order).not.toContain("destroy");
+    expect(behind).not.toHaveBeenCalled();
+  });
 });

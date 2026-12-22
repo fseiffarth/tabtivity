@@ -177,9 +177,12 @@ fn changed_with(
     let (tx, rx) = mpsc::channel();
     let (probe, tab, run_slot) = (read.clone(), b.clone(), slot.clone());
     let spawned = std::thread::Builder::new().name("tabs-files".into()).spawn(move || {
-        let _end = RunEnd(run_slot.clone());
+        let end = RunEnd(run_slot.clone());
         let value = probe(&tab).map(clean_reading);
         run_slot.lock_ok().cached = Some((at, value.clone()));
+        // Over before the caller hears of it: a call right after this answer
+        // would otherwise find the run still alive and read nothing.
+        drop(end);
         let _ = tx.send(value);
     });
     if spawned.is_err() {

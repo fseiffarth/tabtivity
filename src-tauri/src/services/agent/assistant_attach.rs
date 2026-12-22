@@ -475,7 +475,9 @@ mod tests {
         for (what, text, needle) in [
             ("the window's keystrokes", body(terminal, "pub async fn pty_write("), "assistant_attach::note_tab_input"),
             ("a drop on the tab", body(terminal, "pub async fn pty_drop_files("), "assistant_attach::note_tab_file"),
-            ("a pasted picture", body(terminal, "pub async fn pty_paste_clipboard_image("), "assistant_attach::note_tab_file"),
+            ("a pasted picture", body(terminal, "async fn store_pasted_image("), "assistant_attach::note_tab_file"),
+            ("the clipboard paste", body(terminal, "pub async fn pty_paste_clipboard_image("), "store_pasted_image("),
+            ("the browser's paste", body(terminal, "pub async fn pty_paste_image("), "store_pasted_image("),
             ("the phone's bytes", body(bridge, "async fn attach_with<"), "assistant_attach::note_input_in"),
             ("the phone's upload", body(host, "async fn inbox_upload("), "note_chat_file("),
             ("the phone's desktop picture", body(host, "async fn attach_desktop_image("), "assistant_attach::note_attachment_in"),

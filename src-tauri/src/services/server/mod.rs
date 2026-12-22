@@ -33,6 +33,7 @@
 
 use std::path::{Path, PathBuf};
 use app_core::sync::LockExt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -187,12 +188,26 @@ pub fn gateway_role(headers: &axum::http::HeaderMap) -> Option<Role> {
 
 /// [`gateway_role`] without the mode check — what the daemon's tests call.
 pub fn gateway_role_in(headers: &axum::http::HeaderMap) -> Role {
-    headers
+    let role = headers
         .get(ROLE_HEADER)
         .and_then(|v| v.to_str().ok())
-        .map(Role::parse)
-        .unwrap_or(Role::User)
+        .map(Role::parse);
+    if let Some(role) = role {
+        ADMINISTRATOR.store(role == Role::Admin, Ordering::Relaxed);
+    }
+    role.unwrap_or(Role::User)
 }
+
+/// Whether the gateway last named this daemon's account an administrator: the
+/// role travels only with requests, so a daemon knows it once its user has
+/// connected, and forgets it with a restart. For work that is not a request's
+/// (the daily release check), never for authorisation — that is each
+/// request's own role.
+pub fn administrator_seen() -> bool {
+    ADMINISTRATOR.load(Ordering::Relaxed)
+}
+
+static ADMINISTRATOR: AtomicBool = AtomicBool::new(false);
 
 /// The account name the unit set, in server mode.
 pub fn user_name() -> Option<String> {
@@ -293,8 +308,10 @@ pub fn features_of(cmd: &str) -> &'static [Feature] {
         "set_project_sandbox" | "set_project_sandbox_spec" | "sandbox_preflight" => CONTAINERS,
         "calendar_load" | "calendar_save" | "calendar_alarms_claim" => EITHER,
         "create_task" | "update_task" | "delete_task" | "todo_columns_set" | "todo_move_tasks" => TODO,
+        "create_event" | "update_event" | "delete_event" => CALENDAR,
         "create_calendar" | "update_calendar" | "delete_calendar" | "restore_calendar" => CALENDAR,
         _ if cmd.starts_with("mail_") => MAIL,
+        _ if cmd.starts_with("shared_calendar_") => EITHER,
         _ if cmd.starts_with("caldav_") || cmd.starts_with("calendar_") => CALENDAR,
         _ => &[],
     }
@@ -389,6 +406,12 @@ mod tests {
         assert_eq!(gateway_role_in(&headers), Role::User);
         headers.insert(ROLE_HEADER, "admin".parse().unwrap());
         assert_eq!(gateway_role_in(&headers), Role::Admin);
+        assert!(administrator_seen(), "the daemon remembers whose it is for work no request starts");
+        assert_eq!(gateway_role_in(&axum::http::HeaderMap::new()), Role::User);
+        assert!(administrator_seen(), "a request without the header says nothing about the account");
+        headers.insert(ROLE_HEADER, "user".parse().unwrap());
+        assert_eq!(gateway_role_in(&headers), Role::User);
+        assert!(!administrator_seen(), "a demoted account stops counting");
         headers.insert(ROLE_HEADER, "superuser".parse().unwrap());
         assert_eq!(gateway_role_in(&headers), Role::User);
         // Outside server mode the header is nobody's word.
@@ -403,6 +426,8 @@ mod tests {
         assert_eq!(features_of("update_task"), [Feature::Todo]);
         assert_eq!(features_of("calendar_load"), [Feature::Calendar, Feature::Todo]);
         assert_eq!(features_of("set_project_sandbox"), [Feature::Containers], "P5: the administrator's containers switch");
+        assert_eq!(features_of("create_event"), [Feature::Calendar]);
+        assert_eq!(features_of("shared_calendar_share"), [Feature::Calendar, Feature::Todo], "a shared calendar carries to-do lists too");
         assert!(features_of("dev_todo_read").is_empty() && features_of("pty_write").is_empty());
         // Outside server mode every feature is on.
         assert!(feature_on(Feature::Mail) && feature_refusal("mail_sync").is_none());

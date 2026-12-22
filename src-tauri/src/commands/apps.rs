@@ -42,7 +42,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "desktop")]
-use tauri::{Emitter, State};
+use tauri::State;
 
 // The window registry's types and the launch origins live in
 // `services::window_registry` (S5); re-exported for the commands and callers.
@@ -872,10 +872,9 @@ fn open_file_blocking(
 /// <any path>` — so without confinement one `invoke` runs any script on the host;
 /// the only legitimate caller is the file tree's "run in background" on a file it
 /// is displaying, which is by construction inside the project.
-#[cfg(feature = "desktop")]
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub fn run_script_detached(
-    app: tauri::AppHandle,
+    ctx: crate::tauri_host::Ctx,
     script_path: String,
     cwd: Option<String>,
     run_id: Option<String>,
@@ -900,7 +899,7 @@ pub fn run_script_detached(
     crate::paths::augment_command_path(&mut cmd);
     crate::paths::spawn_reaped_then(cmd, move |success| {
         if let Some(run_id) = run_id {
-            let _ = app.emit(
+            ctx.emit(
                 "script-finished",
                 serde_json::json!({ "runId": run_id, "success": success }),
             );

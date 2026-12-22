@@ -102,6 +102,7 @@ export function ServerSettings() {
     <>
       <div className="settings-subheader">
         {t("server.settings.header")} <UntestedTag id="server.settings" />
+        <UntestedTag id="server.phoneBridge" /> <UntestedTag id="server.phoneTurnPush" />
       </div>
       <p className="settings-help">{t("server.settings.help")}</p>
       {FEATURES.map((feature) => (

@@ -3787,7 +3787,17 @@ fn tabs_lane_grant_matrix() {
     none(PtyOptions { tmux_session: None, tmux_attach: tmux.clone(), ..spawn("claude") }, &serving, "attach-only");
     none(PtyOptions { project_id: Some("box:b".into()), tmux_session: box_tmux.clone(), ..spawn("claude") }, &serving, "box tab");
     none(spawn("claude"), &Runtime { serves_root: false, ..serving.clone() }, "the Mobile host");
-    none(spawn("claude"), &Runtime { serves_web: false, ..serving.clone() }, "a server daemon");
+    // A server daemon (no web lane) grants the lane; its browser client shows it.
+    assert!(granted(&mut spawn("claude"), &Runtime { serves_web: false, ..serving.clone() }).is_some(), "a server daemon");
+    // Print requests follow the same rule: the daemon grants them, a desktop's
+    // Mobile host does not.
+    let prints = |runtime: &Runtime| {
+        let mut o = spawn("claude");
+        grant_lanes(&mut o, true, Some(runtime), &TokenStore::default(), state);
+        o.env.contains_key(PRINT_TOKEN_ENV)
+    };
+    assert!(prints(&Runtime { serves_web: false, ..serving.clone() }), "a server daemon");
+    assert!(!prints(&Runtime { serves_root: false, ..serving.clone() }), "the Mobile host");
     let mut untagged = spawn("vibe");
     untagged.local_model = true;
     untagged.env.insert(crate::app_env!("LOCAL_MODEL").into(), "other:latest".into());
@@ -4233,7 +4243,7 @@ fn container_tabs_grant_matrix() {
         none(PtyOptions { tmux_session: None, tmux_attach: tmux.clone(), ..container("claude") }, &serving, "attach-only");
         none(PtyOptions { project_id: Some("box:b".into()), tmux_session: box_tmux.clone(), ..container("claude") }, &serving, "box tab");
         none(container("claude"), &Runtime { serves_root: false, ..serving.clone() }, "the Mobile host");
-        none(container("claude"), &Runtime { serves_web: false, ..serving.clone() }, "a server daemon");
+        assert!(serving.serves_tabs() && Runtime { serves_web: false, ..serving.clone() }.serves_tabs(), "a server daemon's container tabs too");
         let mut chat = container("claude");
         chat.assistant = Some(super::super::assistant::AssistantLaunch { cli: super::super::assistant::AssistantCli::Claude, model: None });
         none(chat, &serving, "assistant");

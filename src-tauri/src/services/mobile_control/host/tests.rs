@@ -9653,3 +9653,6 @@ async fn the_clicker_relays_one_of_five_presses_and_shows_talks_cleaned_and_unpa
     assert_eq!(seen.lock().unwrap().len(), before, "nothing refused reached the window");
     desktop.abort();
 }
+
+/// What a server daemon answers in the window's place.
+mod server;

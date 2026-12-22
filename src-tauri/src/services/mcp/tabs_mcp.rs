@@ -664,9 +664,12 @@ fn claim(me: &Binding, args: &Value, ctx: &Context) -> Value {
 /// asks after every change of the lane): their tasks, their `done` and
 /// `failed` events, and the notices to type, with the real clock, sessions
 /// and hook markers.
-pub fn helper_tick(state: &Path, scope: &str) -> HelperTick {
+///
+/// `mine` says whether the asking client runs a helper's terminal: only then is
+/// a notice for that helper claimed. The pass itself is anyone's.
+pub fn helper_tick(state: &Path, scope: &str, mine: &dyn Fn(&str) -> bool) -> HelperTick {
     let mark = |pty: &str| { let _ = crate::services::agent_turn::note_mail(pty); };
-    helper::tick_in(state, scope, Now::real(), &crate::services::root_mcp::session_alive, &awareness::turn_state, &mark, &|tab| tab_in_layout(state, scope, tab))
+    helper::tick_in(state, scope, Now::real(), &crate::services::root_mcp::session_alive, &awareness::turn_state, &mark, &|tab| tab_in_layout(state, scope, tab), mine)
 }
 
 /// The Board's changed-files read for `scope`: what each live tab's

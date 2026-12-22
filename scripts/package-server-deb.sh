@@ -92,8 +92,9 @@ Version: $version
 Architecture: $arch
 Maintainer: $APP_DISPLAY <noreply@github.com>
 Installed-Size: $installed_kb
-Depends: libc6 (>= $glibc), libgcc-s1, systemd, tmux (>= 3.2), bubblewrap, git, curl
-Recommends: podman, uidmap, jq
+Depends: libc6 (>= $glibc), libgcc-s1, systemd, tmux (>= 3.2), bubblewrap, git, curl, ca-certificates
+Recommends: podman, uidmap, jq, openssh-client, rsync, unzip, xz-utils, python3
+Suggests: nodejs, npm
 Section: net
 Priority: optional
 Homepage: https://github.com/fseiffarth/$APP_SLUG

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { subscribeTauri } from "../../hooks/useTauriListener";
 import { aiIsOff } from "../../lib/aiSwitch";
@@ -53,6 +54,12 @@ export async function noticeHelperWhenIdle(targetId: string, notice: string, sho
  * (the user's End, its asker's tab closed, the app quitting): the view
  * unmounts and `pty_kill` reaps the whole process subtree.
  *
+ * On a server several browser pages share one daemon: the first page to ask
+ * for a helper's launch runs it. The others mount nothing until its raw screen
+ * is opened there, and then only attach (`launch.attach`). A helper therefore
+ * ends a while after the page that runs it is closed, unless another is
+ * looking at it then.
+ *
  * Every change of the lane (and a slow timer while a helper lives) asks the
  * backend for a pass: it stores each enrolled helper's task, posts the `done`
  * and `failed` events and claims the notices, and this host only types the
@@ -80,6 +87,8 @@ export function TabHelperHost() {
   const live = useMemo(() => helpers.filter((h) => h.state === "live"), [helpers]);
   const [launches, setLaunches] = useState<Record<string, TabHelperLaunch>>({});
   const asked = useRef(new Set<string>());
+  /** The terminals this page only attaches to, by helper id. */
+  const attached = useRef(new Map<string, string>());
 
   useEffect(() => useTabHelpersStore.getState().start(), []);
 
@@ -98,6 +107,18 @@ export function TabHelperHost() {
       ? Object.fromEntries(Object.entries(prev).filter(([id]) => ids.has(id)))
       : prev));
   }, [live]);
+
+  // A helper another page ran may have been handed to this one when that page
+  // went (the screen was open here): its view never kills, so end it here.
+  useEffect(() => {
+    for (const [id, launch] of Object.entries(launches)) if (launch.attach) attached.current.set(id, launch.ptyId);
+    for (const h of helpers) {
+      const ptyId = h.state === "ended" ? attached.current.get(h.id) : undefined;
+      if (!ptyId) continue;
+      attached.current.delete(h.id);
+      invoke("pty_kill", { id: ptyId }).catch(() => undefined);
+    }
+  }, [helpers, launches]);
 
   // The pass: on a change of the lane, and while a helper lives.
   const scopes = useMemo(() => [...new Set(live.map((h) => h.scope))].join("\n"), [live]);
@@ -164,6 +185,7 @@ export function TabHelperHost() {
         const launch = launches[h.id];
         if (!launch) return [];
         const open = h.id === viewing;
+        if (launch.attach && !open) return [];
         return [createPortal(
           <TerminalView
             id={launch.ptyId}
@@ -173,7 +195,8 @@ export function TabHelperHost() {
             cwd={launch.cwd}
             projectId={h.scope}
             kind="agent"
-            scheduleTargetId={launch.targetId}
+            attachOnly={launch.attach}
+            scheduleTargetId={launch.attach ? undefined : launch.targetId}
             visible={open}
             focused={open}
             zoomable

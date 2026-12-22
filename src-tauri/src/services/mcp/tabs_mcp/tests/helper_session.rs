@@ -40,7 +40,7 @@ fn grant_helper(state: &Path, helper: &str, parent: &str, class: Class) -> Tab {
 
 fn tick(state: &Path, now: Now, states: &HashMap<String, &'static str>) -> HelperTick {
     let mark = |_: &str| {};
-    helper::tick_in(state, "p", now, &session_alive, &|uid| states.get(uid).copied(), &mark, &|_| true)
+    helper::tick_in(state, "p", now, &session_alive, &|uid| states.get(uid).copied(), &mark, &|_| true, &|_| true)
 }
 
 fn inbox(w: &World2, tab: &Tab) -> Vec<Value> {
@@ -157,6 +157,23 @@ fn the_task_is_stored_once_for_a_session_that_enrolled_in_the_askers_scope_and_c
     // A second pass stores nothing more.
     tick(st.path(), w.now, &none);
     assert_eq!(traffic_in(st.path(), "p", None).unwrap().iter().filter(|m| m.kind == Kind::Tab).count(), 1);
+    cleanup(st.path(), &[&a, &h]);
+}
+
+/// Two browser pages on one daemon: the page without the helper's terminal
+/// runs passes too, and must leave the helper's notice for the one that has it.
+#[test]
+fn only_the_client_that_runs_a_helper_claims_its_notice_and_once() {
+    let _s = serial();
+    let st = tempfile::tempdir().unwrap();
+    let a = grant(st.path(), "p", "tab-a", Class::Cloud);
+    let (id, _) = live_helper(st.path(), "tab-a", "codex");
+    let h = grant_helper(st.path(), &id, "tab-a", Class::Cloud);
+    let now = World2::new().now;
+    let pass = |mine: bool| helper::tick_in(st.path(), "p", now, &session_alive, &|_| None, &|_| {}, &|_| true, &|_| mine);
+    assert!(pass(false).deliveries.is_empty(), "the other page claims nothing for a pane it lacks");
+    assert_eq!(pass(true).deliveries, vec![HelperDelivery { tab: id.clone(), helper: true }]);
+    assert!(pass(true).deliveries.is_empty() && pass(false).deliveries.is_empty(), "claimed once");
     cleanup(st.path(), &[&a, &h]);
 }
 
@@ -308,7 +325,7 @@ fn a_helper_whose_asker_left_the_layout_after_it_exited_ends_at_the_next_pass() 
     revoke_tab(&a.pty);
     sweep_with(&session_alive, &|_| true, w.now);
     let mark = |_: &str| {};
-    let pass = |exists: &dyn Fn(&str) -> bool| helper::tick_in(st.path(), "p", w.now, &session_alive, &|_| None, &mark, exists);
+    let pass = |exists: &dyn Fn(&str) -> bool| helper::tick_in(st.path(), "p", w.now, &session_alive, &|_| None, &mark, exists, &|_| true);
     pass(&|_| true);
     assert!(session::live_by_uid(st.path(), &uid).is_some(), "the asker's tab is still in the layout: it may come back");
     pass(&|tab| tab != "tab-a");

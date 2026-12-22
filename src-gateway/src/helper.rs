@@ -120,6 +120,8 @@ pub enum Step {
     Invite { user: String },
     /// A CLI installed or updated by `<slug>-cli` into the install root.
     CliInstall { id: String },
+    /// A CLI removed from the install root, by `<slug>-cli`.
+    CliRemove { id: String },
     /// Print the `/etc/fstab` line for `/proc` (`hidepid=invisible`, the
     /// exception group's gid, looked up at execution) and how to apply it.
     /// Never applied by the helper: remounting `/proc` on a live machine —
@@ -153,6 +155,7 @@ impl fmt::Display for Step {
             Step::DbRevoke { user, device } => write!(f, "gateway table: revoke {user}'s device {device}"),
             Step::Invite { user } => write!(f, "invite: a new pairing code for {user}, written as {user}"),
             Step::CliInstall { id } => write!(f, "install or update the {id} CLI as {} into {}", names::cli_account(), names::cli_root().display()),
+            Step::CliRemove { id } => write!(f, "remove the {id} CLI as {} from {}", names::cli_account(), names::cli_root().display()),
             Step::Audit { user, verb } => write!(f, "audit: {verb} {user}"),
             Step::OidcSet { issuer, client_id, name } => write!(f, "identity provider: {issuer} (client {client_id}, \"{name}\"), the client secret read from stdin, into the gateway's state (0600)"),
             Step::OidcClear => write!(f, "identity provider: removed (invites only)"),
@@ -338,11 +341,6 @@ pub fn plan_device_revoke(db: &Db, user: &str, device: &str) -> Result<Plan, Str
     })
 }
 
-/// The CLI ids the daemon's installer knows; the helper passes nothing else.
-pub fn valid_cli_id(id: &str) -> bool {
-    (1..=32).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-}
-
 /// `oidc-set`: sign-in through an identity provider (P5). The client secret
 /// is read from stdin when the plan runs; `--dry-run` never asks for it.
 pub fn plan_oidc_set(issuer: &str, client_id: &str, name: &str) -> Result<Plan, String> {
@@ -383,10 +381,18 @@ pub fn plan_user_oidc(db: &Db, user: &str, link: Option<crate::oidc_wire::Link>)
 }
 
 pub fn plan_cli_install(id: &str) -> Result<Plan, String> {
-    if !valid_cli_id(id) {
+    plan_cli("cli-install", id, Step::CliInstall { id: id.into() })
+}
+
+pub fn plan_cli_remove(id: &str) -> Result<Plan, String> {
+    plan_cli("cli-remove", id, Step::CliRemove { id: id.into() })
+}
+
+fn plan_cli(verb: &str, id: &str, step: Step) -> Result<Plan, String> {
+    if !crate::keys_wire::valid_cli_id(id) {
         return Err(format!("{id:?} is not a CLI id"));
     }
-    Ok(Plan { verb: format!("cli-install {id}"), steps: vec![Step::CliInstall { id: id.into() }, Step::Audit { user: names::cli_account(), verb: format!("cli-install-{id}") }] })
+    Ok(Plan { verb: format!("{verb} {id}"), steps: vec![step, Step::Audit { user: names::cli_account(), verb: format!("{verb}-{id}") }] })
 }
 
 /// What execution needs of the machine.
@@ -485,9 +491,10 @@ pub fn execute(plan: &Plan, ctx: &Ctx, exec: &mut dyn Exec) -> Result<(), String
                 table_touched = true;
                 exec.say(&format!("pairing code for {user} (single use, 24 h): {}", wire::routed_code(user, &code)));
             }
-            Step::CliInstall { id } => {
+            Step::CliInstall { id } | Step::CliRemove { id } => {
                 let cli = lookup(&names::cli_account())?;
-                let argv = vec![names::serverd_binary().to_string_lossy().into_owned(), "--install-cli".into(), id.clone()];
+                let mode = if matches!(step, Step::CliInstall { .. }) { "--install-cli" } else { "--remove-cli" };
+                let argv = vec![names::serverd_binary().to_string_lossy().into_owned(), mode.into(), id.clone()];
                 exec.run_as(&cli, &argv, "")?;
             }
             Step::Audit { user, verb } => {

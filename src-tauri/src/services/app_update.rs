@@ -90,7 +90,14 @@ pub enum InstallKind {
     /// Downloadable, but the last step is the user's (`.deb`, raw binary, a
     /// package manager's copy). We stop after staging the file.
     Manual,
+    /// A server's daemon: the administrator updates the `<slug>-server`
+    /// package with apt or dpkg. Release lookups only inform; nothing is
+    /// downloaded, staged or installed.
+    Server,
 }
+
+/// Why a server downloads nothing.
+pub const SERVER_REFUSAL: &str = "This is a server: its administrator installs the new server package with apt or dpkg. Nothing is downloaded from here.";
 
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct UpdateAsset {
@@ -239,6 +246,13 @@ pub fn version_from_tag(tag: &str) -> String {
 /// install or a `cargo build` binary has no such thing, and overwriting either
 /// from inside the app would be Tabtivity editing a package manager's files.
 pub fn install_kind_for_running_build() -> InstallKind {
+    install_kind_for(crate::services::server::is_server())
+}
+
+fn install_kind_for(server: bool) -> InstallKind {
+    if server {
+        return InstallKind::Server;
+    }
     if cfg!(target_os = "windows") {
         return InstallKind::Nsis;
     }
@@ -270,6 +284,8 @@ fn wanted_extensions(kind: InstallKind) -> &'static [&'static str] {
         // AppImage first even for a `.deb` install: it is the portable one, so
         // it is the artifact a `Manual` user can actually do something with.
         InstallKind::Appimage | InstallKind::Manual => &["appimage", "deb"],
+        // No asset is offered, not even the server package itself.
+        InstallKind::Server => &[],
     }
 }
 
@@ -732,6 +748,9 @@ pub async fn stage_download(
     kind: InstallKind,
     mut on_progress: impl FnMut(u64, Option<u64>),
 ) -> Result<Staged, String> {
+    if kind == InstallKind::Server {
+        return Err(SERVER_REFUSAL.to_string());
+    }
     if !is_repo_download_url(&asset.url) {
         return Err(concat!("refusing to download an asset from outside the ", crate::app_name!(), " releases").to_string());
     }
@@ -885,6 +904,9 @@ fn restore_staged(
 
 /// The current download, recovered from signed evidence after a relaunch.
 pub fn staged() -> Option<Staged> {
+    if crate::services::server::is_server() {
+        return None;
+    }
     let mut guard = STAGED.lock().ok()?;
     if guard.is_none() {
         *guard = restore_staged(&staging_dir(), install_kind_for_running_build(), &release_verifying_key().ok()?).ok();
@@ -911,6 +933,9 @@ pub struct InstallOutcome {
 /// the old inode is executing; the new binary is picked up on the next launch,
 /// which the user performs.
 pub fn install() -> Result<InstallOutcome, String> {
+    if crate::services::server::is_server() {
+        return Err(SERVER_REFUSAL.to_string());
+    }
     let staged = staged().ok_or("no update has been downloaded")?;
     if !staged.path.is_file() {
         return Err("the downloaded update is no longer on disk".to_string());
@@ -950,6 +975,7 @@ pub fn install() -> Result<InstallOutcome, String> {
                 path: path_str,
             })
         }
+        InstallKind::Server => Err(SERVER_REFUSAL.to_string()),
         InstallKind::Manual => Ok(InstallOutcome {
             restart_required: false,
             installer_launched: false,

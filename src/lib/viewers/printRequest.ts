@@ -2,10 +2,11 @@
 // preview: the PDF is the snapshot the backend took at the agent's call (never
 // re-read from disk), shown as page images like the PDF viewer's print, laid
 // out as a vector PDF and handed to the system print dialog on Approve — or,
-// where there is no native PDF print (Windows), printed as those images.
+// where there is no native PDF print (Windows, a browser), printed as those images.
 
 import { basename } from "../paths";
 import { translateNow } from "../i18n";
+import { isServerClient } from "../transport/linkState";
 import { loadPdf } from "./pdfLoad";
 import { initialPages } from "./pageModel";
 import { layoutPrintPdf } from "./pdfPrintLayout";
@@ -64,8 +65,10 @@ export async function reviewPrintRequest(request: PrintRequest, requester: strin
   const doc = await loadPdf(bytes.slice());
   try {
     const sheets = initialPages(doc.numPages);
-    // Shown only where the vector PDF prints; printed themselves elsewhere.
-    const hasNative = hasNativePdfPrint();
+    // Shown only where the vector PDF prints; printed themselves elsewhere. A
+    // server's browser client prints them through the browser: the native path
+    // is the desktop's own command.
+    const hasNative = !isServerClient() && hasNativePdfPrint();
     const images = await renderPdfPagesToImages(sheets, () => doc, hasNative ? PDF_PREVIEW_SCALE : PDF_PRINT_SCALE);
     const body = images.map((src) => `<div class="print-page"><img src="${src}" alt=""></div>`).join("");
     const title = basename(request.file);

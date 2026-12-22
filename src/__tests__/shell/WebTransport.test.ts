@@ -147,7 +147,7 @@ describe("the browser transport", () => {
 
   it("refuses client and off commands locally, by the generated class table", async () => {
     const { socket, invoke } = connected();
-    await expect(invoke("save_clipboard_image", {})).rejects.toMatchObject({ code: "client", command: "save_clipboard_image" });
+    await expect(invoke("close_tracked_window", {})).rejects.toMatchObject({ code: "client", command: "close_tracked_window" });
     await expect(invoke("save_settings", {})).rejects.toMatchObject({ code: "off", reason: "whole-document-save" });
     expect(socket.textFrames()).toEqual([]);
     // A client command with a browser form is answered here.
@@ -204,6 +204,20 @@ describe("the browser transport", () => {
     const out = (await read) as ArrayBuffer;
     expect(out).toBeInstanceOf(ArrayBuffer);
     expect([...new Uint8Array(out)]).toEqual([9, 8]);
+  });
+
+  it("sends the lane and cockpit calls to a server, and gets a print request's PDF as bytes", async () => {
+    const { socket, invoke } = connected();
+    for (const cmd of ["tabs_mcp_traffic", "tabs_mcp_wake_claim", "print_mcp_requests", "cockpit_result_target", "cockpit_attention_dismiss"]) {
+      void invoke(cmd, {});
+    }
+    expect((socket.textFrames() as Array<{ cmd: string }>).map((f) => f.cmd)).toEqual([
+      "tabs_mcp_traffic", "tabs_mcp_wake_claim", "print_mcp_requests", "cockpit_result_target", "cockpit_attention_dismiss",
+    ]);
+    const pdf = invoke("print_mcp_pdf", { id: "print-1" });
+    const frames = socket.textFrames() as Array<{ id: number }>;
+    socket.binaryRet(frames[frames.length - 1].id, new Uint8Array([37, 80, 68, 70]));
+    expect([...new Uint8Array((await pdf) as ArrayBuffer)]).toEqual([37, 80, 68, 70]);
   });
 
   it("rejects pending and new calls while down, then resumes with its id and its subscriptions", async () => {

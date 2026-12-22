@@ -31,6 +31,7 @@ import { useT, type TranslationKey } from "../../lib/i18n";
 import { ErrorNote } from "../common/ErrorNote";
 import { ContextMenuPortal } from "../common/ContextMenuPortal";
 import { ChevronLeftIcon, ChevronRightIcon, RefreshIcon } from "../common/icons/Icon";
+import { isServerClient } from "../../lib/transport/linkState";
 
 type ProjectJson = Record<string, unknown>;
 
@@ -459,7 +460,7 @@ export function FileBrowser({ projectDir, projectId, active }: Props) {
         <button onClick={renameSelected} disabled={!canMutate}>{t("fileBrowser.rename")}</button>
         <button onClick={deleteSelected} disabled={!canMutate}>{t("fileBrowser.delete")}</button>
         <button onClick={copySelectedPaths} disabled={!canMutate}>{t("fileBrowser.copyPath")}</button>
-        <button onClick={revealSelected} disabled={!canMutate}>{t("fileBrowser.reveal")}</button>
+        {!isServerClient() && <button onClick={revealSelected} disabled={!canMutate}>{t("fileBrowser.reveal")}</button>}
         <label><Toggle size="sm" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} /> {t("fileBrowser.hidden")}</label>
         <label><Toggle size="sm" checked={showUserHidden} onChange={(e) => setShowUserHidden(e.target.checked)} /> {t("fileBrowser.userHidden")}</label>
         <Dropdown
@@ -558,7 +559,7 @@ export function FileBrowser({ projectDir, projectId, active }: Props) {
                 <>
                   <button onClick={() => runContextAction(() => firstSelectedEntry() && activate(firstSelectedEntry()!))}>{t("fileBrowser.open")}</button>
                   <button onClick={() => runContextAction(copySelectedPaths)}>{t("fileBrowser.copyPath")}</button>
-                  <button onClick={() => runContextAction(revealSelected)}>{t("fileBrowser.reveal")}</button>
+                  {!isServerClient() && <button onClick={() => runContextAction(revealSelected)}>{t("fileBrowser.reveal")}</button>}
                   <hr />
                   <button onClick={() => runContextAction(renameSelected)}>{t("fileBrowser.rename")}</button>
                   <button onClick={() => runContextAction(deleteSelected)}>{t("fileBrowser.delete")}</button>

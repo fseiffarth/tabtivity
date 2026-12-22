@@ -72,6 +72,7 @@ import {
 } from "../../lib/agents/agentFence";
 import { ErrorNote } from "../common/ErrorNote";
 import { usePoll, type PollRun } from "../../lib/usePoll";
+import { isServerClient } from "../../lib/transport/linkState";
 
 interface Props {
   project: ProjectEntry;
@@ -1565,7 +1566,6 @@ export function ProjectPill({
           </div>
         </ContextMenuPortal>
       )}
-
       {/* Right-click context menu */}
       {contextMenu && (
         // Opens downward from the pill, so a long menu (remote, git, Python
@@ -1617,7 +1617,7 @@ export function ProjectPill({
                 <UntestedTag id="barHidden.solo" />
               </button>
             )}
-            {!hostPinned && (
+            {!hostPinned && !isServerClient() && (
               <button
                 onClick={() => {
                   setContextMenu(null);
@@ -2041,7 +2041,7 @@ export function ProjectPill({
             {/* Local models only: no cloud model reads this project. Local
                 folders only (the backend refuses a remote, VM or container
                 project and says why). */}
-            {!project.remote && (
+            {!project.remote && !isServerClient() && (
               <button
                 className="untested"
                 onClick={() => {

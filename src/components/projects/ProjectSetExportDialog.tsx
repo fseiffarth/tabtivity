@@ -25,6 +25,7 @@ import { NAMES } from "../../lib/brand";
 import { CloseIcon } from "../common/icons/Icon";
 import { categoryColor, projectCategories } from "../../lib/theme/categoryColor";
 import { hasTag, tagCounts } from "../../../shared/projectTags";
+import { isServerClient } from "../../lib/transport/linkState";
 
 /** The box section's measurement: pending, measured, or why it could not be. */
 type BoxMeasure = { preview?: BoxExportPreview; error?: string };
@@ -494,6 +495,7 @@ export function ProjectSetExportDialog({
                 })}
               </p>
               <p className="project-dialog-path">{report.path}</p>
+              {isServerClient() && <p className="settings-help">{t("transfer.savedOnServer")} <UntestedTag id="server.web.downloads" /></p>}
               <div className="big-folder-list">
                 {report.members.map((member) => (
                   <div key={member.projectId} className="big-folder-row transfer-rebuildable-row">
@@ -550,7 +552,7 @@ export function ProjectSetExportDialog({
               {report ? t("common.close") : t("common.cancel")}
             </button>
             {report ? (
-              <button type="button" onClick={revealSet}>
+              !isServerClient() && <button type="button" onClick={revealSet}>
                 {t("transfer.showBundle")}
               </button>
             ) : (

@@ -34,6 +34,7 @@ import {
   readPresentScreen,
   writePresentScreen,
 } from "../../../../lib/viewers/pdfPresent";
+import { isServerClient } from "../../../../lib/transport/linkState";
 
 export interface AudienceLinkOptions {
   deck: Deck;
@@ -117,6 +118,11 @@ export function useAudienceLink({
 
   const open = useCallback(async () => {
     setLinkError(null);
+    // The browser client has one window: say so instead of failing to open one.
+    if (isServerClient()) {
+      setLinkError(t("deckPresenter.browserOneScreen"));
+      return;
+    }
     // This call's own label, captured before the await: the window opened even
     // if the deck is renamed meanwhile.
     const opening = labelRef.current;
@@ -241,7 +247,7 @@ export function useAudienceLink({
   // that lands after a StrictMode remount still shows: `mountedRef` is true again.
   const startedRef = useRef(!openOnStart);
   useEffect(() => {
-    if (startedRef.current) return;
+    if (startedRef.current || isServerClient()) return;
     startedRef.current = true;
     void open();
   }, [open]);

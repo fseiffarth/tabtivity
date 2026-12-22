@@ -147,6 +147,7 @@ export {
   isSavedWhileLive,
   resumeArgsOf,
 } from "./tabs/tabKinds";
+import { isServerClient } from "../lib/transport/linkState";
 export { effectiveTabLocation, localTabCwd, remoteHostIdOf } from "./tabs/tabLocation";
 export { pruneSavedTree } from "./tabs/savedLayout";
 
@@ -2468,7 +2469,6 @@ export const useTabsStore = create<TabsStore>((set, get) => ({
         created = true;
         return writeScope(s, s.scope, nextTabs, next, targetGroupId);
       }
-
       // Edge → build a new group holding the tab and inject it adjacent to the
       // target, leaving the target's own tabs untouched.
       const newGroup: GroupNode = {
@@ -2558,8 +2558,8 @@ export const useTabsStore = create<TabsStore>((set, get) => ({
     const group = findGroup(layout, groupId);
     const split = group ? null : findSplit(layout, groupId);
     if (!group && !split) return null;
-    // A kept-empty subwindow has nothing to pop out.
-    if (group && group.tabKeys.length === 0) return null;
+    // A kept-empty subwindow has nothing to pop out; a browser has no second window.
+    if ((group && group.tabKeys.length === 0) || isServerClient()) return null;
     // Refuse to detach the only group: the in-window layout must keep a body —
     // except on restart respawn (`allowLastGroup`), where the popout legitimately
     // becomes the scope's only window and the main center is left empty.
@@ -2627,7 +2627,7 @@ export const useTabsStore = create<TabsStore>((set, get) => ({
     const scope = get().scope;
     const layout = get().layoutByScope[scope] ?? null;
     const found = findGroupOfTab(layout, key);
-    if (!found) return null;
+    if (!found || isServerClient()) return null; // a browser has no second window
 
     const groupId = nextGroupId();
     const label = `detached-${scope}-${groupId}`;

@@ -33,6 +33,10 @@ export interface PresentWindowOptions {
   leaveFullscreenOnUnplug?: boolean;
   /** Awaited before the window goes, by `close()` and by a WM close alike. */
   beforeClose: () => Promise<unknown>;
+  /** Set when this is not a window of its own but an overlay in the app's page
+   *  (the browser client): `close()` calls it instead of destroying, and the
+   *  page's settings are already loaded. */
+  onClose?: () => void;
 }
 
 export interface PresentWindow {
@@ -68,11 +72,13 @@ export function usePresentWindow({
   initialFullscreen,
   leaveFullscreenOnUnplug = false,
   beforeClose,
+  onClose,
 }: PresentWindowOptions): PresentWindow {
   const loadSettings = useSettingsStore((s) => s.load);
+  const overlay = onClose !== undefined;
   useEffect(() => {
-    void loadSettings({ skipZoom: true });
-  }, [loadSettings]);
+    if (!overlay) void loadSettings({ skipZoom: true });
+  }, [loadSettings, overlay]);
   useCrossWindowAppearance();
 
   const [fullscreen, setFullscreenState] = useState(initialFullscreen);
@@ -111,6 +117,14 @@ export function usePresentWindow({
     };
   }, []);
 
+  // Esc leaves a browser page's fullscreen on its own, resizing no Tauri window.
+  useEffect(() => {
+    if (!overlay) return;
+    const sync = () => setFullscreenState(document.fullscreenElement !== null);
+    document.addEventListener("fullscreenchange", sync);
+    return () => document.removeEventListener("fullscreenchange", sync);
+  }, [overlay]);
+
   const setFullscreen = useCallback(async (on: boolean) => {
     await getCurrentWindow().setFullscreen(on).catch(() => {});
     setFullscreenState(on);
@@ -123,6 +137,8 @@ export function usePresentWindow({
     })();
   }, [setFullscreen]);
 
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const beforeCloseRef = useRef(beforeClose);
   beforeCloseRef.current = beforeClose;
   const runBeforeClose = useCallback(
@@ -141,7 +157,8 @@ export function usePresentWindow({
   const close = useCallback(() => {
     void (async () => {
       await runBeforeClose();
-      await getCurrentWindow().destroy().catch(() => {});
+      if (onCloseRef.current) onCloseRef.current();
+      else await getCurrentWindow().destroy().catch(() => {});
     })();
   }, [runBeforeClose]);
 

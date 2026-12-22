@@ -5,6 +5,7 @@ import { useT } from "../../lib/i18n";
 import { loginIdForCmd } from "../../lib/agents/signInLaunch";
 import { AGENT_ITEMS } from "../../lib/tabs/newTabItems";
 import { AgentsHelp, AgentsStatus } from "./agentsUi";
+import { isServerClient } from "../../lib/transport/linkState";
 
 /** One row of `agent_logins` (`services::agent_auth`): a CLI's shared
  *  sign-in across every Tabtivity agent home. Never a token. */
@@ -149,7 +150,7 @@ export function AgentLoginsRows({
                 )}
               </div>
               <div className="agents-actions">
-                {l.importable && (
+                {l.importable && !isServerClient() && (
                   <button
                     type="button"
                     className="settings-btn sm"

@@ -7,6 +7,7 @@ import { AgentsHelp, AgentsStatus } from "./agentsUi";
 import { AgentLoginsRows } from "./AgentLoginsRows";
 import { AgentApiKeysRows } from "./AgentApiKeysRows";
 import { ClaudeTokenRow } from "./ClaudeTokenRow";
+import { isServerClient } from "../../lib/transport/linkState";
 
 /** `agent_global_status` (`services::agent_global`). */
 interface AgentGlobalLayer {
@@ -54,7 +55,8 @@ function AgentGlobalRow() {
               : t("settings.agentGlobalEmpty")}
           </AgentsStatus>
         </div>
-        <div className="agents-actions">
+        {/* This computer's CLI files and file manager: not a browser's to reach. */}
+        {!isServerClient() && <div className="agents-actions">
           <button type="button" className="settings-btn sm" disabled={busy} onClick={importNow}>
             {t("settings.agentGlobalImport")}
           </button>
@@ -65,7 +67,7 @@ function AgentGlobalRow() {
           >
             {t("settings.agentGlobalOpen")}
           </button>
-        </div>
+        </div>}
       </div>
       {note && <p className="settings-help">{note}</p>}
     </div>
