@@ -42,7 +42,11 @@ fn served(caller: &Caller, runtime: Option<&crate::services::root_mcp::Runtime>)
 
 /// [`served`] for `scope`, which a reserved one (root, the assistant) never is.
 fn lane(ctx: &CoreCtx, scope: &str) -> bool {
-    !crate::storage::is_reserved_scope(scope) && served(&ctx.caller, crate::services::root_mcp::runtime())
+    lane_in(&ctx.caller, crate::services::root_mcp::runtime(), scope)
+}
+
+fn lane_in(caller: &Caller, runtime: Option<&crate::services::root_mcp::Runtime>, scope: &str) -> bool {
+    !crate::storage::is_reserved_scope(scope) && served(caller, runtime)
 }
 
 /// The client that runs each launched helper's terminal, by helper id: the
@@ -410,6 +414,12 @@ mod tests {
         assert!(!served(&page("web-1"), Some(&runtime(false))), "a desktop's Mobile host: the window holds the mailboxes");
         assert!(!served(&page("web-1"), None), "no listener");
         assert!(served(&Caller::Local(ClientId::main()), None), "the window, as before");
+        // A user's browser never names a reserved scope's mailbox.
+        let daemon = runtime(true);
+        assert!(lane_in(&page("web-1"), Some(&daemon), "a-project"));
+        for reserved in ["root", "assistant"] {
+            assert!(!lane_in(&page("web-1"), Some(&daemon), reserved), "{reserved}");
+        }
     }
 
     #[test]

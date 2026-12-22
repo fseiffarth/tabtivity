@@ -29,7 +29,7 @@
 //!   (`[u8 kind][u32be id][payload]`) carry a raw call body in (`KIND_CALL`:
 //!   `[u32be hlen][header JSON {cmd, headers}][bytes]` — `write_file_bytes`)
 //!   and a raw answer out (`KIND_RET`: the bytes — `read_file_bytes`,
-//! `print_mcp_pdf`: `raw`), so a
+//!   `print_mcp_pdf`: `raw`), so a
 //!   file never crosses as a JSON number array.
 //! * `GET /content/{ticket}` on the **user-content origin** — a second
 //!   listener on the next port — serves a file by short-lived ticket with

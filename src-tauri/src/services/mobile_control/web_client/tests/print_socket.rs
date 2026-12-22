@@ -16,7 +16,7 @@ async fn a_print_request_and_its_pdf_reach_a_browser_and_are_claimed_once() {
     std::fs::write(root.join("report.pdf"), b"%PDF-1.7\nhello").unwrap();
     crate::storage::write_json(&crate::storage::projects_path(), &json!([{
         "id": "printed", "name": "Fixture", "status": "current", "position": 0,
-        "local_file": root.join("project.json"), "directory": root,
+        "local_file": root.join("record.json"), "directory": root,
     }])).unwrap();
     crate::storage::write_json(&crate::storage::settings_path(), &json!({})).unwrap();
     let (_, session) = crate::services::root_mcp::test_session_bound(crate::services::root_mcp::Caller::Printer, "printed:tab", "printed", "t");

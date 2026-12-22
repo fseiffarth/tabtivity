@@ -43,7 +43,7 @@
 //! browser on the user's own machine (`root_mcp::Runtime::serves_print`). A tab
 //! a desktop's Mobile host spawned gets no token.
 //!
-//! `AppHandle`-free: the window learns of changes through a hook the command
+//! `AppHandle`-free: the views learn of changes through a hook the command
 //! layer installs ([`set_change_hook`], `commands::print_mcp`).
 
 use crate::services::root_mcp_security::{admit_keyed, RollingWindows, HOUR};
@@ -60,7 +60,7 @@ use crate::services::root_mcp::{Caller, Session};
 use app_core::sync::LockExt;
 
 pub const SERVER_NAME: &str = concat!(crate::app_slug!(), "-print");
-/// What the window listens to; rung by the hook on every change.
+/// What the window and a server's pages listen to; rung by the hook on every change.
 pub const CHANGED_EVENT: &str = "print-mcp-changed";
 
 pub const TOOL_REQUEST: &str = "print_request";
