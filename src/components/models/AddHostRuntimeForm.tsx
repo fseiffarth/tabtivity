@@ -7,6 +7,7 @@ import { PORT_FORWARD_SUPPORTED } from "../../lib/remote/portForward";
 import { useLocalRuntimesStore } from "../../stores/localRuntimes";
 import { Dropdown } from "../common/Dropdown";
 import { hostErrorText, MachineConnectButton } from "./RuntimeHostControls";
+import { isServerClient } from "../../lib/transport/linkState";
 
 /** The servers the machine mode offers. Both are saved as `openai_compat`. */
 export type HostServer = "vllm" | "other";
@@ -119,7 +120,7 @@ export function AddHostRuntimeForm({
   if (!PORT_FORWARD_SUPPORTED) {
     return (
       <>
-        <p className="settings-help">{t("localRuntime.status.unsupportedOs")}</p>
+        <p className="settings-help">{t(isServerClient() ? "portForward.error.browser" : "localRuntime.status.unsupportedOs")}</p>
         <div className="project-dialog-actions">
           <button type="button" onClick={onClose}>
             {t("common.close")}

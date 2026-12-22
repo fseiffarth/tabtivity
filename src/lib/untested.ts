@@ -175,6 +175,9 @@ export const UNTESTED = {
 
   // --- server — The browser desktop client (hosted plan P2) ----------
   "server.banner.down": { area: "server", what: "Browser client · the one connection-lost banner; pollers pause while down, calls reject with a disconnected error, the socket reconnects with ?resume so terminals keep their PTYs" },
+  "server.web.downloads": { area: "server", what: "Browser client · session exports and inbox files download to the device; an export bundle says it stays on the server; no show-in-file-manager controls" },
+  "server.web.printing": { area: "server", what: "Browser client · the Print Manager tab explains that the browser's own print dialog prints; PDF Print works through it" },
+  "server.web.present": { area: "server", what: "Browser client · PDF Present and the slide presenter run full screen in the page (one screen, wake lock); no second audience window" },
   "filePicker.title": { area: "server", what: "Browser client · server-side file picker standing in for the OS dialog (open one/many, folder, save with a name; filters by extension)" },
 
   // --- browser — The built-in browser -------------------------------

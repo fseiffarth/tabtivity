@@ -760,6 +760,8 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("global_inbox_delete", Core),
     ("global_inbox_list", Core),
     ("global_inbox_open", Client),
+    // The same file as a download, for a browser client (`commands/mobile_control.rs`).
+    ("global_inbox_read", Core),
     ("global_inbox_reveal", Client),
     ("mobile_admin", Core),
     ("mobile_attach_desktop_image", Client),
@@ -1161,6 +1163,8 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("pty_kill_scope", Core),
     ("pty_leave_copy_mode", Core),
     ("pty_paste_clipboard_image", Client),
+    // The browser client's half of it: the picture comes with the call.
+    ("pty_paste_image", Core),
     ("pty_remove_view", Core),
     ("pty_resize", Core),
     ("pty_scrollback", Core),

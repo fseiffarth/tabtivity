@@ -85,6 +85,7 @@ import { UntestedTag } from "../common/UntestedTag";
 import { openProjectDialog } from "../../lib/projects/projectDialogEvent";
 import { sleepTabsAfterMs } from "../../lib/sleepWhenHidden";
 import { mobileAgentTmuxReady } from "../../lib/terminal/mobileTmuxReady";
+import { isServerClient } from "../../lib/transport/linkState";
 
 type Rect = PaneRegionRect;
 
@@ -294,7 +295,6 @@ function CenterPanelImpl() {
         .catch(() => seedBlob());
       return;
     }
-
     // Project context: restore the saved tab layout from disk (first visit this
     // session). `restoreProjectScope` owns every guard — no local_file, a scope
     // already initialized this session (in-memory state wins, so intentionally
@@ -373,7 +373,7 @@ function CenterPanelImpl() {
   // then re-detaches each, reopening the floating window (which attaches to the
   // now-live PTY). consumePendingRespawn clears the queue so it fires once.
   useEffect(() => {
-    if (!pendingRespawn || pendingRespawn.length === 0) return;
+    if (!pendingRespawn?.length || isServerClient()) return; // a browser keeps them docked, still tagged for the window
     const targets = consumePendingRespawn(scope);
     for (const t of targets) {
       // allowLastGroup: a restored popout may be the scope's only group (its

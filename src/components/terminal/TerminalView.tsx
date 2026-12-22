@@ -46,6 +46,7 @@ import { registerTerminal, unregisterTerminal } from "../../lib/terminal/termina
 import { copyText as writeClipboard, readClipboardText } from "../../lib/terminal/copyText";
 import { deliverDrop, insertIntoReader, pasteClipboardImage } from "../../lib/terminal/terminalDrop";
 import { isExternalFileDrag, parseDroppedFiles } from "../../lib/files/droppedFiles";
+import { isServerClient } from "../../lib/transport/linkState";
 import { clearPtyInput, writePtyInput } from "../../lib/terminal/terminalInput";
 import { registerScheduledAgentInput } from "../../lib/agents/scheduledAgentInput";
 import { watchTypedLanding } from "../../lib/agents/typedLanded";
@@ -2394,7 +2395,6 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
     }
     document.addEventListener("mouseup", onDocMouseUp);
     window.addEventListener("blur", onDocMouseUp);
-
     return () => {
       cancelled = true;
       aiWait.abort();
@@ -2840,7 +2840,7 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
       if (files.length === 0) {
         if (Array.from(e.dataTransfer.types ?? []).includes("Files")) {
           e.preventDefault();
-          toast("terminal.drop.noPath");
+          toast(isServerClient() ? "terminal.drop.browser" : "terminal.drop.noPath");
         }
         return;
       }

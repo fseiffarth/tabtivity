@@ -23,6 +23,8 @@ import { exportFileName, promptsMarkdown, sessionHtml, sessionMarkdown, trailPro
 import { projectIdOfScope } from "../../lib/terminal/ptyId";
 import { useProjectsStore } from "../../stores/projects";
 import { hostTabId } from "../../stores/tabs/tabLocation";
+import { isServerClient } from "../../lib/transport/linkState";
+import { saveToDevice } from "../../lib/transport/saveToDevice";
 
 /** The most entries one export reads: the backend's own cap
  * (`agent_transcript::MAX_LIMIT`). */
@@ -247,6 +249,13 @@ export function TerminalPromptStrip({
         : read.length
           ? promptsMarkdown(read, { words, use24h, truncated: session?.truncated })
           : promptsMarkdown(trailPrompts(trail), { words, use24h });
+      // A browser's export is the user's own file: saved on their device.
+      if (isServerClient()) {
+        const name = exportFileName(label, what);
+        saveToDevice(name, text);
+        setExportNote({ ok: true, text: t("terminal.promptStrip.downloaded", { name }) });
+        return;
+      }
       const path = await saveDialog({
         defaultPath: exportFileName(label, what),
         filters: what === "chat" ? [{ name: "HTML", extensions: ["html"] }] : [{ name: "Markdown", extensions: ["md"] }],

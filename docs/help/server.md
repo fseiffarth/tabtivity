@@ -58,6 +58,16 @@ source checkout builds a test server in a virtual machine in one command.
 - In the browser, "this computer" means the server: a file picker shows the
   server's files. A few actions need the computer you sit at (for example
   parking its windows); the browser says so instead of running them.
+- The browser is one window and one screen. **Present** a PDF or a slide deck
+  full screen in the page (the screen is kept awake; there is no separate
+  audience window), tabs stay docked instead of popping out, and printing goes
+  through the browser's own print dialog.
+- Pasting a picture into a terminal or chat takes it from your browser's
+  clipboard. Session exports and files in the global inbox download to the
+  device you are on; a project export stays on the server.
+- Controls that only make sense on the computer running the app (showing a
+  folder in its file manager, forwarding a port, dictation, local-models-only
+  privacy) are not shown.
 
 ## Agent messages, print requests and notes
 

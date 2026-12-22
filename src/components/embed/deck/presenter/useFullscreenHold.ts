@@ -12,6 +12,7 @@
 import { useEffect } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { PLATFORM } from "../../../../lib/platform";
+import { isServerClient } from "../../../../lib/transport/linkState";
 
 export function useFullscreenHold(enabled = true): void {
   useEffect(() => {
@@ -22,7 +23,8 @@ export function useFullscreenHold(enabled = true): void {
     let cancelled = false;
     void (async () => {
       try {
-        if (PLATFORM === "windows") {
+        // A browser page has no maximize, whatever OS the server runs.
+        if (PLATFORM === "windows" && !isServerClient()) {
           if (await win.isMaximized()) return;
           if (cancelled) return;
           await win.maximize();

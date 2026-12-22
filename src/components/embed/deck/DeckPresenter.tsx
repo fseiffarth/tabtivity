@@ -57,6 +57,7 @@ import { PresenterNextClip } from "./presenter/PresenterNextClip";
 import { PresenterClipControls } from "./presenter/PresenterClipControls";
 import { PresenterBar } from "./presenter/PresenterBar";
 import { PresenterHelp } from "./presenter/PresenterHelp";
+import { isServerClient } from "../../../lib/transport/linkState";
 
 export interface DeckPresenterProps {
   deck: Deck;
@@ -204,7 +205,11 @@ export function DeckPresenter({
         else if (cmd.what === "sound") {
           // M does nothing off a video stop.
           if (videoClip) setSoundFlip((f) => ({ at, on: f.at === at ? !f.on : true }));
-        } else link.toggle();
+        } else {
+          // The browser client's answer is a note in the notes column.
+          if (isServerClient()) setNotesOpen(true);
+          link.toggle();
+        }
         return;
       case "swapScreens":
         link.swapScreens();

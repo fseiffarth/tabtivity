@@ -21,6 +21,7 @@ import { useRemoteStatusStore } from "../../stores/remote/remoteStatus";
 import { ErrorNote } from "../common/ErrorNote";
 import { NAMES } from "../../lib/brand";
 import { CloseIcon } from "../common/icons/Icon";
+import { isServerClient } from "../../lib/transport/linkState";
 
 /**
  * "Export project…" — write one project into a single `.tabtivityproj` file that
@@ -481,6 +482,7 @@ export function ProjectExportDialog({
               })}
             </p>
             <p className="project-dialog-path">{report.path}</p>
+            {isServerClient() && <p className="settings-help">{t("transfer.savedOnServer")} <UntestedTag id="server.web.downloads" /></p>}
             {report.agentFiles > 0 && (
               <p className="settings-help">
                 {t("transfer.agentFilesExported", { count: String(report.agentFiles) })}
@@ -529,7 +531,7 @@ export function ProjectExportDialog({
             {report ? t("common.close") : t("common.cancel")}
           </button>
           {report ? (
-            <button type="button" onClick={revealBundle}>
+            !isServerClient() && <button type="button" onClick={revealBundle}>
               {t("transfer.showBundle")}
             </button>
           ) : (

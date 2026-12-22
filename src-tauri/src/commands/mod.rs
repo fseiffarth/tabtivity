@@ -44,6 +44,7 @@ pub mod markdown;
 pub mod markup_mcp;
 pub mod markups;
 pub mod model_speed;
+pub mod inbox_download;
 pub mod mobile_control;
 pub mod monitor;
 pub mod net_usage;
@@ -51,8 +52,6 @@ pub mod network;
 pub mod ollama;
 pub mod openvpn;
 pub mod os_clock;
-// Window/OS-only (`client`): not in the server daemon's build.
-#[cfg(feature = "desktop")]
 pub mod pdf_clip;
 pub mod pdf_markup;
 pub mod persist_lane;

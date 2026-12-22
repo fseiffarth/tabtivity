@@ -39,6 +39,7 @@ import { useSettingsStore } from "../../stores/settings";
 import { agentBinForId } from "../../lib/agents/agentClis";
 import { agentItemFor } from "../../lib/agents/prompt/newTab";
 import { buildStaticTabSpec } from "../../lib/tabs/newTabItems";
+import { isServerClient } from "../../lib/transport/linkState";
 
 interface Props {
   /** Owning project, or `null` in the root scope. */
@@ -492,7 +493,7 @@ export function DiskUsagePane({ projectId, projectCwd, tabKey, visible }: Props)
 
       {menu && (
         <ContextMenuPortal x={menu.x} y={menu.y} onClose={() => setMenu(null)}>
-          <button onClick={() => openExternally(menu.node)}>{t("fileBrowser.open")}</button>
+          {!(menu.node.is_dir && isServerClient()) && <button onClick={() => openExternally(menu.node)}>{t("fileBrowser.open")}</button>}
           <button onClick={() => revealInFiles(menu.node)}>{t("diskUsage.menuReveal")}</button>
           <button onClick={() => openAgentHere(menu.node)}>
             {t("diskUsage.menuAgentHere", { agent: defaultAgent.label })}{" "}

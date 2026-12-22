@@ -73,6 +73,7 @@ import { FloatingBanners } from "../../common/FloatingBanners";
 import { PageStrip } from "../../common/PageStrip";
 import { PrinterIcon } from "../../common/PrinterIcon";
 import { UntestedTag } from "../../common/UntestedTag";
+import { isServerClient } from "../../../lib/transport/linkState";
 import { ContextFilePicker } from "../ContextFilePicker";
 import { useProjectsStore } from "../../../stores/projects";
 import { resolveProjectDirectory } from "../../../types";
@@ -116,6 +117,7 @@ import { usePageJump } from "./usePageJump";
 import { PdfPageTools, usePageTurn } from "./PdfPageTools";
 import { usePdfLinks } from "./usePdfLinks";
 import { usePdfPresent } from "./usePdfPresent";
+import { PdfPresentOverlay } from "./PdfPresentOverlay";
 import { usePdfMetadata } from "./usePdfMetadata";
 import { usePdfReverseSearch } from "./usePdfReverseSearch";
 import { usePdfNotes } from "./usePdfNotes";
@@ -344,6 +346,7 @@ function PdfCanvas({
     makingDeck,
     openAsDeck,
     openPresentWindow,
+    inline: inlinePresent,
   } = usePdfPresent({ path, scope, tabKey, visiblePage, setError });
 
   /**
@@ -2139,6 +2142,7 @@ function PdfCanvas({
         >
           <PlayIcon /> {t("pdfViewer.fullscreenPresentBtn")}
         </button>
+        {isServerClient() && <UntestedTag id="server.web.present" />}
         <UntestedTag id="pdfViewer.7" />
         {deckEnabled && (
           <button
@@ -2659,6 +2663,7 @@ function PdfCanvas({
           onClose={() => setPickerOpen(false)}
         />
       )}
+      <PdfPresentOverlay inline={inlinePresent} />
     </div>
   );
 }

@@ -39,6 +39,7 @@ import { confirmReplaceUntracked } from "../../lib/gitLockstep";
 import { useDialogs } from "../common/PromptDialogs";
 import { BoxEmptyLine } from "../projects/BoxEmptyLine";
 import { CloseIcon, FolderIcon, GripIcon, HexagonIcon, MoreIcon, RefreshIcon } from "../common/icons/Icon";
+import { isServerClient } from "../../lib/transport/linkState";
 
 /**
  * THE project file view — the tree, the remote sync row and the Downloads
@@ -643,7 +644,7 @@ function BoxRootSection({
             setView(v);
             if (!expanded) onToggle();
           }}
-          onOpenFolder={pinned ? undefined : openFolder}
+          onOpenFolder={pinned || isServerClient() ? undefined : openFolder}
           onSettings={localFile && project ? () => setShowSettings(true) : undefined}
           source={remote && !pinned ? source : undefined}
           onSource={remote && !pinned ? setSource : undefined}

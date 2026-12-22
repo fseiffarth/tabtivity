@@ -13,6 +13,7 @@ import { IS_WINDOWS } from "../platform";
 import { forwardedUrl, type ServerTarget } from "../terminal/serverUrls";
 import type { ProjectEntry } from "../../types";
 import { openExternalUrl } from "../externalLinks";
+import { isServerClient } from "../transport/linkState";
 
 /** One row of the backend's registry (`ForwardRow`): no paths, no tokens. */
 export interface PortForwardRow {
@@ -44,8 +45,9 @@ interface Opened {
   reused: boolean;
 }
 
-/** The OS can forward (a ControlMaster); Windows waits for phase 1b. */
-export const PORT_FORWARD_SUPPORTED = !IS_WINDOWS;
+/** The OS can forward (a ControlMaster); Windows waits for phase 1b. A browser
+ *  client's loopback is not the server's, so it cannot at all. */
+export const PORT_FORWARD_SUPPORTED = !IS_WINDOWS && !isServerClient();
 
 /** What a forward needs to name: where in which project, and what to open. */
 export interface ForwardTarget {
@@ -138,7 +140,7 @@ export async function forwardAndOpen(opts: {
   open?: boolean;
 }): Promise<number | null> {
   if (!PORT_FORWARD_SUPPORTED) {
-    opts.notify(translateNow("portForward.error.unsupportedOs", { detail: "" }));
+    opts.notify(translateNow(isServerClient() ? "portForward.error.browser" : "portForward.error.unsupportedOs", { detail: "" }));
     return null;
   }
   if (!forwardConfirmed(opts.target) && !(await opts.confirm())) return null;

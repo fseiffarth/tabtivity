@@ -280,6 +280,7 @@ const USER_CONFINED: &[(&str, &str, Kind)] = &[
     ("list_dir_all", "path", Picker),
     ("list_dirs", "path", Picker),
     // ── Absolute local paths ────────────────────────────────────────────
+    ("run_script_detached", "cwd", UserPathOpt),
     ("agent_session_export_write", "path", UserPath),
     ("calendar_read_ics", "path", UserPath),
     ("calendar_write_ics", "path", UserPath),
@@ -443,6 +444,8 @@ const USER_CONFINED: &[(&str, &str, Kind)] = &[
     ("set_project_panel_prefs", "localFile", LocalFile),
     ("workspace_sync", "localFile", LocalFileOpt),
     // ── Confined by the body ────────────────────────────────────────────
+    // `confine_project_path` against the named project, before it runs.
+    ("run_script_detached", "scriptPath", BodyConfined),
     // Viewer I/O by absolute path, scoped to the viewer's project
     // (`open_confined` / `confine_project_path` /
     // `sqlite::confine`; a remote project's path is held to its remote root).
@@ -862,12 +865,6 @@ mod tests {
         "write_file_bytes",
         // A raw answer too: `web_client` sends it as a binary frame.
         "print_mcp_pdf",
-        // `commands/pdf_clip.rs`: `State<PdfClipboard>`, a singleton the core
-        // state does not manage yet.
-        "pdf_clip_get",
-        "pdf_clip_set",
-        // `commands/apps.rs`: the core half of a mixed file (P3 splits it).
-        "run_script_detached",
         "mail_attach_pick",
         "mail_pgp_import_pick",
         "mail_contacts_import",

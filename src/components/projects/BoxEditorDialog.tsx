@@ -22,6 +22,7 @@ import { MOBILE_ACCESS_KEY, MOBILE_DEVICES_KEY } from "../../lib/brand";
 import { useLocalSessionBackendOn } from "../../lib/terminal/localSessions";
 import { boxColor, isBoxColor } from "../../lib/theme/boxColor";
 import { projectHostKind } from "../../lib/projectTabHost";
+import { isServerClient } from "../../lib/transport/linkState";
 
 /**
  * The box sheet — everything about one box: its name (checked as you type),
@@ -291,9 +292,11 @@ function BoxSheet({ box, onClose }: { box: ProjectBox; onClose: () => void }) {
               {box.folder ? (
                 <>
                   <code className="box-editor-folder-path" title={box.folder}>{box.folder}</code>
-                  <button type="button" className="box-editor-open" onClick={openFolder} title={t("projectFilesView.openInFileManagerTitle")}>
-                    {t("boxEditor.folderOpen")}
-                  </button>
+                  {!isServerClient() && (
+                    <button type="button" className="box-editor-open" onClick={openFolder} title={t("projectFilesView.openInFileManagerTitle")}>
+                      {t("boxEditor.folderOpen")}
+                    </button>
+                  )}
                 </>
               ) : (
                 <span className="box-editor-folder-none">{t("boxEditor.folderNone")}</span>
