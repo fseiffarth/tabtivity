@@ -25,7 +25,13 @@ fn env_of(pairs: &[(&str, &str)]) -> HashMap<String, String> {
 fn shell_tab_uses_default_login_shell_and_options() {
     // No target command → bare new-session (tmux's default login shell) so the
     // shell survives a typed command's completion; options chained after `;`.
-    let args = local_tmux_args_with(concat!(crate::app_slug!(), "-abc"), "", &[], &HashMap::new(), false);
+    let mut args = local_tmux_args_with(concat!(crate::app_slug!(), "-abc"), "", &[], &HashMap::new(), false);
+    // The leftovers of an earlier build go first, before the session is made.
+    let start = args.iter().position(|a| a == "set-environment").unwrap();
+    let cleared: Vec<String> = args.drain(start..start + 5 * stale_global_env().len()).collect();
+    for (name, chunk) in stale_global_env().iter().zip(cleared.chunks(5)) {
+        assert_eq!(chunk, ["set-environment", "-g", "-u", name, ";"]);
+    }
     assert_eq!(
         args,
         vec![
@@ -1064,4 +1070,49 @@ fn a_restamp_names_the_exact_session() {
         mcp_restamp_args("s-1", STAMP),
         ["set-option", "-t", "=s-1:", crate::services::root_mcp::root_mcp_mark::OPTION, STAMP]
     );
+}
+
+/// A fenced tab that starts the server leaves nothing of its own in the global
+/// environment, and what an earlier build's client left there is dropped: a
+/// later shell tab saw `AGENT_FENCE` and ran a typed CLI unfenced.
+#[cfg(unix)]
+#[test]
+fn a_later_shell_tab_inherits_nothing_of_the_fenced_tab_that_started_the_server() {
+    if !tmux_available() || !tmux_supports_session_env() {
+        crate::test_util::skip_or_fail("tmux", "tmux 3.2 or newer not installed");
+        return;
+    }
+    let socket = format!(concat!(crate::app_slug!(), "-test-global-{}"), std::process::id());
+    let dir = tempfile::tempdir().unwrap();
+    let tmux = |args: &[&str]| {
+        std::process::Command::new("tmux").args(["-L", &socket, "-f", "/dev/null"]).args(args).output().unwrap()
+    };
+    let fence = crate::app_env!("AGENT_FENCE");
+    let slice = crate::services::hook_shell::LIVE_SLICE_ENV;
+    let mut fenced = detached_fixture(concat!(crate::app_slug!(), "-p--agent-g"), &dir.path().to_string_lossy());
+    fenced.cmd = "sh".into();
+    fenced.args = vec!["-c".into(), "sleep 30".into()];
+    fenced.env.insert(fence.into(), "1".into());
+    fenced.env.insert(slice.into(), "p".into());
+    fenced.env.insert("HOME".into(), dir.path().to_string_lossy().into_owned());
+    let first = spawn_detached_with(&fenced, Some(&socket));
+    let global = |tmux: &dyn Fn(&[&str]) -> std::process::Output| {
+        String::from_utf8_lossy(&tmux(&["show-environment", "-g"]).stdout).into_owned()
+    };
+    let after_first = global(&tmux);
+    let own = tmux(&["show-environment", "-t", fenced.tmux_session.as_deref().unwrap(), fence]);
+    // The leftovers of an older build, then a shell tab.
+    tmux(&["set-environment", "-g", fence, "1"]);
+    tmux(&["set-environment", "-g", slice, "p"]);
+    let shell = detached_fixture(concat!(crate::app_slug!(), "-p--shell-g"), &dir.path().to_string_lossy());
+    let second = spawn_detached_with(&shell, Some(&socket));
+    let after_second = global(&tmux);
+    tmux(&["kill-server"]);
+    first.unwrap();
+    second.unwrap();
+    assert_eq!(String::from_utf8_lossy(&own.stdout).trim(), format!("{fence}=1"), "the session has its own");
+    let home = format!("HOME={}", dir.path().display());
+    for env in [after_first, after_second] {
+        assert!(!env.contains(fence) && !env.contains(slice) && !env.lines().any(|l| l == home), "{env}");
+    }
 }
