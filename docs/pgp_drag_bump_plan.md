@@ -1,11 +1,11 @@
 # pgp 0.23 and upstream drag 2.2.0 — plan
 
-**Status: in progress since 2026-12-22** (plan of 2026-12-20, written against
-develop `bdcc8da5d`). Nothing was run live. Results go to
+**Status: landed on develop 2026-12-22, not live-tested** (plan of 2026-12-20,
+written against develop `bdcc8da5d`). The user's checks are at the end. Results go to
 `docs/pgp_drag_bump_handoff.md`. Line numbers below are for `bdcc8da5d`; if a
 file moved, find the quoted text.
 
-The user answered both blocking questions on 2026-12-20: land pgp 0.23 now, and accept its pre-release pins (see "Blocking questions for the user"). Implementation waits for the user's go.
+The user answered both blocking questions on 2026-12-20: land pgp 0.23 now, and accept its pre-release pins (see "Blocking questions for the user"). The user gave the go on 2026-12-22.
 
 ## Why
 
