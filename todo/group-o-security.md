@@ -1796,12 +1796,16 @@ are fixed (2026-11-30). Order: the two high gaps, then by severity.
     `resolve_tex_root`, `auto_engine`, `scan_tex_includes`,
     `detect_engine_hint`; `synctex_edit` returns only paths inside the
     scope's roots (gap 128, medium).
-    - [ ] 🤖 Automated test — a `.tex` linked to `/dev/zero` opens with an
-      error, not a growing read.
+    Fixed 2026-12-22, not live-verified (`docs/threat_model.md` row 128).
+    - [x] 🤖 Automated test — `commands/tex/source/tests.rs`, `synctex.rs`
+      `reverse_search_drops_a_source_outside_the_roots`.
 2459. **Refuse network paths a `.tex` names before any canonicalize or
     stat.** `magic_root`, the include walk, the engine-hint scan;
     `open_confined` checks roots lexically first (gap 129, medium on
     Windows).
+    Mostly done 2026-12-22 (row 129): the names a source gives are refused by
+    their spelling. Open: `open_confined` lexically first, and a link inside a
+    project that leads to a network path.
     - [ ] 🤖 Automated test
 2460. **File-tree operations act through a held parent handle.** Delete,
     rename, move, create and `write_confined`; a link is removed as a link
@@ -1816,7 +1820,9 @@ are fixed (2026-11-30). Order: the two high gaps, then by severity.
     - [ ] 🤖 Automated test
 2462. **`watch_dir` off the main thread, with the bounded reader.** A FIFO at
     the `.git` pointer or `commondir` freezes every window (gap 133, medium).
-    - [ ] 🤖 Automated test
+    Fixed 2026-12-22, not live-verified (`docs/threat_model.md` row 133).
+    - [x] 🤖 Automated test — `fs_watch.rs` `a_planted_fifo_never_blocks_the_watch`,
+      `an_unwatch_during_the_setup_leaves_no_watcher`.
 2463. **Share only the login record of a credentials file.** Claude's file
     also holds MCP OAuth tokens (gap 134, medium); logins are adopted with no
     real account guard and three CLIs' files may carry an endpoint (gap 135).
@@ -1834,8 +1840,9 @@ are fixed (2026-11-30). Order: the two high gaps, then by severity.
 2466. **Markdown renderer: a linear heading split, a nesting cap, an error
     boundary around the Chat's answers.** One line hangs the window; deep
     quotes unmount the UI (gap 138, medium).
-    - [ ] 🤖 Automated test — timing tests for the heading, `$$`, link-label
-      and URL patterns.
+    Fixed 2026-12-22, not live-verified (`docs/threat_model.md` row 138).
+    Open: `inert` on very many tiny elements.
+    - [x] 🤖 Automated test — `MarkdownHostile.test.ts`.
 2467. **Finish gap 114.** Accept a `file://` reference only with a matching
     `Files` entry; `pty_drop_files` refuses fence-hidden roots and opens with
     no link followed; the SSH copy is removed when the tab ends (gap 139).
@@ -2123,9 +2130,11 @@ found 58, 70 and 141 narrower.
     builder (tabs, one-shots, the probe and install fences); the comment in
     `ssh_exec.rs` that says fenced tabs get their own `/tmp` is corrected
     (gap 175, high on macOS if confirmed; closes most of 176).
-    - [ ] 🤖 Automated test — no Seatbelt profile allows a read or write
-      under the control folder (the twin of the Linux "no fence mount names
-      it" test).
+    Written 2026-12-22, no Mac has run it (row 175). Before a release the
+    macOS CI run must be green: it parses the new `file-link` rule.
+    - [x] 🤖 Automated test — `seatbelt_tests.rs`
+      `a_tabs_and_a_one_shots_profile_keep_the_ssh_folder_out_of_reach`; on
+      macOS `the_ssh_control_folder_cannot_be_read_moved_linked_or_reached`.
     - [ ] 🖐️ Manual test — on a Mac, from an agent tab: `mv` and `ln` of a
       `cm-*` socket out of the folder are refused. Run it before the fix
       too: it settles whether 175 and 176 are real.
@@ -2142,8 +2151,9 @@ found 58, 70 and 141 narrower.
     socket's device and inode with the ones recorded when ssh bound it; a
     link or a replaced socket is refused and the forward closed (gap 176,
     medium on macOS).
-    - [ ] 🤖 Automated test — a socket renamed onto the forward's path, and
-      a link there, get no request and no key.
+    Fixed 2026-12-22, not live-verified (`docs/threat_model.md` row 176).
+    - [x] 🤖 Automated test — `a_replaced_socket_gets_no_request_and_no_key` (the
+      relay and the app's own client).
 2511. **A held dialog needs a draft in the box.** The "Send or clear your
     message to answer" footer lifts the input-box rule only when the box
     below shows a draft and the footer sits directly above the box's top
@@ -2180,8 +2190,9 @@ found 58, 70 and 141 narrower.
     match in the last 4 KiB, scans back to the word's start and takes only a
     task id of the fixed shape; `claude_changes` uses hash sets and caps the
     listed paths before the merge (gap 182, low).
-    - [ ] 🤖 Automated test — 1 MiB of each hostile shape reads in under a
-      second.
+    Fixed 2026-12-22, not live-verified (`docs/threat_model.md` row 182).
+    - [x] 🤖 Automated test — `agent_transcript/steps/tests.rs`,
+      `agent_changes/scan_tests.rs`.
 2517. **The dev window names its server by address.** `devUrl` and vite's
     `server.host` on the literal `127.0.0.1`; `guard-single-instance.sh`
     probes both families and refuses any holder; `server.fs.deny` for
@@ -2211,6 +2222,56 @@ found 58, 70 and 141 narrower.
     components, the phone's and the desktop's Mark up components (unread
     for the second week), `src/components/models/*`, `markup_mcp.rs` past
     line 1340, and #2508's list.
+
+### Threat-model recheck follow-ups (2026-12-22)
+
+From the review of the code since the last recheck (`307dbca31..9899bd44a`),
+in `docs/threat_model.md` ("Gaps found 2026-12-22", gaps 184–188) and its
+evidence file `docs/threat_recheck_2026_12_22_handoff.md`. Read from the code
+with synthetic checks by one reader; nothing was run live; none is fixed. The
+same review widened gap 29 (#2520 here), gap 155 (#2523 and #2524 here, with
+#2483) and gap 182 (#2521 here, with #2516).
+
+2520. **"Show full output" reads within a limit.** `step_output` opens the
+    transcript with `home_io::open_regular`, reads back from the end within a
+    fixed budget and skips a line over a cap instead of holding it; the copy
+    of a remote conversation takes the same path (gap 186, medium).
+    Fixed 2026-12-22, not live-verified (`docs/threat_model.md` row 186).
+    - [x] 🤖 Automated test — `agent_transcript/steps/tests.rs`.
+2521. **Linear Diffs and Gemini reads.** `names_file` looks at the first few
+    KiB of the command and finds a word's start once; `claude_command_of` and
+    the Gemini message lookups go by an index of ids (gap 187, low). Belongs
+    with #2516.
+    Fixed 2026-12-22, not live-verified (`docs/threat_model.md` row 187).
+    Copilot's diff sections had the same fault and went with it.
+    - [x] 🤖 Automated test — `agent_changes/scan_tests.rs`,
+      `google_chat/replay_tests.rs`.
+2522. **An HTML page on the phone reaches only what was approved.** The policy
+    names the approved hosts instead of all of `https:`; the sheet says that a
+    page can still open addresses; decide whether pages get an address of
+    their own (gap 184, low).
+    - [ ] 🤖 Automated test — the served policy holds the approved hosts and
+      no bare `https:`.
+    - [ ] 🖐️ Manual test — a page opened without network tries to navigate to
+      an outside address, in the phone's browser.
+2523. **Naming a page's hosts is linear.** `outsideHosts` scans once, or stops
+    at a cap and says it could not check the rest (gap 185, low).
+    - [ ] 🤖 Automated test — 1 MiB of each hostile shape in under a second.
+2524. **Linear deck parsers.** `latexToPlain` patterns that cannot cross the
+    next `\item[`, one line index for `framesIn`, a cap on the `alignLines`
+    table with matching by order above it (gap 188, low).
+    - [ ] 🤖 Automated test — 1 MiB of each hostile shape in under a second;
+      10,000 slides on 10,000 pages stays within the cap.
+2525. **Hardening from the 2026-12-22 recheck** (handoff, "Hardening notes"):
+    `disk_usage_clear_agent_sessions` refuses while a tab of that CLI is open;
+    `deck::save` closes the window before its write; the wake count in the
+    `TabMessagesHost.tsx` comment and the socket mount in
+    `docs/tab_coordination_plan.md` §8 match the code.
+    - [ ] 🤖 Automated test
+2526. **Read what the 2026-12-22 recheck left unread** (handoff, "Coverage
+    limits"), first: `threemf.ts` and the rest of `shared/model3d`, the deck
+    components, `ImageAnnotator.tsx`, the Reader's file groups,
+    `MobileBridgeHost.tsx`, and #2519's list. One reader, no second pass.
 
 ### Safe for everyone — non-expert users (2026-09-24)
 
