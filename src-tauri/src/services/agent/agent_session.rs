@@ -330,27 +330,10 @@ pub(crate) fn codex_session_exists_in<'a>(
     live_in_store || codex_session_log(root, uuid).is_some()
 }
 
-/// The rollout log behind [`codex_session_exists`], when there is one.
+/// The rollout log behind [`codex_session_exists`], when there is one: the one
+/// the thread goes on in, after a way back to an earlier prompt.
 pub(crate) fn codex_session_log(root: &std::path::Path, uuid: &str) -> Option<PathBuf> {
-    fn walk(dir: &std::path::Path, uuid: &str, depth: u8) -> Option<PathBuf> {
-        if depth > 5 {
-            return None;
-        }
-        for entry in std::fs::read_dir(dir).ok()?.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                if let Some(found) = walk(&path, uuid, depth + 1) {
-                    return Some(found);
-                }
-            } else if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                if name.ends_with(".jsonl") && name.contains(uuid) {
-                    return Some(path);
-                }
-            }
-        }
-        None
-    }
-    walk(root, uuid, 0)
+    crate::services::codex_segments::current_rollout(root, uuid)
 }
 
 /// Resolve a Claude tab's session args at spawn so it (re)attaches to the right
@@ -1086,10 +1069,11 @@ pub(crate) fn read_conversation_tail_from(
     budget: u64,
     from: u64,
 ) -> Option<(String, bool)> {
-    use std::io::{BufRead, BufReader, Seek, SeekFrom};
+    use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
     let start = conversation_tail_start(file, len, budget)?.max(from);
     file.seek(SeekFrom::Start(start)).ok()?;
-    let mut reader = BufReader::new(file);
+    // Not past `len`: of an older Codex rollout only that much still holds.
+    let mut reader = BufReader::new(file.take(len.saturating_sub(start)));
     let mut line = Vec::new();
     let mut text = String::new();
     if start > from {

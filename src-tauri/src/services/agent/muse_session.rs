@@ -5,7 +5,8 @@
 //! Muse chooses its session ids (UUIDv7, so they sort by start time) and
 //! files each as `~/.local/share/muse/sessions/<y>/<m>/<d>/<id>/session.jsonl`
 //! in the tab's agent home, an append-only log of records. A resume appends to
-//! the same file. What is read: the `metadata` record's `workspace_root`
+//! the same file; a `/rewind` begins a session of its own, whose log opens with
+//! the turns it kept ([`kept_turn`]). What is read: the `metadata` record's `workspace_root`
 //! (the folder the session began in: Muse's `resume --last` looks for that
 //! exact folder, not the git root), a top-level `run` whose event `started`
 //! with a `prompt` (the user's turn) and `assistant_message_committed` text
@@ -145,11 +146,15 @@ fn bounded(file: &HomeFile, cap: u64) -> Option<String> {
 }
 
 /// The folder a session began in: its `metadata` record's `workspace_root`.
+/// A branch's comes after the conversation it kept, however long that is.
 fn workspace_of(session: &Session) -> Option<String> {
     let file = session.log()?.open_read()?;
     let mut reader = BufReader::new(file.take(HEAD_BYTES));
     let mut line = String::new();
     while reader.read_line(&mut line).ok()? > 0 {
+        if line.contains("\"session.fork.created\"") {
+            reader.get_mut().set_limit(MAX_BYTES);
+        }
         if line.contains("\"workspace_root\"") {
             let value: Value = serde_json::from_str(&line).ok()?;
             let payload = value.get("payload")?;
@@ -190,7 +195,7 @@ struct Turn {
 
 /// What a record that [`turns`] reads holds; most records are runtime
 /// chatter, parsed only when a line holds one of these.
-const TURN_MARKS: &[&str] = &["\"prompt\"", "assistant_message_committed", "\"model_id\""];
+const TURN_MARKS: &[&str] = &["\"prompt\"", "assistant_message_committed", "\"model_id\"", "\"run_retracted\""];
 
 /// A record of the session `id`'s own stream, with its time (epoch ms). A
 /// partial last append, or a damaged line, is `None`.
@@ -199,6 +204,20 @@ fn own_record(line: &str, id: &str) -> Option<(Value, Option<i64>)> {
     if record.get("stream").and_then(|s| s.get("id")).and_then(Value::as_str) != Some(id) { return None; }
     let at = record.get("recorded_at").and_then(Value::as_i64).map(|us| us / 1000);
     Some((record, at))
+}
+
+/// A turn that a branch (`/rewind`, `/fork`) kept from the session it left, as
+/// its log's `session.fork.turn` records hold it: the prompt and the answer,
+/// each with the time it had there (1.5.1; tool calls are not kept).
+fn kept_turn(record: &Value) -> Option<[Turn; 2]> {
+    if record.get("payload_type").and_then(Value::as_str) != Some("session.fork.turn") { return None; }
+    let turn = record.get("payload")?.get("turn")?;
+    let part = |role, key: &str, time: &str| Turn {
+        role,
+        text: turn.get(key).and_then(Value::as_str).unwrap_or_default().to_string(),
+        at: turn.get("source").and_then(|s| s.get(time)).and_then(Value::as_i64).map(|us| us / 1000),
+    };
+    Some([part("prompt", "prompt", "started_recorded_at"), part("answer", "answer", "answer_recorded_at")])
 }
 
 /// The model a record names, if it names one.
@@ -210,9 +229,15 @@ fn model_of(payload: &Value) -> Option<String> {
 fn turns(raw: &str, id: &str) -> (Vec<Turn>, Option<String>) {
     let mut turns = Vec::new();
     let mut model = None;
+    // Where the run going on began: an Esc before any output takes it back.
+    let mut run_start = 0;
     for line in raw.lines() {
         if !TURN_MARKS.iter().any(|mark| line.contains(mark)) { continue; }
         let Some((record, at)) = own_record(line, id) else { continue };
+        if let Some(kept) = kept_turn(&record) {
+            turns.extend(kept);
+            continue;
+        }
         let Some(payload) = record.get("payload") else { continue };
         if let Some(found) = model_of(payload) {
             model = Some(found);
@@ -221,6 +246,7 @@ fn turns(raw: &str, id: &str) -> (Vec<Turn>, Option<String>) {
         let Some(event) = payload.get("event") else { continue };
         match event.get("kind").and_then(Value::as_str) {
             Some("started") => {
+                run_start = turns.len();
                 if let Some(text) = event.get("prompt").and_then(Value::as_str) {
                     turns.push(Turn { role: "prompt", text: text.to_string(), at });
                 }
@@ -230,6 +256,7 @@ fn turns(raw: &str, id: &str) -> (Vec<Turn>, Option<String>) {
                     turns.push(Turn { role: "answer", text: text.to_string(), at });
                 }
             }
+            Some("run_retracted") => turns.truncate(run_start),
             _ => {}
         }
     }
@@ -375,6 +402,10 @@ fn chat_entries(raw: &str, id: &str) -> (Vec<TranscriptEntry>, Option<String>) {
     for line in raw.lines() {
         if !TURN_MARKS.iter().chain(STEP_MARKS).any(|mark| line.contains(mark)) { continue; }
         let Some((record, at)) = own_record(line, id) else { continue };
+        if let Some(kept) = kept_turn(&record) {
+            entries.extend(kept.into_iter().filter_map(|t| transcript_entry(t.role, &t.text, t.at.map(crate::services::prompt_blame::epoch_ms_to_iso))));
+            continue;
+        }
         let Some(payload) = record.get("payload") else { continue };
         if let Some(found) = model_of(payload) {
             model = Some(found);
@@ -384,8 +415,8 @@ fn chat_entries(raw: &str, id: &str) -> (Vec<TranscriptEntry>, Option<String>) {
         let stamp = at.map(crate::services::prompt_blame::epoch_ms_to_iso);
         match body.get("kind").and_then(Value::as_str) {
             Some("started") if run => {
+                (turn_start, ended) = (entries.len(), false);
                 if let Some(text) = body.get("prompt").and_then(Value::as_str) {
-                    (turn_start, ended) = (entries.len(), false);
                     entries.extend(transcript_entry("prompt", text, stamp));
                 }
             }
@@ -395,6 +426,11 @@ fn chat_entries(raw: &str, id: &str) -> (Vec<TranscriptEntry>, Option<String>) {
                 }
             }
             Some("terminal") if run => ended = true,
+            // The prompt went back into the input box, unanswered.
+            Some("run_retracted") if run => {
+                entries.truncate(turn_start);
+                open.retain(|_, call| call.index < turn_start);
+            }
             Some("assistant_tool_calls_committed") => {
                 for call in body.get("tool_calls").and_then(Value::as_array).into_iter().flatten() {
                     let args = call_args(call);
@@ -536,8 +572,10 @@ fn tab_session<'a>(found: &'a [Session], since: Option<i64>, own: Option<&Record
 /// The tab's chat in `directory`: see [`tab_session`]. `steps`: the chats'
 /// read, with tool calls and reasoning.
 pub fn transcript(home: &Path, directory: &str, since: Option<i64>, own: Option<&Recorded>, version: Option<&str>, limit: usize, steps: bool) -> AgentTranscript {
-    let found = folder_sessions(home, directory);
-    let read = match tab_session(&found, since, own) {
+    // A noted record names the session: only its log's head is read.
+    let noted = own.filter(|own| own.noted).and_then(|own| folder_session(home, directory, &own.id));
+    let found = if noted.is_some() { Vec::new() } else { folder_sessions(home, directory) };
+    let read = match noted.as_ref().or_else(|| tab_session(&found, since, own)) {
         Some(session) => read(session, &format!("{since:?}:{own:?}"), version, limit, steps),
         None => Some(empty(format!("muse:new:{}:{since:?}:{limit}", crate::digest::sha256_hex(directory.as_bytes())), version)),
     };
@@ -867,6 +905,60 @@ mod tests {
         let running: Vec<bool> = read.entries.iter().map(|e| e.running).collect();
         assert_eq!(running, [false, false, false, false, false, false, false, false, true]);
         assert!(read.entries.iter().all(|e| !e.error));
+    }
+
+    /// A branch's log as Muse 1.5.1 writes it after `/rewind` (trimmed): the
+    /// kept conversation comes before the `metadata` record, and `own` after.
+    fn branch_log(id: &str, root: &str, kept: &[(&str, &str)], prefix: &str, own: &[(&str, &str)]) -> String {
+        let record = |sequence: usize, kind: &str, payload: Value| {
+            serde_json::json!({"schema_version": 1, "stream": {"kind": "session", "id": id}, "sequence": sequence,
+                "record_type": kind, "payload_type": kind, "payload": payload}).to_string()
+        };
+        let mut lines = vec![
+            record(1, "session.fork.created", serde_json::json!({"fork_session_id": id, "source_session_id": ID, "fork": {"kind": "conversation_rewind"}})),
+            record(2, "session.fork.model_prefix", serde_json::json!({"model_messages": [{"role": "user", "content": [{"kind": "text", "text": prefix}]}]})),
+        ];
+        for (n, (prompt, answer)) in kept.iter().enumerate() {
+            let us = 1794425194166373_i64 + n as i64 * 1_000_000;
+            lines.push(record(3 + n, "session.fork.turn", serde_json::json!({"turn_index": n, "turn": {"prompt": prompt, "answer": answer,
+                "source": {"run_id": "r", "started_recorded_at": us, "answer_recorded_at": us + 500, "finished_recorded_at": us + 900}}})));
+        }
+        lines.join("\n") + "\n" + log(id, root, own).trim_start_matches("{}\n")
+    }
+
+    #[test]
+    fn a_branch_shows_the_turns_it_kept_at_their_own_times_then_its_own() {
+        let home = tempfile::tempdir().unwrap();
+        let root = "/work/p";
+        put(home.path(), ID, &log(ID, root, &[("one", "first"), ("two", "second"), ("three", "third")]));
+        // A long conversation: the folder is past what other logs are read for it.
+        put(home.path(), OTHER, &branch_log(OTHER, root, &[("one", "first")], &"x".repeat(HEAD_BYTES as usize + 10), &[("edited two", "again")]));
+        let shape = |read: &AgentTranscript| read.entries.iter().map(|e| (e.kind.clone(), e.text.clone())).collect::<Vec<_>>();
+        let expected = [("prompt", "one"), ("answer", "first"), ("prompt", "edited two"), ("answer", "again")].map(|(k, t)| (k.to_string(), t.to_string()));
+        let own = Recorded { id: OTHER.to_string(), at: 0, noted: true };
+        for steps in [false, true] {
+            let branch = transcript(home.path(), root, None, Some(&own), None, 50, steps);
+            assert_eq!(shape(&branch), expected);
+            let source = chat(home.path(), root, ID, None, 50, steps);
+            assert_eq!(branch.entries[..2].iter().map(|e| &e.at).collect::<Vec<_>>(), source.entries[..2].iter().map(|e| &e.at).collect::<Vec<_>>());
+            assert_eq!(source.entries.len(), 6);
+        }
+        assert!(folder_chat(home.path(), root, OTHER));
+    }
+
+    #[test]
+    fn a_prompt_esc_handed_back_is_no_turn() {
+        let run = |event: Value| serde_json::json!({"stream": {"kind": "session", "id": ID}, "payload": {"kind": "run", "run_id": "s", "event": event}}).to_string();
+        let raw = log(ID, "/work/p", &[("one", "first")])
+            + &[
+                run(serde_json::json!({"kind": "started", "prompt": "taken back"})),
+                run(serde_json::json!({"kind": "terminal", "terminal": "cancelled", "reason": "cancelled during model step"})),
+                run(serde_json::json!({"kind": "run_retracted", "reason": "no_output_interrupt_restore", "retracted_prompt_sequence": 1})),
+                run(serde_json::json!({"kind": "started", "prompt": "two"})),
+            ].join("\n");
+        let texts = ["one", "first", "two"];
+        assert_eq!(turns(&raw, ID).0.iter().map(|t| t.text.as_str()).collect::<Vec<_>>(), texts);
+        assert_eq!(chat_entries(&raw, ID).0.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(), texts);
     }
 
     #[test]

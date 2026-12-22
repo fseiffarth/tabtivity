@@ -15,7 +15,9 @@
 //! flocks `.session.lock` beside it; `/clear` and `resume <id>` move both to
 //! the new session) and carries the tab's launch id in its environment
 //! ([`holders::tab_open_files`]): the link of that descriptor is the log's
-//! path. A subagent's log (`<id>/subagent/<n>/session.jsonl`) does not have
+//! path. After `/rewind` or `/fork` it holds the log it left as well (1.5.1):
+//! the branch's log names the session it came from in its first record
+//! ([`branch_source`]), and the tab moves on to it. A subagent's log (`<id>/subagent/<n>/session.jsonl`) does not have
 //! the shape and is not taken. With no such process (it exited, or the host
 //! has no `/proc`) the session found before stays; with none found yet, the
 //! newest session of the tab's folder (its `metadata` record's
@@ -58,6 +60,10 @@ const HEAD_BYTES: usize = 32 * 1024;
 /// The most folders one search lists, and the most logs it opens.
 const MAX_LISTINGS: usize = 40;
 const MAX_HEADS: usize = 16;
+/// The most of a branch's first record read for the session it came from, and
+/// the most held logs looked into per search.
+const BRANCH_BYTES: usize = 8 * 1024;
+const MAX_BRANCHES: usize = 16;
 /// The host's clock against this machine's: a session found by folder counts
 /// as begun after the tab opened when it is not older by more than this.
 const SKEW_MS: i64 = 120_000;
@@ -122,6 +128,25 @@ fn session_log(target: &str) -> Option<Found> {
 /// already when it is still held, else the last descriptor's.
 fn choose(found: Vec<Found>, known: Option<&Found>) -> Option<Found> {
     known.filter(|known| found.contains(known)).cloned().or_else(|| found.into_iter().next_back())
+}
+
+/// The session a branch's log came from: the `source_session_id` of the
+/// `session.fork.created` record it opens with. None for any other log.
+fn branch_source(head: &[u8]) -> Option<String> {
+    let line = head.split(|b| *b == b'\n').next()?;
+    let value = serde_json::from_slice::<serde_json::Value>(line).ok()?;
+    (value.get("payload_type")?.as_str()? == "session.fork.created")
+        .then(|| value.get("payload")?.get("source_session_id")?.as_str().map(str::to_string))?
+}
+
+/// `from`'s newest branch among `sources` (a held session and the one it came
+/// from), or that one's, and so on; `from` itself when it has none.
+fn latest_branch(from: Found, mut sources: Vec<(Found, String)>) -> Found {
+    let mut at = from;
+    while let Some(next) = (0..sources.len()).filter(|i| sources[*i].1 == at.id).max_by(|a, b| sources[*a].0.id.cmp(&sources[*b].0.id)) {
+        at = sources.swap_remove(next).0;
+    }
+    at
 }
 
 /// When the session began (epoch ms): a UUIDv7's leading 48 bits.
@@ -249,8 +274,15 @@ async fn find_session(sftp: &Sftp, tab: &HostTab<'_>, sessions: &str, every: Dur
         if let Some(targets) = holders::tab_open_files(sftp, tab.launch_id).await {
             state.pinned = true;
             let found: Vec<Found> = targets.iter().filter_map(|target| session_log(target)).collect();
-            if let Some(found) = choose(found, state.session.as_ref()) {
-                set_session(state, found, root).await;
+            if let Some(at) = choose(found.clone(), state.session.as_ref()) {
+                let mut sources = Vec::new();
+                for held in found.into_iter().filter(|held| held.id > at.id).take(MAX_BRANCHES) {
+                    let head = crate::services::sftp::read_range_on(sftp, &held.log, 0, BRANCH_BYTES).await;
+                    if let Some(source) = head.ok().as_deref().and_then(branch_source) {
+                        sources.push((held, source));
+                    }
+                }
+                set_session(state, latest_branch(at, sources), root).await;
             }
         }
     }

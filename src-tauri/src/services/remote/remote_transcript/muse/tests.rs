@@ -39,6 +39,27 @@ fn a_process_keeps_its_session_while_it_holds_it() {
 }
 
 #[test]
+fn a_tab_moves_on_to_the_branch_its_session_was_rewound_into() {
+    let created = |id: &str, source: &str| {
+        format!(
+            "{{\"schema_version\":1,\"stream\":{{\"kind\":\"session\",\"id\":\"{id}\"}},\"sequence\":1,\"payload_type\":\"session.fork.created\",\
+             \"payload\":{{\"fork_session_id\":\"{id}\",\"source_session_id\":\"{source}\",\"fork\":{{\"kind\":\"conversation_rewind\"}}}}}}\n{{\"cut"
+        )
+    };
+    assert_eq!(branch_source(created(OTHER, ID).as_bytes()).as_deref(), Some(ID));
+    assert_eq!(branch_source(head(ID, "/work/p").as_bytes()), None, "a session of its own");
+    assert_eq!(branch_source(b""), None);
+
+    let found = |id: &str| Found { id: id.to_string(), log: format!("/h/sessions/2026/11/20/{id}/session.jsonl") };
+    let pair = |id: &str, source: &str| (found(id), source.to_string());
+    assert_eq!(latest_branch(found("a"), Vec::new()), found("a"));
+    assert_eq!(latest_branch(found("a"), vec![pair("b", "a"), pair("c", "b")]), found("c"), "rewound twice");
+    assert_eq!(latest_branch(found("a"), vec![pair("b", "a"), pair("c", "a")]), found("c"), "the newest of two");
+    assert_eq!(latest_branch(found("a"), vec![pair("n", "x")]), found("a"), "another run's branch");
+    assert_eq!(latest_branch(found("a"), vec![pair("a", "a")]), found("a"), "a log naming itself ends the search");
+}
+
+#[test]
 fn a_session_id_dates_the_session() {
     assert_eq!(started_ms("01a1cc13-6d1b-74f0-990e-e25861a7ebef"), Some(0x01a1_cc13_6d1b));
     assert_eq!(started_ms("zz"), None);

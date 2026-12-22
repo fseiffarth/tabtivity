@@ -1644,7 +1644,10 @@ fn read_transcript_in(
         TranscriptKind::Codex => codex_own_history_start(path, &mut file),
         TranscriptKind::Claude | TranscriptKind::Copilot => 0,
     };
-    let (text, mut truncated) = agent_session::read_conversation_tail_from(&mut file, meta.len(), tail_bytes(limit), from)?;
+    let (text, mut truncated) = match kind {
+        TranscriptKind::Codex => crate::services::codex_segments::read_tail(path, &mut file, meta.len(), tail_bytes(limit), from)?,
+        _ => agent_session::read_conversation_tail_from(&mut file, meta.len(), tail_bytes(limit), from)?,
+    };
     let lines: Vec<&str> = text.lines().collect();
     let mut usage = match kind {
         TranscriptKind::Codex => codex_usage(&lines),
@@ -2239,7 +2242,7 @@ fn parse_entries(
     steps: bool,
 ) -> (Vec<TranscriptEntry>, Vec<(usize, String)>, ShellCalls) {
     // Branches Claude left: nothing on them is in its conversation any more.
-    let rewound = if kind == TranscriptKind::Claude && !sidechain { claude_rewound(lines) } else { Default::default() };
+    let rewound = if kind == TranscriptKind::Claude && !sidechain { rewound::claude_rewound(lines) } else { Default::default() };
     let mut entries: Vec<TranscriptEntry> = Vec::new();
     let mut calls: Vec<(usize, String)> = Vec::new();
     // Shell calls since the last prompt, by call id: one an earlier turn
@@ -3124,56 +3127,6 @@ fn claude_handback_answer(block: &Value) -> Option<Record> {
     Some(Record::Turn("answer", block.pointer("/input/message")?.as_str()?.to_string()))
 }
 
-/// The records on branches Claude abandoned, by uuid. Claude chains its
-/// records by `parentUuid` and shows the chain that ends in the newest one.
-/// When it takes a prompt back — an Esc before the turn answered puts the
-/// words back in its input box, unsent (2.1.318) — or the user rewinds to an
-/// earlier prompt, the next prompt hangs from the record the earlier prompt
-/// hung from. Everything under that earlier prompt is then off the
-/// conversation, and a chat that showed it would claim the agent had it.
-fn claude_rewound(lines: &[&str]) -> std::collections::HashSet<String> {
-    use std::collections::{HashMap, HashSet};
-    #[derive(Deserialize)]
-    struct Link {
-        uuid: Option<String>,
-        #[serde(rename = "parentUuid")]
-        parent: Option<String>,
-    }
-    let mut dead: HashSet<String> = HashSet::new();
-    // The prompt hanging from each parent: a later one from the same parent
-    // leaves it. Only prompt lines are parsed whole here.
-    let mut prompt_under: HashMap<String, String> = HashMap::new();
-    for line in lines {
-        if !line.contains("\"type\":\"user\"") {
-            continue;
-        }
-        let Ok(value) = serde_json::from_str::<Value>(line.trim()) else { continue };
-        if claude_interrupt(&value).is_some() || agent_session::claude_prompt_in_record(&value).is_none() {
-            continue;
-        }
-        let (Some(uuid), Some(parent)) = (value.get("uuid").and_then(Value::as_str), value.get("parentUuid").and_then(Value::as_str)) else {
-            continue;
-        };
-        if let Some(earlier) = prompt_under.insert(parent.to_string(), uuid.to_string()) {
-            dead.insert(earlier);
-        }
-    }
-    if dead.is_empty() {
-        return dead;
-    }
-    // A record is written after its parent: one pass in file order carries
-    // the mark down each dead branch.
-    for line in lines {
-        let Ok(link) = serde_json::from_str::<Link>(line.trim()) else { continue };
-        if let (Some(uuid), Some(parent)) = (link.uuid, link.parent) {
-            if dead.contains(&parent) {
-                dead.insert(uuid);
-            }
-        }
-    }
-    dead
-}
-
 /// A slash command Claude refused as unknown (2.1.323): it runs nothing and
 /// records no prompt, only its own warning — an `informational` system record
 /// `Unknown command: /simplity. Did you mean /simplify?` and, when words
@@ -3664,6 +3617,7 @@ fn codex_entry(value: &Value) -> Option<(&'static str, String)> {
     }
 }
 
+mod rewound;
 pub(crate) mod steps;
 
 #[cfg(test)]

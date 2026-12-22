@@ -10,7 +10,9 @@
 //! files of the folder (`workspace.yaml`, `session.db`, checkpoints) are not
 //! needed and not copied. The log is append-only through prompts, `/compact`
 //! and `/new` (1.0.114 to 1.0.129, `scripts/verify-cli/copilot/remote_store.py`), so
-//! [`super::grow`] adds only the bytes appended since the last read.
+//! [`super::grow`] adds only the bytes appended since the last read. A `/rewind`
+//! cuts its end off (1.0.129, `rewind.py` there), and the next turn may have
+//! made it longer than the copy by the next look, so the copy's end is compared first ([`copy_tail`]).
 //!
 //! Bounds are the parent's: only a connected pool is used and a read while the
 //! host is down answers `disconnected` (nothing is dialed); the host is asked
@@ -74,6 +76,9 @@ const MAX_CANDIDATES: usize = 40;
 const MAX_STATE_BYTES: u64 = 256 * 1024;
 /// A lock file holds the pid and a newline.
 const MAX_LOCK_BYTES: u64 = 64;
+/// How much of the copy's end is compared with the host's log before it grows:
+/// a record's end, with its unique id and time.
+const TAIL_BYTES: u64 = 512;
 /// Set in the environment of a Copilot started by another Copilot's tools.
 const NESTED_ENV: &[u8] = b"COPILOT_AGENT_SESSION_ID=";
 
@@ -218,8 +223,34 @@ async fn sync(
     if size > super::MAX_BYTES {
         return Err("read_failed");
     }
+    if size > mirror.copied {
+        if let Some((from, held)) = copy_tail(local, mirror.copied) {
+            let host = crate::services::sftp::read_range_on(sftp, &remote, from, held.len()).await.map_err(|_| "read_failed")?;
+            // A `/rewind` dropped the turns the copy ends with: appended to,
+            // it would keep showing them.
+            if host != held {
+                mirror.copied = 0;
+            }
+        }
+    }
     mirror.copied = super::grow(sftp, &remote, local, size, mirror.copied).await.map_err(|_| "read_failed")?;
     Ok(())
+}
+
+/// The last [`TAIL_BYTES`] of the `copied` bytes `local` holds, and where they
+/// start. `None` for a copy that is empty or not what was last written, which
+/// [`super::grow`] reads afresh by itself.
+fn copy_tail(local: &std::path::Path, copied: u64) -> Option<(u64, Vec<u8>)> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(local).ok()?;
+    if copied == 0 || file.metadata().ok()?.len() != copied {
+        return None;
+    }
+    let from = copied.saturating_sub(TAIL_BYTES);
+    file.seek(SeekFrom::Start(from)).ok()?;
+    let mut tail = Vec::new();
+    file.take(TAIL_BYTES).read_to_end(&mut tail).ok()?;
+    Some((from, tail))
 }
 
 /// The tab is on `session` now: another one than the copy holds starts over.

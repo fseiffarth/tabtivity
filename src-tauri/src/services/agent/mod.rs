@@ -92,6 +92,8 @@ pub mod claude_doctor;
 // (docs/done/cli_overview_plan.md).
 pub mod cli_overview;
 pub mod codex_bind;
+// A thread kept in several rollouts, after a way back to an earlier prompt.
+pub mod codex_segments;
 // Codex's release package, fetched ahead of its installer with no deadline and
 // a resumable `.part`; the installer's own download has neither.
 #[cfg(unix)]
