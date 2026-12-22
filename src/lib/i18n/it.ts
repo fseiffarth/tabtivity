@@ -7216,6 +7216,8 @@ export const dict: Dict = {
   "terminal.reader.voice.err.model": "Il modello vocale non è riuscito a funzionare.",
   "terminal.reader.voice.err.failed": "La dettatura non è riuscita.",
   "terminal.reader.voice.err.noSpeechServer": "Nessuna voce di sistema per leggere ad alta voce: installa speech-dispatcher.",
+  "terminal.reader.voice.err.noMacVoice": "La sintesi vocale di macOS non si è avviata. Controlla che sia installata una voce in Impostazioni di Sistema → Accessibilità → Contenuto letto.",
+  "terminal.reader.voice.err.noWindowsVoice": "La sintesi vocale di Windows non si è avviata. Aggiungi una voce in Impostazioni → Data/ora e lingua → Sintesi vocale.",
   "terminal.reader.voice.err.speech": "La voce di sistema non risponde più.",
   "terminal.reader.sending": "Invio…",
   "terminal.reader.sendNowHint": "Ancora in coda — ↑ nella casella vuota lo riprende per modificarlo, Esc ferma il turno e lo invia subito",

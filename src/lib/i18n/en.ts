@@ -7379,6 +7379,8 @@ export const enSource = {
   "terminal.reader.voice.err.model": "The speech model could not run.",
   "terminal.reader.voice.err.failed": "Dictation failed.",
   "terminal.reader.voice.err.noSpeechServer": "No system voice to read aloud with: install speech-dispatcher.",
+  "terminal.reader.voice.err.noMacVoice": "macOS's speech did not start. Check that a voice is installed under System Settings → Accessibility → Spoken Content.",
+  "terminal.reader.voice.err.noWindowsVoice": "Windows speech did not start. Add a voice under Settings → Time & language → Speech.",
   "terminal.reader.voice.err.speech": "The system voice stopped answering.",
   "terminal.reader.sending": "Sending…",
   "terminal.reader.sendNowHint": "Still queued — ↑ in the empty box takes it back to edit, Esc stops the turn and sends it now",
