@@ -2973,6 +2973,7 @@ export const enSource = {
   "updates.installNsisHelp": "Installing runs the Windows installer, which offers to close {app} first.",
   "updates.installDmgHelp": "Installing opens the disk image — drag {app} into Applications from there.",
   "updates.installManualHelp": "This copy of {app} was installed by a package manager, so the download is left for you to install yourself.",
+  "updates.installServerHelp": "This server's administrator updates it: install the new {slug}-server package from the release page with apt or dpkg. Nothing is downloaded from here.",
   "settings.energyUnavailable": "Power state unavailable — treating as AC (inactive).",
   "settings.energyActiveAlways": "Currently active — always on.",
   "settings.energyActiveBattery": "Currently active — running on battery.",

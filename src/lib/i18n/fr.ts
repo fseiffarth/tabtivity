@@ -3097,6 +3097,7 @@ export const dict: Dict = {
   "updates.installNsisHelp": "Installer lance l’installateur Windows, qui propose d’abord de fermer {app}.",
   "updates.installDmgHelp": "Installer ouvre l’image disque — glisse {app} dans Applications depuis là.",
   "updates.installManualHelp": "Cette copie de {app} a été installée par un gestionnaire de paquets ; le téléchargement te revient donc à installer toi-même.",
+  "updates.installServerHelp": "C'est l'administrateur de ce serveur qui le met à jour : installez le nouveau paquet {slug}-server de la page de la version avec apt ou dpkg. Rien n'est téléchargé d'ici.",
   "settings.energyUnavailable": "État d'alimentation indisponible — traité comme sur secteur (inactif).",
   "settings.energyActiveAlways": "Actuellement actif — toujours activé.",
   "settings.energyActiveBattery": "Actuellement actif — fonctionne sur batterie.",

@@ -16,7 +16,9 @@ export type InstallKind =
   /** macOS: the disk image opens for a drag into Applications. */
   | "dmg"
   /** Downloadable, but the last step is the user's (`.deb`, package manager). */
-  | "manual";
+  | "manual"
+  /** A server: the administrator updates its package; nothing is downloaded. */
+  | "server";
 
 export interface UpdateAsset {
   name: string;
