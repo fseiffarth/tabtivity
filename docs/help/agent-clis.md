@@ -516,6 +516,10 @@ Chat when OpenCode or Claude Code drives it.
   button. A Claude or Codex command's output is cut to its last lines; on
   the desktop, **Show full output** under it reads the whole output (up to
   the last 512 KB) from the conversation, and **Show less** goes back.
+  Pictures and PDFs the agent shows you while it works stay visible under
+  the block, also while it is folded. When a background job wakes Claude or
+  Codex after it has answered, that answer stays in the chat and the new work
+  gets a block of its own.
 - A prompt still queued behind a busy turn shows **Send now** (Claude sends
   it into the turn with its own Ctrl+X Ctrl+S, so a running command moves to
   the background; Codex takes it in at its next step; OpenCode stops the turn)

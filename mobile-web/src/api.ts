@@ -1245,9 +1245,10 @@ export interface TranscriptEntry {
   cut?: boolean;
   subagent?: string;
   role?: string;
-  /** On an `answer`: the plan the agent put up for approval (Claude's
-   * `ExitPlanMode`), set apart from its ordinary answers. */
+  /** On an `answer`: the plan put up for approval (Claude's `ExitPlanMode`). */
   plan?: boolean;
+  /** On an `answer`: the agent's turn ended with it (Claude, Codex). */
+  ended?: boolean;
   /** On an `answer`: the questions the agent asked (Claude's
    * `AskUserQuestion`), with the answers they got. One still waiting is the
    * last entry, marked `blocking`. `text` says the same plainly. */
@@ -1297,8 +1298,7 @@ export interface TranscriptEntry {
   pending?: number;
   failed?: boolean;
   retrying?: boolean;
-  /** Phone-only: a pending prompt the desktop still holds for the agent's
-   * next idle point, which the reader can still edit. */
+  /** Phone-only: a pending prompt the desktop still holds, still editable. */
   held?: boolean;
   /** Phone-only: a pending prompt the desktop holds and has not typed yet —
    * it waits at the chat's end, below the agent at work. */

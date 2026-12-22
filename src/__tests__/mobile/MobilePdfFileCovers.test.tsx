@@ -1,7 +1,9 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { OutboxPost } from "../../../mobile-web/src/components/OutboxPost";
-import { AnswerAlbum } from "../../../mobile-web/src/components/AnswerFiles";
+import { AnswerAlbum, WorkBlockAlbums } from "../../../mobile-web/src/components/AnswerFiles";
+import { transcriptTurns } from "../../../mobile-web/src/terminal/transcriptTurns";
+import { workBlocks } from "../../../mobile-web/src/terminal/workSteps";
 import { viewerFileUrl } from "../../../mobile-web/src/api";
 import { useThumb } from "../../../mobile-web/src/thumbs";
 
@@ -36,4 +38,15 @@ it("keeps a sent PDF openable when no thumbnail can be rendered", () => {
   expect(document.querySelector(".pdf-file-cover img")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /report.pdf/ }));
   expect(open).toHaveBeenCalledWith(pdf);
+});
+
+it("shows a file named twice inside a work block once, and not when the final answer shows it", () => {
+  const files = { project: "p1", named: new Map([[pdf.name, pdf]]), links: new Map(), sent: new Set<string>(), open: vi.fn() };
+  const step = { kind: "step" as const, role: "shell", text: "Build" };
+  const said = (text: string) => ({ kind: "answer" as const, text });
+  const block = (last: string) => workBlocks(transcriptTurns([{ kind: "prompt", text: "go" }, said("report.pdf"), step, said("again report.pdf"), step, said(last)]))[0];
+  const { rerender } = render(<WorkBlockAlbums block={block("done")} files={files} />);
+  expect(screen.getAllByRole("button", { name: /report.pdf/ })).toHaveLength(1);
+  rerender(<WorkBlockAlbums block={block("done: report.pdf")} files={files} />);
+  expect(screen.queryByRole("button", { name: /report.pdf/ })).toBeNull();
 });

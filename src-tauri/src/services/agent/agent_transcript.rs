@@ -158,6 +158,11 @@ pub struct TranscriptEntry {
     /// `ExitPlanMode`), which the phone sets apart from its ordinary answers.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub plan: bool,
+    /// On an `answer` entry: the agent's turn ended with it (Claude, Codex).
+    /// A session can start its next turn without a prompt (a background job
+    /// reported back), and the chats must not fold this answer into that work.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ended: bool,
     /// On an `agent` entry: the subagent has not reported back yet — the call
     /// that spawned it has no result in the transcript, or (one sent to the
     /// background) no task notification has ended it (Claude's).
@@ -2373,6 +2378,7 @@ fn parse_entries(
                 steps::copilot_result(&mut entries[at], &value);
             }
         }
+        let said_from = entries.len();
         for record in records {
             match record {
                 Record::Turn(role, raw) => {
@@ -2483,6 +2489,7 @@ fn parse_entries(
                 }
             }
         }
+        steps::mark_ended(&mut entries, said_from, &value, kind);
         if steps {
             match kind {
                 TranscriptKind::Claude => {

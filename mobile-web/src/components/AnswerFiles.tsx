@@ -3,7 +3,8 @@ import { useContext, useMemo } from "react";
 import { useT } from "../../../src/lib/i18n";
 import { isUntested } from "../../../src/lib/untested";
 import { viewerFileUrl, type OutboxFile } from "../api";
-import { answerLeaves } from "../terminal/chatFiles";
+import { answerLeaves, fileKey } from "../terminal/chatFiles";
+import { blockPreviews, type WorkBlock } from "../terminal/workSteps";
 import { InboxAlbum, openableFile, type InboxSource } from "./InboxPreview";
 import { SentFileHold } from "./SentFilesIndex";
 
@@ -32,10 +33,26 @@ export interface AnswerFiles {
  * (`SentFileHold`); a project file is never deleted from here.
  */
 export function AnswerAlbum({ text, files }: { text: string; files: AnswerFiles }) {
-  const t = useT();
-  const { project, named, sent, open, settle } = files;
-  const held = useContext(SentFileHold);
+  const { named, sent } = files;
   const leaves = useMemo(() => answerLeaves(text, named, sent), [text, named, sent]);
+  return <Album leaves={leaves} files={files} />;
+}
+
+/** What the words inside a work block name, as messages after its card: the
+ * card folds, the pictures stay (`blockPreviews`). */
+export function WorkBlockAlbums({ block, files }: { block: WorkBlock; files: AnswerFiles }) {
+  const { named, sent } = files;
+  const albums = useMemo(() => blockPreviews(block, (text) => answerLeaves(text, named, sent), (leaf) => {
+    const row = named.get(leaf)?.file_row;
+    return row ? fileKey(row) : leaf;
+  }), [block, named, sent]);
+  return <>{albums.map(({ key, leaves }) => <Album key={key} leaves={leaves} files={files} />)}</>;
+}
+
+function Album({ leaves, files }: { leaves: readonly string[]; files: AnswerFiles }) {
+  const t = useT();
+  const { project, named, open, settle } = files;
+  const held = useContext(SentFileHold);
   const source = useMemo<InboxSource>(() => ({
     scope: { files: project },
     picture: (file) => viewerFileUrl({ files: project }, file),

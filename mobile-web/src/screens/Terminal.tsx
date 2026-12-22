@@ -153,7 +153,7 @@ import { isUntested } from "../../../src/lib/untested";
 import { ChatChanges } from "../components/ChatChanges";
 import { TerminalMirror } from "../components/TerminalMirror";
 import { EMPTY_MIRROR, type MirrorView } from "../terminal/terminalMirror";
-import { AnswerAlbum, type AnswerFiles } from "../components/AnswerFiles";
+import { AnswerAlbum, WorkBlockAlbums, type AnswerFiles } from "../components/AnswerFiles";
 import { readSlashCommands, slashCli } from "../slashCommands";
 import {
   onDeviceSpeechAsked,
@@ -510,7 +510,7 @@ const TranscriptTurns = memo(function TranscriptTurns({ entries, part, cutLabel,
           untested={isUntested("mobile.transcript.workBlock") ? <em className="work-block-untested">{t("mobile.focus.untested")}</em> : undefined}
           failedUntested={isUntested("terminal.reader.work.onlyFailed") ? <em className="work-block-untested">{t("mobile.focus.untested")}</em> : undefined}
         />
-        {renderPost && turns.slice(block.first, block.last + 1).flatMap((covered) => turnPosts?.get(covered.index) ?? []).map((post) => <Fragment key={post.key}>{renderPost(post)}</Fragment>)}
+        {answerFiles && <WorkBlockAlbums block={block} files={answerFiles} />}{renderPost && turns.slice(block.first, block.last + 1).flatMap((covered) => turnPosts?.get(covered.index) ?? []).map((post) => <Fragment key={post.key}>{renderPost(post)}</Fragment>)}
       </Fragment>;
     }
     return <Fragment key={turn.key}>

@@ -44,6 +44,9 @@ export interface TranscriptTurn {
   worktree?: TabWorktree;
   /** On an `answer`: the plan the agent put up for approval. */
   plan?: boolean;
+  /** On an `answer`: the agent's turn ended with it, so work after it with no
+   * prompt between (a background job woke the agent) is a turn of its own. */
+  ended?: boolean;
   /** On an `answer`: the model it came from, when that is not the turn
    * before's (`TranscriptEntry.model`). */
   model?: string;
@@ -239,6 +242,7 @@ function buildTurns(entries: readonly TranscriptEntry[]): TranscriptTurn[] {
       ...(entry.kind === "agent" ? { subagent: entry.subagent, role: entry.role, ...(entry.finished ? { finished: true } : {}), ...(entry.running ? { running: true } : {}), ...(entry.background ? { background: true } : {}), ...(entry.workflow ? { workflow: true } : {}), ...(entry.helper ? { helper: true } : {}), ...(entry.helper && entry.decision ? { decision: true } : {}), ...(entry.worktree ? { worktree: entry.worktree } : {}) } : {}),
       ...(entry.kind === "step" && stepRun ? { steps: stepRun } : {}),
       ...(entry.kind === "answer" && entry.plan === true ? { plan: true } : {}),
+      ...(entry.kind === "answer" && entry.ended === true ? { ended: true } : {}),
       ...(entry.kind === "answer" && entry.model ? { model: entry.model } : {}),
       ...(entry.kind === "answer" && entry.questions?.length ? { questions: entry.questions, ...(entry.asking ? { asking: true } : {}) } : {}),
       ...(entry.pending !== undefined ? { pending: entry.pending, failed: entry.failed === true, retrying: entry.retrying === true, ...(entry.held ? { held: true } : {}), ...(entry.queued ? { queued: true } : {}) } : {}),

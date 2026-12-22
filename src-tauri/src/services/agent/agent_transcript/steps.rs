@@ -14,7 +14,7 @@
 //! (`steps`, the chats') carries any: the handoff, the next-prompt
 //! suggestion and the helpers' reads stay prompts and answers.
 
-use super::{clean_text, tool_name_ok, transcript_entry, StepFacts, TranscriptEntry};
+use super::{clean_text, tool_name_ok, transcript_entry, StepFacts, TranscriptEntry, TranscriptKind};
 use serde_json::Value;
 
 /// The longest command line a step keeps.
@@ -152,6 +152,27 @@ pub(super) fn claude_calls(value: &Value, at: Option<&str>) -> Vec<(String, Tran
             Some((call, entry))
         })
         .collect()
+}
+
+/// Mark the answer the agent's turn ended with ([`TranscriptEntry::ended`]).
+/// Claude says it on the answer's own record (`stop_reason`; its notices, a
+/// hit limit among them, stop on `stop_sequence`), whose entries start at
+/// `from`; Codex in a `task_complete` event after its last message.
+pub(super) fn mark_ended(entries: &mut [TranscriptEntry], from: usize, value: &Value, kind: TranscriptKind) {
+    let said = match kind {
+        TranscriptKind::Claude if is_assistant(value) => {
+            let stop = value.pointer("/message/stop_reason").and_then(Value::as_str);
+            matches!(stop, Some("end_turn" | "stop_sequence")).then(|| &mut entries[from..])
+        }
+        TranscriptKind::Codex if value["type"] == "event_msg" && value["payload"]["type"] == "task_complete" => {
+            let last = entries.len().saturating_sub(1);
+            Some(&mut entries[last..])
+        }
+        _ => None,
+    };
+    for entry in said.into_iter().flatten().filter(|entry| entry.kind == "answer") {
+        entry.ended = true;
+    }
 }
 
 /// The reasoning of a Claude `assistant` record, where it is written out

@@ -93,7 +93,7 @@ import { UntestedTag } from "../common/UntestedTag";
 import { transcriptModelTag } from "../../lib/agents/agentModel";
 import { SuggestionSourceChip } from "./SuggestionSourceChip";
 import { PromptGhost } from "./PromptGhost";
-import { ReaderAnswerAlbum, ReaderAnswerFilesContext, useReaderAnswerFiles } from "./ReaderAnswerFiles";
+import { ReaderAnswerAlbum, ReaderAnswerFilesContext, ReaderWorkAlbums, useReaderAnswerFiles } from "./ReaderAnswerFiles";
 import { inboxEntry, ReaderInboxContext, ReaderPromptBody, useDrawsInbox, useReaderInbox } from "./ReaderInbox";
 import { hintPictureOf, PathLinkHint, type PathLinkHover } from "./PathLinkHint";
 import { PATH_LINK_ATTR, findPathCandidates, isLinkable, linkPathsInHtml, openPathLink, resolvePathCandidates, revealInSidePanel, sidePanelRevealOf, unknownPaths } from "../../lib/terminal/pathLinks";
@@ -654,7 +654,7 @@ function WorkSubject({ text }: { text: string }) {
   return <a className="file-link" {...{ [PATH_LINK_ATTR]: text }} role="link" tabIndex={0}>{text}</a>;
 }
 const workSubject = (_step: TurnStep, text: string) => <WorkSubject text={text} />;
-const workText = (text: string, cut: boolean) => <><AnswerText text={text} />{cut && "…"}</>;
+const workText = (text: string, cut: boolean) => <><AnswerText text={text} bare />{cut && "…"}</>;
 
 /** Waits for a read's path lookup `learnt`, except on a conversation's first
  * read (no `version` yet): that one is drawn without waiting. */
@@ -665,10 +665,10 @@ async function firstReadOrLearnt(version: string | undefined, learnt: Promise<vo
 
 /** One answer as formatted text (`answerHtml`, the phone's: formatting only,
  * nothing in it opens or loads), its file paths made links and the pictures
- * and PDFs among them drawn under it (`ReaderAnswerFiles`). Memoized on the
- * text, so a read that brings a new turn does not re-render every answer
- * above it. */
-const AnswerText = memo(function AnswerText({ text }: { text: string }) {
+ * and PDFs among them drawn under it (`ReaderAnswerFiles`; `bare`: a work
+ * block draws them under its card). Memoized on the
+ * text: a new turn does not re-render every answer above it. */
+const AnswerText = memo(function AnswerText({ text, bare = false }: { text: string; bare?: boolean }) {
   const links = useContext(PathLinksContext);
   // Formatted once per text: a path lookup answering re-runs the linking only.
   const formatted = useMemo(() => answerHtml(text), [text]);
@@ -676,7 +676,7 @@ const AnswerText = memo(function AnswerText({ text }: { text: string }) {
   return (
     <>
       <AnswerMarkdown html={html} />
-      <ReaderAnswerAlbum text={text} />
+      {!bare && <ReaderAnswerAlbum text={text} />}
     </>
   );
 });
@@ -3959,7 +3959,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
                     <span>{chatDayLabel(moment, now, dayLabels)}</span>
                   </div>
                 )}
-                {block ? (
+                {block ? <>
                   <WorkBlockCard
                     block={block}
                     live={!browsed && blockLive(block, turns, openStep ? subagentWorking : sessionBusy)}
@@ -3973,7 +3973,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
                     wholeUntested={<UntestedTag id="terminal.reader.stepFullOutput" />}
                     failedUntested={<UntestedTag id="terminal.reader.work.onlyFailed" />}
                   />
-                ) : !runs.folded.has(index) && <Turn turn={turn} onContinue={continueOffered ? onContinueFrom : undefined} lead={runs.lead.get(index)} cutLabel={cutLabel} planLabel={planLabel} interruptedLabel={t("tabBar.statusInterrupted")} agentLabel={subagentLabel} answerName={openStep?.role || agentLabel} use24h={use24h} onOpenAgent={openAgent}
+                <ReaderWorkAlbums block={block} /></> : !runs.folded.has(index) && <Turn turn={turn} onContinue={continueOffered ? onContinueFrom : undefined} lead={runs.lead.get(index)} cutLabel={cutLabel} planLabel={planLabel} interruptedLabel={t("tabBar.statusInterrupted")} agentLabel={subagentLabel} answerName={openStep?.role || agentLabel} use24h={use24h} onOpenAgent={openAgent}
                   pickAsync={turn.asking && canAnswerAsync ? asyncAsk.pick : undefined}
                   asyncBusy={turn.asking && (!!asyncAsk.sending || !!answered || held)}
                   asyncSending={turn.asking && asyncAsk.sending === turn.key}

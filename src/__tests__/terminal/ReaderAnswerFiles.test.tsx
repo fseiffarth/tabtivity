@@ -32,8 +32,10 @@ const tab: TabEntry = { key: "agent-1", label: "Claude", cmd: "claude", cwd: "/p
 describe("the Reader's answer previews", () => {
   let host: HTMLElement;
   let answer = "";
+  let after: object[] = [];
   beforeEach(() => {
     localStorage.clear();
+    after = [];
     clearPathLinkCache();
     invoke.mockReset();
     openFileEntry.mockReset();
@@ -45,6 +47,7 @@ describe("the Reader's answer previews", () => {
           entries: [
             { kind: "prompt", text: "show me the plot", at: "2026-10-22T08:00:00Z" },
             { kind: "answer", text: answer, at: "2026-10-22T08:00:05Z" },
+            ...after,
           ],
         });
       }
@@ -102,5 +105,23 @@ describe("the Reader's answer previews", () => {
     mount();
     await waitFor(() => expect(document.querySelector('a.file-link[data-path-link="src/a.ts"]')).not.toBeNull());
     expect(document.querySelector(".inbox-album")).toBeNull();
+  });
+
+  it("keeps a picture on screen when the turn works on and its answer folds into the work block", async () => {
+    answer = "Here it is: `figs/plot.png`, from `paper.pdf`.";
+    after = [
+      { kind: "step", role: "shell", text: "Run the tests", at: "2026-10-22T08:00:06Z" },
+      { kind: "answer", text: "All done, see `paper.pdf`.", at: "2026-10-22T08:00:09Z" },
+    ];
+    mount();
+    const picture = await screen.findByRole("button", { name: /plot\.png/u });
+    expect(document.querySelector(".work-block-items")).toBeNull();
+    expect(picture.closest(".work-block")).toBeNull();
+    // The final answer shows the PDF itself.
+    expect(screen.getAllByRole("button", { name: /paper\.pdf/u })).toHaveLength(1);
+    // Opening the block draws no second copy.
+    fireEvent.click(screen.getByRole("button", { name: /Worked/u }));
+    expect(document.querySelector(".work-block-text")).not.toBeNull();
+    expect(screen.getAllByRole("button", { name: /plot\.png/u })).toHaveLength(1);
   });
 });
