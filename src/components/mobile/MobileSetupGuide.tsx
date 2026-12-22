@@ -1,7 +1,7 @@
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { useSettingsStore } from "../../stores/settings";
 import { SETTINGS_ANCHORS } from "../layout/settingsUi";
-import { runInstallInTab, TMUX_INSTALL_CMD } from "../../lib/installCommand";
+import { runInstallInTab, tmuxInstallCmd } from "../../lib/installCommand";
 import { useTmuxAvailable } from "../../lib/tmuxAvailable";
 import { tailscaleServeCommand, tailscaleServeLine } from "../../lib/tailscaleServeCommand";
 import { UntestedTag } from "../common/UntestedTag";
@@ -117,7 +117,7 @@ export function MobileSetupGuide({ onClose }: { onClose: () => void }) {
                   type="button"
                   className="settings-btn sm"
                   onClick={() => {
-                    runInstallInTab(t("settings.installTmux"), TMUX_INSTALL_CMD, "default");
+                    runInstallInTab(t("settings.installTmux"), tmuxInstallCmd(), "default");
                     onClose();
                   }}
                 >

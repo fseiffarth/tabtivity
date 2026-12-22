@@ -222,6 +222,11 @@ export function NodeRuntimeNotice({
           {t("common.recheck")}
         </button>
       </div>
+      {HOST_OS !== "windows" && (
+        <p className="settings-help">
+          {t("install.nodeDefaultNote")} <UntestedTag id="install.nodeDefault" />
+        </p>
+      )}
       <p className="settings-help">
         {t("agents.nodeManualPre")}{" "}
         <a href={NODE_DOWNLOAD_URL} target="_blank" rel="noreferrer">

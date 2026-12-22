@@ -38,6 +38,8 @@ pub struct SshTooling {
     /// fast path runs is `remote_sync::rsync_fast_path`'s, by the version of the
     /// copy a pull spawns on each end (3.0 or later; else the SFTP floor).
     pub rsync: bool,
+    /// The one-click line that installs what `openvpn` misses (Linux, Windows).
+    pub openvpn_install: Option<String>,
 }
 
 /// Report which remote-project tools are present on `PATH`. Called when the
@@ -48,6 +50,7 @@ pub fn ssh_tooling_status() -> SshTooling {
         password_auth: crate::services::ssh_common::password_auth_available(),
         openvpn: crate::services::openvpn::openvpn_available(),
         rsync: crate::services::remote_sync::rsync_available_local(),
+        openvpn_install: crate::services::openvpn::openvpn_install_cmd(),
     }
 }
 

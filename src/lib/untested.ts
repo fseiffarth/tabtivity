@@ -31,6 +31,9 @@ export type UntestedEntry = {
 
 /** Every tagged feature. One row per pill; `tested` retires it. */
 export const UNTESTED = {
+  "remote.openvpnInstall": { area: "remote", what: "Remote project dialog on Linux or Windows without openvpn, VPN config picked: Install OpenVPN runs the distribution's install (openvpn, and pkexec/polkit when missing) or winget in a root console tab; Re-check then clears the warning" },
+  "install.nodeDefault": { area: "agents", what: "Linux/macOS with an old Node as nvm's default · Manage CLIs or the wizard's Node button installs the LTS and makes it nvm's default; Re-check no longer says too old, and a new terminal of your own reports the new version" },
+  "remote.openvpnMacInstall": { area: "remote", what: "Remote project dialog on a Mac without openvpn, VPN config picked: the warning names OpenVPN (no pkexec/polkit), Install OpenVPN runs brew in a root console tab (on an Intel Mac without Homebrew it says so and stops), Re-check then clears the warning" },
   "imageAnnotator.tools": { area: "viewers", what: "Image annotations · Select and move, highlights, shapes, numbered pins, redo and zoom" },
   "paneLayout.focus": { area: "shell", what: "Tab bar · Focus button (four outward corners) lets the pane take the whole workspace; while focused, an accent frame, \"N hidden\" and a Restore · Esc chip; the chip or Esc brings the same layout back" },
   "navigation.internalLinks": { area: "shell", what: "CLI answer links open settings pages and exact controls, projects and existing tabs; settings search results copy their navigation link; phone explains desktop-only destinations" },

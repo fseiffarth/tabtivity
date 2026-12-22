@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { translateNow } from "../../lib/i18n";
-import { runInstallInTab, TMUX_INSTALL_CMD } from "../../lib/installCommand";
+import { runInstallInTab, tmuxInstallCmd } from "../../lib/installCommand";
 import { IS_HOST_WINDOWS } from "../../lib/platform";
 import { localSessionsAvailable } from "../../lib/terminal/localSessions";
 import { useSettingsStore } from "../../stores/settings";
@@ -43,7 +43,7 @@ export async function ensureMobileSessions(confirmAction: (spec: ConfirmSpec) =>
       body: translateNow("mobile.gate.tmuxBody"),
       confirmLabel: translateNow("settings.installTmux"),
     });
-    if (ok) runInstallInTab(translateNow("settings.installTmux"), TMUX_INSTALL_CMD, "default");
+    if (ok) runInstallInTab(translateNow("settings.installTmux"), tmuxInstallCmd(), "default");
     return false;
   }
   if (localSessionsAvailable(settings)) return true;

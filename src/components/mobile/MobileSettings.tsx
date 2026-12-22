@@ -7,7 +7,7 @@ import { useBoxesStore } from "../../stores/boxes";
 import { SettingsAdvanced, SettingsCard, SettingsList, ToggleCard, ToggleRow } from "../layout/settingsUi";
 import { UntestedTag } from "../common/UntestedTag";
 import { IS_HOST_WINDOWS } from "../../lib/platform";
-import { runInstallInTab, TMUX_INSTALL_CMD } from "../../lib/installCommand";
+import { runInstallInTab, tmuxInstallCmd } from "../../lib/installCommand";
 import { useTmuxAvailable } from "../../lib/tmuxAvailable";
 import { ensureMobileSessions } from "./mobileSessionGate";
 import { tailscaleServeCommand } from "../../lib/tailscaleServeCommand";
@@ -712,7 +712,7 @@ export function MobileSettings() {
             <button
               type="button"
               className="settings-btn sm"
-              onClick={() => runInstallInTab(t("settings.installTmux"), TMUX_INSTALL_CMD, "default")}
+              onClick={() => runInstallInTab(t("settings.installTmux"), tmuxInstallCmd(), "default")}
             >
               {t("settings.installTmux")}
             </button>

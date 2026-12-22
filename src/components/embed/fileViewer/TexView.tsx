@@ -17,7 +17,7 @@ import { UntestedTag } from "../../common/UntestedTag";
 import { FolderPickerDialog } from "../../common/FolderPickerDialog";
 import { basename, dirname, isPathWithin, relativePathFrom } from "../../../lib/paths";
 import { IS_HOST_MAC, IS_HOST_WINDOWS } from "../../../lib/platform";
-import { runInstallInTab, withHomebrew } from "../../../lib/installCommand";
+import { intelMacNote, runInstallInTab, withHomebrew } from "../../../lib/installCommand";
 import { resolveProjectDirectory } from "../../../types";
 import { useFileScope, useFileSource, readFileText } from "../../../lib/files/fileAccess";
 import { isHostPinned } from "../../../lib/projectTabHost";
@@ -128,11 +128,10 @@ import {
  *  one-click "Install LaTeX" prompt shown when no TeX engine is on PATH. These
  *  are best-effort defaults the user can edit in the spawned terminal: MiKTeX on
  *  Windows, MacTeX on macOS (Homebrew), TeX Live on Linux (Debian/Ubuntu apt). */
-const TEX_INSTALL_CMD = IS_HOST_WINDOWS
-  ? "winget install --id MiKTeX.MiKTeX -e"
-  : IS_HOST_MAC
-    ? withHomebrew("brew install --cask mactex-no-gui")
-    : "sudo apt-get install -y texlive-latex-recommended texlive-latex-extra texlive-fonts-recommended latexmk";
+const texInstallCmd = (): string =>
+  IS_HOST_WINDOWS ? "winget install --id MiKTeX.MiKTeX -e"
+  : IS_HOST_MAC ? withHomebrew("brew install --cask mactex-no-gui", intelMacNote("mactex"))
+  : "sudo apt-get install -y texlive-latex-recommended texlive-latex-extra texlive-fonts-recommended latexmk";
 
 export function TexView({
   path,
@@ -978,13 +977,13 @@ export function TexView({
             <span className="tex-install-banner-text">
               {t("fileViewer.noTexEngine")}
             </span>
-            <code className="ollama-install-cmd">{TEX_INSTALL_CMD}</code>
+            <code className="ollama-install-cmd">{texInstallCmd()}</code>
             <button
               type="button"
               className="ollama-action-btn primary"
               title={t("projectDialog.runInTerminalTitle")}
               onClick={() =>
-                runInstallInTab(texInstallLabel, TEX_INSTALL_CMD, IS_HOST_WINDOWS ? "default" : "bash")
+                runInstallInTab(texInstallLabel, texInstallCmd(), IS_HOST_WINDOWS ? "default" : "bash")
               }
             >
               {t("ollama.runInTerminal")}

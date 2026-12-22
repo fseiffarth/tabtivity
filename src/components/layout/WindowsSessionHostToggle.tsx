@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useT } from "../../lib/i18n";
 import { experimentalEnabled } from "../../lib/experimental";
-import { runInstallInTab, TMUX_INSTALL_CMD } from "../../lib/installCommand";
+import { runInstallInTab, tmuxInstallCmd } from "../../lib/installCommand";
 import { IS_HOST_WINDOWS } from "../../lib/platform";
 import { useTmuxAvailable } from "../../lib/tmuxAvailable";
 import { useSettingsStore } from "../../stores/settings";
@@ -127,7 +127,7 @@ export function PersistLocalSessionsToggle() {
                   <button
                     type="button"
                     className="settings-btn sm"
-                    onClick={() => runInstallInTab(t("settings.installTmux"), TMUX_INSTALL_CMD, "default")}
+                    onClick={() => runInstallInTab(t("settings.installTmux"), tmuxInstallCmd(), "default")}
                   >
                     {t("settings.installTmux")}
                   </button>

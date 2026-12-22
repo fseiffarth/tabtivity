@@ -860,6 +860,82 @@ pub fn openvpn_available() -> bool {
     resolve_openvpn().is_some()
 }
 
+/// winget's id of the official OpenVPN community client (winget-pkgs,
+/// `manifests/o/OpenVPNTechnologies/OpenVPN`), which puts `openvpn.exe` in
+/// `Program Files\OpenVPN\bin`.
+const WINGET_OPENVPN: &str = "winget install --id OpenVPNTechnologies.OpenVPN -e --source winget";
+
+/// The line that installs what [`openvpn_available`] misses on `os`, run by a
+/// click in a terminal tab. `os_release` is Linux's `/etc/os-release`;
+/// `openvpn` / `pkexec` say what is already there. `None` where nothing is
+/// missing, for a distribution nobody knows, and on a Mac, whose Homebrew line
+/// the dialog builds itself. Pure.
+fn install_cmd_for(os: crate::paths::OsKind, os_release: &str, openvpn: bool, pkexec: bool) -> Option<String> {
+    use crate::paths::OsKind;
+    match os {
+        OsKind::Windows => (!openvpn).then(|| WINGET_OPENVPN.to_string()),
+        OsKind::Macos => None,
+        #[cfg(any(target_os = "linux", test))]
+        OsKind::Unix => {
+            use crate::services::agent_fence::{package_install_cmd, InstallPkg};
+            // The distribution's own install command, with this feature's
+            // packages in place of the one that helper names.
+            let line = package_install_cmd(os_release, InstallPkg::Bubblewrap)?;
+            let manager = line.strip_suffix("bubblewrap")?;
+            // Debian's family ships `pkexec` as its own package.
+            let polkit = if manager.starts_with("sudo apt ") { "pkexec" } else { "polkit" };
+            let missing: Vec<&str> = [(openvpn, "openvpn"), (pkexec, polkit)]
+                .into_iter()
+                .filter_map(|(there, package)| (!there).then_some(package))
+                .collect();
+            (!missing.is_empty()).then(|| format!("{manager}{}", missing.join(" ")))
+        }
+        #[cfg(not(any(target_os = "linux", test)))]
+        OsKind::Unix => {
+            let _ = (os_release, pkexec);
+            None
+        }
+    }
+}
+
+/// [`install_cmd_for`] this machine.
+pub fn openvpn_install_cmd() -> Option<String> {
+    if openvpn_available() {
+        return None;
+    }
+    let os = crate::paths::OsKind::current();
+    let (os_release, openvpn, pkexec) = if cfg!(target_os = "linux") {
+        (
+            std::fs::read_to_string("/etc/os-release").unwrap_or_default(),
+            crate::paths::system_executable("openvpn").is_some(),
+            crate::paths::system_executable("pkexec").is_some(),
+        )
+    } else {
+        (String::new(), false, false)
+    };
+    install_cmd_for(os, &os_release, openvpn, pkexec)
+}
+
+#[cfg(test)]
+mod install_tests {
+    use super::install_cmd_for;
+    use crate::paths::OsKind;
+
+    #[test]
+    fn the_install_line_names_only_what_is_missing_in_the_distributions_own_way() {
+        let linux = |id: &str, openvpn, pkexec| install_cmd_for(OsKind::Unix, &format!("ID={id}\n"), openvpn, pkexec);
+        assert_eq!(linux("ubuntu", false, false).as_deref(), Some("sudo apt install -y openvpn pkexec"));
+        assert_eq!(linux("ubuntu", false, true).as_deref(), Some("sudo apt install -y openvpn"));
+        assert_eq!(linux("fedora", false, false).as_deref(), Some("sudo dnf install -y openvpn polkit"));
+        assert_eq!(linux("arch", true, false).as_deref(), Some("sudo pacman -S --needed polkit"));
+        assert_eq!(linux("ubuntu", true, true), None);
+        assert_eq!(linux("gentoo", false, false), None);
+        let windows = install_cmd_for(OsKind::Windows, "", false, false).unwrap();
+        assert!(windows.contains("--id OpenVPNTechnologies.OpenVPN -e"), "{windows}");
+        assert_eq!(install_cmd_for(OsKind::Macos, "", false, false), None);
+    }
+}
+
 /// Build the `openvpn` argv (without the leading `pkexec`/`openvpn`) for a
 /// connect. Returned as `Vec<String>` so it is unit-testable without launching.
 ///

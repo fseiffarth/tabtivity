@@ -279,6 +279,11 @@ export function AgentsPage({ onClose }: { onClose: () => void }) {
                     </a>
                   </IntroActions>
                 )}
+                {nodeOk === false && HOST_OS !== "windows" && (
+                  <div className="settings-help">
+                    {t("install.nodeDefaultNote")} <UntestedTag id="install.nodeDefault" />
+                  </div>
+                )}
               </div>
             )}
             {!agent.installed && (

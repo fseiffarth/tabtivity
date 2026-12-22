@@ -1625,6 +1625,8 @@ export interface SshTooling {
   openvpn: boolean;
   /** `rsync` on the local machine — enables the SSH-sync bulk fast-path. */
   rsync: boolean;
+  /** The one-click line that installs what `openvpn` misses (Linux, Windows). */
+  openvpn_install?: string | null;
 }
 
 // The agent git lane's shapes (`services::git_push_mcp`) live beside this file.

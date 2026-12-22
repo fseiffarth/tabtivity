@@ -17,8 +17,19 @@ import { useT, type TranslationKey } from "../../lib/i18n";
 import { HpcHostToggle } from "./HpcHostToggle";
 import { TerminalIcon, WarningIcon } from "../common/icons/Icon";
 import { ErrorNote } from "../common/ErrorNote";
+import { UntestedTag } from "../common/UntestedTag";
+import { IS_HOST_MAC, IS_HOST_WINDOWS } from "../../lib/platform";
+import { intelMacNote, runInstallInTab, withHomebrew } from "../../lib/installCommand";
 
 type RemoteSession = ReturnType<typeof useRemoteSession>;
+
+/** What the missing-OpenVPN warning asks for: only Linux also needs polkit. */
+function openvpnMissingKey(): TranslationKey {
+  if (IS_HOST_MAC) return "remoteProjectSection.opensslMissingWarningMac";
+  return IS_HOST_WINDOWS
+    ? "remoteProjectSection.opensslMissingWarningWindows"
+    : "remoteProjectSection.opensslMissingWarning";
+}
 
 /** Map the dialog's connection status (`idle|connecting|connected|error`) to a
  *  lamp state (`off|connecting|connected|error`). */
@@ -88,6 +99,7 @@ export function RemoteProjectSection({
     step,
     tryBrowseNow,
     sshTooling,
+    refreshSshTooling,
     sshAddress,
     sshAddresses,
     sshPassword,
@@ -302,15 +314,44 @@ export function RemoteProjectSection({
               if (sshPassword && !sshTooling.password_auth) {
                 warnings.push(t("remoteProjectSection.passwordAuthWarning"));
               }
-              if (showVpnSection && vpnEnabled && vpnConfig && !sshTooling.openvpn) {
-                warnings.push(t("remoteProjectSection.opensslMissingWarning"));
-              }
+              const vpnMissing = showVpnSection && vpnEnabled && !!vpnConfig && !sshTooling.openvpn;
+              if (vpnMissing) warnings.push(t(openvpnMissingKey()));
+              const line = sshTooling.openvpn_install;
+              // Built at click time on a Mac: the note is in that language.
+              const openvpnInstall = IS_HOST_MAC
+                ? () => withHomebrew("brew install openvpn", intelMacNote("openvpn"))
+                : line
+                  ? () => line
+                  : null;
               if (warnings.length === 0) return null;
               return (
                 <div className="ssh-tooling-warning" role="alert">
                   {warnings.map((w) => (
                     <div key={w}><WarningIcon /> {w}</div>
                   ))}
+                  {/* One click: Homebrew on a Mac, else the line the backend
+                      names (the distribution's packages, winget). */}
+                  {vpnMissing && openvpnInstall && (
+                    <div>
+                      <button
+                        type="button"
+                        className="ollama-action-btn primary"
+                        onClick={() =>
+                          runInstallInTab(t("install.openvpnTabLabel"), openvpnInstall(), IS_HOST_WINDOWS ? "default" : "bash")
+                        }
+                      >
+                        {t("install.openvpnTabLabel")}
+                      </button>{" "}
+                      <button type="button" className="ollama-action-btn" onClick={refreshSshTooling}>
+                        {t("common.recheck")}
+                      </button>{" "}
+                      {IS_HOST_MAC ? (
+                        <UntestedTag id="remote.openvpnMacInstall" />
+                      ) : (
+                        <UntestedTag id="remote.openvpnInstall" />
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })()}

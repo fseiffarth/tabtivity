@@ -503,10 +503,14 @@ fn qemu_install_hint() -> &'static str {
 /// convention as the rest of Tabtivity's install buttons; a non-apt distro's user
 /// still has the doctor's sentences above the button.
 /// A `brew …` line that first installs Homebrew where it is missing (2442t):
-/// the twin of `withHomebrew` in `src/lib/installCommand.ts`. Pure.
+/// the twin of `withHomebrew` in `src/lib/installCommand.ts`. Homebrew's
+/// installer aborts on a Mac that is not `arm64`, so an Intel Mac reads why and
+/// stops instead, with QEMU's other official route (qemu.org names Homebrew and
+/// MacPorts). `sysctl` asks the processor, since a shell under Rosetta says
+/// `x86_64`; there the installer and brew run through `arch -arm64`. Pure.
 fn with_homebrew(command: &str) -> String {
     format!(
-        "{{ command -v brew >/dev/null 2>&1 || {{ /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\" && eval \"$(/opt/homebrew/bin/brew shellenv 2>/dev/null || /usr/local/bin/brew shellenv)\"; }}; }} && {command}"
+        "{{ command -v brew >/dev/null 2>&1 || {{ if [ \"$(sysctl -n hw.optional.arm64 2>/dev/null)\" = 1 ]; then arch -arm64 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\" && eval \"$(/opt/homebrew/bin/brew shellenv 2>/dev/null || /usr/local/bin/brew shellenv)\"; else echo 'Homebrew installs itself only on Apple Silicon Macs, and none was found: nothing was installed. QEMU has no installer of its own for macOS; qemu.org also lists MacPorts: https://www.qemu.org/download/'; false; fi; }}; }} && {{ if [ \"$(sysctl -n sysctl.proc_translated 2>/dev/null)\" = 1 ] && [ \"$(command -v brew)\" = /opt/homebrew/bin/brew ]; then brew() {{ arch -arm64 /opt/homebrew/bin/brew \"$@\"; }}; fi; {command}; }}"
     )
 }
 
@@ -1952,8 +1956,9 @@ mod tests {
         );
         // 2442t: a Mac without Homebrew gets its installer first.
         let mac = install_command_for(HostOs::Macos, GuestArch::Aarch64, &probes).unwrap();
-        assert!(mac.starts_with("{ command -v brew >/dev/null 2>&1 || { /bin/bash -c "), "{mac}");
-        assert!(mac.ends_with("; }; } && brew install qemu xorriso"), "{mac}");
+        assert!(mac.starts_with("{ command -v brew >/dev/null 2>&1 || { if [ \"$(sysctl -n hw.optional.arm64 2>/dev/null)\" = 1 ]; then arch -arm64 /bin/bash -c "), "{mac}");
+        assert!(mac.ends_with("fi; brew install qemu xorriso; }"), "{mac}");
+        assert!(!mac.contains('!'), "typed into bash, which expands it: {mac}");
         assert!(install_command_for(HostOs::Windows, GuestArch::X86_64, &probes)
             .is_some_and(|c| c.contains("winget install")));
     }

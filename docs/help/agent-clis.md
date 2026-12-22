@@ -250,7 +250,10 @@ Node is older than that, the same helper shows only in the card of a CLI whose
 install npm refused for it (`EBADENGINE`); an older Node is fine otherwise:
 
 - Linux/macOS: installs nvm and the current Node LTS for your user (no
-  administrator rights): `curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash`, then `nvm install --lts`.
+  administrator rights): `curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash`, then `nvm install --lts`, and
+  `nvm alias default "$(nvm current)"`: the new version becomes nvm's default
+  (an older default would otherwise still count), so your own terminals use it
+  too.
 - Windows: `winget install OpenJS.NodeJS.LTS`.
 
 Click **Run in terminal**, wait for it to finish, then **Re-check**.

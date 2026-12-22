@@ -1,12 +1,25 @@
 import { describe, expect, it } from "vitest";
+// @ts-expect-error node:child_process has no type declarations in this project (no @types/node)
+import { spawnSync } from "node:child_process";
+// @ts-expect-error node:fs has no type declarations in this project (no @types/node)
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+// @ts-expect-error node:os has no type declarations in this project (no @types/node)
+import { tmpdir } from "node:os";
+// @ts-expect-error node:path has no type declarations in this project (no @types/node)
+import { join } from "node:path";
 import {
   containerBuildShell,
   customInstallShell,
   installShellCommand,
+  intelMacNote,
   NODE_INSTALL,
   nodeInstall,
   withCommandLineTools,
+  withHomebrew,
 } from "../../lib/installCommand";
+
+// Node's own `process`, undeclared here as the imports above are.
+const onWindows = (globalThis as unknown as { process: { platform: string } }).process.platform === "win32";
 
 describe("containerBuildShell", () => {
   it("builds the container image through PowerShell on Windows, never cmd.exe", () => {
@@ -64,5 +77,57 @@ describe("nodeInstall", () => {
     const line = withCommandLineTools("next", "c'est l'outil");
     expect(line).toContain(`echo 'c'\\''est l'\\''outil'`);
     expect(line).not.toMatch(/[!\n]/);
+  });
+});
+
+describe("withHomebrew", () => {
+  it("never runs Homebrew's installer on an Intel Mac: it says why and stops", () => {
+    const line = withHomebrew("brew install x", "Intel: l'outil");
+    expect(line).toContain('if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then arch -arm64 /bin/bash -c ');
+    expect(line).toContain("else echo 'Intel: l'\\''outil'; false; fi; }; } && {");
+    expect(line).toContain(" brew install x; }");
+    expect(line).not.toMatch(/[!\n]/);
+  });
+
+  it("carries the note in words by default", () => {
+    expect(withHomebrew("brew install x")).toContain("echo 'Homebrew");
+  });
+
+  it("names the tool's own official route on an Intel Mac", () => {
+    for (const tool of ["tmux", "gh", "glab", "mactex", "openvpn"] as const) {
+      expect(intelMacNote(tool), tool).toMatch(/^Homebrew .*https:\/\//);
+    }
+  });
+
+  // The typed line itself, in a real shell with stand-ins for the Mac's tools.
+  it.skipIf(onWindows)("asks the processor, not the shell, and runs brew as arm64 under Rosetta", () => {
+    const run = (tools: Record<string, string>) => {
+      const dir = mkdtempSync(join(tmpdir(), "brew-"));
+      for (const [name, body] of Object.entries(tools)) {
+        writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+      }
+      const done = spawnSync("/bin/bash", ["-c", withHomebrew("brew install x", "no route")], {
+        env: { PATH: dir },
+        encoding: "utf8",
+      });
+      rmSync(dir, { recursive: true, force: true });
+      return done;
+    };
+    // Intel without brew: the note, and nothing is run.
+    const intel = run({ sysctl: "exit 1" });
+    expect(intel.stdout).toBe("no route\n");
+    expect(intel.status).not.toBe(0);
+    // Intel with brew: the command as usual.
+    expect(run({ sysctl: "exit 1", brew: 'echo "brew $*"' }).stdout).toBe("brew install x\n");
+    // Apple silicon under Rosetta with brew elsewhere on PATH: left alone.
+    expect(run({ sysctl: "echo 1", brew: 'echo "brew $*"' }).stdout).toBe("brew install x\n");
+  });
+});
+
+describe("the Node install line", () => {
+  it("makes the version it installs nvm's default, on Linux and macOS", () => {
+    for (const os of ["linux", "macos"] as const) {
+      expect(NODE_INSTALL[os].command).toMatch(/nvm install --lts && nvm alias default "\$\(nvm current\)"$/);
+    }
   });
 });

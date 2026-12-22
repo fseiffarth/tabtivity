@@ -232,6 +232,12 @@ export function useRemoteSession({ kind }: { kind: "new" | "import" }) {
     setStep("connect");
   };
 
+  // Also the Re-check beside an install button: a tool installed while the
+  // dialog is open clears its warning.
+  const refreshSshTooling = () => {
+    invoke<SshTooling>("ssh_tooling_status").then(setSshTooling).catch(() => {});
+  };
+
   // Toggle remote mode. Turning it off tears down the SSH session and clears the
   // entered credentials so the dialog falls back to the local create/import flow.
   const toggleRemoteProject = (checked: boolean) => {
@@ -239,9 +245,7 @@ export function useRemoteSession({ kind }: { kind: "new" | "import" }) {
     if (checked) {
       // Probe the remote tooling once so we can warn about anything missing
       // before the user fills in an address and hits Connect/Create.
-      if (sshTooling === null) {
-        invoke<SshTooling>("ssh_tooling_status").then(setSshTooling).catch(() => {});
-      }
+      if (sshTooling === null) refreshSshTooling();
     }
     if (!checked) {
       setSshAddress("");
@@ -831,6 +835,7 @@ export function useRemoteSession({ kind }: { kind: "new" | "import" }) {
     setStep,
     tryBrowseNow,
     sshTooling,
+    refreshSshTooling,
     sshAddress,
     sshAddresses,
     sshPassword,
