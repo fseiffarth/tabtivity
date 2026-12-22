@@ -124,6 +124,9 @@ export interface OllamaVersionStatus {
   update_available: boolean;
   /** The one-click upgrade command — the install command, which upgrades in place. */
   install_cmd: string;
+  /** The program in use when no upgrade would change it (Linux); `install_cmd`
+   *  is then empty. Optional for the same reason as `server`. */
+  shadowing_copy?: string;
   shell_kind: string;
   error: string | null;
 }

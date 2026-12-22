@@ -22,7 +22,7 @@
 //!   unpacked into `<root>/lemonade/<version>`. The plan's sentence (the
 //!   deb/PPA as a visible `sudo` tab) is not followed: Phase 0 found this archive,
 //!   which needs no root and so can be fenced.
-//! * LM Studio's `llmster` (Linux, macOS): upstream's `install.sh --no-modify-path`
+//! * LM Studio's `llmster` (Linux, macOS on Apple silicon): upstream's `install.sh --no-modify-path`
 //!   with `HOME` the install root, so it lands in `<root>/.lmstudio`, never in the
 //!   user's own. A copy the user installed is connect-only (`process`).
 //!
@@ -48,6 +48,8 @@ use std::path::{Path, PathBuf};
 pub const WHY_NO_INSTALL: &str = "no_install";
 /// No install was measured on this platform: install it by hand, it is then connect-only.
 pub const WHY_INSTALL_UNMEASURED: &str = "install_unmeasured";
+/// LM Studio does not support Intel Macs (its download for them does not exist).
+pub const WHY_INTEL_MAC: &str = "intel_mac_unsupported";
 /// The install sandbox cannot start here, so nothing is installed (never unfenced).
 pub const WHY_FENCE_UNAVAILABLE: &str = "fence_unavailable";
 
@@ -211,6 +213,7 @@ pub fn plan_for(kind: RuntimeKind, platform: Platform, root: &Path) -> Answer<In
         RuntimeKind::Lemonade if linux_x64 => {
             plan(archive_script(&dir, LEMONADE_URL, LEMONADE_SHA256, "lemond"), Some(LEMONADE_VERSION))
         }
+        RuntimeKind::LmStudio if platform.os == Os::Macos && platform.x64 => Answer::unsupported(WHY_INTEL_MAC),
         RuntimeKind::LmStudio if matches!(platform.os, Os::Linux | Os::Macos) => plan(LMSTUDIO_SCRIPT.to_string(), None),
         _ => Answer::unsupported(WHY_INSTALL_UNMEASURED),
     }

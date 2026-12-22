@@ -1346,8 +1346,11 @@ pub struct OllamaVersionStatus {
     /// An unreadable version on either side is not an update.
     pub update_available: bool,
     /// The one-click upgrade command ([`ollama_upgrade_cmd`]): `winget upgrade`
-    /// on Windows, the install script elsewhere (it upgrades in place).
+    /// on Windows, the install script elsewhere (it upgrades in place), or
+    /// the owning package manager's. Empty with `shadowing_copy`.
     pub install_cmd: String,
+    /// The program in use when no upgrade here would change it (Linux).
+    pub shadowing_copy: String,
     /// Which shell `install_cmd` needs, for `runInstallInTab`.
     pub shell_kind: String,
     /// Why the newest version couldn't be read, when it couldn't.
@@ -1472,7 +1475,8 @@ pub async fn ollama_version_status(check_remote: bool) -> OllamaVersionStatus {
         let mut status = OllamaVersionStatus {
             current: installed_version(&text).unwrap_or_default(),
             server: server_version(&text).unwrap_or_default(),
-            install_cmd: ollama_upgrade_cmd().to_string(),
+            install_cmd: ollama_upgrade_cmd(),
+            shadowing_copy: ollama_shadowing_copy().map(|p| p.display().to_string()).unwrap_or_default(),
             shell_kind: if cfg!(target_os = "windows") {
                 "powershell"
             } else {
@@ -2744,33 +2748,21 @@ fn ensure_running(ask_password: bool) -> Result<(), String> {
     Err("ollama serve started but did not become reachable within 8 s".to_string())
 }
 
-/// What stops an Ollama server this run did not start: the desktop app first,
-/// which would otherwise bring its server straight back. Matched by exact
-/// process name, so nothing but Ollama's own programs is touched.
-#[cfg(target_os = "windows")]
-const STOP_UNOWNED_SERVER: &[(&str, &[&str])] = &[
-    ("taskkill", &["/F", "/IM", "ollama app.exe"]),
-    ("taskkill", &["/F", "/T", "/IM", "ollama.exe"]),
-];
-#[cfg(target_os = "macos")]
-const STOP_UNOWNED_SERVER: &[(&str, &[&str])] =
-    &[("pkill", &["-x", "Ollama"]), ("pkill", &["-x", "ollama"])];
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
-const STOP_UNOWNED_SERVER: &[(&str, &[&str])] = &[("pkill", &["-x", "ollama"])];
-
 /// Stop the local Ollama server and start it again, whoever started it. The one
 /// place a server Tabtivity only *used* is stopped ([`OwnedServer`]): the user
 /// pressed Restart and confirmed that it stops everything Ollama is doing.
+/// `take_over`: the next server is to be the app's own, not Ollama's desktop
+/// app's ([`desktop_app`]).
 ///
 /// Refusal: `ollama_remote` for a server on another machine. The bare code
 /// `ollama_still_running` means it outlived the stop.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn restart_ollama_server() -> Result<(), String> {
+pub async fn restart_ollama_server(take_over: Option<bool>) -> Result<(), String> {
     // Waits for the old server to go and the new one to answer.
-    app_core::rt::try_blocking("restart", restart_server).await
+    app_core::rt::try_blocking("restart", move || restart_server(take_over == Some(true))).await
 }
 
-fn restart_server() -> Result<(), String> {
+fn restart_server(take_over: bool) -> Result<(), String> {
     let addr = ollama_addr()?;
     if !addr_is_loopback(&addr) {
         return Err("ollama_remote".to_owned());
@@ -2792,25 +2784,15 @@ fn restart_server() -> Result<(), String> {
         return Err("ollama serve restarted but did not become reachable within 8 s".to_string());
     }
 
-    shutdown_owned_server();
-    if ollama_listening() {
-        for (bin, args) in STOP_UNOWNED_SERVER {
-            let _ = crate::paths::command_no_window(bin)
-                .args(*args)
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
-        }
+    // launchd brings a killed `brew services` server back, so it is restarted.
+    if brew_service::restart_running(&addr, DEFAULT_OLLAMA_ADDR) {
+        return match wait_for_ollama(Instant::now() + Duration::from_secs(8)) {
+            true => owner_gate(&addr),
+            false => Err("ollama_still_running".to_owned()),
+        };
     }
 
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while ollama_listening() {
-        if Instant::now() >= deadline {
-            return Err("ollama_still_running".to_owned());
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-    ensure_running(true)
+    desktop_app::stop_and_start(&addr, take_over)
 }
 
 /// The environment variable that sets a server's default context window.
@@ -4740,6 +4722,8 @@ mod owned_server_tests {
     }
 }
 
+mod brew_service;
+mod desktop_app;
 pub mod hf;
 
 /// Search the Hugging Face Hub's GGUF repos, one page at a time (body in

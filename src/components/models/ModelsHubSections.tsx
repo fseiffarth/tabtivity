@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useSettingsStore } from "../../stores/settings";
 import { useOllamaAutoloadStore } from "../../stores/agents/ollamaAutoload";
+import { OllamaUpgradeButton } from "./OllamaUpgradeButton";
 import { useOllamaUpgradeStore } from "../../stores/agents/ollamaUpgrade";
 import { placementLabel } from "../../lib/agents/ollamaPlacement";
 import type { LocalModelInfo } from "../../stores/agents/ollamaActivity";
@@ -1217,19 +1218,7 @@ export function LocalModelsSection({
                   : t("localModel.ollamaVersion", { current: installedVersion.current })}
               </span>
             )}
-            {installedVersion?.update_available && (
-              <button
-                type="button"
-                className="btn-primary lm-btn"
-                title={`${t("localModel.ollamaUpdateSentence", {
-                  latest: installedVersion.latest,
-                  current: installedVersion.current,
-                })} — ${t("localModel.ollamaUpgradeTitle", { latest: installedVersion.latest })}`}
-                onClick={upgradeOllama}
-              >
-                {t("localModel.ov.upgradeTo", { latest: installedVersion.latest })}
-              </button>
-            )}
+            <OllamaUpgradeButton version={installedVersion} className="btn-primary lm-btn" onClick={upgradeOllama} />
           </div>
           {installed && (
             <div className="lm-status-actions">
@@ -1429,7 +1418,7 @@ export function LocalModelsSection({
               does. Gated on `update_available`, i.e. both versions parsed
               and `latest` genuinely newer — never on `latest` alone. */}
           {version?.current &&
-            (version.update_available ? (
+            (version.update_available && !version.shadowing_copy ? (
               <button
                 type="button"
                 className="local-model-version-note has-update"
@@ -1448,7 +1437,7 @@ export function LocalModelsSection({
                 </span>
               </button>
             ) : (
-              <span className="local-model-version-note">
+              <span className="local-model-version-note" title={version.shadowing_copy ? t("localModel.ollamaUpgradeShadowed", { latest: version.latest, path: version.shadowing_copy }) : undefined}>
                 {version.latest
                   ? t("localModel.ollamaVersionCurrent", { current: version.current })
                   : t("localModel.ollamaVersion", { current: version.current })}

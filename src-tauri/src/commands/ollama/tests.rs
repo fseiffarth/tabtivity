@@ -1,3 +1,4 @@
+use super::brew_service::STOP_UNOWNED_SERVER;
 use super::*;
 
 /// A restart names Ollama's own programs exactly, never a pattern that could

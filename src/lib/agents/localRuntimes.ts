@@ -429,6 +429,7 @@ const KNOWN_WHY = new Set([
   "not_started_here",
   "no_install",
   "install_unmeasured",
+  "intel_mac_unsupported",
   "fence_unavailable",
   "up_to_date",
   "stop_first",

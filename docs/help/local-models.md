@@ -14,17 +14,24 @@ autocomplete and the mail assistant.
 1. Click the **Models & agents** button in the status bar (chip icon) and pick
    the **Ollama** tile (hovering it and picking **Install Ollama…** lands on
    the same section) — or open **Settings → Agents → Ollama Models**.
-2. Click **Run in terminal** to run the installer in a visible terminal tab:
-   - Linux / macOS: `curl -fsSL https://ollama.com/install.sh | sh`
+2. **Linux**: click **Install Ollama**. A terminal tab runs
+   `curl -fsSL https://ollama.com/install.sh | sh`; enter your password when the
+   script asks for sudo (it registers a system service). The panel moves on by
+   itself once Ollama answers, or click **Re-check**.
+3. **macOS / Windows**: **Install Ollama** runs the installer without a
+   terminal. If that fails, click **Run in terminal**:
+   - macOS: `curl -fsSL https://ollama.com/install.sh | sh`
    - Windows: `winget install --id Ollama.Ollama -e --silent --accept-source-agreements --accept-package-agreements`
-   - Or download it from `https://ollama.com/download`.
-3. Linux/macOS: enter your password when the script asks for sudo (it
-   registers a system service). Windows: approve the UAC prompt if asked.
-4. Back in the panel click **Re-check**. Tabtivity then starts the server.
+     (approve the UAC prompt if asked).
 
-The panel's automatic **Install** button runs the same command without a
-terminal; on Linux it only succeeds without prompting if your account has
-passwordless sudo, so prefer **Run in terminal**.
+   Then click **Re-check**. Tabtivity then starts the server.
+4. You can also download it from `https://ollama.com/download`.
+
+An Ollama you installed with Homebrew's formula (`brew install ollama`) on a
+Mac is updated by that Homebrew: the update button runs `brew upgrade ollama`,
+since the script's app would stay behind the formula's `ollama`. A server
+`brew services` runs is restarted through it. The formula can trail Ollama's
+releases, so the notice may stay until Homebrew has the new version.
 
 ## 2. Check the server
 
@@ -32,6 +39,17 @@ passwordless sudo, so prefer **Run in terminal**.
   running** with a **Start** button. Tabtivity prefers the system service
   (`systemctl start ollama`) and falls back to `ollama serve`; a server Tabtivity
   started itself is stopped again when Tabtivity quits.
+- **Restart Ollama** hands a server back to whoever ran it: the system service,
+  a `brew services` job, a Linux snap (which may ask for your password), or on
+  Windows and macOS Ollama's own tray / menu bar app, which is started again and
+  keeps running after you quit Tabtivity. Tabtivity runs the server itself (and
+  stops it on quit) when no app was running, when you chose a context window,
+  keep-alive, cache precision or model folder here, after **Reset**, and from
+  the small-context question before an agent tab.
+- **Upgrade** uses the installer the copy came from: ollama.com's, Homebrew,
+  snap, Scoop or Chocolatey (which asks for administrator rights). On Linux, a
+  copy elsewhere (say `~/.local/bin`) comes before anything the install script
+  writes, so the panel names it instead of offering an upgrade.
 - The Models & agents menu shows "Ollama running" / "Ollama stopped".
 - From a terminal: `ollama --version` and `ollama list`. The default address is
   `127.0.0.1:11434`.
@@ -170,7 +188,8 @@ page also offers **Install** cards for the three that Tabtivity can install.
   command line. **Install** downloads and checks the program (llama.cpp and
   Lemonade against a pinned checksum), unpacks it into Tabtivity's own folder in
   the install sandbox, and shows the installer's last line; **Update** appears
-  when a newer version is pinned. It says so where no install is offered.
+  when a newer version is pinned. It says so where no install is offered (LM
+  Studio does not support Intel Macs, so none is offered there).
 - **Models.** Rows list the runtime's models, with **Load** / **Unload** where
   the runtime allows it (llama.cpp needs its router mode), **Test speed**, and
   **Delete** after a confirmation (only models the runtime itself downloaded).

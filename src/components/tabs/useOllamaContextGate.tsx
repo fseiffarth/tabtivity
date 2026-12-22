@@ -64,7 +64,7 @@ export function useOllamaContextGate(): {
         cancelLabel: t("localModel.agentContextOpenAnyway"),
       });
       if (!restart) return true;
-      const failed = await restartOllamaServer(t);
+      const failed = await restartOllamaServer(t, true);
       if (!failed) return true;
       await showMessage({ title: t("localModel.agentContextTitle"), body: failed });
       return false;

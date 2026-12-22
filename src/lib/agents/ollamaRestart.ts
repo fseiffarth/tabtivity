@@ -11,20 +11,21 @@ type Confirm = (spec: { title: string; body: string; confirmLabel: string; dange
  * too), then restart and re-read the model list.
  */
 
-/** What a restart stops, for every question that offers one. */
-export function restartConfirmBody(t: Translate): string {
+/** What a restart stops, for every question that offers one. `body` is the
+ *  plain restart's own wording, which hands Ollama's app its server back. */
+export function restartConfirmBody(t: Translate, body: TranslationKey = "localModel.restartConfirmBody"): string {
   // A running download is cut too: name it, since it is the one thing here the
   // user may have started minutes ago and forgotten about.
   const downloading = Object.keys(useOllamaActivityStore.getState().downloads);
   return downloading.length
-    ? `${t("localModel.restartConfirmBody")} ${t("localModel.restartConfirmDownloads", { models: downloading.join(", ") })}`
-    : t("localModel.restartConfirmBody");
+    ? `${t(body)} ${t("localModel.restartConfirmDownloads", { models: downloading.join(", ") })}`
+    : t(body);
 }
 
 export function askRestartOllama(t: Translate, confirmAction: Confirm): Promise<boolean> {
   return confirmAction({
     title: t("localModel.restartConfirmTitle"),
-    body: restartConfirmBody(t),
+    body: restartConfirmBody(t, "localModel.restartConfirmBodyApp"),
     confirmLabel: t("localModel.restartOllama"),
     danger: true,
   });
@@ -47,10 +48,12 @@ export function askResetOllama(t: Translate, confirmAction: Confirm): Promise<bo
   });
 }
 
-/** `null` once the server is back, else the error text to show. */
-export async function restartOllamaServer(t: Translate): Promise<string | null> {
+/** `null` once the server is back, else the error text to show. `takeOver`:
+ *  the next server is to be the app's own even where Ollama's desktop app was
+ *  running (Reset, a window too small for an agent). */
+export async function restartOllamaServer(t: Translate, takeOver = false): Promise<string | null> {
   try {
-    await invoke("restart_ollama_server");
+    await invoke("restart_ollama_server", takeOver ? { takeOver } : undefined);
     await useOllamaActivityStore.getState().fetchModels();
     return null;
   } catch (e) {

@@ -532,7 +532,7 @@ fn ollama_http_send(stream: &mut TcpStream, addr: &str, method: &str, path: &str
 pub(crate) fn friendly_ollama_error(raw: &str) -> String {
     let lower = raw.to_ascii_lowercase();
     if lower.contains("llama-server") && lower.contains("not found") {
-        let cmd = ollama_install_cmd();
+        let cmd = ollama_reinstall_cmd();
         return format!(
             "Ollama's inference runner (llama-server) is missing, so Ollama can \
             serve its API but cannot load any model — the install is incomplete. \
@@ -559,15 +559,37 @@ pub fn ollama_install_cmd() -> &'static str {
 }
 
 /// The one-click command that brings an installed Ollama up to date, run in a
-/// PowerShell tab on Windows and a shell tab elsewhere.
+/// PowerShell tab on Windows and a shell tab elsewhere. Empty when no command
+/// would change the copy in use ([`ollama_shadowing_copy`]).
 ///
 /// Windows uses `winget upgrade`, not `install`: for a package that is already
 /// present `install` can stop at "already installed / no applicable upgrade"
 /// and leave the old version in place. winget is looked up on PATH first and
 /// then at its per-user App Execution Alias, because a tab's PATH can lack
-/// `%LOCALAPPDATA%\Microsoft\WindowsApps`. The installers elsewhere update in
-/// place, so the install command is the upgrade command.
-pub fn ollama_upgrade_cmd() -> &'static str {
+/// `%LOCALAPPDATA%\Microsoft\WindowsApps`. ollama.com's installers elsewhere
+/// update in place, so the install command is the upgrade command. A copy from
+/// another package manager (Homebrew, snap, Scoop, Chocolatey) is updated by
+/// that manager ([`source`]): the installer would only add a second one.
+pub fn ollama_upgrade_cmd() -> String {
+    source::upgrade_line(&source::current(), script_upgrade_cmd()).unwrap_or_default()
+}
+
+/// The program that wins over anything the install script would write, when
+/// the `ollama` in use is such a copy (Linux). `None` otherwise.
+pub(crate) fn ollama_shadowing_copy() -> Option<std::path::PathBuf> {
+    match source::current() {
+        source::OllamaSource::Shadowing(path) => Some(path),
+        _ => None,
+    }
+}
+
+/// The command that reinstalls a broken Ollama: the install command, or the
+/// owning package manager's, for the same reason.
+pub(crate) fn ollama_reinstall_cmd() -> String {
+    source::reinstall_line(&source::current(), ollama_install_cmd())
+}
+
+fn script_upgrade_cmd() -> &'static str {
     if cfg!(target_os = "windows") {
         concat!(
             "$w = (Get-Command winget -ErrorAction SilentlyContinue).Source; ",
@@ -1164,3 +1186,8 @@ pub(crate) fn validate_model_name(model: &str) -> Result<(), String> {
     }
     Ok(())
 }
+
+pub(crate) mod source;
+
+#[cfg(test)]
+mod homebrew_tests;
