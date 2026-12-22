@@ -400,6 +400,13 @@ function renderCodeBlock(lang: string, body: string): string {
   return `<pre class="md-code"${langAttr}><code${cls}>${inner}</code></pre>`;
 }
 
+/** How deep block quotes, and lists, nest. A quote's body is rendered by
+ *  recursing, so without a cap a run of `>` overflows the stack (threat model
+ *  gap 138); a list's depth would only deepen the DOM its readers walk. Past
+ *  it a quote's body is shown as plain text and a list item stays at the
+ *  deepest level. */
+export const MAX_NESTING = 32;
+
 // ── GitHub alert callouts ──────────────────────────────────────────────────
 const ALERT_KINDS: Record<string, string> = {
   NOTE: "note",
@@ -513,7 +520,10 @@ type ListItem = {
   content: string[];
 };
 
-const LIST_ITEM_RE = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+// `(?!\s)` here and on the other patterns that end in `(.*)$`: where `$` fails
+// (a U+2028 in the line), the run before it must not be given back one
+// character at a time, each rescanning the line (threat model gap 138).
+const LIST_ITEM_RE = /^(\s*)([-*+]|\d+[.)])\s+(?!\s)(.*)$/;
 
 /** Build the HTML for a collected list region using an indentation stack so
  *  nested lists render as nested <ul>/<ol>. Each item may be a GitHub task item
@@ -541,7 +551,7 @@ function renderList(items: ListItem[]): string {
       parts.push(`<${it.type}>`, openItem(it));
       continue;
     }
-    if (it.indent > stack[stack.length - 1].indent) {
+    if (it.indent > stack[stack.length - 1].indent && stack.length < MAX_NESTING) {
       // Deeper: open a nested list inside the still-open <li>.
       stack.push({ type: it.type, indent: it.indent });
       parts.push(`<${it.type}>`, openItem(it));
@@ -553,10 +563,12 @@ function renderList(items: ListItem[]): string {
     }
     const top = stack[stack.length - 1];
     if (it.type !== top.type) {
-      // Switching list kind at the same level: close and reopen.
+      // Switching list kind at the same level: close and reopen. An item held
+      // at the deepest level (`MAX_NESTING`) keeps that level's indent.
+      const indent = stack.length >= MAX_NESTING ? Math.min(it.indent, top.indent) : it.indent;
       parts.push(`</li></${top.type}>`);
       stack.pop();
-      stack.push({ type: it.type, indent: it.indent });
+      stack.push({ type: it.type, indent });
       parts.push(`<${it.type}>`, openItem(it));
     } else {
       parts.push(`</li>`, openItem(it));
@@ -596,6 +608,23 @@ export function markdownHeadings(src: string): MarkdownHeading[] {
   return out;
 }
 
+/** An ATX heading line's level and title, or null. The title ends before an
+ *  optional closing `#` run, which needs whitespace before it (CommonMark), so
+ *  a title that ends in `#` — "C#", "F#" — keeps it. Cut from the end rather
+ *  than matched by one pattern: `\s+(.*?)\s*(?:#+)?\s*$` backtracked cubically
+ *  over a run of spaces (threat model gap 138). */
+function atxHeading(line: string): { level: number; text: string } | null {
+  const open = /^(#{1,6})\s+/.exec(line);
+  if (!open) return null;
+  let end = line.trimEnd().length;
+  let run = end;
+  while (run > 0 && line[run - 1] === "#") run--;
+  if (run < end && run > 0 && isSpaceAt(line, run - 1)) end = line.slice(0, run).trimEnd().length;
+  const text = line.slice(open[0].length, Math.max(open[0].length, end));
+  // A title is one line: a U+2028 or U+2029 inside it is no heading.
+  return /[\r\n\u2028\u2029]/.test(text) ? null : { level: open[1].length, text };
+}
+
 function renderBlocks(
   src: string,
   options: MarkdownOptions,
@@ -603,6 +632,8 @@ function renderBlocks(
   // Shared with nested blockquote bodies, so a heading inside a quote gets an
   // id unique across the whole document (and the TOC sees the same ids).
   headingId: (text: string) => string = headingIdAllocator(),
+  // How many block quotes `src` sits inside.
+  depth = 0,
 ): string {
   const { breaks, literalPlus } = options;
   const keepsPlus = (line: string) => literalPlus && /^\s*\+\s/.test(line);
@@ -637,7 +668,7 @@ function renderBlocks(
     const line = lines[i];
 
     // Fenced code block.
-    const fence = line.match(/^\s*(`{3,}|~{3,})(.*)$/);
+    const fence = line.match(/^\s*(`{3,}(?!`)|~{3,}(?!~))(.*)$/);
     if (fence) {
       flushParagraph();
       const marker = fence[1][0];
@@ -688,12 +719,10 @@ function renderBlocks(
     }
 
     // ATX heading.
-    // The optional closing `#` run needs whitespace before it (CommonMark), so
-    // a title that ends in `#` — "C#", "F#" — keeps it.
-    const heading = line.match(/^(#{1,6})\s+(.*?)\s*(?:(?<=\s)#+)?\s*$/);
+    const heading = atxHeading(line);
     if (heading) {
       flushParagraph();
-      pushHeading(heading[1].length, heading[2]);
+      pushHeading(heading.level, heading.text);
       i++;
       continue;
     }
@@ -747,7 +776,9 @@ function renderBlocks(
         quote.push(lines[i].replace(/^\s*>\s?/, ""));
         i++;
       }
-      out.push(renderBlockquote(quote, (body) => renderBlocks(body, options, onHeading, headingId)));
+      out.push(renderBlockquote(quote, (body) => depth < MAX_NESTING
+        ? renderBlocks(body, options, onHeading, headingId, depth + 1)
+        : renderCodeBlock("", body)));
       continue;
     }
 
@@ -775,7 +806,7 @@ function renderBlocks(
           const ordered = /\d/.test(m[2]);
           let content = m[3];
           let task: boolean | null = null;
-          const tm = !ordered && content.match(/^\[([ xX])\]\s+(.*)$/);
+          const tm = !ordered && content.match(/^\[([ xX])\]\s+(?!\s)(.*)$/);
           if (tm) {
             task = tm[1].toLowerCase() === "x";
             content = tm[2];
