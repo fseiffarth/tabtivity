@@ -32,7 +32,7 @@ import { writeAppInput } from "../../lib/terminal/terminalInput";
 import { endTabHelper } from "../../lib/window/tabHelpers";
 import { useTabHelpersStore } from "../../stores/tabHelpers";
 import { copyText } from "../../lib/terminal/copyText";
-import { isClaudeCommand } from "../../lib/terminal/terminalControl";
+import { isClaudeCommand, isCodexCommand } from "../../lib/terminal/terminalControl";
 import { terminalFor, watchTerminal } from "../../lib/terminal/terminalRegistry";
 import { noteUserInput, useActivityStore } from "../../stores/activity";
 import { typePaneKeys } from "../../lib/agents/paneKeys";
@@ -2886,8 +2886,8 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     if (takenBack !== null && entries === (sinceClear ?? storedEntries)) setTakenBack(null);
   }, [takenBack, entries, sinceClear, storedEntries]);
   /** Codex's own "less than N% of your limit left" heads-up, off the limits
-   * its rollout records (no other CLI's transcript carries them). */
-  const lowLimits = transcript?.available && !sinceClear && !chatId ? limitWarnings(transcript.usage, new Date()) : [];
+   * its rollout records. Not Claude's, which gives its own warning. */
+  const lowLimits = isCodexCommand(tab?.cmd) && transcript?.available && !sinceClear && !chatId ? limitWarnings(transcript.usage, new Date()) : [];
   /** The open subagent's conversation, once read. */
   const subTranscript = subRead && subRead.token === subToken ? subRead.transcript : null;
   /** The conversation on screen — the session's, or the open subagent's —

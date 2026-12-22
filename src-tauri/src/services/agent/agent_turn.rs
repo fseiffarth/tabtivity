@@ -457,10 +457,9 @@ pub fn clear_record(uid: &str, project_id: Option<&str>) {
 /// Remove the turn records at `paths` and the background-task record beside each.
 fn clear_paths(paths: &[PathBuf]) {
     for p in paths {
-        let _ = std::fs::remove_file(p.with_extension(&BG_SUFFIX[1..]));
-        let _ = std::fs::remove_file(p.with_extension(&ASK_SUFFIX[1..]));
-        let _ = std::fs::remove_file(p.with_extension(&ASKING_SUFFIX[1..]));
-        let _ = std::fs::remove_file(p.with_extension(&LIVE_WINDOW_SUFFIX[1..]));
+        for suffix in [BG_SUFFIX, ASK_SUFFIX, ASKING_SUFFIX, LIVE_WINDOW_SUFFIX, crate::services::claude_limits::LIMITS_SUFFIX] {
+            let _ = std::fs::remove_file(p.with_extension(&suffix[1..]));
+        }
         let _ = std::fs::remove_file(p);
     }
 }

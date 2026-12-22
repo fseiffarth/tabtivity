@@ -2916,6 +2916,7 @@ pub fn install_session_start_hook() -> std::io::Result<()> {
     crate::services::muse_session::write_hook()?;
     crate::services::cursor_session::write_hook()?;
     crate::services::copilot_session::write_turn_hook()?;
+    crate::services::claude_limits::write_script()?;
     crate::services::agent_hint::write_script()
 }
 

@@ -824,6 +824,19 @@ intent. What is left is listed here.
       - [ ] ❌ Doesn't work on Windows
       - [ ] ✅ Works on macOS
       - [ ] ❌ Doesn't work on macOS
+    - [x] 🤖 Automated test — limits on the token (2026-12-22):
+      `claude_limits::tests` (the script run for real, the user's line wrapped, the
+      record's checks, the version) and `TerminalReaderView.test.tsx`.
+    - [ ] 🖐️ Manual test — needs the new backend and a Claude tab opened on the
+      token: after its first answer the row under the chat shows `5h` and `week`,
+      on the phone too; a second Claude tab of the project shows them at once; the
+      status line in the Terminal view looks as before.
+      - [ ] ✅ Works on Linux (X11)
+      - [ ] ❌ Doesn't work on Linux (X11)
+      - [ ] ✅ Works on Linux (Wayland)
+      - [ ] ❌ Doesn't work on Linux (Wayland)
+      - [ ] ✅ Works on macOS
+      - [ ] ❌ Doesn't work on macOS
 
 ---
 

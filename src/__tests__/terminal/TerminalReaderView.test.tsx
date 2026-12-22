@@ -2219,6 +2219,20 @@ describe("the Reader's live rows", () => {
     expect(await screen.findByText("Heads up: less than 10% of your 5h limit left.")).toBeTruthy();
     expect(screen.queryByText(/of your weekly limit left/)).toBeNull();
   });
+
+  it("shows a Claude tab's recorded limits when its usage panel has none, without Codex's warning", async () => {
+    invoke.mockImplementation((command: string) => Promise.resolve(
+      command === "agent_tab_transcript" ? { ...transcript, usage: { session: { used: 91 }, week: { used: 30 } } }
+        : command === "agent_usage" ? { agent: "claude", label: "Claude", supported: true, cached: false, raw: "Estimated cost:        $0.0000" }
+          : []));
+    term = fakeTerminal([">", "~/p (develop) · Opus 5.5 · 85% context left"]);
+    registerTerminal("p:agent-1", term);
+    reader(host);
+    const facts = host.querySelector(".terminal-reader-facts")!;
+    await waitFor(() => expect(facts.textContent).toContain("5h 9%"));
+    expect(facts.textContent).toContain("week 70%");
+    expect(screen.queryByText(/Heads up: less than/)).toBeNull();
+  });
 });
 
 describe("the Chat switch on the prompt strip", () => {

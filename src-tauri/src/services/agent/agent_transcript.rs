@@ -985,10 +985,15 @@ fn claude_transcript(
     steps: bool,
 ) -> Option<AgentTranscript> {
     let main = session_file("claude", project_id, launch_id)?;
-    let mut read = claude_transcript_at(&main, subagent, version, limit, steps)?;
-    if subagent.is_none() {
-        apply_window(&mut read, agent_session::read_live_window_for(project_id, launch_id));
+    if subagent.is_some() {
+        return claude_transcript_at(&main, subagent, version, limit, steps);
     }
+    // The account's limits, which only a tab on the saved token records.
+    let limits = crate::services::claude_limits::recorded(project_id);
+    let version = crate::services::claude_limits::asked(version, limits.as_ref());
+    let mut read = claude_transcript_at(&main, None, version, limit, steps)?;
+    apply_window(&mut read, agent_session::read_live_window_for(project_id, launch_id));
+    crate::services::claude_limits::apply(&mut read, limits);
     Some(read)
 }
 

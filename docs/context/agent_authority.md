@@ -560,6 +560,16 @@ Unlike an API key it reaches the agent process, as the shared credentials
 file already does. Remote tabs get it over ssh's `SendEnv` channel, used only
 by a host whose own `~/.claude/.credentials.json` holds no token.
 
+`claude -p "/usage"` prints no limits on the token (2.1.355: a cost summary, no
+error), but Claude still hands them to its status-line command after each
+answer. So a local tab that gets the token also gets `--settings` with a
+status-line script of ours (`services::claude_limits`): it records the figures
+in the scope's live-session slice, then runs the user's own status line on the
+same payload. No settings file is changed; a tab on the shared login, a project
+with a status line of its own and Windows get none. The record is
+agent-writable, so it is only displayed; resets, warm-ups and auto-continue
+keep to `agent_usage`.
+
 "No shared login" is read from the file, not from its presence (2026-11-23).
 Claude ends a login whose refresh token was refused by rewriting the record
 in place with both tokens empty (`expiresAt: 0`; checked on 2.1.330), so the

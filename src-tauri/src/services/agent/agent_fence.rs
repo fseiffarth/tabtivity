@@ -1992,7 +1992,7 @@ pub fn wrap_pty_options_bwrap(
         // Claude's long-lived token where no shared login holds one (not on
         // a server administrator's key).
         if admin.is_none() {
-            crate::services::claude_token::inject_launch(opts);
+            crate::services::claude_limits::inject_launch(opts, scope_home);
         }
         // Claude's trace spans as a token source (experimental, off by default).
         crate::services::claude_otel::inject_launch(opts, scope_id);
@@ -2905,7 +2905,7 @@ pub fn wrap_pty_options_sandbox_exec(
         // Claude's long-lived token where no shared login holds one (not on
         // a server administrator's key).
         if admin.is_none() {
-            crate::services::claude_token::inject_launch(opts);
+            crate::services::claude_limits::inject_launch(opts, scope_home);
         }
         // Claude's trace spans as a token source (experimental, off by default).
         crate::services::claude_otel::inject_launch(opts, scope_id);

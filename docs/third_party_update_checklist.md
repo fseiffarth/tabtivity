@@ -558,6 +558,12 @@ Claude's `/fast` — different thing.
   `<persisted-output>`, `<stdin>` or `[Request interrupted` are skipped;
   `<command-name>…<command-args>` reads as `/name args`, `<bash-input>` as
   `! cmd`. A new wrapper tag shows up as a prompt until it is added here.
+- Limits on a `setup-token` token: `/usage` prints none there (a cost summary),
+  the `statusLine` payload has `rate_limits.{five_hour,seven_day}.{used_percentage,resets_at}`
+  after the first answer (null before, and on an API key), and a `statusLine` given with
+  `--settings` wins over the home's, drawing no row when it prints nothing. Read by
+  `services::claude_limits`. Checked on 2.1.355 with a fake token against the stub, its
+  replies carrying `anthropic-ratelimit-unified-{5h,7d}-{utilization,reset}` headers.
 - `/usage` in print mode returns a JSON envelope with `result` (panel text),
   `is_error`, `num_turns: 0` (re-checked live against 2.1.286, 2026-09-30,
   its panel fed through `parseUsageReport`: three meters, the

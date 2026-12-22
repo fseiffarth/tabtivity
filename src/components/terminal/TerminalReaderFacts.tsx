@@ -798,6 +798,7 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
         {limitFact(shown.week, "week")}
         {limitFact(shown.fable, "fable")}
         {(shown.session || shown.week || shown.fable) && <UntestedTag id="terminal.reader.limitBars" />}
+        {claude && !fromPanel && (shown.session || shown.week) && <UntestedTag id="terminal.reader.tokenLimits" />}
       </div>
       <div className="terminal-reader-facts-chips" ref={chipSlot} />
     </div>
