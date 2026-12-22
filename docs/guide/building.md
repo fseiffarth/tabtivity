@@ -78,8 +78,8 @@ update-desktop-database ~/.local/share/applications/
 
 ## Packaging and diagnostics
 
-- **Packaging**: Linux `.deb` and AppImage, Windows NSIS `.exe`, and an unsigned
-  universal macOS `.dmg`. CI builds packages on pushes and publishes successful
+- **Packaging**: Linux `.deb` and AppImage, Windows NSIS `.exe`, and a
+  universal macOS `.dmg` (ad-hoc signed, not notarized). CI builds packages on pushes and publishes successful
   platform artifacts on `v*` tags.
 - **Crash logging**: Rust panic hook appends to `~/.local/share/tabtivity/crash.log`.
 

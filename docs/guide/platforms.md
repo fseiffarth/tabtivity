@@ -15,9 +15,11 @@ Moved out of the [README](../../README.md).
 
 ## Installing
 
-**macOS:** the app is not signed by Apple, so macOS says it is "damaged" or
-"cannot be opened". After dragging Tabtivity into Applications, run this once
-in Terminal:
+**macOS:** the app is not notarized by Apple, so macOS blocks the first start.
+Drag Tabtivity into Applications, open it once, then allow it under **System
+Settings → Privacy & Security → Open Anyway**. If macOS calls it "damaged"
+(releases up to v0.2.169 are not signed at all) or offers no such button, run
+this once in Terminal instead:
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/Tabtivity.app

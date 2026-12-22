@@ -24,7 +24,7 @@ Backend paths are under `src-tauri/src/`.
 | 6 | PDFs failed on WebKit older than Safari 26.2 | pdf.js legacy build | |
 | 7 | Tailscale's Serve settings unreadable from Finder | `TAILSCALE_BE_CLI=1`, 10 s limit | |
 | 8 | Hidden window: timers throttled, then suspended | Throttling off for all windows (macOS 14+), no App Nap | WebKit may still slow timers of a hidden page |
-| 9 | **Open.** Downloaded app refused, probably as "damaged": the bundle has no signature | Needs a decision: ad-hoc signature (free, unverified) or Developer ID and notarization (paid) | Step 6 below is the way round it |
+| 9 | Downloaded app refused, probably as "damaged": the bundle has no signature | Ad-hoc signature (user's decision for now): `signingIdentity` `-` in `tauri.macos.conf.json`; `package-macos` checks it on the `.dmg` | macOS still blocks the first start: Privacy & Security → Open Anyway, or step 6. Developer ID and notarization (paid) would end that |
 
 ## 2. Fixed: the second list
 
@@ -64,7 +64,7 @@ Backend paths are under `src-tauri/src/`.
 - **Agents:** background-job lamp and running background commands not shown;
   Muse has no turn state; a nested `claude --resume` can take over the tab's
   session.
-- **Unsigned app:** Keychain, microphone and folder prompts return after every
+- **Ad-hoc signature (a new identity per build):** Keychain, microphone and folder prompts return after every
   update; Keychain reads give up after 4 s.
 - **Git:** checkpoints and markup undo need git 2.40+ from Apple's tools;
   Homebrew's git is not used.
