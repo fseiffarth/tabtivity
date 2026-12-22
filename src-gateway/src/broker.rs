@@ -111,6 +111,9 @@ pub struct Broker {
 /// The process-wide rustls provider (`reqwest`'s `rustls-no-provider`):
 /// installed once, before the first client is built.
 pub fn ensure_crypto() {
+    // Deprecated since rustls 0.23.48 for lacking post-quantum key exchange,
+    // still maintained: see the app's `mail_engine::install_crypto_provider`.
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
 

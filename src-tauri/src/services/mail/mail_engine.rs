@@ -151,11 +151,12 @@ fn validate_move_uids(uids: &[u32], pairs: &[(u32, u32)]) -> Result<(), MailErro
 /// before anything can reach TLS, and an already-installed provider is ignored
 /// rather than fought over.
 ///
-/// Called from `lib.rs`'s `run()` before the Tauri builder, and from this
-/// module's own test.
+/// rustls 0.23.48 deprecates `ring` (no post-quantum key exchange) but keeps it;
+/// moving to `aws-lc-rs`, a C library in every OS's build, is its own decision.
 pub fn install_crypto_provider() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
     });
 }
@@ -176,12 +177,11 @@ pub(crate) fn tls_config() -> Result<std::sync::Arc<rustls::ClientConfig>, Strin
     static CFG: TlsConfigCell = std::sync::OnceLock::new();
     cached_tls_config(&CFG, || {
         install_crypto_provider();
-        Ok(rustls::ClientConfig::builder_with_protocol_versions(&[
-            &rustls::version::TLS13,
-            &rustls::version::TLS12,
-        ])
-        .with_platform_verifier()?
-        .with_no_client_auth())
+        let provider = rustls::crypto::CryptoProvider::get_default().cloned();
+        let provider = provider.ok_or_else(|| rustls::Error::General("no crypto provider is installed".into()))?;
+        Ok(rustls::ClientConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])?
+            .with_platform_verifier()?.with_no_client_auth())
     })
 }
 

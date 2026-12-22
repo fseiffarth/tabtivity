@@ -202,6 +202,7 @@ mod tests {
     /// install_crypto_provider`), and a client built before that panics.
     /// These tests are the host here, so install one (idempotent) first.
     fn client() -> Result<reqwest::Client, String> {
+        #[allow(deprecated)] // as in `install_crypto_provider`
         let _ = rustls::crypto::ring::default_provider().install_default();
         super::client()
     }
