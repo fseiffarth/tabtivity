@@ -12,6 +12,120 @@ fn line_pos(profile: &str, needle: &str) -> usize {
         .unwrap_or_else(|| panic!("missing: {needle}\n{profile}"))
 }
 
+/// The ssh control folder of this account in `/tmp`, both spellings.
+fn tmp_control_dirs() -> [String; 2] {
+    #[cfg(unix)]
+    let uid = unsafe { libc::geteuid() };
+    #[cfg(not(unix))]
+    let uid = 0;
+    let tmp = format!("/tmp/{}-ssh-{uid}", crate::app_slug!());
+    let private = format!("/private{tmp}");
+    [tmp, private]
+}
+
+/// Where the profile's closing ssh-folder rules start.
+fn ssh_tail(lines: &[&str]) -> usize {
+    let [tmp, private] = tmp_control_dirs();
+    let first = |dir: &str| format!("(deny file-read* file-write* (subpath \"{dir}\"))");
+    lines
+        .iter()
+        .position(|l| *l == first(&tmp) || *l == first(&private))
+        .unwrap_or_else(|| panic!("the ssh folder is not denied\n{}", lines.join("\n")))
+}
+
+/// The profile's lines before its closing ssh-folder rules.
+pub(super) fn before_ssh_tail(profile: &str) -> Vec<&str> {
+    let mut lines: Vec<&str> = profile.lines().collect();
+    lines.truncate(ssh_tail(&lines));
+    lines
+}
+
+/// Gap 175: whatever a builder puts in its inputs, nothing under the ssh
+/// control folder is read, written, renamed, linked, connected to or bound.
+/// Every builder's tests call this on their own profile.
+pub(crate) fn assert_ssh_masters_are_out_of_reach(inputs: &SeatbeltInputs) {
+    let profile = sandbox_exec_profile(inputs);
+    let lines: Vec<&str> = profile.lines().collect();
+    let tail = ssh_tail(&lines);
+    for dir in tmp_control_dirs() {
+        for rule in [
+            format!("(deny file-read* file-write* (subpath \"{dir}\"))"),
+            format!("(deny file-link (subpath \"{dir}\"))"),
+            format!("(deny network-outbound (remote unix-socket (subpath \"{dir}\")))"),
+            format!("(deny network-bind (local unix-socket (subpath \"{dir}\")))"),
+        ] {
+            assert!(lines[tail..].contains(&rule.as_str()), "missing after every allow: {rule}\n{profile}");
+        }
+    }
+    // Nothing is allowed after it, so nothing reopens the folder.
+    assert!(lines[tail..].iter().all(|l| l.starts_with("(deny ")), "{profile}");
+}
+
+#[test]
+fn a_tabs_and_a_one_shots_profile_keep_the_ssh_folder_out_of_reach() {
+    let state = Path::new("/Users/a/Library/Application Support/app");
+    let roots = [PathBuf::from("/tmp"), PathBuf::from("/private/tmp/p")];
+    let user_tmp = Some("/var/folders/ab/xyz/T/".to_string());
+    let private_tmp = Path::new("/var/folders/ab/xyz/T/app-tmp/k");
+    // A tab: its planners' temp dirs, and roots that hold the folder.
+    let mut tab = seatbelt_scope_inputs(
+        "/Users/a".into(),
+        state,
+        &state.join("agent-homes").join("p"),
+        &roots,
+        seatbelt_temp_dirs(user_tmp.clone()),
+        vec!["/tmp".into()],
+        Vec::new(),
+        Vec::new(),
+    );
+    tab.private_tmp = Some(private_tmp.to_string_lossy().into_owned());
+    assert_ssh_masters_are_out_of_reach(&tab);
+    add_canonical_spellings(&mut tab, &|_| None);
+    assert_ssh_masters_are_out_of_reach(&tab);
+    let one_shot = one_shot_seatbelt_inputs(
+        "/Users/a",
+        state,
+        &roots,
+        Vec::new(),
+        Default::default(),
+        Vec::new(),
+        user_tmp,
+        private_tmp,
+    );
+    assert_ssh_masters_are_out_of_reach(&one_shot);
+    // Even a profile with nothing in it.
+    assert_ssh_masters_are_out_of_reach(&SeatbeltInputs::default());
+}
+
+#[test]
+fn every_folder_the_ssh_sockets_can_be_in_is_denied_with_no_folder_on_disk() {
+    use crate::services::ssh_exec::possible_control_dirs_in;
+    let base = tempfile::tempdir().unwrap();
+    let state = base.path().join("state");
+    let runtime = base.path().join("run");
+    let dirs = possible_control_dirs_in(Some(&runtime), &state, 501);
+    assert_eq!(dirs.len(), 3, "{dirs:?}");
+    assert_eq!(dirs[0], PathBuf::from(format!("/tmp/{}-ssh-501", crate::app_slug!())));
+    let mut profile = String::new();
+    seatbelt_hidden::deny_folders(&mut profile, &dirs);
+    for dir in &dirs {
+        let rule = format!("(deny file-read* file-write* (subpath {}))", sbpl_string(&dir.to_string_lossy()));
+        assert!(profile.contains(&rule), "{rule}\n{profile}");
+    }
+    assert!(!state.exists() && !runtime.exists(), "building a profile makes nothing");
+    // A runtime dir set inside `/tmp` cannot be renamed with the folder in it;
+    // `/tmp` is the system's and needs no rule.
+    let mut under_tmp = String::new();
+    seatbelt_hidden::deny_folders(&mut under_tmp, &possible_control_dirs_in(Some(Path::new("/tmp/xdg")), &state, 501)[2..]);
+    if cfg!(unix) {
+        for dir in ["/tmp/xdg", "/private/tmp/xdg"] {
+            assert!(under_tmp.contains(&format!("(deny file-write* (literal \"{dir}\"))")), "{under_tmp}");
+        }
+    }
+    profile.push_str(&under_tmp);
+    assert!(!profile.contains("(literal \"/tmp\")") && !profile.contains("(literal \"/private/tmp\")"), "{profile}");
+}
+
 fn scope_fixture() -> SeatbeltInputs {
     SeatbeltInputs {
         home: "/Users/a".into(),
@@ -81,7 +195,7 @@ fn the_users_tmpdir_is_hidden_and_the_private_one_restored_after_it() {
     let private = pos("(allow file-read* file-write* (subpath \"/var/folders/xy/T/app-tmp/k\"))");
     assert!(hidden < private);
     // The own home is still the last rule.
-    assert_eq!(profile.lines().last(), Some("(allow file-read* file-write* (subpath \"/Users/a/state/agent-homes/p\"))"));
+    assert_eq!(before_ssh_tail(&profile).last(), Some(&"(allow file-read* file-write* (subpath \"/Users/a/state/agent-homes/p\"))"));
     assert_eq!(seatbelt_temp_dirs(Some("/var/folders/xy/abc/T/".into())), ["/private/tmp", "/tmp", "/var/folders/xy/abc/C"]);
     assert_eq!(seatbelt_temp_dirs(None), ["/private/tmp", "/tmp"]);
     assert_eq!(darwin_user_cache_dir("/tmp/T"), None, "only a per-user dir under …/folders/ has a cache sibling");
@@ -185,7 +299,7 @@ fn an_allow_rule_never_follows_a_link_the_agent_could_have_planted() {
     line_pos(&profile, "(allow file-write* (subpath \"/Users/a/p\"))");
     line_pos(&profile, "(allow file-write* (subpath \"/Volumes/x/p2\"))");
     line_pos(&profile, "(deny file-read* file-write* (subpath \"/Users/a/secret\"))");
-    assert_eq!(profile.lines().last(), Some("(allow file-read* file-write* (subpath \"/Users/a/state/agent-homes/p\"))"));
+    assert_eq!(before_ssh_tail(&profile).last(), Some(&"(allow file-read* file-write* (subpath \"/Users/a/state/agent-homes/p\"))"));
 
     // A link of the user's that leads into a root, then one left there.
     let chain = |at: &str| match at {
@@ -225,7 +339,8 @@ fn the_folders_above_what_is_shown_answer_lstat_and_nothing_else() {
     let profile = sandbox_exec_profile(&inputs);
     let lines: Vec<&str> = profile.lines().collect();
     let stat = |dir: &str| format!("(allow file-read-metadata (literal \"{dir}\"))");
-    let last_hidden = lines.iter().rposition(|l| l.starts_with("(deny file-read* file-write*")).unwrap();
+    let tail = ssh_tail(&lines);
+    let last_hidden = lines[..tail].iter().rposition(|l| l.starts_with("(deny file-read* file-write*")).unwrap();
     for dir in [
         // A project two folders below the home.
         "/Users/a/code",
@@ -249,7 +364,7 @@ fn the_folders_above_what_is_shown_answer_lstat_and_nothing_else() {
     // Only the entry itself, never what is below it, and the scope's own
     // dirs still close the profile.
     assert!(!profile.contains("(allow file-read-metadata (subpath"), "{profile}");
-    assert_eq!(lines.last(), Some(&"(allow file-read* file-write* (subpath \"/Users/a/state/agent-homes/p\"))"));
+    assert_eq!(lines[..tail].last(), Some(&"(allow file-read* file-write* (subpath \"/Users/a/state/agent-homes/p\"))"));
 }
 
 #[cfg(unix)]
@@ -450,6 +565,38 @@ mod real {
         let git = format!("cd '{}' && /usr/bin/git init -q . && /usr/bin/git rev-parse --show-toplevel", f.root.display());
         let out = f.run("/bin/sh", &["-c", &git], Duration::from_secs(120)).expect("git timed out");
         assert!(out.status.success(), "{out:?}");
+    }
+
+    /// Gap 175 on the real kernel: a socket in the ssh control folder is not
+    /// moved, linked or reached, and nothing is put in its place.
+    #[test]
+    fn the_ssh_control_folder_cannot_be_read_moved_linked_or_reached() {
+        let f = fence();
+        let [dir, _] = tmp_control_dirs();
+        let dir = PathBuf::from(dir);
+        let _ = <std::fs::DirBuilder as std::os::unix::fs::DirBuilderExt>::mode(&mut std::fs::DirBuilder::new(), 0o700).create(&dir);
+        let socket = dir.join(format!("sbt-{}", std::process::id()));
+        let _ = std::fs::remove_file(&socket);
+        assert!(!reaches(&f, &socket, true), "connected to a socket in the control folder");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let out_of = Path::new(&f.private_tmp).join("taken");
+        let into = dir.join(format!("sbt-planted-{}", std::process::id()));
+        let own = f.root.join("own");
+        std::fs::write(&own, "x").unwrap();
+        for script in [
+            format!("/bin/mv '{}' '{}'", socket.display(), out_of.display()),
+            format!("/bin/ln '{}' '{}'", socket.display(), out_of.display()),
+            format!("/bin/mv '{}' '{}'", own.display(), into.display()),
+            format!("/bin/ln '{}' '{}'", own.display(), into.display()),
+            format!("/bin/mv '{}' '{}-moved'", dir.display(), dir.display()),
+            format!("/bin/rm -f '{}'", socket.display()),
+            format!("/bin/ls '{}'", dir.display()),
+        ] {
+            let out = f.sh(&script);
+            assert!(!out.status.success(), "{script}: {out:?}");
+        }
+        assert!(socket.exists() && !out_of.exists() && !into.exists());
+        let _ = std::fs::remove_file(&socket);
     }
 
     #[test]

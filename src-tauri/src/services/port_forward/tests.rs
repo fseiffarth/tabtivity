@@ -631,7 +631,7 @@ fn a_runtime_forward_opens_once_joins_and_reads_back() {
     assert_eq!(
         first.row,
         RuntimeRow {
-            socket: sock.clone(),
+            socket: BoundSocket::record(&sock),
             master_pid: Some(77),
             control_path: control.clone(),
             target_key: target_key(Some("alice"), "login.example.com", None),

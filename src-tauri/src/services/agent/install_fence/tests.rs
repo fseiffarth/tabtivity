@@ -248,6 +248,8 @@ fn the_seatbelt_profile_writes_only_the_install_root_and_hides_the_home_and_stat
     // The user's own $TMPDIR is hidden; the toolchain stays readable.
     assert!(profile.contains("(subpath \"/var/folders/ab/xyz/T\")"), "{profile}");
     assert!(profile.contains(&format!("(allow file-read* (subpath \"{home}/.nvm\"))")), "{profile}");
+    // Gap 175: no ssh master socket either.
+    crate::services::agent_fence::seatbelt_tests::assert_ssh_masters_are_out_of_reach(&seatbelt_inputs(&run, vec![], vec![], &[], None));
 }
 
 // ── the run's temp dir ──────────────────────────────────────────────────

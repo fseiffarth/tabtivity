@@ -168,7 +168,7 @@ impl Env for FindEnv {
     fn close_runtime(&self, _: &str) -> bool {
         false
     }
-    fn is_socket(&self, _: &Path) -> bool {
+    fn intact(&self, _: &crate::services::port_forward::BoundSocket) -> bool {
         false
     }
 }

@@ -51,6 +51,9 @@ use serde::Serialize;
 use crate::schema::project::RemoteSpec;
 use crate::services::ssh_common::{ssh_target, target_key, validate_arg};
 
+mod bound_socket;
+pub use bound_socket::BoundSocket;
+
 /// Whether this OS can forward at all (it needs a ControlMaster).
 pub const SUPPORTED: bool = cfg!(not(windows));
 
@@ -481,6 +484,8 @@ struct Forward {
     /// A runtime forward: the opaque key of the pooled connection that carried
     /// its open.
     connection: Option<String>,
+    /// A runtime forward: its socket as ssh bound it ([`BoundSocket`]).
+    bound: Option<BoundSocket>,
 }
 
 impl Forward {
@@ -538,7 +543,7 @@ pub struct ForwardRow {
 /// the master it lives in. Backend only; never serialized.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeRow {
-    pub socket: PathBuf,
+    pub socket: BoundSocket,
     pub master_pid: Option<u32>,
     pub control_path: PathBuf,
     /// `ssh_common::target_key` of the machine.
@@ -605,7 +610,7 @@ impl Registry {
     pub fn runtime_row(&self, id: &str) -> Option<RuntimeRow> {
         let f = self.forwards.iter().find(|f| f.runtime_id() == Some(id))?;
         Some(RuntimeRow {
-            socket: f.socket()?.to_path_buf(),
+            socket: f.bound.clone()?,
             master_pid: f.master_pid,
             control_path: f.control_path.clone(),
             target_key: f.key.target.clone(),
@@ -821,6 +826,7 @@ pub fn open_via(
         ssh_port: req.spec.port,
         master_pid,
         connection: None,
+        bound: None,
     });
     Ok(Opened { id: id.to_string(), local_port: local, reused: false })
 }
@@ -991,7 +997,9 @@ pub fn open_runtime_via(
             if existing.key.target != key.target {
                 return Err(PortForwardError::Invalid("this runtime's tunnel is open to another machine".to_string()));
             }
-            if existing.key == key && existing.control_path == req.control_path && existing.socket() == Some(req.socket.as_path()) {
+            let same = existing.key == key && existing.control_path == req.control_path && existing.socket() == Some(req.socket.as_path());
+            // A socket swapped since the bind is not joined: it is made again.
+            if same && !existing.bound.as_ref().is_some_and(BoundSocket::replaced) {
                 existing.owners.insert(req.owner.to_string(), None);
                 let id = existing.id.to_string();
                 let row = guard.runtime_row(req.runtime_id).ok_or_else(|| PortForwardError::Failed("lost the row".to_string()))?;
@@ -1013,6 +1021,8 @@ pub fn open_runtime_via(
     unlink_socket(&req.socket).map_err(PortForwardError::Failed)?;
 
     mux.run(args).map_err(PortForwardError::Failed)?;
+    // Right after ssh bound it, before anything else gets to run.
+    let bound = BoundSocket::record(&req.socket);
 
     let mut guard = registry.lock_ok();
     let id = guard.next_id;
@@ -1031,6 +1041,7 @@ pub fn open_runtime_via(
         ssh_port: req.spec.port,
         master_pid,
         connection: Some(req.connection.to_string()),
+        bound: Some(bound),
     });
     let row = guard.runtime_row(req.runtime_id).ok_or_else(|| PortForwardError::Failed("lost the row".to_string()))?;
     Ok(RuntimeOpened { id: id.to_string(), row, reused: false })

@@ -2599,6 +2599,8 @@ pub(crate) fn sandbox_exec_profile(inputs: &SeatbeltInputs) -> String {
     inputs.push_rules(&mut p, "allow file-read* file-write*", "subpath", inputs.own_home.iter());
     inputs.push_rules(&mut p, "allow file-read*", "subpath", inputs.restored_ro.iter());
     inputs.push_rules(&mut p, "allow file-read* file-write*", "subpath", inputs.restored_rw.iter());
+    // Last, so no allow above reopens it: the ssh control folder (gap 175).
+    seatbelt_hidden::deny_ssh_masters(&mut p);
     p
 }
 
@@ -2672,18 +2674,6 @@ pub(crate) fn seatbelt_temp_dirs(tmpdir: Option<String>) -> Vec<String> {
     let mut dirs: Vec<String> = ["/private/tmp", "/tmp"].into_iter().map(str::to_string).collect();
     dirs.extend(tmpdir.as_deref().and_then(darwin_user_cache_dir));
     dirs
-}
-
-/// The user's own `$TMPDIR`, hidden from the fence (2442n): other apps' and
-/// the user's temp files live there. The scope's private temp dir inside it is
-/// allowed again after the hidden denials.
-#[cfg(any(target_os = "macos", test))]
-pub(crate) fn seatbelt_user_tmp_hidden(tmpdir: Option<&str>) -> Vec<String> {
-    tmpdir
-        .filter(|t| t.starts_with('/') && trim_sbpl_path(t) != "/")
-        .map(|t| trim_sbpl_path(t).to_string())
-        .into_iter()
-        .collect()
 }
 
 /// The profile inputs of [`one_shot_command`] on macOS. Pure, so the Linux
@@ -3661,8 +3651,13 @@ pub fn marks_for_scopes(
         .collect()
 }
 
+#[cfg(any(target_os = "macos", test))]
+mod seatbelt_hidden;
+#[cfg(any(target_os = "macos", test))]
+pub(crate) use seatbelt_hidden::seatbelt_user_tmp_hidden;
+
 #[cfg(test)]
 mod tests;
 
 #[cfg(test)]
-mod seatbelt_tests;
+pub(crate) mod seatbelt_tests;

@@ -9,8 +9,9 @@
 //!   from the pool by the record's target key, never from a caller's spec.
 //! * [`status`] and [`host_target`] read the `port_forward` registry row and
 //!   ask its master (`ssh -O check`, nothing else is spawned): a row whose
-//!   socket file is gone or is not a socket, or whose master is dead or
-//!   replaced, counts as no row.
+//!   socket is no longer the one ssh bound ([`BoundSocket`]), or whose master
+//!   is dead or replaced, counts as no row; whoever would dial a swapped one
+//!   ([`live_row`]) closes the forward.
 //! * [`checked_target`] is [`host_target`] for the app's own requests, which
 //!   carry the key: it reruns the owner check when the last accepted one is
 //!   older than [`OWNER_CHECK_EVERY`], and a refusal closes the forward.
@@ -44,7 +45,7 @@ use super::host_bound::HostState;
 use super::host_note::{self, HostRefusalNote};
 use super::remote_owner::OwnerRefusal;
 use super::{RuntimeModel, RuntimeRecord};
-use crate::services::port_forward::{self, PortForwardError, RuntimeRow};
+use crate::services::port_forward::{self, BoundSocket, PortForwardError, RuntimeRow};
 use crate::services::remote::LiveTarget;
 
 /// The record is not a runtime on a connected machine: it has no tunnel.
@@ -79,8 +80,8 @@ pub trait Env {
     fn row(&self, runtime_id: &str) -> Option<RuntimeRow>;
     /// `port_forward::close_runtime`.
     fn close_runtime(&self, runtime_id: &str) -> bool;
-    /// Whether `path` is a Unix socket (no link followed).
-    fn is_socket(&self, path: &Path) -> bool;
+    /// Whether the very socket ssh bound is still at its path.
+    fn intact(&self, socket: &BoundSocket) -> bool;
 }
 
 /// The real [`Env`]: ssh, the process-wide forward registry, the disk.
@@ -116,23 +117,8 @@ impl Env for Real {
         port_forward::close_runtime(runtime_id)
     }
 
-    fn is_socket(&self, path: &Path) -> bool {
-        is_socket_file(path)
-    }
-}
-
-/// Whether `path` is a Unix socket itself (a link to one is not). Never on a
-/// system without them.
-pub fn is_socket_file(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::FileTypeExt;
-        std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_socket())
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        false
+    fn intact(&self, socket: &BoundSocket) -> bool {
+        socket.intact()
     }
 }
 
@@ -319,11 +305,14 @@ fn refuse(session: &Mutex<Session>, env: &dyn Env, record: &RuntimeRecord, refus
 
 // ── Status ─────────────────────────────────────────────────────────────────
 
-/// The registry row of runtime `id` while it is usable: its socket file is a
-/// socket and its master answers and is the one that made it.
-fn live_row(env: &dyn Env, id: &str) -> Option<RuntimeRow> {
+/// The registry row of runtime `id` while it is usable: its socket is the one
+/// ssh bound and its master answers and is the one that made it. A socket
+/// that is gone or was swapped closes the forward, so that it can be set up
+/// again. Every dial takes its row from here.
+pub(crate) fn live_row(env: &dyn Env, id: &str) -> Option<RuntimeRow> {
     let row = env.row(id)?;
-    if !env.is_socket(&row.socket) {
+    if !env.intact(&row.socket) {
+        env.close_runtime(id);
         return None;
     }
     match env.master(&row.control_path) {
@@ -336,12 +325,12 @@ fn live_row(env: &dyn Env, id: &str) -> Option<RuntimeRow> {
 /// The forward's local socket of runtime `id` while its tunnel is up; `None`
 /// otherwise, and every request then answers `local_runtime_tunnel_down`
 /// before dialling. Blocking (one `ssh -O check`).
-pub fn host_target(id: &str) -> Option<PathBuf> {
+pub fn host_target(id: &str) -> Option<BoundSocket> {
     host_target_in(&Real, id)
 }
 
 /// [`host_target`] over `env`.
-pub fn host_target_in(env: &dyn Env, id: &str) -> Option<PathBuf> {
+pub fn host_target_in(env: &dyn Env, id: &str) -> Option<BoundSocket> {
     if !env.supported() {
         return None;
     }
@@ -362,12 +351,12 @@ pub const OWNER_CHECK_EVERY: Duration = Duration::from_secs(60);
 /// remote end closes the forward, as at an open, and answers `None`: nothing
 /// is dialled. Blocking (`ssh -O check`, and at most one owner check a
 /// minute); it runs nothing without an open forward, so nothing at launch.
-pub fn checked_target(record: &RuntimeRecord) -> Option<PathBuf> {
+pub fn checked_target(record: &RuntimeRecord) -> Option<BoundSocket> {
     checked_target_in(&SESSION, &Real, record, Instant::now())
 }
 
 /// [`checked_target`] over `session` and `env` at `now`.
-pub fn checked_target_in(session: &Mutex<Session>, env: &dyn Env, record: &RuntimeRecord, now: Instant) -> Option<PathBuf> {
+pub fn checked_target_in(session: &Mutex<Session>, env: &dyn Env, record: &RuntimeRecord, now: Instant) -> Option<BoundSocket> {
     let host = record.host.as_ref()?;
     if !env.supported() {
         return None;
@@ -416,7 +405,7 @@ pub fn status_in(session: &Mutex<Session>, env: &dyn Env, id: &str) -> HostState
     if !env.supported() {
         return HostState::UnsupportedOs;
     }
-    if let Some(row) = env.row(id).filter(|row| env.is_socket(&row.socket)) {
+    if let Some(row) = env.row(id).filter(|row| env.intact(&row.socket)) {
         match env.master(&row.control_path) {
             Master::Dead => return HostState::HostDisconnected,
             Master::Alive(now) if other_master(row.master_pid, now) => {}

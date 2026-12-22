@@ -618,7 +618,7 @@ fn seatbelt_profile_denies_writes_then_restores_roots_and_protects_hooks() {
         planted: Default::default(),
     };
     let profile = sandbox_exec_profile(&inputs);
-    let lines: Vec<&str> = profile.lines().collect();
+    let lines = super::seatbelt_tests::before_ssh_tail(&profile);
     assert_eq!(lines[0], "(version 1)");
     assert_eq!(lines[1], "(allow default)");
     let pos = |needle: &str| {
@@ -681,7 +681,7 @@ fn the_one_shot_profile_guards_git_and_hides_state_without_an_agent_home() {
     );
     assert_eq!(inputs.own_home, None);
     let profile = sandbox_exec_profile(&inputs);
-    let lines: Vec<&str> = profile.lines().collect();
+    let lines = super::seatbelt_tests::before_ssh_tail(&profile);
     let pos = |needle: &str| {
         lines
             .iter()
@@ -726,8 +726,8 @@ fn the_one_shot_profile_guards_git_and_hides_state_without_an_agent_home() {
     };
     let profile = sandbox_exec_profile(&tab);
     assert_eq!(
-        profile.lines().last(),
-        Some("(allow file-read* file-write* (subpath \"/Users/a/state/agent-homes/k\"))")
+        super::seatbelt_tests::before_ssh_tail(&profile).last(),
+        Some(&"(allow file-read* file-write* (subpath \"/Users/a/state/agent-homes/k\"))")
     );
 }
 
