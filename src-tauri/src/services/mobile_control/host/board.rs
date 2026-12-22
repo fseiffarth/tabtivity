@@ -5,7 +5,8 @@
 //! The route is in the shape of `markup_objects.rs`: authenticate, the
 //! device's own catalog (`scope_of`: a project this phone may not see answers
 //! exactly like an unknown one), the project by its public id. The data is the
-//! project's `tab_messages.json`, which only the window process writes: this
+//! project's `tab_messages.json`, which only the process serving the lane
+//! (the window, or a server daemon) writes: this
 //! host is another process (or the sidecar, with no window open), so it reads
 //! that file through `tabs_mcp::snapshot_in` and never the window's memory.
 //! The round counter and Stop live only in that memory, so they are not here.

@@ -1202,7 +1202,7 @@ pub fn up(
     let ro_mounts: Vec<String> = ro_mounts
         .into_iter()
         .chain(guard.read_only.into_iter().map(identical))
-        // The project's tab messages socket folder (Linux, the window only),
+        // The project's tab messages socket folder (Linux; the window or a server daemon),
         // kept out of the fingerprint like the mounts above: an existing
         // container is never recreated under its live tabs for it, and a
         // container without it simply keeps its tabs out of the lane.

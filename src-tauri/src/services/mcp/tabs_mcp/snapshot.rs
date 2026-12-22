@@ -1,7 +1,7 @@
 //! A read-only reading of a project's mailbox file for another process (the
 //! phone's Mobile host, `services::mobile_control::host::board`): it parses
 //! `<state>/sessions/<project>/tab_messages.json` and never touches the
-//! in-memory world, which only the window process holds. Nothing here writes,
+//! in-memory world, which only the process serving the lane holds. Nothing here writes,
 //! prunes or claims; an unreadable file is an error and is left as it is.
 //!
 //! Tab fields are saved tab ids (handles are per process and mean nothing
@@ -52,7 +52,7 @@ pub struct Snapshot {
 }
 
 /// `scope`'s messages and claims as they stand on disk at `now_ms`, expired
-/// ones left out (the file itself is not pruned: only the window writes it).
+/// ones left out (the file itself is not pruned: only the lane's process writes it).
 /// A missing file is an empty snapshot; an unreadable or unparsable one is
 /// `Err("unavailable")`.
 pub fn snapshot_in(state: &Path, scope: &str, now_ms: u64) -> Result<Snapshot, &'static str> {

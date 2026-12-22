@@ -16,7 +16,8 @@
  * - `plugin:drag|start_drag` → a download from the user-content origin.
  * - `plugin:window|*`, `plugin:webview|*` → `adaptWindowCommand`.
  * - a bytes body (`write_file_bytes`) → a binary frame; `read_file_bytes`
- *   answers one, resolved as an ArrayBuffer like Tauri's raw response.
+ *   answers one, resolved as an ArrayBuffer like Tauri's raw response (as
+ *   `print_mcp_pdf` does).
  * - everything else by its class (`commandClasses.ts`): `core`/`admin` and
  *   the transport's own names go to the server; `client` to
  *   `adaptClientCommand` or a `{code:"client"}` rejection; `off` is refused
@@ -66,8 +67,8 @@ interface InvokeOptions {
 /** The names the transport answers itself (`web_client.rs`), not in the table. */
 const TRANSPORT_COMMANDS = new Set(["server_capabilities", "desktop_file_ticket", "desktop_file_grant", "desktop_logout"]);
 
-/** The raw-body commands (`fs.rs`). */
-const RAW_ANSWER = new Set(["read_file_bytes"]);
+/** The commands answered with a binary frame (`fs.rs`, `print_mcp.rs`). */
+const RAW_ANSWER = new Set(["read_file_bytes", "print_mcp_pdf"]);
 
 export class WsInternals {
   private readonly callbacks = new Map<number, { callback: Callback; once: boolean }>();

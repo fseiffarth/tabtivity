@@ -1,16 +1,20 @@
-//! The window's half of the print MCP (`services::print_mcp`): list the
-//! pending agent print requests (the Print Manager tab and the toast), hand
-//! the preview a request's PDF snapshot, and record the user's Approve (claim,
-//! then printed or release) or Reject. All three are `client` commands: approval is the window's own
-//! print preview and this machine's printers, so a browser or phone client
-//! has none of them. The service rings `print-mcp-changed` through the hook
-//! installed here, so it stays context-free.
+//! The user's half of the print MCP (`services::print_mcp`): list the pending
+//! agent print requests (the Print Manager tab and the toast), hand the
+//! preview a request's PDF snapshot, and record the user's Approve (claim,
+//! then printed or release) or Reject. All three are `core`: the window and a
+//! server daemon grant the lane (`Runtime::serves_print`), and a browser
+//! client approves in its own print preview and prints through the browser on
+//! the machine the user sits at. A desktop's Mobile host grants nothing, so
+//! its browser client only ever sees an empty list. The service rings
+//! `print-mcp-changed` through the hook installed here, so it stays
+//! context-free.
 
 use app_core::CoreCtx;
 
 use crate::services::print_mcp::{self, RequestView, State};
 
-/// Called once from the window's listener start (`commands::root_mcp`).
+/// Called once from the listener start of the window or a server daemon
+/// (`commands::root_mcp`).
 pub fn install_change_hook(ctx: &CoreCtx) {
     let ctx = ctx.clone();
     print_mcp::set_change_hook(Box::new(move || {
@@ -26,10 +30,17 @@ pub async fn print_mcp_requests() -> Result<Vec<RequestView>, String> {
 
 /// The PDF a pending request snapshotted at the agent's call, as a raw IPC
 /// body (an `ArrayBuffer`, as `read_file_bytes`). `gone` once it ended.
+#[cfg(feature = "desktop")]
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn print_mcp_pdf(id: String) -> Result<tauri::ipc::Response, String> {
-    let bytes = print_mcp::pdf(&id).map_err(|e| e.code().to_string())?;
-    Ok(tauri::ipc::Response::new(bytes.as_ref().clone()))
+    print_mcp_pdf_bytes(&id).map(tauri::ipc::Response::new)
+}
+
+/// [`print_mcp_pdf`] for a host that is not Tauri: a browser's call is
+/// answered with a binary frame by `mobile_control::web_client`.
+pub fn print_mcp_pdf_bytes(id: &str) -> Result<Vec<u8>, String> {
+    let bytes = print_mcp::pdf(id).map_err(|e| e.code().to_string())?;
+    Ok(bytes.as_ref().clone())
 }
 
 /// The user's decision, in steps: `claim` on Approve & print, before anything

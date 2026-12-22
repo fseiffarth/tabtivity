@@ -76,9 +76,9 @@ is keeping it exactly that narrow.
 - **Out of the lane**: root console tabs and the Host session (cross-project
   authority, unfenced), Tabby (pinned tool set), box tabs, cut-network tabs
   (the relay refuses `/mcp/tabs`), remote, worker and VM tabs. A Linux
-  container tab joins through its project's own socket (below). The Mobile
-  host and a server daemon grant nothing (`Runtime::serves_tabs` is the
-  window), so every message is one the window can show.
+  container tab joins through its project's own socket (below). The window
+  and a server daemon grant the lane (`Runtime::serves_tabs`); a desktop's
+  Mobile host grants nothing, so every message is one a view can show.
 - **Local models only** is checked four times (`local_models_only.md`): class
   at grant, the registry re-read on every call, the sender's class stored and
   filtered at read, and `purge_scope` when the switch flips. The re-read
@@ -167,8 +167,19 @@ is in memory: a restart clears both.
   Deliver does; the text is never typed. It always gets through a full inbox
   (it drops the oldest unread `tab` message of that recipient, scope or
   process, then its own oldest; never a host event).
-- All window commands are class `client`. The stores watch a scope only while
-  a visible pane asks (`PaneVisibleContext`) and refetch on `tabs-mcp-changed`.
+- All the user's commands are class `core`; a browser client is answered only
+  where the process serves the lane (a server daemon), so a desktop's Mobile
+  host browser gets an empty view and cannot touch the window's mailboxes. The
+  stores watch a scope only while a visible pane asks (`PaneVisibleContext`)
+  and refetch on `tabs-mcp-changed`.
+- **Several pages, one daemon.** A wake, a Deliver notice and a helper pass
+  are claimed once in the backend. A queued notice is a once-schedule, which
+  only the timer-lease holder (or the daemon's scheduler) delivers. A live
+  helper's terminal is run by the first page that asks for its launch
+  (`attach` for the others, which mount it only while its screen is open, and
+  whose passes claim nothing for it). With no page open nothing wakes or
+  starts; the helper's PTY goes about 90 s after its page does unless another
+  page is viewing it.
 - **Phone**: a read-only Board sheet (`GET /projects/{id}/board`, project
   screen drawer; `mobile_control/host/board.rs`). The sidecar is another
   process than the window, so it reads the mailbox through
