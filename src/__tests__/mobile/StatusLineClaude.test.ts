@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { inputFrameStart, sessionStatus } from "../../../mobile-web/src/terminal/statusLine";
+import { textScreenModelTag } from "../../lib/agents/agentModel";
 import { BRAND } from "../../lib/brand";
 
 // Rows are copied from Claude Code 2.1.318-2.1.325 frames (tmux harness,
@@ -92,6 +93,29 @@ describe(`${BRAND.display} Claude Code status line`, () => {
     }
     // A real model id that opens with `claude-` still counts.
     expect(sessionStatus(lines("❯ ", "  claude-opus-5-5 · ~/work"), "Claude")?.model).toBe("claude-opus-5-5");
+  });
+
+  it("never reads a wrapped draft as the status under the box", () => {
+    // A draft wrapped on a narrow pane: its second row opens with a model's
+    // name, and the tab's tag became `opus and`.
+    const rule = "─".repeat(48);
+    const screen = (...footer: string[]) => [
+      "● Done.",
+      "",
+      rule,
+      "❯ Start sprint 4 you may orchestrate up to 15",
+      "  opus and 15 sonnet subagents look how",
+      "  far you get with it in ~/other (topic)",
+      rule,
+      ...footer,
+    ].join("\n");
+    expect(textScreenModelTag(screen("  ⏵⏵ auto mode on (shift+tab to cycle)"), "Claude")).toBeUndefined();
+    expect(textScreenModelTag(screen(
+      "  me@box:~/work (develop) · Opus 5.6",
+      "  ⏵⏵ auto mode on (shift+tab to cycle)",
+    ), "Claude")).toBe("Opus 5.6");
+    // The word after a family's name is part of it only as a version.
+    expect(sessionStatus(lines("❯ ", "  Opus and more"), "Claude")?.model).toBe("Opus");
   });
 
   it("reads `manual mode on` as the default mode", () => {
