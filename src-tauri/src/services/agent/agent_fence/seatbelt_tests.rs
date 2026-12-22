@@ -144,9 +144,23 @@ fn scope_fixture() -> SeatbeltInputs {
 fn the_profile_denies_launches_outside_the_sandbox_before_anything_else() {
     let profile = sandbox_exec_profile(&scope_fixture());
     let lines: Vec<&str> = profile.lines().collect();
-    assert_eq!(&lines[..4], ["(version 1)", "(allow default)", "(deny lsopen)", "(deny appleevent-send)"]);
-    // Nothing allows either again further down.
-    assert!(!profile.contains("(allow lsopen") && !profile.contains("(allow appleevent-send"), "{profile}");
+    let escapes = [
+        "(version 1)",
+        "(allow default)",
+        "(deny lsopen)",
+        "(deny appleevent-send)",
+        "(deny job-creation)",
+        "(deny process-info*)",
+        "(allow process-info* (target same-sandbox))",
+        "(if (defined? 'TIOCSTI) (deny file-ioctl (ioctl-command TIOCSTI)))",
+    ];
+    assert_eq!(&lines[..escapes.len()], escapes, "{profile}");
+    // Nothing further down allows any of them again, by name or wholesale.
+    for line in lines[escapes.len()..].iter().filter(|l| l.contains("(allow")) {
+        for op in ["lsopen", "appleevent", "job-creation", "process-info", "file-ioctl", "file*", "default"] {
+            assert!(!line.contains(&format!("(allow {op}")) && !line.contains(&format!(" {op}")), "{line}\n{profile}");
+        }
+    }
 }
 
 #[test]
@@ -424,6 +438,8 @@ mod real {
     use super::*;
     use std::process::{Command, Output};
     use std::time::{Duration, Instant};
+
+    mod escapes;
 
     struct Fence {
         _base: tempfile::TempDir,

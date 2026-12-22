@@ -982,7 +982,7 @@ pub fn bwrap_available() -> bool {
         static AVAILABLE: Mutex<bool> = Mutex::new(false);
         probe_until_available(&AVAILABLE, || {
             // With the escape denials (2442n): a Mac that refuses them starts
-            // no agent rather than one that can launch outside the fence.
+            // no agent rather than one that can get out of the fence.
             let profile = format!("(version 1)\n(allow default)\n{SEATBELT_ESCAPE_DENIALS}");
             crate::paths::command_no_window("/usr/bin/sandbox-exec")
                 .args(["-p", &profile, "/usr/bin/true"])
@@ -2178,17 +2178,6 @@ const SEATBELT_SHARED_TEMPS: [&str; 4] = ["/private/tmp", "/tmp", "/private/var/
 #[cfg(any(target_os = "macos", test))]
 const SEATBELT_DOCKER_SOCKETS: [&str; 2] = ["/private/var/run/docker.sock", "/var/run/docker.sock"];
 
-/// Starting a program outside the sandbox (2442n): `open`, `open -a
-/// Terminal x.command` and every other LaunchServices launch (`lsopen`), and
-/// `osascript` / Apple Events driving another app (`appleevent-send`, e.g.
-/// Terminal's `do script`). Linux's fence reaches no display, session bus or
-/// portal, so `xdg-open` there starts nothing either: a CLI's sign-in prints
-/// its URL in the tab for the user to click, on both. Also the probe profile of
-/// [`bwrap_available`], so a Mac that refuses either rule starts no agent
-/// (fail closed) instead of one without it.
-#[cfg(any(target_os = "macos", test))]
-pub(crate) const SEATBELT_ESCAPE_DENIALS: &str = "(deny lsopen)\n(deny appleevent-send)\n";
-
 #[cfg(any(target_os = "macos", test))]
 impl SeatbeltInputs {
     /// `path` (trailing `/` dropped), then its resolved spelling if it has
@@ -2554,8 +2543,10 @@ fn sbpl_string(path: &str) -> String {
 ///   terminals' `/dev/ttys*` stay denied on purpose — allowing them would let a
 ///   fenced agent write into *another* tab's terminal. The agent's own PTY is an
 ///   inherited descriptor and needs no path rule.
-/// - **Launches outside the sandbox** are denied: LaunchServices (`open`) and
-///   Apple Events (`osascript`), [`SEATBELT_ESCAPE_DENIALS`].
+/// - **Ways out of the sandbox** are denied ([`SEATBELT_ESCAPE_DENIALS`]):
+///   launches through LaunchServices (`open`), Apple Events (`osascript`) and
+///   job creation (`launchctl`), looking at processes outside this sandbox,
+///   and typing into the terminal (`TIOCSTI`).
 /// - **Unix sockets** in the shared temp trees, the user's home and Docker's are
 ///   out of reach, the ssh-agent's among them ([`seatbelt_socket_rules`]);
 ///   `SSH_AUTH_SOCK` is unset and `TMPDIR` is the scope's own
@@ -2563,8 +2554,7 @@ fn sbpl_string(path: &str) -> String {
 /// - TCP/UDP networking and process spawning are left at the platform
 ///   default, as bubblewrap leaves them (it unshares only the pid namespace).
 /// - **Not mirrored:** Mach services stay reachable (the login keychain through
-///   `securityd`, the pasteboard), there is no pid namespace, and `launchctl`
-///   can still submit a job to the user's launchd domain — see
+///   `securityd`, the pasteboard) and there is no pid namespace — see
 ///   `docs/context/agent_authority.md` (macOS).
 #[cfg(any(target_os = "macos", test))]
 const SEATBELT_DEVICE_WRITES: &str = "(allow file-write* (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\") (subpath \"/dev/fd\"))\n";
@@ -3651,6 +3641,10 @@ pub fn marks_for_scopes(
         .collect()
 }
 
+#[cfg(any(target_os = "macos", test))]
+mod seatbelt_escape;
+#[cfg(any(target_os = "macos", test))]
+pub(crate) use seatbelt_escape::SEATBELT_ESCAPE_DENIALS;
 #[cfg(any(target_os = "macos", test))]
 mod seatbelt_hidden;
 #[cfg(any(target_os = "macos", test))]

@@ -125,7 +125,9 @@ The four items that review left open were closed on 2026-09-26 (tracked in
    On Linux the fence's pid namespace dies with the CLI, so nothing fenced
    can add to the queue after the drain; on macOS a process the agent left
    behind could, which is the limit the pane drain has there too. Denying
-   the injecting ioctls at the fence's seccomp boundary was not done.
+   the injecting ioctls at the fence's seccomp boundary was not done. (Since
+   done on Linux, and written into the macOS profile, not run on a Mac: see
+   "Composition" below.)
 4. **Shared login integrity — mediated.** The per-CLI login store is no
    longer hard-linked into the homes: every home holds a **copy** at the
    CLI's own path, and the keeper (every 5 s, at every spawn and at every
@@ -779,28 +781,44 @@ Composition is explicit:
   runs in and is fenced to its local mirror.
 - macOS enforces through a `sandbox-exec` Seatbelt profile built from the same
   mount planners as the Linux fence: writes are denied outside the roots and
-  the agent's own state, the rest of `$HOME` is hidden. Seatbelt can deny but
-  not redirect, so the agents' hook-registration files are read-only there
-  (an agent rewriting its own `settings.json` gets `EPERM`) instead of shadowed
-  by a throwaway copy, and `~/.claude.json` is exposed unfiltered rather than
-  as the per-project filtered copy Linux stages. Device writes are denied too,
-  except `/dev/null`, `/dev/zero`, `/dev/tty`, `/dev/dtracehelper` and
-  `/dev/fd`; other terminals' `/dev/ttys*` stay denied, so a fenced agent cannot
+  the agent's own state, the rest of `$HOME` is hidden. Seatbelt cannot
+  redirect a path, so the scope home is the agent's `HOME` by environment rather
+  than bound over the user's. What is in that home is as on Linux: the
+  hook-registration files are writable there and re-registered at every spawn
+  (the hook scripts and `<state_dir>/bin` are write-denied), and `.claude.json`
+  is the copy filtered to the scope's roots, seeded when the home is created;
+  the user's own stays hidden. Device writes are denied too, except
+  `/dev/null`, `/dev/zero`, `/dev/tty`, `/dev/dtracehelper` and `/dev/fd`; other terminals' `/dev/ttys*` stay denied, so a fenced agent cannot
   write into another tab's terminal. The repo's git control files
   (`git_guard`) are write-denied and each `.git` is denied as a `literal`
   (no rename or replace, its contents stay writable) — the Seatbelt form of
   the Linux re-mounts; the agent push preflight gets the same profile shape,
   narrower (`one_shot_command`).
-- Beyond files, the macOS profile (2442n, 2026-11-15, **never run on a
-  Mac**; CI's macOS runner runs `agent_fence::seatbelt_tests::real`) closes
-  what Linux's private `/tmp`/`/run`, empty home and missing display close:
+- Beyond files, the macOS profile (2442n, 2026-11-15, and 2442ae, 2026-12-22;
+  **never run on a Mac**; CI's macOS runner, Intel macOS 15, runs
+  `agent_fence::seatbelt_tests::real`) also closes the following. The
+  `(allow default)` escapes are one list, `SEATBELT_ESCAPE_DENIALS`
+  (`agent_fence/seatbelt_escape.rs`), carried by every Seatbelt profile (agent
+  tabs, CLI installers and probes, the push preflight) and by the startup
+  probe, so a Mac that refuses a rule starts no agent. The three 2442ae rules
+  are not yet run on any Mac or in CI:
   - **No launch outside the sandbox:** `(deny lsopen)` (`open`, `open -a
     Terminal x.command`) and `(deny appleevent-send)` (`osascript`, Terminal's
     `do script`). Linux reaches no display, session bus or portal, so
     `xdg-open` starts nothing there either; on both, a CLI's sign-in prints
     its URL in the tab for the user to click (the localhost callback is TCP
-    and still works). The `sandbox-exec` probe carries both rules, so a Mac
-    that refuses them starts no agent.
+    and still works).
+  - **No launchd job** (`(deny job-creation)`): meant to stop `launchctl
+    submit`/`bootstrap` starting a job outside the sandbox. Unproven until CI
+    runs it.
+  - **No looking at other processes** (`(deny process-info*)`, then `(allow
+    process-info* (target same-sandbox))`): there is no pid namespace, and
+    another agent's process can hold a token in its environment. Whether this
+    covers environment reads through the `KERN_PROCARGS2` sysctl is unproven
+    until CI runs it.
+  - **No typed-ahead keystrokes** (`TIOCSTI`, see the tmux bullet below). The
+    rule sits under `(if (defined? 'TIOCSTI) …)`: a macOS whose profile
+    language lacks the name goes without it, silently.
   - **No ssh-agent, no shared-temp sockets:** `SSH_AUTH_SOCK` /
     `SSH_AGENT_PID` are unset by a `/bin/sh` step *inside* the profile (it
     holds whatever a tmux server's `update-environment` adds), and no unix
@@ -835,15 +853,15 @@ Composition is explicit:
     `~/code/app` needs `~/code`, and the private temp dir needs the hidden
     `$TMPDIR` above it. Linux shows the same folders as empty mount parents.
   - **Still open on macOS:** Mach services (keychain below, pasteboard,
-    `trustd`); `launchctl submit`/`bootstrap` into the user's launchd domain
-    (no SBPL rule found that is known to stop it — check on a Mac:
-    `launchctl submit -l x -- /usr/bin/touch /tmp/x` from a fenced tab); no
-    pid namespace; whether `lsopen` is also enforced when a client speaks to
+    `trustd`); no pid namespace as such (the rule above limits what an agent
+    learns about a process, it does not hide the process table the way Linux
+    does); whether `lsopen` is also enforced when a client speaks to
     `launchservicesd` directly rather than through LaunchServices is
     unverified; a socket reached by a relative path or through a symlink
     whose resolved target Seatbelt matches is unverified; other files in
-    `/tmp` stay readable and writable.
-- The macOS fence's other gap is Mach. The profile starts from
+    `/tmp` stay readable and writable. Apple Silicon and macOS versions newer
+    than CI's need a check by hand.
+- The macOS fence's largest gap is Mach. The profile starts from
   `(allow default)`, so mach services stay reachable — `securityd` among them.
   A fenced agent can therefore ask the keychain for any item whose access list
   trusts the requesting tool (`/usr/bin/security` included). The Linux fence
@@ -867,8 +885,9 @@ Composition is explicit:
     hides that folder, is shown a copy alone in `bin/probe`. A Console login's
     API key (the item `Claude Code`) has no file and still needs a keychain.
   - Copilot's `/login` token goes through `copilot_auth` as in the Linux fence.
-    With no pid namespace, another agent of the same user can read the token
-    in the process's environment there.
+    With no pid namespace, only `(deny process-info*)` above keeps another
+    agent from reading the token in that process's environment, and that it
+    does is unproven.
 - Windows has no fence; the status says so rather than presenting a false
   guarantee, and the first local agent spawn is refused
   (`FenceDecision::PlatformUnaccepted`) until the user accepts once that
@@ -895,7 +914,8 @@ Composition is explicit:
   is gone; the trailing shell is plain `exec "$SHELL" -l`). bubblewrap's
   `--new-session` would also block it, but it detaches the agent from its
   controlling terminal, so it never gets `SIGWINCH` and a TUI stops reflowing
-  on resize. macOS has no such filter in the Seatbelt profile.
+  on resize. On macOS the Seatbelt profile denies `TIOCSTI` (2442ae, under a
+  `defined?` guard, not run on a Mac).
 
 Fenced Linux Codex gets no sandbox-backend override. Its own bubblewrap
 cannot nest under the fence on Ubuntu: the outer bwrap runs under the stacked

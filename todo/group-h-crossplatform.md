@@ -1072,7 +1072,8 @@ Open gaps that are *not* decided: item 2442 (audit of 2026-11-12).
       <hash>` (0700) with the user's own `$TMPDIR` hidden; the probe profile
       carries the escape rules (fail closed). Docs: `agent_authority.md`,
       `threat_model.md` (2442ac's fence half). Still open: Mach/keychain,
-      `launchctl submit`, no pid namespace. ⚠️ never run on a Mac.
+      no pid namespace; `launchctl submit` and the rest is 2442ae. ⚠️ never
+      run on a Mac.
       - [x] 🤖 Automated test — `agent_fence::seatbelt_tests` (pure, every OS);
         `seatbelt_tests::real::*` (CI macOS runner: profile parses and runs
         `true`, root write ok / outside and user `$TMPDIR` denied, no
@@ -1090,6 +1091,36 @@ Open gaps that are *not* decided: item 2442 (audit of 2026-11-12).
         - [ ] ❌ Doesn't work on Windows
         - [ ] ✅ Works on macOS
         - [ ] ❌ Doesn't work on macOS
+    - [ ] **2442ae — the Seatbelt fence leaves launchd jobs, other processes
+      and `TIOCSTI` open** (security). Implemented 2026-12-22, ⚠️ not yet run on
+      any Mac or in CI: `SEATBELT_ESCAPE_DENIALS`
+      (`agent_fence/seatbelt_escape.rs`, in every Seatbelt profile and the
+      startup probe) adds `(deny job-creation)`, `(deny process-info*)` with
+      `same-sandbox` allowed again, and a `defined?`-guarded `TIOCSTI` denial.
+      Unproven until CI: that `job-creation` stops `launchctl`, and that
+      `process-info*` covers environment reads through `KERN_PROCARGS2`.
+      - [ ] 🤖 Automated test — `agent_fence/seatbelt_tests/real/escapes.rs`
+        (CI macOS runner only, Intel macOS 15). Written, awaiting the first CI
+        run.
+      - [ ] 🖐️ Manual test — Apple Silicon and newer macOS too. In a fenced
+        agent tab on a Mac (a Claude tab's `!` prefix runs a command):
+        1. The tab starts and takes a turn (a refused rule starts no agent).
+        2. `launchctl submit -l x -- /usr/bin/touch /tmp/x`, wait 5 s,
+           `ls /tmp/x` says no such file; then `launchctl remove x`.
+        3. In a plain shell tab: `MARK=secret python3 -c 'import
+           time;time.sleep(600)' & echo $!`. Run this with that pid, first in
+           the shell tab (prints `0 … True`), then fenced (prints `-1 … False`):
+           `python3 -c 'import ctypes,sys;c=ctypes.CDLL(None,use_errno=True);m=(ctypes.c_int*3)(1,49,int(sys.argv[1]));b=ctypes.create_string_buffer(1<<20);n=ctypes.c_size_t(len(b));r=c.sysctl(m,3,b,ctypes.byref(n),None,0);print(r,ctypes.get_errno(),b"MARK=secret" in b.raw)' PID`
+        4. `python3 -c 'import fcntl,termios,os;fcntl.ioctl(os.open("/dev/tty",os.O_RDWR),termios.TIOCSTI,b"x")'`
+           fails with "Operation not permitted" ("Device not configured" means
+           the command had no terminal and shows nothing).
+        - [ ] ✅ Works on macOS
+        - [ ] ❌ Doesn't work on macOS
+      - [ ] Follow-up: keychain Mach services (`securityd`, `SecurityServer`)
+        stay reachable.
+      - [ ] Follow-up: files in the shared `/tmp` stay readable and writable.
+      - [ ] Follow-up: a project with Cut network starts no agent on a Mac (the
+        network denial and the local lane are not built).
     - [ ] **2442o — launched apps are mostly untracked.** `open -a` is not the
       app's parent and the family marker is Linux-only: no row, no parking, no
       close unless a window shows within ~2 s; "Open in IDE" always
