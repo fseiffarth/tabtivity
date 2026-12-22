@@ -11,18 +11,16 @@
 //! `tabs-mcp-changed` through the hook installed here.
 //!
 //! Several browser pages may show one daemon. Every claim of a notice (wake,
-//! helper pass, print) is made once in the backend, and each live helper's
-//! terminal is run by one page ([`hosts_helper`]).
+//! print) is made once in the backend, and the daemon itself runs the helpers
+//! and their pass (`mobile_control`'s `server_bridge::helpers`): a page only
+//! attaches to a helper's terminal to look.
 //!
 //! What may reach a prompt is the notice and nothing else: no message text,
 //! sender label or anything an agent chose. The window queues it through the
 //! scheduler's idle gate (`queuePromptForTab`).
 
-use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
-
 use app_core::sync::LockExt;
-use app_core::{Caller, ClientId, CoreCtx};
+use app_core::{Caller, CoreCtx};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -47,33 +45,6 @@ fn lane(ctx: &CoreCtx, scope: &str) -> bool {
 
 fn lane_in(caller: &Caller, runtime: Option<&crate::services::root_mcp::Runtime>, scope: &str) -> bool {
     !crate::storage::is_reserved_scope(scope) && served(caller, runtime)
-}
-
-/// The client that runs each launched helper's terminal, by helper id: the
-/// first to ask for its launch, for as long as the helper lives. Ids are never
-/// reused.
-fn helper_hosts() -> &'static Mutex<HashMap<String, ClientId>> {
-    static HOSTS: OnceLock<Mutex<HashMap<String, ClientId>>> = OnceLock::new();
-    HOSTS.get_or_init(Default::default)
-}
-
-/// Claim helper `id` for `caller`; whether it is the one that runs it. The
-/// host's own work ([`Caller::System`]) always is.
-fn claim_helper(id: &str, caller: &Caller) -> bool {
-    let Some(client) = caller.client() else { return true };
-    helper_hosts().lock_ok().entry(id.to_string()).or_insert_with(|| client.clone()) == client
-}
-
-/// A browser page is gone for good: what it claimed is free again, so a helper
-/// it never got to start is run by the next page that asks.
-pub fn helper_client_gone(client: &ClientId) {
-    helper_hosts().lock_ok().retain(|_, host| host != client);
-}
-
-/// Whether `caller` runs helper `id`: only then may its pass claim a notice for
-/// the helper's own pane, which no other page has.
-fn hosts_helper(id: &str, caller: &Caller) -> bool {
-    caller.client().is_none_or(|client| helper_hosts().lock_ok().get(id) == Some(client))
 }
 
 /// The helper requests this window's backend holds, oldest first: with a
@@ -122,12 +93,16 @@ pub async fn tabs_mcp_helper_end(ctx: crate::tauri_host::Ctx, id: String) -> Res
         .map_err(str::to_string)
 }
 
+/// How long a page's launch waits for the daemon to start the helper.
+const START_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+const START_POLLS: u32 = 60;
+
 /// What a window or page runs for a live helper.
 #[derive(Debug, Serialize)]
 pub struct HelperLaunch {
     #[serde(flatten)]
     pub launch: tab_helpers::session::Launch,
-    /// Another client runs it: attach to its terminal to look, never spawn.
+    /// The daemon runs it: attach to its terminal to look, never spawn.
     pub attach: bool,
 }
 
@@ -144,7 +119,13 @@ pub async fn tabs_mcp_helper_launch(ctx: crate::tauri_host::Ctx, id: String) -> 
         .await
         .map_err(|e| e.to_string())?
         .map_err(str::to_string)?;
-    Ok(HelperLaunch { attach: !claim_helper(&id, &ctx.caller), launch })
+    let Caller::Client(client) = &ctx.caller else { return Ok(HelperLaunch { attach: false, launch }) };
+    let registry = ctx.get::<crate::terminal::RegistryState>();
+    for _ in 0..START_POLLS {
+        if registry.lock_ok().attachable(&launch.pty_id, client).is_some() { break; }
+        tokio::time::sleep(START_POLL).await;
+    }
+    Ok(HelperLaunch { attach: true, launch })
 }
 
 /// A notice for one side of a helper pair: the saved tab of the asker's
@@ -173,17 +154,17 @@ pub struct HelperTickView {
 /// notice, through each target's idle gate.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn tabs_mcp_helper_tick(ctx: crate::tauri_host::Ctx, scope: String) -> Result<HelperTickView, String> {
-    if !lane(&ctx, &scope) { return Ok(HelperTickView { notice: tabs_mcp::NOTICE, deliveries: Vec::new() }); }
-    let caller = ctx.caller.clone();
-    app_core::rt::spawn_blocking(move || helper_tick_in(&crate::storage::state_dir(), &scope, &|id| hosts_helper(id, &caller)))
+    // A page's pass is the daemon's own work already.
+    if matches!(ctx.caller, Caller::Client(_)) || !lane(&ctx, &scope) { return Ok(HelperTickView { notice: tabs_mcp::NOTICE, deliveries: Vec::new() }); }
+    app_core::rt::spawn_blocking(move || helper_tick_in(&crate::storage::state_dir(), &scope))
         .await
         .map_err(|e| e.to_string())
 }
 
-fn helper_tick_in(state: &std::path::Path, scope: &str, mine: &dyn Fn(&str) -> bool) -> HelperTickView {
+pub(crate) fn helper_tick_in(state: &std::path::Path, scope: &str) -> HelperTickView {
     let mut view = HelperTickView { notice: tabs_mcp::NOTICE, deliveries: Vec::new() };
     if !tabs_mcp::enabled_in(&state.join("settings.json")) { return view; }
-    view.deliveries = tabs_mcp::helper_tick(state, scope, mine).deliveries.into_iter()
+    view.deliveries = tabs_mcp::helper_tick(state, scope).deliveries.into_iter()
         .filter_map(|d| {
             let target_id = if d.helper { Some(d.tab) } else { schedule_target_in(state, scope, &d.tab) };
             target_id.map(|target_id| HelperNotice { target_id, helper: d.helper })
@@ -406,6 +387,7 @@ pub fn set_project_tab_messages_wake(project_id: String, on: bool) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::*;
+    use app_core::ClientId;
 
     fn page(id: &str) -> Caller {
         Caller::Client(ClientId::new(id))
@@ -426,19 +408,6 @@ mod tests {
         for reserved in ["root", "assistant"] {
             assert!(!lane_in(&page("web-1"), Some(&daemon), reserved), "{reserved}");
         }
-    }
-
-    #[test]
-    fn a_helper_is_run_by_the_first_client_that_asks_alone() {
-        let (one, two) = (page("web-1"), page("web-2"));
-        assert!(!hosts_helper("h_claims", &one), "nobody runs it before a launch");
-        assert!(claim_helper("h_claims", &one));
-        assert!(!claim_helper("h_claims", &two), "the second page attaches");
-        assert!(claim_helper("h_claims", &one), "the same page asking again");
-        assert!(hosts_helper("h_claims", &one) && !hosts_helper("h_claims", &two));
-        helper_client_gone(&ClientId::new("web-1"));
-        assert!(claim_helper("h_claims", &two), "its page is gone: the next one runs it");
-        assert!(claim_helper("h_claims", &Caller::System) && hosts_helper("h_claims", &Caller::System));
     }
 
     #[test]

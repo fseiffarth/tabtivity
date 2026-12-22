@@ -1688,7 +1688,7 @@ pub fn prompt_mutate(
 /// finished one-time rules pruned first at the tab's cap, `id` re-minted
 /// when a recurring rule holds it (or none was given). Returns the rule's id.
 /// `phone`: the paired device the prompt came from.
-fn queue_prompt(
+pub(super) fn queue_prompt(
     state_dir: &Path,
     project_id: &str,
     target_id: &str,

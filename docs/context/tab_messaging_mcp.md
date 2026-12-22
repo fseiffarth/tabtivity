@@ -172,14 +172,21 @@ is in memory: a restart clears both.
   host browser gets an empty view and cannot touch the window's mailboxes. The
   stores watch a scope only while a visible pane asks (`PaneVisibleContext`)
   and refetch on `tabs-mcp-changed`.
-- **Several pages, one daemon.** A wake, a Deliver notice and a helper pass
-  are claimed once in the backend. A queued notice is a once-schedule, which
-  only the timer-lease holder (or the daemon's scheduler) delivers. A live
-  helper's terminal is run by the first page that asks for its launch
-  (`attach` for the others, which mount it only while its screen is open, and
-  whose passes claim nothing for it). With no page open nothing wakes or
-  starts; the helper's PTY goes about 90 s after its page does unless another
-  page is viewing it.
+- **Several pages, one daemon.** A wake and a Deliver notice are claimed once
+  in the backend. A queued notice is a once-schedule, which only the
+  timer-lease holder (or the daemon's scheduler) delivers. With no page open
+  nothing wakes an idle tab.
+- **Helpers on a server** are the daemon's (`server_bridge/helpers.rs`, user
+  decision 2026-12-22), not a page's: it starts each live one as
+  `Caller::System` in a tmux session of its own (`<slug>-<scope>--helper-<hex>`,
+  whose pane ends with the CLI), runs the pass, types the notice through the
+  scheduler's idle gate, queues the asker's as a once-schedule, and ends the
+  session with the record. tmux because a CLI's terminal queries need an
+  answer with nobody attached. Before its first hook record a CLI may sit on a
+  trust or sign-in dialog, so the notice also waits while the screen shows a
+  choice. A page joins the session like a second page of any tab; `pty_spawn`
+  refuses a client that would start one. Leftovers of a crash are ended at the
+  next start.
 - **Phone**: a read-only Board sheet (`GET /projects/{id}/board`, project
   screen drawer; `mobile_control/host/board.rs`). The sidecar is another
   process than the window, so it reads the mailbox through

@@ -79,9 +79,10 @@ answer them:
   Board, Deliver, your own posts, Stop, the idle wake and helper requests.
   Everything stays inside your own account. With several browser pages open a
   notice is still typed once. With no page open, messages wait and are read by
-  the agents as usual, but nothing wakes an idle tab and no new helper starts;
-  a helper runs in the page that started it and ends about a minute and a half
-  after that page is closed or reloaded.
+  the agents as usual, but nothing wakes an idle tab. An approved helper runs
+  on the server itself: it goes on with every page closed, its answer reaches
+  the tab that asked, and any page can open its screen. It ends with **End**,
+  with that tab, or when your server process restarts.
 - **Print requests**: **Review** shows the PDF the agent named; **Approve &
   print** opens your browser's print dialog, so it prints on the computer you
   sit at, not on the server. Pages are printed as images, and two-sided is
@@ -142,6 +143,13 @@ once, stored nowhere) — do this from the phone app or a browser you paired.
 - Agents in sandboxed tabs cannot read the key. Your own shell tabs, an SSH
   login as you and project scripts you allowed can — by design; the key
   protects your data at rest. The server's root can read a running service.
+
+## Copilot completion on a server
+
+Copilot sends the text of the file you edit to GitHub. Each user allows it per
+project, as on a desktop. The administrator can switch it off for everyone:
+**Settings → Server → Copilot code completion**. A running completion then
+stops, and the editor says why.
 
 ## Project containers on a server
 

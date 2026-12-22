@@ -90,7 +90,6 @@ fn event(helper: &str, status: &str) -> serde_json::Value {
 pub fn tick_in(
     state: &Path, scope: &str, now: Now, alive: &dyn Fn(&str) -> bool, turn_state: &dyn Fn(&str) -> Option<&'static str>, mark: &dyn Fn(&str),
     exists: &dyn Fn(&str) -> bool,
-    mine: &dyn Fn(&str) -> bool,
 ) -> Tick {
     let mut tick = Tick::default();
     for live in session::live_in(state, scope) {
@@ -138,7 +137,7 @@ pub fn tick_in(
             }
             _ => {}
         }
-        tick.deliveries.extend(claim_pair(state, scope, &me, &asker, mine(&h.id)));
+        tick.deliveries.extend(claim_pair(state, scope, &me, &asker));
     }
     tick
 }
@@ -146,13 +145,11 @@ pub fn tick_in(
 /// Claim a notice for `a` and for `b` when the other wrote them a direct `tab`
 /// message nobody covered yet, under the round bound, unless a notice is out
 /// for them already or the scope is held.
-fn claim_pair(state: &Path, scope: &str, helper: &Binding, asker: &Binding, mine: bool) -> Vec<Delivery> {
+fn claim_pair(state: &Path, scope: &str, helper: &Binding, asker: &Binding) -> Vec<Delivery> {
     let mut w = world().lock_ok();
     if w.held.contains(&(state.to_path_buf(), scope.to_string())) { return Vec::new(); }
     let mut claimed = Vec::new();
     for (to, from, is_helper) in [(helper, asker, true), (asker, helper, false)] {
-        // The helper's pane is in one client; another's pass leaves it unclaimed.
-        if is_helper && !mine { continue; }
         let key = seat_key(state, scope, &to.seat.id);
         if w.pending.contains_key(&key) { continue; }
         let new = |m: &super::store::Message| {
@@ -168,7 +165,7 @@ fn claim_pair(state: &Path, scope: &str, helper: &Binding, asker: &Binding, mine
 }
 
 /// The helper did not start for the asker: it is told, and the helper ends.
-fn fail(state: &Path, scope: &str, h: &tab_helpers::Helper, now: Now, alive: &dyn Fn(&str) -> bool, mark: &dyn Fn(&str)) {
+pub(super) fn fail(state: &Path, scope: &str, h: &tab_helpers::Helper, now: Now, alive: &dyn Fn(&str) -> bool, mark: &dyn Fn(&str)) {
     let _ = tab_helpers::end(state, &h.id, now.ms);
     super::post_host_event(state, scope, &h.parent.tab, event(&h.id, "failed"), now, alive, mark);
 }

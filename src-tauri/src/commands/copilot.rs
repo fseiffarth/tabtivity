@@ -38,7 +38,14 @@ fn locked_project(project_id: &str) -> bool {
     remote::project_entry(project_id).map_or(true, |entry| crate::services::agent_privacy::is_locked(&entry))
 }
 
+/// The server administrator's switch; always on outside a server.
+fn allowed_here() -> Result<(), String> {
+    use crate::services::server::{feature_on, Feature};
+    feature_on(Feature::Copilot).then_some(()).ok_or_else(|| "copilot_off_by_admin".into())
+}
+
 fn authorize_in(settings: &Settings, project_id: &str) -> Result<PathBuf, String> {
+    allowed_here()?;
     if locked_project(project_id) {
         return Err("copilot_local_only".into());
     }
@@ -117,6 +124,9 @@ pub fn copilot_setup() -> Value {
 pub async fn copilot_set_project_policy(ctx: Ctx, project_id: String, copilot: bool, local_only: bool, text: Option<bool>)
     -> Result<Settings, String> {
     let directory = remote::project_directory(&project_id).ok_or("copilot_invalid_path")?;
+    if copilot {
+        allowed_here()?;
+    }
     if copilot && locked_project(&project_id) {
         return Err("copilot_local_only".into());
     }

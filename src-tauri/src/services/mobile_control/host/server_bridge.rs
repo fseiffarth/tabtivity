@@ -14,6 +14,7 @@ use super::*;
 use crate::services::mobile_control::protocol::*;
 
 mod alerts;
+pub(super) mod helpers;
 pub(super) mod launch;
 mod mail;
 mod tabs;

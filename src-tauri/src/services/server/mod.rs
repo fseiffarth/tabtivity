@@ -283,6 +283,9 @@ pub enum Feature {
     Todo,
     /// Project containers (rootless Podman per user, P5).
     Containers,
+    /// Copilot code completion (`commands::copilot`), which refuses it itself so
+    /// that a running server stops. The admin's switch alone.
+    Copilot,
 }
 
 impl Feature {
@@ -292,6 +295,7 @@ impl Feature {
             Feature::Calendar => "calendar",
             Feature::Todo => "todo",
             Feature::Containers => "containers",
+            Feature::Copilot => "copilot",
         }
     }
 }
@@ -326,6 +330,7 @@ pub fn feature_on(feature: Feature) -> bool {
         Feature::Calendar => policy.features.calendar,
         Feature::Todo => policy.features.todo,
         Feature::Containers => policy.features.containers,
+        Feature::Copilot => policy.features.copilot,
     };
     admin && !user_disabled_features().iter().any(|f| f == feature.as_str())
 }

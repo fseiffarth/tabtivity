@@ -3909,9 +3909,8 @@ have, in four areas. Never run live.
   the window and a server daemon, never a desktop's Mobile host. `tabs_mcp_*`,
   `print_mcp_*` and the two `cockpit_*` commands are `core`; a browser on a
   desktop's Mobile host gets an empty view. A print PDF crosses as a binary
-  frame (`web_client/raw.rs`). With several pages on one daemon the first to
-  ask runs a helper's terminal (`claim_helper`), the others attach; a page
-  gone for good frees its claims (`helper_client_gone`).
+  frame (`web_client/raw.rs`). The daemon runs the helpers itself
+  (`server_bridge/helpers.rs`; why: `context/tab_messaging_mcp.md`).
 - **Daemon.** `--local-relay` and `--sheet-read` are answered (cut-network
   tabs and the spreadsheet viewer were broken); Copilot's sign-in goes to the
   vault; the release check runs for an administrator only and
@@ -3938,8 +3937,9 @@ have, in four areas. Never run live.
    show after a few minutes; the other user sees none.
 3. Two agent tabs in one project: one messages the other, the cockpit's
    Messages show it. With two pages open and wake on, the idle agent wakes once.
-4. Ask an agent for a helper and approve it: it starts once; the second page
-   can open its screen.
+4. Ask an agent for a helper and approve it, then close every page. Reopen:
+   it went on, the asking tab got its answer, and any page can open its screen.
+   After `systemctl --user restart` of the daemon none is left (`tmux ls`).
 5. Ask an agent to print a PDF: review, approve, the browser's print dialog.
 6. Copy a PDF page into another PDF; paste a screenshot into an agent tab;
    present a PDF and a deck; export a session and open an inbox file.
@@ -3949,3 +3949,5 @@ have, in four areas. Never run live.
    an earlier chat, start an agent in a worktree, a CLI's sign-in tab. With the
    phone idle, a finished turn sends a notification.
 9. Turn Mail off in the server settings: the phone's Mail section goes.
+10. Administrator: switch Copilot off; the other user's completion stops with a
+    note, and they cannot allow it for a project.

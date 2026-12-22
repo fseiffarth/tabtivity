@@ -193,9 +193,8 @@ All answered 2026-09-29 … 2026-10-10; the plan's §12 holds Q1–Q14.
    so an agent in a tmux tab that outlived it has no tools until restarted.
 4. **Built 2026-10-11:** `open_external_url` dropped from the Connect
    window (#2387, decided 2026-10-10).
-5. **Left by the 2026-12-22 parity round (#2520):** a helper ends about 90 s
-   after the page running it goes, and nothing wakes an agent with no page
-   open; an exported project bundle stays on the server; the presenter has one
+5. **Left by the 2026-12-22 parity round (#2520):** nothing wakes an idle
+   agent with no page open; an exported project bundle stays on the server; the presenter has one
    screen in a browser and no phone clicker; a cut-network local-model tab must
    be restarted after a daemon restart; a user's own shell reaches the shared
    Ollama past the allowlist.
@@ -210,9 +209,9 @@ All answered 2026-09-29 … 2026-10-10; the plan's §12 holds Q1–Q14.
 
 ## Open decisions
 
-- Admin switches for features added since October (Copilot completion, tab
-  messaging, print requests): today only the user's own settings turn them off.
-- Whether the daemon should own a helper's terminal, so it outlives the page.
+None. Answered 2026-12-22 and built: the administrator can switch off Copilot
+completion (`features.copilot`; tab messaging and print requests stay each
+user's own switch), and the daemon runs the helpers, so they outlive the page.
 
 #2389 and #2387 were answered 2026-10-10 and are built; #2388
 2026-10-11 (commit the macOS schema, now `src-tauri/gen/schemas/macOS-schema.json`).

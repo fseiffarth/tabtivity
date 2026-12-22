@@ -700,6 +700,17 @@ fn an_assistant_chats_pane_ends_with_its_cli_and_leaves_no_login_shell() {
     assert_eq!(launched[at], "'/l.sh'");
 }
 
+/// A helper's pane goes with its CLI as well, which is how the daemon hears
+/// that it quit; a tab's own keeps its login shell.
+#[test]
+fn a_helpers_pane_ends_with_its_cli() {
+    let mut opts = PtyOptions { assistant: None, id: "p:h_0123456789abcdef".into(), ..assistant_fixture(env_of(&[])) };
+    let shell = |opts: &PtyOptions| local_tmux_argv("s", opts, false).iter().any(|arg| arg.contains("${SHELL:-/bin/bash}"));
+    assert!(!shell(&opts));
+    opts.id = "p:claude-1".into();
+    assert!(shell(&opts));
+}
+
 #[test]
 fn wrap_no_session_is_noop() {
     let mut opts = PtyOptions {

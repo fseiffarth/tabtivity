@@ -95,6 +95,10 @@ pub async fn pty_spawn(
         crate::services::pty_log::record("attach", &log_id, &[("cmd", log_cmd)]);
         return Ok(PtySpawned { attached: true, ..PtySpawned::default() });
     }
+    // A helper on a server is run by the daemon alone: a page only joins it.
+    if matches!(ctx.caller, app_core::Caller::Client(_)) && crate::services::tab_helpers::session::is_pty_id(&opts.id) {
+        return Err("terminal: this helper is not running".into());
+    }
     let pool = ctx.get::<crate::services::remote::RemotePoolState>();
     // The launch assembly is shared with the Mobile sidecar's headless spawn
     // (`services::launch_prep`); this command keeps what needs the window:

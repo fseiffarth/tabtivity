@@ -78,8 +78,8 @@ export interface TabHelperLaunch {
   cwd: string;
   /** The key the pane registers its prompt input under (the helper id). */
   targetId: string;
-  /** Another browser page runs it (one server, several pages): never spawn it
-   *  here, only attach to look. Absent or false on the desktop. */
+  /** The server's daemon runs it: this page only joins its session to look.
+   *  Absent or false on the desktop. */
   attach?: boolean;
 }
 

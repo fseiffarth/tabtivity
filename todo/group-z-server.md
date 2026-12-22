@@ -1210,14 +1210,13 @@ the desktop groundwork the hosted plan's P1 builds on.*
 
 2520. **Server parity round of 2026-12-22.** ✅ **Built** (never live;
     `docs/hosted_handoff.md` § "Server parity"): agent lanes, daemon start-up,
-    browser client and phone brought level with the desktop. Left: a helper
-    outliving its page, download of an exported project bundle, a second
-    presenter screen and the phone clicker in a browser, admin switches for
-    the newer features, `pip`-based CLIs on Ubuntu 24.04 (unverified).
+    browser client and phone brought level with the desktop. The daemon runs the
+    helpers, and an admin switch for Copilot (user, 2026-12-22). Left: download of an exported project bundle, a second
+    presenter screen and the phone clicker in a browser, `pip`-based CLIs on Ubuntu 24.04 (unverified).
     - [x] 🤖 Automated test — every bridge request kind is declared for a
       server, every called `client` command is adapted or hidden, the daemon
       answers every helper mode, lanes are granted by window and daemon only.
-    - [ ] 🖐️ Manual test — the nine live steps in that section.
+    - [ ] 🖐️ Manual test — the ten live steps in that section.
       - [ ] ✅ Works on Linux (X11)
       - [ ] ❌ Doesn't work on Linux (X11)
       - [ ] ✅ Works on Linux (Wayland)

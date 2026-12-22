@@ -10484,6 +10484,7 @@ pub async fn run_with(config: HostConfig, listen: Listen) -> Result<(), String> 
     // With no window there is nobody else to notice a turn's edge (#2384).
     if on_server {
         tokio::spawn(server_bridge::turns::run(state.clone(), shutdown_tx.subscribe()));
+        tokio::spawn(server_bridge::helpers::run(state.clone(), shutdown_tx.subscribe()));
     }
     // The owner's timers (headless owner plan, H2): scheduled prompts fire
     // from here while no window holds the timer lease, through the same

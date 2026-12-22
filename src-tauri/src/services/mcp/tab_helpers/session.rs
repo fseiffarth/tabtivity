@@ -19,6 +19,24 @@ pub fn pty_id(scope: &str, id: &str) -> String {
     format!("{scope}:{id}")
 }
 
+/// Whether `id` is the PTY id of a helper ([`pty_id`]).
+pub fn is_pty_id(id: &str) -> bool {
+    id.rsplit_once(':').is_some_and(|(_, key)| super::is_helper_id(key))
+}
+
+const TMUX_TOKEN: &str = "--helper-";
+
+/// The tmux session a server daemon runs helper `id` in.
+pub fn tmux_name(scope: &str, id: &str) -> String {
+    format!("{}{}{TMUX_TOKEN}{}", crate::brand::TMUX_PREFIX, crate::storage::project_key(scope), id.trim_start_matches("h_"))
+}
+
+/// Whether `name` is a session [`tmux_name`] minted.
+pub fn is_tmux_name(name: &str) -> bool {
+    crate::services::tmux_local::is_app_local_tmux_session(name)
+        && name.rsplit_once(TMUX_TOKEN).is_some_and(|(_, hex)| super::is_helper_id(&format!("h_{hex}")))
+}
+
 /// What the window spawns for a live helper, built backend-side from its own
 /// record: the registry binary, the host's launch arguments, the launch uid
 /// and the project folder. Never the renderer's idea of the helper. The CLI's

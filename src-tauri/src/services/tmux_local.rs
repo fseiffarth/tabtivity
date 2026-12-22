@@ -902,8 +902,9 @@ pub fn wrap_pty_options_local(opts: &mut PtyOptions) {
 /// way.
 pub fn local_tmux_argv(session: &str, opts: &PtyOptions, detached: bool) -> Vec<String> {
     let session_env = tmux_supports_session_env();
-    // An assistant chat's pane ends with its CLI: no unfenced login shell after.
-    let ends = opts.assistant.is_some();
+    // An assistant chat's or a helper's pane ends with its CLI: no unfenced
+    // login shell after.
+    let ends = opts.assistant.is_some() || crate::services::tab_helpers::session::is_pty_id(&opts.id);
     let mut args = local_tmux_args_with_end(session, &opts.cmd, &opts.args, &opts.env, session_env, ends);
     if !opts.cmd.is_empty() && argv_bytes(&args) > TMUX_ARGV_BUDGET {
         // Past the client's message limit, tmux would exit with `command too
