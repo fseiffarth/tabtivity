@@ -550,9 +550,10 @@ tabs** part changes what new sessions of the CLI start on. Copilot's list
 scrolls, so the chip reads all of it first ("Reading the rest of the list…");
 a pick there applies to this session only (Copilot's `/config model` sets the
 default), and a model under **Unavailable models** cannot be picked. Models
-Antigravity greys out because your plan lacks them are greyed here too. **Status** and
-**Context** (Claude and Codex show /status, Claude /context) open the session's
-meters. A remaining-percent chip says how much context is left, and limit chips
+Antigravity greys out because your plan lacks them are greyed here too. **Status**
+(Claude and Codex) opens the session's /status meters. A remaining-percent chip
+says how much context is left; in a Claude tab, click it for /context, what
+fills the window (it reads **Context** until a figure is known). Limit chips
 show the 5-hour, weekly and, for Claude, Fable weekly allowance with the time
 to the reset; click one to switch between percent and bar. Codex tabs show the
 account's 5-hour and weekly limits too.

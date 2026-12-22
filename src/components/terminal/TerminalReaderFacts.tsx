@@ -425,6 +425,11 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
 
   const contextLeft = shownContextLeft(agentFamily(agentLabel), status?.context, usage?.contextLeft);
   const contextMeter = contextMeterPercent(contextLeft);
+  const contextWords = contextLeft ? t("terminal.reader.contextLeft", { percent: contextLeft }) : undefined;
+  const contextBar = <>
+    {t("terminal.reader.contextLabel")}
+    <span className="terminal-reader-limit-bar" aria-hidden="true"><span style={{ width: `${contextMeter ?? 0}%` }} /></span>
+  </>;
   // Claude's resume figures win (they carry its cost estimate); this covers
   // an open tab left idle past its cache's lifetime, and Codex. Gone while a
   // turn runs: the prompt that went in is what re-caches it.
@@ -676,11 +681,6 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
           aria-haspopup="dialog" aria-expanded={statusOpen === "status"} title={t("terminal.reader.status.hint", { agent: agentLabel })}>
           {t("terminal.reader.status.button")} {tab.cmd === "claude" ? <UntestedTag id="terminal.reader.claudeStatus" /> : <UntestedTag id="terminal.reader.codexStatus" />}
         </button>}
-        {CONTEXT_AGENTS[tab.cmd] && <button type="button" className="terminal-reader-fact-model"
-          onClick={statusOpen === "context" ? onStatusClose : () => { close(); closeModes(); closeEffort(); closeWorktrees(); onStatusRequest("context"); }}
-          aria-haspopup="dialog" aria-expanded={statusOpen === "context"} title={t("terminal.reader.context.hint", { agent: agentLabel })}>
-          {t("terminal.reader.context.button")} <UntestedTag id="terminal.reader.context" />
-        </button>}
         {modelPickable ? (
           <button
             type="button"
@@ -752,21 +752,35 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
         ) : status?.branch && <span className="terminal-reader-fact">⎇ {status.branch}</span>}
         {/* Context left reads as the limits do: its words, or with the
             limits' bar toggle on a bar of what is left. A reading that is
-            not a percentage stays words and has nothing to toggle. */}
-        {contextLeft && (contextMeter == null
-          ? <span className="terminal-reader-fact terminal-reader-context-fact">{t("terminal.reader.contextLeft", { percent: contextLeft })}</span>
+            not a percentage stays words and has nothing to toggle. Where the
+            CLI has a /context card the fact is also the button that opens it,
+            so the row names the context once ("Context" until a figure is
+            known); the limits' toggle then still flips it. */}
+        {CONTEXT_AGENTS[tab.cmd] ? (
+          <button
+            type="button"
+            className={`terminal-reader-fact terminal-reader-limit terminal-reader-context-fact${contextMeter != null && contextMeter <= CONTEXT_LOW_PERCENT ? " high" : ""}`}
+            onClick={statusOpen === "context" ? onStatusClose : () => { close(); closeModes(); closeEffort(); closeWorktrees(); onStatusRequest("context"); }}
+            aria-haspopup="dialog"
+            aria-expanded={statusOpen === "context"}
+            aria-label={contextMeter != null && limitBars ? contextWords : undefined}
+            title={t("terminal.reader.context.hint", { agent: agentLabel })}
+          >
+            {contextMeter != null && limitBars ? contextBar : contextWords ?? t("terminal.reader.context.button")}
+            <UntestedTag id="terminal.reader.context" />
+            {contextMeter != null && <UntestedTag id="terminal.reader.contextMeter" />}
+          </button>
+        ) : contextLeft && (contextMeter == null
+          ? <span className="terminal-reader-fact terminal-reader-context-fact">{contextWords}</span>
           : <button
             type="button"
             className={`terminal-reader-fact terminal-reader-limit terminal-reader-context-fact${contextMeter <= CONTEXT_LOW_PERCENT ? " high" : ""}`}
             onClick={toggleLimitBars}
             aria-pressed={limitBars}
-            aria-label={limitBars ? t("terminal.reader.contextLeft", { percent: contextLeft }) : undefined}
+            aria-label={limitBars ? contextWords : undefined}
             title={t("mobile.facts.limitToggle")}
           >
-            {limitBars ? <>
-              {t("terminal.reader.contextLabel")}
-              <span className="terminal-reader-limit-bar" aria-hidden="true"><span style={{ width: `${contextMeter}%` }} /></span>
-            </> : t("terminal.reader.contextLeft", { percent: contextLeft })}
+            {limitBars ? contextBar : contextWords}
             <UntestedTag id="terminal.reader.contextMeter" />
           </button>)}
         {resumeCost && (

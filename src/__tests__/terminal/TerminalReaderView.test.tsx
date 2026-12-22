@@ -1705,7 +1705,7 @@ describe("the Reader's live rows", () => {
     expect(facts.textContent).toContain("5h 29%");
   });
 
-  it("shows the context left as the limits do, words or a bar on their toggle, from the stored record or the screen's line", async () => {
+  it("names the context once: the figure, from the stored record or the screen's line, is the button that opens /context", async () => {
     let usage: object | undefined;
     invoke.mockImplementation((command: string) => Promise.resolve(
       command === "agent_tab_transcript" ? { ...transcript, truncated: false, usage } : []));
@@ -1718,19 +1718,25 @@ describe("the Reader's live rows", () => {
     expect(fact()?.textContent).toContain("85% context left");
     expect(fact()?.querySelector(".terminal-reader-limit-bar")).toBeNull();
     expect(fact()?.classList.contains("high")).toBe(false);
-    // Its click flips it, with the limits, to a bar of what is left.
-    fireEvent.click(fact()!);
-    expect(fact()?.textContent).not.toContain("85% context left");
-    expect(fact()?.querySelector<HTMLElement>(".terminal-reader-limit-bar > span")?.style.width).toBe("85%");
-    fireEvent.click(fact()!);
+    // No second Context button beside it; its click opens and closes the panel.
+    expect(host.querySelector(".terminal-reader-facts")!.textContent!.match(/context/giu)).toHaveLength(1);
+    await act(async () => { fireEvent.click(fact()!); });
+    expect(screen.getByRole("dialog", { name: "Claude context" }).textContent).toContain("15% used");
+    expect(screen.getByRole("dialog", { name: "Claude context" }).textContent).not.toContain("context left");
+    await act(async () => { fireEvent.click(fact()!); });
+    expect(screen.queryByRole("dialog", { name: "Claude context" })).toBeNull();
     first.unmount();
     // Claude's line counts down to its auto-compact window: the record wins.
     usage = { contextLeft: 91 };
-    reader(host);
+    const second = reader(host);
     await waitFor(() => expect(fact()?.textContent).toContain("91% context left"));
-    fireEvent.click(fact()!);
-    expect(fact()?.querySelector<HTMLElement>(".terminal-reader-limit-bar > span")?.style.width).toBe("91%");
-    fireEvent.click(fact()!);
+    second.unmount();
+    // Before any figure is known the button still stands, as a word.
+    usage = undefined;
+    term = fakeTerminal(["> fix it", "", "Done.", "> ", "  ? for shortcuts"]);
+    registerTerminal("p:agent-1", term);
+    reader(host);
+    expect(fact()?.textContent).toMatch(/^Context/);
   });
 
   it("names the model under a final answer that ran on another one, and under no other", async () => {
