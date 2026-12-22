@@ -24,6 +24,8 @@ interface AppResourceUsage {
   vram_bytes: number;
   /** Every GPU in the machine; empty when none can be read (see `lib/gpu`). */
   gpus: GpuSample[];
+  /** macOS could not attribute the web view's processes: they are not counted. */
+  webview_excluded?: boolean;
 }
 
 /** The header readout's cadence. 5 s, not the old 2.5 s: the figure is a coarse
@@ -121,6 +123,9 @@ export function AppResourceDisplay({ folded = false, peek = 0 }: { folded?: bool
 
   if (!anyShown || !usage) return null;
 
+  const figureTitle = (key: "appResource.cpuTitle" | "appResource.ramTitle") =>
+    usage.webview_excluded ? `${t(key)}. ${t("appResource.webviewExcluded")}` : t(key);
+
   const tones = [
     showCpu ? usageTone("cpu", usage.cpu_percent) : "low",
     showRam ? usageTone("ram", usage.rss_bytes) : "low",
@@ -149,7 +154,7 @@ export function AppResourceDisplay({ folded = false, peek = 0 }: { folded?: bool
         {showCpu && (
           <span
             className={`app-resource-row ${usageTone("cpu", usage.cpu_percent)}`}
-            title={t("appResource.cpuTitle")}
+            title={figureTitle("appResource.cpuTitle")}
           >
             <span className="app-resource-symbol" aria-hidden>{t("appResource.cpuLabel")}</span>
             <span>{usage.cpu_percent.toFixed(1)}%</span>
@@ -158,7 +163,7 @@ export function AppResourceDisplay({ folded = false, peek = 0 }: { folded?: bool
         {showRam && (
           <span
             className={`app-resource-row ${usageTone("ram", usage.rss_bytes)}`}
-            title={t("appResource.ramTitle")}
+            title={figureTitle("appResource.ramTitle")}
           >
             <span className="app-resource-symbol" aria-hidden>{t("appResource.ramLabel")}</span>
             <span>{formatBytes(usage.rss_bytes)}</span>

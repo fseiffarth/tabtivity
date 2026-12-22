@@ -404,7 +404,10 @@ function GpuSection({ gpu }: { gpu: GpuSample }) {
     { label: "core", value: formatMhz(gpu.sclk_mhz) },
     { label: "mem", value: formatMhz(gpu.mclk_mhz) },
     { label: "fan", value: formatFan(gpu.fan_percent) },
-  ].map((s) => ({ label: s.label, value: s.value ?? "n/a", present: s.value != null }));
+  ]
+    // No Mac driver reports any of these, so there a missing one is left out.
+    .filter((s) => s.value != null || !(gpu.driver === "iokit" || gpu.driver.startsWith("com.apple.")))
+    .map((s) => ({ label: s.label, value: s.value ?? "n/a", present: s.value != null }));
 
   return (
     <div className="sysmon-gpu">
@@ -1315,7 +1318,7 @@ export function SystemMonitorPane({ projectId, visible, globalMachine }: Props) 
                         <td className={`num ${sortedCls("rss_kib") ?? ""}`}>{formatKib(r.rss_kib)}</td>
                       </>
                     )}
-                    <td className={`num ${sortedCls("threads") ?? ""}`}>{r.threads}</td>
+                    <td className={`num ${sortedCls("threads") ?? ""}`}>{r.unreadable && !r.threads ? "—" : r.threads}</td>
                     <td className="st">{r.state}</td>
                     <td className={`cmd ${sortedCls("comm") ?? ""}`} title={r.cmdline}>
                       {r.cmdline}

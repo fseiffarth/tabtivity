@@ -62,8 +62,10 @@ see `lantern`) and **Classic**, the look from before Lantern.
 - **Stop agent tabs beyond**, **Stop agent tabs unused for** and **Stop agent
   tabs while free memory is under** end the process of an idle agent tab
   (default: more than 30 running, 2 hours unused, under 4 GiB free) while
-  keeping the tab. Its label dims with a pause mark; showing it resumes its
-  conversation, and so does a scheduled prompt or opening it on the phone.
+  keeping the tab. On macOS, where little free memory is normal, the memory
+  limit acts only while the system also reports memory pressure. Its label
+  dims with a pause mark; showing it resumes its conversation, and so does a
+  scheduled prompt or opening it on the phone.
   Tabs at work, asking a question or on screen are never stopped, nor tabs of
   CLIs that cannot resume their own conversation. After a restart only the
   most recently used come back running, up to the first limit. Set any of the

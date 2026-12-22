@@ -17,7 +17,7 @@ import {
   MEMORY_STOPS_PER_TICK,
   PINNED_ONLY_CLIS,
   STOPS_PER_TICK,
-  freeMemoryBytes,
+  isMemoryLow,
   pickRestoreWakes,
   pickStops,
   staticStopBlockers,
@@ -25,6 +25,7 @@ import {
   stopAgentTabsIdleMs,
   stopAgentTabsMinFreeBytes,
   stopBlockers,
+  type MemorySnapshot,
   type StopCandidate,
 } from "../../lib/agents/agentTabStop";
 import { takeRestoredStopped } from "../../lib/agents/agentTabStopMarks";
@@ -66,12 +67,11 @@ function lastUsedOfTab(a: Agent, withStart = true): number {
   return agentTabLastUsedAt(a.scope, a.tab, withStart);
 }
 
-/** Free memory is under the floor; false when off or the reading is missing. */
+/** Memory is low ({@link isMemoryLow}); false when off or the reading is missing. */
 async function memoryLow(minFree: number | null): Promise<boolean> {
   if (minFree === null) return false;
-  const snapshot = await invoke<Parameters<typeof freeMemoryBytes>[0]>("machine_load_snapshot").catch(() => null);
-  const free = freeMemoryBytes(snapshot);
-  return free !== null && free < minFree;
+  const snapshot = await invoke<MemorySnapshot | null>("machine_load_snapshot").catch(() => null);
+  return isMemoryLow(snapshot, minFree);
 }
 
 /** The backend's word: a respawn of the tab now resumes its own conversation. */

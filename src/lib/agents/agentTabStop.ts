@@ -357,9 +357,7 @@ export function pickStops(input: PickStopsInput): StopPick[] {
 
 /** Free memory from a `machine_load_snapshot`, or null when the reading is
  *  missing (never read as zero). */
-export function freeMemoryBytes(
-  snapshot: { supported?: boolean; mem_total_bytes?: number | null; mem_used_bytes?: number | null } | null | undefined,
-): number | null {
+export function freeMemoryBytes(snapshot: MemorySnapshot | null | undefined): number | null {
   if (!snapshot || snapshot.supported === false) return null;
   const total = snapshot.mem_total_bytes;
   const used = snapshot.mem_used_bytes;
@@ -367,6 +365,36 @@ export function freeMemoryBytes(
     return null;
   }
   return Math.max(0, total - used);
+}
+
+/** `machine_load_snapshot`'s memory fields. */
+export interface MemorySnapshot {
+  supported?: boolean;
+  mem_total_bytes?: number | null;
+  mem_used_bytes?: number | null;
+  /** macOS only: the kernel's pressure level (1 normal, 2 warn, 4 critical),
+   *  null when it could not be read. */
+  mem_pressure?: { level?: number | null } | null;
+}
+
+/** The kernel's warn level. */
+const PRESSURE_WARN = 2;
+/** Without a pressure reading, the floor is at most this share of the RAM. */
+const UNKNOWN_PRESSURE_RAM_SHARE = 1 / 8;
+
+/** Whether the memory trigger fires. Elsewhere: free memory under the floor.
+ *  On macOS little free memory is the ordinary state (an 8 GB machine sits
+ *  under 4 GiB), so the kernel must report pressure too; with no reading of
+ *  it the floor is scaled to the RAM. The setting, chosen by hand or not,
+ *  stays the floor: a lower one still holds the stops back. */
+export function isMemoryLow(snapshot: MemorySnapshot | null | undefined, minFree: number | null): boolean {
+  if (minFree === null) return false;
+  const free = freeMemoryBytes(snapshot);
+  if (free === null) return false;
+  const pressure = snapshot?.mem_pressure;
+  if (!pressure) return free < minFree;
+  if (typeof pressure.level === "number") return pressure.level >= PRESSURE_WARN && free < minFree;
+  return free < Math.min(minFree, (snapshot?.mem_total_bytes ?? 0) * UNKNOWN_PRESSURE_RAM_SHARE);
 }
 
 // ── Restore ─────────────────────────────────────────────────────────────────
