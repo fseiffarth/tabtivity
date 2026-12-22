@@ -606,14 +606,15 @@ impl PgpKeyring {
     /// Decryption tries all of them, because an OpenPGP message names its
     /// recipients by key id and a key id can be a wildcard (`0`, "hidden
     /// recipient"). Trying each is the only correct behaviour, and the failure
-    /// is the same single indistinguishable one either way.
+    /// is the same single indistinguishable one either way. A stored key the
+    /// library no longer reads is passed over, unless there is no other.
     pub fn secret_keys(&self) -> Result<Vec<SignedSecretKey>, String> {
         let file = self.read()?;
-        file.entries
-            .iter()
-            .filter(|e| e.secret)
-            .map(parse_secret)
-            .collect()
+        let mut keys: Vec<_> = file.entries.iter().filter(|e| e.secret).map(parse_secret).collect();
+        if keys.iter().any(Result::is_ok) {
+            keys.retain(Result::is_ok);
+        }
+        keys.into_iter().collect()
     }
 
     /// A public key by fingerprint (accepts the spaced/lowercase forms users
@@ -679,7 +680,7 @@ impl PgpKeyring {
         let now = now_secs();
         let mut out = Vec::new();
         for entry in &file.entries {
-            let key = parse_public(entry)?;
+            let Ok(key) = parse_public(entry) else { continue };
             let hit = wanted.is_empty()
                 || wanted.iter().any(|w| {
                     let primary = fingerprint_hex(&key.fingerprint());

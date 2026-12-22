@@ -21,7 +21,7 @@ use std::path::Path;
 
 use app_lib::services::mail_crypt::{side_files, Key, MailKeys};
 use app_lib::services::mail_crypto::{DecryptError, SignerTrust, VerifyOutcome};
-use app_lib::services::mail_pgp::PgpKeyring;
+use app_lib::services::mail_pgp::{keyring_plaintext, write_keyring_plaintext, PgpKeyring};
 use base64::Engine as _;
 use pgp::composed::{Deserializable as _, SignedSecretKey};
 use pgp::ser::Serialize as _;
@@ -233,4 +233,44 @@ fn an_old_key_and_a_new_key_exchange_mail() {
 
     assert_mail_crosses(&old, CURVE.fingerprint, &CURVE.address(), &new, NEW_ADDRESS);
     assert_mail_crosses(&new, &new_fingerprint, NEW_ADDRESS, &old, &CURVE.address());
+}
+
+/// A newer library may refuse a key an older one took: pgp 0.23 no longer reads
+/// an RSA private key whose primes differ in length, which 0.20 imported and
+/// stored. That may cost the user this one key, never the mail and the
+/// signatures of all the others.
+#[test]
+fn a_stored_key_the_library_cannot_read_leaves_the_others_working() {
+    let (dir, ring) = keyring();
+    ring.import(&CURVE.material()).unwrap();
+
+    // The RSA key cut short stands in for one the linked library refuses.
+    let cut = &RSA.material()[..200];
+    assert!(SignedSecretKey::from_bytes(cut).is_err(), "the entry has to be unreadable");
+    let keys = MailKeys::derive(Key::from_bytes([20; 32]));
+    let plain = keyring_plaintext(dir.path(), &keys).unwrap().unwrap();
+    let mut file: serde_json::Value = serde_json::from_slice(&plain).unwrap();
+    file["entries"].as_array_mut().unwrap().insert(
+        0,
+        serde_json::json!({
+            "fingerprint": RSA.fingerprint,
+            "identities": ["Legacy Rsa <rsa@example.org>"],
+            "secret": true,
+            "algorithm": RSA.algorithm,
+            "material": base64::engine::general_purpose::STANDARD.encode(cut),
+        }),
+    );
+    write_keyring_plaintext(dir.path(), &keys, &serde_json::to_vec(&file).unwrap()).unwrap();
+    assert_eq!(ring.list().unwrap().len(), 2, "still listed, so it can be deleted");
+
+    assert_eq!(ring.decrypt_message(CURVE.file("message.asc").as_bytes()).unwrap().as_slice(), BODY);
+    let signature = CURVE.file("signature.asc");
+    assert_known_good(ring.verify_detached(BODY, signature.as_bytes()), CURVE.fingerprint, &CURVE.address());
+    assert_eq!(ring.verify_detached(&tampered(BODY), signature.as_bytes()), VerifyOutcome::Bad);
+
+    // What needs the unreadable key stays closed.
+    let refused = ring.decrypt_message(RSA.file("message.asc").as_bytes()).map(|plain| plain.len());
+    assert_eq!(refused, Err(DecryptError::Failed));
+    let unsure = ring.verify_detached(BODY, RSA.file("signature.asc").as_bytes());
+    assert!(matches!(unsure, VerifyOutcome::NoKey { .. }), "{unsure:?}");
 }
