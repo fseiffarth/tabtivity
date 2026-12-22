@@ -48,8 +48,12 @@ fn hook_registration_replaces_a_link_instead_of_following_it() {
     std::fs::write(home.join(".claude.moved/settings.json"), "{\"model\": \"x\"}").unwrap();
     register_hook_in_settings(&settings).unwrap();
     assert!(!tmp.path().join("settings.json").exists());
-    let moved = std::fs::read_to_string(home.join(".claude.moved/settings.json")).unwrap();
-    assert!(moved.contains("\"model\": \"x\"") && moved.contains(&hook_command()));
+    let moved = std::fs::read(home.join(".claude.moved/settings.json")).unwrap();
+    let moved: serde_json::Value = serde_json::from_slice(&moved).unwrap();
+    assert_eq!(moved["model"], "x");
+    // Parsed, not searched as text: a state folder with a space (macOS) makes
+    // the command a quoted word, whose quotes JSON escapes.
+    assert_eq!(moved["hooks"]["SessionStart"][0]["hooks"][0]["command"], hook_command());
 
     // A linked config dir is skipped altogether.
     let home = tmp.path().join("linked");
