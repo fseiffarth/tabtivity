@@ -2718,7 +2718,8 @@ fn claude_messaged(value: &Value) -> Vec<String> {
 /// path (`C:\…\tasks\<id>.output`), which may hold spaces.
 fn claude_backgrounded(value: &Value) -> Option<(String, String)> {
     let result_meta = value.get("toolUseResult")?;
-    let task = result_meta.get("backgroundTaskId")?.as_str()?;
+    // A fixed shape (gap 182): the id is a file name's stem, never a paragraph.
+    let task = result_meta.get("backgroundTaskId")?.as_str().filter(|id| steps::call_id_ok(id))?;
     let Some(Value::Array(blocks)) = value.get("message").and_then(|m| m.get("content")) else {
         return None;
     };
@@ -2734,24 +2735,23 @@ fn claude_backgrounded(value: &Value) -> Option<(String, String)> {
         Value::Array(parts) => parts.iter().filter_map(|p| p.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n"),
         _ => return None,
     };
+    let bytes = text.as_bytes();
+    // One pass however many matches the text holds (gap 182): where the word
+    // and the last drive path (`X:\` starting a word) before a match began.
+    let (mut seen, mut word, mut drive) = (0, 0, None);
     let output = text.match_indices(&name).find_map(|(at, _)| {
+        for (i, c) in text[seen..at].char_indices().map(|(i, c)| (seen + i, c)) {
+            if c.is_whitespace() {
+                word = i + c.len_utf8();
+            } else if c.is_ascii_alphabetic() && bytes.get(i + 1) == Some(&b':') && matches!(bytes.get(i + 2), Some(b'\\' | b'/')) && (i == 0 || bytes[i - 1].is_ascii_whitespace()) {
+                drive = Some(i);
+            }
+        }
+        seen = at;
         let head = &text[..at + name.len()];
-        if !names_task(head) {
-            return None;
-        }
-        let word = head.rsplit(char::is_whitespace).next()?;
-        if word.starts_with('/') {
-            return Some(word);
-        }
-        // A drive path: from the last `X:\` (or `X:/`) that starts a word.
-        let bytes = head.as_bytes();
-        let start = (0..bytes.len().saturating_sub(2)).rev().find(|&i| {
-            bytes[i].is_ascii_alphabetic()
-                && bytes[i + 1] == b':'
-                && matches!(bytes[i + 2], b'\\' | b'/')
-                && (i == 0 || bytes[i - 1].is_ascii_whitespace())
-        })?;
-        Some(&head[start..])
+        let from = if head[word..].starts_with('/') { word } else { drive? };
+        // No longer than a path can be (`PATH_MAX`).
+        (names_task(head) && head.len() - from <= 4096).then(|| &head[from..])
     })?;
     Some((call.to_string(), output.to_string()))
 }
