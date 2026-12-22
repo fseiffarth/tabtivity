@@ -1268,6 +1268,10 @@ pub(super) fn is_assistant_scope_id(id: &str) -> bool {
 /// typed settings and a test holds the two together. The flag is on by
 /// default (unset → on). Missing or unreadable settings refuse.
 pub fn assistant_open(state_dir: &Path) -> bool {
+    // Not offered on a server (`docs/server.md`), whatever the settings say.
+    if crate::services::server::is_server() {
+        return false;
+    }
     let Some(settings) = fs::read(state_dir.join("settings.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())

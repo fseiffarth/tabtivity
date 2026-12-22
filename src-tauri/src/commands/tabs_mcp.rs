@@ -64,6 +64,12 @@ fn claim_helper(id: &str, caller: &Caller) -> bool {
     helper_hosts().lock_ok().entry(id.to_string()).or_insert_with(|| client.clone()) == client
 }
 
+/// A browser page is gone for good: what it claimed is free again, so a helper
+/// it never got to start is run by the next page that asks.
+pub fn helper_client_gone(client: &ClientId) {
+    helper_hosts().lock_ok().retain(|_, host| host != client);
+}
+
 /// Whether `caller` runs helper `id`: only then may its pass claim a notice for
 /// the helper's own pane, which no other page has.
 fn hosts_helper(id: &str, caller: &Caller) -> bool {
@@ -430,6 +436,8 @@ mod tests {
         assert!(!claim_helper("h_claims", &two), "the second page attaches");
         assert!(claim_helper("h_claims", &one), "the same page asking again");
         assert!(hosts_helper("h_claims", &one) && !hosts_helper("h_claims", &two));
+        helper_client_gone(&ClientId::new("web-1"));
+        assert!(claim_helper("h_claims", &two), "its page is gone: the next one runs it");
         assert!(claim_helper("h_claims", &Caller::System) && hosts_helper("h_claims", &Caller::System));
     }
 

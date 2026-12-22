@@ -1369,6 +1369,7 @@ fn reap_client(state: &WebClientState, client: &ClientId) {
         }
         crate::terminal::teardown_taken(taken);
     }
+    crate::commands::tabs_mcp::helper_client_gone(client);
 }
 
 /// A path a transport command hands out (a ticket, a grant): an admin's as
