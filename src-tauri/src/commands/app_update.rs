@@ -93,6 +93,9 @@ pub async fn app_update_staged() -> Result<Option<StagedInfo>, String> {
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn download_app_update(ctx: Ctx) -> Result<StagedInfo, String> {
     let check = app_update::check().await?;
+    if check.install_kind == app_update::InstallKind::Server {
+        return Err(app_update::SERVER_REFUSAL.to_string());
+    }
     if !check.update_available {
         return Err("already up to date".to_string());
     }

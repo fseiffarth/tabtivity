@@ -292,6 +292,12 @@ fn install_creates_only_what_is_missing_and_never_runs_installers_as_root() {
     execute(&cli, &Ctx { accounts: &accounts, gateway_dir: dir.path().into(), now: 1 }, &mut rec).unwrap();
     assert!(rec.log[0].starts_with(&format!("as {}: ", names::cli_account())), "{:?}", rec.log);
     assert!(rec.log[0].ends_with("--install-cli codex"));
+    let remove = plan_cli_remove("codex").unwrap();
+    assert!(plan_cli_remove("../codex").is_err());
+    let mut rec = Recorder::default();
+    execute(&remove, &Ctx { accounts: &accounts, gateway_dir: dir.path().into(), now: 2 }, &mut rec).unwrap();
+    assert!(rec.log[0].starts_with(&format!("as {}: ", names::cli_account())), "{:?}", rec.log);
+    assert!(rec.log[0].ends_with("--remove-cli codex"));
 }
 
 #[test]

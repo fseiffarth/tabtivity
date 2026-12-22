@@ -1005,3 +1005,19 @@ fn the_mcp_command_calls_the_tabs_lane_over_the_container_socket() {
     assert_eq!(stub.requests().len(), 1);
     tabs_socket::close("script-project");
 }
+
+#[test]
+fn a_lane_refuses_a_model_the_server_has_not_allowed_before_asking_ollama() {
+    let allowed = |model: &str| if model == "llama3" { Ok(()) } else { Err(()) };
+    let asked = AtomicUsize::new(0);
+    let local = |_: &str| {
+        asked.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    };
+    assert_eq!(super::judge_model("llama3", allowed, local), Ok(()));
+    let refused = super::judge_model("other", allowed, local).unwrap_err();
+    assert_eq!(refused, policy::MODEL_NOT_ALLOWED);
+    assert_eq!(asked.load(Ordering::SeqCst), 1, "a refused model is never looked up");
+    let refusal = policy::model_refusal("other", refused);
+    assert_eq!(refusal.status, 403);
+}

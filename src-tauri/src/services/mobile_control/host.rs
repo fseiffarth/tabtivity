@@ -10373,9 +10373,8 @@ pub fn enable_background_relays() {
 
 /// Start the relays [`enable_background_relays`] allowed. The turn relay
 /// only reads the hooks' records and emits to this process's own clients, so
-/// the window and the sidecar may each run one; the usage samplers write
-/// `usage_stats`/net-usage files, so only a server (no window) runs them —
-/// and the drop-box sweep, which the window runs otherwise.
+/// the window and the sidecar may each run one; only a server (no window)
+/// runs what writes files or asks out, which the window runs otherwise.
 fn start_background_relays(core_ctx: &app_core::CoreCtx, state_dir: &std::path::Path, browser_clients: bool, server: bool) {
     if !BACKGROUND_RELAYS.load(std::sync::atomic::Ordering::Relaxed) {
         return;
@@ -10397,6 +10396,7 @@ fn start_background_relays(core_ctx: &app_core::CoreCtx, state_dir: &std::path::
             crate::services::usage_stats::start(watch.clone());
         }
         super::drop_sweep::start(state_dir.to_path_buf());
+        crate::commands::agents::start_daily_update_check(core_ctx.clone()); // asks only for an administrator
     }
 }
 

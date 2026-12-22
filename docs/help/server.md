@@ -37,10 +37,15 @@ The full walk-through, with every command, is in the project's
    prints a one-time **pairing code** (`name:12345678`); `invite <name>` makes
    another for a new device.
 6. `cli-install claude` (and others) installs the agent CLIs once for
-   everybody.
+   everybody; the same command updates one, and `cli-remove` removes it.
 
 Updating is installing the newer `.deb`; it restarts every server service,
-and agents keep running in tmux. To try it out, `scripts/server-vm.sh` in a
+and agents keep running in tmux. An administrator who is signed in is told
+about newer releases: once a day their session looks for a newer server
+package, agent CLI and Ollama (a card in the corner and the badges under
+Models & agents; other users' sessions ask nothing). Nothing is downloaded from
+the browser: **Settings → Updates** only says what is new, and you install the
+server package with `apt`, a CLI with `tabtivity-admin-helper cli-install`. To try it out, `scripts/server-vm.sh` in a
 source checkout builds a test server in a virtual machine in one command.
 
 ## Using it

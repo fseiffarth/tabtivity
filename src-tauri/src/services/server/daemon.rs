@@ -45,6 +45,22 @@ pub fn main() -> ! {
         let args: Vec<std::ffi::OsString> = std::env::args_os().skip(2).collect();
         std::process::exit(crate::services::agent_exec::run(&args));
     }
+    // `--local-relay PORT=SOCKET… -- <cli> [args…]`: the command of a fence
+    // with no network (a "Local models only" project with Cut network on).
+    // The fence binds the running binary in as the relay, so without this arm
+    // every such agent tab of a server would die on "unknown argument".
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(crate::services::local_lane::relay::MODE_FLAG)) {
+        crate::services::agent_exec::forget_inherited_carriers();
+        let args: Vec<std::ffi::OsString> = std::env::args_os().skip(2).collect();
+        std::process::exit(crate::services::local_lane::relay::run(&args));
+    }
+    // `--sheet-read <path> [sheet]`: the spreadsheet viewer's parse in a
+    // limited child of this binary (`services::sheet_reader`).
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(crate::services::sheet_reader::MODE_FLAG)) {
+        crate::services::agent_exec::forget_inherited_carriers();
+        let args: Vec<std::ffi::OsString> = std::env::args_os().skip(2).collect();
+        std::process::exit(crate::services::sheet_reader::child_main(&args));
+    }
     // A carrier is read only by the two launch steps above; every other mode
     // (the daemon, `--agent-shim`, the admin verbs) drops any it inherited
     // before a thread or a child exists, as the desktop binary's `main` does.
@@ -74,6 +90,7 @@ pub fn main() -> ! {
             "--write-invite" => read_secret_line().and_then(|code| write_invite(&crate::storage::state_dir(), &code, args.get(1).map(String::as_str))),
             "--revoke-device" => read_secret_line().and_then(|id| revoke_device(&crate::storage::state_dir(), &id)),
             "--install-cli" => install_cli(args.get(1).map(String::as_str).unwrap_or_default()),
+            "--remove-cli" => remove_cli(args.get(1).map(String::as_str).unwrap_or_default()),
             // The admin helper's OIDC link (P5), as this account's own uid:
             // JSON on stdin, empty to remove.
             "--write-oidc-binding" => read_stdin_text(8 * 1024).and_then(|text| super::oidc::write_binding(&crate::storage::state_dir(), &text)),
@@ -96,6 +113,11 @@ pub fn main() -> ! {
         }
     };
     harden_process();
+    // As the window does at start: a service's 1024 open files run out under
+    // many tabs, lanes and browser sockets (`services::fd_limit`).
+    if let Some((old, new)) = crate::services::fd_limit::raise_soft_limit() {
+        eprintln!("{SLUG}-serverd: open-file soft limit {old} -> {new}");
+    }
     install_vault(&config.state_dir);
     // The shell tabs' agent shims (`agent_bin`): a CLI typed into one runs
     // fenced in the tab's scope, as on the desktop, and gets the
@@ -152,19 +174,41 @@ pub fn main() -> ! {
 ///   outlives it): a stale master turns every later channel into its own
 ///   login (a 2FA prompt each on an HPC host), and a shim's tally says a
 ///   password path was used. Both keep what a live process still holds.
-/// * The turn relay and the usage samplers start with the listener
-///   (`host::enable_background_relays`).
+/// * The clean-up of login paths that stopped being shared
+///   (`agent_auth::retire_shared_paths`): a server updated from an older
+///   package still holds them in its login store.
+/// * The Copilot sign-in keeper (`copilot_auth::start`): a fenced Copilot's
+///   `/login` token moves out of its plain-text config into this user's
+///   sealed store (`remote_credentials`, the vault), for every later Copilot
+///   tab. While the secrets key is locked or not set up it leaves the file
+///   where Copilot put it, so that one project stays signed in.
+/// * The turn relay, the usage samplers and — for an administrator's daemon
+///   only — the daily release check start with the listener
+///   (`host::enable_background_relays`,
+///   `commands::agents::start_daily_update_check`).
 ///
-/// Not run here, on purpose: the stage wipe and the container/VM orphan
-/// sweeps. The window runs them because its tabs end with it; a server's
-/// tabs live in the tmux unit across daemon restarts, so what a previous
-/// daemon started is not an orphan.
+/// Not run here, on purpose:
+/// * the stage wipe and the container/VM orphan sweeps — the window runs them
+///   because its tabs end with it; a server's tabs live in the tmux unit
+///   across daemon restarts, so what a previous daemon started is not an
+///   orphan;
+/// * the run heartbeat and crash records (`services::run_heartbeat`,
+///   `crash.log`) — they exist because a desktop process can die with nothing
+///   logged; here systemd supervises the daemon, restarts it and records how
+///   it ended, and its stderr (panics included) is the journal;
+/// * the first-start import of this computer's own logins
+///   (`agent_import_offer`) and the window's one-time migrations of
+///   pre-server state — a server account has none of either;
+/// * Claude's trace receiver (`services::claude_otel`), refused on a server.
 fn start_agent_work() {
     if let Err(error) = crate::services::agent_session::install_session_start_hook() {
         eprintln!("{SLUG}-serverd: agent session hooks: {error}");
     }
+    crate::services::agent_auth::retire_shared_paths();
     crate::services::agent_auth::sweep_unadmissible();
     crate::services::agent_auth::start();
+    #[cfg(target_os = "linux")]
+    crate::services::copilot_auth::start();
     std::thread::spawn(crate::services::ssh_exec::sweep_stale_control_sockets);
     std::thread::spawn(crate::services::ssh_common::sweep_stale_askpass);
     host::enable_background_relays();
@@ -356,19 +400,7 @@ impl app_core::EventSink for StderrEvents {
 /// an installed CLI is updated instead.
 pub fn install_cli(id: &str) -> Result<(), String> {
     use crate::commands::agents;
-    let Some(root) = super::cli_root() else {
-        return Err(format!("{} is not set: run this through the admin helper's cli-install", brand::CURRENT.env_name(super::CLI_ROOT_ENV)));
-    };
-    // A private temp dir under the install root (P3 review finding 15): the
-    // vendors' installers stage downloads in `$TMPDIR`, and the shared `/tmp`
-    // is every user's. Set before any thread exists.
-    let tmp = root.join(".tmp");
-    crate::services::mobile_control::store::ensure_private_dir(&tmp)?;
-    std::env::set_var("TMPDIR", &tmp);
-    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(|e| e.to_string())?;
-    app_core::rt::install(runtime.handle().clone());
-    crate::services::mail_engine::install_crypto_provider();
-    let ctx = crate::tauri_host::Ctx(app_core::CoreCtx::system(std::sync::Arc::new(crate::standalone_core_state()), std::sync::Arc::new(StderrEvents)));
+    let (runtime, ctx) = cli_admin_context("cli-install")?;
     let id = id.to_string();
     let message = runtime.block_on(async move {
         if agents::agent_is_installed(id.clone()).await {
@@ -379,6 +411,47 @@ pub fn install_cli(id: &str) -> Result<(), String> {
     })?;
     eprintln!("{message}");
     Ok(())
+}
+
+/// `--remove-cli <id>`, the admin helper's `cli-remove`: the desktop's
+/// removal of a CLI that lives in the server-wide root. A copy elsewhere on
+/// the machine is not this server's to delete.
+pub fn remove_cli(id: &str) -> Result<(), String> {
+    use crate::commands::agents;
+    let ctx = cli_admin_context("cli-remove")?;
+    agents::installed_in_the_install_root(id)?;
+    let message = ctx.0.block_on(agents::uninstall_agent(id.to_string()))?;
+    eprintln!("{message}");
+    Ok(())
+}
+
+/// What a helper-run CLI verb needs before it touches the root: the root's
+/// variable, a private temp dir under it, a umask every user can read
+/// through, and the runtime the desktop's commands run on.
+fn cli_admin_context(verb: &str) -> Result<(tokio::runtime::Runtime, crate::tauri_host::Ctx), String> {
+    let Some(root) = super::cli_root() else {
+        return Err(format!("{} is not set: run this through the admin helper's {verb}", brand::CURRENT.env_name(super::CLI_ROOT_ENV)));
+    };
+    // What an installer writes is run by every user of the server, but the
+    // umask here is the administrator's shell's: a 027 or 077 one would leave
+    // a CLI only the CLI account can start.
+    #[cfg(unix)]
+    // SAFETY: umask takes an integer and cannot fail; this is still the only
+    // thread of the process.
+    unsafe {
+        libc::umask(0o022);
+    }
+    // A private temp dir under the install root (P3 review finding 15): the
+    // vendors' installers stage downloads in `$TMPDIR`, and the shared `/tmp`
+    // is every user's. Set before any thread exists.
+    let tmp = root.join(".tmp");
+    crate::services::mobile_control::store::ensure_private_dir(&tmp)?;
+    std::env::set_var("TMPDIR", &tmp);
+    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(|e| e.to_string())?;
+    app_core::rt::install(runtime.handle().clone());
+    crate::services::mail_engine::install_crypto_provider();
+    let ctx = crate::tauri_host::Ctx(app_core::CoreCtx::system(std::sync::Arc::new(crate::standalone_core_state()), std::sync::Arc::new(StderrEvents)));
+    Ok((runtime, ctx))
 }
 
 #[cfg(test)]
@@ -406,6 +479,39 @@ mod tests {
         let (_, args) = crate::services::agent_fence::seccomp_launcher("/usr/bin/bwrap", Some(("/usr/lib/x/serverd", super::FENCE_SCOPE_ARG)), std::path::Path::new("/f"), vec!["--".into()]);
         let helper = args.iter().position(|a| a == "/usr/lib/x/serverd").unwrap();
         assert_eq!(args[helper + 2], super::FENCE_SCOPE_ARG, "{args:?}");
+    }
+
+    /// `cli-install`/`cli-remove` name a CLI by its registry id, and the helper
+    /// refuses any other shape: an id outside it could not be installed here.
+    #[test]
+    fn every_registry_cli_can_be_named_to_the_admin_helper() {
+        for spec in crate::services::agent_registry::AGENTS {
+            assert!(super::super::keys_wire::valid_cli_id(spec.id), "{}", spec.id);
+        }
+    }
+
+    /// The daemon is also the "running binary" of every helper step the app
+    /// starts: each mode the desktop binary answers must be answered here, or
+    /// named below as never started by a server.
+    #[test]
+    fn the_daemon_answers_every_helper_mode_the_desktop_binary_does() {
+        let desktop = include_str!("../../main.rs");
+        let daemon = include_str!("daemon.rs");
+        let daemon_main = &daemon[daemon.find("pub fn main() -> !").unwrap()..daemon.find("fn start_agent_work").unwrap()];
+        for (desktop_token, daemon_token) in [
+            ("\"--fence-scope\"", "FENCE_SCOPE_ARG"),
+            ("agent_exec::MODE_FLAG", "agent_exec::MODE_FLAG"),
+            ("local_lane::relay::MODE_FLAG", "local_lane::relay::MODE_FLAG"),
+            ("sheet_reader::MODE_FLAG", "sheet_reader::MODE_FLAG"),
+            ("\"--agent-shim\"", "\"--agent-shim\""),
+        ] {
+            assert!(desktop.contains(desktop_token), "{desktop_token} left main.rs: update this list");
+            assert!(daemon_main.contains(daemon_token), "the daemon does not answer {daemon_token}");
+        }
+        // Windows-only, the desktop's Mobile host, or the daemon itself.
+        let desktop_only = ["--agent-shim-env", "session_host::MODE_FLAG", "--serverd", "\"--mobile-host\"", "MOBILE_HOST_FLAG"];
+        let modes = desktop.matches("std::env::args_os().nth(1).as_deref() == Some(").count();
+        assert_eq!(modes, 5 + desktop_only.len(), "main.rs answers a mode this test does not know");
     }
 
     /// One HTTP/1.1 request over the daemon's socket, `Connection: close`.

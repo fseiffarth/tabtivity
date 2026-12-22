@@ -159,6 +159,7 @@ export function UpdatesPanel({
     nsis: t("updates.installNsisHelp"),
     dmg: t("updates.installDmgHelp"),
     manual: t("updates.installManualHelp"),
+    server: t("updates.installServerHelp"),
   }[kind];
 
   return (
@@ -215,7 +216,7 @@ export function UpdatesPanel({
             </div>
           )}
           {check.notes && <pre className="app-update-notes">{check.notes}</pre>}
-          {!check.asset && (
+          {!check.asset && kind !== "server" && (
             <div className="app-update-status">{t("updates.noAssetForPlatform")}</div>
           )}
         </div>
@@ -256,7 +257,9 @@ export function UpdatesPanel({
         </div>
       )}
 
-      <p className="settings-help">{installHelp}</p>
+      <p className="settings-help">
+        {installHelp} {kind === "server" && <UntestedTag id="updates.serverPackage" />}
+      </p>
 
       <div className="settings-link-row app-update-actions">
         <button

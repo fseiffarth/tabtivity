@@ -87,10 +87,13 @@ machine instead.
 ## Step 1 — Install the packages
 
 The release package in step 2 brings what it needs (tmux, bubblewrap, git,
-curl). Only if you build from source, install the build tools too:
+curl) and, unless you pass `--no-install-recommends`, what remote projects and
+the agent CLIs' installers use (the SSH client, rsync, unzip, xz, Python).
+Only if you build from source, install these and the build tools yourself:
 
 ```bash
-sudo apt install git curl jq build-essential tmux bubblewrap
+sudo apt install git curl ca-certificates jq build-essential tmux bubblewrap \
+    openssh-client rsync unzip xz-utils python3
 ```
 
 plus **Rust** ([rustup.rs](https://rustup.rs); the right version is picked
@@ -98,7 +101,7 @@ automatically) and a current **Node.js LTS** release.
 
 Optional: `sudo apt install podman uidmap` if your users should be able to run
 projects in containers. Node.js is also needed if you want to offer agent CLIs
-that install through npm (Gemini); Claude and Codex don't need it.
+that install through npm (see step 8); Claude and Codex don't need it.
 
 ## Step 2 — Install Tabtivity
 
@@ -254,7 +257,19 @@ tt-admin cli-install claude
 tt-admin cli-install codex
 ```
 
-Run the same command again later to update a CLI.
+Run the same command again later to update a CLI, and
+`tt-admin cli-remove codex` to remove one (it removes only what `cli-install`
+put under `/opt/tabtivity/agents`). The ids are the ones **Manage CLIs** shows.
+
+CLIs distributed through npm (Gemini, Copilot, Qwen and others) need Node.js
+and npm installed system-wide (`/usr/bin` or `/usr/local/bin`); use a current
+LTS release, as the distribution's own can be too old for them.
+
+Once you have signed in as an administrator, your session looks once a day for
+newer CLI, Ollama and server releases and shows them (a card in the corner,
+badges under **Models & agents**). It only tells you: updating stays with
+`apt` and `tt-admin cli-install`. Other users' sessions ask nothing, and the
+switch is **Manage CLIs → Check for new releases daily**.
 
 ## Step 9 — Open it
 
