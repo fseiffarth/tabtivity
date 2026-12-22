@@ -41,7 +41,8 @@
  * and at its end only the answer and the footer arrive
  * (`scripts/verify-cli/opencode/scrollback.py`, 2026-12-06). The tool shapes
  * stay recognised for an older session's scrollback. The Chat reads the turn
- * from the session store instead.
+ * from the session store instead. 2.6.7 prints the block of mini's own `!`
+ * shell mode (`$ cmd`, then its output) again (`minishell.py`).
  *
  * Because OpenCode wraps its own rows, a continuation carries no marker and no
  * indent — nothing on the row says it belongs to the row above. What *does*
@@ -179,6 +180,8 @@ const MINI_MENU = /^\S+ menu$/u;
 /** `7.8K (6%)`, or `6% ctx` where the row is short of room. */
 const MINI_CONTEXT = /^(?:\d+(?:\.\d+)?[KM]? \((\d{1,3})%\)|(\d{1,3})% ctx)$/u;
 const MINI_COST = /^\$\d/u;
+/** Prompts waiting behind the turn (`ctrl+x q 1 pending`), ahead of the agent. */
+const MINI_PENDING = /^\S+ \S+ \d+ pending$/u;
 /** The agent's name as OpenCode prints it (`Build`, `Plan`, `Default`). */
 const MINI_AGENT = /^[A-Z][\w-]*(?: [A-Z][\w-]*){0,2}$/u;
 const MINI_VARIANT = /^(.*?) \[([\w.-]+)\]$/u;
@@ -196,6 +199,8 @@ export function openCodeMiniRow(text: string): OpenCodeMiniRow | null {
   if (busy && !rest) return { busy: true };
   const groups = rest.split(" · ").map((group) => group.trim());
   if (groups.some((group) => !group)) return null;
+  if (MINI_PENDING.test(groups[0])) groups.shift();
+  if (busy && groups.length === 0) return { busy: true };
   const menu = MINI_MENU.test(groups[groups.length - 1]);
   if (menu) groups.pop();
   if (groups.length > 0 && MINI_COST.test(groups[groups.length - 1])) groups.pop();

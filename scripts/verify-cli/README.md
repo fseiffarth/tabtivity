@@ -225,7 +225,13 @@ gives its usage.
   binary under a fresh label, or a stale home reads as a version difference.
   `shelloutput.py <label> <bin> <port>` (no tmux) prints a shell call's env
   (`TERM=dumb`, `NO_COLOR`, pager defaults since 2.6.4) and the head/tail cut a
-  20000-line output is stored with.
+  20000-line output is stored with. `variant.py <label> <bin> <port> [model…]`
+  points the `openai` provider at the stub and captures the `/variants` list,
+  the composer row with its last variant picked (`persistent` where offered),
+  and `mini`. `minishell.py <label> <bin> <port> [cols]` runs `mini`'s own `!`
+  shell mode and prints the scrollback (2.6.7 keeps the command and output
+  there). A probe's stub may not be listening yet on a loaded machine: a run
+  whose `stub.jsonl` is empty is the harness, rerun it.
   `takeback.py <label> <bin> <port> full|mini [case…]` holds an answer
   (`STUB:SLOW`), presses the Chat's Stop on it before the first token and
   reads what 2.4.2 hands back into the box, whether the session still stores

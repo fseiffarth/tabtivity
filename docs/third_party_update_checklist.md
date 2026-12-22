@@ -4167,6 +4167,47 @@ Not run: a real provider, a Console sign-in, the update check with
 `OPENCODE_DISABLE_AUTOUPDATE` unset, and everything only a window shows.
 [OpenCode release notes](https://github.com/anomalyco/opencode/releases/tag/v2.6.6)
 
+**2.6.7** (2026-12-22, Linux, local stub, npm `@opencode/cli-linux-x64` beside
+2.6.6, both run at once, load 30-75; the whole 2.6.7 notes read). 2.6.7 itself
+needed no reader, plugin or pin change. The release is mostly Desktop/Web. `--help`
+and every subcommand's help are byte-identical; `OPENCODE_DISABLE_AUTOUPDATE`,
+`OPENCODE_MODELS_URL`, `blob_ref_v2`, `session_asset`, `doorbell` and `"blobs"`
+occur as often as in 2.6.6; `@opencode/plugin` types change only the
+experimental GUI contract. `round.sh`: the nine PASS
+verdicts, Tabby's pin and the resume probes read as on 2.6.6, the plugin's hook
+sequence per case is unchanged (only the words the poll caught mid-turn, pids
+and timings differ); the store has the same 34 tables and columns, one new
+migration (`clear_env_secret`, the removed `env_secrets` experiment empties its
+table, which the export never carried). `extras.sh` reads the same after reruns
+alone (`takeback`'s `late` case and a fresh `mini`'s dropped first Enter vary
+with load on both). `rewind.py` (the Chat's message edit) gives the same answer
+in all 27 cases (`newest` once read `branch_only` false on 2.6.6, true on a
+rerun). The frame replay (`2.6.6r` beside `2.6.7`) reads 195 frames the same;
+of the 25 others, five are `cache-mini` from a run whose stub was not up (a
+clean rerun, `2.6.6-r1` beside `2.6.7-r1`, reads all five the same), one a model
+name drawn before the catalog loaded, the rest `live.screen`, the binary's path
+in a permission title, or frames caught at different moments. Those stuck frames
+showed an older reader bug, fixed: with a prompt queued, `mini`'s status row
+leads with `ctrl+x q 1 pending`, which at 40 columns read as the model and wider
+hid the row (`MINI_PENDING`, `MobileOpenCodeMini.test.ts`). What moved:
+- **`mini` prints its own `!` shell mode again** (`minishell.py`, new): `$ cmd`
+  and the output stay in the scrollback, long lines wrapped, a last line without
+  newline kept; 2.6.6 left nothing there. `chatTurns` reads the block whole
+  at 120 and 42 columns, the next prompt its own turn; tool calls of a model turn are still not printed (`scrollback.py`).
+- **`Persistent` variant** (`variant.py`, new, `/variants` against the stub's
+  Responses endpoint): `gpt-6.3-astra` offers `persistent` and the composer row
+  reads `… OpenAI · persistent`, which the reader takes as any variant; 2.6.6
+  did the same, and `gpt-5.4`, `gpt-6-sol`, `gpt-6.1-sol`, `gpt-6.2-sol` offer
+  it on neither.
+- **`terminal.copy` now defaults to `both` on Linux** (clipboard and primary
+  selection). `decodeOsc52Clipboard` ignores a primary-only write, so a
+  selection still lands on the clipboard once. Read from the code only: no
+  OSC 52 was captured from either binary.
+Not run: a real provider, a Console sign-in, a quota notice, the Azure/Vertex/
+LiteLLM and MCP OAuth changes, the update check with
+`OPENCODE_DISABLE_AUTOUPDATE` unset, and everything only a window shows.
+[OpenCode release notes](https://github.com/anomalyco/opencode/releases/tag/v2.6.7)
+
 Pictures, 2026-12-12 (`picture.py`, new): a pasted or typed `@<picture>`
 reaches the model as those words only; a pasted path, relative too, is
 attached as `[Image N]`, and the composer now sends one per inbox picture. A
