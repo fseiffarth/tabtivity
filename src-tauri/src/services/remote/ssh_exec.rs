@@ -66,10 +66,8 @@ pub(crate) use control_dir::control_dir;
 pub(crate) use control_dir::possible_control_dirs;
 #[cfg(test)]
 pub(crate) use control_dir::possible_control_dirs_in;
-#[cfg(test)]
-use control_dir::{pick_control_dir, CONTROL_SOCKET_SUFFIX, SOCKET_PATH_MAX};
 #[cfg(all(test, unix))]
-use control_dir::owned_private_dir;
+use control_dir::{owned_private_dir, pick_control_dir, CONTROL_SOCKET_SUFFIX, SOCKET_PATH_MAX};
 
 /// The socket path `cm-%C` actually expands to for this target.
 ///
