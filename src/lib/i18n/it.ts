@@ -1072,6 +1072,7 @@ export const dict: Dict = {
   "mobile.failure.mailReplyDisabled": "Le risposte dal telefono sono disattivate in {app} → Impostazioni → {app} Mobile.",
   "mobile.failure.mailMarkFailed": "Il computer non è riuscito a cambiare quel contrassegno.",
   "mobile.failure.mailReplyFailed": "Il computer non è riuscito a inviare quella risposta.",
+  "mobile.failure.mailLocked": "La posta è bloccata da quando il server è stato riavviato. Chiudi e riapri questa app per sbloccarla, poi riprova.",
   "mobile.failure.noReplyAddress": "Quel messaggio non ha un indirizzo a cui rispondere.",
   "mobile.failure.folderNotFound": "Quella cartella non è più disponibile.",
   "mobile.failure.messageNotFound": "Il messaggio è stato spostato; aggiorna la cartella.",

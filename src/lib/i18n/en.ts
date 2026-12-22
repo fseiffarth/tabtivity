@@ -1011,6 +1011,7 @@ export const enSource = {
   "mobile.failure.mailReplyDisabled": "Replies from the phone are switched off in {app} → Settings → {app} Mobile.",
   "mobile.failure.mailMarkFailed": "The desktop could not change that flag.",
   "mobile.failure.mailReplyFailed": "The desktop could not send that reply.",
+  "mobile.failure.mailLocked": "Mail is locked since the server restarted. Close and reopen this app to unlock it, then try again.",
   "mobile.failure.noReplyAddress": "That message has no address to reply to.",
   "mobile.failure.folderNotFound": "That folder is no longer available.",
   "mobile.failure.messageNotFound": "The message moved; refresh the folder.",

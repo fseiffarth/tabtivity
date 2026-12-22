@@ -3899,3 +3899,53 @@ known `tauri-runtime-wry` warnings); brand-check ok. Nothing run live.
 
 **Ready to land** on `develop` after one more `develop` → `hosted` merge
 (`f5c77bbf`).
+
+## Server parity (2026-12-22)
+
+What `develop` added since the server landed (2026-10-11) and a server did not
+have, in four areas. Never run live.
+
+- **Agent lanes.** `Runtime::serves_print`/`serves_tabs` are the root lane's:
+  the window and a server daemon, never a desktop's Mobile host. `tabs_mcp_*`,
+  `print_mcp_*` and the two `cockpit_*` commands are `core`; a browser on a
+  desktop's Mobile host gets an empty view. A print PDF crosses as a binary
+  frame (`web_client/raw.rs`). With several pages on one daemon the first to
+  ask runs a helper's terminal (`claim_helper`), the others attach; a page
+  gone for good frees its claims (`helper_client_gone`).
+- **Daemon.** `--local-relay` and `--sheet-read` are answered (cut-network
+  tabs and the spreadsheet viewer were broken); Copilot's sign-in goes to the
+  vault; the release check runs for an administrator only and
+  `InstallKind::Server` never downloads; `admin-helper cli-remove`; the local
+  lane asks the model allowlist; `create_event`/`update_event`/`delete_event`
+  and the shared-calendar commands follow the feature switches. Heartbeat and
+  crash records are left to systemd and the journal.
+- **Assistant.** Not offered on a server, now in the backend too
+  (`commands::assistant`, `discovery::assistant_open`).
+- **Browser client.** `clientAdapters.ts` + `browserHidden.ts` cover every
+  `client` command the app calls (`BrowserClientCommands.test.ts`).
+- **Phone.** `host/server_bridge.rs` answers in the window's place.
+  Refused on a server: local-model, mode, API-key, root, other-machine and
+  teleport launches, Diverged, moving to another machine, the clicker, VPN,
+  the assistant and Claude's usage panel.
+- **Found on the way, desktop too:** a tab's changed-files run now ends before
+  its answer is sent (a call right after it read nothing), and a card's alert
+  sends the phone its project's name, not the raw id.
+
+**Live steps** (a test server from `scripts/server-vm.sh`, two accounts)
+1. Admin: install the `.deb`, `admin-helper check`, `cli-install claude`, run
+   it as the second user, `cli-remove claude`.
+2. Admin in the browser: Settings → Updates offers no download. CLI badges
+   show after a few minutes; the other user sees none.
+3. Two agent tabs in one project: one messages the other, the cockpit's
+   Messages show it. With two pages open and wake on, the idle agent wakes once.
+4. Ask an agent for a helper and approve it: it starts once; the second page
+   can open its screen.
+5. Ask an agent to print a PDF: review, approve, the browser's print dialog.
+6. Copy a PDF page into another PDF; paste a screenshot into an agent tab;
+   present a PDF and a deck; export a session and open an inbox file.
+7. "Local models only" project with Cut network on: a local tab starts, a
+   model outside the allowlist is refused. Open an `.xlsx`.
+8. Phone: Alerts and their ✓, a mail reply, archive and restore a tab, resume
+   an earlier chat, start an agent in a worktree, a CLI's sign-in tab. With the
+   phone idle, a finished turn sends a notification.
+9. Turn Mail off in the server settings: the phone's Mail section goes.

@@ -1072,6 +1072,7 @@ export const dict: Dict = {
   "mobile.failure.mailReplyDisabled": "Les réponses depuis le téléphone sont désactivées dans {app} → Paramètres → {app} Mobile.",
   "mobile.failure.mailMarkFailed": "L’ordinateur n’a pas pu modifier cet indicateur.",
   "mobile.failure.mailReplyFailed": "L’ordinateur n’a pas pu envoyer cette réponse.",
+  "mobile.failure.mailLocked": "Le courrier est verrouillé depuis le redémarrage du serveur. Fermez puis rouvrez cette application pour le déverrouiller, puis réessayez.",
   "mobile.failure.noReplyAddress": "Ce message n’a aucune adresse à laquelle répondre.",
   "mobile.failure.folderNotFound": "Ce dossier n’est plus disponible.",
   "mobile.failure.messageNotFound": "Le message a été déplacé ; actualisez le dossier.",
