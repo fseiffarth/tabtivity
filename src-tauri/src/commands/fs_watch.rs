@@ -16,6 +16,13 @@
 //! with the single slot this module started with the last `watch_dir` won and
 //! any tree's `unwatch_dir` ended the watch for all of them. `unwatch_dir`
 //! releases the caller's own folder; the last release drops the watcher.
+//!
+//! `.git` and `commondir` are whatever an agent in the project left there
+//! (threat model gap 133): both are read without following a link, never
+//! blocking and capped (`home_io::read_record`), what they name is only ever
+//! watched, and no file-system work runs while the watches are locked. The
+//! commands run on their own ordered lane, off the main thread
+//! (`persist_lane`).
 
 use std::path::{Path, PathBuf};
 use app_core::sync::LockExt;
@@ -24,7 +31,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use notify::event::{AccessKind, AccessMode};
-use notify::{recommended_watcher, EventKind, RecursiveMode, Watcher};
+use notify::{Config, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use crate::services::home_io::read_record;
 use crate::tauri_host::Ctx;
 
 /// How long to coalesce a burst of raw `notify` events into a single
@@ -37,9 +45,11 @@ const DEBOUNCE: Duration = Duration::from_millis(200);
 /// (dropping it unwatches).
 pub struct Watched {
     askers: usize,
-    /// Insertion order, for [`MAX_WATCHES`]' eviction.
+    /// Insertion order, for [`MAX_WATCHES`]' eviction, and the ticket of the
+    /// call setting the watcher up.
     seq: u64,
-    _watcher: notify::RecommendedWatcher,
+    /// `None` while that call is still setting it up.
+    watcher: Option<RecommendedWatcher>,
 }
 
 /// The watched folders, keyed by the path as the frontend spelled it (the
@@ -63,18 +73,14 @@ pub fn new_state() -> FsWatchState {
 const MAX_WATCHES: usize = 64;
 
 impl Watches {
-    /// Count one more asker of `path`; `false` when it is not watched yet.
-    fn retain(&mut self, path: &str) -> bool {
-        match self.by_path.get_mut(path) {
-            Some(w) => {
-                w.askers += 1;
-                true
-            }
-            None => false,
+    /// Count one more asker of `path`. `Some(ticket)` when nobody watches it
+    /// yet: the caller builds the watcher, without the lock, and hands it to
+    /// [`Self::finish`] (or gives up with [`Self::abandon`]).
+    fn claim(&mut self, path: &str) -> Option<u64> {
+        if let Some(w) = self.by_path.get_mut(path) {
+            w.askers += 1;
+            return None;
         }
-    }
-
-    fn insert(&mut self, path: String, watcher: notify::RecommendedWatcher) {
         while self.by_path.len() >= MAX_WATCHES {
             let Some(oldest) = self.by_path.iter().min_by_key(|(_, w)| w.seq).map(|(k, _)| k.clone()) else {
                 break;
@@ -82,7 +88,23 @@ impl Watches {
             self.by_path.remove(&oldest);
         }
         self.next_seq += 1;
-        self.by_path.insert(path, Watched { askers: 1, seq: self.next_seq, _watcher: watcher });
+        self.by_path.insert(path.to_string(), Watched { askers: 1, seq: self.next_seq, watcher: None });
+        Some(self.next_seq)
+    }
+
+    /// The watcher claimed with `ticket` is ready. It is dropped here when
+    /// every asker released the folder meanwhile.
+    fn finish(&mut self, path: &str, ticket: u64, watcher: RecommendedWatcher) {
+        if let Some(w) = self.by_path.get_mut(path).filter(|w| w.seq == ticket) {
+            w.watcher = Some(watcher);
+        }
+    }
+
+    /// The claim made with `ticket` could not be set up.
+    fn abandon(&mut self, path: &str, ticket: u64) {
+        if self.by_path.get(path).is_some_and(|w| w.seq == ticket) {
+            self.by_path.remove(path);
+        }
     }
 
     /// One asker of `path` is gone; the last one takes the watcher with it.
@@ -98,9 +120,29 @@ impl Watches {
 
 /// A ref tree bigger than this is not watched recursively (the index/`HEAD`
 /// watch still covers add/commit/checkout). The refs dir is a project-folder
-/// path, i.e. attacker-shaped, and `watch_dir` runs on the main thread: a
-/// crafted tree of thousands of dirs must not stall the window adding watches.
+/// path, i.e. attacker-shaped: a crafted tree of thousands of dirs or files
+/// must not hold the watch lane, and every other watch behind it, adding
+/// watches.
 const MAX_REF_DIRS: usize = 256;
+/// The same for everything in the tree: the walk, and the recursive watch's
+/// own, read every entry. Far above what a repo keeps loose.
+const MAX_REF_ENTRIES: usize = 16 * 1024;
+
+/// The folder a `.git` pointer or `commondir` in `base` names. The text is the
+/// project's: it may only ever name a folder to watch. A network path to a
+/// share other than `base`'s own is refused before it is touched (Windows
+/// would sign in to whatever host it names).
+fn named_dir(base: &Path, named: &str) -> Option<PathBuf> {
+    let joined = base.join(named);
+    let text = joined.to_string_lossy();
+    if crate::services::synctex::is_network_path(&text) {
+        let share = |p: &Path| crate::paths::without_verbatim_prefix(p.to_path_buf()).components().next().map(|c| c.as_os_str().to_owned());
+        if !cfg!(windows) || share(&joined) != share(base) {
+            return None;
+        }
+    }
+    Some(joined)
+}
 
 /// `(git_dir, common_dir)` of the repo containing `start`, found the way git
 /// finds it: the nearest ancestor holding `.git`, as a directory or as a
@@ -111,21 +153,22 @@ fn find_git_dirs(start: &Path) -> Option<(PathBuf, PathBuf)> {
     let git_dir = if dot_git.is_dir() {
         dot_git
     } else {
-        let text = std::fs::read_to_string(&dot_git).ok()?;
+        let text = read_record(&dot_git)?;
         let target = text.lines().find_map(|l| l.strip_prefix("gitdir:"))?.trim();
-        dot_git.parent()?.join(target)
+        named_dir(dot_git.parent()?, target)?
     };
     let git_dir = std::fs::canonicalize(git_dir).ok()?;
-    let common = match std::fs::read_to_string(git_dir.join("commondir")) {
-        Ok(rel) => std::fs::canonicalize(git_dir.join(rel.trim())).ok()?,
-        Err(_) => git_dir.clone(),
+    let common = match read_record(&git_dir.join("commondir")) {
+        Some(rel) => std::fs::canonicalize(named_dir(&git_dir, rel.trim())?).ok()?,
+        None => git_dir.clone(),
     };
     Some((git_dir, common))
 }
 
-/// Whether `dir` holds at most `limit` directories (itself included), without
-/// following symlinks — the walk stops as soon as it knows the answer.
-fn dir_count_within(dir: &Path, limit: usize) -> bool {
+/// Whether `dir` holds at most `limit` directories (itself included) and
+/// `entries` entries, without following symlinks — the walk stops as soon as it
+/// knows the answer.
+fn dir_count_within(dir: &Path, limit: usize, mut entries: usize) -> bool {
     let mut stack = vec![dir.to_path_buf()];
     let mut seen = 0;
     while let Some(d) = stack.pop() {
@@ -134,7 +177,10 @@ fn dir_count_within(dir: &Path, limit: usize) -> bool {
             return false;
         }
         let Ok(rd) = std::fs::read_dir(&d) else { continue };
-        for e in rd.flatten() {
+        for e in rd {
+            let Some(left) = entries.checked_sub(1) else { return false };
+            entries = left;
+            let Ok(e) = e else { continue };
             if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
                 stack.push(e.path());
             }
@@ -156,7 +202,7 @@ fn git_watch_paths(repo_dir: &Path) -> Vec<(PathBuf, RecursiveMode)> {
         paths.push((common.clone(), RecursiveMode::NonRecursive));
     }
     let refs = common.join("refs");
-    if refs.is_dir() && dir_count_within(&refs, MAX_REF_DIRS) {
+    if refs.is_dir() && dir_count_within(&refs, MAX_REF_DIRS, MAX_REF_ENTRIES) {
         paths.push((refs, RecursiveMode::Recursive));
     }
     paths
@@ -204,18 +250,33 @@ pub fn watch_dir(
     if crate::services::remote::remote_target_for_dir(&path).is_some() {
         return Ok(());
     }
-    let canonical = std::fs::canonicalize(&path).map_err(|e| e.to_string())?;
-
-    let mut guard = state.lock_ok();
-    if guard.retain(&path) {
+    let Some(ticket) = state.lock_ok().claim(&path) else {
         return Ok(()); // already watching this directory: one more asker
+    };
+    // Set up unlocked: an `unwatch_dir` meanwhile takes the claim away, and
+    // `finish` then drops the watcher.
+    match folder_watcher(&ctx, &path, repo_dir.as_deref()) {
+        Ok(watcher) => {
+            state.lock_ok().finish(&path, ticket, watcher);
+            Ok(())
+        }
+        Err(e) => {
+            state.lock_ok().abandon(&path, ticket);
+            Err(e)
+        }
     }
+}
+
+/// The live watcher of `path` and of the git state of the repo at `repo_dir`
+/// (`path`'s own without one), emitting `fs-change` until it is dropped.
+fn folder_watcher(ctx: &Ctx, path: &str, repo_dir: Option<&str>) -> Result<RecommendedWatcher, String> {
+    let canonical = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
 
     // The payload is the path exactly as the frontend asked for it, not the
     // canonical one: a tree compares it with its own folder to ignore events
     // meant for another tree (every window hears every watch), and only
     // the backend can canonicalize (perf plan §3.4).
-    let emit_path = path.clone();
+    let emit_path = path.to_string();
     // Trailing-edge debounce: each raw event bumps a shared generation, and ONE
     // long-lived thread waits out `DEBOUNCE` and emits only if no newer event
     // arrived meanwhile. A burst of raw events thus collapses into a single
@@ -263,7 +324,7 @@ pub fn watch_dir(
     // By its real path, as the listed folder is: macOS's FSEvents reports
     // events under real paths, so a git dir reached through a symlink would
     // never match its root and every write in it would count.
-    let repo = repo_dir.as_deref().map_or_else(|| canonical.clone(), |dir| {
+    let repo = repo_dir.map_or_else(|| canonical.clone(), |dir| {
         std::fs::canonicalize(dir).unwrap_or_else(|_| PathBuf::from(dir))
     });
     let git_paths = git_watch_paths(&repo);
@@ -273,7 +334,7 @@ pub fn watch_dir(
         .map(|(p, _)| p.clone())
         .collect();
     let listed = canonical.clone();
-    let mut watcher = recommended_watcher(move |res: notify::Result<notify::Event>| {
+    let handler = move |res: notify::Result<notify::Event>| {
         let Ok(event) = res else {
             return;
         };
@@ -294,8 +355,12 @@ pub fn watch_dir(
         }
         let my_gen = generation.fetch_add(1, Ordering::SeqCst) + 1;
         let _ = tx.send(my_gen);
-    })
-    .map_err(|e| e.to_string())?;
+    };
+    // Links inside `refs/` are not followed (`notify` follows them by default):
+    // one to `/` would have the recursive watch walk the whole disk, past the
+    // bounds `dir_count_within` counted.
+    let config = Config::default().with_follow_symlinks(false);
+    let mut watcher = RecommendedWatcher::new(handler, config).map_err(|e| e.to_string())?;
 
     watcher
         .watch(&canonical, RecursiveMode::NonRecursive)
@@ -305,8 +370,7 @@ pub fn watch_dir(
         let _ = watcher.watch(p, *mode);
     }
 
-    guard.insert(path, watcher);
-    Ok(())
+    Ok(watcher)
 }
 
 /// Release the caller's watch of `path` (as it spelled it to `watch_dir`).
@@ -318,7 +382,9 @@ pub fn unwatch_dir(ctx: Ctx, path: Option<String>) -> Result<(), String> {
     let mut guard = state.lock_ok();
     match path {
         Some(path) => guard.release(&path),
-        None => *guard = Watches::default(),
+        // The counter stays: a claim still being set up must not be taken
+        // for a later one.
+        None => guard.by_path.clear(),
     }
     Ok(())
 }
@@ -328,8 +394,14 @@ mod tests {
     use super::*;
     use notify::event::{CreateKind, ModifyKind};
 
-    fn idle_watcher() -> notify::RecommendedWatcher {
-        recommended_watcher(|_: notify::Result<notify::Event>| {}).expect("a watcher")
+    fn idle_watcher() -> RecommendedWatcher {
+        notify::recommended_watcher(|_: notify::Result<notify::Event>| {}).expect("a watcher")
+    }
+
+    fn watch(w: &mut Watches, path: &str) {
+        if let Some(ticket) = w.claim(path) {
+            w.finish(path, ticket, idle_watcher());
+        }
     }
 
     /// Two trees side by side each keep their watch: one releasing its own
@@ -338,10 +410,9 @@ mod tests {
     #[test]
     fn each_folder_has_its_own_watch_counted_per_asker() {
         let mut w = Watches::default();
-        assert!(!w.retain("a"));
-        w.insert("a".into(), idle_watcher());
-        w.insert("b".into(), idle_watcher());
-        assert!(w.retain("a"), "a second tree on the same folder");
+        watch(&mut w, "a");
+        watch(&mut w, "b");
+        assert!(w.claim("a").is_none(), "a second tree on the same folder");
         w.release("b");
         assert!(w.by_path.contains_key("a") && !w.by_path.contains_key("b"));
         w.release("a");
@@ -352,14 +423,78 @@ mod tests {
     }
 
     #[test]
+    fn an_unwatch_during_the_setup_leaves_no_watcher() {
+        let mut w = Watches::default();
+        let ticket = w.claim("a").expect("first asker");
+        w.release("a");
+        w.finish("a", ticket, idle_watcher());
+        assert!(w.by_path.is_empty());
+
+        // Released and asked for again: the first call's watcher and failure
+        // are not the second's.
+        let first = w.claim("a").unwrap();
+        w.release("a");
+        let second = w.claim("a").unwrap();
+        w.finish("a", first, idle_watcher());
+        assert!(w.by_path["a"].watcher.is_none());
+        w.abandon("a", first);
+        w.finish("a", second, idle_watcher());
+        assert!(w.by_path["a"].watcher.is_some());
+
+        // A second asker during the setup is counted.
+        let ticket = w.claim("b").unwrap();
+        assert!(w.claim("b").is_none());
+        w.release("b");
+        w.finish("b", ticket, idle_watcher());
+        assert!(w.by_path["b"].watcher.is_some());
+        w.release("b");
+        assert!(!w.by_path.contains_key("b"));
+    }
+
+    #[test]
     fn the_oldest_watch_goes_past_the_cap() {
         let mut w = Watches::default();
         for i in 0..=MAX_WATCHES {
-            w.insert(format!("d{i}"), idle_watcher());
+            watch(&mut w, &format!("d{i}"));
         }
         assert_eq!(w.by_path.len(), MAX_WATCHES);
         assert!(!w.by_path.contains_key("d0"));
         assert!(w.by_path.contains_key(&format!("d{MAX_WATCHES}")));
+    }
+
+    #[test]
+    fn a_plain_repo_and_a_submodule_are_followed() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let top = tmp.path().join("top");
+        let git = top.join(".git");
+        std::fs::create_dir_all(git.join("refs")).unwrap();
+        let real = std::fs::canonicalize(&git).unwrap();
+        assert_eq!(find_git_dirs(&top), Some((real.clone(), real)));
+
+        let module = git.join("modules").join("sub");
+        std::fs::create_dir_all(&module).unwrap();
+        let sub = top.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join(".git"), "gitdir: ../.git/modules/sub\n").unwrap();
+        let real = std::fs::canonicalize(&module).unwrap();
+        assert_eq!(find_git_dirs(&sub), Some((real.clone(), real)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_planted_fifo_never_blocks_the_watch() {
+        use crate::services::home_io::{mkfifo, within_deadline};
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let pointer = tmp.path().join("pointer");
+        std::fs::create_dir_all(&pointer).unwrap();
+        mkfifo(&pointer.join(".git"));
+        assert_eq!(within_deadline(move || git_watch_paths(&pointer)), Vec::new());
+
+        let repo = tmp.path().join("common");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        mkfifo(&repo.join(".git").join("commondir"));
+        let git = std::fs::canonicalize(repo.join(".git")).unwrap();
+        assert_eq!(within_deadline(move || find_git_dirs(&repo)), Some((git.clone(), git)));
     }
 
     #[test]
@@ -413,7 +548,8 @@ mod tests {
         for i in 0..5 {
             std::fs::create_dir_all(tmp.path().join(format!("d{i}"))).unwrap();
         }
-        assert!(dir_count_within(tmp.path(), 6));
-        assert!(!dir_count_within(tmp.path(), 5));
+        assert!(dir_count_within(tmp.path(), 6, 5));
+        assert!(!dir_count_within(tmp.path(), 5, 5));
+        assert!(!dir_count_within(tmp.path(), 6, 4));
     }
 }
