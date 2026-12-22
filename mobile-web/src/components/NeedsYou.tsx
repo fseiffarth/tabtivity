@@ -13,6 +13,8 @@ import { isUntested } from "../../../src/lib/untested";
 import { AgentStatusMark } from "./AgentStatusPill";
 import { QuayDeck } from "./lantern/QuayDeck";
 import { quayCards } from "./lantern/quayOrder";
+import { InboxList } from "./lantern/InboxList";
+import { inboxGroups } from "../homeParts";
 
 type Translate = (key: TranslationKey, vars?: Record<string, string | number>) => string;
 
@@ -77,13 +79,16 @@ const CONTINUE_PROMPT = "continue";
  * The agent rows are the Agents view's own list (`getActivity`), polled on its
  * cadence only while this view is mounted and the page is shown.
  */
-export function NeedsYou({ onTabs, onAiOff, alerts, onAlerts, seen, open, todo, mail, showAgents, lantern, onMarkups, markups }: {
+export function NeedsYou({ onTabs, onAiOff, alerts, onAlerts, seen, open, todo, mail, showAgents, lantern, inbox, onMarkups, markups }: {
   onTabs?: (tabs: ActivityTab[]) => void;
   /** The desktop's AI switch, as each poll reads it (the lamp bloom's ▶). */
   onAiOff?: (off: boolean) => void;
   /** Lantern (`components/lantern/`): the rows are drawn as the Quay deck,
    * with the same acts; absent in Classic, which draws the list. */
   lantern?: { calm: boolean; onLamp: (tab: ActivityTab) => void };
+  /** Lantern's sections (`homeParts.ts`): `list` draws the Inbox; `feed`
+   * draws nothing and keeps the reads going for the other parts of Home. */
+  inbox?: "list" | "feed";
   alerts: MobileAlerts | null;
   onAlerts: (alerts: MobileAlerts) => void;
   seen: SeenDone;
@@ -274,13 +279,34 @@ export function NeedsYou({ onTabs, onAiOff, alerts, onAlerts, seen, open, todo, 
     </button>)}
     {isUntested("mobile.home.glance") && <span className="untested">{t("mobile.newTab.untested")}</span>}
   </nav>;
+  if (inbox === "feed") return null;
   if (lantern) {
-    // The same rows and acts, as the Quay deck. The glance bar stays: it is
-    // Home's one door to the Agents view.
     const continueKey = (tab: ActivityTab) => {
       const key = `${tab.id}:${since(tab) ?? ""}`;
       return tab.agent_status === "interrupted" && tab.available && !aiOff && !continued.has(key) ? key : null;
     };
+    if (inbox === "list") return <>
+      {error && <p className="mobile-alerts-error" role="alert">{error}</p>}
+      <InboxList
+        groups={inboxGroups(listed, seen)}
+        loaded={tabs !== null}
+        now={now}
+        alerts={alertItems}
+        markups={rows[0]?.key === "markups" ? rows[0].node : null}
+        openTab={(tab) => open(tab.project_id, tab)}
+        continueKey={continueKey}
+        continuing={continuing}
+        onContinue={(tab, key) => void resume(tab, key)}
+        alertOpener={(item) => (item.kind === "mail" ? mail : item.kind === "task" ? () => todo(item.task_id) : undefined)}
+        alertIcon={(item) => ALERT_ICON[item.kind]}
+        alertTime={(item) => relativeAlertTime(item, t)}
+        alertDoneLabel={(item) => t(DONE_LABEL[item.kind])}
+        finishing={finishing}
+        onFinish={(alertId) => void finish(alertId)}
+      />
+    </>;
+    // The same rows and acts, as the Quay deck. The glance bar stays: it is
+    // Home's one door to the Agents view.
     return <>{glance}
       {error && <p className="mobile-alerts-error" role="alert">{error}</p>}
       <QuayDeck

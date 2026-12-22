@@ -42,6 +42,9 @@ import type { MarkupBack } from "./components/OutboxViewer";
  * fails is exactly when the reader needs to know whether the phone picked up
  * the desktop's current bundle or is booting a stale one out of the cache. */
 import { BUNDLE_VERSION as SPLASH_VERSION } from "./buildInfo";
+import { HOME_PARTS, type HomePart } from "./homeParts";
+import { usePhoneLantern } from "./components/lantern/phoneLantern";
+import { PART_ICON } from "./glyphs";
 import { BackNest, useBackLayer } from "./backStack";
 import { markDoneSeen } from "./seenDone";
 import { ProjectWheel, type ProjectWheelHandle } from "./components/ProjectWheel";
@@ -264,6 +267,27 @@ function TabBar({ active, open, hidden }: { active: Tab; open: (tab: Tab) => voi
   </nav>;
 }
 
+const PART_LABEL: Record<HomePart, TranslationKey> = { inbox: "mobile.part.inbox", projects: "mobile.tabs.projects", tools: "mobile.part.tools", you: "mobile.part.you" };
+/** Lantern's bar (`homeParts.ts`): To-do, Calendar and Mail stand under Tools.
+ * `needs` is null while no Home is mounted to count: a badge that can no
+ * longer change would go on calling after the question was answered. */
+function PartBar({ active, open, needs }: { active: HomePart; open: (part: HomePart) => void; needs: number | null }) {
+  const t = useT();
+  return <nav className="mobile-tabbar" aria-label={t("mobile.tabs.sections")}>
+    {HOME_PARTS.map((part) => {
+      const Icon = PART_ICON[part];
+      const count = part === "inbox" ? needs ?? 0 : 0;
+      return <button
+        key={part}
+        className={`mobile-tab${active === part ? " active" : ""}`}
+        aria-current={active === part ? "page" : undefined}
+        aria-label={count > 0 ? t("mobile.part.inboxCount", { count }) : undefined}
+        onClick={() => open(part)}
+      ><span aria-hidden="true"><Icon />{count > 0 && <em className="mobile-tab-badge">{count}</em>}</span>{t(PART_LABEL[part])}</button>;
+    })}
+  </nav>;
+}
+
 export function App() {
   const t = useT();
   const [auth, setAuth] = useState<"loading" | "paired" | "unpaired" | "setup" | "locked" | "unavailable">("loading");
@@ -317,7 +341,14 @@ export function App() {
    * The project header's sidebar button folds the list away (`splitListHidden`,
    * kept per device): the project then takes the window as on a portrait
    * tablet, and with no project chosen Home stands alone as usual. */
-  const splitTier = useTier() === "split" && tab === "projects";
+  const { lantern } = usePhoneLantern();
+  /** Lantern's section while `tab` is `projects` (`homeParts.ts`); an open
+   * project stands in Projects whichever part it was opened from. */
+  const [homePart, setHomePart] = useState<HomePart>("inbox");
+  const [partSeq, setPartSeq] = useState(0);
+  const [needs, setNeeds] = useState(0);
+  const part: HomePart = projectView.kind === "project" ? "projects" : homePart;
+  const splitTier = useTier() === "split" && tab === "projects" && (!lantern || part === "projects");
   const [splitListHidden, setSplitListHidden] = useState(() => readFlag("splitListHidden"));
   const toggleSplitList = () => {
     writeFlag("splitListHidden", !splitListHidden);
@@ -376,6 +407,7 @@ export function App() {
   // stale board or a detached terminal.
   const reset = useCallback(() => {
     setTab("projects");
+    setHomePart("inbox");
     setProjectView({ kind: "home" });
     setTerminal(null);
     setTabby(null);
@@ -720,6 +752,7 @@ export function App() {
   const leftProject = useRef<string | null>(null);
   const leaveProject = () => {
     if (splitProjects && projectView.kind === "project" && getSteering().active) leftProject.current = projectView.id;
+    setHomePart("projects");
     setProjectView({ kind: "home" });
   };
   useEffect(() => {
@@ -736,8 +769,9 @@ export function App() {
     if (terminal) setTerminal(null);
     else if (tabby) setTabby(null);
     else if (tab !== "projects") { setTodoCard(undefined); setTab("projects"); }
-    else leaveProject();
-  }, auth === "paired" && !framedShown && (terminal !== null || tabby !== null || tab !== "projects" || projectView.kind === "project"));
+    else if (projectView.kind === "project") leaveProject();
+    else setHomePart("inbox");
+  }, auth === "paired" && !framedShown && (terminal !== null || tabby !== null || tab !== "projects" || projectView.kind === "project" || (lantern && homePart !== "inbox")));
   const openTerminal = (project: string, next: TabRow, pickModel = false, signIn = false, subagent?: SubagentStep, markupBack?: MarkupBack) => {
     // Only from a list on screen: a switch between tabs inside a terminal (or a
     // Tabby chat opening one) has the terminal's offset, not the list's.
@@ -756,11 +790,21 @@ export function App() {
   const [reseed, setReseed] = useState(0);
   const openSection = (next: Tab) => {
     setTodoCard(undefined);
+    if (next === "projects") setHomePart("projects");
     if (next === tab) {
       if (next === "projects") setProjectView({ kind: "home" });
       else setReseed((seed) => seed + 1);
     }
     setTab(next);
+  };
+  /** A tap on Lantern's bar. Tools holds To-do, Calendar and Mail, so from one
+   * of those it leads back to the Tools page. */
+  const openPart = (next: HomePart) => {
+    setTodoCard(undefined);
+    if (tab === "projects" && projectView.kind === "home" && homePart === next) setPartSeq((seq) => seq + 1);
+    setTab("projects");
+    setProjectView({ kind: "home" });
+    setHomePart(next);
   };
   /** Home, at its search: the wheel's All projects and steering's `/`. */
   const findProject = () => {
@@ -769,6 +813,7 @@ export function App() {
     setTabby(null);
     setTodoCard(undefined);
     setTab("projects");
+    setHomePart("projects");
     setProjectView({ kind: "home" });
   };
   // Keyboard steering (a Bluetooth keyboard on the phone). Called here, before
@@ -792,7 +837,7 @@ export function App() {
     openSection: (next) => {
       if (hiddenSections.includes(next)) return;
       // Already there: the tab bar would reseed the section, a key should not.
-      if (next === tab && !terminal && !tabby) return;
+      if (next === tab && !terminal && !tabby && !(lantern && next === "projects" && part !== "projects")) return;
       setTerminal(null);
       setTabby(null);
       openSection(next);
@@ -905,6 +950,7 @@ export function App() {
     mail={() => setTab("mail")}
     calendar={() => openSection("calendar")}
     vpn={vpn}
+    {...(lantern ? { part, onPart: setHomePart, partSeq, onNeeds: setNeeds, hiddenSections } : {})}
   />;
   const project = projectView.kind === "project"
     ? <Project key={`project:${projectView.id}`} id={projectView.id} back={leaveProject} switchProject={openWheel} splitList={splitTier ? { hidden: splitListHidden, toggle: toggleSplitList } : undefined} terminal={(row, opts) => openTerminal(projectView.id, row, opts?.pickModel, opts?.signIn, opts?.subagent, opts?.markupBack)} />
@@ -930,7 +976,9 @@ export function App() {
     {/* Inside the same nest as the screen, so its back layer wins over the screen's. */}
     <SteeringConfirm />
     </BackNest>
-    <TabBar active={tab} open={openSection} hidden={hiddenSections} />
+    {lantern
+      ? <PartBar active={tab === "projects" ? part : "tools"} open={openPart} needs={tab === "projects" && (splitProjects || project === null) ? needs : null} />
+      : <TabBar active={tab} open={openSection} hidden={hiddenSections} />}
     <SteeringBar />
     {secretsUntrusted && <SecretsRepinSheet onClose={() => setSecretsUntrusted(false)} />}
     {!secretsUntrusted && secretsNewCode && <SecretsNewCodeSheet onClose={() => setSecretsNewCode(false)} />}

@@ -58,6 +58,8 @@ import { useBackLayer } from "../backStack";
 import { useVisiblePoll } from "../visiblePoll";
 import { effectiveLayout, readChosenLayout, writeLayout, type HomeLayout } from "../homeLayout";
 import { useTier } from "../useTier";
+import type { HomePart } from "../homeParts";
+import { SECTION_ICON } from "../glyphs";
 import { holdPrompt } from "../api";
 import { describeFailure } from "../connection";
 import { usePhoneLantern, tabLook } from "../components/lantern/phoneLantern";
@@ -127,7 +129,20 @@ const HOME_LAYOUTS: [HomeLayout, TranslationKey, ComponentType<IconProps>][] = [
  *  agent tiles lead into them, and ‹ (or the phone's back) comes home. */
 const SUBVIEW_TITLE: Record<Exclude<HomeView, "active">, TranslationKey> = { agents: "mobile.home.agentsTitle", favorites: "mobile.home.viewFavorites", search: "mobile.home.viewSearch" };
 
-export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, vpn }: {
+/** A part's page title (`homeParts.ts`). */
+const PART_TITLE: Record<HomePart, TranslationKey> = { inbox: "mobile.part.inbox", projects: "mobile.home.projectsTitle", tools: "mobile.part.tools", you: "mobile.part.you" };
+
+export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, vpn, part, onPart, onNeeds, partSeq = 0, hiddenSections = [] }: {
+  /** Lantern's section on screen (`homeParts.ts`); absent, as in Classic,
+   * the whole page is drawn. */
+  part?: HomePart;
+  onPart?: (part: HomePart) => void;
+  /** How many agents wait for an answer, for the bar's badge. */
+  onNeeds?: (count: number) => void;
+  /** Bumped when the section already on screen is tapped: back to its root. */
+  partSeq?: number;
+  /** Sections the desktop keeps this phone out of: no Tools tile for them. */
+  hiddenSections?: readonly string[];
   open: (id: string) => void;
   /** The Calendar section, for a meeting the Lantern Tide jumps to. */
   calendar?: () => void;
@@ -142,7 +157,11 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
   todo: (card?: string) => void;
   mail: () => void;
 }) {
-  const [view, setView] = useState<HomeView>(() => (readFlag("projectsAgents") ? "agents" : "active"));
+  const [picked, setView] = useState<HomeView>(() => (!part && readFlag("projectsAgents") ? "agents" : "active"));
+  /** Under Lantern a view belongs to the part it was opened in: Search and
+   * Favorites do not follow the reader into another section. */
+  const [viewPart, setViewPart] = useState<HomePart | undefined>(part);
+  const view: HomeView = part && viewPart !== part ? "active" : picked;
   // The tablet tiers (`useTier.ts`) change how the list is drawn without
   // touching what the reader chose: with no choice yet a tablet in portrait
   // draws the grid, and beside the project (split) it is always the list.
@@ -283,17 +302,32 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
   /** Only the agents mode is remembered: the other two differ by a query the
    * reader has to type anyway, and a Projects tab that opened on an empty
    * search box would be a worse landing than the active list. */
-  const choose = (next: HomeView) => {
+  const choose = (next: HomeView, inPart = part) => {
     setView(next);
-    writeFlag("projectsAgents", next === "agents");
+    setViewPart(inPart);
+    // Lantern's parts have no Agents view to remember: the Inbox lists them.
+    if (!part) writeFlag("projectsAgents", next === "agents");
   };
+  /** Search is the project list's, whichever part it was asked from. */
+  const search = () => {
+    if (part && part !== "projects") onPart?.("projects");
+    choose("search", part && "projects");
+  };
+  useEffect(() => { if (partSeq > 0) setView("active"); }, [partSeq]);
+  useEffect(() => {
+    if (!part) return;
+    // Left behind by the switch: coming back opens the section at its root.
+    if (viewPart !== part) { setView("active"); setViewPart(part); }
+    // A tip card may have turned the tips off since; the gear reads it too.
+    if (part === "you") setTipsAreOff(tipsOff());
+  }, [part]); // eslint-disable-line react-hooks/exhaustive-deps
   /** The `/` key of keyboard steering asks for the search, possibly from a
    * screen that unmounted Home: the request waits in the steering store until
    * Home mounts (or sees the counter move) and then takes it. */
   const findSeq = useSyncExternalStore(subscribeSteering, () => getSteering().findSeq, () => 0);
   useEffect(() => {
     if (!takeFindRequest()) return;
-    choose("search");
+    search();
     // `autoFocus` only fires when the box mounts; from the search view already, put the caret in it.
     const frame = requestAnimationFrame(() => document.querySelector<HTMLInputElement>("input.search")?.focus());
     return () => cancelAnimationFrame(frame);
@@ -441,6 +475,10 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
   /** The desktop's AI switch as Needs you's poll read it: off, the bloom
    *  offers no ▶ Continue. */
   const [aiOff, setAiOff] = useState(false);
+  useEffect(() => {
+    onNeeds?.(activityTabs.filter((tab) => tab.agent_status === "question").length);
+    // The count is what matters; the callback is a new one each render.
+  }, [activityTabs]); // eslint-disable-line react-hooks/exhaustive-deps
   /** The Tide's Now, taken at each activity poll so its clock moves with it. */
   const [tideNow, setTideNow] = useState(() => Date.now());
   /** The lamp whose bloom is open, and the Continue it may be sending. */
@@ -537,7 +575,7 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
    *  its button is (not beside an open project on a tablet). */
   const homeTips: HintKey[] = [
     ...(canSwitch ? ["desktopSwitch" as const] : []),
-    "homeGlance",
+    ...(part ? [] : ["homeGlance" as const]),
     ...(lantern ? ["lanternBloom" as const] : []),
     ...(shown.length > 0 ? ["homeTabCount" as const] : []),
     ...(split ? [] : ["homeLayout" as const]),
@@ -572,7 +610,50 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
       <ChevronDownIcon size="16px" />
     </button>
     : <div className={offline ? "home-status offline" : "home-status"} role="group" aria-label={statusParts}>{statusContents}</div>;
-  return <main className={assistantId ? "screen home-screen has-fab" : "screen home-screen"} data-steer-pane={split ? "list" : undefined}>
+  /** This phone's own settings: the gear's sheet, or Lantern's You. */
+  const deviceRows = <ul className="option-list">
+      <LanguageRow open={() => setLanguageSheet(true)} expanded={languageSheet} />
+      <OfflineFilesRow open={() => { setDeviceSheet(false); setOfflineFiles(true); }} expanded={offlineFiles} />
+      <ThemeRow choice={theme} open={() => setThemeSheet(true)} expanded={themeSheet} />
+      <UiStyleRow choice={uiStyle.choice} calm={uiStyle.calm} open={() => setUiStyleSheet(true)} expanded={uiStyleSheet} />
+      <TipsRow off={tipsAreOff} open={() => setTipsSheet(true)} expanded={tipsSheet} />
+      <li><button aria-haspopup="dialog" aria-expanded={speechLangSheet} onClick={() => setSpeechLangSheet(true)}>
+        <span><strong>{t("mobile.speech.language")}{isUntested("mobile.speech.language") && <span className="untested">{t("mobile.newTab.untested")}</span>}</strong><small>{speechLangSummary(speechLang, t)}</small></span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+      </button></li>
+      <li><button aria-haspopup="dialog" aria-expanded={readingSheet} onClick={() => setReadingSheet(true)}>
+        <span><strong>{t("mobile.speech.reading")}{isUntested("mobile.speech.reading") && <span className="untested">{t("mobile.newTab.untested")}</span>}</strong><small>{readAloudSummary(reading.brief, reading.rate, t)}</small></span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+      </button></li>
+      <li><button aria-haspopup="dialog" aria-expanded={pushSheet} onClick={() => setPushSheet(true)}>
+        <span><strong>{t("mobile.push.title")}{isUntested("mobile.push.title") && <span className="untested">{t("mobile.newTab.untested")}</span>}</strong><small>{pushSummary(push, t)}</small></span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+      </button></li>
+      <li><button aria-haspopup="dialog" aria-expanded={markupInstructionSheet} onClick={() => setMarkupInstructionSheet(true)}>
+        <span><strong>{t("mobile.markup.instruction.title")}{isUntested("mobile.markup.instruction") && <span className="untested">{t("mobile.newTab.untested")}</span>}</strong><small>{markupInstructionSummary(markupInstruction, t)}</small></span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+      </button></li>
+      <li><button aria-haspopup="dialog" aria-expanded={markupOpenSheet} onClick={() => setMarkupOpenSheet(true)}>
+        <span><strong>{t("mobile.markup.opensIn.title")}{isUntested("mobile.markup.opensIn") && <span className="untested">{t("mobile.newTab.untested")}</span>}</strong><small>{markupOpenSummary(markupOpen, t)}</small></span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+      </button></li>
+    </ul>;
+  /** The build this phone runs, which used to ride under the name in the
+   *  start page's header. */
+  const deviceVersion = <p className="sheet-note device-version">{BRAND.display} {BUNDLE_VERSION}{isUntested("mobile.version.commit") && <span className="untested">{t("mobile.newTab.untested")}</span>}</p>;
+  /** Lantern's Tools: the sections and views with no place of their own in
+   *  the bar. */
+  const tools: { key: string; label: string; Icon: ComponentType<IconProps>; go: () => void }[] = [
+    ...(hiddenSections.includes("mail") ? [] : [{ key: "mail", label: t("mobile.tabs.mail"), Icon: SECTION_ICON.mail, go: mail }]),
+    ...(hiddenSections.includes("todo") ? [] : [{ key: "todo", label: t("mobile.tabs.todo"), Icon: SECTION_ICON.todo, go: () => todo() }]),
+    ...(!calendar || hiddenSections.includes("calendar") ? [] : [{ key: "calendar", label: t("mobile.tabs.calendar"), Icon: SECTION_ICON.calendar, go: calendar }]),
+    ...(assistantId ? [{ key: "assistant", label: t("mobile.part.assistant"), Icon: AssistantIcon as ComponentType<IconProps>, go: () => tabby(assistantId) }] : []),
+    { key: "favorites", label: t("mobile.home.viewFavorites"), Icon: StarIcon, go: () => choose("favorites") },
+    // Every agent tab, the idle ones too: the Inbox lists only what is on.
+    { key: "agents", label: t("mobile.home.agentsTitle"), Icon: ListIcon, go: () => choose("agents") },
+  ];
+  const showList = !part || part === "projects";
+  return <main data-part={part} className={assistantId && showList ? "screen home-screen has-fab" : "screen home-screen"} data-steer-pane={split ? "list" : undefined}>
     {/* Two quiet rows. The bar: the mark and name, one search, the gear for
         this phone's own settings. Under it, one status line says what the
         desktop is doing — the link's lamp, the local model in memory (or the
@@ -583,7 +664,7 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
       {/* The root console is no project row: when this phone may reach it, the
           mark and name open it, with a dot while its agents' proposals wait
           at the desk. Otherwise the brand is only a label. */}
-      {rootRow
+      {part ? <h1 className="home-part-title">{t(PART_TITLE[part])}</h1> : rootRow
         ? <button className="home-brand home-brand-root" aria-label={rootLabel} title={rootLabel} onClick={() => open(rootRow.id)}>
           <span className="home-logo-frame" aria-hidden="true"><AppMark className="home-logo" />{rootWaiting > 0 && <span className="home-brand-dot" />}</span>
           <strong>{BRAND.display}</strong>
@@ -599,14 +680,14 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
       {/* Search is the one view the bar opens; a tap goes in, a second (or
           ‹) comes back. Favorites sits beside the Projects heading, and
           Agents is reached through Needs you's counts. */}
-      <button className="home-head-button" aria-pressed={view === "search"} aria-label={t("mobile.home.viewSearch")} title={t("mobile.home.viewSearch")} onClick={() => choose(view === "search" ? "active" : "search")}><SearchIcon size="22px" />{isUntested("mobile.home.headerViews") && <span className="untested">{t("mobile.newTab.untested")}</span>}</button>
-      <button className="home-settings" aria-haspopup="dialog" aria-expanded={deviceSheet} aria-label={t("mobile.home.thisDevice")} title={t("mobile.home.thisDevice")} onClick={() => { setTipsAreOff(tipsOff()); setDeviceSheet(true); }}>
+      <button className="home-head-button" aria-pressed={view === "search"} aria-label={t("mobile.home.viewSearch")} title={t("mobile.home.viewSearch")} onClick={() => (view === "search" ? choose("active") : search())}><SearchIcon size="22px" />{isUntested("mobile.home.headerViews") && <span className="untested">{t("mobile.newTab.untested")}</span>}</button>
+      {!part && <button className="home-settings" aria-haspopup="dialog" aria-expanded={deviceSheet} aria-label={t("mobile.home.thisDevice")} title={t("mobile.home.thisDevice")} onClick={() => { setTipsAreOff(tipsOff()); setDeviceSheet(true); }}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
-      </button>
+      </button>}
     </header>
-    {statusLine}
+    {(!part || part === "tools") && statusLine}
     {/* The start page's tips, one card at a time over the glance bar. */}
-    {view === "active" && <HintQueue hints={homeTips} />}
+    {view === "active" && showList && <HintQueue hints={homeTips} />}
     {view !== "active" && <div className="home-subview-head">
       <button className="home-back" onClick={() => choose("active")} aria-label={t("common.back")} title={t("common.back")}><ChevronLeftIcon size="22px" /></button>
       <h1>{t(SUBVIEW_TITLE[view])}</h1>
@@ -614,6 +695,11 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
     </div>}
     {view === "agents" && <Activity open={openAgentTab} onConnection={setOffline} />}
     {view === "favorites" && <FavoritesPage />}
+    {part === "you" && view === "active" && <section className="home-you" aria-label={t("mobile.home.thisDevice")}>{deviceRows}{deviceVersion}</section>}
+    {part === "tools" && view === "active" && <div className="home-tools">
+      {tools.map(({ key, label, Icon, go }) => <button key={key} onClick={go}><Icon size="22px" /><span>{label}</span></button>)}
+      {rootRow && <button onClick={() => open(rootRow.id)} aria-label={rootLabel}><AppMark className="home-logo" /><span>{t("mobile.part.root")}</span>{rootWaiting > 0 && <span className="tool-badge" aria-hidden="true">{rootWaiting}</span>}</button>}
+    </div>}
     {view !== "agents" && view !== "favorites" && <>
       {view === "search" && <input className="search" placeholder={t("mobile.home.searchPlaceholder")} value={query} autoFocus onChange={(event) => setQuery(event.target.value)} />}
       {offline && <p className="error connection-error">
@@ -622,10 +708,11 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
         <span>{rows.length ? t("mobile.home.showingLast") : t("mobile.home.neverCached")}</span>
         {isUntested("mobile.home.recover") && <span className="untested">{t("mobile.newTab.untested")}</span>}
       </p>}
-      {view === "active" && <NeedsYou onMarkups={setMarkupCounts} markups={{ projects: markupProjects, open: openMarkupsFrom }} onTabs={setActivityTabs} alerts={alerts} onAlerts={setAlerts} seen={seen} open={openAgentTab} todo={todo} mail={mail} showAgents={() => choose("agents")} {...(lantern ? { onTabs: (tabs: ActivityTab[]) => { setActivityTabs(tabs); setTideNow(Date.now()); }, onAiOff: setAiOff, lantern: { calm, onLamp: (tab: ActivityTab) => setBloom({ tab, sending: false }) } } : {})} />}
-      {view === "active" && lantern && <TidePill tabs={activityTabs} alerts={alerts?.enabled ? alerts.items : []} now={tideNow} jump={jumpTide} />}
+      {view === "active" && <NeedsYou inbox={part && (part === "inbox" ? "list" : "feed")} onMarkups={setMarkupCounts} markups={{ projects: markupProjects, open: openMarkupsFrom }} onTabs={setActivityTabs} alerts={alerts} onAlerts={setAlerts} seen={seen} open={openAgentTab} todo={todo} mail={mail} showAgents={() => choose("agents")} {...(lantern ? { onTabs: (tabs: ActivityTab[]) => { setActivityTabs(tabs); setTideNow(Date.now()); }, onAiOff: setAiOff, lantern: { calm, onLamp: (tab: ActivityTab) => setBloom({ tab, sending: false }) } } : {})} />}
+      {view === "active" && lantern && (!part || part === "inbox") && <TidePill tabs={activityTabs} alerts={alerts?.enabled ? alerts.items : []} now={tideNow} jump={jumpTide} />}
+      {showList && <>
       {view === "active" && <div className="projects-row">
-        <h1>{t("mobile.home.projectsTitle")}{tier !== "phone" && isUntested("mobile.tablet") && <span className="untested">{t("mobile.newTab.untested")}</span>}</h1>
+        <h1 hidden={!!part}>{t("mobile.home.projectsTitle")}{tier !== "phone" && isUntested("mobile.tablet") && <span className="untested">{t("mobile.newTab.untested")}</span>}</h1>
         {/* Favorites — the files starred in any project's library — beside
             the heading, as a chip: it is a place to go, like the list. */}
         <button className="home-favorites-chip" onClick={() => choose("favorites")}><StarIcon size="15px" /><span>{t("mobile.home.viewFavorites")}</span>{isUntested("mobile.home.favoritesChip") && <span className="untested">{t("mobile.newTab.untested")}</span>}</button>
@@ -730,17 +817,20 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
           {hiddenOpen && hiddenRows.map((project) => <button key={project.id} className="project-closed-row" {...press(() => open(project.id), () => holdProject(project))}>{project.label}</button>)}
         </section>
       </div>}
+      </>}
     </>}
     {/* What goes to the desktop rather than coming from it: a file for its
         inbox and the local models it runs — plus its agent CLIs' plans and
         limits. They stay on the page, not in a sheet — closing one would drop
         the upload rows still in flight. */}
+    <div hidden={!!part && (part !== "tools" || view !== "active")}>
     <h2 className="home-section-head">{t("mobile.home.desktopHead")}</h2>
     <div className="home-desktop">
       <SendToDesktop />
       <LocalModelsSection onLoaded={setLoadedModels} onOffered={setModelsOffered} openRequest={modelsOpen} />
       <CliOverviewSection />
       {vpnShown && rootRow && <VpnSection vpn={vpn} onTab={(tab) => openTab(rootRow.id, tab)} />}
+    </div>
     </div>
     {/* What this phone does, as against what the desktop is doing, behind
         the header's gear. A row's own sheet replaces it while open, and
@@ -749,42 +839,14 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
       <section className="option-sheet device-sheet" role="dialog" aria-modal="true" aria-label={t("mobile.home.thisDevice")} onClick={(event) => event.stopPropagation()}>
         <span className="sheet-grip" aria-hidden="true" />
         <header><button className="sheet-close" onClick={() => setDeviceSheet(false)} aria-label={t("common.close")}>✕</button><h2>{t("mobile.home.thisDevice")} {isUntested("mobile.home.thisDevice") && <small>{t("mobile.newTab.untested")}</small>}</h2><span className="sheet-close" aria-hidden="true" /></header>
-        <ul className="option-list">
-          <LanguageRow open={() => setLanguageSheet(true)} expanded={languageSheet} />
-          <OfflineFilesRow open={() => { setDeviceSheet(false); setOfflineFiles(true); }} expanded={offlineFiles} />
-          <ThemeRow choice={theme} open={() => setThemeSheet(true)} expanded={themeSheet} />
-          <UiStyleRow choice={uiStyle.choice} calm={uiStyle.calm} open={() => setUiStyleSheet(true)} expanded={uiStyleSheet} />
-          <TipsRow off={tipsAreOff} open={() => setTipsSheet(true)} expanded={tipsSheet} />
-          <li><button aria-haspopup="dialog" aria-expanded={speechLangSheet} onClick={() => setSpeechLangSheet(true)}>
-            <span><strong>{t("mobile.speech.language")}{isUntested("mobile.speech.language") && <span className="untested">{t("mobile.newTab.untested")}</span>}</strong><small>{speechLangSummary(speechLang, t)}</small></span>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
-          </button></li>
-          <li><button aria-haspopup="dialog" aria-expanded={readingSheet} onClick={() => setReadingSheet(true)}>
-            <span><strong>{t("mobile.speech.reading")}{isUntested("mobile.speech.reading") && <span className="untested">{t("mobile.newTab.untested")}</span>}</strong><small>{readAloudSummary(reading.brief, reading.rate, t)}</small></span>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
-          </button></li>
-          <li><button aria-haspopup="dialog" aria-expanded={pushSheet} onClick={() => setPushSheet(true)}>
-            <span><strong>{t("mobile.push.title")}{isUntested("mobile.push.title") && <span className="untested">{t("mobile.newTab.untested")}</span>}</strong><small>{pushSummary(push, t)}</small></span>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
-          </button></li>
-          <li><button aria-haspopup="dialog" aria-expanded={markupInstructionSheet} onClick={() => setMarkupInstructionSheet(true)}>
-            <span><strong>{t("mobile.markup.instruction.title")}{isUntested("mobile.markup.instruction") && <span className="untested">{t("mobile.newTab.untested")}</span>}</strong><small>{markupInstructionSummary(markupInstruction, t)}</small></span>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
-          </button></li>
-          <li><button aria-haspopup="dialog" aria-expanded={markupOpenSheet} onClick={() => setMarkupOpenSheet(true)}>
-            <span><strong>{t("mobile.markup.opensIn.title")}{isUntested("mobile.markup.opensIn") && <span className="untested">{t("mobile.newTab.untested")}</span>}</strong><small>{markupOpenSummary(markupOpen, t)}</small></span>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
-          </button></li>
-        </ul>
-        {/* The build this phone runs, which used to ride under the name in
-            the start page's header. */}
-        <p className="sheet-note device-version">{BRAND.display} {BUNDLE_VERSION}{isUntested("mobile.version.commit") && <span className="untested">{t("mobile.newTab.untested")}</span>}</p>
+        {deviceRows}
+        {deviceVersion}
       </section>
     </div>}
     {/* The assistant one tap from anywhere on Home, in the place the project
         screen keeps its ＋, straight into its one chat; the list has no row
         for it. */}
-    {assistantId && <button
+    {assistantId && showList && <button
       className="primary fab fab-round fab-chat"
       onClick={() => tabby(assistantId)}
       aria-label={t("assistant.button")}

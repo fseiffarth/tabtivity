@@ -195,6 +195,9 @@ opens that fold for you.
 
 ## Using it
 
+This describes the Classic interface. Under Lantern the same things are spread
+over four sections, Inbox, Projects, Tools and You (see `lantern`).
+
 - At the top of the start page, three tiles count your agent tabs: **Waiting**
   (asking you something or cut off), **Working**, and **Done** (finished, not
   yet opened on this phone). Any tile opens the **Agents** view, every agent

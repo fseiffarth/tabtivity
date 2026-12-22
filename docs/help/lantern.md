@@ -16,8 +16,9 @@ once, in a night or day palette that follows your theme; a custom accent,
 corner style or Theme Customizer colour still wins. Back to Classic restores
 the old look. **Calm motion** (shown under Lantern) stills the turning rings,
 breathing halos and flights; reduced motion in your system settings does the
-same. On the phone it is **This device → Interface** (**Same as desktop**,
-**Classic** or **Lantern**, and full or calm motion).
+same. On the phone it is **You → Interface** (in Classic **This device →
+Interface**): **Same as desktop**, **Classic** or **Lantern**, and full or calm
+motion.
 
 **Focus pane** on each tab bar works as in Classic; Focus keeps the Quay in view (see
 `tabs-and-panels`).
@@ -82,18 +83,28 @@ palette ignores `>` and `?`.
 
 ## On the phone
 
-Under Lantern the phone's Home replaces the Needs you list with the Quay as a
-**card drum**: the front card whole, the others tilted above and below; swipe
-up or down, or tap a tilted card, to turn it. It rolls with your finger like a
-picker wheel and slows to a stop on the nearest card. **Answer** and **Open** go to
-the tab, **Later** sends a card to the back, **Show all** lays the deck out.
-Each project row shows a lamp per agent tab the desktop reports working,
-asking, cut off or done. The **Tide** pill under the deck names the time and
-what comes next; tap it for a slider through past turns, scheduled prompts,
-meetings and due to-dos, then **Go there** or **Back to now**.
+Under Lantern the phone's bar has four sections:
 
-Tap a lamp (on Home, a Quay card or a chat's header) to bloom it: **Answer**,
-**Open**, **Stop**, **Continue**, each only where the phone offers it. On Home
+- **Inbox** opens first. Four counts at the top jump to their list: **Needs
+  you** (agents asking you something; **Answer** opens the chat at the
+  question), **To review** (marks waiting for you, turns that were cut off,
+  with **Continue**, and finished tabs you have not opened on this phone),
+  **Running**, and **Today** (mail, to-dos and meetings; ✓ resolves one). The
+  number on the Inbox button counts the agents that are asking.
+- **Projects** is your project list. Each row shows a lamp per agent tab the
+  desktop reports working, asking, cut off or done.
+- **Tools** holds Mail, To-do, Calendar, Tabby, Favorites, Agents (every agent
+  tab in one list), the root console if this phone may open it, and
+  **Desktop**: send a file, local models, the agent CLIs' limits.
+- **You** holds this phone's own settings and the app's version.
+
+🔍 finds a project from any section. The phone's back returns to the Inbox
+before it leaves the app. The **Tide** pill at the end of the Inbox names the
+time and what comes next; tap it for a slider through past turns, scheduled
+prompts, meetings and due to-dos, then **Go there** or **Back to now**.
+
+Tap a lamp (under a project or in a chat's header) to bloom it: **Answer**,
+**Open**, **Stop**, **Continue**, each only where the phone offers it. Under a project
 the bloom also names the tab, rings the lamp with the files the tab changed and
 the ones it sent with `tabtivity-send`, and shows the chat's latest turns (scroll
 up and earlier ones load as you go) with a field to message the tab: the words

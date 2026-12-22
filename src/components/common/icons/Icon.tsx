@@ -249,6 +249,26 @@ export function InboxIcon(p: IconProps) {
   );
 }
 
+/** An open letter tray — what waits on the reader (the phone's Inbox). */
+export function TrayIcon(p: IconProps) {
+  return (
+    <Frame {...p}>
+      <path d="M4 13l2.5-8h11L20 13v5.5H4z" />
+      <path d="M4 13h5a3 3 0 006 0h5" />
+    </Frame>
+  );
+}
+
+/** One person — the phone's own settings. */
+export function PersonIcon(p: IconProps) {
+  return (
+    <Frame {...p}>
+      <circle cx="12" cy="8" r="3.5" />
+      <path d="M5 20c0-4 3-6 7-6s7 2 7 6" />
+    </Frame>
+  );
+}
+
 /** An arrow up out of a tray — the {@link InboxIcon}'s twin: sent mail. */
 export function OutboxIcon(p: IconProps) {
   return (

@@ -887,3 +887,263 @@ html:root[data-ui="lantern"] {
   background: var(--ln-accent);
   color: var(--ln-accent-ink);
 }
+
+/* ── The four sections and the Inbox (docs/ui_redesign_plan.md, step 1) ── */
+/* Under the cards' tone, or a card on it has no edge. */
+:root[data-ui="lantern"] .home-screen[data-part] {
+  background: var(--ln-ground);
+}
+/* The heading it stood beside is the page's title now. */
+:root[data-ui="lantern"] .home-screen[data-part] .home-favorites-chip {
+  margin-right: auto;
+}
+:root[data-ui="lantern"] .home-part-title {
+  flex: 1 1 auto;
+  margin: 0;
+  font-size: 1.5rem;
+  line-height: 1.2;
+}
+:root[data-ui="lantern"] .mobile-tab span {
+  position: relative;
+}
+:root[data-ui="lantern"] .mobile-tab-badge {
+  position: absolute;
+  top: -3px;
+  right: -5px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: var(--ln-r-full);
+  background: var(--ln-asking);
+  color: var(--ln-asking-ink);
+  font-size: 0.8125rem;
+  font-style: normal;
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+}
+:root[data-ui="lantern"] .inbox {
+  display: grid;
+  gap: 16px;
+}
+:root[data-ui="lantern"] .inbox-counts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0;
+  gap: 0;
+  border: 1px solid var(--ln-hairline);
+  border-radius: var(--ln-r-md);
+  background: var(--ln-surface-1);
+}
+:root[data-ui="lantern"] .inbox-counts > button {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  min-width: 0;
+  min-height: 52px;
+  padding: 4px 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ln-text-2);
+  font-size: 0.8125rem;
+  line-height: 1.3;
+  opacity: 1;
+}
+:root[data-ui="lantern"] .inbox-counts > button + button {
+  border-left: 1px solid var(--ln-hairline);
+}
+:root[data-ui="lantern"] .inbox-counts strong {
+  font-size: 1.0625rem;
+  font-variant-numeric: tabular-nums;
+}
+:root[data-ui="lantern"] .inbox-counts .lit strong {
+  color: var(--ln-text-1);
+}
+:root[data-ui="lantern"] .inbox-counts .lit[data-band="asking"] strong {
+  color: var(--ln-asking-text);
+}
+:root[data-ui="lantern"] .inbox-counts > .untested {
+  grid-column: 1 / -1;
+  justify-self: end;
+}
+:root[data-ui="lantern"] .inbox h2 {
+  margin: 0 0 4px;
+  scroll-margin-top: 16px;
+  color: var(--ln-text-2);
+  font-family: var(--ln-font-ui);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+:root[data-ui="lantern"] .inbox h2 > span {
+  color: var(--ln-text-3);
+  font-weight: 500;
+}
+:root[data-ui="lantern"] .inbox-asks {
+  display: grid;
+  gap: 10px;
+}
+:root[data-ui="lantern"] .inbox-ask {
+  display: grid;
+  gap: 10px;
+  padding: 8px 16px 16px;
+  border-radius: var(--ln-r-md);
+  background: var(--ln-surface-2);
+}
+:root[data-ui="lantern"] .inbox-ask > p {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 0;
+  color: var(--ln-text-2);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+:root[data-ui="lantern"] .inbox-row {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 56px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ln-text-1);
+  text-align: left;
+}
+:root[data-ui="lantern"] .inbox-row > svg {
+  flex: 0 0 auto;
+  color: var(--ln-text-3);
+}
+:root[data-ui="lantern"] .inbox-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+:root[data-ui="lantern"] .inbox-rows > * + * {
+  border-top: 1px solid var(--ln-hairline);
+}
+:root[data-ui="lantern"] .inbox-copy {
+  display: grid;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+:root[data-ui="lantern"] .inbox-copy > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root[data-ui="lantern"] .inbox-copy strong {
+  font-weight: 600;
+}
+:root[data-ui="lantern"] .inbox-copy small {
+  color: var(--ln-text-2);
+  font-size: 0.8125rem;
+}
+:root[data-ui="lantern"] .inbox-state {
+  display: inline-block;
+  color: var(--ln-text-1);
+  font-weight: 600;
+}
+:root[data-ui="lantern"] .inbox-state::first-letter {
+  text-transform: uppercase;
+}
+:root[data-ui="lantern"] .inbox-state[data-kind="asking"] {
+  color: var(--ln-asking-text);
+}
+:root[data-ui="lantern"] .inbox-state[data-kind="error"] {
+  color: var(--ln-error);
+}
+:root[data-ui="lantern"] .inbox-tile {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--ln-r-sm);
+  background: var(--ln-chip);
+  color: var(--ln-text-2);
+}
+:root[data-ui="lantern"] .inbox-act {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--ln-line);
+  border-radius: var(--ln-r-sm);
+  background: var(--ln-chip);
+  color: var(--ln-text-1);
+  font-weight: 600;
+}
+:root[data-ui="lantern"] .inbox-act.primary {
+  border-color: var(--ln-accent);
+  background: var(--ln-accent);
+  color: var(--ln-accent-ink);
+}
+:root[data-ui="lantern"] .inbox-done {
+  width: 44px;
+  padding: 0;
+}
+:root[data-ui="lantern"] .inbox-clear {
+  margin: 24px 0;
+  color: var(--ln-text-2);
+  text-align: center;
+}
+:root[data-ui="lantern"] .home-tools {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+:root[data-ui="lantern"] .home-tools > button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 60px;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: var(--ln-r-md);
+  background: var(--ln-surface-2);
+  color: var(--ln-text-1);
+  font-weight: 600;
+  text-align: left;
+}
+:root[data-ui="lantern"] .tool-badge {
+  min-width: 20px;
+  margin-left: auto;
+  padding: 0 5px;
+  border-radius: var(--ln-r-full);
+  background: var(--ln-asking);
+  color: var(--ln-asking-ink);
+  font-size: 0.8125rem;
+  line-height: 20px;
+  text-align: center;
+}
+:root[data-ui="lantern"] .home-tools svg {
+  flex: 0 0 auto;
+  color: var(--ln-text-2);
+}
+:root[data-ui="lantern"] .home-tools .home-logo {
+  width: 22px;
+  height: 22px;
+}
+:root[data-ui="lantern"] .home-you > .option-list {
+  gap: 0;
+  overflow: hidden;
+  margin-top: 12px;
+  border-radius: var(--ln-r-md);
+  background: var(--ln-surface-2);
+}
+:root[data-ui="lantern"] .home-screen[data-part] .home-you > .option-list button {
+  background: var(--ln-surface-2);
+}
+:root[data-ui="lantern"] .home-you > .option-list > * + * {
+  border-top: 1px solid var(--ln-hairline);
+}
+:root[data-ui="lantern"] .home-screen[data-part] .home-desktop > .phone-settings .option-list button {
+  background: var(--ln-surface-2);
+}
