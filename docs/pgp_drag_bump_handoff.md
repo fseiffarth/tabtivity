@@ -193,4 +193,40 @@ Flagged for user or a later change:
 
 ## R2 — review of the whole range
 
-(not started)
+Branch `pgp-drag-r2` on `81a1c99ef`. Verdict: safe to push. No code fault
+found; two text faults and one stale to-do clause, fixed:
+
+- `e3be485a9`: the live-check row `mail.keys.trust` in `src/lib/untested.ts`
+  still told the tester to expect the RSA timing warning. It now asks for the
+  opposite. `todo/group-o-security.md` lost its clause on RUSTSEC-2026-0620.
+- `df36ab10b`: the reason for the last audit ignore in `security.yml`
+  named phone pairing and server secrets only; our `p256` also does web push
+  and the pairing with a server.
+
+Checked beyond the gates: no other text claims the old state (outside frozen
+history); the removed i18n key is gone from all five dictionaries and has no
+user left; both CI files parse, and Dependabot still holds `tauri-*` and `rand`;
+`crypto-bigint` 0.5.5 comes only from our `p256`; the drag 2.2.0 source has the
+three fixes the comments name; no reviewed CodeQL entry names a changed file.
+
+Gates on `e3be485a9`, after the last code edit (`df36ab10b` and this
+section change a YAML comment and a document only):
+
+- `scripts/gates-job.sh start --base <BASE>`: all 11 selected gates passed
+  (brand, size, whitespace, lint, build, vitest, three clippy, both cargo test).
+- `npm test`: 1549 files, 16722 tests passed, 0 failed.
+- `cargo test`, the four crates: core 130, gateway 136, lib 7661 (23 ignored),
+  `it` 149, `projects_commands` 47, `server_secrets` 1. The daemon's build: 7444
+  (20 ignored) + 1. 0 failed.
+- `cargo audit --ignore RUSTSEC-2026-0387`: exit 0, 16 allowed warnings.
+- CI's own pinned binaries, which no agent had run: cargo-deny 0.20.2 (`bans
+  licenses sources`) ok; gitleaks 8.30.1 on the range, no leaks.
+- `scripts/privacy-check.sh <BASE> HEAD`: clean.
+- Not run: anything on Windows or macOS, gitleaks over the whole history, the
+  app itself.
+
+Flagged for user:
+- The known `ssh_exec.rs:70` clippy fault does not turn CI red: the Windows
+  clippy step is `continue-on-error`.
+- Three reviewed CodeQL entries (`tmux_local.rs`, `host_bound_tests.rs` twice)
+  have expired. Those files are as in BASE; the alerts can show again.
