@@ -845,9 +845,7 @@ fn serve_everything(ctx: &CoreCtx, notify: NoticeSink) -> NoticeSink {
         push_events.emit(crate::services::git_push_mcp::CHANGED_EVENT, ());
     }));
     crate::commands::markup_mcp::install_change_hook(ctx);
-    #[cfg(feature = "desktop")]
     crate::commands::print_mcp::install_change_hook(ctx);
-    #[cfg(feature = "desktop")]
     crate::commands::tabs_mcp::install_change_hook(ctx);
     let events = ctx.clone();
     Arc::new(move |notice| {
@@ -1010,11 +1008,12 @@ fn router(state: ServerState) -> Router {
     // context: its views are the window's commands (which read the Mobile
     // host's store over the admin socket) and the phone's routes.
     router = router.route("/mcp/markup", post(handle));
-    // The print lane: only the window grants its tokens
+    // The print lane: only the window and a server daemon grant its tokens
     // (`Runtime::serves_print`), so elsewhere the route authenticates nobody.
     router = router.route("/mcp/print", post(handle));
-    // The tab messages lane: only the window grants its tokens
-    // (`Runtime::serves_tabs`), so elsewhere the route authenticates nobody.
+    // The tab messages lane: only the window and a server daemon grant its
+    // tokens (`Runtime::serves_tabs`), so elsewhere the route authenticates
+    // nobody.
     router = router.route("/mcp/tabs", post(handle));
     // The one unauthenticated route: whether this listener holds a grant, for
     // the launch that finds a session another process stamped

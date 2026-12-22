@@ -206,6 +206,20 @@ describe("the browser transport", () => {
     expect([...new Uint8Array(out)]).toEqual([9, 8]);
   });
 
+  it("sends the lane and cockpit calls to a server, and gets a print request's PDF as bytes", async () => {
+    const { socket, invoke } = connected();
+    for (const cmd of ["tabs_mcp_traffic", "tabs_mcp_wake_claim", "print_mcp_requests", "cockpit_result_target", "cockpit_attention_dismiss"]) {
+      void invoke(cmd, {});
+    }
+    expect((socket.textFrames() as Array<{ cmd: string }>).map((f) => f.cmd)).toEqual([
+      "tabs_mcp_traffic", "tabs_mcp_wake_claim", "print_mcp_requests", "cockpit_result_target", "cockpit_attention_dismiss",
+    ]);
+    const pdf = invoke("print_mcp_pdf", { id: "print-1" });
+    const frames = socket.textFrames() as Array<{ id: number }>;
+    socket.binaryRet(frames[frames.length - 1].id, new Uint8Array([37, 80, 68, 70]));
+    expect([...new Uint8Array((await pdf) as ArrayBuffer)]).toEqual([37, 80, 68, 70]);
+  });
+
   it("rejects pending and new calls while down, then resumes with its id and its subscriptions", async () => {
     const { client, socket, invoke, scheduled } = connected();
     await invoke("plugin:event|listen", { event: "terminal-output", target: { kind: "Any" }, handler: 1 });

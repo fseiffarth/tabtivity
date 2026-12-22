@@ -1,18 +1,28 @@
-//! The window's half of tab messaging (`services::tabs_mcp`): list a scope's
+//! The user's half of tab messaging (`services::tabs_mcp`): list a scope's
 //! messages for the cockpit's Messages fold and the hover card, hand the
 //! Deliver button and the per-project idle wake the host's fixed
 //! [`tabs_mcp::NOTICE`] with the tab's schedule target, take the user's own
-//! posts (`kind` user) and the board's Stop, clear a scope's mailbox, and
-//! store the wake opt-in. All `client`: the lane is served by the
-//! window alone (`Runtime::serves_tabs`), so its state lives where the window
-//! runs and nothing crosses the phone. The service rings `tabs-mcp-changed`
-//! through the hook installed here.
+//! posts (`kind` user) and the board's Stop, clear a scope's mailbox, run the
+//! helper requests, and store the wake opt-in. All `core`: the lane is served
+//! by the window and by a server daemon (`Runtime::serves_tabs`), so its state
+//! lives where the agents run and nothing crosses the phone. A browser on a
+//! desktop's Mobile host gets an empty view and changes nothing ([`served`]):
+//! the window holds that desktop's mailboxes. The service rings
+//! `tabs-mcp-changed` through the hook installed here.
+//!
+//! Several browser pages may show one daemon. Every claim of a notice (wake,
+//! helper pass, print) is made once in the backend, and each live helper's
+//! terminal is run by one page ([`hosts_helper`]).
 //!
 //! What may reach a prompt is the notice and nothing else: no message text,
 //! sender label or anything an agent chose. The window queues it through the
 //! scheduler's idle gate (`queuePromptForTab`).
 
-use app_core::CoreCtx;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
+use app_core::sync::LockExt;
+use app_core::{Caller, ClientId, CoreCtx};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -23,13 +33,49 @@ use crate::services::tabs_mcp::{self, BoardState, ChangedView, MessageView};
 /// copied into the project tree: authority stays in the registry.
 pub const WAKE_KEY: &str = "tab_messages_wake";
 
+/// Whether `caller` reaches the lane of this process: the window always; a
+/// browser client only where this process grants the lane itself (a server
+/// daemon) — on a desktop's Mobile host the mailboxes are the window's.
+fn served(caller: &Caller, runtime: Option<&crate::services::root_mcp::Runtime>) -> bool {
+    !matches!(caller, Caller::Client(_)) || runtime.is_some_and(|r| r.serves_tabs())
+}
+
+/// [`served`] for `scope`, which a reserved one (root, the assistant) never is.
+fn lane(ctx: &CoreCtx, scope: &str) -> bool {
+    !crate::storage::is_reserved_scope(scope) && served(&ctx.caller, crate::services::root_mcp::runtime())
+}
+
+/// The client that runs each launched helper's terminal, by helper id: the
+/// first to ask for its launch, for as long as the helper lives. Ids are never
+/// reused.
+fn helper_hosts() -> &'static Mutex<HashMap<String, ClientId>> {
+    static HOSTS: OnceLock<Mutex<HashMap<String, ClientId>>> = OnceLock::new();
+    HOSTS.get_or_init(Default::default)
+}
+
+/// Claim helper `id` for `caller`; whether it is the one that runs it. The
+/// host's own work ([`Caller::System`]) always is.
+fn claim_helper(id: &str, caller: &Caller) -> bool {
+    let Some(client) = caller.client() else { return true };
+    helper_hosts().lock_ok().entry(id.to_string()).or_insert_with(|| client.clone()) == client
+}
+
+/// Whether `caller` runs helper `id`: only then may its pass claim a notice for
+/// the helper's own pane, which no other page has.
+fn hosts_helper(id: &str, caller: &Caller) -> bool {
+    caller.client().is_none_or(|client| helper_hosts().lock_ok().get(id) == Some(client))
+}
+
 /// The helper requests this window's backend holds, oldest first: with a
 /// scope, that project's (its file is read when it was not yet, so an ended
 /// helper is still listed after a restart); without, every scope loaded so
 /// far, for the approval card. The label and task are the asking agent's:
 /// plain text. Never carries what launches a helper.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn tabs_mcp_helper_requests(scope: Option<String>) -> Result<Vec<HelperView>, String> {
+pub async fn tabs_mcp_helper_requests(ctx: crate::tauri_host::Ctx, scope: Option<String>) -> Result<Vec<HelperView>, String> {
+    if !served(&ctx.caller, crate::services::root_mcp::runtime()) || scope.as_deref().is_some_and(crate::storage::is_reserved_scope) {
+        return Ok(Vec::new());
+    }
     app_core::rt::spawn_blocking(move || tab_helpers::list(&crate::storage::state_dir(), scope.as_deref(), crate::clock::now_ms()))
         .await
         .map_err(|e| e.to_string())?
@@ -42,7 +88,8 @@ pub async fn tabs_mcp_helper_requests(scope: Option<String>) -> Result<Vec<Helpe
 /// `invalid` for a CLI that is not installed or a model that CLI cannot take,
 /// `limit` when too many helpers run, `unavailable` when its file refuses.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn tabs_mcp_helper_decide(id: String, approve: bool, cli: Option<String>, model: Option<String>) -> Result<HelperView, String> {
+pub async fn tabs_mcp_helper_decide(ctx: crate::tauri_host::Ctx, id: String, approve: bool, cli: Option<String>, model: Option<String>) -> Result<HelperView, String> {
+    if !served(&ctx.caller, crate::services::root_mcp::runtime()) { return Err("not_found".into()); }
     app_core::rt::spawn_blocking(move || {
         let installed = |cli: &str| crate::services::agent_registry::binary_is_installed(cli);
         let discovered = |cli: &str| crate::services::agent_defaults::discovered_models(cli);
@@ -57,23 +104,37 @@ pub async fn tabs_mcp_helper_decide(id: String, approve: bool, cli: Option<Strin
 
 /// End a live helper (its row's End). `not_found` unless it is live.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn tabs_mcp_helper_end(id: String) -> Result<HelperView, String> {
+pub async fn tabs_mcp_helper_end(ctx: crate::tauri_host::Ctx, id: String) -> Result<HelperView, String> {
+    if !served(&ctx.caller, crate::services::root_mcp::runtime()) { return Err("not_found".into()); }
     app_core::rt::spawn_blocking(move || tab_helpers::end(&crate::storage::state_dir(), &id, crate::clock::now_ms()))
         .await
         .map_err(|e| e.to_string())?
         .map_err(str::to_string)
 }
 
+/// What a window or page runs for a live helper.
+#[derive(Debug, Serialize)]
+pub struct HelperLaunch {
+    #[serde(flatten)]
+    pub launch: tab_helpers::session::Launch,
+    /// Another client runs it: attach to its terminal to look, never spawn.
+    pub attach: bool,
+}
+
 /// What the window spawns for live helper `id` (its pane runs it hidden, like
 /// a background tab, but it is no tab): the registry binary, the host's
 /// arguments, the launch uid and the project folder, built from the helper's
-/// own record. `not_found` unless it is live.
+/// own record. The first client to ask runs it; another is told to attach.
+/// `not_found` unless it is live.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn tabs_mcp_helper_launch(id: String) -> Result<tab_helpers::session::Launch, String> {
-    app_core::rt::spawn_blocking(move || tab_helpers::session::launch(&crate::storage::state_dir(), &id))
+pub async fn tabs_mcp_helper_launch(ctx: crate::tauri_host::Ctx, id: String) -> Result<HelperLaunch, String> {
+    if !served(&ctx.caller, crate::services::root_mcp::runtime()) { return Err("not_found".into()); }
+    let asked = id.clone();
+    let launch = app_core::rt::spawn_blocking(move || tab_helpers::session::launch(&crate::storage::state_dir(), &asked))
         .await
         .map_err(|e| e.to_string())?
-        .map_err(str::to_string)
+        .map_err(str::to_string)?;
+    Ok(HelperLaunch { attach: !claim_helper(&id, &ctx.caller), launch })
 }
 
 /// A notice for one side of a helper pair: the saved tab of the asker's
@@ -101,16 +162,18 @@ pub struct HelperTickView {
 /// both ways). Depth is kept and Stop holds it; the window types only the
 /// notice, through each target's idle gate.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn tabs_mcp_helper_tick(scope: String) -> Result<HelperTickView, String> {
-    app_core::rt::spawn_blocking(move || helper_tick_in(&crate::storage::state_dir(), &scope))
+pub async fn tabs_mcp_helper_tick(ctx: crate::tauri_host::Ctx, scope: String) -> Result<HelperTickView, String> {
+    if !lane(&ctx, &scope) { return Ok(HelperTickView { notice: tabs_mcp::NOTICE, deliveries: Vec::new() }); }
+    let caller = ctx.caller.clone();
+    app_core::rt::spawn_blocking(move || helper_tick_in(&crate::storage::state_dir(), &scope, &|id| hosts_helper(id, &caller)))
         .await
         .map_err(|e| e.to_string())
 }
 
-fn helper_tick_in(state: &std::path::Path, scope: &str) -> HelperTickView {
+fn helper_tick_in(state: &std::path::Path, scope: &str, mine: &dyn Fn(&str) -> bool) -> HelperTickView {
     let mut view = HelperTickView { notice: tabs_mcp::NOTICE, deliveries: Vec::new() };
     if !tabs_mcp::enabled_in(&state.join("settings.json")) { return view; }
-    view.deliveries = tabs_mcp::helper_tick(state, scope).deliveries.into_iter()
+    view.deliveries = tabs_mcp::helper_tick(state, scope, mine).deliveries.into_iter()
         .filter_map(|d| {
             let target_id = if d.helper { Some(d.tab) } else { schedule_target_in(state, scope, &d.tab) };
             target_id.map(|target_id| HelperNotice { target_id, helper: d.helper })
@@ -130,7 +193,8 @@ pub fn set_project_tab_helpers_auto(project_id: String, on: bool) -> Result<(), 
     })
 }
 
-/// Called once from the window's listener start (`commands::root_mcp`).
+/// Called once from the listener start of the window or a server daemon
+/// (`commands::root_mcp`).
 pub fn install_change_hook(ctx: &CoreCtx) {
     let ctx = ctx.clone();
     tabs_mcp::set_change_hook(Box::new(move || {
@@ -169,7 +233,8 @@ pub struct Post {
 /// `tab_id` sent or received. Shown as plain text, marked as written by the
 /// sending agent.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn tabs_mcp_traffic(scope: String, tab_id: Option<String>) -> Result<Vec<MessageView>, String> {
+pub async fn tabs_mcp_traffic(ctx: crate::tauri_host::Ctx, scope: String, tab_id: Option<String>) -> Result<Vec<MessageView>, String> {
+    if !lane(&ctx, &scope) { return Ok(Vec::new()); }
     app_core::rt::spawn_blocking(move || tabs_mcp::traffic(&scope, tab_id.as_deref()))
         .await
         .map_err(|e| e.to_string())?
@@ -181,7 +246,8 @@ pub async fn tabs_mcp_traffic(scope: String, tab_id: Option<String>) -> Result<V
 /// off, `nothing_unread` when the tab has no unread message it can read,
 /// `not_found` when the tab is not open or its schedule target is gone.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn tabs_mcp_deliver(scope: String, tab_id: String) -> Result<Delivery, String> {
+pub async fn tabs_mcp_deliver(ctx: crate::tauri_host::Ctx, scope: String, tab_id: String) -> Result<Delivery, String> {
+    if !lane(&ctx, &scope) { return Err("not_found".into()); }
     app_core::rt::spawn_blocking(move || {
         deliver_in(&crate::storage::state_dir(), &scope, &tab_id, &crate::services::root_mcp::session_alive)
     })
@@ -211,7 +277,8 @@ fn schedule_target_in(state: &std::path::Path, scope: &str, tab_id: &str) -> Opt
 /// `off`, `invalid`, `too_large`, `not_found` (no live tab fits),
 /// `inbox_full` or `unavailable` otherwise.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn tabs_mcp_post(scope: String, to_tab_id: Option<String>, text: String) -> Result<Post, String> {
+pub async fn tabs_mcp_post(ctx: crate::tauri_host::Ctx, scope: String, to_tab_id: Option<String>, text: String) -> Result<Post, String> {
+    if !lane(&ctx, &scope) { return Err("not_found".into()); }
     app_core::rt::spawn_blocking(move || {
         post_in(&crate::storage::state_dir(), &scope, to_tab_id.as_deref(), &text, &crate::services::root_mcp::session_alive)
     })
@@ -230,7 +297,8 @@ fn post_in(state: &std::path::Path, scope: &str, to: Option<&str>, text: &str, a
 /// The board's round counter and Stop for `scope`, and whether its mailbox
 /// can be read at all (when it cannot, the window offers Clear).
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn tabs_mcp_board(scope: String) -> Result<BoardState, String> {
+pub async fn tabs_mcp_board(ctx: crate::tauri_host::Ctx, scope: String) -> Result<BoardState, String> {
+    if !lane(&ctx, &scope) { return Err("unavailable".into()); }
     app_core::rt::spawn_blocking(move || {
         tabs_mcp::board_state_in(&crate::storage::state_dir(), &scope, &crate::services::root_mcp::session_alive)
     })
@@ -244,7 +312,8 @@ pub async fn tabs_mcp_board(scope: String) -> Result<BoardState, String> {
 /// reading is absent. Asked while the Board is on screen, never in the
 /// background.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn tabs_mcp_changed(scope: String) -> Result<ChangedView, String> {
+pub async fn tabs_mcp_changed(ctx: crate::tauri_host::Ctx, scope: String) -> Result<ChangedView, String> {
+    if !lane(&ctx, &scope) { return Err("unavailable".into()); }
     app_core::rt::spawn_blocking(move || {
         tabs_mcp::changed_overview(&crate::storage::state_dir(), &scope, &crate::services::root_mcp::session_alive)
     })
@@ -256,7 +325,8 @@ pub async fn tabs_mcp_changed(scope: String) -> Result<ChangedView, String> {
 /// wake and no helper delivery is claimed while held; messages keep flowing.
 /// The user typing into one of its tabs, or posting, resumes it too.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn tabs_mcp_hold(scope: String, hold: bool) -> Result<(), String> {
+pub async fn tabs_mcp_hold(ctx: crate::tauri_host::Ctx, scope: String, hold: bool) -> Result<(), String> {
+    if !lane(&ctx, &scope) { return Err("unavailable".into()); }
     app_core::rt::spawn_blocking(move || tabs_mcp::set_hold(&crate::storage::state_dir(), &scope, hold))
         .await
         .map_err(|e| e.to_string())
@@ -264,7 +334,8 @@ pub async fn tabs_mcp_hold(scope: String, hold: bool) -> Result<(), String> {
 
 /// Empty `scope`'s mailbox (the fold's Clear). How many messages went.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn tabs_mcp_clear(scope: String) -> Result<usize, String> {
+pub async fn tabs_mcp_clear(ctx: crate::tauri_host::Ctx, scope: String) -> Result<usize, String> {
+    if !lane(&ctx, &scope) { return Err("unavailable".into()); }
     app_core::rt::spawn_blocking(move || tabs_mcp::purge_scope(&scope)).await.map_err(|e| e.to_string())
 }
 
@@ -273,7 +344,8 @@ pub async fn tabs_mcp_clear(scope: String) -> Result<usize, String> {
 /// then claims one wake per unread batch per listed tab (12 per tab per hour).
 /// The window queues the notice for each target returned, and nothing else.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn tabs_mcp_wake_claim(scope: String) -> Result<Wake, String> {
+pub async fn tabs_mcp_wake_claim(ctx: crate::tauri_host::Ctx, scope: String) -> Result<Wake, String> {
+    if !lane(&ctx, &scope) { return Ok(Wake { notice: tabs_mcp::NOTICE, schedule_target_ids: Vec::new() }); }
     app_core::rt::spawn_blocking(move || {
         wake_in(&crate::storage::state_dir(), &scope, wake_enabled(&scope), &crate::services::root_mcp::session_alive)
     })
@@ -324,6 +396,32 @@ pub fn set_project_tab_messages_wake(project_id: String, on: bool) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn page(id: &str) -> Caller {
+        Caller::Client(ClientId::new(id))
+    }
+
+    #[test]
+    fn a_browser_reaches_the_lane_only_where_this_process_serves_it() {
+        let runtime = |serves_root| crate::services::root_mcp::Runtime {
+            port: 1, serves_root, serves_markup: true, serves_web: false, generation: "test-generation".into(),
+        };
+        assert!(served(&page("web-1"), Some(&runtime(true))), "a server daemon");
+        assert!(!served(&page("web-1"), Some(&runtime(false))), "a desktop's Mobile host: the window holds the mailboxes");
+        assert!(!served(&page("web-1"), None), "no listener");
+        assert!(served(&Caller::Local(ClientId::main()), None), "the window, as before");
+    }
+
+    #[test]
+    fn a_helper_is_run_by_the_first_client_that_asks_alone() {
+        let (one, two) = (page("web-1"), page("web-2"));
+        assert!(!hosts_helper("h_claims", &one), "nobody runs it before a launch");
+        assert!(claim_helper("h_claims", &one));
+        assert!(!claim_helper("h_claims", &two), "the second page attaches");
+        assert!(claim_helper("h_claims", &one), "the same page asking again");
+        assert!(hosts_helper("h_claims", &one) && !hosts_helper("h_claims", &two));
+        assert!(claim_helper("h_claims", &Caller::System) && hosts_helper("h_claims", &Caller::System));
+    }
 
     #[test]
     fn the_wake_opt_in_is_a_true_bool_only() {

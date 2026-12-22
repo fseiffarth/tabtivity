@@ -61,8 +61,7 @@ pub mod power;
 // Window/OS-only (`client`): not in the server daemon's build.
 #[cfg(feature = "desktop")]
 pub mod presenter;
-// Window/OS-only (`client`): agent print requests approved in the preview.
-#[cfg(feature = "desktop")]
+// Agent print requests approved in a print preview (window or browser).
 pub mod print_mcp;
 // Window/OS-only (`client`): not in the server daemon's build.
 #[cfg(feature = "desktop")]
@@ -101,9 +100,8 @@ pub mod connect;
 pub mod sync;
 pub mod sync_handoff;
 pub mod synctex;
-// Window-only (`client`): tab messaging's window surface; the lane is served
-// by the window alone (`Runtime::serves_tabs`).
-#[cfg(feature = "desktop")]
+// Tab messaging's user surface; the lane is served by the window and a server
+// daemon (`Runtime::serves_tabs`).
 pub mod tabs_mcp;
 pub mod tfevents;
 pub mod terminal;

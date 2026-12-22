@@ -860,6 +860,8 @@ mod tests {
     const KNOWN_GAPS: &[&str] = &[
         "read_file_bytes",
         "write_file_bytes",
+        // A raw answer too: `web_client` sends it as a binary frame.
+        "print_mcp_pdf",
         // `commands/pdf_clip.rs`: `State<PdfClipboard>`, a singleton the core
         // state does not manage yet.
         "pdf_clip_get",
