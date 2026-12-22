@@ -3414,11 +3414,17 @@ mod tests {
         ];
         for file in files {
             let text = std::fs::read_to_string(&file).unwrap();
+            // Compiled for tests only as a whole (`live_install.rs`): never shipped.
+            if text.lines().any(|l| l.starts_with("#![cfg(test)]") || l.starts_with("#![cfg(all(test,")) {
+                continue;
+            }
             let production = &text[..text.find("#[cfg(test)]").unwrap_or(text.len())];
             for (n, line) in production.lines().enumerate() {
                 if line.trim_start().starts_with("//") {
                     continue;
                 }
+                // The OpenVPN line a terminal tab offers; no agent CLI, not run here.
+                let line = line.replace("openvpn_install_cmd()", "");
                 for needle in needles {
                     assert!(
                         !line.contains(needle),
