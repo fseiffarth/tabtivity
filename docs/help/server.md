@@ -54,6 +54,29 @@ source checkout builds a test server in a virtual machine in one command.
   server's files. A few actions need the computer you sit at (for example
   parking its windows); the browser says so instead of running them.
 
+## Agent messages, print requests and notes
+
+Your agent tabs on the server get the same Tabtivity tools as on a desktop
+(**Settings → Agents → Tabtivity tools**), and the browser is where you see and
+answer them:
+
+- **Tab messages** (`agent-clis`): the cockpit's Messages fold and a project's
+  Board, Deliver, your own posts, Stop, the idle wake and helper requests.
+  Everything stays inside your own account. With several browser pages open a
+  notice is still typed once. With no page open, messages wait and are read by
+  the agents as usual, but nothing wakes an idle tab and no new helper starts;
+  a helper runs in the page that started it and ends about a minute and a half
+  after that page is closed or reloaded.
+- **Print requests**: **Review** shows the PDF the agent named; **Approve &
+  print** opens your browser's print dialog, so it prints on the computer you
+  sit at, not on the server. Pages are printed as images, and two-sided is
+  chosen in that dialog. A request waits up to 24 hours.
+- **Cockpit notes**: a listed result opens on click, and **Dismiss** removes
+  an agent's question.
+
+The chat assistant is not offered on a server, and the phone shows the Board
+read-only.
+
 ## Signing in with your organisation's account
 
 If the administrator connected the server to an identity provider (for

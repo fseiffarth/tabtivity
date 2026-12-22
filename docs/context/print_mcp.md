@@ -59,10 +59,11 @@ eight pending in the process.
   nothing was sent (layout or native print failed, dialog cancelled). A claim
   unsettled after 30 min (`PRINTING_TTL`, the window died) becomes
   `unconfirmed` — never withdrawn/expired — and a late `printed` still lands.
-- **Window only.** `Runtime::serves_print` (root lane *and* web lane = the
-  window) gates the grant; the Mobile host and a server daemon grant nothing,
-  so the route authenticates nobody there. The three window commands are
-  class `client`.
+- **Window and server daemon.** `Runtime::serves_print` (the root lane) gates
+  the grant; a desktop's Mobile host grants nothing, so the route
+  authenticates nobody there. The three commands are class `core`; on a server
+  the PDF crosses as a binary frame and the browser prints the preview's page
+  images (no native print path), claim/release/printed as in the window.
 - The token is a lane secret like the others: `SpawnTokenGuard`, the PTY exit
   path (revoke + `sweep`), `tmux_local::SECRET_ENV` (slot 8641),
   `sandbox::is_secret_exec_env`, `launch_prep` control env, the push

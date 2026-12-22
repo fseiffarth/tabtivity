@@ -4,6 +4,7 @@ import { useProjectsStore } from "../../stores/projects";
 import { useSettingsStore } from "../../stores/settings";
 import { UntestedTag } from "../common/UntestedTag";
 import { ToggleRow } from "../layout/settingsUi";
+import { isServerClient } from "../../lib/transport/linkState";
 
 /** One project's idle-wake opt-in (`tab_messages_wake` in `projects.json`,
  *  off by default): a tab with new unread messages gets the host's fixed
@@ -53,7 +54,7 @@ export function TabsMcpSettings() {
   const enabled = useSettingsStore((s) => s.settings?.tabs_mcp ?? true);
   const projects = useProjectsStore((s) => s.projects);
   return <>
-    <ToggleRow label={<>{t("tabsMcp.title")} <UntestedTag id="tabs.mcp.lane" /></>} checked={enabled}
+    <ToggleRow label={<>{t("tabsMcp.title")} <UntestedTag id="tabs.mcp.lane" /> {isServerClient() && <UntestedTag id="server.tabsMcp" />}</>} checked={enabled}
       onChange={(e) => void useSettingsStore.getState().updateSettings({ tabs_mcp: e.target.checked })} />
     <p className="settings-help">{t("tabsMcp.help")}</p>
     {enabled && <>

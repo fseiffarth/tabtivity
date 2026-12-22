@@ -13,6 +13,7 @@ import { useTabsStore } from "../../stores/tabs";
 import { useDialogs } from "../common/PromptDialogs";
 import { UntestedTag } from "../common/UntestedTag";
 import { formatClock } from "./cockpitFormat";
+import { isServerClient } from "../../lib/transport/linkState";
 
 /** Backend refusals of `tabs_mcp_deliver` the fold says in words. */
 const DELIVER_ERRORS = ["off", "nothing_unread", "not_found"] as const;
@@ -89,7 +90,7 @@ export function CockpitMessages({ row }: { row: RosterRow }) {
     <details className="cockpit-detail-fold cockpit-agent-note" open={unread > 0}>
       <summary>
         {t("tabsMcp.fold", { count: messages.length })}
-        {unread > 0 && <> · {t("tabsMcp.unreadCount", { count: unread })}</>} <UntestedTag id="tabs.mcp.traffic" />
+        {unread > 0 && <> · {t("tabsMcp.unreadCount", { count: unread })}</>} <UntestedTag id="tabs.mcp.traffic" /> {isServerClient() && <UntestedTag id="server.tabsMcp" />}
       </summary>
       <p className="cockpit-meta">{t(showsYours ? "tabsMcp.board.authored" : "tabsMcp.authored")}</p>
       {messages.map((m) => {

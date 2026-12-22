@@ -128,6 +128,25 @@ describe("TabHelperHost", () => {
     expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === "tabs_mcp_helper_tick" || cmd === "tabs_mcp_helper_launch")).toBe(false);
   });
 
+  it("only attaches to a helper another page runs, while its screen is open, and ends it with its record", async () => {
+    const launched = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+      const out = await launched(cmd, args as never);
+      return cmd === "tabs_mcp_helper_launch" ? { ...(out as object), attach: true } : out;
+    });
+    const { queryAllByTestId } = render(<TabHelperHost />);
+    await flush();
+    expect(queryAllByTestId("pane")).toHaveLength(0);
+    act(() => useTabHelpersStore.getState().view("h_aaaaaaaaaaaaaaaa"));
+    await flush();
+    expect(seen[seen.length - 1]).toMatchObject({ attachOnly: true, scheduleTargetId: undefined });
+    rows = rows.map((h) => (h.state === "live" ? { ...h, state: "ended" as const } : h));
+    await act(async () => { await useTabHelpersStore.getState().refresh(); });
+    await flush();
+    expect(queryAllByTestId("pane")).toHaveLength(0);
+    expect(invoke).toHaveBeenCalledWith("pty_kill", { id: "p1:h_aaaaaaaaaaaaaaaa" });
+  });
+
   it("ends a helper whose launch the backend refuses", async () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "tabs_mcp_helper_requests") return rows;
