@@ -20,6 +20,7 @@ mod file_ops_tests;
 mod local_lane_relay;
 mod mail_hostile_crypto;
 mod mail_hostile_message;
+mod mail_pgp_compat;
 mod no_foreign_config_writes;
 mod project_tree_intent;
 mod schema_edge_cases;
