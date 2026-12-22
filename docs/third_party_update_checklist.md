@@ -2135,9 +2135,10 @@ Antigravity's newest release comes from the manifest its installer reads
 `install.ps1` exit 0 at "already installed". Inside a fence the binary's folder
 is read-only, so neither `agy update` nor its background self-update can work.
 Outside one (Windows, a Host session) a read-only flag does not stop agy, so
-every agy spawn gets `AGY_CLI_DISABLE_AUTO_UPDATE=1` (named in the binary,
-not documented; re-check the name on each release:
-`grep -a AGY_CLI_DISABLE_AUTO_UPDATE <agy>`). **It does not cover `agy usage`
+every agy spawn gets `AGY_CLI_DISABLE_AUTO_UPDATE=true` (named in the binary,
+not documented; up to 1.6.1 only the word `true` counts; re-check on each
+release with `antigravity/updater.py` once a newer one is out, and
+`grep -a AGY_CLI_DISABLE_AUTO_UPDATE <agy>`). **On Windows it did not cover `agy usage`
 and `agy models`** (Windows, 1.5.13 and 1.5.29, 2026-12-12): each leaves a
 detached `agy --bg-updater` that swaps the binary within about three minutes,
 with the variable at `1`, `true` or empty. So the quota read (`usage --json`)
@@ -4998,12 +4999,59 @@ history roots, `Shared Server` set by a user. Not reached: a login, the
 window, the phone. [Antigravity release
 notes](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.1)
 
+**1.6.2 (2026-12-22, Linux).** The updater manifest's tarball (sha512 checked,
+manifest shape unchanged) beside 1.6.1, both read-only, hashes unchanged after
+the runs. **Fixes, all found by this round, all but the scrolling list older than 1.6.2:**
+(1) `AGY_CLI_DISABLE_AUTO_UPDATE=1`, what every spawn set, is ignored up to
+1.6.1: a writable 1.6.1 copy replaced itself with 1.6.2 in a TUI launch and in
+`agy models`, with the variable unset or `1`, and held with `true` (new
+`updater.py`; 1.6.2's notes say `1` and `on` work from here). Spawns now set
+`true`. (2) agy wraps a long dialog row onto column 0, so the phone's and the
+desktop Chat's question reader ended the run there: an `ask_question` with long
+choices showed no card, and an approval with a long "always allow" row lost the
+rows under it, the refusal too (`FLUSH_WRAP_AGENT`). On a multi-select
+question Space ticks and Enter sends, so a tap on a box submitted without it,
+and `Write-in...` opens a text field on Enter (`antigravityRows`, both in
+`selectAgents.ts`; untested id `mobile.question.antigravity`).
+1.6.2 also scrolls a list taller than the pane under `↑ N more` / `↓ N more`,
+read by the existing window reader. (3) Under about 46 columns the four-stop
+effort slider runs off the pane (`xhi`, `x`): `readAntigravityEffort` named a
+stop by the cut word, or read no slider. Also: an `agent_launch_defaults` model
+whose id names an effort (`…-high`) together with a different default effort made
+agy refuse the model and start on its own default (`--model … conflicts with
+--effort=low`, 1.6.1 too); `agent_defaults` now passes no `--effort` beside such
+an id. Tests in `MobileAntigravity.test.ts` and `agent_defaults.rs`.
+`--help` differs only in `plugin` (`name@marketplace`, no `link`). With an API
+key the default model is now **Gemini 4 Neon · high** (four stops, low to
+xhigh; was 3.1 Pro · low); its stored id `gemini-4-neon-high` words as the
+footer does. The first-run data-sharing box is drawn unticked (`agy.py` presses
+Space only on a tick). `round.sh` (every probe exit 0; `remote.py` rerun one at
+a time), `rewind.py` (both modes, the walk 105/105 on each), `hooks.py fast`,
+`server`, `agentview`, `subagent`, `statusline compat|command`, `login`,
+`quota`, `headless`, `effort`, `usage`, `limit` against a fresh 1.6.1 round: the
+same hook events, keys, `statusLine` approval order, store schemas, locks and
+footer shapes. `agy conversations compact` skipped the probe's small
+conversation as "nothing to reclaim" (twice; 1.6.1 compacts it), so no
+compacted store was read on 1.6.2. New `ask.py`: the question dialog, and three
+`read_file` calls in one response (`STUB:PAR`; 1.6.2 runs parallel-safe calls
+at once) leave the same step rows as 1.6.1; the app's store reader was not run
+on them. Frame replay beyond the model change: the scrolled question and the
+new picker rows. Strings with equal counts: `AGY_CLI_DISABLE_AUTO_UPDATE`,
+`ANTIGRAVITY_AGENT`, `You have exhausted your quota`, `Switch Model`, `? for
+shortcuts`; the set of `AGY_*` names is the same. Changelog items near what
+Tabtivity reads, not exercised: `ask` rules winning over saved `allow` rules
+(Tabtivity writes none), rewind in `--remote-agent` sessions, recalling a queued
+message, the status line's `transcript_path` and sandbox fields (not read).
+Still open from 1.6.0: `media_cas/` in the history roots, `Shared Server` set by
+a user. Not reached: a login, the window, the phone. [Antigravity release
+notes](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.2)
+
 `--version` alone updated nothing, which the daily probe relies on: a writable
 1.4.5 stayed 1.4.5 for 90 s after one, in an empty home and a configured one
 (2026-10-30). Since at least 1.2.9 an underline row
 (`──────────`) sits under `Search:`; `readableScreen` drops it, so a parser fed
 raw rows would miss the list. A fresh home opens on a theme picker, a
-data-sharing opt-in (drawn ticked — untick it with Space, then ↓ → to `Done`) and a folder-trust prompt. It assumes, of `agy`: the footer row under the input box, with
+data-sharing opt-in (drawn ticked up to 1.6.1, unticked since; ↓ → to `Done`) and a folder-trust prompt. It assumes, of `agy`: the footer row under the input box, with
 `? for shortcuts` on the left and the model right-aligned, the reasoning effort
 after a ` · ` where the model has one (`Gemini 3.8 Flash · high`); the `/model`
 dialog's heading `Switch Model` and its `Search:` field; unnumbered rows, two

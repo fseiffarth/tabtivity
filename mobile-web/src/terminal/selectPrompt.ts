@@ -22,6 +22,7 @@
 import { agentFamily } from "../../../shared/agentComposer";
 import { sessionRow } from "./agentBusy";
 import { isCursorTab, readCursorDialog } from "./cursorAgent";
+import { antigravityRows, FLUSH_WRAP_AGENT, HANGLESS_WRAP_AGENT } from "./selectAgents";
 import { readOpenCodeQuestion } from "./openCodeQuestion";
 import type { UntestedId } from "../../../src/lib/untested";
 
@@ -49,7 +50,7 @@ export interface SelectOption {
    * `Other` of Codex's queue picker takes them as they are typed. `typed`:
    * Claude Code's free-text row showing the words an earlier answer typed
    * (`mergeAskedQuestion` knows it), cleared before new ones go in. */
-  input?: "opencode" | "queued" | "typed";
+  input?: "opencode" | "queued" | "typed" | "write-in";
   /** The sample the agent put beside this answer (Claude's `preview`), from
    * the transcript's waiting entry (`askedQuestion`). Preformatted text, never
    * markdown or HTML. */
@@ -171,19 +172,6 @@ const HIDDEN_ROWS = /^\s*(?:…|\.\.\.)\s*\+(\d{1,2})\s+\p{L}+$/u;
  * rows below, as the note did; the `↑` row is the window's top edge. */
 const MORE_ROWS = /^\s*([↑↓])\s+(\d{1,3})\s+more$/u;
 const RADIO_AGENT = /gemini|qwen/iu;
-/** GitHub Copilot CLI (1.0.106 to 1.0.112) draws a row whose label wraps with
- * no hanging indent: the row and its next line both start under the `1.` of
- * the rows that fit, inside the dialog's box —
- *
- *     ❯ 1. Yes
- *      2. Yes, and don't ask again for file operations when in this repo (/home/…/
- *      myproject)
- *       3. No, and tell Copilot what to do differently (Esc to stop)
- *
- * Read as ordinary text the wrap ended the run, and row 3 — the one way to
- * say no and tell Copilot why — never reached the chat. The box is narrower
- * than the pane, so the width can't tell the wrap (`wrapsLabel`). */
-const HANGLESS_WRAP_AGENT = /copilot/iu;
 /** Claude Code's multi-select question (AskUserQuestion with `multiSelect`,
  * 2.1.286) ends its checkbox rows with one it prints no number for — `Next`,
  * or `Submit` on the last question — at the labels' column, with `❯` in the
@@ -621,6 +609,7 @@ export function readSelectPrompt(
   }
   const option = radioMarkerAgent(agentLabel) ? RADIO_OPTION : OPTION;
   const hanglessWrap = HANGLESS_WRAP_AGENT.test(agentLabel ?? "");
+  const flushWrap = FLUSH_WRAP_AGENT.test(agentLabel ?? "");
   const first = Math.max(0, lines.length - SEARCH_WINDOW);
   type Run = {
     start: number;
@@ -718,8 +707,9 @@ export function readSelectPrompt(
       const indent = text.length - text.trimStart().length;
       const hangless = hanglessWrap && run !== undefined && last !== undefined && !last.description
         && indent >= run.numberColumn && indent < run.labelColumn;
-      const labelWrap = hangless || (last !== undefined && !last.description && wrapsLabel(lines[index - 1].text, text, columns));
-      const more = run ? readContinuation(text, hangless ? run.numberColumn : run.labelColumn, run.column, labelWrap) : null;
+      const wrapped = last !== undefined && !last.description && wrapsLabel(lines[index - 1].text, text, columns);
+      const flush = flushWrap && wrapped && indent === 0;
+      const more = run ? readContinuation(text, flush ? 0 : hangless ? run.numberColumn : run.labelColumn, run.column, hangless || wrapped) : null;
       if (more && last) {
         if (more.label && !PANEL_COLUMN.test(more.label)) last.label = `${last.label} ${more.label}`.slice(0, MAX_LABEL);
         if (more.description && !PANEL_COLUMN.test(more.description)) {
@@ -771,11 +761,12 @@ export function readSelectPrompt(
     // Held by the input box's draft (2.1.339): no row is highlighted yet.
     const held = marks === 0 && draftFooterLast(lines, candidate.start);
     if (candidate.options.length >= MIN_OPTIONS && (marks === 1 || held)) {
-      const options = chat
+      const rows = chat
         ? [...candidate.options, { index: candidate.options.length, number: chat.number, label: "Chat about this" }]
         : lines.some((line, at) => at > candidate.start && QUEUE_FOOTER.test(line.text))
         ? candidate.options.map((option) => option.label === "Other" ? { ...option, input: "queued" as const } : option)
         : candidate.options;
+      const options = antigravityRows(rows, candidate.marked[0] ?? 0, lines.slice(candidate.start), agentLabel, UNNUMBERED);
       return {
         options,
         current: chat?.marked ? candidate.options.length : candidate.marked[0] ?? 0,
@@ -1423,6 +1414,8 @@ export function freeTextWrites(current: number, option: SelectOption, text: stri
   const line = text.replace(/\s+/gu, " ").trim();
   if (!line) return [];
   if (stash) return stashFirst({ stash: true }, freeTextWrites(current, option, text));
+  // Antigravity's `Write-in...`: Enter opens `Your answer:`, Enter sends it.
+  if (option.input === "write-in") return [...selectKeys(current, option.index), line, "\r"];
   if (option.input === "opencode") {
     // Enter (or the number shortcut) opens the editor. Clear a previous
     // answer only when one is shown: Ctrl+U on an empty editor closes it.

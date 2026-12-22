@@ -4020,6 +4020,16 @@ unchanged; the new agents are additive.
   nothing fences the app's `usage --json` read, so it can update agy behind
   Manage CLIs. One way: run that probe in a kill-on-close job
   (`services::session_host::win::job` has one), so the updater ends with it.
+  2026-12-22: on Linux 1.6.1 the word `true` does hold `models` and a TUI
+  launch (`1` never did, and spawns now set `true`); 1.6.2's notes add `1` and
+  `on`. Re-check the Windows quota read with `true` on 1.6.2.
+
+### Antigravity: left open by the 1.6.x verification rounds
+
+- [ ] `agent_history`'s Antigravity roots lack `media_cas/` (new in 1.6.0): if a
+  conversation's images live there, an export leaves them out. Waited: the
+  folder stayed empty in every offline round; fill it once with a real picture
+  turn and look.
 
 ### Turn state from each CLI's own hooks — `docs/done/agent_tab_resume_plan.md` (follow-up run)
 

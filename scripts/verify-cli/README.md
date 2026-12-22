@@ -250,7 +250,7 @@ gives its usage.
   conversation. `signin.py <label> <bin> <cols> <rows>` reaches the sign-in
   link at a width. Copy `<bin>` into a directory you made read-only first:
   agy updates itself in place. On Windows a read-only flag does not stop
-  it, and `AGY_CLI_DISABLE_AUTO_UPDATE=1` does not cover `usage` and `models`:
+  it, and `AGY_CLI_DISABLE_AUTO_UPDATE` did not cover `usage` and `models` there:
   deny write and delete on the copy and its folder with `icacls` and check the
   copy's sha512 a few minutes after. `store.py <label> [<label>…]` reads `main.py`'s
   home the way the phone Chat does (`google_chat`'s queries and protobuf
@@ -287,6 +287,13 @@ gives its usage.
   `subagent.py <label> <bin> <port> [cols] [rows]` (1.6.1) holds a subagent with `STUB:SLOW` and prints the footer's
   `· 1 subagent · /agents` count at a width (run at 100, 60, 44), for `antigravityFooter`'s tail cut.
   `stub_gemini.py` forces the tool calls (`STUB:CALL <tool> <json>`).
+  `updater.py <label> <older-bin> <port> [secs]` (1.6.2) gives writable scratch
+  copies of an *older* release and prints which values of
+  `AGY_CLI_DISABLE_AUTO_UPDATE` kept each from replacing itself.
+  `ask.py <label> <bin> <port> [cols] [rows]` draws the `ask_question` dialog
+  with long choices (a short pane scrolls it since 1.6.2; re-check its
+  multi-select and `Write-in...` keys by hand) and a turn of
+  parallel `read_file` calls (`STUB:PAR`).
   `steps.py <label> <bin> <port> [cols]` forces an `update_steps` call and
   holds the turn, for the step checklist (1.5.16) above the input box, and
   writes the tool declarations to `decls.json`.

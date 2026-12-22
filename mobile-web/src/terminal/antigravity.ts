@@ -327,7 +327,13 @@ export function readAntigravityEffort(lines: readonly AntigravityLineLike[]): An
     const labelled = nextNonBlank(lines, index);
     if (labelled < 0) return null;
     const stops = lines[labelled].text.trim().split(/\s{2,}/u).map((label) => label.trim()).filter(Boolean);
-    if (stops.length !== marks.length) return null;
+    // Under about 46 columns a four-stop slider runs off the pane: the last
+    // label is cut (`xhi`, `x`), and narrower its stop is too. Only `xhigh`
+    // is ever a fourth stop.
+    const last = stops[stops.length - 1] ?? "";
+    const cut = last !== "xhigh" && "xhigh".startsWith(last) && last !== "";
+    if (cut) stops[stops.length - 1] = "xhigh";
+    if (stops.length !== marks.length && !(cut && stops.length === marks.length + 1)) return null;
     const noted = nextNonBlank(lines, labelled);
     const note = noted < 0 ? "" : lines[noted].text.trim();
     const about = note && !WINDOW_RANGE.test(note) && !KEY_HINT.test(note) && /\p{L}/u.test(note) ? note : undefined;

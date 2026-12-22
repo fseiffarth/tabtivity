@@ -333,10 +333,11 @@ fn autoupdate_off(bin: &str) -> &'static [(&'static str, &'static str)] {
         // the whole ~470 MB binary once its interval has passed, beside itself
         // in a folder the fence keeps read-only. Manage CLIs' Update is the way.
         "muse" => &[("MUSE_NO_AUTO_UPDATE", "1")],
-        // Named in the binary (1.5.11, 1.5.13, 1.5.14; no documentation). Without it a
-        // Windows copy marked read-only still replaced itself with the newest
-        // release on its first run (2026-11-20).
-        "agy" => &[("AGY_CLI_DISABLE_AUTO_UPDATE", "1")],
+        // Named in the binary (no documentation). Exactly `true`: up to 1.6.1
+        // any other value, `1` included, was ignored and a writable copy
+        // replaced itself (seen on Linux, 1.6.1, 2026-12-22); 1.6.2 takes `1`
+        // and `on` too.
+        "agy" => &[("AGY_CLI_DISABLE_AUTO_UPDATE", "true")],
         // A start that finds a newer release in its cache opens on "A new Vibe
         // release is available" with "Update now" selected, ahead of `--resume`
         // too: a prompt sent into the tab lands in that dialog (3.1.5, 3.2.0).
@@ -680,14 +681,14 @@ mod tests {
         assert!(env.is_empty());
         let mut env = std::collections::HashMap::new();
         apply_fence_env("/s/agents/install/AppData/Local/agy/bin/agy.exe", &mut env);
-        assert_eq!(env.get("AGY_CLI_DISABLE_AUTO_UPDATE").map(String::as_str), Some("1"));
+        assert_eq!(env.get("AGY_CLI_DISABLE_AUTO_UPDATE").map(String::as_str), Some("true"));
     }
 
     #[test]
     fn an_unfenced_spawn_switches_off_only_agys_updater() {
         let mut env = std::collections::HashMap::new();
         apply_unfenced_env(r"C:\s\agents\install\AppData\Local\agy\bin\agy.exe", &mut env);
-        assert_eq!(env.get("AGY_CLI_DISABLE_AUTO_UPDATE").map(String::as_str), Some("1"));
+        assert_eq!(env.get("AGY_CLI_DISABLE_AUTO_UPDATE").map(String::as_str), Some("true"));
         let mut env = std::collections::HashMap::from([("AGY_CLI_DISABLE_AUTO_UPDATE".to_string(), "0".to_string())]);
         apply_unfenced_env("agy", &mut env);
         assert_eq!(env.get("AGY_CLI_DISABLE_AUTO_UPDATE").map(String::as_str), Some("0"));

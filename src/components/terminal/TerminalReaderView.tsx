@@ -472,7 +472,9 @@ function LiveQuestion({ ptyId, live, subject, answered, failure, busy, onAnswer,
           );
         })}
       </div>
-      {question.options.some((option) => option.toggle)
+      {question.options.some((option) => option.input === "write-in")
+        ? <UntestedTag id="mobile.question.antigravity" />
+        : question.options.some((option) => option.toggle)
         ? <UntestedTag id="terminal.reader.toggleForm" />
         : question.options.some((option) => option.keys) && <UntestedTag id="terminal.reader.codexHooksPage" />}
       {!!question.hidden && <small className="terminal-reader-question-more">{t("terminal.reader.moreChoices")}</small>}

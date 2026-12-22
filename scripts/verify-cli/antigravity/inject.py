@@ -4,7 +4,7 @@
     -> tmp/verify-cli/antigravity/<label>/inject/ (result.txt, stub.jsonl, hook.log)
 
 NOT RUN YET (docs/tab_coordination_handoff.md): <bin> must be a copy in a
-read-only directory with AGY_CLI_DISABLE_AUTO_UPDATE=1 (agy.py says why), and
+read-only directory with AGY_CLI_DISABLE_AUTO_UPDATE=true (agy.py says why), and
 no copy of an installed binary was made for it.
 
 Offline, as `headless.py`: a scratch home, `stub_gemini.py` (dummy key),
@@ -52,7 +52,7 @@ def main():
     open(log, "w").close()
     stub = common.start_stub("stub_gemini.py", port, log)
     env = common.clean_environ(common.scratch_env(home, {
-        "AGY_CLI_DISABLE_AUTO_UPDATE": "1", "GEMINI_API_KEY": "dummy",
+        "AGY_CLI_DISABLE_AUTO_UPDATE": "true", "GEMINI_API_KEY": "dummy",
         "GOOGLE_GEMINI_BASE_URL": f"http://127.0.0.1:{port}"}))
     try:
         r = subprocess.run([binp, "-p", CALL, "--dangerously-skip-permissions"], cwd=work, env=env,

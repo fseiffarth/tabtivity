@@ -13,6 +13,7 @@ import {
   readAntigravityPicker,
 } from "../../../mobile-web/src/terminal/antigravity";
 import { readLiveQuestion } from "../../../mobile-web/src/terminal/liveDialog";
+import { answerRowKeys, freeTextRow, freeTextWrites } from "../../../mobile-web/src/terminal/selectPrompt";
 import { modelRowsOf, modelRowsStep, sameModelRows } from "../../../mobile-web/src/terminal/modelRows";
 import {
   readableScreen,
@@ -816,5 +817,117 @@ describe(`${BRAND.display} Mobile — Antigravity 1.5.28, the context indicator 
 
   it("still reads the footer's model and effort", () => {
     expect(sessionStatus(open, LABEL)).toEqual({ model: "Gemini 3.1 Pro", effort: "low" });
+  });
+});
+
+// Captured from 1.6.1 and 1.6.2 (Linux, the stub's `ask_question`,
+// `scripts/verify-cli/antigravity/ask.py`). agy wraps a long row at the pane's
+// edge onto column 0, with no hanging indent, on both; 1.6.2 also scrolls a
+// list taller than the pane under `↑ N more` / `↓ N more` rows. Read as
+// ordinary text, the wrap ended the run and the chat showed no question.
+describe(`${BRAND.display} Mobile — Antigravity 1.6.1 and 1.6.2, rows wrapped to the pane's edge`, () => {
+  const labels = (rows: string[], columns: number) => {
+    const screen = capturedScreen(rows);
+    const prompt = readLiveQuestion(screen, screen, LABEL, columns);
+    return { rows: prompt?.options.map((o) => `${o.number} ${o.label}`), current: prompt?.current, hidden: prompt?.hidden };
+  };
+  const choice = (n: number) => `${n} Choice ${n}: keep the reader as it is and add one more fallback row for width ${n * 10}`;
+  const two = (n: number, mark = " ") => [`${mark} ${n}. Choice ${n}: keep the reader as it is and`, `add one more fallback row for width ${n * 10}`];
+
+  it("reads the choices of a question whole", () => {
+    const rows = [1, 2, 3].flatMap((n) => [
+      `${n === 2 ? ">" : " "} ${n}. Choice ${n}: keep the reader as it is and add one more fallback row for width`,
+      `${n * 10}`,
+    ]);
+    expect(labels(["Question 1/2: Which way?", "", ...rows, "  4. Write-in...", "", "  ↑/↓ Navigate · → Next · enter Select · esc Skip"], 80))
+      .toEqual({ rows: [choice(1), choice(2), choice(3), "4 Write-in..."], current: 1, hidden: undefined });
+  });
+
+  it("reads the top of 1.6.2's scrolled list, and the rows under it as hidden", () => {
+    expect(labels(["reader go when the pane is narrow?", "", ...two(1, ">"), ...two(2), ...two(3), ...two(4), "  ↓ 5 more", "", "  ↑/↓ Navigate · → Next · enter Select · esc"], 44))
+      .toEqual({ rows: [1, 2, 3, 4].map(choice), current: 0, hidden: 5 });
+  });
+
+  it("reads a slice from the middle of it", () => {
+    expect(labels(["reader go when the pane is narrow?", "", "  ↑ 4 more", ...two(5), ...two(6), ...two(7, ">"), "  ↓ 2 more", "", "  ↑/↓ Navigate · → Next · enter Select · esc"], 44))
+      .toEqual({ rows: [5, 6, 7].map(choice), current: 2, hidden: 6 });
+  });
+
+  it("keeps the rows of an approval under one that wraps", () => {
+    const screen = [
+      "Run this command?",
+      "> 1. Yes, run command",
+      "  2. Yes, and always allow in this conversation for commands that start with 'echo approved >",
+      "approved.out'",
+      "  3. No, cancel",
+      "  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command",
+    ];
+    expect(labels(screen, 100).rows).toEqual([
+      "1 Yes, run command",
+      "2 Yes, and always allow in this conversation for commands that start with 'echo approved > approved.out'",
+      "3 No, cancel",
+    ]);
+  });
+});
+
+// Captured from 1.6.2 at 44 and 42 columns (`main.py`, `queued.py`): the
+// four-stop slider runs off the pane, its last label cut and, a column or two
+// narrower, its stop too.
+describe(`${BRAND.display} Mobile — Antigravity 1.6.2, a four-stop slider cut by the pane`, () => {
+  const read = (slider: string, labels: string) => readAntigravityEffort(capturedScreen([slider, labels, "Keyboard: ↑/↓ Navigate  ←/→ Effort", "  enter Select  esc Go Back"]));
+  const all = { stops: [{ label: "low" }, { label: "medium" }, { label: "high" }, { label: "xhigh" }], current: 2 };
+
+  it("completes the cut last label", () => {
+    expect(read("  Effort  ◂     ●━━━━━━━━●━━━━━━━━◉────────○", "               low    medium    high     xhi")).toEqual(all);
+  });
+
+  it("keeps the slider when the last stop is off the pane", () => {
+    expect(read("  Effort  ◂     ●━━━━━━━━●━━━━━━━━◉───────", "               low    medium    high     x")).toEqual(all);
+  });
+
+  it("still reads nothing where the labels do not fit the stops otherwise", () => {
+    expect(read("  Effort  ◂     ●━━━━━━━━●━━━━━━━━◉───────", "               low    medium    high     more")).toBeNull();
+  });
+});
+
+// Captured from 1.6.2 (Linux, `ask_question` with `is_multi_select`); 1.6.1
+// draws the same rows and hints. Space ticks, Enter on a box sends the
+// question, Enter on `Write-in...` opens `Your answer:`.
+describe(`${BRAND.display} Mobile — Antigravity 1.6.2, its question's keys`, () => {
+  const UP = "\u001b[A";
+  const DOWN = "\u001b[B";
+  const multi = (mark: number, hint: string) => capturedScreen([
+    "Question 1/2: Which checks?",
+    ...["[x] unit tests", "[ ] type check", "[ ] lint", "Write-in..."].map((label, at) => `${at === mark ? ">" : " "} ${at + 1}. ${label}`),
+    "",
+    `  ↑/↓ Navigate · → Next · space Toggle · enter ${hint} · esc Skip`,
+  ]);
+  const read = (screen: ReadableLine[]) => readLiveQuestion(screen, screen, LABEL, 80)!;
+
+  it("ticks a box with Space and sends on a row of its own", () => {
+    const prompt = read(multi(0, "Submit"));
+    expect(prompt.options.map((o) => o.label)).toEqual(["[x] unit tests", "[ ] type check", "[ ] lint", "Write-in...", "Submit"]);
+    expect(answerRowKeys(prompt, prompt.options[2])).toEqual([DOWN, DOWN, " "]);
+    expect(answerRowKeys(prompt, prompt.options[4])).toEqual(["\r"]);
+  });
+
+  it("walks off Write-in... before it sends", () => {
+    const prompt = read(multi(3, "Write-in"));
+    expect(answerRowKeys(prompt, prompt.options[4])).toEqual([UP, UP, UP, "\r"]);
+  });
+
+  it("reads the hint a 44-column pane cuts short", () => {
+    const screen = capturedScreen(["> 1. [ ] unit tests", "  2. [ ] type check", "  3. Write-in...", "", "  ↑/↓ Navigate · ← Back · space Toggle · ent"]);
+    const prompt = read(screen);
+    expect(prompt.options.map((o) => o.label)).toEqual(["[ ] unit tests", "[ ] type check", "Write-in...", "Submit"]);
+    expect(answerRowKeys(prompt, prompt.options[0])).toEqual([" "]);
+  });
+
+  it("opens the write-in field before it types the words", () => {
+    const screen = capturedScreen(["Question 1/1: Ship it?", "> 1. yes", "  2. no", "  3. Write-in...", "  ↑/↓ Navigate · enter Select · esc Skip"]);
+    const prompt = read(screen);
+    expect(freeTextRow(prompt.options[2])).toBe(true);
+    expect(freeTextWrites(prompt.current, prompt.options[2], "later")).toEqual([DOWN, DOWN, "\r", "later", "\r"]);
+    expect(answerRowKeys(prompt, prompt.options[1])).toEqual([DOWN, "\r"]);
   });
 });
