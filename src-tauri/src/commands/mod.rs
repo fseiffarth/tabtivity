@@ -25,6 +25,7 @@ pub mod format;
 pub mod fs;
 pub mod fs_watch;
 pub mod git;
+pub mod git_autopilot;
 pub mod git_fork;
 pub mod git_hosting;
 pub mod git_peer;

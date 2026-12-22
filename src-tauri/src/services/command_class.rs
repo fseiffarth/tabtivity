@@ -1042,6 +1042,12 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("git_push_mcp_clear", Core),
     ("git_push_mcp_decide", Core),
     ("git_push_mcp_proposals", Core),
+    // commands/git_autopilot.rs
+    ("git_autopilot_get", Core),
+    ("git_autopilot_set", Core),
+    ("git_ci_watch_cancel", Core),
+    ("git_ci_watch_wake_claim", Core),
+    ("git_ci_watches", Core),
     ("help_read", Core),
     ("help_search", Core),
     ("help_topics", Core),

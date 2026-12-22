@@ -3,7 +3,11 @@
 
 // Bounded local git runs: FIFO pre-check + timeout that reaps the subtree (#2349).
 pub mod git_bounded;
+// Which finished CI runs wake which tab, and the "Fix CI while I'm away" switch.
+pub mod ci_watch;
 pub mod git_ci;
+// api.github.com from the host, behind a seam tests can fake.
+pub mod github_api;
 pub mod git_credentials;
 // The `.git` control files a sandbox keeps its occupant from writing (#158);
 // back in this crate since #2347 gave it `home_io`.
@@ -16,6 +20,8 @@ pub mod git_hosting;
 // unpublished-`master` rename that runs just before a publish.
 pub mod git_init;
 pub mod git_peer;
+// Pull requests: reads, what a new one or a comment would post, the posting.
+pub mod git_pr;
 pub mod git_release;
 // `git worktree list --porcelain` parsed into `Worktree` rows.
 pub mod git_worktrees;

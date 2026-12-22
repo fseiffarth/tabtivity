@@ -136,15 +136,16 @@ pub fn suggest_tag(dir: &Path, head: &str) -> (String, Option<String>) {
 }
 
 /// The checked-out branch, its same-named upstream and URL, and its tip —
-/// everything a release is decided on, read locally.
-fn local_target(dir: &Path, need_token: bool, auth: &GitAuth) -> Result<(String, String, String, String, String), Failure> {
+/// everything a release (or a pull request, `git_pr`) is decided on, read
+/// locally.
+pub(crate) fn local_target(dir: &Path, need_token: bool, auth: &GitAuth) -> Result<(String, String, String, String, String), Failure> {
     let branch = git(dir, &["symbolic-ref", "--short", "-q", "HEAD"]).ok().filter(|b| !b.is_empty())
-        .ok_or_else(|| Failure::new(Category::NotCheckedOut, "HEAD is detached; check out the branch to release from first."))?;
+        .ok_or_else(|| Failure::new(Category::NotCheckedOut, "HEAD is detached; check out the branch first."))?;
     let remote = git(dir, &["config", "--get", &format!("branch.{branch}.remote")]).ok().filter(|s| !s.is_empty())
         .ok_or_else(|| Failure::new(Category::NoUpstream, format!("'{branch}' has no upstream; push it once first.")))?;
     let merge = git(dir, &["config", "--get", &format!("branch.{branch}.merge")]).unwrap_or_default();
     if merge != format!("refs/heads/{branch}") {
-        return Err(Failure::new(Category::NoUpstream, format!("'{branch}' tracks a differently named remote branch; release from a branch with a same-named upstream.")));
+        return Err(Failure::new(Category::NoUpstream, format!("'{branch}' tracks a differently named remote branch; only a branch with a same-named upstream can be used.")));
     }
     if repo_rewrites_urls(dir) {
         return Err(Failure::new(Category::UrlRewritten, "The repo's own git config rewrites URLs (url.*.insteadOf), so the destination cannot be pinned; remove that setting from .git/config."));

@@ -20,7 +20,9 @@ setting, so the agent can tell the user where to turn it on.
 Tools: `git_push_status` (read-only), `git_push { branch?, note? }`,
 `git_push_cancel { id }`, `git_release { tag?, note? }` (below), and the
 read-only CI reads `ci_runs`, `ci_run`, `ci_security_alerts`,
-`ci_dependabot_alerts` (below). No
+`ci_dependabot_alerts` (below), the pull-request tools `pr_list`, `pr_view`,
+`pr_create`, `pr_comment` (§ Pull requests) and `ci_watch` / `ci_unwatch`
+(§ Fix CI while I'm away). No
 remote, URL, refspec or force selector
 exists. Every failure is a normal tool result with a fixed `category`, one
 `message` saying what to do next, capped and redacted `output`, and `state`.
@@ -229,8 +231,81 @@ the git bar (`ProjectFilesView`) and the Agents view. Everything carries the
   (no UI lists or removes them yet). A tab whose project had no repo at
   spawn — or whose user ran `git init` after it started — gets
   `repo_changed` for push, release and CI until it is restarted.
+- Watches, like proposals, are lost on restart. A notice the window already
+  queued is delivered even if the switch goes off before the tab is idle.
+- An unattended push can change what a workflow with a bare `on: push` runs
+  with the repo's CI secrets, as at Apply.
+- `pr_view` reads one page of reviews (100): on a longer pull request the
+  "last 10" are of the first hundred. The compare behind a new pull-request
+  card lists at most 250 commits and 300 files.
+- The CI-read budget also counts `ci_watch`; the poller's own requests are
+  outside it.
 - Out of v1: phone approval cards, remote/mirror projects, creating remote
   branches, other forges' token quirks, a typed outcome notice.
+
+## Pull requests (`services::git_pr`, `git_push_mcp::pr`)
+
+The repo is the CI reads' one (`ci_target`: confirmed push repo or allowed on
+an "Allow CI" card, which covers pull requests too); never an argument. The
+head is always `<owner>:<checked-out branch>`.
+
+- Reads work at every level and share the 60/h CI budget. `pr_list
+  { state?, limit? }`; `pr_view { number }`: description, checks on the head,
+  the last 10 reviews, 15 review comments and 15 comments, 2 KB a text and
+  16 KB in all (newest first), each with its author and labelled as other
+  people's data.
+- `pr_create { title, body?, base?, draft?, note? }` and `pr_comment
+  { number, body, note? }`: `level_off` / card / at once, as pushes. Title
+  256, body 20 000, comment 8 000 characters. A token shape refuses
+  (`secret_in_text`). Ten writes per tab per hour, apart from pushes; the
+  two-pending limit is shared.
+- `pr_create` needs the branch's remote tip to equal the local one
+  (`not_pushed`), a base that exists and differs (default: GitHub's default
+  branch), something to merge (`no_commits`) and none open already
+  (`pr_exists`, with `prNumber` / `prUrl`). Commits and files on the card come
+  from GitHub's compare.
+- **Always a card**, even at Apply: base default/`main`/`master`/protected
+  (the project's list or GitHub's), a repo only CI-allowed, @mentions, links
+  into another repository, a line starting with `/`; and for comments, a
+  fork's pull request or one the token's user did not write.
+- **Binding.** A pull-request card holds repo, head branch and SHA, base and
+  the text; a comment card the PR number, its head SHA and the text. Approval
+  reads them again (`stale_approval`, `pr_not_open`, `pr_exists`,
+  `ci_repo_unconfirmed`) and posts the stored text unchanged. An opened pull
+  request or posted comment ends `pushed`.
+- A newer pull-request card replaces the tab's (and the branch's) older one; a
+  comment card only the tab's on the same pull request; a push that moves the
+  branch dismisses its pending pull-request card.
+- Endpoints and fine-grained permissions: reads need Pull requests: Read (and
+  Checks: Read for the checks), `pr_create` Pull requests: Read and write plus
+  Contents: Read, `pr_comment` posts to the issues endpoint with Pull
+  requests: Read and write (not verified against GitHub that Issues: write is
+  not needed as well).
+
+## Fix CI while I'm away (`services::ci_watch`)
+
+A per-project switch, off by default: `git_autopilot_until` in the trusted
+`projects.json` entry (never `project.json`, never in a bundle), at most 24 h
+ahead, off by itself after that. Commands `git_autopilot_get/set`,
+`git_ci_watches`, `git_ci_watch_cancel`, `git_ci_watch_wake_claim`. While on:
+
+- `git_push` at Propose runs as Apply. Everything that always cards still
+  does (default, `main`, `master`, workflow-named branches, a first push to a
+  URL), protected branches stay refused, releases and pull requests follow
+  their own rules, Off stays off.
+- `ci_watch { run? }` watches a run (default: the newest unfinished one of the
+  checked-out tip, else its newest): `watching`, or `completed` when it is
+  already over (nothing watched), `no_run`, `watch_limit`, `autopilot_off`,
+  `window_required`. `ci_unwatch { run }` drops it.
+- One thread polls each watch every 3 minutes; the run's `completed` status
+  owes the tab one notice, the constant `ci_watch::NOTICE`, which the window
+  claims and queues through `queuePromptForTab`'s idle gate. Nothing from
+  GitHub is in it.
+- Two watches per tab, six hours each; six notices per tab per local day; one
+  unanswered at a time (answered by the tab's next `ci_runs` / `ci_run`, a
+  respawn, or six hours). A closed or exited tab, or the switch going off,
+  drops watches and pending notices. Rows are kept a day for the morning
+  review.
 
 ## Releases (`services::git_release`)
 
@@ -362,3 +437,17 @@ the app.
     Press Allow and ask again: the runs come back. In a folder with no repo
     at tab start, `git init` from the tab and ask for `ci_runs` or a push:
     expect `repo_changed`; restart the tab and it works.
+12. Pull request, Propose: on a pushed feature branch ask for a pull request
+    into `main`. A card shows title, head → base, the plain-text body, commits
+    and files; Open PR opens it. Ask again: `pr_exists`.
+13. Set Apply and ask for one into another feature branch: it opens without a
+    card. Ask for one whose text mentions `@someone`: a card.
+14. `pr_comment` on your own same-repo pull request at Apply posts directly;
+    on a fork's or someone else's it cards. Push to the branch before
+    pressing Post: `stale_approval`.
+15. `pr_list` / `pr_view` with a token lacking Pull requests: Read answers
+    `not_available` naming the permission.
+16. Turn on "Fix CI while I'm away"; at Propose, ask for a fix push to a
+    feature branch (no card) and `ci_watch`. When the run ends the tab gets
+    the fixed notice once. Turn the switch off: `ci_watch` answers
+    `autopilot_off` and the watches read dropped.
