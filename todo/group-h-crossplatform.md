@@ -1362,6 +1362,58 @@ Open gaps that are *not* decided: item 2442 (audit of 2026-11-12).
         not stated on the page; a write-up of 0.125 reads `file` from source),
         so `.codex/auth.json` stands. Check on a Mac: `ls ~/.cursor
         ~/.config/cursor` after `cursor-agent login`.
+    - [ ] **2442ae — agent installers on a Mac.** Install and update from
+      Manage CLIs: SWE-agent, mini-SWE-agent. Kiro shows no install button and
+      a copy you installed yourself still opens. With an old nodejs.org Node,
+      the Node button clears the "too old" notice.
+      - [ ] 🖐️ Manual test
+        - [ ] ✅ Works on macOS
+        - [ ] ❌ Doesn't work on macOS
+    - [ ] **2442af — Ollama upgrade and restart.** Homebrew's formula: the
+      update button runs `brew upgrade ollama`, a `brew services` server
+      restarts. With Ollama's own app serving, Restart brings that app back and
+      quitting leaves it running.
+      - [ ] 🖐️ Manual test
+        - [ ] ✅ Works on macOS
+        - [ ] ❌ Doesn't work on macOS
+        - [ ] ✅ Works on Windows
+        - [ ] ❌ Doesn't work on Windows
+    - [ ] **2442ag — OpenVPN one-click install.** Without openvpn, Install
+      OpenVPN, then Re-check clears the warning. On an Intel Mac without brew
+      the tab names the official route; a Rosetta terminal still gets brew.
+      - [ ] 🖐️ Manual test
+        - [ ] ✅ Works on Linux (X11)
+        - [ ] ❌ Doesn't work on Linux (X11)
+        - [ ] ✅ Works on Linux (Wayland)
+        - [ ] ❌ Doesn't work on Linux (Wayland)
+        - [ ] ✅ Works on Windows
+        - [ ] ❌ Doesn't work on Windows
+        - [ ] ✅ Works on macOS
+        - [ ] ❌ Doesn't work on macOS
+    - [ ] **2442ah — phone helper restart.** Enable Mobile twice in a row: the
+      helper comes up both times (`launchctl bootstrap` after `bootout`).
+      - [ ] 🖐️ Manual test
+        - [ ] ✅ Works on macOS
+        - [ ] ❌ Doesn't work on macOS
+    - [ ] **2442ai — installers and the Windows user `Path`.** Install Codex, Grok,
+      Droid: `HKCU\Environment\Path` holds no install-home entry,
+      `%USERPROFILE%\…\WindowsApps` is intact and the type is still
+      `REG_EXPAND_SZ`. Goose, Kimi and mini-SWE-agent finish without a terminal.
+      - [ ] 🖐️ Manual test
+        - [ ] ✅ Works on Windows
+        - [ ] ❌ Doesn't work on Windows
+    - [ ] **2442aj — .deb update and snap restart.** Settings → Updates installs the
+      .deb in a terminal tab; a snap Ollama restarts from the panel.
+      - [ ] 🖐️ Manual test
+        - [ ] ✅ Works on Linux (X11)
+        - [ ] ❌ Doesn't work on Linux (X11)
+        - [ ] ✅ Works on Linux (Wayland)
+        - [ ] ❌ Doesn't work on Linux (Wayland)
+    - [ ] **2442ak — ad-hoc signed `.dmg`.** The `.dmg` of a `mac-installs` run opens
+      after Privacy & Security → Open Anyway and never reads as "damaged".
+      - [ ] 🖐️ Manual test
+        - [ ] ✅ Works on macOS
+        - [ ] ❌ Doesn't work on macOS
 
 254. **The bare Super key belongs to the desktop, not to the OS.** ✅ Fixed
     2026-09-07, ⚠️ untested live. `useKeyboard` gated its lone Meta/Super panel
