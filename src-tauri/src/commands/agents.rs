@@ -15,6 +15,7 @@ use crate::tauri_host::Ctx;
 
 mod daily_check;
 use crate::services::agent_registry::{install_cmd_for, remote_spec, require_installer};
+mod live_install;
 pub use daily_check::start_daily_update_check;
 
 // The registry and its lookups/probes live in `services::agent_registry` (S5);

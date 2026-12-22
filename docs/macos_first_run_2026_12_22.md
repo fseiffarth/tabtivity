@@ -129,10 +129,70 @@ Then start it **from Finder**, on one screen:
     presenter: open slides, Next screen, Swap screens.
 26. VPN: connect, a wrong password, disconnect. VM: boot and open a shell.
 
+26a. Manage CLIs → Update on Claude and on one npm CLI (Codex or Cline): the
+    run ends without an error and a new tab shows the new version.
+26b. Ollama, on a Mac without it: install from the local models menu (it needs
+    an administrator account; a password prompt has no terminal to appear in),
+    then "Check for updates" and, when one is offered, the upgrade.
+26c. Ollama from Homebrew (Apple Silicon, `brew install ollama` first): the
+    offered upgrade updates that copy (`ollama --version` in the app changes)
+    and puts no second Ollama.app into /Applications.
+26d. Phone helper: update the app with Mobile on, then check that the phone
+    still connects and shows the new version (the helper is the new build).
+
 Keep this open in Terminal to see what the sandbox refuses:
 `log stream --style compact --predicate 'eventMessage CONTAINS "deny("'`
 
-## 5. Not checked by anyone
+## 5. Installers and a test .dmg in CI (`mac-installs`)
+
+`.github/workflows/mac-installs.yml` runs the real vendor installers on macOS
+runners (arm64 and Intel) through the app's install path, its Apple sandbox and
+its version probe, then Update. One table row per CLI in the run's summary
+page; a failed CLI turns the job red, and one with no installer on macOS reads
+"not offered". Nothing waits for it.
+
+Start it:
+
+- **Before the workflow is on `main`:** push the commit to the branch
+  `ci/mac-installs` (`git push origin HEAD:ci/mac-installs`; force it for a
+  later try). Every CLI, both Macs, Ollama included.
+- **Once it is on `main`:** Actions → mac-installs → Run workflow, choosing the
+  branch, the CLIs (registry ids, comma separated), the Macs, Ollama and the
+  .dmg.
+  Start it from a branch other than `main`: a third-party script that took over
+  the runner could write caches, and `main`'s are restored by every branch.
+
+**The test .dmg.** A separate job builds what `package-macos` builds on `main`
+(universal, ad-hoc signed) and runs the same signature check
+(`scripts/check-mac-signature.sh`). It is not a release: the updater and
+`release.yml` never see it. To try it:
+
+1. Open the run (Actions → mac-installs → the run), scroll to **Artifacts** and
+   download `untested-mac-dmg-<commit>`. It needs a GitHub sign-in and is kept
+   for 7 days.
+2. GitHub wraps it in a `.zip`: unpack that, open the `.dmg`, drag the app to
+   Applications (it replaces an installed one).
+3. macOS blocks the first start: System Settings → Privacy & Security → **Open
+   Anyway** (or step 6 of section 4).
+
+The job restores `package-macos`'s build cache and saves none. With a hit expect
+about an hour (that job took 67 minutes warm, 2026-12-12); after a toolchain
+change or an evicted cache it is a cold build of well over 90 minutes, under the
+same 160-minute limit.
+
+The installer jobs do not cover:
+
+- the window: progress lines, the buttons, the fallback terminal tab;
+- signing in, or running an agent tab (only `--version`);
+- a Mac with the user's own setup: the runner has passwordless `sudo` (the
+  Ollama installer's `sudo ln` succeeds there and cannot without a terminal on
+  a real Mac), Command Line Tools, Xcode and Homebrew are preinstalled, Node
+  comes from the CI setup, and the app is not started from Finder (the `PATH`
+  is only made to look like it);
+- the desktop build (it uses the daemon's build of the same code), macOS
+  versions older than the runners', uninstall, and the phone helper.
+
+## 6. Not checked by anyone
 
 Mail, calendar and contacts beyond attachments; OpenPGP; 3D models, notebooks,
 `.odt` and diff viewers; SyncTeX; push notifications and phone tool screens;

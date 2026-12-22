@@ -1,0 +1,206 @@
+name: mac-installs
+
+# A diagnostic, not a gate. Two independent parts: `installs` runs the real
+# vendor installers on real Macs, through the app's own install path and its
+# Apple sandbox, one table row per CLI in the run's summary; `dmg` builds the
+# .dmg package-macos would, to try before a release. Harness: src-tauri/src/commands/agents/live_install.rs; how to
+# start it and what it does not cover: docs/macos_first_run_2026_12_22.md.
+# Nothing waits for it, and ordinary pushes never start it: by hand once this
+# file is on main (GitHub offers a manual start only then), or by pushing the
+# branch ci/mac-installs, which ci-cd.yml leaves out.
+# A CLI that fails turns its job red.
+#
+# `installs` runs third-party scripts at their newest version, so: a read-only
+# token, no secrets, no checkout credentials, no cache written or restored
+# there. `dmg` runs none of them, and only restores package-macos's cache.
+on:
+  workflow_dispatch:
+    inputs:
+      clis:
+        description: 'Agent CLI ids, comma separated ("all" or "none")'
+        type: string
+        default: all
+      runner:
+        description: Which Macs
+        type: choice
+        options: [both, arm64, intel]
+        default: both
+      ollama:
+        description: Also install Ollama (the app; Homebrew's formula on arm64)
+        type: boolean
+        default: true
+      dmg:
+        description: Also build a .dmg to download and try
+        type: boolean
+        default: true
+  push:
+    branches: [ci/mac-installs]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-installs-${{ github.ref }}
+  cancel-in-progress: true
+
+# The `dmg` job's cache key hashes the CARGO_* and RUST* variables: these two
+# match ci-cd.yml's, and a job's own variables stay in that job.
+env:
+  CARGO_TERM_COLOR: always
+  RUST_TOOLCHAIN: "1.99.0"
+
+jobs:
+  installs:
+    name: installs (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # A push has no inputs: both.
+        runner: ${{ fromJSON(inputs.runner == 'arm64' && '["macos-26"]' || inputs.runner == 'intel' && '["macos-15-intel"]' || '["macos-26","macos-15-intel"]') }}
+    runs-on: ${{ matrix.runner }}
+    # The build, then every CLI in turn; each step of a CLI has its own limit
+    # in the harness (15 minutes).
+    timeout-minutes: 330
+    env:
+      CARGO_INCREMENTAL: "0"
+      # No debug info: less memory and disk for the one compile.
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      # The harness's own guard: without it the ignored test installs nothing.
+      LIVE_INSTALL: "1"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      # The version rust-toolchain.toml pins.
+      - name: Setup Rust
+        run: rustup toolchain install
+
+      # The daemon's build of the library (no Tauri, no webview, no speech):
+      # the install path and the sandbox are the same code, at a fraction of
+      # the desktop build's time and memory.
+      - name: Build the harness
+        timeout-minutes: 90
+        run: cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --lib --no-run
+
+      - name: Agent CLIs
+        id: clis
+        if: ${{ github.event_name == 'push' || inputs.clis != 'none' }}
+        env:
+          LIVE_INSTALL_CLIS: ${{ inputs.clis }}
+        run: |
+          # The PATH of an app started from Finder, plus Node: what else it
+          # finds is up to the app.
+          LIVE_INSTALL_PATH="$(dirname "$(command -v node)"):/usr/bin:/bin:/usr/sbin:/sbin"
+          export LIVE_INSTALL_PATH
+          cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --lib -- \
+            --ignored --exact --nocapture commands::agents::live_install::live_installers
+
+      # Before the app's own installer, which needs a machine without Ollama.
+      - name: Ollama from Homebrew's formula
+        if: ${{ !cancelled() && runner.arch == 'ARM64' && (github.event_name == 'push' || inputs.ollama) }}
+        timeout-minutes: 45
+        env:
+          LIVE_INSTALL_CLIS: none
+          LIVE_INSTALL_OLLAMA: brew
+        run: |
+          export LIVE_INSTALL_PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+          cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --lib -- \
+            --ignored --exact --nocapture commands::agents::live_install::live_installers
+
+      - name: Ollama, the app's installer
+        if: ${{ !cancelled() && (github.event_name == 'push' || inputs.ollama) }}
+        timeout-minutes: 45
+        env:
+          LIVE_INSTALL_CLIS: none
+          LIVE_INSTALL_OLLAMA: app
+        run: |
+          # Take away whatever the image or the step above left.
+          pkill -x ollama || true
+          pkill -x Ollama || true
+          if brew list --formula ollama >/dev/null 2>&1; then brew uninstall --force ollama; fi
+          sudo rm -rf /Applications/Ollama.app
+          sudo rm -f /usr/local/bin/ollama
+          export LIVE_INSTALL_PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+          cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --lib -- \
+            --ignored --exact --nocapture commands::agents::live_install::live_installers
+
+  # What ci-cd.yml's package-macos builds, step for step, on a runner of its
+  # own where no vendor installer ever runs. release.yml takes artifacts only
+  # from ci-cd runs on main: it never sees this one.
+  dmg:
+    name: dmg (for testing, not a release)
+    if: ${{ github.event_name == 'push' || inputs.dmg }}
+    runs-on: macos-26
+    # package-macos's limits: a build with no cache takes over 90 minutes.
+    timeout-minutes: 160
+    env:
+      # ci-cd.yml's: speech recognition must not be tuned to the runner's CPU.
+      GGML_NATIVE: "OFF"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: x86_64-apple-darwin,aarch64-apple-darwin
+
+      - name: The toolchain is the pinned one
+        run: grep -qx "channel = \"$RUST_TOOLCHAIN\"" rust-toolchain.toml
+
+      # package-macos's cache (its key is its job id), restored and never
+      # written.
+      - name: Rust cache
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: . -> target
+          shared-key: package-macos
+          save-if: false
+
+      - name: Install frontend dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Build release bundles
+        timeout-minutes: 140
+        run: npm run tauri:build -- --bundles dmg --target universal-apple-darwin --features voice-metal
+
+      - name: Rename universal DMG
+        run: |
+          . scripts/lib/brand.sh
+          dmg="$(find src-tauri/target target -path '*/universal-apple-darwin/release/bundle/dmg/*.dmg' -print -quit 2>/dev/null || true)"
+          test -n "$dmg"
+          version="$(node -p "require('./package.json').version")"
+          target="$(dirname "$dmg")/${APP_DISPLAY}_${version}_universal.dmg"
+          [ "$dmg" = "$target" ] || mv "$dmg" "$target"
+
+      - name: Check the app's signature
+        run: bash scripts/check-mac-signature.sh
+
+      - name: Upload DMG
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: untested-mac-dmg-${{ github.sha }}
+          path: |
+            src-tauri/target/universal-apple-darwin/release/bundle/dmg/*universal.dmg
+            target/universal-apple-darwin/release/bundle/dmg/*universal.dmg
+          if-no-files-found: error
+          retention-days: 7

@@ -12,7 +12,7 @@ name: ci-cd
 # here; the jobs that `need` them skip with them.
 on:
   push:
-    branches: ['**', '!dependabot/**']
+    branches: ['**', '!dependabot/**', '!ci/mac-installs']
   pull_request:
   workflow_dispatch:
 
