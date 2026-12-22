@@ -52,6 +52,8 @@ describe("Mac keyboard (2442x)", () => {
     expect(forPlatformKeys("Ctrl + / Ctrl − zoom, Ctrl 0 resets")).toBe("⌘ + / ⌘ − zoom, ⌘ 0 resets");
     expect(forPlatformKeys("Ctrl+B", false)).toBe("Ctrl+B");
     expect(forPlatformKeys("Controls")).toBe("Controls");
+    expect(forPlatformKeys("Fullscreen (F11)")).toBe("Fullscreen (⌃⌘F)");
+    expect(forPlatformKeys("Fullscreen (F11)", false)).toBe("Fullscreen (F11)");
   });
 
   // Ctrl+C in a terminal interrupts the running program on a Mac too (⌘C

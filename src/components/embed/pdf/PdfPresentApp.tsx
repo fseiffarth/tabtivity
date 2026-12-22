@@ -33,6 +33,7 @@ import { loadPdf } from "../../../lib/viewers/pdfLoad";
 import { fileMtime, readFileBytes } from "../../../lib/files/fileAccess";
 import { useDiskReloadPoll } from "../../../lib/useDiskReloadPoll";
 import { useT } from "../../../lib/i18n";
+import { forPlatformKeys } from "../../../lib/shortcuts/shortcuts";
 import { basename } from "../../../lib/paths";
 import { osFullscreenChord } from "../../../lib/shortcuts/shortcutHint";
 import { storageKey } from "../../../lib/brand";
@@ -414,7 +415,7 @@ export function PdfPresentApp({ label, inline }: PdfPresentAppProps) {
           {page} / {count}
         </div>
       )}
-      {painted && hint && <div className="pdf-present-hint">{t("pdfPresent.keyHint")}</div>}
+      {painted && hint && <div className="pdf-present-hint">{forPlatformKeys(t("pdfPresent.keyHint"))}</div>}
       {painted && count > 0 && barShown && (
         <PdfPresentBar
           fileName={basename(path)}

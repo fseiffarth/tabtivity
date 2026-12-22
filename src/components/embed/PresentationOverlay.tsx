@@ -670,6 +670,8 @@ export function PresentationOverlay({ mirrorTo, resetKey, onZoom }: Presentation
     if (!armed) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      // Unhandled, macOS takes the window out of fullscreen.
+      e.preventDefault();
       if (toolRef.current !== "off") setTool("off");
       else clearBoxes();
     };

@@ -262,7 +262,10 @@ export function DeckPresenter({
     const onKey = (e: KeyboardEvent) => {
       // A chord belongs to the shell (Ctrl+0 resets zoom, it does not type a goto).
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      const cmd = presenterKey(e.key, { ...keyCtxRef.current, toolArmed: isToolArmed() });
+      const toolArmed = isToolArmed();
+      const cmd = presenterKey(e.key, { ...keyCtxRef.current, toolArmed });
+      // Declined for the armed tool is still taken: else macOS leaves fullscreen.
+      if (!cmd && toolArmed && e.key === "Escape") e.preventDefault();
       if (!cmd) return;
       if (cmd.kind !== "typed") e.preventDefault();
       run(cmd);

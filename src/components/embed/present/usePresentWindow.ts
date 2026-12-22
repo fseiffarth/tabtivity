@@ -22,6 +22,12 @@ import { availableMonitors, getCurrentWindow } from "@tauri-apps/api/window";
 import { useSettingsStore } from "../../../stores/settings";
 import { subscribeTauri, useTauriListener } from "../../../hooks/useTauriListener";
 import { useCrossWindowAppearance } from "../../../hooks/useCrossWindowAppearance";
+import {
+  isMacFullscreenChord,
+  isPresentFullscreen,
+  leaveSimpleFullscreen,
+  setPresentFullscreen,
+} from "./presentFullscreen";
 
 export interface PresentWindowOptions {
   /** Assumed until the first read lands: the PDF window opens as a takeover,
@@ -94,12 +100,12 @@ export function usePresentWindow({
     let seen = 0;
     const sync = async () => {
       try {
-        const [fs, count] = await Promise.all([win.isFullscreen(), countScreens()]);
+        const [fs, count] = await Promise.all([isPresentFullscreen(win), countScreens()]);
         const before = seen;
         if (count) seen = count;
         let now = fs;
         if (fs && leaveOnUnplugRef.current && unpluggedToOne(before, count)) {
-          await win.setFullscreen(false);
+          await setPresentFullscreen(win, false);
           now = false;
         }
         if (!live) return;
@@ -126,23 +132,38 @@ export function usePresentWindow({
   }, [overlay]);
 
   const setFullscreen = useCallback(async (on: boolean) => {
-    await getCurrentWindow().setFullscreen(on).catch(() => {});
+    await setPresentFullscreen(getCurrentWindow(), on).catch(() => {});
     setFullscreenState(on);
   }, []);
 
   const toggleFullscreen = useCallback(() => {
     void (async () => {
-      const fs = await getCurrentWindow().isFullscreen().catch(() => false);
+      const fs = await isPresentFullscreen(getCurrentWindow()).catch(() => false);
       await setFullscreen(!fs);
     })();
   }, [setFullscreen]);
+
+  useEffect(() => {
+    if (overlay) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!isMacFullscreenChord(e)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      toggleFullscreen();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [overlay, toggleFullscreen]);
 
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const beforeCloseRef = useRef(beforeClose);
   beforeCloseRef.current = beforeClose;
   const runBeforeClose = useCallback(
-    () => Promise.resolve().then(() => beforeCloseRef.current()).catch(() => {}),
+    async () => {
+      await Promise.resolve().then(() => beforeCloseRef.current()).catch(() => {});
+      if (!onCloseRef.current) await leaveSimpleFullscreen(getCurrentWindow()).catch(() => {});
+    },
     [],
   );
 

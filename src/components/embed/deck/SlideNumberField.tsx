@@ -61,7 +61,10 @@ export function SlideNumberField({ label, current, count, onGo, className, child
         onKeyDown={(e) => {
           e.stopPropagation();
           if (e.key === "Enter") commit();
-          else if (e.key === "Escape") setTyped(null);
+          else if (e.key === "Escape") {
+            e.preventDefault(); // else macOS: Esc leaves fullscreen
+            setTyped(null);
+          }
         }}
         onBlur={() => setTyped(null)}
       />

@@ -11,6 +11,7 @@
 
 import type { MouseEvent, ReactNode } from "react";
 import { useT } from "../../../lib/i18n";
+import { forPlatformKeys } from "../../../lib/shortcuts/shortcuts";
 import { useUse24h } from "../../../lib/timeFormat";
 import { ArrowLeftIcon, ArrowRightIcon, CloseIcon, LaserIcon, NextScreenIcon, PauseIcon, PlayIcon, SkipBackIcon, SkipForwardIcon, TimerIcon, WindowIcon } from "../../common/icons/Icon";
 import { UntestedTag } from "../../common/UntestedTag";
@@ -187,7 +188,7 @@ export function PdfPresentBar(p: PdfPresentBarProps) {
           <span className="pdf-present-swatch is-white" />
         </BarButton>
         <BarButton
-          title={p.fullscreen ? t("pdfPresent.windowedTitle") : t("pdfPresent.fullscreenTitle")}
+          title={forPlatformKeys(p.fullscreen ? t("pdfPresent.windowedTitle") : t("pdfPresent.fullscreenTitle"))}
           onClick={p.onToggleFullscreen}
           active={!p.fullscreen}
         >
