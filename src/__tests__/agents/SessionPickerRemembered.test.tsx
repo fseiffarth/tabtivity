@@ -235,4 +235,39 @@ describe("model picker capabilities", () => {
     }
     expect(modelPickOffered({ kind: "local_agent", cmd: "opencode" })).toBe(false);
   });
+
+  it("sends no Esc behind a row already picked, whose Enter closes the picker", async () => {
+    vi.useFakeTimers();
+    try {
+      const { result, typeKeys } = mount(null);
+      act(() => result.current.open());
+      mocks.rows = PICKER;
+      await elapse(POLL_MS * 2);
+      act(() => result.current.choose(2));
+      expect(typeKeys).toHaveBeenLastCalledWith([UP, "\r"]);
+      act(() => result.current.close());
+      await elapse(POLL_MS * 4);
+      mocks.rows = ["❯ "];
+      await elapse(8_000);
+      // Claude would take it for the running turn's, and drop its prompt.
+      expect(typeKeys).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("closes a picker still waiting for an answer with one Esc", async () => {
+    vi.useFakeTimers();
+    try {
+      const { result, typeKeys } = mount(null);
+      act(() => result.current.open());
+      mocks.rows = PICKER;
+      await elapse(POLL_MS * 2);
+      act(() => result.current.close());
+      await elapse(8_000);
+      expect(typeKeys.mock.calls.map(([keys]) => keys)).toEqual([[ESC]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

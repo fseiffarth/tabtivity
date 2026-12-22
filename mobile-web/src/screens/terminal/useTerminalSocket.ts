@@ -165,7 +165,7 @@ export function useTerminalViewport({
 export function useTerminalSocket({
   tab, host, wideHint, readableHost, refreshReadable, write, sendControl, setSendNowReady,
   sendNowAsking, sendNowAnswer, recognition, dictateButton, connectedRef, voiceRequest,
-  lastOutputAt, bracketedPaste, screenRows, viewportRows, setConnected, setStoppedReason,
+  lastOutputAt, bracketedPaste, screenRows, viewportRows, screenNow, setConnected, setStoppedReason,
   setAiOffAt, setAiOff, setAltScreen, setAltFrame, setSendFailed, setLines, setClipped,
   setSignInSheet, setCopiedLink, linkAsked, linkTimer, setLinkAsking, setLinkMissing, setEarlier,
   followReadable, atNewest, setListening, setPreparingVoice, setVoiceStatus, setVoiceFailure,
@@ -189,6 +189,7 @@ export function useTerminalSocket({
   bracketedPaste: MutableRefObject<() => boolean>;
   screenRows: MutableRefObject<() => string[]>;
   viewportRows: MutableRefObject<() => string[]>;
+  screenNow: MutableRefObject<() => ReadableLine[]>;
   setConnected: Dispatch<SetStateAction<boolean>>;
   setStoppedReason: Dispatch<SetStateAction<string>>;
   setAiOffAt: Dispatch<SetStateAction<number>>;
@@ -282,6 +283,7 @@ export function useTerminalSocket({
     bracketedPaste.current = () => term.modes.bracketedPasteMode === true;
     screenRows.current = () => bufferRows(term.buffer.active);
     viewportRows.current = () => bufferRows(term.buffer.active, term.rows);
+    screenNow.current = () => readableScreen(term.buffer.active).lines;
     // The history log needs to know when xterm trims scrollback (row indices
     // shift), and xterm has no public event for it — so this rides the internal
     // buffer list's own trim emitter (`scrollbackTrimEvent`), guarded: when a
@@ -988,6 +990,7 @@ export function useTerminalSocket({
       bracketedPaste.current = () => false;
       screenRows.current = () => [];
       viewportRows.current = () => [];
+      screenNow.current = () => [];
       clearTimeout(reconnectTimer);
       clearTimeout(ackTimer);
       if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "detached" }));

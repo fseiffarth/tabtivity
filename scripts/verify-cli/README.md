@@ -58,7 +58,9 @@ gives its usage.
   PowerShell twin's `[regex]::Match` reads). `meta.py <label>…` lists the transcript record types and
   permission modes. `esc_early.py <label> <bin> [queued|alone|pull]` holds a
   turn unanswered with a sleeping hook and presses Esc (or ↑) on it, for
-  where the prompt goes. `send_now.py <label> <bin>
+  where the prompt goes. `esc_picker.py <label> <bin> <port> [open|picked|late]`
+  (offline) lands an Esc on the `/model` picker, or just after it closed, while
+  a turn is unanswered. `send_now.py <label> <bin>
   early|tool|typed|stream esc|chord|chord1` lands Esc or Claude's Ctrl+X
   Ctrl+S on a held, tool-running, typed or streaming turn, for whether the
   queue goes at once and what the turn keeps (Send now). The login home's

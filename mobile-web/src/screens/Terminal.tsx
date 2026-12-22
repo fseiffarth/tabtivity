@@ -115,7 +115,7 @@ import {
   type SelectStep,
 } from "../terminal/selectPrompt";
 import { isCopilotTab } from "../terminal/copilotStatus";
-import { isOpenCodeTab, openCodeDialogCloseKeys } from "../terminal/openCodeMini";
+import { isOpenCodeTab } from "../terminal/openCodeMini";
 import { groupOpenCodeModels, isOpenCodeModelList, openCodeModelGroupTitle } from "../terminal/openCodeModelGroups";
 import { isAntigravityTab, readAntigravityFirstRun } from "../terminal/antigravity";
 import { isCursorTab } from "../terminal/cursorAgent";
@@ -882,6 +882,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   /** The attached screen's rows, the viewport only: whether OpenCode has a
    * dialog up over its composer (`openCodeDialogCloseKeys`). */
   const viewportRows = useRef<() => string[]>(() => []);
+  /** The attached screen read this moment; `liveScreen` is its last frame. */
+  const screenNow = useRef<() => ReadableLine[]>(() => []);
   /** Where the screen is pinned while the keyboard comes and goes (`viewportFit`). */
   const [viewportFit, setViewportFit] = useState<ViewportFit>();
   const [connected, setConnected] = useState(false);
@@ -1673,7 +1675,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   useTerminalSocket({
     tab, host, wideHint, readableHost, refreshReadable, write, sendControl, setSendNowReady,
     sendNowAsking, sendNowAnswer, recognition, dictateButton, connectedRef, voiceRequest,
-    lastOutputAt, bracketedPaste, screenRows, viewportRows, setConnected, setStoppedReason,
+    lastOutputAt, bracketedPaste, screenRows, viewportRows, screenNow, setConnected, setStoppedReason,
     setAiOffAt, setAiOff, setAltScreen, setAltFrame, setSendFailed, setLines, setClipped,
     setSignInSheet, setCopiedLink, linkAsked, linkTimer, setLinkAsking, setLinkMissing, setEarlier,
     followReadable, atNewest, setListening, setPreparingVoice, setVoiceStatus, setVoiceFailure,
@@ -1882,11 +1884,11 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     </button>;
   };
   const {
-    openCodeWalk, copilotWalk, picker, pickerStep, listedStep, listSettled, modelPreview, pickerAt, effortSlider,
+    openCodeWalk, copilotWalk, picker, closeSessionPicker, pickerStep, listedStep, listSettled, modelPreview, pickerAt, effortSlider,
   } = useModelPicker({
     write, viewportRows, liveScreen, modelSheet, setModelSheet, answered, setAnswered, knownStep,
     setKnownStep, rememberedStep, setReveal, reveal, revealStuck, effortFor, effortStep, sawPicker,
-    clearPending, deliver, agentLabel, openCode, antigravity, cursorAgent, copilot,
+    clearPending, deliver, agentLabel, openCode, antigravity, cursorAgent, copilot, screenNow, commandSentAt, tabId: tab.id,
   });
   useSignInPageWalk({ signInPage, deliver });
   const { selectModel, chooseModel, chooseEffort } = useModelPickerAnswers({
@@ -1982,13 +1984,13 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   };
   const closeModelSheet = () => {
     openCodeWalk.current?.hold();
+    // A `/model` still waiting to be typed would open the dialog after all.
+    settleQueue.current = settleQueue.current.filter((message) => !message.settles || !message.writes.some((write) => /^[^a-z]*\/model[^a-z]*$/u.test(write)));
     // Closed mid-walk, the reveal's queued arrow keys would follow the Esc
     // into the composer, where ↑ recalls old prompts from history: dropped.
-    clearPending();
-    // The dialog is the session's own and still open: close it there too,
-    // rather than leaving a modal behind that the reader can no longer see.
-    if (picker) type("\u001b");
-    else if (openCode) openCodeDialogCloseKeys(viewportRows.current()).forEach((key) => type(key));
+    // An answer's keys are not: its Enter is what closes the dialog.
+    if (!answered) clearPending();
+    closeSessionPicker();
     setModelSheet(false);
     setAnswered(null);
     setReveal(null);
@@ -2111,13 +2113,11 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   /** Claude takes the level as `/effort <level>`; the other CLIs set it on
    * their `/model` picker's next step, which the model sheet already walks.
    * The sheet closes first, and with it the session's `/model` dialog: the
-   * command waits behind that Esc as behind a command settling, so it is not
-   * typed into the dialog or read with the Esc as one Alt key. */
+   * command waits until the dialog is gone as behind a command settling, so it
+   * is not typed into the dialog or read with its Esc as one Alt key. */
   const chooseEffortLevel = (level: string) => {
     if (!connected) return;
-    const dialogUp = !!picker;
     closeModelSheet();
-    if (dialogUp) commandSentAt.current = Date.now();
     if (sendAgentText(`/effort ${level}`)) setEffortPicked(level);
   };
   const openModeSheet = () => {

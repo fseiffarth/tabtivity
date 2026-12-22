@@ -276,10 +276,12 @@ export function useComposerSend({
   const later = (delay: number, send: () => void) => {
     sendTimers.current.push(window.setTimeout(send, delay));
   };
-  /** Drops writes still queued behind their gaps. */
+  /** Drops writes still queued behind their gaps. The messages waiting behind a
+   * settling command stay, and so must the timer that types them. */
   const clearPending = () => {
     sendTimers.current.forEach(window.clearTimeout);
     sendTimers.current = [];
+    if (settleQueue.current.length > 0) later(COMMAND_SETTLE_POLL, drainSettled);
   };
   /** Delivers a run of writes one at a time, never as one chunk (see
    * AGENT_KEY_GAP). Only the first can be confirmed synchronously; a later one

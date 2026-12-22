@@ -14,13 +14,15 @@ import {
 } from "../../terminal/selectPrompt";
 import { liveModelPick, modelRowsOf, modelRowsStep, sameModelRows } from "../../terminal/modelRows";
 import {
-  openCodeDialogCloseKeys, openCodeModelKeys, openCodePickKeys, OpenCodePickerWalk, readOpenCodePickerPage,
+  openCodeDialogCloseKeys, openCodeModelKeys, openCodePickKeys, OpenCodePickerWalk, readOpenCodePicker,
+  readOpenCodePickerPage,
 } from "../../terminal/openCodeMini";
 import {
   antigravityEffortKeys, readAntigravityEffort, readAntigravityPicker, type AntigravityEffort,
 } from "../../terminal/antigravity";
 import { readCursorPicker } from "../../terminal/cursorAgent";
-import { COPILOT_WALK, readCopilotPickerPage, type CopilotPickerPage } from "../../terminal/copilotPicker";
+import { closePicker } from "../../terminal/pickerClose";
+import { COPILOT_WALK, readCopilotPicker, readCopilotPickerPage, type CopilotPickerPage } from "../../terminal/copilotPicker";
 import { MODEL_PICKER_WAIT } from "./terminalShared";
 
 /** How long a model list stays unchanged before it is kept for the next
@@ -59,7 +61,7 @@ function withUnavailableRows(step: SelectStep, live: SelectPrompt): SelectStep {
 export function useModelPicker({
   write, viewportRows, liveScreen, modelSheet, setModelSheet, answered, setAnswered, knownStep,
   setKnownStep, rememberedStep, setReveal, reveal, revealStuck, effortFor, effortStep, sawPicker,
-  clearPending, deliver, agentLabel, openCode, antigravity, cursorAgent, copilot,
+  clearPending, deliver, agentLabel, openCode, antigravity, cursorAgent, copilot, screenNow, commandSentAt, tabId,
 }: {
   write: MutableRefObject<(value: string, prompt?: number) => boolean>;
   viewportRows: MutableRefObject<() => string[]>;
@@ -88,6 +90,10 @@ export function useModelPicker({
   /** Copilot's picker numbers nothing and scrolls: its walk lists it
    * (`copilotWalk`), and a tap walks the highlight there, as Antigravity's. */
   copilot: boolean;
+  /** The screen as it stands, not as last rendered (`liveScreen`). */
+  screenNow: MutableRefObject<() => ReadableLine[]>;
+  commandSentAt: MutableRefObject<number>;
+  tabId: string;
 }) {
   /** The picker the model chip opened, read off the screen while the sheet is
    * up — a list of the session's own rows, not a list of models Tabtivity
@@ -279,7 +285,39 @@ export function useModelPicker({
     // `deliver` is a fresh closure every render; the walk runs on the frames.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [modelSheet, walkedList, answered, pickerStep, listedStep, pickerAt, pickerPosition, reveal]);
-  return { openCodeWalk, copilotWalk, picker, pickerStep, listedStep, listSettled, modelPreview, pickerAt, effortSlider };
+  /** Counts the pickers asked for and closed; a close in progress ends when
+   * the next one, or another tab, takes over. */
+  const pickerRun = useRef(0);
+  useEffect(() => {
+    if (modelSheet) pickerRun.current += 1;
+  }, [modelSheet]);
+  useEffect(() => () => { pickerRun.current += 1; }, [tabId]);
+  /** Closes the session's own dialog with the sheet, rather than leaving a
+   * modal behind that the reader can no longer see (`closePicker`: its Esc
+   * must never reach a running turn). */
+  const closeSessionPicker = () => {
+    if (openCode && !picker) {
+      openCodeDialogCloseKeys(viewportRows.current()).forEach((key) => write.current(key));
+      return;
+    }
+    const run = ++pickerRun.current;
+    closePicker({
+      shown: picker,
+      answered,
+      read: () => {
+        const lines = screenNow.current();
+        if (openCode) return readOpenCodePicker(lines);
+        if (copilot) return readCopilotPicker(lines);
+        if (antigravity) return readAntigravityPicker(lines);
+        return cursorAgent ? readCursorPicker(lines) : readSelectPrompt(lines, agentLabel);
+      },
+      pickersOnly: openCode || copilot || antigravity || cursorAgent,
+      ours: () => pickerRun.current === run,
+      escape: () => { write.current("\u001b"); },
+      hold: () => { commandSentAt.current = Date.now(); },
+    });
+  };
+  return { openCodeWalk, copilotWalk, picker, closeSessionPicker, pickerStep, listedStep, listSettled, modelPreview, pickerAt, effortSlider };
 }
 
 /** Opens the model sheet and answers it: a tap, a held remembered row, Antigravity's effort. */

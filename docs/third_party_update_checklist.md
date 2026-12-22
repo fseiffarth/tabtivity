@@ -434,7 +434,10 @@ Claude's `/fast` — different thing.
   2.1.318: an Esc that lands before a turn has answered stops it and puts
   its prompt back in the input box, unsent (with a queue behind it the queue
   goes first); the transcript keeps a prompt already recorded, and the next
-  prompt hangs from the same parent (`claude/esc_early.py`).
+  prompt hangs from the same parent (`claude/esc_early.py`). An Esc meant for
+  the `/model` picker that lands after it closed does the same, and the next
+  chat send wipes the box: the prompt is gone (2.1.355,
+  `claude/esc_picker.py late`; `mobile-web/src/terminal/pickerClose.ts`).
   `agent_transcript::claude_rewound` drops such branches, and the Reader's
   `pressEscape` takes the prompt back into its composer (`takeBackStopped`),
   since a chat send empties the box first. 2.1.318 also shows
