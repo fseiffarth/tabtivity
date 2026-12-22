@@ -92,7 +92,7 @@
     "line": 433,
     "source": "let mut okm = [0u8; 32];",
     "rule": "rust/hard-coded-cryptographic-value",
-    "sha256": "bfdc477d348af7e36d0a60778c7cd4f5f4b44c4a260eed8a0342e1459137d9fa",
+    "sha256": "9c4194026194a64c9e8a8bf37d3a5f16c5630783dcc0e6a0943f49e6b6c65231",
     "reason": "Zeroed HKDF output buffer: hk.expand fills it from the store's random key material before Key::from_bytes, then it is zeroized."
   },
   {
@@ -100,7 +100,7 @@
     "line": 709,
     "source": "let mut out = [0u8; 32];",
     "rule": "rust/hard-coded-cryptographic-value",
-    "sha256": "bfdc477d348af7e36d0a60778c7cd4f5f4b44c4a260eed8a0342e1459137d9fa",
+    "sha256": "9c4194026194a64c9e8a8bf37d3a5f16c5630783dcc0e6a0943f49e6b6c65231",
     "reason": "Zeroed Argon2id output buffer: hash_password_into fills it from the user's passphrase and the key file's random salt, then it is zeroized."
   },
   {
@@ -108,23 +108,23 @@
     "line": 743,
     "source": "let mut key = Key([0u8; 32]);",
     "rule": "rust/hard-coded-cryptographic-value",
-    "sha256": "bfdc477d348af7e36d0a60778c7cd4f5f4b44c4a260eed8a0342e1459137d9fa",
+    "sha256": "9c4194026194a64c9e8a8bf37d3a5f16c5630783dcc0e6a0943f49e6b6c65231",
     "reason": "Key([0u8; 32]) is fully overwritten by the vault's HKDF subkey (copy_from_slice) before it is returned."
   },
   {
-    "path": "src-tauri/src/services/mail/mail_crypt.rs",
-    "line": 1183,
+    "path": "src-tauri/src/services/mail/mail_crypt/tests.rs",
+    "line": 4,
     "source": "Key::from_bytes([7u8; 32])",
     "rule": "rust/hard-coded-cryptographic-value",
-    "sha256": "bfdc477d348af7e36d0a60778c7cd4f5f4b44c4a260eed8a0342e1459137d9fa",
+    "context_sha256": "6981ebcc43f20a27e5ebe4b20600ef9637b8faff4b478ffc1cf726b6ffa14bb3",
     "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. Key::from_bytes([7u8; 32]) is the fixture key of mail_crypt's mod tests."
   },
   {
-    "path": "src-tauri/src/services/mail/mail_crypt.rs",
-    "line": 1275,
+    "path": "src-tauri/src/services/mail/mail_crypt/tests.rs",
+    "line": 96,
     "source": "let other = Key::from_bytes([9u8; 32]);",
     "rule": "rust/hard-coded-cryptographic-value",
-    "sha256": "bfdc477d348af7e36d0a60778c7cd4f5f4b44c4a260eed8a0342e1459137d9fa",
+    "context_sha256": "db71868451c000162ed85d589511603e2f803945c0c4c7c8e61b6560b631f3d0",
     "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. Key::from_bytes([9u8; 32]) is the wrong-key fixture of mail_crypt's mod tests."
   },
   {
@@ -428,7 +428,7 @@
     "line": 929,
     "source": "eprintln!(\"tmux_local: could not write launcher for '{session}': {e}\");",
     "rule": "rust/cleartext-logging",
-    "sha256": "269a15f7e864dea41f1df1b0de0cca86a69978888383a0eac1cb5bdf472f3eac",
+    "sha256": "5a759b2ef02acb0ae791ab87daa10b64b6cbf903e3f34bd5953f3616ac2d1371",
     "reason": "Logs the tmux session name and an io::Error from writing the launcher script. The session name is a tab-derived identifier, not a credential; the script (which may hold env values) is never logged."
   },
   {
@@ -508,7 +508,7 @@
     "line": 259,
     "source": "return { ...known, [message.n]: { bitmap: message.bitmap, width: message.width } };",
     "rule": "js/remote-property-injection",
-    "sha256": "9928353edba20c037a66f880c07a86178a047a679927389eaed356bd342f5b17",
+    "sha256": "3f52486becaee98357faa7423e0d677a7f7573ab4c25439a40946b4cf71a09c4",
     "reason": "message.n is validated by frameProtocol.acceptFrameMessage: the event's source must be our own sandboxed frame with an opaque origin, and n must be an integer page index below the page count (isCount), so it can never name __proto__ or another property."
   },
   {
@@ -516,7 +516,7 @@
     "line": 264,
     "source": "if (answer) answer(message);",
     "rule": "js/unvalidated-dynamic-method-call",
-    "sha256": "9928353edba20c037a66f880c07a86178a047a679927389eaed356bd342f5b17",
+    "sha256": "3f52486becaee98357faa7423e0d677a7f7573ab4c25439a40946b4cf71a09c4",
     "reason": "frameCalls is a Map keyed by request id; answer is a callback this hook stored, never a method looked up by a message-supplied name. The message passed acceptFrameMessage first."
   },
   {
@@ -616,51 +616,51 @@
     "reason": "Test-only code: a fixture literal inside #[cfg(test)] or a tests module, never compiled into a shipped build. Fixture management password or auth-user-pass value, used against a local test listener or a temp file."
   },
   {
-    "path": "src-tauri/src/services/api/api_meter.rs",
-    "line": 2443,
+    "path": "src-tauri/src/services/api/api_meter/tests.rs",
+    "line": 1008,
     "source": "assert!((m.worst_case(MONTH) - expect).abs() < 1e-9, \"{}\", m.worst_case(MONTH));",
     "rule": "rust/cleartext-logging",
-    "context_sha256": "12d7b34df197e11c07b346d11dd78364ffbc2b07117f776bf8afd6e3630603cd",
+    "context_sha256": "e27df135b5c0528f6c793eb2597ca35fa28ad38082eb708e0a647245d867734d",
     "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints a computed cost estimate in dollars; no API key is involved."
   },
   {
-    "path": "src-tauri/src/services/api/api_meter.rs",
-    "line": 2431,
+    "path": "src-tauri/src/services/api/api_meter/tests.rs",
+    "line": 996,
     "source": "assert!((m.worst_case(MONTH) - expect).abs() < 1e-9, \"{}\", m.worst_case(MONTH));",
     "rule": "rust/cleartext-logging",
-    "context_sha256": "e839eaab81354f6b2128c63ecf2e4efea81a66d5500a445544386ad070de4267",
+    "context_sha256": "392bb75c3029c8b723dcf9e8d790b45f9b83f6503441b5980132e130f792a1be",
     "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints a computed cost estimate in dollars; no API key is involved."
   },
   {
-    "path": "src-tauri/src/services/api/api_meter.rs",
-    "line": 2426,
+    "path": "src-tauri/src/services/api/api_meter/tests.rs",
+    "line": 991,
     "source": "assert!((m.worst_case(MONTH) - expect).abs() < 1e-9, \"{}\", m.worst_case(MONTH));",
     "rule": "rust/cleartext-logging",
-    "context_sha256": "2711d9c5416f149ad84c8ad3f3ea760dbd0cf7e937b687da61c44d2162d2ce46",
+    "context_sha256": "2d1207002e513da3241838dcddf0aa07a0b683cb0830aa27212bebfb44103e7f",
     "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints a computed cost estimate in dollars; no API key is involved."
   },
   {
-    "path": "src-tauri/src/services/api/api_meter.rs",
-    "line": 2363,
+    "path": "src-tauri/src/services/api/api_meter/tests.rs",
+    "line": 928,
     "source": "assert!((m.worst_case(MONTH) - expect).abs() < 1e-9, \"{}\", m.worst_case(MONTH));",
     "rule": "rust/cleartext-logging",
-    "context_sha256": "8cc17a46337bc6f78103d6223ac440f714045d1b4d06f86685fa86ffaad2149a",
+    "context_sha256": "dd4f8953611db370486f1a159716f3b2eecb05122dc81872dc03cdca71f47aa6",
     "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints a computed cost estimate in dollars; no API key is involved."
   },
   {
-    "path": "src-tauri/src/services/api/api_meter.rs",
-    "line": 2343,
+    "path": "src-tauri/src/services/api/api_meter/tests.rs",
+    "line": 908,
     "source": "assert!((m.worst_case(MONTH) - expect).abs() < 1e-12, \"{}\", m.worst_case(MONTH));",
     "rule": "rust/cleartext-logging",
-    "context_sha256": "f42d1e391e18d8efb212917e30231979bfbb10f8d710afa324647cc8e23d75a2",
+    "context_sha256": "1d82d7bf5583bddda68943ce51d96b366976c2677957d0b24e07e655a96bfff7",
     "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints a computed cost estimate in dollars; no API key is involved."
   },
   {
-    "path": "src-tauri/src/services/api/api_meter.rs",
-    "line": 2357,
+    "path": "src-tauri/src/services/api/api_meter/tests.rs",
+    "line": 922,
     "source": "assert!((base - (input as f64 * 1.50 + GEMINI_MAX_OUTPUT as f64 * 9.0) / 1e6).abs() < 1e-12, \"{base}\");",
     "rule": "rust/cleartext-logging",
-    "context_sha256": "f405b9dc93683c6fb35d97b2f8ead1c5f35c71716ccfa041119d737ef2a25b5a",
+    "context_sha256": "bbe4ec15fff4fcff423f504d8b4f20813e82bdfbe402e7951145f91dc344d035",
     "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints a computed cost estimate in dollars; no API key is involved."
   },
   {

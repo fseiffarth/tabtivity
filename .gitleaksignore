@@ -65,6 +65,7 @@ f49778aa6513650ebe03570fe61375f8f6f527b0:src/__tests__/mobile/MobileSecretsRelea
 20d7be47c7a7d31b5be5e7fa92a95eec979453ae:src/__tests__/mobile/MobileApiKeyAgents.test.tsx:generic-api-key:114
 14b33827456ffb66c08396461d59e5bd3ba6ac2b:src/__tests__/mobile/MobileEveryProjectType.test.tsx:generic-api-key:62
 42a55e39744245ca72d38accc7e7fe15737bc045:src-tauri/src/services/mobile_control/headless.rs:generic-api-key:2354
+23adc9ba74768449315c0349cfa5a57847094923:src-tauri/src/services/mobile_control/headless/tests.rs:generic-api-key:939
 # docs/ai_switch_plan.md: prose "allowlist of keys passes. Keypad Enter,"
 08306d8b58d632cc16b7b53fa0249cc98ba762c1:docs/ai_switch_plan.md:generic-api-key:90
 # teleport route test: idempotency_key fixture "0123456789abcdef"

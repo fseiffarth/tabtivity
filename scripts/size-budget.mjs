@@ -59,6 +59,24 @@ function countLines(buffer) {
   return lines;
 }
 
+/** The bytes of a regular file, null for anything else. Checked on the open
+ *  file, not the path, so nothing can be swapped in between. */
+function readRegular(full) {
+  const { O_RDONLY, O_NOFOLLOW = 0, O_NONBLOCK = 0 } = fs.constants;
+  let fd;
+  try {
+    fd = fs.openSync(full, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR", "ELOOP"].includes(error.code)) return null;
+    throw error;
+  }
+  try {
+    return fs.fstatSync(fd).isFile() ? fs.readFileSync(fd) : null;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /** Path → line count of every counted file. A tracked file missing from the
  *  worktree, a symlink and a generated file are left out. */
 function measure(root) {
@@ -69,8 +87,8 @@ function measure(root) {
   for (const file of new Set(listed.split("\0"))) {
     if (!counted(file)) continue;
     const full = path.join(root, file);
-    if (!fs.lstatSync(full, { throwIfNoEntry: false })?.isFile()) continue;
-    const buffer = fs.readFileSync(full);
+    const buffer = readRegular(full);
+    if (!buffer) continue;
     if (buffer.toString("latin1", 0, GENERATED.length) === GENERATED) continue;
     sizes.set(file, countLines(buffer));
   }
