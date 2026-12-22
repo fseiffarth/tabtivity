@@ -708,6 +708,29 @@ summarize its own work. That costs about two of its turns, and the summary goes
 into the file beside the chat. Once the cache has expired, the summary is not
 offered, because it would re-read the whole conversation at full price.
 
+## Edit an earlier message
+
+In the desktop Chat, click the pencil beside a sent prompt's time; on the phone,
+tap the prompt and pick **Edit**. Its words go into the composer. Nothing happens
+in the agent until you send: then the agent goes back to before that prompt and
+answers your edited words. The later turns leave the conversation. **Files are
+not changed back**: what the agent wrote since stays in the project. Cancel
+brings back what you were typing.
+
+This uses the CLI's own way back, so it works while the agent is idle and only
+for CLIs that have one: Claude Code, Codex, OpenCode, Copilot, Antigravity,
+Cursor and Muse. If the agent does not list the message any more, nothing is
+sent and your words stay in the composer. Pictures of the old message are not
+sent again unless its text names them. Some limits:
+
+- **Claude Code**: not for a message from before a `/compact`.
+- **OpenCode**: only in its full screen, not in `mini`.
+- **Antigravity**: not in its full-screen mode. Editing the first message starts
+  a new conversation; the old one stays whole.
+- **Codex**: not for a message you sent into a running turn, nor for threads
+  begun in an old Codex version, nor for an agent on a remote host.
+- **Muse**: after an edit in a resumed session, later messages may be blocked.
+
 ## Permission modes
 
 Plan mode, auto-accept, sandbox or approval policies are set inside each

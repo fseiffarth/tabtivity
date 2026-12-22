@@ -53,7 +53,7 @@ function selectionIn(bubble: Element): string {
  * asked — the menu stands where the browser's own Copy would have, so copying
  * just those words leads it.
  */
-function MessageMenu({ id, text, selected, onEdit, onClose }: { id: string; text: string; selected: string; onEdit?: () => void; onClose: () => void }) {
+function MessageMenu({ id, text, selected, onEdit, sent, onClose }: { id: string; text: string; selected: string; onEdit?: () => void; sent?: boolean; onClose: () => void }) {
   useBackLayer(onClose);
   const t = useT();
   const speaking = useSyncExternalStore(subscribeSpeech, currentSpeechId) === id;
@@ -91,12 +91,12 @@ function MessageMenu({ id, text, selected, onEdit, onClose }: { id: string; text
       </header>
       <p className={note?.error ? "sheet-note error" : "sheet-note"} role={note ? "status" : undefined}>{note ? note.text : preview(selected || text)}</p>
       <ul className="option-list">
-        {/* Only a prompt the agent has not taken in yet has one: its words
-            wait on the desktop and can still change. */}
+        {/* A prompt still waiting on the desktop changes in place; one the
+            agent has (`sent`) is edited by going back to it. */}
         {onEdit && <li>
           <button onClick={() => { onClose(); onEdit(); }}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4ZM13 7l4 4" /></svg>
-            <span><strong>{t("mobile.focus.editPrompt")}</strong><small>{t("mobile.focus.editPromptHint")}{isUntested("mobile.chat.editHeld") && <> · {t("mobile.focus.untested")}</>}</small></span>
+            <span><strong>{t("mobile.focus.editPrompt")}</strong><small>{t(sent ? "terminal.reader.edit.hint" : "mobile.focus.editPromptHint")}{(sent ? isUntested("mobile.chat.editSent") : isUntested("mobile.chat.editHeld")) && <> · {t("mobile.focus.untested")}</>}</small></span>
           </button>
         </li>}
         {selected && <li>
@@ -136,7 +136,7 @@ export interface TapHandlers {
  * The message menu for a chat: `tap(id, text)` on every bubble, `menu` once
  * beside them. The message is read at the moment of the tap and kept — a
  * shown bubble never changes, and neither does what the menu acts on. `edit`
- * is given for a prompt whose words can still change (a held prompt).
+ * is given for a prompt whose words can change: a held one, or one `sent`.
  *
  * A hold is left to the phone: it selects the words under the finger, with
  * the system's own handles and copy bar, so the bubble's text is picked in
@@ -145,11 +145,11 @@ export interface TapHandlers {
  * mouse's right-click on a selection takes those words along, read as the
  * button goes down: some browsers select the word under it before they ask.
  */
-export function useMessageMenu(): { tap: (id: string, text: () => string, edit?: () => void) => TapHandlers; menu: React.ReactNode } {
-  const [target, setTarget] = useState<{ id: string; text: string; selected: string; edit?: () => void } | null>(null);
+export function useMessageMenu(): { tap: (id: string, text: () => string, edit?: () => void, sent?: boolean) => TapHandlers; menu: React.ReactNode } {
+  const [target, setTarget] = useState<{ id: string; text: string; selected: string; edit?: () => void; sent?: boolean } | null>(null);
   const down = useRef<{ x: number; y: number; mouse: boolean; selected: boolean; words: string } | null>(null);
   const close = useCallback(() => setTarget(null), []);
-  const tap = useCallback((id: string, text: () => string, edit?: () => void): TapHandlers => ({
+  const tap = useCallback((id: string, text: () => string, edit?: () => void, sent?: boolean): TapHandlers => ({
     onPointerDown: (event) => {
       down.current = { x: event.clientX, y: event.clientY, mouse: event.pointerType === "mouse", selected: hasSelection(), words: selectionIn(event.currentTarget) };
     },
@@ -160,7 +160,7 @@ export function useMessageMenu(): { tap: (id: string, text: () => string, edit?:
       if (hasSelection()) return;
       const own = event.target instanceof Element ? event.target.closest(OWN_TAP) : null;
       if (own && event.currentTarget.contains(own)) return;
-      setTarget({ id, text: text(), selected: "", edit });
+      setTarget({ id, text: text(), selected: "", edit, sent });
     },
     // A touch's long-press `contextmenu` is the phone starting its selection;
     // only a mouse's right-click asks for the menu.
@@ -169,8 +169,8 @@ export function useMessageMenu(): { tap: (id: string, text: () => string, edit?:
       event.preventDefault();
       const selected = down.current.words;
       down.current = null;
-      setTarget({ id, text: text(), selected, edit });
+      setTarget({ id, text: text(), selected, edit, sent });
     },
   }), []);
-  return { tap, menu: target && <MessageMenu id={target.id} text={target.text} selected={target.selected} onEdit={target.edit} onClose={close} /> };
+  return { tap, menu: target && <MessageMenu id={target.id} text={target.text} selected={target.selected} onEdit={target.edit} sent={target.sent} onClose={close} /> };
 }

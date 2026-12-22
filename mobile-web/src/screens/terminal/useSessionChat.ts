@@ -204,7 +204,7 @@ export function useSessionTranscript({
 /** The session chat's entries, with the prompts sent from here held in place,
  * and the files sent either way. */
 export function useSessionEntries({
-  tab, project, cloudTab, liveScreen, uploads, outbox, transcript, pending, clearedAt, undoing, setUndoing,
+  tab, project, cloudTab, liveScreen, uploads, outbox, transcript, readEntries, pending, clearedAt, undoing, setUndoing,
   sessionFocus,
 }: {
   tab: TabRow;
@@ -216,6 +216,8 @@ export function useSessionEntries({
   outbox: OutboxFile[];
   transcript: SessionTranscript | null;
   pending: PendingPrompt[];
+  /** The transcript's records without the turns an edit dropped (`rewind/edit`). */
+  readEntries: TranscriptEntry[];
   clearedAt: ClearMark | null;
   undoing: false | "asking" | { mark: ClearMark | null; };
   setUndoing: Dispatch<SetStateAction<false | "asking" | { mark: ClearMark | null; }>>;
@@ -240,7 +242,7 @@ export function useSessionEntries({
    * from here held in its place (`withPending`). */
   /** The new chat's records while the one cleared from here is still what the
    * desktop answers with; `null` once another session is read. */
-  const sinceClear = useMemo(() => afterClear(transcript?.entries ?? [], clearedAt), [transcript, clearedAt]);
+  const sinceClear = useMemo(() => afterClear(readEntries, clearedAt), [readEntries, clearedAt]);
   // The Undo is done once the session read holds the cleared conversation's
   // last record again (at once, when that conversation was empty).
   useEffect(() => {
@@ -249,7 +251,7 @@ export function useSessionEntries({
     setUndoing(false);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [undoing, transcript]);
-  const storedEntries = useMemo(() => sinceClear ?? transcript?.entries ?? [], [sinceClear, transcript]);
+  const storedEntries = sinceClear ?? readEntries;
   const sessionEntries = useMemo(() => withPending(storedEntries, pending), [storedEntries, pending]);
   const sessionAgents = useMemo(() => sessionEntries.filter((entry) => entry.kind === "agent"), [sessionEntries]);
   /** The session's subagents only earlier turns not read in hold, counted

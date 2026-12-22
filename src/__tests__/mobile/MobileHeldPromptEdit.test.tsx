@@ -218,12 +218,13 @@ describe(`${BRAND.display} Mobile held prompt edit`, () => {
     expect(screen.getByText(/already took this prompt/)).toBeTruthy();
   });
 
-  it("offers no Edit once the session recorded the prompt", async () => {
+  it("no longer changes the prompt in place once the session recorded it", async () => {
     await sendWhileWorking();
     entries = [...entries, { kind: "prompt", text: "also the tests", at: "2026-09-15T05:50:30.000Z" }];
     await tick(7_000);
     openMenu("also the tests");
-    expect(screen.queryByRole("button", { name: /^Edit/ })).toBeNull();
+    // What Edit offers now goes back in the conversation (`MobileSentPromptEdit`).
+    expect(screen.queryByText(/The agent has not taken it/)).toBeNull();
   });
 
   it("keeps a prompt the desktop still holds when the reader leaves the tab and comes back", async () => {

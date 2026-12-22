@@ -133,6 +133,14 @@ Then open one tab per updated agent, trigger a permission prompt, and check
 the tab lamp turns to "decision"; close and reopen Tabtivity and check the tab
 resumes.
 
+**Editing an earlier Chat message** (`mobile-web/src/terminal/rewind/<cli>.ts`)
+reads each CLI's own rewind screens by their exact words: Claude `Restore
+conversation`, Codex `Conversation reverted to this point`, OpenCode `/fork`,
+Copilot `Conversation only`, Antigravity `(chat only)`, Cursor and Muse
+`/rewind`. On a new version run `scripts/verify-cli/<cli>/rewind.py`: it must
+still pass and still leave the files alone. A changed label makes the edit
+refuse, never pick the choice that reverts files.
+
 ### 1.1 Claude Code (deepest coupling)
 
 - Mobile send hint (2026-09-14): installed CLI is 2.1.270. The official

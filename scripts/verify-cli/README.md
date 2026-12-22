@@ -148,6 +148,10 @@ gives its usage.
   pane` line), `closed` the restart baseline, `memory` a MEMORY.md over 200 lines, `effort` the
   footer on `claude-opus-5-6`/`5-5` with Shift+Up/Down; `result.txt` says whether a first prompt
   still reached the stub.
+  `rewind.py <label> <bin> <port> [case…]` (no login, stub model) runs the app's own way back to an
+  earlier prompt (`rewind_walk.mjs` around `rewind/claude.ts`) on `/rewind` in both renderers at
+  120, 60 and 42 columns and in the odd cases, and checks that the agent's file stays, that the box
+  is left empty and that one session file holds it all.
   `round.py <old> <old-bin> <new> <new-bin> <port>` runs all of these that need no login on both
   binaries at once (about four minutes, `VERIFY_OUT` outside the repo), compares the masked logs
   and lays the frames out for the replay. Start a round here.
@@ -246,6 +250,12 @@ gives its usage.
   `VERIFY_OC_RESET=line` the line reset alone (the bug), and
   `VERIFY_OC_RESET_LINES` sizes the box reset. Keep its and `chat_send.py`'s
   `RESET` equal to what `agentInputWrites` writes.
+  `rewind.py <label> <bin> <port> [case[@60|@42|@200]…]` plays a conversation in a git folder,
+  runs the app's own `openCodeRewind` over the pane (`parsers/opencodeRewind.probe.ts`: `/timeline`
+  to load the history, `/fork`, the prompt's row), sends an edited prompt and checks the plugin's
+  record, the new session's prompts and the files; `undo` is the control that takes files back.
+  It allows only the stub's provider: a prompt sent before the stub's model is up otherwise
+  opens the free-model picker, and later ones reach a hosted model.
   `headless.py <label> <bin> <port>` is the tmux-free subset for Windows (run it with a real
   `python.exe`, not the WindowsApps alias): two `opencode run` turns (one `write` call) against the stub, then
   the store's tables, columns and row counts, part/message types, the plugin's record and `.turn`
@@ -331,6 +341,11 @@ gives its usage.
   `rewind.py <label> <bin> <port> [cols]` presses Esc once and twice on an idle
   box and on a held turn, then the Chat's send, for 1.5.19's rewind picker, and
   runs `agy conversations compact`/`--undo` on the store it leaves.
+  `rewind.py edit <label> <bin> <port> [<cols>x<rows> ...]` runs the app's own
+  way back to an earlier prompt (`rewind_walk.mjs`) on the real screen, case by
+  case, and checks the store, the hook's record and that the agent's files stay.
+  Run it on every release: `/rewind` heads the same list without `(chat only)`
+  and takes the files back.
   `round.sh <label> <bin> <port>` runs every probe but `rewind.py` for one
   binary into `round-<label>.log` (fourteen ports from `<port>`), with the
   binary's sha512 before and after. Run old and new one after the other where
@@ -382,6 +397,9 @@ gives its usage.
   turn held by a command: where Tab and Enter put them, what takes them back,
   what Esc costs and what an async question does beside them (`queue/`,
   `turns.txt` is when the model got what).
+  `rewind.py <label> <bin> <port> [cols] [case...]` goes back to an earlier
+  prompt with the app's own walk (`rewind_walk.mjs`) in sixteen cases, sends an
+  edited one and checks the thread's rollouts, files and id.
   `config_keys.py <label> <bin> [key=value…]` runs each `-c` override the app
   passes through `codex features list` (no model): `ok`, `rejected` (0.175.0's
   `unknown configuration field`, where 0.174.0 ignored the key) or `error`
@@ -438,6 +456,10 @@ gives its usage.
   marker, the store with `COPILOT_HOME` unset and with `XDG_*` set, and a
   second launch on the same `--session-id` (cases `pinned`, `unpinned`,
   `homeonly`, `nested`, `resume`).
+  `rewind.py <label> <bin> [port] [120|60|42|compact…]` runs the Chat's own
+  walk back to an earlier prompt (`mobile-web/src/terminal/rewind/copilot.ts`,
+  bundled with rolldown) over `/rewind` and its `Conversation only`, sends the
+  edited prompt and checks the log, the model's request and the agent's file.
   `stop.py <label> <bin> [port] [case…]` (cases `ctrlc`, `shells`, `esc1`)
   is what stops a turn: Ctrl+C on a running shell call, Ctrl+C on the footer
   that waits for background shells (1.0.123 prints no `ctrl+c interrupt` there,
@@ -506,6 +528,10 @@ gives its usage.
   processes carrying each tab's launch id, the `session.jsonl` they hold
   open (and across `/clear` and `resume <id>`), the log's `route_facts` pid,
   and the log's growth while a turn writes.
+  `rewind.py <label> <bin> [case…]` runs the app's own way back to an earlier
+  prompt (`rewind_walk.mjs`) on `/rewind`, case by case (about ten minutes), and
+  checks the box, the branch's session log and that a written file stays;
+  `resume.py` also checks that the branch becomes the tab's session.
   `turns.py shared` checks one command on all the app's events. The busy row and a
   queued input come from `tui.py muse <label> busy --home <a trusted home> --step
   'enter:slow turn' --step cap:busy --step 'enter:queued' --step cap:queued … -- <bin>
@@ -518,7 +544,7 @@ gives its usage.
   which answers offline. Don't use its `meta` provider from a probe: with
   `--base-url` at the stub, one turn was still answered by something that
   wasn't the stub.
-- **Cursor** (`cursor/`): no stub backend, so these use the real login and
+- **Cursor** (`cursor/`): all but `rewind.py` use the real login and
   small billed turns (budget them). `drive.py <label> <bin> <name> <folder>
   [--step …] [-- args]` drives the TUI against the real `$HOME` in a scratch
   project folder (git-init it, give it a project-level `.cursor/hooks.json`
@@ -542,6 +568,11 @@ gives its usage.
   on the real login (only `XDG_CONFIG_HOME` points at it, nothing is copied,
   `~/.cursor` is never read); `tui_screens.py` runs one scripted launch. `reset.py <label> <bin>` (free) checks
   which key writes clear the input box.
+  `rewind.py <label> <bin> [--only CASE]` needs no login: a loopback stub of
+  Cursor's agent service answers the turns, and the app's own `/rewind` walk
+  (`mobile-web/src/terminal/rewind/cursor.ts`) is played on the CLI, then the
+  files, the next request and the store are checked. `<bin>` is
+  `cursor-agent-sea`.
 
 ## Traps
 

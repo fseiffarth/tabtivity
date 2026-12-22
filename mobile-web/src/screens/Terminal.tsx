@@ -5,10 +5,11 @@ import { AgentStatusMark } from "../components/AgentStatusPill";
 import { HintQueue, type HintKey } from "../components/HintMessage";
 import { RunningShells, shownShells } from "../components/RunningShells";
 import { WorktreeChip, worktreeTitle } from "../components/AgentModeMarks";
+import { AnswerText, PromptText } from "../components/ChatText";
+import { editableTurn, editOffered, useMessageEdit } from "../terminal/rewind/edit";
 import { useMessageMenu, type TapHandlers } from "../components/MessageMenu";
 import { ArtifactSheet } from "../components/ArtifactSheet";
 import { useChatLinks, type LinkHandlers } from "../components/LinkSheet";
-import { CodeMarkdown } from "../components/CodeCopy";
 import { ChatLinksIndex } from "../components/ChatLinksIndex";
 import { ChatShellsIndex, shellHistory } from "../components/ChatShellsIndex";
 import { chatLinksOf } from "../terminal/chatLinks";
@@ -69,7 +70,7 @@ import {
   type OutboxFile,
   type PhoneMarkupFile,
   type ViewerScope,
-  type SessionTranscript,
+  type SessionTranscript, type TranscriptEntry,
   type AskedQuestion,
   type TabRow,
   type TabWorktrees,
@@ -125,11 +126,9 @@ import { CLAUDE_EFFORTS } from "../../../shared/claudeEfforts";
 import { CommitFiles } from "./CommitFiles";
 import { agentWork } from "../terminal/agentBusy";
 import { chatTurns, isLiveEcho } from "../terminal/chatTurns";
-import { answerHtml, promptHtml } from "../terminal/answerMarkdown";
 import { QuestionText } from "../components/QuestionText";
 import { useTapOutside } from "../tapOutside";
 import { fileKey, useViewableNamed } from "../terminal/chatFiles";
-import { linkPathsInHtml } from "../../../src/lib/terminal/pathCandidates";
 import { chatDayLabel, chatMoment, chatTime, dayOpeners } from "../terminal/chatTimes";
 import { COMMAND_SEPARATOR, commandArgsInline, commandRuns, pinnedPromptText, readableCommandLabel, slashCommand, transcriptTurns, type SlashCommand, type TranscriptTurn } from "../terminal/transcriptTurns";
 import { blockIndex, blockLive, workBlocks } from "../terminal/workSteps";
@@ -167,7 +166,7 @@ import {
 import { type DictationSession } from "../voiceSession";
 import { usePenWriting } from "../penWriting";
 import { speechOutputSupported, stopSpeaking, unlockSpeech } from "../speechOutput";
-import { useComposerUploads, useComposerSend, useComposerTools } from "./terminal/useComposer";
+import { useComposerUploads, useComposerSend, useComposerTools, type ComposerEdit } from "./terminal/useComposer";
 import { useResumeSheet } from "./terminal/useResumeSheet";
 import { ResumeSheet } from "./ResumeSheet";
 import { resumeAgentOf } from "../terminal/resumeChats";
@@ -331,28 +330,12 @@ function CommandDivider({ command, text, label, press, inbox, links }: {
   </>;
 }
 
-/** One answer of the stored session as formatted text (`answerHtml`: the
- * formatting only — nothing in it loads, and a link opens only through the
- * confirmation `links` puts up). Memoized on the text, so a poll that brings
- * a new turn does not re-render every answer above it. `paths`: the files of
- * the project among its words (`useNamedFiles`), which become links to them. */
-const AnswerText = memo(function AnswerText({ text, links, paths }: { text: string; links: LinkHandlers; paths?: ReadonlyMap<string, unknown> }) {
-  const html = useMemo(() => (paths ? linkPathsInHtml(answerHtml(text), paths) : answerHtml(text)), [text, paths]);
-  return <CodeMarkdown className="transcript-md" {...links} html={html} />;
-});
-
-/** A prompt of the stored session, formatted the same way (`promptHtml`:
- * an answer's formatting, its single line breaks kept). */
-const PromptText = memo(function PromptText({ text, links }: { text: string; links: LinkHandlers }) {
-  const html = useMemo(() => promptHtml(text), [text]);
-  return <CodeMarkdown className="transcript-md" {...links} html={html} />;
-});
-
 /** Per tab, the markup view tucked away behind its chat (`markupAway`): the
  * chat's way back to the file outlives the tab being left, and the tab opens
  * again with the view tucked away under the same bar. For as long as the
  * app runs. */
 const awayMarkups = new Map<string, MarkupBack>();
+const NO_ENTRIES: TranscriptEntry[] = [];
 
 /** A prompt's words, with the files it sent from the phone drawn above them
  * as pictures — a messenger's picture with its caption — and their `@`
@@ -431,7 +414,7 @@ function SubagentCard({ turn, label, untested, time, busy = false, onOpen }: {
  * holds (`queued`), so the agent at work can be drawn between the two; both
  * halves key and date their bubbles from the whole of `entries`.
  * `queuedActions` goes under every queued prompt's bubble. */
-const TranscriptTurns = memo(function TranscriptTurns({ entries, part, cutLabel, promptLabel, taskLabel, planLabel = "", planUntested = "", agentLabel = "", agentUntested = "", busy = false, onOpenAgent, onResend, onEdit, queuedActions, posts, renderPost, inbox, answerFiles, asyncAsk, onOpenArtifact }: {
+const TranscriptTurns = memo(function TranscriptTurns({ entries, part, cutLabel, promptLabel, taskLabel, planLabel = "", planUntested = "", agentLabel = "", agentUntested = "", busy = false, onOpenAgent, onResend, onEdit, onEditSent, queuedActions, posts, renderPost, inbox, answerFiles, asyncAsk, onOpenArtifact }: {
   entries: SessionTranscript["entries"];
   part?: "settled" | "queued";
   cutLabel: string;
@@ -449,6 +432,7 @@ const TranscriptTurns = memo(function TranscriptTurns({ entries, part, cutLabel,
   onResend?: (pending: number) => void;
   /** Rewrite a prompt the desktop still holds, by its pending id. */
   onEdit?: (pending: number) => void;
+  onEditSent?: (turn: TranscriptTurn) => void;
   /** Drawn under each queued prompt: the moves on the CLI's whole queue. */
   queuedActions?: ReactNode;
   /** The agent's files to draw after each record, by its index. */
@@ -542,7 +526,7 @@ const TranscriptTurns = memo(function TranscriptTurns({ entries, part, cutLabel,
       : turn.command
       ? !runs.folded.has(index) && <CommandDivider command={turn.command} text={[runs.lead.get(index), commandText(turn.command)].filter(Boolean).join(COMMAND_SEPARATOR)} label={promptLabel} press={tap(turn.key, () => turn.text)} inbox={inbox} links={links} />
       : turn.kind === "prompt"
-      ? <div className={inbox && inboxLeaves(turn.text).length > 0 ? "readable-turn user with-files" : "readable-turn user"} role="group" aria-label={index === 0 && taskLabel ? taskLabel : promptLabel} data-prompt={turn.text} data-send-failed={turn.failed || undefined} {...tap(turn.key, () => turn.text, turn.held && onEdit && turn.pending !== undefined ? onEdit.bind(null, turn.pending) : undefined)}>
+      ? <div className={inbox && inboxLeaves(turn.text).length > 0 ? "readable-turn user with-files" : "readable-turn user"} role="group" aria-label={index === 0 && taskLabel ? taskLabel : promptLabel} data-prompt={turn.text} data-send-failed={turn.failed || undefined} {...tap(turn.key, () => turn.text, turn.held && onEdit && turn.pending !== undefined ? onEdit.bind(null, turn.pending) : onEditSent && editableTurn(turn) ? onEditSent.bind(null, turn) : undefined, !turn.held)}>
           <PromptBody text={turn.text} links={links} inbox={inbox} />
           {turn.cut && <small className="transcript-cut">{cutLabel}</small>}
           {time}
@@ -963,7 +947,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   /** A held prompt being rewritten in the composer (`startEdit`), by its
    * pending id, with the draft it pushed aside. The composer's text is then
    * the prompt's, not the tab's draft: the draft store keeps `before`. */
-  const [editing, setEditing] = useState<{ id: number; before: string } | null>(null);
+  const [editing, setEditing] = useState<ComposerEdit | null>(null);
   const editingRef = useRef(editing);
   editingRef.current = editing;
   /** Claude's prompt suggestion (`promptSuggestion` below) once it has been
@@ -1316,6 +1300,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
    * (`screenCache.ts`). Focus reads from it whenever it is available and
    * the reader has not switched the view to the screen. */
   const [transcript, setTranscript] = useState<SessionTranscript | null>(() => rememberedTranscript(tab.id));
+  /** An earlier message in the composer to be sent again (`rewind/edit`). */
+  const messageEdit = useMessageEdit(tab.id, agentKey, transcript?.entries ?? NO_ENTRIES);
   /** Prompts the composer sent that the stored session does not hold yet,
    * shown as the reader's bubbles at the end of the session chat. Those the
    * desktop still holds come back with the tab (`heldPrompts.ts`). */
@@ -1699,7 +1685,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     cliReady, sessionWaiting, sinceClear, storedEntries, sessionEntries, sessionAgents,
     earlierAgents, agentsEarlier, queuedShown, chatPosts, inboxFiles, chatFiles, namedFiles, changedMore,
   } = useSessionEntries({
-    tab, project, cloudTab, liveScreen, uploads, outbox, transcript, pending, clearedAt, undoing, setUndoing,
+    tab, project, cloudTab, liveScreen, uploads, outbox, transcript, readEntries: messageEdit.entries, pending, clearedAt, undoing, setUndoing,
     sessionFocus,
   });
   // An input box and no busy row, for a moment: the turn (or question) the tab
@@ -1777,7 +1763,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const {
     type, press, clearPending, deliver, sayPrompt, sendAgentText, forgetDictation, endDictation, subagentTarget, submitDraft,
     submitDraftRef, submitSpokenRef, sendHold, sendHoldHandlers, sendMarkup, refreshOutboxFile, sendQueuedNow,
-    pullQueued, stopTurn, startEdit, cancelEdit, resendPrompt, undoClearConversation, clearConversation,
+    pullQueued, stopTurn, startEdit, editSent, cancelEdit, resendPrompt, undoClearConversation, clearConversation,
   } = useComposerSend({
     tab, bare, composerInput, write, sendControl, sendNowAsking, sendNowAnswer, recognition,
     dictateButton, connectedRef, voiceRequest, voiceProgress, settleTimer, sendGuard, voiceOpen, sendTimers, commandSentAt,
@@ -1794,7 +1780,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       const prompt = pendingPrompt(++pendingId.current, text, subTranscript?.entries ?? []);
       setSubagentPending((current) => [...current, { ...prompt, tabId: tab.id, token }].slice(-MAX_PENDING));
     },
-    resumeOffered, openResumeSheet,
+    resumeOffered, openResumeSheet, messageEdit,
   });
   /** The secret field's Send: the words and Enter, typed as keys, and gone
    * from the phone once they left it. Nothing else of a send happens. */
@@ -2465,7 +2451,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     [sessionFocus, tab.kind, sessionEntries],
   );
   const askedCard = useAskedCard({ waitingAsk, screenQuestion, liveTail, liveScreen, agentLabel });
-  const liveQuestion = askedCard?.question ?? screenQuestion;
+  const liveQuestion = messageEdit.rewinding ? null : askedCard?.question ?? screenQuestion;
   /** Claude Code's prompt suggestion, dimmed in its own empty box
    * (`promptSuggestion.ts`). It is put into the field in either view — never
    * sent, and only once per suggestion — so the reader edits it or sends it as
@@ -3362,7 +3348,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
               : <div className="readable-lines chat transcript" data-testid="session-transcript">
                   {cloudChat}
                   {transcript?.truncated && !sinceClear && <button className="readable-earlier" onClick={() => setTranscriptLimit((limit) => limit + TRANSCRIPT_STEP)} data-prompt={cutPrompt ? pinnedPromptText(cutPrompt.text) : undefined} data-prompt-time={cutPromptTime}>{t("mobile.transcript.earlier")}</button>}
-                  <SentFileHold.Provider value={fileMenu.hold}><TranscriptTurns entries={sessionEntries} part="settled" cutLabel={t("mobile.transcript.cut")} promptLabel={t("mobile.transcript.prompt")} planLabel={t("mobile.transcript.plan")} planUntested={planUntested} agentLabel={t("mobile.subagent.region")} agentUntested={subagentUntested} busy={sessionBusy} onOpenAgent={openSubagentTurn} onResend={resendPrompt} onEdit={startEdit} asyncAsk={connected ? asyncAsk : undefined} posts={chatPosts} renderPost={renderPost} inbox={chatInbox} answerFiles={answerFiles} onOpenArtifact={setArtifactTarget} /></SentFileHold.Provider>
+                  <SentFileHold.Provider value={fileMenu.hold}><TranscriptTurns entries={sessionEntries} part="settled" cutLabel={t("mobile.transcript.cut")} promptLabel={t("mobile.transcript.prompt")} planLabel={t("mobile.transcript.plan")} planUntested={planUntested} agentLabel={t("mobile.subagent.region")} agentUntested={subagentUntested} busy={sessionBusy} onOpenAgent={openSubagentTurn} onResend={resendPrompt} onEdit={startEdit} onEditSent={connected && !bare && !openStep && editOffered(agentKey, !!tab.on_host) ? editSent : undefined} asyncAsk={connected ? asyncAsk : undefined} posts={chatPosts} renderPost={renderPost} inbox={chatInbox} answerFiles={answerFiles} onOpenArtifact={setArtifactTarget} /></SentFileHold.Provider>
                   {liveQuestion && <div className="transcript-screen" role="group" aria-label={t("mobile.transcript.question")} data-live-question="">
                     <small>{t("mobile.transcript.question")}{(isUntested("mobile.focus.onScreen") || isUntested("mobile.question.links") || (handsFree && isUntested("mobile.voice.handsFreeQuestion"))) && <> · {t("mobile.focus.untested")}</>}</small>
                     {/* The screen the dialog was drawn onto, as the screen drew
@@ -3524,8 +3510,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       {queueNote && <div className="voice-feedback error" role="alert">{t(queueNote)}</div>}
       {editNote && !editing && <div className={editNote === "mobile.composer.heldEditFailed" ? "voice-feedback error" : "voice-feedback"} role="status">{t(editNote)}{editNote === "mobile.composer.heldNote" && <> {t("mobile.composer.holdToInterrupt")}{isUntested("mobile.composer.sendHold") && <> · <em>{t("mobile.focus.untested")}</em></>}</>}{isUntested("mobile.chat.editHeld") && <> · <em>{t("mobile.focus.untested")}</em></>}</div>}
       {editing && <div className="sign-in-notice" role="status">
-        <span>{t(editNote === "mobile.composer.heldEditFailed" ? "mobile.composer.heldEditFailed" : "mobile.composer.editingHeld")}{isUntested("mobile.chat.editHeld") && <> · <em>{t("mobile.focus.untested")}</em></>}</span>
-        <button onPointerDown={(event) => event.preventDefault()} onClick={cancelEdit}>{t("mobile.composer.editCancel")}</button>
+        <span>{t(editNote === "mobile.composer.heldEditFailed" ? "mobile.composer.heldEditFailed" : !editing.sent ? "mobile.composer.editingHeld" : messageEdit.rewinding ? "terminal.reader.edit.rewinding" : editNote || "terminal.reader.edit.bar")}{(editing.sent ? isUntested("mobile.chat.editSent") : isUntested("mobile.chat.editHeld")) && <> · <em>{t("mobile.focus.untested")}</em></>}</span>
+        <button onPointerDown={(event) => event.preventDefault()} disabled={messageEdit.rewinding} onClick={cancelEdit}>{t("mobile.composer.editCancel")}</button>
       </div>}
       {clearQueued && <div className="voice-feedback" role="status">{t("mobile.composer.clearQueued")}{isUntested("mobile.composer.clearQueued") && <> · <em>{t("mobile.focus.untested")}</em></>}</div>}
       {clearRefused && liveBusy && <div className="voice-feedback" role="status">{t("mobile.composer.clearBusy")}{isUntested("mobile.composer.clearBusy") && <> · <em>{t("mobile.focus.untested")}</em></>}</div>}
@@ -3711,7 +3697,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
               return;
             }
             submitDraft();
-          }} aria-label={t(editing ? "mobile.composer.editSave" : "mobile.question.typeSend")}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 4 16 8-16 8 3-8-3-8Z" /><path d="M7 12h13" /></svg></button>
+          }} aria-label={t(editing && !editing.sent ? "mobile.composer.editSave" : "mobile.question.typeSend")}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 4 16 8-16 8 3-8-3-8Z" /><path d="M7 12h13" /></svg></button>
         </div>
       </div>
       {keysShown && <div className="keys" id="terminal-keys">

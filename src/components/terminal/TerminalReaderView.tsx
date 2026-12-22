@@ -43,7 +43,7 @@ import { isPermissionDialog, permissionSubject, permissionSubjectLabel, type Per
 import { CliHandoffDialog } from "../agents/CliHandoffDialog";
 import { canContinueInAnotherCli } from "../agents/CliHandoffMenuItem";
 import { continuableTurn, type CliHandoffFrom } from "../../lib/agents/cliHandoff";
-import { ArrowRightIcon, CheckIcon, CheckboxIcon, ChevronLeftIcon, CopyIcon, DesktopIcon, PhoneIcon, SquareIcon } from "../common/icons/Icon";
+import { ArrowRightIcon, CheckboxIcon, ChevronLeftIcon, SquareIcon } from "../common/icons/Icon";
 import { promptOrigins, type PromptOrigin } from "../../lib/agents/prompt/origin";
 import { listen } from "@tauri-apps/api/event";
 import { subscribeTauri } from "../../hooks/useTauriListener";
@@ -93,6 +93,8 @@ import { UntestedTag } from "../common/UntestedTag";
 import { transcriptModelTag } from "../../lib/agents/agentModel";
 import { SuggestionSourceChip } from "./SuggestionSourceChip";
 import { PromptGhost } from "./PromptGhost";
+import { CopyAnswer, EditingMessageBar, EditPromptButton, PromptOriginMark } from "./ReaderTurnMarks";
+import { editableTurn, editOffered, useMessageEdit, withoutTakenBack, type MessageEdit } from "../../../mobile-web/src/terminal/rewind/edit";
 import { ReaderAnswerAlbum, ReaderAnswerFilesContext, ReaderWorkAlbums, useReaderAnswerFiles } from "./ReaderAnswerFiles";
 import { inboxEntry, ReaderInboxContext, ReaderPromptBody, useDrawsInbox, useReaderInbox } from "./ReaderInbox";
 import { hintPictureOf, PathLinkHint, type PathLinkHover } from "./PathLinkHint";
@@ -695,41 +697,10 @@ const PromptText = memo(function PromptText({ text, unlinked = false }: { text: 
   return <div ref={root} className="markdown-body terminal-reader-md" dangerouslySetInnerHTML={{ __html: html }} />;
 });
 
-/** Copies an answer as its agent wrote it (Markdown). */
-function CopyAnswer({ text }: { text: string }) {
-  const t = useT();
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1500);
-    return () => clearTimeout(timer);
-  }, [copied]);
-  const label = t(copied ? "mobile.focus.copied" : "terminal.reader.copyAnswer");
-  return (
-    <button type="button" className="terminal-reader-continue" onClick={() => { void copyText(text).then(() => setCopied(true), () => {}); }} title={label} aria-label={label}>
-      {copied ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
-    </button>
-  );
-}
-
 /** The chat's setting row uses readable labels; command text stays intact
  * in the transcript and in data-prompt for restoring it to the composer. */
 function readerCommandLabel(command: NonNullable<TranscriptTurn["command"]>, t: ReturnType<typeof useT>): string {
   return readableCommandLabel(command, { model: t("terminal.reader.model"), effort: t("terminal.reader.effortUnknown") });
-}
-
-/** Where a prompt bubble was sent from (`lib/agents/prompt/origin`): a
- * desktop or a phone icon beside its time, the phone's name on hover. */
-function PromptOriginMark({ from, phone }: { from: PromptOrigin["from"]; phone?: string }) {
-  const t = useT();
-  const title = from === "desktop" ? t("terminal.reader.sentFromDesktop")
-    : phone ? t("terminal.reader.sentFromPhone", { name: phone }) : t("terminal.reader.sentFromAPhone");
-  return <>
-    <span className="terminal-reader-origin" role="img" title={title} aria-label={title}>
-      {from === "desktop" ? <DesktopIcon size={11} /> : <PhoneIcon size={11} />}
-    </span>
-    <UntestedTag id="terminal.reader.promptOrigin" />
-  </>;
 }
 
 const NO_HISTORY: readonly SentAgentPrompt[] = [];
@@ -740,7 +711,7 @@ type SubagentPick = Pick<TranscriptTurn, "subagent" | "text" | "role" | "workflo
 
 /** Memoised: the Reader re-renders on every live-screen tick while an agent
  * streams, and a turn already drawn has nothing new to say then. */
-const Turn = memo(function Turn({ turn, onContinue, lead, cutLabel, planLabel, interruptedLabel, agentLabel, answerName, use24h, onOpenAgent, action, restore, sentFrom, phoneName, pickAsync, asyncBusy, asyncSending, atWork = false }: {
+const Turn = memo(function Turn({ turn, onContinue, onEdit, lead, cutLabel, planLabel, interruptedLabel, agentLabel, answerName, use24h, onOpenAgent, action, restore, sentFrom, phoneName, pickAsync, asyncBusy, asyncSending, atWork = false }: {
   /** On a prompt: where it was sent from, and the phone's name (`PromptOriginMark`). */
   sentFrom?: PromptOrigin["from"];
   phoneName?: string;
@@ -752,6 +723,8 @@ const Turn = memo(function Turn({ turn, onContinue, lead, cutLabel, planLabel, i
   turn: TranscriptTurn;
   /** "Continue in a new chat from here", beside a message's time. */
   onContinue?: (turn: TranscriptTurn) => void;
+  /** Edit a sent prompt and send it again from there. */
+  onEdit?: (turn: TranscriptTurn) => void;
   cutLabel: string;
   planLabel: string;
   interruptedLabel: string;
@@ -774,8 +747,9 @@ const Turn = memo(function Turn({ turn, onContinue, lead, cutLabel, planLabel, i
       <ArrowRightIcon size={12} />
     </button>
   );
+  const edit = onEdit && editableTurn(turn) && <EditPromptButton onEdit={() => onEdit(turn)} />;
   const clock = moment && chatTime(moment, use24h);
-  const time = clock && <small className="terminal-reader-time">{carryOn}{clock}</small>;
+  const time = clock && <small className="terminal-reader-time">{edit}{carryOn}{clock}</small>;
   const cut = turn.cut && <small className="terminal-reader-cut">{cutLabel}</small>;
   if (turn.kind === "agent") {
     // The phone's `SubagentCard`: when it started, and a click opens its own
@@ -838,7 +812,7 @@ const Turn = memo(function Turn({ turn, onContinue, lead, cutLabel, planLabel, i
   if (turn.kind === "prompt") {
     const stamped = sentFrom ? (
       <small className="terminal-reader-time">
-        {carryOn}<PromptOriginMark from={sentFrom} phone={phoneName} />{moment && chatTime(moment, use24h)}
+        {edit}{carryOn}<PromptOriginMark from={sentFrom} phone={phoneName} />{moment && chatTime(moment, use24h)}
       </small>
     ) : time;
     return (
@@ -945,24 +919,10 @@ const SUBAGENT_STOP_NOTE_MS = 8000;
  * tmux's `escape-time`, as `queuePull`'s gap between OpenCode's Escs. */
 const SUBAGENT_STOP_GAP_MS = 600;
 
-/** `entries` without the prompt Claude handed back on a stop, while it is
- * still the newest one and nothing answered it; the same array when that no
- * longer holds, which is what lets the mark go. */
-function withoutTakenBack(entries: TranscriptEntry[], text: string | null): TranscriptEntry[] {
-  if (text === null) return entries;
-  let at = entries.length - 1;
-  while (at >= 0 && entries[at].kind !== "prompt") {
-    if (entries[at].kind === "answer") return entries;
-    at -= 1;
-  }
-  if (at < 0 || entries[at].text.trim() !== text.trim()) return entries;
-  return [...entries.slice(0, at), ...entries.slice(at + 1)];
-}
-
 /** The `/` menu's `/resume` row is the Resume menu's (`resumeFromComposer`). */
 const RESUME_ROW_FLAGS: readonly SlashRowFlag[] = [{ line: "/resume", untested: "terminal.reader.slashResume" }];
 
-function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, subagent, helperOpen, history, queued, focused, visible, docked, beside = false, resting, onBusy, steering, questionOpen, inputBlocked, suggestion, suggestionLocal = false, suggestionModel = "", onDraftEmpty, chipSlot, actionSlot, voiceLoop, onEscape, onStatus, onPulled, pullRef, takeBackRef }: {
+function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, subagent, helperOpen, history, queued, focused, visible, docked, beside = false, resting, onBusy, steering, questionOpen, inputBlocked, suggestion, suggestionLocal = false, suggestionModel = "", onDraftEmpty, chipSlot, actionSlot, voiceLoop, onEscape, onStatus, onPulled, pullRef, takeBackRef, edit }: {
   scope: string;
   tabKey: string;
   tabRef: RefObject<TabEntry | undefined>;
@@ -1024,6 +984,8 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
   /** Set to what puts a prompt Claude handed back on a stop into the box,
    * before what it holds (`takeBackStopped`). */
   takeBackRef: MutableRefObject<((text: string, cleared: boolean) => void) | null>;
+  /** An earlier message being edited in this box. */
+  edit: MessageEdit;
 }) {
   const t = useT();
   const assistantChat = scope === ASSISTANT_SCOPE;
@@ -1131,6 +1093,23 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
     setSlashAt(null);
     setSlashClosed(false);
   };
+  /** The draft an edit pushed aside: back on Cancel, and once the edit went. */
+  const beforeEdit = useRef<string | null>(null);
+  useEffect(() => {
+    if (!edit.editing) {
+      // Ended by its send, which restores the draft itself, or by Cancel.
+      if (sending || beforeEdit.current === null) return;
+      editDraft(beforeEdit.current);
+      beforeEdit.current = null;
+      return;
+    }
+    beforeEdit.current ??= draftRef.current;
+    historyAt.current = null;
+    editDraft(edit.editing.text);
+    caretAt.current = edit.editing.text.length;
+    composerRef.current?.focus();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [edit.editing]);
   const pickSlash = (suggestion: SlashSuggestion) => {
     editDraft(suggestion.args ? `${suggestion.line} ` : suggestion.line);
     composerRef.current?.focus();
@@ -1502,6 +1481,13 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
         }
       } else {
         await backToSession();
+        if (edit.editing) {
+          const refused = await edit.rewind({ rows: paneRows, key: paneKey }, !!useActivityStore.getState().busyByTab[ptyId] || queued.length > 0);
+          if (refused) {
+            setSendError(t(refused));
+            return;
+          }
+        }
         // Shown as sending by the Reader's `onSentPrompt` listener. Words that
         // turn out not to have reached the agent come back to this box.
         const keptScope = scope;
@@ -1519,7 +1505,9 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
       // Offered again by the `/` menu, newest first.
       rememberSlashCommand(cli, command);
       setUsedSlash(readSlashCommands(cli));
-      setDraft("");
+      edit.cancel();
+      setDraft(beforeEdit.current ?? "");
+      beforeEdit.current = null;
       undo.current.clear();
       historyAt.current = null;
       backToSteering();
@@ -1825,6 +1813,7 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
     {/* Float over the composer's top edge: a question arriving or a send
         failing must not move the field the user is typing in. */}
     <FloatingBanners placement="bottom">
+      {edit.editing && <EditingMessageBar key="edit" rewinding={edit.rewinding} onCancel={edit.cancel} />}
       {holding && !sendError && (
         <div key="waiting" className="terminal-reader-waiting" role="status">
           {t("terminal.reader.waitsForQuestion")} <UntestedTag id="terminal.reader.waitsForQuestion" />
@@ -2100,6 +2089,11 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
    * (`NEXT_DIALOG_HOLD_MS`). */
   const [heldSignature, setHeldSignature] = useState("");
   const [picking, setPicking] = useState(false);
+  const readEntries = useMemo(() => (transcript?.available ? transcript.entries : []), [transcript]);
+  /** An earlier message in the composer to be sent again (`rewind/edit`). */
+  const messageEdit = useMessageEdit(ptyId, agentFamily(tab?.cmd ?? ""), readEntries);
+  const { cancel: cancelMessageEdit } = messageEdit;
+  useEffect(() => { if (openStep || browsed) cancelMessageEdit(); }, [openStep, browsed, cancelMessageEdit]);
   const [statusOpen, setStatusOpen] = useState<ReaderPanel | null>(null);
   /** The facts row's end, where the composer's chips go while it shows. */
   const [chipSlot, setChipSlot] = useState<HTMLDivElement | null>(null);
@@ -2511,7 +2505,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     void typePaneKeys(ptyId, keys).catch(answerFailed);
   };
   const stop = pressEscape;
-  const shownLive = picking ? NO_LIVE : live;
+  const shownLive = picking || messageEdit.rewinding ? NO_LIVE : live;
   /** A dialog waits on an answer (or one is being sent): no prompt goes. */
   const questionOpen = !!shownLive.question || !!asyncAsk.sending;
   /** That, or the CLI is still starting: the box is locked. */
@@ -2526,7 +2520,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   /** The terminal has shown something the chat cannot draw for `STRAY_MS`:
    * the chat says so and offers the way to it. Not while a picker the facts
    * row opened or an answer is on screen — the Reader put those there. */
-  const strayNow = live.stray && !picking && !answered;
+  const strayNow = live.stray && !picking && !messageEdit.rewinding && !answered;
   const [strayShown, setStrayShown] = useState(false);
   useEffect(() => {
     if (!strayNow || !visible) {
@@ -2864,7 +2858,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     };
   }, [probeChanges, changesOpen, scope, cwd, subToken, chatId, sessionId]);
 
-  const storedEntries = useMemo(() => (transcript?.available ? transcript.entries : []), [transcript]);
+  const { entries: storedEntries } = messageEdit;
   // A clear (`agentClearUndo`) empties the chat at once, before its card
   // offers it back: what is read now is the cleared conversation, every record
   // of it — no prompt has gone into the new one while the card stands. Codex
@@ -2968,6 +2962,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   const turns = useMemo(() => transcriptTurns(levelEntries), [levelEntries]);
   // The tab's own conversation only: a subagent's and an earlier chat are not
   // what the backend reads for the tab.
+  const canEdit = !openStep && !browsed && !!tab && scope !== ASSISTANT_SCOPE && editOffered(agentFamily(tab.cmd ?? ""), !!remoteHost);
   const continueOffered = !openStep && !browsed && !!tab && canContinueInAnotherCli(scope, tab);
   /** A turn's calls, reasoning and words between them, one card each
    * (`workSteps`), whichever CLI; the turns they cover are drawn inside it. */
@@ -3973,7 +3968,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
                     wholeUntested={<UntestedTag id="terminal.reader.stepFullOutput" />}
                     failedUntested={<UntestedTag id="terminal.reader.work.onlyFailed" />}
                   />
-                <ReaderWorkAlbums block={block} /></> : !runs.folded.has(index) && <Turn turn={turn} onContinue={continueOffered ? onContinueFrom : undefined} lead={runs.lead.get(index)} cutLabel={cutLabel} planLabel={planLabel} interruptedLabel={t("tabBar.statusInterrupted")} agentLabel={subagentLabel} answerName={openStep?.role || agentLabel} use24h={use24h} onOpenAgent={openAgent}
+                <ReaderWorkAlbums block={block} /></> : !runs.folded.has(index) && <Turn turn={turn} onContinue={continueOffered ? onContinueFrom : undefined} onEdit={canEdit ? messageEdit.start : undefined} lead={runs.lead.get(index)} cutLabel={cutLabel} planLabel={planLabel} interruptedLabel={t("tabBar.statusInterrupted")} agentLabel={subagentLabel} answerName={openStep?.role || agentLabel} use24h={use24h} onOpenAgent={openAgent}
                   pickAsync={turn.asking && canAnswerAsync ? asyncAsk.pick : undefined}
                   asyncBusy={turn.asking && (!!asyncAsk.sending || !!answered || held)}
                   asyncSending={turn.asking && asyncAsk.sending === turn.key}
@@ -4293,6 +4288,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
         onPulled={dropPending}
         pullRef={pullQueued}
         takeBackRef={takeBackRef}
+        edit={messageEdit}
       />}
       {/* Under the message box. No facts row in a Tabby chat: the view's own model dropdown says enough. */}
       {tab && !browsed && scope !== ASSISTANT_SCOPE && (

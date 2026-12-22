@@ -3388,6 +3388,32 @@ unchanged; the new agents are additive.
   non-resumable, but restore can re-attach by the stored id. Update
   `docs/help/agent-clis.md` § Cloud sessions.
 
+### Editing an earlier Chat message — `docs/chat_edit_message_plan.md`
+
+- [ ] 🖐️ Manual (pills `terminal.reader.edit`, `mobile.chat.editSent`): edit an
+  earlier message on the desktop and the phone, per CLI; later turns go, files stay.
+  - [ ] ✅ Works on Linux (X11)
+  - [ ] ❌ Doesn't work on Linux (X11)
+  - [ ] ✅ Works on Linux (Wayland)
+  - [ ] ❌ Doesn't work on Linux (Wayland)
+  - [ ] ✅ Works on Windows
+  - [ ] ❌ Doesn't work on Windows
+  - [ ] ✅ Works on macOS
+  - [ ] ❌ Doesn't work on macOS
+- [ ] Cursor with a real account: `/rewind` lists only turns whose
+  `conversation_state_blob_id` the server set; the stub sets it.
+- [ ] Codex on a remote host: the mirror (`remote_transcript/codex.rs`) takes no
+  `<thread>_<segment>` rollout, so the edit is not offered there (`editOffered`).
+- [ ] Codex token stats count a segment's `history_base` again after an edit or `/fork`.
+- [ ] OpenCode token stats: each edit forks the session and copies earlier answers with
+  their token counts, so they count twice. OpenCode itself skips copies older than the
+  fork's `time_created`.
+- [ ] Codex project import: `project_transfer` rewrites paths without moving
+  `history_base` offsets, as a folder rename now does (`realign_codex_bases`).
+- [ ] Codex Resume menu lists an edited thread by its first rollout.
+- [ ] `codexBoxLines` stops at a blank row: taking a queued prompt of several
+  paragraphs back may cut it.
+
 ### AI switch (edge rail ⏻) — `docs/done/ai_switch_plan.md`
 
 - [x] Built 2026-10-20 (uncommitted): `services::ai_switch` + gates, side

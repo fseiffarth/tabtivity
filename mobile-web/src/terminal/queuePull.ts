@@ -88,7 +88,7 @@ const CODEX_STEERING = /^\s*• Messages to be submitted\b/u;
  * including the input marker and blank rows delimiting the box. Keep the
  * same normalization as readableScreen, which the live Chat already uses. */
 const CODEX_SPARKLE = /[\u2801\u2802\u2804\u2808\u2810\u2820\u2840\u2880]/gu;
-const codexRow = (row: string) => row.replace(CODEX_SPARKLE, " ");
+export const codexRow = (row: string) => row.replace(CODEX_SPARKLE, " ");
 const CODEX_EDIT = /(shift|alt|⌥)\s*\+\s*[←↑]\s+edit last queued message/u;
 const SHIFT_LEFT = "\u001b[1;2D";
 const ALT_UP = "\u001b[1;3A";
