@@ -1335,7 +1335,7 @@ async fn activity_readings<'a>(
 ) -> (bool, Vec<super::protocol::AgentTabStatus>, Vec<super::protocol::AgentTabPrompts>) {
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
     let request_id = new_request_id();
-    match server_bridge::desktop_call(&state, &desktop_socket, &DesktopRequest::Activity { request_id }).await {
+    match server_bridge::desktop_call(state, &desktop_socket, &DesktopRequest::Activity { request_id }).await {
         Ok(DesktopResponse::Activity { statuses, prompts }) => (true, statuses, prompts),
         response if desktop_down(&response) => {
             let mut statuses = Vec::new();
@@ -2051,7 +2051,7 @@ async fn created_through_desktop(
     request: &DesktopRequest,
 ) -> (StatusCode, Json<serde_json::Value>) {
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    let response = server_bridge::desktop_call(&state, &desktop_socket, request).await;
+    let response = server_bridge::desktop_call(state, &desktop_socket, request).await;
     answer_created(state, phone, project_id, response).await
 }
 
@@ -3813,7 +3813,7 @@ async fn local_models_call(state: &HostState, request: DesktopRequest) -> Result
         return Ok(local_models::answer_here(state.web.ctx.clone(), &state.config.state_dir, action).await);
     }
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    server_bridge::desktop_call(&state, &desktop_socket, &request).await
+    server_bridge::desktop_call(state, &desktop_socket, &request).await
 }
 
 /// `GET /api/v1/local-models` — the desktop's installed Ollama models, their
@@ -3849,7 +3849,7 @@ fn vpn_root(state: &HostState, phone: &Phone) -> Result<ResolvedProject, (Status
 }
 
 async fn vpn_call(state: &HostState, request: &DesktopRequest) -> Result<DesktopResponse, String> {
-    server_bridge::desktop_call(&state, &state.config.control_dir.join("desktop-control.sock"), request).await
+    server_bridge::desktop_call(state, &state.config.control_dir.join("desktop-control.sock"), request).await
 }
 
 /// The window's answer to a VPN request, as the phone gets it
@@ -4552,7 +4552,7 @@ async fn held_call(
     fallback: impl FnOnce() -> Result<String, String>,
 ) -> (StatusCode, Json<serde_json::Value>) {
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    let response = server_bridge::desktop_call(&state, &desktop_socket, &request).await;
+    let response = server_bridge::desktop_call(state, &desktop_socket, &request).await;
     let code = if desktop_down(&response) {
         match fallback() {
             Ok(held_id) => {
@@ -5426,7 +5426,10 @@ async fn agent_status(
         let Some((project, tab)) = snapshot.tab(&tab_id) else {
             return api_error(StatusCode::NOT_FOUND, "tab_not_found");
         };
-        let report = headless::agent_status(&state.config.state_dir, project, tab);
+        let mut report = headless::agent_status(&state.config.state_dir, project, tab);
+        if state.web.on_server() {
+            report.usage.error = Some("no_usage_readout".into());
+        }
         return (StatusCode::OK, Json(json!({ "report": report, "desktop_available": state.web.on_server() })));
     }
     match response {
@@ -5644,7 +5647,7 @@ async fn next_prompt_for(
     // session, so a turn both screens watch runs the model once (user,
     // 2026-11-22), and this process does not talk to Ollama.
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    let response = server_bridge::desktop_call(&state,
+    let response = server_bridge::desktop_call(state,
         &desktop_socket,
         &DesktopRequest::AgentNextPrompt {
             request_id: new_request_id(),
@@ -6189,7 +6192,7 @@ async fn schedule_mutation(
     }
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
     let request_id = new_request_id();
-    let response = server_bridge::desktop_call(&state,
+    let response = server_bridge::desktop_call(state,
         &desktop_socket,
         &DesktopRequest::ScheduleMutate {
             request_id,
@@ -6409,7 +6412,7 @@ async fn prompt_mutation(
     };
     let request_id = new_request_id();
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    let response = server_bridge::desktop_call(&state,
+    let response = server_bridge::desktop_call(state,
         &desktop_socket,
         &DesktopRequest::PromptMutate {
             request_id,
@@ -8769,7 +8772,7 @@ async fn markup_call(state: &HostState, request: DesktopRequest, tab: &ResolvedT
         Ok(markup_here(state, request, tab).await)
     } else {
         let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-        let asked = server_bridge::desktop_call(&state, &desktop_socket, &request).await;
+        let asked = server_bridge::desktop_call(state, &desktop_socket, &request).await;
         // No window, or one that does not know the tab (a tab this host just
         // spawned): what this process holds for the tab is the answer.
         let lacks_tab = matches!(&asked, Ok(DesktopResponse::Error { code, .. }) if code == "tab_not_found");
@@ -10233,6 +10236,7 @@ fn router(state: HostState) -> Router {
         .route(PDF_FRAME_PATH, get(pdf_frame))
         .route("/", get(index))
         .route("/{*path}", get(static_asset))
+        .layer(middleware::from_fn_with_state(state.clone(), server_bridge::no_window_to_open))
         .with_state(state.clone())
         // The browser desktop client's routes (`/desktop/*`, its socket) sit
         // under the same limits and headers; `/desktop/…` outranks the PWA's

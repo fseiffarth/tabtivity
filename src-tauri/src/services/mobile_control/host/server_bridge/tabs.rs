@@ -1,5 +1,7 @@
 //! The tab requests a server answers itself: archive and restore, the
 //! earlier chats of a tab's folder, and the move between worktrees.
+// A refusal is the answer itself, carried as the `Err` of a lookup.
+#![allow(clippy::result_large_err)]
 
 use serde_json::json;
 
@@ -43,11 +45,11 @@ pub(super) async fn archive(state: &HostState, raw_id: &str, tmux: &str) -> Desk
         kept.extra.remove(key);
     }
     let archive = tab_archive::archive_path_in(&state.config.state_dir, raw_id);
-    if tab_archive::add_at(&archive, vec![kept], crate::clock::now_ms() as u64).is_err() {
+    if tab_archive::add_at(&archive, vec![kept], crate::clock::now_ms()).is_err() {
         return refused("archive_failed");
     }
     let path = headless::session_file(&state.config.state_dir, raw_id);
-    if workspace::close_tab_in(&path, raw_id, tmux, crate::clock::now_ms() as u64).is_err() {
+    if workspace::close_tab_in(&path, raw_id, tmux, crate::clock::now_ms()).is_err() {
         return refused("archive_failed");
     }
     // An archived tab is in the archive, not also under "Recently closed".
@@ -385,6 +387,7 @@ pub(super) async fn move_worktree(state: &HostState, raw_id: &str, tmux: &str, w
     let cwd = if moved.is_ok() { to.path.clone() } else { record.cwd.clone() };
     let path = headless::session_file(&state.config.state_dir, raw_id);
     let saved = workspace::edit_in(&path, raw_id, |session| {
+        // project-tree-read: ok — the state-dir session file, keyed by scope id.
         if let Some(tab) = session.tab_layout.iter_mut().find(|t| workspace::tmux_of(t) == Some(tmux)) {
             tab.cwd = cwd.clone();
         }

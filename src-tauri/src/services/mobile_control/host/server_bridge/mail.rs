@@ -2,6 +2,8 @@
 //! window, answered from the daemon's own mail store with the same three
 //! settings (`mail_read` on unless switched off; `mail_actions` and
 //! `mail_reply` off unless switched on) and the same opaque ids.
+// A refusal is the answer itself, carried as the `Err` of a lookup.
+#![allow(clippy::result_large_err)]
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};

@@ -195,7 +195,7 @@ pub(super) fn build(
 
 /// The card's project by name (never its id), else its category or tags.
 fn task_detail(task: &CalendarTask, project_name: &impl Fn(&str) -> Option<String>) -> String {
-    if let Some(name) = task.extra.get("project_id").and_then(Value::as_str).filter(|id| !id.is_empty()).and_then(|id| project_name(id)) {
+    if let Some(name) = task.extra.get("project_id").and_then(Value::as_str).filter(|id| !id.is_empty()).and_then(project_name) {
         return text(&name);
     }
     if !task.project_id.is_empty() {

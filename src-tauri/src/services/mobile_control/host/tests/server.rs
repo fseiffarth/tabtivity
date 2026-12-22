@@ -294,3 +294,18 @@ async fn a_server_lists_worktrees_and_starts_an_agent_in_one() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(json(&body)["worktrees"].as_array().map(Vec::len), Some(2), "{body}");
 }
+
+/// What a no-window reading still cannot do (a box has no status to restore)
+/// is a failed request there, never "open the app".
+#[tokio::test]
+async fn a_servers_failures_do_not_name_a_window() {
+    let host = on_server(Fixture::with_box());
+    let (cookie, _) = host.pair_device(&signing_key(13)).await;
+    let (_, _, projects) = host.send(get_as("/api/v1/projects", &cookie)).await;
+    let box_id = json(&projects)["projects"][0]["id"].as_str().expect("box id").to_string();
+    let (status, _, body) = host
+        .send(request_as("POST", &format!("/api/v1/projects/{box_id}/activate"), &cookie, None))
+        .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(json(&body), json!({ "error": "request_failed" }));
+}

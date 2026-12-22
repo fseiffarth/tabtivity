@@ -167,6 +167,27 @@ async fn answer(state: &HostState, request: &DesktopRequest) -> DesktopResponse 
     }
 }
 
+/// A server daemon has no app to open: the few failures a no-window reading
+/// still words as `desktop_unavailable` (a store it could not write, a tab on
+/// a remote host) reach the phone as a plain failed request.
+pub(super) async fn no_window_to_open(
+    State(state): State<HostState>,
+    request: Request<Body>,
+    next: Next,
+) -> Response<Body> {
+    let response = next.run(request).await;
+    if !state.web.on_server() || response.status() != StatusCode::SERVICE_UNAVAILABLE {
+        return response;
+    }
+    let (mut parts, body) = response.into_parts();
+    let bytes = axum::body::to_bytes(body, 4096).await.unwrap_or_default();
+    if bytes.as_ref() != br#"{"error":"desktop_unavailable"}"# {
+        return Response::from_parts(parts, Body::from(bytes));
+    }
+    parts.headers.remove(header::CONTENT_LENGTH);
+    Response::from_parts(parts, Body::from(r#"{"error":"request_failed"}"#))
+}
+
 /// The catalog as a server offers it: no assistant scope (not in v1), and no
 /// move or create onto another machine, which only a window can do.
 pub(super) fn scoped(state: &HostState, mut catalog: Catalog) -> Catalog {
