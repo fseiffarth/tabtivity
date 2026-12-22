@@ -603,10 +603,9 @@ fn open_alerts(hidden: &[String], mut alerts: super::protocol::MobileAlertsSnaps
 }
 
 fn hidden_sections(state: &HostState, phone: &Phone) -> Vec<String> {
-    state
-        .auth
-        .lock_ok()
-        .hidden_sections(phone.device_id())
+    let mut sections = state.auth.lock_ok().hidden_sections(phone.device_id());
+    server_bridge::feature_hidden(&mut sections);
+    sections
 }
 
 /// What an open ticket is bound to: the path and the query without its own
@@ -723,6 +722,7 @@ fn catalog_unfiltered(state: &HostState) -> Result<Catalog, (StatusCode, Json<se
             .lock_ok()
             .load(&state.config.state_dir, &key)
     })
+    .map(|catalog| server_bridge::scoped(state, catalog))
     .map_err(|_| api_error(StatusCode::SERVICE_UNAVAILABLE, "catalog_unavailable"))
 }
 
@@ -739,7 +739,7 @@ fn catalog_fresh(state: &HostState, phone: &Phone) -> Result<Catalog, (StatusCod
             .lock_ok()
             .load_fresh(&state.config.state_dir, &key)
     })
-    .map(|catalog| catalog.for_device(phone.device_id(), shells))
+    .map(|catalog| server_bridge::scoped(state, catalog).for_device(phone.device_id(), shells))
     .map_err(|_| api_error(StatusCode::SERVICE_UNAVAILABLE, "catalog_unavailable"))
 }
 
@@ -790,11 +790,11 @@ fn headless_tab_edit(
             match row {
                 Some(mut row) => {
                     row.viewer_busy = state.terminal_registry.is_busy(tmux_session);
-                    (StatusCode::OK, Json(json!({ "tab": row, "desktop_available": false })))
+                    (StatusCode::OK, Json(json!({ "tab": row, "desktop_available": state.web.on_server() })))
                 }
                 None => {
                     let mut answer = fallback;
-                    answer["desktop_available"] = json!(false);
+                    answer["desktop_available"] = json!(state.web.on_server());
                     (StatusCode::OK, Json(answer))
                 }
             }
@@ -1125,7 +1125,7 @@ async fn status(State(state): State<HostState>, headers: HeaderMap) -> impl Into
     // A live probe, not a file check: the socket file outlives a desktop exit
     // (and every crash), and on Windows the nominal path is never a file.
     let desktop_available =
-        admin::desktop_reachable(&state.config.control_dir.join("desktop-control.sock")).await;
+        state.web.on_server() || admin::desktop_reachable(&state.config.control_dir.join("desktop-control.sock")).await;
     let settings = std::fs::read(state.config.state_dir.join("settings.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
@@ -1240,7 +1240,7 @@ async fn projects(
     let git = if listed.iter().any(|p| is_git_project(p)) {
         let desktop_socket = state.config.control_dir.join("desktop-control.sock");
         let request_id = new_request_id();
-        match admin::desktop_call(&desktop_socket, &DesktopRequest::GitStates { request_id }).await {
+        match server_bridge::desktop_call(&state, &desktop_socket, &DesktopRequest::GitStates { request_id }).await {
             Ok(DesktopResponse::GitStates { states }) => states
                 .into_iter()
                 .filter_map(|row| git_dot(&row.state).map(|dot| (row.project_id, dot)))
@@ -1335,7 +1335,7 @@ async fn activity_readings<'a>(
 ) -> (bool, Vec<super::protocol::AgentTabStatus>, Vec<super::protocol::AgentTabPrompts>) {
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
     let request_id = new_request_id();
-    match admin::desktop_call(&desktop_socket, &DesktopRequest::Activity { request_id }).await {
+    match server_bridge::desktop_call(state, &desktop_socket, &DesktopRequest::Activity { request_id }).await {
         Ok(DesktopResponse::Activity { statuses, prompts }) => (true, statuses, prompts),
         response if desktop_down(&response) => {
             let mut statuses = Vec::new();
@@ -1364,6 +1364,8 @@ async fn activity(State(state): State<HostState>, headers: HeaderMap) -> impl In
         return api_error(StatusCode::SERVICE_UNAVAILABLE, "catalog_unavailable");
     };
     let (desktop_available, statuses, prompts) = activity_readings(&state, catalog_snapshot.projects.iter()).await;
+    // A server daemon is its own desktop: the phone must not wait for one.
+    let desktop_available = desktop_available || state.web.on_server();
     // Tmux session names are unique across the whole server, so one map covers
     // every project's tabs.
     let statuses = statuses
@@ -1496,7 +1498,7 @@ async fn project(
     // and on Windows the nominal path is never a file, so it was never told.
     // A closed desktop refuses the connect at once, on both.
     let request_id = new_request_id();
-    let (desktop_available, agents, statuses, schedules, prompts, timings, closed, git, diverged_count) = match admin::desktop_call(
+    let (desktop_available, agents, statuses, schedules, prompts, timings, closed, git, diverged_count) = match server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::Catalog {
             request_id,
@@ -1535,6 +1537,7 @@ async fn project(
         }
         _ => (false, vec![], vec![], vec![], vec![], vec![], vec![], None, None),
     };
+    let desktop_available = desktop_available || state.web.on_server();
     let mut public = project.public.clone();
     // Only the list folds members under a box, and only there are they
     // narrowed to what this phone may see: the detail sends none.
@@ -1877,7 +1880,7 @@ async fn create_tab(
     request.project_id = project.raw_id.clone();
     let request_id = new_request_id();
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    let response = admin::desktop_call(&desktop_socket, &DesktopRequest::Create { request_id, request: request.clone() }).await;
+    let response = server_bridge::desktop_call(&state, &desktop_socket, &DesktopRequest::Create { request_id, request: request.clone() }).await;
     if desktop_down(&response) {
         // The owner starts tabs on this machine only: a host tab is the
         // window's to spawn over its own connection.
@@ -1993,7 +1996,7 @@ async fn answer_headless_created(
             {
                 return (
                     StatusCode::CREATED,
-                    Json(json!({ "tab": tab.public, "desktop_available": false })),
+                    Json(json!({ "tab": tab.public, "desktop_available": state.web.on_server() })),
                 );
             }
         }
@@ -2048,7 +2051,7 @@ async fn created_through_desktop(
     request: &DesktopRequest,
 ) -> (StatusCode, Json<serde_json::Value>) {
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    let response = admin::desktop_call(&desktop_socket, request).await;
+    let response = server_bridge::desktop_call(state, &desktop_socket, request).await;
     answer_created(state, phone, project_id, response).await
 }
 
@@ -2085,7 +2088,7 @@ async fn answer_created_at(
                     if let Some(tab) = next.project(project_id).and_then(|p| {
                         p.tabs
                             .iter()
-                            .find(|t| t.tmux_name == tmux_session && t.public.available)
+                            .find(|t| t.tmux_name == tmux_session && (t.public.available || state.web.on_server()))
                     }) {
                         // A window that ignored `place` would have started the
                         // tab in the box folder: say so rather than present it
@@ -2205,7 +2208,7 @@ async fn reopen_tab(
     }
     let request_id = new_request_id();
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::ReopenTab {
             request_id,
@@ -2287,7 +2290,7 @@ async fn restore_archived_tab(
         return error;
     }
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::RestoreArchivedTab {
             request_id: new_request_id(),
@@ -2526,7 +2529,7 @@ async fn diverged_list(
         Err(error) => return error,
     };
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::SyncDiverged { request_id: new_request_id(), project_id: raw_id.clone() },
     )
@@ -2607,7 +2610,7 @@ async fn diverged_preview(
         Err(error) => return error,
     };
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::SyncPreview { request_id: new_request_id(), project_id: raw_id.clone(), op, paths: paths.clone() },
     )
@@ -2679,7 +2682,7 @@ async fn diverged_resolve(
         None
     };
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::SyncResolve { request_id: new_request_id(), project_id: raw_id, op, paths, expect },
     )
@@ -2713,7 +2716,7 @@ async fn diverged_diff(
         return api_error(StatusCode::NOT_FOUND, "file_not_found");
     };
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::SyncDiff { request_id: new_request_id(), project_id: raw_id, path },
     )
@@ -2766,7 +2769,7 @@ async fn launch_options(
     }
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
     let request_id = new_request_id();
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::LaunchOptions {
             request_id,
@@ -2786,7 +2789,7 @@ async fn launch_options(
         };
         return (
             StatusCode::OK,
-            Json(json!({ "worktrees": [], "cloud": cloud, "sign_in": [], "local": null, "desktop_available": false, "here": !project.pinned })),
+            Json(json!({ "worktrees": [], "cloud": cloud, "sign_in": [], "local": null, "desktop_available": state.web.on_server(), "here": !project.pinned })),
         );
     }
     match response {
@@ -2880,7 +2883,7 @@ async fn activate_project(
     }
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
     let request_id = new_request_id();
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::Activate {
             request_id,
@@ -2908,7 +2911,7 @@ async fn activate_project(
                 catalog_stale(&state);
                 poke_window(&state, Some(&project.raw_id), &["workspace"]);
             }
-            return (StatusCode::OK, Json(json!({ "status": "activated", "desktop_available": false })));
+            return (StatusCode::OK, Json(json!({ "status": "activated", "desktop_available": state.web.on_server() })));
         }
         if project.public.kind != ScopeKind::Project {
             return api_error(StatusCode::SERVICE_UNAVAILABLE, "desktop_unavailable");
@@ -2917,7 +2920,7 @@ async fn activate_project(
             Ok(()) => {
                 catalog_stale(&state);
                 poke_window(&state, Some(&project.raw_id), &["projects"]);
-                (StatusCode::OK, Json(json!({ "status": "activated", "desktop_available": false })))
+                (StatusCode::OK, Json(json!({ "status": "activated", "desktop_available": state.web.on_server() })))
             }
             Err(why) => {
                 eprintln!("mobile: an activate with no window failed: {why}");
@@ -2948,13 +2951,13 @@ async fn todo(State(state): State<HostState>, headers: HeaderMap) -> impl IntoRe
     }
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
     let request_id = new_request_id();
-    let response = admin::desktop_call(&desktop_socket, &DesktopRequest::Todo { request_id }).await;
+    let response = server_bridge::desktop_call(&state, &desktop_socket, &DesktopRequest::Todo { request_id }).await;
     if desktop_down(&response) {
         let key = host_key(&state);
         return match headless::todo_board(&state.config.state_dir, &key, &local_today()) {
             Ok(board) => (
                 StatusCode::OK,
-                Json(json!({ "board": board, "desktop_available": false })),
+                Json(json!({ "board": board, "desktop_available": state.web.on_server() })),
             ),
             Err(_) => api_error(StatusCode::SERVICE_UNAVAILABLE, "desktop_unavailable"),
         };
@@ -2983,7 +2986,7 @@ async fn alerts(State(state): State<HostState>, headers: HeaderMap) -> impl Into
     };
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
     let request_id = new_request_id();
-    match admin::desktop_call(&desktop_socket, &DesktopRequest::Alerts { request_id }).await {
+    match server_bridge::desktop_call(&state, &desktop_socket, &DesktopRequest::Alerts { request_id }).await {
         Ok(DesktopResponse::Alerts { alerts }) => {
             let alerts = open_alerts(&hidden_sections(&state, &phone), alerts);
             (StatusCode::OK, Json(json!({ "alerts": alerts })))
@@ -3030,7 +3033,7 @@ async fn alerts_resolve(
     let hidden = hidden_sections(&state, &phone);
     if !hidden.is_empty() {
         let request_id = new_request_id();
-        match admin::desktop_call(&desktop_socket, &DesktopRequest::Alerts { request_id }).await {
+        match server_bridge::desktop_call(&state, &desktop_socket, &DesktopRequest::Alerts { request_id }).await {
             Ok(DesktopResponse::Alerts { alerts }) => {
                 if !open_alerts(&hidden, alerts)
                     .items
@@ -3044,7 +3047,7 @@ async fn alerts_resolve(
         }
     }
     let request_id = new_request_id();
-    match admin::desktop_call(
+    match server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::AlertResolve {
             request_id,
@@ -3488,7 +3491,7 @@ async fn calendar(
     };
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
     let request_id = new_request_id();
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::Calendar { request_id, month: month.clone() },
     )
@@ -3499,7 +3502,7 @@ async fn calendar(
         return match headless::calendar_month(&state.config.state_dir, &key, &month) {
             Ok(calendar) => (
                 StatusCode::OK,
-                Json(json!({ "calendar": calendar, "desktop_available": false })),
+                Json(json!({ "calendar": calendar, "desktop_available": state.web.on_server() })),
             ),
             Err(_) => api_error(StatusCode::SERVICE_UNAVAILABLE, "desktop_unavailable"),
         };
@@ -3582,7 +3585,7 @@ async fn calendar_mutate(
     }
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
     let request_id = new_request_id();
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::CalendarMutate {
             request_id,
@@ -3600,7 +3603,7 @@ async fn calendar_mutate(
             Ok(()) => {
                 poke_window(&state, None, &["calendar"]);
                 match headless::calendar_month(&state.config.state_dir, &key, &month) {
-                    Ok(calendar) => (StatusCode::OK, Json(json!({ "calendar": calendar, "desktop_available": false }))),
+                    Ok(calendar) => (StatusCode::OK, Json(json!({ "calendar": calendar, "desktop_available": state.web.on_server() }))),
                     Err(_) => api_error(StatusCode::SERVICE_UNAVAILABLE, "desktop_unavailable"),
                 }
             }
@@ -3672,7 +3675,7 @@ async fn todo_mutate(
     }
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
     let request_id = new_request_id();
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::TodoMutate { request_id, action: action.clone() },
     )
@@ -3687,7 +3690,7 @@ async fn todo_mutate(
             Ok(()) => {
                 poke_window(&state, None, &["calendar"]);
                 match headless::todo_board(&state.config.state_dir, &key, &local_today()) {
-                    Ok(board) => (StatusCode::OK, Json(json!({ "board": board, "desktop_available": false }))),
+                    Ok(board) => (StatusCode::OK, Json(json!({ "board": board, "desktop_available": state.web.on_server() }))),
                     Err(_) => api_error(StatusCode::SERVICE_UNAVAILABLE, "desktop_unavailable"),
                 }
             }
@@ -3810,7 +3813,7 @@ async fn local_models_call(state: &HostState, request: DesktopRequest) -> Result
         return Ok(local_models::answer_here(state.web.ctx.clone(), &state.config.state_dir, action).await);
     }
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    admin::desktop_call(&desktop_socket, &request).await
+    server_bridge::desktop_call(state, &desktop_socket, &request).await
 }
 
 /// `GET /api/v1/local-models` — the desktop's installed Ollama models, their
@@ -3846,7 +3849,7 @@ fn vpn_root(state: &HostState, phone: &Phone) -> Result<ResolvedProject, (Status
 }
 
 async fn vpn_call(state: &HostState, request: &DesktopRequest) -> Result<DesktopResponse, String> {
-    admin::desktop_call(&state.config.control_dir.join("desktop-control.sock"), request).await
+    server_bridge::desktop_call(state, &state.config.control_dir.join("desktop-control.sock"), request).await
 }
 
 /// The window's answer to a VPN request, as the phone gets it
@@ -3946,7 +3949,7 @@ async fn cli_overview(
     }
     let refresh = matches!(query.refresh.as_deref(), Some("1" | "true"));
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::CliOverview { request_id: new_request_id(), refresh },
     )
@@ -3963,7 +3966,7 @@ async fn cli_overview(
             })
             .await
             .unwrap_or_default();
-            (rows, !desktop_down(&other))
+            (rows, state.web.on_server() || !desktop_down(&other))
         }
     };
     (
@@ -4021,7 +4024,7 @@ async fn mail_overview(State(state): State<HostState>, headers: HeaderMap) -> im
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
     let request_id = new_request_id();
     mail_response(
-        admin::desktop_call(
+        server_bridge::desktop_call(&state,
             &desktop_socket,
             &DesktopRequest::MailOverview { request_id },
         )
@@ -4045,7 +4048,7 @@ async fn mail_folder(
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
     let request_id = new_request_id();
     mail_response(
-        admin::desktop_call(
+        server_bridge::desktop_call(&state,
             &desktop_socket,
             &DesktopRequest::MailFolder {
                 request_id,
@@ -4073,7 +4076,7 @@ async fn mail_message(
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
     let request_id = new_request_id();
     mail_response(
-        admin::desktop_call(
+        server_bridge::desktop_call(&state,
             &desktop_socket,
             &DesktopRequest::MailMessage {
                 request_id,
@@ -4112,7 +4115,7 @@ async fn mail_mark(
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
     let request_id = new_request_id();
     mail_response(
-        admin::desktop_call(
+        server_bridge::desktop_call(&state,
             &desktop_socket,
             &DesktopRequest::MailMark {
                 request_id,
@@ -4153,7 +4156,7 @@ async fn mail_reply(
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
     let request_id = new_request_id();
     mail_response(
-        admin::desktop_call(
+        server_bridge::desktop_call(&state,
             &desktop_socket,
             &DesktopRequest::MailReply {
                 request_id,
@@ -4223,7 +4226,7 @@ async fn mail_complete(
         return answer(Status::Skipped, None, None);
     }
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::MailComplete {
             request_id: new_request_id(),
@@ -4308,7 +4311,7 @@ async fn rename_tab(
     };
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
     let request_id = new_request_id();
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::RenameTab {
             request_id,
@@ -4391,7 +4394,7 @@ async fn color_tab(
     };
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
     let request_id = new_request_id();
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::ColorTab {
             request_id,
@@ -4472,7 +4475,7 @@ async fn sent_prompt(
     };
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
     let request_id = new_request_id();
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::TabPrompt {
             request_id,
@@ -4494,7 +4497,7 @@ async fn sent_prompt(
                 if recorded {
                     poke_window(&state, Some(&project_id), &["prompts"]);
                 }
-                (StatusCode::OK, Json(json!({ "recorded": recorded, "desktop_available": false })))
+                (StatusCode::OK, Json(json!({ "recorded": recorded, "desktop_available": state.web.on_server() })))
             }
             Err(why) => {
                 eprintln!("mobile: recording a phone prompt with no window failed: {why}");
@@ -4549,7 +4552,7 @@ async fn held_call(
     fallback: impl FnOnce() -> Result<String, String>,
 ) -> (StatusCode, Json<serde_json::Value>) {
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    let response = admin::desktop_call(&desktop_socket, &request).await;
+    let response = server_bridge::desktop_call(state, &desktop_socket, &request).await;
     let code = if desktop_down(&response) {
         match fallback() {
             Ok(held_id) => {
@@ -4557,7 +4560,7 @@ async fn held_call(
                 if let DesktopRequest::HoldPrompt { project_id, .. } | DesktopRequest::EditHeldPrompt { project_id, .. } = &request {
                     poke_window(state, Some(project_id), &["schedules"]);
                 }
-                return (StatusCode::OK, Json(json!({ "id": held_id, "desktop_available": false })));
+                return (StatusCode::OK, Json(json!({ "id": held_id, "desktop_available": state.web.on_server() })));
             }
             Err(code) if matches!(code.as_str(), "tab_not_found" | "held_gone" | "held_busy" | "invalid_prompt" | "tab_on_host") => code,
             Err(why) => {
@@ -4928,7 +4931,7 @@ async fn order_tab(
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
     let request_id = new_request_id();
     let after = matches!(request.place, TabPlace::After);
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::ReorderTab {
             request_id,
@@ -4954,7 +4957,7 @@ async fn order_tab(
                             .map(|(project, _)| project.tabs.iter().map(|t| t.public.id.clone()).collect())
                     })
                     .unwrap_or_default();
-                (StatusCode::OK, Json(json!({ "tabs": tabs, "desktop_available": false })))
+                (StatusCode::OK, Json(json!({ "tabs": tabs, "desktop_available": state.web.on_server() })))
             }
             Err(code) => headless_tab_error(&code),
         };
@@ -5010,7 +5013,7 @@ async fn close_tab(
     };
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
     let request_id = new_request_id();
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::CloseTab {
             request_id,
@@ -5040,7 +5043,7 @@ async fn close_tab(
                         eprintln!("mobile: a close with no window left the session running: {why}");
                     }
                 }
-                (StatusCode::OK, Json(json!({ "closed": true, "desktop_available": false })))
+                (StatusCode::OK, Json(json!({ "closed": true, "desktop_available": state.web.on_server() })))
             }
             Err(code) => headless_tab_error(&code),
         };
@@ -5123,7 +5126,7 @@ async fn archive_tab(
         Err(error) => return error,
     };
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::ArchiveTab { request_id: new_request_id(), project_id, tmux_session },
     )
@@ -5338,7 +5341,7 @@ async fn schedules(
     }
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
     let request_id = new_request_id();
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::Schedules {
             request_id,
@@ -5365,7 +5368,7 @@ async fn schedules(
                     "schedules": listed.schedules.into_iter().map(MobileSchedule::from).collect::<Vec<_>>(),
                     "time_zone": listed.time_zone,
                     "next_runs": listed.next_runs,
-                    "desktop_available": false,
+                    "desktop_available": state.web.on_server(),
                 })),
             ),
             Err(_) => api_error(StatusCode::SERVICE_UNAVAILABLE, "desktop_unavailable"),
@@ -5404,7 +5407,7 @@ async fn agent_status(
     let refresh = matches!(query.refresh.as_deref(), Some("1" | "true"));
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
     let request_id = new_request_id();
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::AgentStatus {
             request_id,
@@ -5423,8 +5426,11 @@ async fn agent_status(
         let Some((project, tab)) = snapshot.tab(&tab_id) else {
             return api_error(StatusCode::NOT_FOUND, "tab_not_found");
         };
-        let report = headless::agent_status(&state.config.state_dir, project, tab);
-        return (StatusCode::OK, Json(json!({ "report": report, "desktop_available": false })));
+        let mut report = headless::agent_status(&state.config.state_dir, project, tab);
+        if state.web.on_server() {
+            report.usage.error = Some("no_usage_readout".into());
+        }
+        return (StatusCode::OK, Json(json!({ "report": report, "desktop_available": state.web.on_server() })));
     }
     match response {
         Ok(DesktopResponse::AgentStatus { report }) => (
@@ -5483,7 +5489,7 @@ async fn agent_transcript(
     };
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
     let request_id = new_request_id();
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::AgentTranscript {
             request_id,
@@ -5513,7 +5519,7 @@ async fn agent_transcript(
         let transcript = phone_transcript(&state, &phone, &tab_id, transcript).await;
         return (
             StatusCode::OK,
-            Json(json!({ "transcript": transcript, "desktop_available": false })),
+            Json(json!({ "transcript": transcript, "desktop_available": state.web.on_server() })),
         );
     }
     match response {
@@ -5641,7 +5647,7 @@ async fn next_prompt_for(
     // session, so a turn both screens watch runs the model once (user,
     // 2026-11-22), and this process does not talk to Ollama.
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(state,
         &desktop_socket,
         &DesktopRequest::AgentNextPrompt {
             request_id: new_request_id(),
@@ -6186,7 +6192,7 @@ async fn schedule_mutation(
     }
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
     let request_id = new_request_id();
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(state,
         &desktop_socket,
         &DesktopRequest::ScheduleMutate {
             request_id,
@@ -6216,7 +6222,7 @@ async fn schedule_mutation(
                         "schedules": listed.schedules.into_iter().map(MobileSchedule::from).collect::<Vec<_>>(),
                         "time_zone": listed.time_zone,
                         "next_runs": listed.next_runs,
-                        "desktop_available": false,
+                        "desktop_available": state.web.on_server(),
                     })),
                 )
             }
@@ -6357,7 +6363,7 @@ async fn prompts(
     };
     let request_id = new_request_id();
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::Prompts {
             request_id,
@@ -6372,7 +6378,7 @@ async fn prompts(
                 StatusCode::OK,
                 Json(json!({
                     "prompts": prompts.into_iter().map(MobileCollectedPrompt::from).collect::<Vec<_>>(),
-                    "desktop_available": false,
+                    "desktop_available": state.web.on_server(),
                 })),
             ),
             Err(_) => api_error(StatusCode::SERVICE_UNAVAILABLE, "desktop_unavailable"),
@@ -6406,7 +6412,7 @@ async fn prompt_mutation(
     };
     let request_id = new_request_id();
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(state,
         &desktop_socket,
         &DesktopRequest::PromptMutate {
             request_id,
@@ -6457,7 +6463,7 @@ async fn prompt_mutation(
                     StatusCode::OK,
                     Json(json!({
                         "prompts": prompts.into_iter().map(MobileCollectedPrompt::from).collect::<Vec<_>>(),
-                        "desktop_available": false,
+                        "desktop_available": state.web.on_server(),
                     })),
                 )
             }
@@ -6606,7 +6612,7 @@ async fn undo_clear(
     };
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
     let request_id = new_request_id();
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::UndoClear {
             request_id,
@@ -6662,7 +6668,7 @@ async fn undo_clear_headless(state: &HostState, phone: &Phone, tab_id: &str) -> 
         .ok()
         .flatten();
     match headless::apply_undo_plan(&state.config.state_dir, project, tab, plan, state.runner.clone(), &state.spawner.launch).await {
-        Ok(headless::UndoOutcome::Undone) => (StatusCode::OK, Json(json!({ "undone": true, "desktop_available": false }))),
+        Ok(headless::UndoOutcome::Undone) => (StatusCode::OK, Json(json!({ "undone": true, "desktop_available": state.web.on_server() }))),
         Ok(headless::UndoOutcome::NothingToUndo) => api_error(StatusCode::CONFLICT, "nothing_to_undo"),
         Ok(headless::UndoOutcome::TabNotReady) => api_error(StatusCode::SERVICE_UNAVAILABLE, "tab_not_ready"),
         Err(why) => {
@@ -6755,7 +6761,7 @@ async fn tab_chats(
         Err(error) => return error,
     };
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::TabChats {
             request_id: new_request_id(),
@@ -6823,7 +6829,7 @@ async fn resume_tab_chat(
         Err(error) => return error,
     };
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::ResumeChat {
             request_id: new_request_id(),
@@ -6876,7 +6882,7 @@ async fn tab_worktrees(
         Err(error) => return error,
     };
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::TabWorktrees {
             request_id: new_request_id(),
@@ -6930,7 +6936,7 @@ async fn move_tab_worktree(
         Err(error) => return error,
     };
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::MoveWorktree {
             request_id: new_request_id(),
@@ -7071,7 +7077,7 @@ async fn move_tab_location(
         return (StatusCode::OK, Json(json!({ "moved": "carried" })));
     }
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::MoveLocation {
             request_id: new_request_id(),
@@ -7105,7 +7111,7 @@ async fn assistant_models(
         Err(error) => return error,
     };
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::AssistantModels {
             request_id: new_request_id(),
@@ -7234,7 +7240,7 @@ async fn switch_assistant_model(
         Err(error) => return error,
     };
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::SwitchAssistantModel {
             request_id: new_request_id(),
@@ -7267,12 +7273,13 @@ fn mark_tab_seen(state: &HostState, project_id: Option<String>, tmux_session: St
         state.readings.lock_ok().invalidate_turns(&project_id);
     }
     let socket = state.config.control_dir.join("desktop-control.sock");
+    let state = state.clone();
     tokio::spawn(async move {
         // No `exists()` pre-check: a closed desktop refuses the connect at
         // once, and on Windows the nominal socket path is never a file, so the
         // check silently dropped every report there.
         let request_id = new_request_id();
-        let _ = admin::desktop_call(
+        let _ = server_bridge::desktop_call(&state,
             &socket,
             &DesktopRequest::TabSeen {
                 request_id,
@@ -7648,7 +7655,7 @@ async fn desktop_images(
     };
     let request_id = new_request_id();
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::DesktopImages {
             request_id,
@@ -7661,7 +7668,7 @@ async fn desktop_images(
         // (headless owner plan, H3).
         let state_dir = state.config.state_dir.clone();
         let images = tokio::task::spawn_blocking(move || headless::desktop_images(&state_dir)).await.unwrap_or_default();
-        return (StatusCode::OK, Json(json!({ "images": images, "desktop_available": false })));
+        return (StatusCode::OK, Json(json!({ "images": images, "desktop_available": state.web.on_server() })));
     }
     match response {
         Ok(DesktopResponse::DesktopImages { images }) => {
@@ -7709,7 +7716,7 @@ async fn attach_desktop_image(
     }
     let request_id = new_request_id();
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    let response = admin::desktop_call(
+    let response = server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::AttachDesktopImage {
             request_id,
@@ -7737,7 +7744,7 @@ async fn attach_desktop_image(
             .await
             .unwrap_or_else(|_| Err("write_failed".to_string()));
         return match attached {
-            Ok(attachment) => (StatusCode::CREATED, Json(json!({ "attachment": attachment, "desktop_available": false }))),
+            Ok(attachment) => (StatusCode::CREATED, Json(json!({ "attachment": attachment, "desktop_available": state.web.on_server() }))),
             Err(code) => desktop_image_error(&code),
         };
     }
@@ -8765,7 +8772,7 @@ async fn markup_call(state: &HostState, request: DesktopRequest, tab: &ResolvedT
         Ok(markup_here(state, request, tab).await)
     } else {
         let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-        let asked = admin::desktop_call(&desktop_socket, &request).await;
+        let asked = server_bridge::desktop_call(state, &desktop_socket, &request).await;
         // No window, or one that does not know the tab (a tab this host just
         // spawned): what this process holds for the tab is the answer.
         let lacks_tab = matches!(&asked, Ok(DesktopResponse::Error { code, .. }) if code == "tab_not_found");
@@ -10229,6 +10236,7 @@ fn router(state: HostState) -> Router {
         .route(PDF_FRAME_PATH, get(pdf_frame))
         .route("/", get(index))
         .route("/{*path}", get(static_asset))
+        .layer(middleware::from_fn_with_state(state.clone(), server_bridge::no_window_to_open))
         .with_state(state.clone())
         // The browser desktop client's routes (`/desktop/*`, its socket) sit
         // under the same limits and headers; `/desktop/…` outranks the PWA's
@@ -10265,86 +10273,6 @@ pub enum Listen {
     /// what `Host` carries, and `/content/*` is served on this socket too, for
     /// the gateway to forward from `content_origin` (none → no tickets).
     Unix { path: PathBuf, peer_uid: Option<u32>, content_origin: Option<String> },
-}
-
-/// How often [`sweep_mcp_tokens`] looks, and how many looks in a row a tab's
-/// session must be missing before its tokens go.
-const MCP_SWEEP_EVERY: Duration = Duration::from_secs(60);
-const MCP_SWEEP_MISSES: u8 = 3;
-
-/// Revoke the MCP tokens of tabs this host started whose tmux session is gone
-/// (`docs/headless_mcp_plan.md`): the window closed the tab, or something
-/// killed the session. A CLI that merely exits does not end it — the session
-/// runs a login shell after it — so its tokens live as long as the session,
-/// as a window tab's live as long as its PTY. The window revokes on its own
-/// PTY's exit; here no PTY is ours, so the tmux server is asked. Several
-/// misses in a row, so a briefly unreachable server does not cost a live tab
-/// its tools; counted per token generation, so a tab the scheduler restarts
-/// meanwhile keeps its new tokens.
-async fn sweep_mcp_tokens(runner: Arc<dyn scheduler::Runner>, mut shutdown: tokio::sync::watch::Receiver<bool>) {
-    let mut missed = HashMap::new();
-    let mut every = tokio::time::interval(MCP_SWEEP_EVERY);
-    // After a suspend, one look, not a burst that spends every miss at once.
-    every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    loop {
-        tokio::select! {
-            _ = every.tick() => {}
-            changed = shutdown.changed() => {
-                if changed.is_err() || *shutdown.borrow() { return; }
-                continue;
-            }
-        }
-        let held = crate::services::root_mcp::token_generations();
-        let probe = runner.clone();
-        let tabs: Vec<String> = held.iter().map(|(tab, _)| tab.clone()).collect();
-        let Ok(alive) = tokio::task::spawn_blocking(move || {
-            tabs.into_iter().filter(|tab| headless_session_alive(tab, |tmux| probe.probe(tmux).is_some())).collect::<std::collections::HashSet<_>>()
-        })
-        .await
-        else {
-            continue;
-        };
-        for (_, sessions) in mcp_sweep_step(&mut missed, &held, |tab| alive.contains(tab)) {
-            // Only the generation that was missing: a token registered after
-            // this look's snapshot (a restart) has another session id.
-            for id in sessions {
-                let _ = crate::services::root_mcp::revoke_session(&id);
-            }
-            // What the tab asked or ticked goes with its tokens (phase 1b).
-            crate::services::markup_mcp::sweep();
-        }
-    }
-}
-
-/// Whether `tab`'s session may still be running: a headless launch id whose
-/// tmux session answers, or an id this host cannot check (kept).
-fn headless_session_alive(tab: &str, probe: impl Fn(&str) -> bool) -> bool {
-    tab.strip_prefix(headless::LAUNCH_ID_PREFIX).is_none_or(probe)
-}
-
-/// One tab's tokens at one look: its id and the session ids it holds.
-type Generation = (String, Vec<String>);
-
-/// One look of the sweep: the generations whose tab's session has now been
-/// missing [`MCP_SWEEP_MISSES`] looks in a row. `missed` carries the count
-/// between looks, keyed by generation, and forgets what is no longer held —
-/// a restarted tab's new tokens start from zero.
-fn mcp_sweep_step(missed: &mut HashMap<Generation, u8>, held: &[Generation], alive: impl Fn(&str) -> bool) -> Vec<Generation> {
-    missed.retain(|generation, _| held.contains(generation));
-    let mut gone = Vec::new();
-    for generation in held {
-        if alive(&generation.0) {
-            missed.remove(generation);
-            continue;
-        }
-        let count = missed.entry(generation.clone()).or_insert(0);
-        *count += 1;
-        if *count >= MCP_SWEEP_MISSES {
-            missed.remove(generation);
-            gone.push(generation.clone());
-        }
-    }
-    gone
 }
 
 pub async fn run(state_dir: PathBuf) -> Result<(), String> {
@@ -10553,6 +10481,10 @@ pub async fn run_with(config: HostConfig, listen: Listen) -> Result<(), String> 
         eprintln!("mobile: the agent MCP servers are unavailable to tabs started here until a retry binds: {error}");
     }
     tokio::spawn(sweep_mcp_tokens(state.runner.clone(), shutdown_tx.subscribe()));
+    // With no window there is nobody else to notice a turn's edge (#2384).
+    if on_server {
+        tokio::spawn(server_bridge::turns::run(state.clone(), shutdown_tx.subscribe()));
+    }
     // The owner's timers (headless owner plan, H2): scheduled prompts fire
     // from here while no window holds the timer lease, through the same
     // launch seam the headless create uses. Ends with the server.
@@ -10693,6 +10625,9 @@ mod board;
 mod decks;
 /// The phone's routes on markup objects (`docs/markup_objects_plan.md` §2.5).
 mod markup_objects;
+mod mcp_sweep;
+mod server_bridge;
+use mcp_sweep::*;
 
 #[cfg(test)]
 mod tests;

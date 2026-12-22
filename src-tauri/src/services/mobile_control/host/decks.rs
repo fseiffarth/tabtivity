@@ -182,7 +182,7 @@ pub(super) async fn presenting(
         None => None,
     };
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    let response = admin::desktop_call(&desktop_socket, &DesktopRequest::PresentState { request_id: new_request_id(), project_id: raw_id }).await;
+    let response = super::server_bridge::desktop_call(&state, &desktop_socket, &DesktopRequest::PresentState { request_id: new_request_id(), project_id: raw_id }).await;
     if desktop_down(&response) {
         return (StatusCode::OK, Json(json!({ "talks": [], "desktop_available": false })));
     }
@@ -238,7 +238,7 @@ pub(super) async fn presenting_step(
         return api_error(StatusCode::BAD_REQUEST, "invalid_request");
     }
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
-    let response = admin::desktop_call(
+    let response = super::server_bridge::desktop_call(&state,
         &desktop_socket,
         &DesktopRequest::PresentStep { request_id: new_request_id(), project_id: raw_id, talk, action: step.action, from: step.from },
     )

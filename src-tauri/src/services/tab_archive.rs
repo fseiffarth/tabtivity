@@ -137,7 +137,7 @@ pub fn add(project_id: &str, tabs: Vec<TabEntry>) -> Result<Vec<ArchivedTab>, St
     add_at(&archive_path(project_id), tabs, now_ms())
 }
 
-fn add_at(path: &Path, tabs: Vec<TabEntry>, at: u64) -> Result<Vec<ArchivedTab>, String> {
+pub(crate) fn add_at(path: &Path, tabs: Vec<TabEntry>, at: u64) -> Result<Vec<ArchivedTab>, String> {
     if tabs.is_empty() {
         return Ok(Vec::new());
     }
@@ -171,7 +171,7 @@ pub fn take(project_id: &str, id: &str) -> Result<Option<ArchivedTab>, String> {
     take_at(&archive_path(project_id), id).map(|taken| taken.map(|entry| sanitized(vec![entry]).remove(0)))
 }
 
-fn take_at(path: &Path, id: &str) -> Result<Option<ArchivedTab>, String> {
+pub(crate) fn take_at(path: &Path, id: &str) -> Result<Option<ArchivedTab>, String> {
     if !path.exists() {
         return Ok(None);
     }
