@@ -10400,7 +10400,6 @@ export const enSource = {
   "mail.keys.noteIdentitiesChangedUnverified": "{name}: this copy names different people than the one you checked, so it is unchecked again. Compare its fingerprint with its owner and tick the box once more.",
   "mail.keys.noteIdentitiesChangedUnbound": "{name}: its user IDs changed, so it is no longer used for any account. Press Use for this account again to use it.",
   "mail.keys.noteBoundImportedUnverified": "{name} is now used for this account but is still unchecked. Tick its fingerprint box once you have compared it with your own copy.",
-  "mail.keys.noteImportedRsaSecret": "{name}: this private key uses RSA. Reading mail with an RSA key has a known timing weakness that could, in rare cases, let an attacker recover the key. Keep it for older mail if you need to, and use a key generated here for new mail.",
   "mail.keys.verifiedCheckbox": "I checked this fingerprint with its owner",
   "mail.keys.noIdentity": "(no name on the key)",
   "mail.keys.export": "Copy out",

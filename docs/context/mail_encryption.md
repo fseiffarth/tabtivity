@@ -160,20 +160,13 @@ equivalent to the PGP private key and the end-to-end guarantee would collapse
 into the at-rest one. An encrypted message is therefore re-fetched and
 re-decrypted on every open.
 
-**Keys made here are Curve25519 only, and that is a security decision.** `pgp`
-depends on `rsa` unconditionally and no feature gates it out. RUSTSEC-2023-0071
-(Marvin timing oracle) is fixed in `rsa` 0.10, but every `pgp` release so far
-(0.22.1 included) requires ^0.9, so the `cargo audit` finding stays until `pgp`
-moves. The oracle is in RSA PKCS#1 v1.5 **decryption**, which needs an RSA private
-key: a user whose own keys were all made here never runs it, and neither does a
-correspondent's public RSA key (used only to verify and to encrypt).
+**Keys made here are Curve25519 only** (Ed25519 signing, X25519 encryption); there
+is no RSA option to choose.
 
-An **imported RSA private key does** run it, because decryption tries every private
-key in the keyring. That is an accepted residual: an attacker needs many precisely
-timed decryptions on the user's machine, and refusing the import would lock people
-out of mail encrypted to an older RSA key. The import warns instead
-(`imported-rsa-secret`, counting RSA subkeys too). Drop the warning once `pgp` is on
-`rsa` 0.10.
+An **imported RSA private key** works, for signing and for decryption, through
+`rsa` 0.10, where the Marvin timing leak (RUSTSEC-2023-0071) is fixed. `pgp` 0.23 is
+the first release on it, so that is the floor. The import shows no warning, and an
+RSA key's trust follows the same rules as any other key's.
 
 **Verified vs merely known.** OpenPGP has no certificate authority. There is no
 `webpki` to lean on and nothing asserting that a key belongs to a person — trust

@@ -9960,7 +9960,6 @@ export const dict: Dict = {
   "mail.keys.noteIdentitiesChangedUnverified": "{name} : cette copie désigne d’autres personnes que celle que vous aviez vérifiée ; elle est donc de nouveau non vérifiée. Comparez son empreinte avec son titulaire et cochez de nouveau la case.",
   "mail.keys.noteIdentitiesChangedUnbound": "{name} : ses identités ont changé ; elle n’est donc plus utilisée pour aucun compte. Appuyez de nouveau sur « Utiliser pour ce compte » pour l’utiliser.",
   "mail.keys.noteBoundImportedUnverified": "{name} est maintenant utilisée pour ce compte mais reste non vérifiée. Cochez la case de son empreinte une fois comparée avec votre propre copie.",
-  "mail.keys.noteImportedRsaSecret": "{name} : cette clé privée utilise RSA. Le déchiffrement avec une clé RSA présente une faiblesse temporelle connue qui pourrait, dans de rares cas, permettre à un attaquant de retrouver la clé. Gardez-la au besoin pour vos anciens messages et utilisez une clé générée ici pour les nouveaux.",
   "mail.keys.verifiedCheckbox": "J'ai vérifié cette empreinte auprès de son propriétaire",
   "mail.keys.noIdentity": "(pas de nom sur la clé)",
   "mail.keys.export": "Copier",

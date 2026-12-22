@@ -9958,7 +9958,6 @@ export const dict: Dict = {
   "mail.keys.noteIdentitiesChangedUnverified": "{name}: questa copia indica persone diverse da quella che avevi verificato, quindi torna non verificata. Confronta la sua impronta con il titolare e spunta di nuovo la casella.",
   "mail.keys.noteIdentitiesChangedUnbound": "{name}: i suoi ID utente sono cambiati, quindi non è più usata per nessun account. Premi di nuovo «Usa per questo account» per usarla.",
   "mail.keys.noteBoundImportedUnverified": "{name} è ora usata per questo account ma resta non verificata. Spunta la casella della sua impronta dopo averla confrontata con la tua copia.",
-  "mail.keys.noteImportedRsaSecret": "{name}: questa chiave privata usa RSA. La decifratura con una chiave RSA ha una debolezza nota legata ai tempi di calcolo che, in rari casi, potrebbe permettere a un malintenzionato di ricavare la chiave. Conservala per la posta meno recente, se ti serve, e usa una chiave generata qui per quella nuova.",
   "mail.keys.verifiedCheckbox": "Ho verificato questa impronta con il proprietario",
   "mail.keys.noIdentity": "(nessun nome sulla chiave)",
   "mail.keys.export": "Copia fuori",

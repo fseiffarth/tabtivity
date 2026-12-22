@@ -91,14 +91,9 @@ but backend-owned.*
         - [ ] ❌ Doesn't work on Linux (X11)
         - [ ] ✅ Works on Linux (Wayland)
         - [ ] ❌ Doesn't work on Linux (Wayland)
-    - [ ] **Drop the vendored `drag` once drag 2.2.0 is on crates.io.**
-      `src-tauri/patches/drag` is drag 2.1.1 with upstream's merged, unreleased
-      gtk 0.19 change (crabnebula-dev/drag-rs#110), needed since Tauri 2.13
-      (gtk-sys `links`). Then: bump `tauri-plugin-drag` to the release on drag
-      2.2, remove the root `[patch.crates-io]` line and the directory, drop
-      the `drag` ignore in `.github/dependabot.yml`, and update
-      `docs/third_party_update_checklist.md` §19, `docs/filemap_backend.md` and
-      `docs/threat_model.md`. Check: `curl -sS -A cargo-client
-      https://crates.io/api/v1/crates/drag`.
+    - [x] **Drop the vendored `drag`.** Done 2026-12-22: `tauri-plugin-drag`
+      and `drag` are 2.2.0 from crates.io; `src-tauri/patches`, the root
+      `[patch.crates-io]` and the Dependabot ignore are gone
+      (`docs/pgp_drag_bump_plan.md`).
 
 ---

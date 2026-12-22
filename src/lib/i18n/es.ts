@@ -9958,7 +9958,6 @@ export const dict: Dict = {
   "mail.keys.noteIdentitiesChangedUnverified": "{name}: esta copia nombra a otras personas distintas de la que comprobaste, así que vuelve a estar sin comprobar. Compara su huella con su titular y marca la casilla otra vez.",
   "mail.keys.noteIdentitiesChangedUnbound": "{name}: sus identificadores de usuario cambiaron, así que ya no se usa para ninguna cuenta. Pulsa «Usar para esta cuenta» otra vez para usarla.",
   "mail.keys.noteBoundImportedUnverified": "{name} se usa ahora para esta cuenta, pero sigue sin comprobar. Marca la casilla de su huella cuando la hayas comparado con tu propia copia.",
-  "mail.keys.noteImportedRsaSecret": "{name}: esta clave privada usa RSA. Descifrar correo con una clave RSA tiene una debilidad de temporización conocida que, en casos raros, podría permitir a un atacante recuperar la clave. Consérvala para el correo antiguo si la necesitas y usa una clave generada aquí para el nuevo.",
   "mail.keys.verifiedCheckbox": "He comprobado esta huella con su propietario",
   "mail.keys.noIdentity": "(la clave no lleva nombre)",
   "mail.keys.export": "Copiar fuera",

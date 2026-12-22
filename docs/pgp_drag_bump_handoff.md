@@ -161,7 +161,31 @@ Flagged for user: the `windows-clippy` finding above needs a one-line fix in
 
 ## D — docs, CI metadata, frontend
 
-(not started)
+Done on branch `pgp-drag-docs`, one commit on `011cb6282` (its sha is not
+written here: a commit cannot name itself). It describes the state after B, so
+it lands after B: alone, `security.yml` would fail on the two advisories whose
+ignores it drops.
+
+Choices beyond the plan's wording:
+- `docs/threat_model.md`: the 2026-12-22 entry written by the last recheck said
+  the RSA leak is accepted and the import warns. That sentence is replaced by
+  the new state instead of adding a second entry that contradicts it. The older
+  "`cargo audit` ignores RUSTSEC-2023-0071" line now says until when.
+- The `MailKeysDialog` case was run once against the old dialog and `en.ts`: it
+  fails there, so it does catch the note.
+- The checklist's `drag` row also said `tauri-runtime-wry` is no longer patched.
+  That went with the row; `todo/group-i-runtime.md` and the threat model say it.
+
+Gates (`gates-job.sh start --base 011cb6282`, exit 0): brand, size budget,
+whitespace, `npm run lint`, `npm run build`, vitest on the changed files. Then a
+full `npm test`: 1549 of 1549 tracked test files, 16722 tests passed, 0 failed.
+No cargo was run. YAML of both CI files parses; the workflow itself did not run.
+
+Flagged for user or a later change:
+- `scripts/size-budget.mjs` still excludes `src-tauri/patches/` ("Vendored
+  code"). Harmless once the directory is gone, and in no agent's row.
+- `todo/group-o-security.md` still proposes a CI check "where RUSTSEC-2026-0620
+  is ignored"; that ignore is gone, so the clause has no subject any more.
 
 ## R1 — review of the port and the lock
 

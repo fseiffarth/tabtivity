@@ -533,9 +533,8 @@ Plugins are dialog, drag and notification only — no shell, fs, http, opener or
 updater plugin, no asset protocol, `withGlobalTauri` off. The desktop CSP also
 carries `object-src 'none'; base-uri 'none'; form-action 'none'` (gap 62, in the shipped config since
 2026-10-24; `script-src blob:` stays for the pdf.js worker). Since Tauri 2.13
-(2026-12-06) `tauri-runtime-wry` is upstream's again; the one vendored crate is
-`src-tauri/patches/drag`, upstream drag 2.1.1 plus the `TABTIVITY PATCH` lines of
-its merged, unreleased gtk 0.19 change (diffed 2026-12-06; the capabilities and
+(2026-12-06) `tauri-runtime-wry` is upstream's again, and since 2026-12-22 no
+crate is vendored: `drag` is upstream's 2.2.0 from crates.io (the capabilities and
 `hardenPrototype.ts` unchanged through `4cf65018d`, 2026-11-19, with
 `tests/capability_scope.rs` and the CSP). 2.13's `core:default`, which
 `capabilities/default.json` grants, adds `core:path:allow-resolve-external-bin`
@@ -798,7 +797,7 @@ state-dir permissions).
   (`storage::ensure_private_state_dir`) and new state files are written 0600
   (`storage::write_json`; project-folder files keep the umask); every
   workflow action is pinned by commit SHA.
-- `cargo audit` ignores RUSTSEC-2023-0071 (`rsa` timing, via `pgp`). 2026-11-04:
+- `cargo audit` ignored RUSTSEC-2023-0071 (`rsa` timing, via `pgp`) until 2026-12-22 (below). 2026-11-04:
   `Cargo.lock` holds only `zip` 9.0.5 (calamine 0.38), so the RUSTSEC-2026-0367, -0368 and
   -0369 ignores (`zip` 8.6 via `calamine`) were dropped from `security.yml` and a future
   8.x would show; RUSTSEC-2026-0387 (`crypto-bigint` 0.5.5 timing, via `p256` for phone
@@ -819,9 +818,12 @@ state-dir permissions).
   `vite` is 8.4.4 for a dev-server advisory (the dev window is gap 183).
   `src/lib/projects/diskUsage.ts` and `fileViewSnapshots.ts` hold literal NUL
   bytes, so git and the `rg`-based checks treat them as binary.
-- **2026-12-22:** RUSTSEC-2023-0071 (`rsa` timing, via `pgp`): keys made here
-  are Curve25519, but an imported RSA private key does reach the leaky
-  decryption. That is accepted, and the import warns. `three` 0.187.0 is a new
+- **2026-12-22:** `pgp` is 0.23, on the fixed `rsa` 0.10 and `curve25519-dalek`
+  5.1, so an imported RSA private key no longer reaches a leaky decryption and
+  its import warning is gone. `cargo audit` ignores only RUSTSEC-2026-0387,
+  which now comes only from our own `p256` 0.13. `pgp` pins three pre-release
+  RustCrypto crates (`sha1-checked`, `ed448-goldilocks`, `x448`; accepted).
+  Dependabot no longer ignores `drag`. `three` 0.187.0 is a new
   frontend dependency (3D models), noted and not audited. The command that
   deletes saved agent sessions does not itself check for an open tab of that
   CLI, and `mobile_control::deck::save` has a short window between its last

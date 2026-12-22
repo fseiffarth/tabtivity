@@ -269,16 +269,14 @@ sanitizer (`services/web_safety.rs`); neither has been runtime-verified.*
 
     **End to end (phases 3–8).** OpenPGP via rPGP; S/MIME is detected, named and
     deferred (no certificate is issued, so there is no credential to load). Key
-    generation is **Curve25519 only**, which is a security decision rather than
-    a preference: `pgp` depends on `rsa` unconditionally and RUSTSEC-2023-0071
-    is unpatched in the `rsa` 0.9 it requires, but the oracle is in RSA
-    decryption, which a key made here never runs (an imported RSA private key
-    does; the import warns). Sign-inside-then-encrypt; a missing recipient key
-    **refuses the send** rather than degrading to plaintext; decrypted bodies
-    are never written to disk (caching one would make the store key equivalent
-    to the mail private key). IMAP `APPEND` lands last and only with
-    encrypt-to-self — before it there was no Sent copy at all, which was
-    accidentally the most private behaviour available.
+    generation is **Curve25519 only**; an imported RSA private key works too,
+    decrypting through `rsa` 0.10, which fixes RUSTSEC-2023-0071 (`pgp` 0.23,
+    2026-12-22; the import warning is gone). Sign-inside-then-encrypt; a missing
+    recipient key **refuses the send** rather than degrading to plaintext;
+    decrypted bodies are never written to disk (caching one would make the
+    store key equivalent to the mail private key). IMAP `APPEND` lands last and
+    only with encrypt-to-self — before it there was no Sent copy at all, which
+    was accidentally the most private behaviour available.
 
     Only `verified` earns positive chrome, and only an explicit "I compared this
     fingerprint" produces it: OpenPGP has no authority to ask instead.
