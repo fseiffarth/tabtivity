@@ -189,7 +189,43 @@ Flagged for user or a later change:
 
 ## R1 — review of the port and the lock
 
-(not started)
+Branch `pgp-drag-r1` on `81a1c99ef`. One bug found and fixed (`98303547c`);
+nothing else in the range had to change.
+
+- **Fixed: one unreadable stored key locked all encrypted mail.** 0.23 refuses
+  some keys 0.20 imported and stored. Shown with a real key: an RSA private key
+  with 1200- and 848-bit primes parses and passes `verify_bindings` on 0.20,
+  and is `InvalidPrime` on 0.23. By source, the same holds for a DSA key with a
+  short `q` or a bad `g`, and a v4 key with a non-v4 subkey. `secret_keys` and
+  `candidates_with_standing` gave up on the first such entry: every message
+  answered `Locked` and every signature `keyring-unreadable`. Both now pass it
+  over. Test: `a_stored_key_the_library_cannot_read_leaves_the_others_working`
+  in `mail_pgp_compat.rs` (fails without the fix; T's five are unedited).
+- **RNG**: all production calls use `os_rng()`; `UnwrapErr` panics on failure;
+  pgp 0.23 itself takes no other source.
+- **Single decrypt failure**: holds. `rsa` 0.10 answers bad padding with
+  synthetic plaintext; 600 messages to a hidden recipient, read with the wrong
+  RSA key, were all refused, and all opened with the right one.
+- **`argon2`/`zeroize`**: right. `cargo tree` features of both locks on three
+  targets, with and without `desktop`: of the crates we name, `argon2` and
+  `sha2` lost only `std`/`oid`, `sha1` 0.10 `oid`/`compress`; no other loss.
+- **Lock**: 867 packages, all 863 external ones from crates.io, and each
+  checksum equals the cached crate's hash. Pre-releases: only the plan's three.
+- **Compatibility tests**: not vacuous (exact plaintext, exact signer, tampered
+  body, rings without the key). Fixtures: two throwaway `example.org` keys.
+
+Stricter on import than the plan lists: a *secret* key whose signing subkey
+lacks a valid back-signature is refused now, as public ones already were.
+
+Gates on the fix (`gates-job.sh start --base pgp-drag-land`): all selected
+passed. `--lib mail_`: 460 passed.
+
+Flagged for user:
+- pgp builds `rsa` without its `getrandom` feature, so RSA decryption runs
+  constant-time but without blinding (0.9 had none either). Naming `rsa` with
+  that feature would add it.
+- The key list shows an unreadable key like any other. A note would need a new
+  field and string.
 
 ## R2 — review of the whole range
 
