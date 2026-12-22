@@ -1,6 +1,9 @@
+// First: what pdf.js needs on an older WebKit, in place before it is called.
+import { workerNeedsPolyfills } from "./pdfPolyfills";
 import * as pdfjs from "pdfjs-dist";
 import type { PDFDocumentProxy, PDFWorker } from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
+import polyfilledWorkerUrl from "./pdfWorkerEntry?worker&url";
 
 // pdf.js parses and renders on a Web Worker; point it at the bundled worker
 // asset (Vite emits a hashed URL that resolves in dev and in the packaged
@@ -13,7 +16,7 @@ import pdfWorkerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 // `vite.config.ts` and `vite.web.config.ts`): the modern one calls built-ins such as
 // `Map.prototype.getOrInsertComputed` and `Math.sumPrecise` without a polyfill, and
 // WebKit has them only from Safari 26.2 on, so an older macOS could not open a PDF.
-pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+pdfjs.GlobalWorkerOptions.workerSrc = workerNeedsPolyfills ? polyfilledWorkerUrl : pdfWorkerUrl;
 
 /**
  * The asset URLs of pdf.js's outlines for the fourteen standard fonts, keyed by file

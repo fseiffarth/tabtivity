@@ -16,6 +16,7 @@ import { basename } from "../../lib/paths";
 import { formatBytes } from "../../lib/formatBytes";
 import { readStageColors, sameColors } from "../../lib/viewers/modelColors";
 import { useT, type TranslationKey } from "../../lib/i18n";
+import { attachPinchZoom } from "../../lib/viewers/usePinchZoom";
 import {
   ModelError,
   ModelStage,
@@ -419,6 +420,17 @@ export function ModelView({
 
   // ── Mark up: a frozen view of the model, marked as a picture ──────────────
   const areaRef = useRef<HTMLDivElement>(null);
+  // A macOS pinch, handed to OrbitControls as the wheel travel that dollies by
+  // the same factor (it zooms by 0.95^(px/100)).
+  useEffect(() => {
+    const area = areaRef.current;
+    if (!area) return;
+    return attachPinchZoom(area, (factor, { clientX, clientY }) => {
+      const deltaY = (100 * Math.log(factor)) / Math.log(0.95);
+      canvasRef.current?.dispatchEvent(new WheelEvent("wheel", { deltaY, clientX, clientY, cancelable: true }));
+    });
+  }, []);
+
   const [box, setBox] = useState({ w: 0, h: 0 });
   /** The stage's last known CSS size (kept while the pane is hidden). */
   const boxRef = useRef({ w: 0, h: 0 });

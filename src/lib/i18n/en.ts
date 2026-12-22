@@ -11864,7 +11864,7 @@ export const enSource = {
   "fileViewer.syncMissMsg": "SyncTeX has no place in the PDF for that line, so the PDF stays where it was. Put the caret in body text to jump there.",
   "fileViewer.syncNoPdfMsg": "Nothing to jump to yet — this document hasn't been compiled, so there is no PDF. Compile it first; {modifier}+click then shows that spot in the PDF. ({modifier}+click an \\input{…} path itself to open that file.)",
   "fileViewer.compileUnchangedMsg": "Nothing changed since the last build — every source on disk still matches the previous run, so the PDF was left as it was. If you expected new content, check that every edited file was saved.",
-  "fileViewer.compileDriverNote": "latexmk reported a problem, but the engine still produced the PDF — usually configuration rather than an error in the document (warnings treated as errors in a `latexmkrc`, an unresolved reference, a bibliography step). What it said:",
+  "fileViewer.compileDriverNote": "The PDF was produced, but the build has a note — usually configuration rather than an error in the document (a missing build tool, warnings treated as errors in a `latexmkrc`, an unresolved reference, a bibliography step). It says:",
   "fileViewer.shellEscapeWarnPre": "This compile ran with LaTeX shell-escape (",
   "fileViewer.shellEscapeWarnMid": ") active — the document was able to execute shell commands. {app} never enables it, so a system",
   "fileViewer.shellEscapeWarnOr": "or",

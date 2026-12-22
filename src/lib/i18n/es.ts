@@ -11420,7 +11420,7 @@ export const dict: Dict = {
   "fileViewer.syncMissMsg": "SyncTeX no tiene un lugar en el PDF para esa línea, así que el PDF se queda donde estaba. Coloca el cursor en el texto para saltar ahí.",
   "fileViewer.syncNoPdfMsg": "Aún no hay adónde saltar — este documento no se ha compilado, así que no hay PDF. Compílalo primero; después {modifier}+clic mostrará ese punto en el PDF. ({modifier}+clic sobre la ruta de un \\input{…} abre ese archivo.)",
   "fileViewer.compileUnchangedMsg": "Nada cambió desde la última compilación: cada fuente en disco sigue coincidiendo con la ejecución anterior, así que el PDF quedó como estaba. Si esperabas contenido nuevo, comprueba que cada archivo editado se haya guardado.",
-  "fileViewer.compileDriverNote": "latexmk informó de un problema, pero el motor generó el PDF de todos modos: suele ser configuración y no un error del documento (avisos tratados como errores en un `latexmkrc`, una referencia sin resolver, un paso bibliográfico). Lo que dijo:",
+  "fileViewer.compileDriverNote": "El PDF se generó, pero la compilación tiene una nota: suele ser configuración y no un error del documento (una herramienta que falta, avisos tratados como errores en un `latexmkrc`, una referencia sin resolver, un paso bibliográfico). Lo que dice:",
   "fileViewer.shellEscapeWarnPre": "Esta compilación se ejecutó con shell-escape de LaTeX (",
   "fileViewer.shellEscapeWarnMid": ") activo — el documento pudo ejecutar comandos de shell. {app} nunca lo habilita, así que un",
   "fileViewer.shellEscapeWarnOr": "o un",

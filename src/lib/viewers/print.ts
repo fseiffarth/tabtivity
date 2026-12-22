@@ -31,7 +31,7 @@ import {
 import type { PrintSnapshot } from "../../types/printing";
 import { storageKey as brandStorageKey } from "../brand";
 import { isMacApp } from "../window/macApp";
-import { printHtmlNative } from "./printHtmlNative";
+import { flowMarginCm, printHtmlNative } from "./printHtmlNative";
 import {
   DUPLEX_CHOICES,
   GUTTER_CM,
@@ -1462,7 +1462,7 @@ export function printDocument(
       const send =
         native && pageEls.length > 0
           ? () => native(printSequence(arrangement, opts), opts)
-          : isMacApp() && (() => printHtmlNative(doc, pageBoxCm(opts)));
+          : isMacApp() && (() => printHtmlNative(doc, pageBoxCm(opts), flowMarginCm(doc, MARGIN_CM[opts.margin], clampScale(opts.scale))));
       if (!send) {
         printBtn.disabled = false;
         // `window.print()` says nothing about a cancelled dialog: pressing Approve

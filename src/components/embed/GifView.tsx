@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ViewerHeader } from "./fileViewer/ViewerHeader";
 import { useNonPassiveWheel } from "./fileViewer/fontZoom";
+import { wheelZoomFactor } from "../../lib/viewers/wheelZoom";
+import { usePinchZoom } from "../../lib/viewers/usePinchZoom";
 import { zoomOffset, clampScale, MIN_SCALE, MAX_SCALE, ZOOM_STEP } from "./fileViewer/ImageView";
 import { useViewerState } from "./fileViewer/viewerState";
 import { useFileScope, usePaneVisible, readFileBytes } from "../../lib/files/fileAccess";
@@ -248,6 +250,10 @@ export function GifView({
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const [scale, setScale] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const scaleRef = useRef(scale);
+  scaleRef.current = scale;
+  const offsetRef = useRef(offset);
+  offsetRef.current = offset;
   const fittedRef = useRef(true);
   const dimsRef = useRef<{ w: number; h: number } | null>(null);
 
@@ -275,11 +281,13 @@ export function GifView({
   const zoomTo = useCallback((target: number, anchor?: { x: number; y: number }) => {
     const vp = viewportSize();
     const a = anchor ?? { x: vp.w / 2, y: vp.h / 2 };
-    setScale((prev) => {
-      const next = clampScale(target);
-      setOffset((o) => zoomOffset(prev, next, o, a));
-      return next;
-    });
+    const next = clampScale(target);
+    const moved = zoomOffset(scaleRef.current, next, offsetRef.current, a);
+    // Ahead of the render: a second wheel or pinch event may land first.
+    scaleRef.current = next;
+    offsetRef.current = moved;
+    setOffset(moved);
+    setScale(next);
     fittedRef.current = false;
   }, []);
 
@@ -336,20 +344,25 @@ export function GifView({
     return () => ro.disconnect();
   }, [fit, decoded]);
 
+  const zoomAt = (factor: number, at: { clientX: number; clientY: number }) => {
+    if (!decoded || factor === 1) return;
+    const rect = viewportRef.current?.getBoundingClientRect();
+    const anchor = rect ? { x: at.clientX - rect.left, y: at.clientY - rect.top } : undefined;
+    zoomTo(scaleRef.current * factor, anchor);
+  };
   const wheelRef = useNonPassiveWheel((e) => {
     if (!decoded) return;
     e.preventDefault();
-    const rect = viewportRef.current?.getBoundingClientRect();
-    const anchor = rect ? { x: e.clientX - rect.left, y: e.clientY - rect.top } : undefined;
-    const factor = e.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP;
-    zoomTo(scale * factor, anchor);
+    zoomAt(wheelZoomFactor(e, ZOOM_STEP), e);
   });
+  const pinchRef = usePinchZoom(zoomAt);
   const setViewport = useCallback(
     (el: HTMLDivElement | null) => {
       viewportRef.current = el;
       wheelRef(el);
+      pinchRef(el);
     },
-    [wheelRef],
+    [wheelRef, pinchRef],
   );
 
   // Pointer-drag panning.

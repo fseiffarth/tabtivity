@@ -6,7 +6,8 @@
 //! the `.aux`/`.pdf`/log artefacts land beside the source, and prefers
 //! `latexmk` (which drives bibtex + the needed reruns itself) when present.
 //! Without `latexmk` it falls back to running the engine directly, slotting a
-//! `bibtex` pass in between runs when the generated `.aux` shows citations.
+//! `biber` pass in between runs when the run wrote a `.bcf` (biblatex), else a
+//! `bibtex` one when the generated `.aux` shows citations.
 //!
 //! On pdflatex, both paths ride the cached-preamble fast path: the document's
 //! preamble is dumped once into a `.fmt` (`mylatexformat`, the same trick the
@@ -1484,6 +1485,9 @@ fn compile_tex_blocking(
     // hands back an earlier build's PDF as this build's output whenever the
     // engine bailed out. See {@link build_succeeded}.
     let pdf_before = pdf_stamp(&pdf);
+    // Written by biblatex on every run; an earlier build's stays unchanged.
+    let bcf = build_dir.join(format!("{stem}.bcf"));
+    let bcf_before = pdf_stamp(&bcf);
 
     let mut first = run_in(dir, &eng, &engine_args)?;
     // Same retry rule as the latexmk path: only a *format* failure earns a
@@ -1512,7 +1516,19 @@ fn compile_tex_blocking(
         log.push_str(&out.text);
         Ok(())
     };
-    if cap.bibtex && aux_needs_bibtex(&aux) {
+    let needs_biber = pdf_is_fresh(&bcf, bcf_before);
+    let mut biber_missing = false;
+    if needs_biber && on_path("biber") {
+        let out = out_path.as_ref().and(out_arg.as_deref());
+        let bib = run_in(dir, "biber", &biber::biber_args(&stem, out))?;
+        log.push_str(&bib.text);
+        for _ in 0..2 {
+            pass(&mut log)?;
+        }
+    } else if needs_biber {
+        biber_missing = true;
+        pass(&mut log)?;
+    } else if cap.bibtex && aux_needs_bibtex(&aux) {
         // bibtex resolves its aux relative to its own CWD, so it runs where the
         // aux was written.
         let bib = run_in(build_dir, "bibtex", std::slice::from_ref(&stem))?;
@@ -1539,10 +1555,13 @@ fn compile_tex_blocking(
         },
         shell_escape: log_shows_shell_escape(&log),
         log: tail(&log),
-        // Nothing to explain: there is no driver between Tabtivity and the engine,
-        // so a failure here is the engine's own and the log already says it —
-        // except why latexmk was passed over, when it was (2442m).
-        driver_note: cap.latexmk_needs_perl.then(|| MIKTEX_PERL_NOTE.to_string()),
+        // There is no driver between Tabtivity and the engine, so a failure here
+        // is the engine's own and the log already says it. What the log does not:
+        // why latexmk was passed over (2442m), and a missing biber.
+        driver_note: biber::driver_note([
+            cap.latexmk_needs_perl.then_some(MIKTEX_PERL_NOTE),
+            biber_missing.then_some(biber::BIBER_MISSING_NOTE),
+        ]),
     })
 }
 
@@ -2436,6 +2455,7 @@ fn resolve_tex_root_blocking(path: String) -> Result<String, String> {
     Ok(src_str)
 }
 
+mod biber;
 mod host;
 mod source;
 

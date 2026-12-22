@@ -11426,7 +11426,7 @@ export const dict: Dict = {
   "fileViewer.syncMissMsg": "SyncTeX kennt für diese Zeile keine Stelle im PDF, daher bleibt das PDF, wo es war. Setze den Cursor in den Fließtext, um dorthin zu springen.",
   "fileViewer.syncNoPdfMsg": "Noch kein Sprungziel — dieses Dokument wurde noch nicht kompiliert, es gibt also kein PDF. Kompiliere es zuerst; {modifier}+Klick zeigt dann diese Stelle im PDF. ({modifier}+Klick auf den Pfad in \\input{…} öffnet die Datei.)",
   "fileViewer.compileUnchangedMsg": "Seit dem letzten Build hat sich nichts geändert — jede Quelle auf der Festplatte entspricht noch dem vorigen Lauf, das PDF blieb daher unverändert. Falls du neuen Inhalt erwartet hast, prüfe, ob jede bearbeitete Datei gespeichert wurde.",
-  "fileViewer.compileDriverNote": "latexmk hat ein Problem gemeldet, die Engine hat das PDF aber dennoch erzeugt — meist Konfiguration statt eines Fehlers im Dokument (in einer `latexmkrc` als Fehler behandelte Warnungen, eine ungelöste Referenz, ein Literaturschritt). Die Meldung:",
+  "fileViewer.compileDriverNote": "Das PDF wurde erzeugt, aber der Build hat einen Hinweis — meist Konfiguration statt eines Fehlers im Dokument (ein fehlendes Build-Werkzeug, in einer `latexmkrc` als Fehler behandelte Warnungen, eine ungelöste Referenz, ein Literaturschritt). Die Meldung:",
   "fileViewer.shellEscapeWarnPre": "Diese Kompilierung lief mit aktiviertem LaTeX-Shell-Escape (",
   "fileViewer.shellEscapeWarnMid": ") aktiv — das Dokument konnte Shell-Befehle ausführen. {app} aktiviert dies nie, also hat ein System-",
   "fileViewer.shellEscapeWarnOr": "oder",

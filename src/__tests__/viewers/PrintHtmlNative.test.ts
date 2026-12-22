@@ -2,7 +2,7 @@
  *  what goes there must be whole and inert by itself. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { printableHtml, printHtmlNative } from "../../lib/viewers/printHtmlNative";
+import { flowMarginCm, printableHtml, printHtmlNative } from "../../lib/viewers/printHtmlNative";
 import { buildPrintDoc, printDocument } from "../../lib/viewers/print";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -94,4 +94,12 @@ describe("Print in the preview", () => {
     );
     expect(button().disabled).toBe(false);
   });
+});
+
+it("hands a flowing document's margin to the print system, not a paged one's", () => {
+  const flow = parse("<body><pre>x</pre></body>");
+  expect(flowMarginCm(flow, 2, 50)).toBe(1);
+  expect(printableHtml(flow, 1)).toContain("padding:0!important");
+  expect(printableHtml(flow)).not.toContain("padding:0!important");
+  expect(flowMarginCm(parse('<body><div class="print-page"></div></body>'), 2, 100)).toBe(0);
 });

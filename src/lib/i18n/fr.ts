@@ -11422,7 +11422,7 @@ export const dict: Dict = {
   "fileViewer.syncMissMsg": "SyncTeX n'a aucun emplacement dans le PDF pour cette ligne, le PDF reste donc où il était. Placez le curseur dans le texte pour y sauter.",
   "fileViewer.syncNoPdfMsg": "Rien vers quoi sauter pour l'instant — ce document n'a pas été compilé, il n'y a donc pas de PDF. Compilez-le d'abord ; {modifier}+clic affichera ensuite cet endroit dans le PDF. ({modifier}+clic sur le chemin d'un \\input{…} ouvre ce fichier.)",
   "fileViewer.compileUnchangedMsg": "Rien n'a changé depuis la dernière compilation — chaque source sur le disque correspond encore à l'exécution précédente, le PDF est donc resté tel quel. Si vous attendiez du nouveau contenu, vérifiez que chaque fichier modifié a bien été enregistré.",
-  "fileViewer.compileDriverNote": "latexmk a signalé un problème, mais le moteur a tout de même produit le PDF — il s'agit le plus souvent de configuration et non d'une erreur du document (avertissements traités comme des erreurs dans un `latexmkrc`, une référence non résolue, une étape bibliographique). Son message :",
+  "fileViewer.compileDriverNote": "Le PDF a été produit, mais la compilation a une remarque — il s'agit le plus souvent de configuration et non d'une erreur du document (un outil de compilation absent, des avertissements traités comme des erreurs dans un `latexmkrc`, une référence non résolue, une étape bibliographique). Son message :",
   "fileViewer.shellEscapeWarnPre": "Cette compilation s'est exécutée avec le shell-escape LaTeX (",
   "fileViewer.shellEscapeWarnMid": ") actif — le document a pu exécuter des commandes shell. {app} ne l'active jamais, donc un",
   "fileViewer.shellEscapeWarnOr": "ou un",

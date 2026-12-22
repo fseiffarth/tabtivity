@@ -25,6 +25,18 @@ fn sheet_points(sheet: Sheet) -> Option<(f64, f64)> {
     (ok(sheet.w) && ok(sheet.h)).then(|| (sheet.w / 2.54 * 72.0, sheet.h / 2.54 * 72.0))
 }
 
+/// The page margin in points for `cm` of the document's CSS; `None` and
+/// anything no margin has are zero.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn margin_points(cm: Option<f64>) -> f64 {
+    // WebKit lays print out 1.25 times as wide as the printable area
+    // (WebCore's minimum shrink factor) and scales it back, so a CSS pixel is
+    // 0.8 pt on paper. The margin this replaces was CSS padding.
+    const POINTS_PER_CSS_CM: f64 = 96.0 / 2.54 / 1.25;
+    cm.filter(|cm| (0.0..=10.0).contains(cm))
+        .map_or(0.0, |cm| cm * POINTS_PER_CSS_CM)
+}
+
 /// `"sent"` once the job went to the print system, `"cancelled"` when the user
 /// closed the panel; `NATIVE_PRINT_UNSUPPORTED` outside macOS.
 #[cfg_attr(feature = "desktop", tauri::command)]
@@ -33,11 +45,12 @@ pub async fn print_html_native(
     html: String,
     title: String,
     sheet: Sheet,
+    margin: Option<f64>,
 ) -> Result<String, String> {
     if html.is_empty() {
         return Err("nothing to print".into());
     }
-    imp::print(window, html, title, sheet).await
+    imp::print(window, html, title, sheet, margin_points(margin)).await
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -47,6 +60,7 @@ mod imp {
         _html: String,
         _title: String,
         _sheet: super::Sheet,
+        _margin: f64,
     ) -> Result<String, String> {
         Err(crate::brand::NATIVE_PRINT_UNSUPPORTED.into())
     }
@@ -82,6 +96,8 @@ mod imp {
         view: Retained<WKWebView>,
         title: String,
         sheet: NSSize,
+        /// Points on all four sides of every page.
+        margin: f64,
         /// The document's own load was let through.
         opened: Cell<bool>,
         loaded: RefCell<Option<oneshot::Sender<()>>>,
@@ -157,7 +173,7 @@ mod imp {
         fn run(&self) {
             let job = self.ivars();
             let info = NSPrintInfo::sharedPrintInfo().copy();
-            // The document carries its margins itself (`@page` and padding).
+            // Zero for a paged document, whose sheets pad themselves.
             let (w, h) = (job.sheet.width, job.sheet.height);
             info.setPaperSize(NSSize::new(w.min(h), w.max(h)));
             info.setOrientation(if w > h {
@@ -165,10 +181,10 @@ mod imp {
             } else {
                 NSPaperOrientation::Portrait
             });
-            info.setLeftMargin(0.0);
-            info.setRightMargin(0.0);
-            info.setTopMargin(0.0);
-            info.setBottomMargin(0.0);
+            info.setLeftMargin(job.margin);
+            info.setRightMargin(job.margin);
+            info.setTopMargin(job.margin);
+            info.setBottomMargin(job.margin);
             info.setHorizontallyCentered(false);
             info.setVerticallyCentered(false);
             // SAFETY: main thread, live view and print info; `did_run` has the
@@ -207,6 +223,7 @@ mod imp {
         html: String,
         title: String,
         sheet: super::Sheet,
+        margin: f64,
     ) -> Outcome {
         let sheet = super::sheet_points(sheet).ok_or("print: unusable paper size")?;
         let id = NEXT_JOB.fetch_add(1, Ordering::Relaxed);
@@ -215,7 +232,7 @@ mod imp {
         let on_main = window.clone();
         window
             .run_on_main_thread(move || {
-                if let Err((done, message)) = open(&on_main, id, &html, title, sheet, loaded_tx, done_tx) {
+                if let Err((done, message)) = open(&on_main, id, &html, title, (sheet, margin), loaded_tx, done_tx) {
                     let _ = done.send(Err(message));
                 }
             })
@@ -244,7 +261,7 @@ mod imp {
         id: u64,
         html: &str,
         title: String,
-        (w, h): (f64, f64),
+        ((w, h), margin): ((f64, f64), f64),
         loaded: oneshot::Sender<()>,
         done: oneshot::Sender<Outcome>,
     ) -> Result<(), (oneshot::Sender<Outcome>, String)> {
@@ -273,6 +290,7 @@ mod imp {
             view: view.clone(),
             title,
             sheet,
+            margin,
             opened: Cell::new(false),
             loaded: RefCell::new(Some(loaded)),
             done: RefCell::new(Some(done)),
@@ -292,6 +310,15 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_margin_is_what_the_css_padding_came_to_on_paper() {
+        // 2.54 cm of CSS is 96 px, each 0.8 pt once WebKit has scaled the page.
+        assert!((margin_points(Some(2.54)) - 76.8).abs() < 1e-9);
+        for cm in [None, Some(0.0), Some(-1.0), Some(f64::NAN), Some(1e9)] {
+            assert_eq!(margin_points(cm), 0.0);
+        }
+    }
 
     #[test]
     fn a_sheet_is_points_and_only_a_real_paper_size() {
