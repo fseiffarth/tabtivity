@@ -1931,7 +1931,9 @@ dependencies = [
 
 [[package]]
 name = "drag"
-version = "2.1.1"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "176aaa864e82d1c62fddfc4059ea7bbfd8023d4296c7b39984d8154007c1ad1a"
 dependencies = [
  "core-graphics 0.24.0",
  "dunce",
@@ -6777,9 +6779,9 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-drag"
-version = "2.1.1"
+version = "2.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "729ca0ce4b1169869d3405216d3c09a524f41ea5e2eec89f917cd6623f8a70ca"
+checksum = "4b19384f6bea5a800ae3856d402d4c2bfee38a3c960fbf51f2e3ac918609ae1d"
 dependencies = [
  "base64 0.22.1",
  "drag",

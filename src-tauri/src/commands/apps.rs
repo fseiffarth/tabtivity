@@ -1239,20 +1239,20 @@ pub const FILE_DRAG_ENDED: &str = crate::brand::FILE_DRAG_ENDED_EVENT;
 
 /// Start a native OS drag-out of `paths` from the calling window (Linux/GTK).
 ///
-/// Replaces `tauri-plugin-drag`'s GTK path for the Ctrl-drag file export. That
-/// path LOOKS right (OS drag icon, drop animation) but delivers an empty
-/// payload to external targets: it disconnects its `drag-data-get` handler on
-/// `drop-performed` — emitted at the instant of the drop, BEFORE the target
-/// asynchronously requests the `text/uri-list` selection — so a browser's or
-/// file manager's data request finds no provider and the drop silently does
-/// nothing. It also builds `file://{path}` with no percent-encoding (a space
-/// in the name yields an invalid URI strict consumers discard) and passes
-/// `GDK_BUTTON1_MASK` (256) where GTK expects the button NUMBER (1).
+/// Used in place of `tauri-plugin-drag`'s GTK path for the Ctrl-drag file
+/// export. In plugin 2.1 that path LOOKED right (OS drag icon, drop animation)
+/// but delivered an empty payload: it disconnected its `drag-data-get` handler
+/// on `drop-performed`, BEFORE the target asynchronously requests the
+/// `text/uri-list` selection, so the drop silently did nothing. It also built
+/// `file://{path}` with no percent-encoding (a space in the name yields an
+/// invalid URI strict consumers discard) and passed `GDK_BUTTON1_MASK` (256)
+/// where GTK expects the button NUMBER (1). Plugin 2.2 fixed all three; Linux
+/// stays on this function until a switch back has been checked live.
 ///
 /// Here URIs are encoded canonically (`glib::filename_to_uri`) and teardown is
 /// deferred to `dnd-finished` (the target has read the data), with `cancel` /
-/// `drag-failed` covering the abort paths. Windows/macOS keep the plugin
-/// (their OLE/NSDragging backends are sound).
+/// `drag-failed` covering the abort paths. Windows/macOS use the plugin (OLE /
+/// NSDragging).
 ///
 /// Deliberately a SYNC command: Tauri dispatches those on the main (GTK)
 /// thread, which is exactly where every call below must run.
