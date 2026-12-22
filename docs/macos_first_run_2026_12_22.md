@@ -23,7 +23,7 @@ Backend paths are under `src-tauri/src/`.
 | 5 | Umlauts and symbols became `_` or `?` when started from Finder | UTF-8 `LANG` where none is set (`services/terminal_locale.rs`), tmux `-u` | |
 | 6 | PDFs failed on WebKit older than Safari 26.2 | pdf.js legacy build | |
 | 7 | Tailscale's Serve settings unreadable from Finder | `TAILSCALE_BE_CLI=1`, 10 s limit | |
-| 8 | Hidden window: timers throttled, then suspended | Throttling off for all windows (macOS 14+), no App Nap | WebKit may still slow timers of a hidden page |
+| 8 | Hidden window: timers throttled, then suspended | Throttling off for all windows (macOS 14+; the presenter's two were missed at first, see 2a), no App Nap | WebKit may still slow timers of a hidden page |
 | 9 | Downloaded app refused, probably as "damaged": the bundle has no signature | Ad-hoc signature (user's decision for now): `signingIdentity` `-` in `tauri.macos.conf.json`; `package-macos` checks it on the `.dmg` | macOS still blocks the first start: Privacy & Security → Open Anyway, or step 6. Developer ID and notarization (paid) would end that |
 
 ## 2. Fixed: the second list
@@ -47,17 +47,43 @@ Backend paths are under `src-tauri/src/`.
 
 **Not wanted:** Kiro (its install fails on macOS).
 
+## 2a. Fixed: windows, viewers, presenter, system monitor (same evening)
+
+A second reading, one reviewer per area. Fixed in the working tree, tested on
+Linux, **not run on a Mac**.
+
+| Area | What happened | Now |
+|---|---|---|
+| PDF | No text selection, copy or search before Safari 26.4 (pdf.js reads page text with an iterator WebKit lacked); the page still drew. The phone too | `lib/viewers/pdfPolyfills.ts` |
+| Print | Markdown, code and TeX source had no top or bottom margin from page 2 on | The print system supplies the margins (`flowMarginCm`); check their width on paper |
+| TeX | Without `latexmk`, biblatex citations stayed `[?]` | `biber` runs; if it is missing, the viewer says so |
+| SyncTeX | An `\input` spelled in another case or Unicode form missed | `services/synctex/names.rs` |
+| Images, GIFs, PDFs | Every trackpad event zoomed a full step | Zoom follows the travel (`wheelZoom.ts`) |
+| Images, GIFs, PDFs, 3D | Pinch: WebKit's gesture events were not handled | `usePinchZoom.ts` |
+| Windows | A fullscreen popout or talk left a black Space on a project switch | `platform/macos_hide.rs` leaves fullscreen first |
+| Windows | A minimised popout came back open; Dock click did nothing with all windows minimised; two title bars; first click only focused; a fullscreen popout reopened screen-sized | Fixed (`subwindow/platform_fit.rs`, `macos_window::reveal_main`, `boundsStream.ts`) |
+| Windows | A popout's tab could dock into a main window nobody saw | Asks what lies under the pointer (`dropCover.ts`), on every system |
+| Windows | Fullscreen at every launch (2442u) | Gone (user's decision): opens where it was left, else maximised |
+| Presenter | "Displays have separate Spaces" off: the notes screen went black | Simple fullscreen then (`presenter/fullscreen.rs`). The green button, or a fullscreen main window, still blanks it |
+| Presenter | Esc left fullscreen; timers throttled; Swap could undo its own move; the slides kept the keyboard | Fixed |
+| Monitor | Idle agent tabs stopped below 4 GB free, the usual state of an 8 GB Mac | Only under kernel memory pressure as well (`sysstat/pressure.rs`) |
+| Monitor | Memory unlike Activity Monitor; no command lines; every process "running"; other users' processes missing; `sudo` children lost from tab totals; `/` counted twice | Fixed (`sysstat/macos.rs`, `mac_proc.rs`, `duscan.rs`) |
+| Monitor | The app's own figures and the memory watchdog missed the web view | Found through a private system call; started from a terminal it cannot, and the tooltip says so |
+| Network, battery | Wrong process on macOS 14+; plugged in at the 80% limit counted as battery | `network/netstat.rs`, `power.rs` |
+
+**Not fixed:** no temperature, fan or power readings; tectonic is not
+recognised (any system); `.mkv`, `.ogv`, and `.ogg`/`.opus` before macOS 15.4,
+open externally.
+
 ## 3. Degraded
 
-- **Shell:** fullscreen in its own Space at every launch (`AppShell.tsx:475`,
-  2442u, product call); first click on an unfocused window only focuses it;
+- **Shell:** first click on the unfocused main window only focuses it;
   top-bar double-click does not zoom; Dock → Quit skips the layout save.
 - **Keyboard:** labels show keys macOS owns (⌘Tab, ⌘Space, F11, **⇧⌘Q = log
   out**); ⇧⌘C/V/X are shown for terminals but only ⌃⇧ works; on a German
   layout `[` `]` switch autocomplete suggestions while one shows, and ⌥E sets
   Effort in the steering prompt.
-- **Trackpad:** one swipe skips many sheets in the PDF present window; pinch
-  zoom jumps in PDFs.
+- **Trackpad:** one swipe skips many sheets in the PDF present window.
 - **Sandbox:** no new pseudo-terminals, no `ps`, no Xcode builds inside it;
   Codex cannot nest its own sandbox, so commands need approval; a project
   folder that is a symlink is read-only to agents.
@@ -73,7 +99,7 @@ Backend paths are under `src-tauri/src/`.
 - **Phone:** the helper logs nowhere, runs as a background-priority job, keeps
   the default open-file limit; a sleeping Mac is unreachable.
 - **Other:** first dictation may say "refused" while the permission dialog is
-  open; Network pane names the wrong process; Wi-Fi name empty on macOS 15+;
+  open; Wi-Fi name empty on macOS 15+;
   Copilot inline completion unavailable; no HEIC/TIFF viewer.
 - **Texts:** minimum macOS is declared as 10.15, really about 13.3; release
   notes still say "right-click → Open"; the updater speaks of an installer;
@@ -106,10 +132,15 @@ Then start it **from Finder**, on one screen:
 7. Open a project and wait 2 minutes: no "install developer tools" dialog.
 8. Install Node (or Git) from the app: it asks for the tools, waits, continues.
    Then `/usr/bin/git --version` (2.40 or newer), step 4, restart the app.
-9. System monitor: free memory and CPU agree with Activity Monitor.
+9. System monitor: used memory, CPU and one large process agree with Activity
+   Monitor; Network → connections with `lsof -nP -iTCP`. Idle agent tabs stay
+   alive while the pressure graph is green.
 10. Shell tab: `echo "ä ❯ 😀"; locale`, type `@[]{}|\~`, Ctrl+C a `sleep 100`.
 11. Shell tab: `command -v claude` names `…/tabtivity/bin/claude`.
-12. Open a LaTeX-made PDF: text visible.
+12. Open a LaTeX-made PDF: text visible; select a word, copy it, find it (⌘F).
+    Swipe and pinch on it, on a PNG and on an `.stl`.
+12a. Build a biblatex document in a folder with spaces and umlauts; SyncTeX
+    both ways.
 13. Manage CLIs → install Claude, then Codex.
 14. Claude tab, `/login`: no Keychain dialog, and
     `~/Library/Application Support/tabtivity/agent-auth/claude/` holds a file.
@@ -121,12 +152,19 @@ Then start it **from Finder**, on one screen:
 18. `/clear`, a prompt, ⌘Q, relaunch: the new conversation returns.
 19. Schedule a prompt 10 minutes ahead, ⌘H: it fires on time.
 20. Drop from Finder a file, several, a folder: on a terminal, a chat, Files.
-21. Print a Markdown file, code, an image; cancel once, then print again.
-22. Drag a tab out in fullscreen, then windowed: a separate window both times.
+21. Print a Markdown file of three pages (page 2 has page 1's margins), code,
+    an image; cancel once, then print again.
+22. Drag a tab out: a separate window (in fullscreen, hold Shift). Drag it back
+    by the tab and by its title bar: it docks. One title bar.
+22a. Make that window fullscreen (green button), switch project and back, also
+    quickly: no black Space. Again with it minimised: it stays in the Dock.
+22b. Minimise everything, click the Dock icon: the main window returns.
 23. Phone: detect Tailscale, switch Mobile on, pair, open a Claude tab.
 24. Dictate; wait less than 3 s to allow the microphone.
 25. Second screen: drag tabs across, restart, windows return in place. Then the
-    presenter: open slides, Next screen, Swap screens.
+    presenter: open slides (N and G work at once), Esc with the laser on, Next
+    screen, Swap screens, a project switch and back. Repeat with "Displays have
+    separate Spaces" off (log out and in): the notes stay visible.
 26. VPN: connect, a wrong password, disconnect. VM: boot and open a shell.
 
 26a. Manage CLIs → Update on Claude and on one npm CLI (Codex or Cline): the
