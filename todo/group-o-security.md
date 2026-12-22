@@ -1992,8 +1992,7 @@ and #2483 (gap 155: PDF form widgets).
     directory; the link ask focuses Cancel or arms "Open link" after a
     moment; a one-time marker instead of "missing means on" for the per-phone
     Shells switch; separate credential file names per phone VPN connect and a
-    cap on the log read; `isEvalSupported: false` for pdf.js; a CI check that
-    the compiler is stable where RUSTSEC-2026-0620 is ignored.
+    cap on the log read; `isEvalSupported: false` for pdf.js.
     - [ ] 🤖 Automated test
 2494. **Read what the 2026-12-03 recheck left unread** (handoff, "Coverage
     limits"), and settle its open questions (handoff, "Open questions":
