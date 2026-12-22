@@ -146,6 +146,9 @@ gives its usage.
   pane` line), `closed` the restart baseline, `memory` a MEMORY.md over 200 lines, `effort` the
   footer on `claude-opus-5-6`/`5-5` with Shift+Up/Down; `result.txt` says whether a first prompt
   still reached the stub.
+  `round.py <old> <old-bin> <new> <new-bin> <port>` runs all of these that need no login on both
+  binaries at once (about four minutes, `VERIFY_OUT` outside the repo), compares the masked logs
+  and lays the frames out for the replay. Start a round here.
 - **Hook delivery** (`inject.py` in `claude/`, `codex/`, `copilot/`): `inject.py <label>
   <bin> <port> [case…]` registers a hook that prints `STUBMARK-<WORD>`, runs a `-p`/`exec` turn
   that calls one tool (`STUB:CALL`) against the stub and prints, per model request, the markers it

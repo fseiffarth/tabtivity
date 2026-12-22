@@ -988,6 +988,18 @@ Claude's `/fast` — different thing.
   whether the Tabby assistant's `--strict-mcp-config` keeps it out needs a subscription login),
   MCP event subscriptions, a live tab, the phone.
 
+- **2.1.355 (2026-12-22, Linux), outside Tabtivity, beside 2.1.354** (npm
+  `@anthropic-ai/claude-code-linux-x64`, `latest` and `next`, integrity matches the registry) — no
+  fix. The changelog says only "Bug fixes and reliability improvements"; the binaries' strings add no
+  environment variable and no model id. All of `scripts/verify-cli/claude/round.py` (new: every
+  offline probe on both binaries in parallel) reads the same: `--help` of the command and 18
+  subcommands, all 24 `turn_hooks.py` cases, `startup.py`, `repo_trust.py`, `resume_open.py`,
+  `otel.py`, `inject.py`, `mcpset.py`, `attach.py`, `pins.py`, `login.sh`, the five Chat sends,
+  `/model` (also expanded) and `claude doctor` in all three cases; `sedcheck.py` 0 mismatches; frame
+  replay: 241 frames the same, 16 differ only in the login token, session id, stub port or version. Not
+  exercised: `hooks.sh`, `meta.py`, `esc_early.py`, `send_now.py` (login), the subscription `/usage`
+  and `/model` picker, a live tab, the phone.
+
 - **2.1.354 (2026-12-21, Linux), outside Tabtivity, beside 2.1.353** (npm
   `@anthropic-ai/claude-code-linux-x64`, `latest`; changelog read) — one fix, outside the readers.
   Run on both, stub model, no login, outside this repo (`VERIFY_OUT`): `--help` of the command and 16
