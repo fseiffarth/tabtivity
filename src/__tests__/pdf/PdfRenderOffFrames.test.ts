@@ -68,9 +68,11 @@ describe("renderOffFrames (a window that shows no frames)", () => {
     const { page, canvas, context } = await canvasFor();
     const viewport = page.getViewport({ scale: 1 });
     const task = renderOffFrames(page, { canvas, canvasContext: context, viewport });
+    // A stalled render never ends, so the limit only has to sit under the test
+    // timeout: a loaded macOS CI runner took over 4 s for a sound one.
     const outcome = await Promise.race([
       task.promise.then(() => "done"),
-      new Promise((resolve) => setTimeout(() => resolve("stalled"), 4000)),
+      new Promise((resolve) => setTimeout(() => resolve("stalled"), 15_000)),
     ]);
     if (outcome !== "done") task.cancel();
     expect(outcome).toBe("done");
