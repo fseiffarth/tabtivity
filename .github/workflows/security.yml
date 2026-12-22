@@ -51,11 +51,11 @@ jobs:
       # Ignored, each with its reason — add one only with a comment like these:
       # - RUSTSEC-2026-0387 `crypto-bigint` 0.5.5 timing variability in its
       #   "constant-time" arithmetic (published 2026-10-23; patched in 0.7.6):
-      #   only our own `p256` 0.13 (phone pairing, server secrets) still pins
-      #   0.5, through `elliptic-curve` 0.13; `pgp` 0.23 is on 0.7. A local
-      #   timing side channel on our ECC secret operations. The fix is moving
-      #   our own crates to the RustCrypto 0.14 generation, which needs a live
-      #   check of phone pairing; drop this once that bump has landed.
+      #   only our own `p256` 0.13 (phone and server pairing, web push, server
+      #   secrets) still pins 0.5, through `elliptic-curve` 0.13; `pgp` 0.23 is
+      #   on 0.7. A local timing side channel on our ECC secret operations. The
+      #   fix is moving our own crates to the RustCrypto 0.14 generation, which
+      #   needs a live check of those; drop this once that bump has landed.
       - name: Audit Rust dependencies
         run: cargo audit --ignore RUSTSEC-2026-0387
 
