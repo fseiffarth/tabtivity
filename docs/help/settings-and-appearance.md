@@ -107,9 +107,12 @@ or installed until you click here.
 suits you. A finished download survives a restart: Tabtivity checks it again
 against the release's signed checksum and offers **Install** without
 downloading twice (a newer release, or running the new build, retires it). On
-Windows the installer asks for administrator consent. A copy installed from the
-`.deb` (or another package manager)
-downloads the new build but leaves installing it to you. The page also lists
+Windows the installer asks for administrator consent. On macOS **Install**
+opens the disk image: quit Tabtivity first, drag it into Applications, then open
+it again. A copy installed from the `.deb` downloads the new `.deb`, and
+**Install** opens a terminal tab that installs it with `sudo apt` (enter your
+password there, then restart Tabtivity). A build of your own downloads the
+AppImage and leaves installing it to you. The page also lists
 anything still found under Tabtivity's old name (Eldrun).
 
 ## Learning Tabtivity

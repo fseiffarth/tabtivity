@@ -29,6 +29,11 @@ vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
 }));
 
+const runInstallInTab = vi.fn();
+vi.mock("../../lib/installCommand", () => ({
+  runInstallInTab: (...a: unknown[]) => runInstallInTab(...a),
+}));
+
 import { UpdatesPanel } from "../../components/layout/UpdatesPanel";
 import type { InstallKind, StagedUpdate, UpdateCheck } from "../../types/update";
 import { BRAND } from "../../lib/brand";
@@ -196,5 +201,35 @@ describe("UpdatesPanel", () => {
     expect(calls("open_external_url")).toHaveLength(0);
     answerLinkAsk(ask.id, true);
     await waitFor(() => expect(calls("open_external_url")[0][1]).toEqual({ url: RELEASES }));
+  });
+
+  it("runs a .deb install's apt line in a terminal tab", async () => {
+    backend({
+      check_app_update: check({ installKind: "deb" }),
+      app_update_staged: staged("deb"),
+      install_app_update: {
+        restartRequired: true,
+        installerLaunched: false,
+        path: "/x",
+        command: "sudo sh -c 'apt install' sh '/x' 'ab'",
+      },
+    });
+    render(<UpdatesPanel onBack={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: /^Install$/ }));
+    await waitFor(() => expect(runInstallInTab).toHaveBeenCalledTimes(1));
+    expect(runInstallInTab.mock.calls[0].slice(1)).toEqual(["sudo sh -c 'apt install' sh '/x' 'ab'", "bash"]);
+    expect(screen.getByText(/running in a terminal tab/i)).toBeTruthy();
+  });
+
+  it("says to quit before dragging, before and after opening a disk image", async () => {
+    backend({
+      check_app_update: check({ installKind: "dmg" }),
+      app_update_staged: staged("dmg"),
+      install_app_update: { restartRequired: true, installerLaunched: true, path: "/x" },
+    });
+    render(<UpdatesPanel onBack={() => {}} />);
+    await screen.findByText(/Quit .* first/);
+    await userEvent.click(await screen.findByRole("button", { name: /^Install$/ }));
+    await screen.findByText(/disk image is open\. Quit/);
   });
 });

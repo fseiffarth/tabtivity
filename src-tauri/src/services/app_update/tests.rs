@@ -510,3 +510,19 @@ async fn a_server_stages_nothing_even_if_asked() {
     let refused = stage_download(&asset, "0.1.53", InstallKind::Server, |_, _| {}).await;
     assert_eq!(refused.err().as_deref(), Some(SERVER_REFUSAL));
 }
+
+#[test]
+fn a_deb_install_takes_the_deb_and_a_source_build_keeps_the_appimage() {
+    let asset = |name: &str| {
+        (name.to_string(), format!("https://github.com/fseiffarth/x/releases/download/v1/{name}"), 1)
+    };
+    let assets = [asset("Desktop_0.1.53_amd64.AppImage"), asset("Desktop_0.1.53_amd64.deb")];
+    assert_eq!(pick_asset(&assets, InstallKind::Deb).unwrap().name, "Desktop_0.1.53_amd64.deb");
+    assert_eq!(pick_asset(&assets, InstallKind::Manual).unwrap().name, "Desktop_0.1.53_amd64.AppImage");
+    // A release with no `.deb` offers a `.deb` install nothing to hand to apt.
+    assert!(pick_asset(&assets[..1], InstallKind::Deb).is_none());
+
+    assert_eq!(linux_install_kind(true, || true), InstallKind::Appimage);
+    assert_eq!(linux_install_kind(false, || true), InstallKind::Deb);
+    assert_eq!(linux_install_kind(false, || false), InstallKind::Manual);
+}

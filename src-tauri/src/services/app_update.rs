@@ -31,6 +31,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+mod deb;
+
 /// The repository releases are published from. Any change here must also change
 /// [`LATEST_API`] and [`RELEASES_PAGE`].
 pub const REPO: &str = crate::brand::REPO;
@@ -76,8 +78,7 @@ const MAX_SUMS_BYTES: u64 = 64 * 1024;
 const MAX_ASSET_BYTES: u64 = 512 * 1024 * 1024;
 
 /// How the *running* build can apply an update, which is not the same question
-/// as which artifact exists. A `.deb`-installed Tabtivity can download the new
-/// `.deb` but must not try to install it itself.
+/// as which artifact exists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum InstallKind {
@@ -85,10 +86,13 @@ pub enum InstallKind {
     Appimage,
     /// Windows: run the NSIS installer, which offers to close Tabtivity first.
     Nsis,
-    /// macOS: open the `.dmg` and let the user drag it to Applications.
+    /// macOS: open the `.dmg`; the user quits and drags it to Applications.
     Dmg,
-    /// Downloadable, but the last step is the user's (`.deb`, raw binary, a
-    /// package manager's copy). We stop after staging the file.
+    /// Linux, installed from the `.deb`: hand the verified package to `apt` in
+    /// a terminal tab, where `sudo` can ask.
+    Deb,
+    /// Downloadable, but the last step is the user's (raw binary, a source
+    /// build, another package manager's copy). We stop after staging the file.
     Manual,
     /// A server's daemon: the administrator updates the `<slug>-server`
     /// package with apt or dpkg. Release lookups only inform; nothing is
@@ -241,10 +245,10 @@ pub fn version_from_tag(tag: &str) -> String {
 
 /// How this build can install an update, given how it is running.
 ///
-/// On Linux the deciding fact is the `APPIMAGE` environment variable, which the
-/// AppImage runtime sets to the path of the `.AppImage` itself. A `.deb`
-/// install or a `cargo build` binary has no such thing, and overwriting either
-/// from inside the app would be Tabtivity editing a package manager's files.
+/// On Linux the `APPIMAGE` environment variable, which the AppImage runtime
+/// sets to the path of the `.AppImage` itself, decides first. Then a program
+/// `dpkg` owns under `/usr` ([`deb`]) is a `.deb` install, updated by `apt`
+/// itself, never by writing its files from here. A `cargo build` is neither.
 pub fn install_kind_for_running_build() -> InstallKind {
     install_kind_for(crate::services::server::is_server())
 }
@@ -259,9 +263,16 @@ fn install_kind_for(server: bool) -> InstallKind {
     if cfg!(target_os = "macos") {
         return InstallKind::Dmg;
     }
-    match running_appimage_path() {
-        Some(_) => InstallKind::Appimage,
-        None => InstallKind::Manual,
+    linux_install_kind(running_appimage_path().is_some(), deb::running_from_deb)
+}
+
+fn linux_install_kind(appimage: bool, from_deb: impl FnOnce() -> bool) -> InstallKind {
+    if appimage {
+        InstallKind::Appimage
+    } else if from_deb() {
+        InstallKind::Deb
+    } else {
+        InstallKind::Manual
     }
 }
 
@@ -281,8 +292,10 @@ fn wanted_extensions(kind: InstallKind) -> &'static [&'static str] {
     match kind {
         InstallKind::Nsis => &["exe", "msi"],
         InstallKind::Dmg => &["dmg"],
-        // AppImage first even for a `.deb` install: it is the portable one, so
-        // it is the artifact a `Manual` user can actually do something with.
+        // A `.deb` install takes the `.deb`, which `apt` can put in place.
+        InstallKind::Deb => &["deb"],
+        // A build of its own gets the AppImage first: it is the portable one,
+        // so it is the artifact a `Manual` user can actually do something with.
         InstallKind::Appimage | InstallKind::Manual => &["appimage", "deb"],
         // No asset is offered, not even the server package itself.
         InstallKind::Server => &[],
@@ -924,6 +937,8 @@ pub struct InstallOutcome {
     pub installer_launched: bool,
     /// Where the artifact sits, for the "downloaded to …" line.
     pub path: String,
+    /// A line for a visible terminal tab that finishes the install (`.deb`).
+    pub command: Option<String>,
 }
 
 /// Install the staged artifact.
@@ -953,6 +968,7 @@ pub fn install() -> Result<InstallOutcome, String> {
                 restart_required: true,
                 installer_launched: false,
                 path: target.to_string_lossy().to_string(),
+                command: None,
             })
         }
         InstallKind::Nsis => {
@@ -963,6 +979,7 @@ pub fn install() -> Result<InstallOutcome, String> {
                 restart_required: true,
                 installer_launched: true,
                 path: path_str,
+                command: None,
             })
         }
         InstallKind::Dmg => {
@@ -973,13 +990,21 @@ pub fn install() -> Result<InstallOutcome, String> {
                 restart_required: true,
                 installer_launched: true,
                 path: path_str,
+                command: None,
             })
         }
+        InstallKind::Deb => Ok(InstallOutcome {
+            restart_required: true,
+            installer_launched: false,
+            command: Some(deb::install_command(&staged.path, &staged.sha256)),
+            path: path_str,
+        }),
         InstallKind::Server => Err(SERVER_REFUSAL.to_string()),
         InstallKind::Manual => Ok(InstallOutcome {
             restart_required: false,
             installer_launched: false,
             path: path_str,
+            command: None,
         }),
     }
 }

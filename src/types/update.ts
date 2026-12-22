@@ -15,7 +15,9 @@ export type InstallKind =
   | "nsis"
   /** macOS: the disk image opens for a drag into Applications. */
   | "dmg"
-  /** Downloadable, but the last step is the user's (`.deb`, package manager). */
+  /** Linux `.deb` install: `apt` installs the download in a terminal tab. */
+  | "deb"
+  /** Downloadable, but the last step is the user's (a build of one's own). */
   | "manual"
   /** A server: the administrator updates its package; nothing is downloaded. */
   | "server";
@@ -70,6 +72,8 @@ export interface InstallOutcome {
   installerLaunched: boolean;
   /** Where the artifact sits, for the manual case's "downloaded to …" line. */
   path: string;
+  /** A line to run in a visible terminal tab that finishes the install. */
+  command?: string | null;
 }
 
 /** Payload of the `app-update-progress` event. */

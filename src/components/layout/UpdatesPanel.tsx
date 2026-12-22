@@ -16,6 +16,7 @@ import type {
 } from "../../types/update";
 import { openExternalUrl } from "../../lib/externalLinks";
 import { useAppReleaseStore } from "../../stores/appRelease";
+import { runInstallInTab } from "../../lib/installCommand";
 
 /**
  * Settings → Updates: is there a newer Tabtivity on the project's GitHub releases
@@ -132,6 +133,8 @@ export function UpdatesPanel({
     setError(null);
     try {
       const result = await invoke<InstallOutcome>("install_app_update");
+      // `sudo` needs a terminal to ask in: the backend wrote the line.
+      if (result.command) runInstallInTab(t("updates.debTabLabel"), result.command, "bash");
       if (alive.current) setOutcome(result);
     } catch (e) {
       if (alive.current) setError(String(e));
@@ -151,13 +154,14 @@ export function UpdatesPanel({
       ? Math.min(100, Math.round((progress.received / progress.total) * 100))
       : null;
 
-  // What the *installed* build can do with a download, which is why a `.deb`
-  // user is told to finish by hand instead of being handed a dead button.
+  // What the *installed* build can do with a download, which is why a build of
+  // one's own is told to finish by hand instead of being handed a dead button.
   const kind = staged?.installKind ?? check?.installKind ?? "manual";
   const installHelp = {
     appimage: t("updates.installAppimageHelp"),
     nsis: t("updates.installNsisHelp"),
     dmg: t("updates.installDmgHelp"),
+    deb: t("updates.installDebHelp"),
     manual: t("updates.installManualHelp"),
     server: t("updates.installServerHelp"),
   }[kind];
@@ -249,8 +253,10 @@ export function UpdatesPanel({
 
       {outcome && (
         <div className="app-update-status done">
-          {outcome.installerLaunched
-            ? t("updates.installerLaunched")
+          {outcome.command
+            ? t("updates.debRunning")
+            : outcome.installerLaunched
+            ? t(kind === "dmg" ? "updates.dmgOpened" : "updates.installerLaunched")
             : outcome.restartRequired
               ? t("updates.restartToApply")
               : t("updates.savedTo", { path: outcome.path })}
@@ -259,6 +265,7 @@ export function UpdatesPanel({
 
       <p className="settings-help">
         {installHelp} {kind === "server" && <UntestedTag id="updates.serverPackage" />}
+        {kind === "deb" && <UntestedTag id="updates.debInstall" />}
       </p>
 
       <div className="settings-link-row app-update-actions">
