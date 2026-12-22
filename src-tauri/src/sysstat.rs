@@ -3158,17 +3158,24 @@ M\t44000
     #[test]
     fn relaxed_lookup_reuses_an_entry_the_default_would_recompute() {
         let _guard = lock_cache_for_test();
-        let gen = PROC_TREE_GEN.load(Ordering::Relaxed);
-        // Older than CACHE_TTL, younger than CACHE_TTL_RELAXED.
-        let stale = Instant::now() - CACHE_TTL - Duration::from_millis(100);
-        DESCENDANT_CACHE.lock().unwrap().push(DescendantCache {
-            roots: vec![454545u32],
-            pids: vec![454545u32, 777777u32],
-            generation: gen,
-            computed_at: stale,
+        let seeded = vec![454545u32, 777777u32];
+        // A round whose generation moved proves nothing: seed and ask again.
+        let hit = (0..50).any(|_| {
+            let gen = PROC_TREE_GEN.load(Ordering::Relaxed);
+            *DESCENDANT_CACHE.lock().unwrap() = vec![DescendantCache {
+                roots: vec![454545u32],
+                pids: seeded.clone(),
+                generation: gen,
+                // Older than CACHE_TTL, younger than CACHE_TTL_RELAXED.
+                computed_at: Instant::now() - CACHE_TTL - Duration::from_millis(100),
+            }];
+            let (relaxed, default) = (descendant_pids_relaxed(&[454545]), descendant_pids(&[454545]));
+            let held = PROC_TREE_GEN.load(Ordering::Relaxed) == gen;
+            assert!(!held || relaxed == seeded, "relaxed reuse: {relaxed:?}");
+            assert!(!held || default != seeded, "the default recomputes");
+            held
         });
-        assert_eq!(descendant_pids_relaxed(&[454545]), vec![454545, 777777], "relaxed reuse");
-        assert_ne!(descendant_pids(&[454545]), vec![454545, 777777], "the default recomputes");
+        assert!(hit, "the process-tree generation moved on every attempt");
     }
 
     #[test]
