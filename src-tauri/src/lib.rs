@@ -1050,6 +1050,8 @@ pub fn run() {
             // (`commands::agents::start_daily_update_check`): the Models & agents
             // menu and a new tab of the CLI say when one is out.
             commands::agents::start_daily_update_check(core.clone());
+            // Windows: installer entries in the user's own PATH go again.
+            services::install_user_path::clean_at_launch();
             // The provider API proxy (`services::api_proxy`): loopback, holds
             // the stored API keys so a keyed agent tab gets only a token.
             services::api_proxy::start();

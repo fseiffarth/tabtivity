@@ -48,6 +48,7 @@ pub mod agent_install;
 // install root, sees neither the home nor the state dir (docs/install_fence_plan.md).
 pub mod hook_shell;
 pub mod install_fence;
+pub mod install_user_path;
 pub mod agent_latest;
 pub mod agent_privacy;
 pub mod agent_prompts;

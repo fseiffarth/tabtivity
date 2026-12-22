@@ -3935,7 +3935,7 @@ export const dict: Dict = {
     "Installer {label} sur une machine distante : choisissez-la, l’installateur s’exécute via SSH dans un onglet terminal.",
   "agents.orInstallInShellPre": "Ou installez-le dans un onglet terminal",
   "agents.orInstallInShellPost": " :",
-  "agents.noWindowsInstallerPre": "Pas encore d'installateur en une ligne pour Windows — voir",
+  "agents.noWindowsInstallerPre": "Pas encore d'installateur en une ligne pour ce système — voir",
   "agents.installDocs": "la documentation d'installation",
   "agents.noWindowsInstallerPost": ", puis cliquez sur",
   "agents.versionTitle": "{label} indique : {raw}",

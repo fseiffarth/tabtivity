@@ -76,3 +76,14 @@ describe("Manage CLIs with no install sandbox", () => {
     expect(screen.queryByRole("button", { name: "Run in a terminal tab" })).toBeNull();
   });
 });
+
+describe("Manage CLIs on a CLI with no one-line installer here", () => {
+  it("offers no reinstall, which would only remove it", async () => {
+    vi.mocked(invoke).mockImplementation((cmd: string) =>
+      Promise.resolve(cmd === "list_agents" ? [{ ...agent, install_cmd: "", uninstall_cmd: "" }] : null),
+    );
+    render(<AgentsPanel onBack={() => {}} onClose={() => {}} />);
+    expect(await screen.findByRole("button", { name: /^Remove$/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Reinstall$/ })).toBeNull();
+  });
+});

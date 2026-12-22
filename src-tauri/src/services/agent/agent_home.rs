@@ -436,6 +436,7 @@ fn prepare_home_with(
     crate::services::brand_migration::agent_homes::migrate_home_at_spawn(&crate::brand::PAIR, state_dir, home);
     let fresh = !home.join(SEEDED_MARKER).is_file();
     create_private_dir(home)?;
+    crate::services::agent_install::create_cli_home_dirs(state_dir, home);
     if fresh {
         seed_home(state_dir, home, scope_id, roots, seed);
         std::fs::write(home.join(SEEDED_MARKER), b"")?;

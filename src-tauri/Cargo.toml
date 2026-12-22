@@ -437,6 +437,8 @@ windows = { version = "0.62", features = [
     # peer SIDs (`services::local_pipe`).
     "Win32_Security_Authorization",
     "Win32_System_Com",
+    # The user's own `Path`, cleaned of installer entries (`services::install_user_path`).
+    "Win32_System_Registry",
     # The session host's own ConPTY spawn (`session_host/win/conpty.rs`).
     "Win32_System_Console",
     # SEH unhandled-exception filter → crash.log line (`install_seh_filter`).

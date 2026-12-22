@@ -3938,7 +3938,7 @@ export const dict: Dict = {
     "{label} auf einem entfernten Rechner installieren: Rechner wählen, der Installer läuft per SSH in einem Terminal-Tab.",
   "agents.orInstallInShellPre": "Oder installiere es in einem",
   "agents.orInstallInShellPost": "Terminal-Tab:",
-  "agents.noWindowsInstallerPre": "Noch kein Ein-Zeilen-Installer für Windows — siehe",
+  "agents.noWindowsInstallerPre": "Für dieses System gibt es noch keinen Einzeiler-Installer — siehe",
   "agents.installDocs": "die Installationsanleitung",
   "agents.noWindowsInstallerPost": ", dann klicke",
   "agents.versionTitle": "{label} meldet: {raw}",

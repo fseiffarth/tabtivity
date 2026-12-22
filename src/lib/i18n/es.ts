@@ -3933,7 +3933,7 @@ export const dict: Dict = {
     "Instalar {label} en una máquina remota: elígela y el instalador se ejecuta por SSH en una pestaña de terminal.",
   "agents.orInstallInShellPre": "O instálalo en una pestaña de terminal",
   "agents.orInstallInShellPost": ":",
-  "agents.noWindowsInstallerPre": "Aún no hay un instalador de una línea para Windows — mira",
+  "agents.noWindowsInstallerPre": "Aún no hay un instalador de una línea para este sistema — mira",
   "agents.installDocs": "la documentación de instalación",
   "agents.noWindowsInstallerPost": ", luego haz clic en",
   "agents.versionTitle": "{label} informa: {raw}",

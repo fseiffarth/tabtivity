@@ -885,3 +885,70 @@ fn archive_root_ends_with_archive_under_app() {
         .unwrap_or("");
     assert_eq!(parent, home_tree_leaf(), "archive_root sits in the home tree");
 }
+
+/// A Node install the way Homebrew and the nodejs.org package lay it out.
+fn fake_node(prefix: &Path, major: u32) -> PathBuf {
+    let bin = prefix.join("bin");
+    let include = prefix.join("include").join("node");
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir_all(&include).unwrap();
+    fs::write(bin.join("node"), "").unwrap();
+    let header = format!("#ifndef V\n#define NODE_MAJOR_VERSION {major}\n#define NODE_MINOR_VERSION 1\n");
+    fs::write(include.join("node_version.h"), header).unwrap();
+    bin
+}
+
+#[test]
+fn a_mac_prefers_nvm_only_over_an_older_system_node() {
+    let tmp = tempfile::tempdir().unwrap();
+    let system = [fake_node(&tmp.path().join("usr-local"), 22)];
+    let nvm = |version: &str| Some(tmp.path().join(version).join("bin"));
+    let pick = |os, version: &str| newer_nvm_bin(os, nvm(version), &system);
+
+    assert_eq!(pick(OsKind::Macos, "v24.19.0"), nvm("v24.19.0"));
+    assert_eq!(pick(OsKind::Macos, "v22.9.0"), None);
+    assert_eq!(pick(OsKind::Macos, "v18.20.0"), None);
+    assert_eq!(pick(OsKind::Unix, "v24.19.0"), None);
+    assert_eq!(pick(OsKind::Windows, "v24.19.0"), None);
+    // No system Node, or one whose version cannot be read: the order stays.
+    let bare = tmp.path().join("bare").join("bin");
+    fs::create_dir_all(&bare).unwrap();
+    assert_eq!(newer_nvm_bin(OsKind::Macos, nvm("v24.19.0"), std::slice::from_ref(&bare)), None);
+    fs::write(bare.join("node"), "").unwrap();
+    assert_eq!(newer_nvm_bin(OsKind::Macos, nvm("v24.19.0"), &[bare]), None);
+}
+
+/// Homebrew's `bin/node` is a link into the Cellar, where the header is.
+#[cfg(unix)]
+#[test]
+fn a_linked_node_reports_the_version_of_its_target() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cellar = fake_node(&tmp.path().join("Cellar").join("node@22").join("22.1.0"), 22);
+    let linked = tmp.path().join("opt").join("bin");
+    fs::create_dir_all(&linked).unwrap();
+    std::os::unix::fs::symlink(cellar.join("node"), linked.join("node")).unwrap();
+    assert_eq!(node_major_in(&[linked]), Some(22));
+}
+
+#[test]
+fn the_preferred_node_goes_ahead_of_the_fixed_mac_dirs_only() {
+    let user = PathBuf::from("user-bin");
+    let brew = PathBuf::from(MACOS_EXTRA_DIRS[0]);
+    let nvm = PathBuf::from("nvm-bin");
+    let before = vec![user.clone(), brew.clone(), nvm.clone()];
+    let after = vec![user.clone(), nvm.clone(), brew.clone()];
+    assert_eq!(ahead_of_mac_dirs(before.clone(), &nvm), after);
+
+    // Lookups: only the Node toolchain moves.
+    let look = |bin: &str| with_node_preference(bin, before.clone(), || Some(nvm.clone()));
+    for bin in NODE_TOOL_NAMES {
+        assert_eq!(look(bin), after, "{bin}");
+    }
+    for bin in ["codex", "claude", "git", "prettier"] {
+        assert_eq!(look(bin), before, "{bin}");
+    }
+    assert_eq!(with_node_preference("node", before.clone(), || None), before);
+    // Without the Mac's dirs (Linux) nothing moves.
+    let linux = vec![user, nvm.clone(), PathBuf::from("usr-bin")];
+    assert_eq!(ahead_of_mac_dirs(linux.clone(), &nvm), linux);
+}

@@ -206,6 +206,10 @@ For npm-based agents, a **Run with sudo** button is offered too. Use it only
 when Node.js was installed system-wide (not with nvm) and npm fails with a
 permission error (EACCES).
 
+On Windows an installer may add its folder to your account's `Path`. Tabtivity's
+copies are for Tabtivity only, so it takes those entries out again after the
+install, and once more at launch; your own entries stay as you wrote them.
+
 On a remote project, the same panel can install an agent onto a chosen remote
 machine instead of this one.
 
@@ -267,9 +271,15 @@ Click **Run in terminal**, wait for it to finish, then **Re-check**.
 Manage CLIs lists about thirty more (Kiro, Cline, Cursor, Droid, Grok, Qwen,
 OpenClaw, Auggie, Kilo Code, Continue, Junie, CodeBuddy, Goose, Pi, Plandex,
 SWE-agent, mini-SWE-agent, Crush, Amp, Kimi Code, Qoder, Meta Muse Code), each
-with its official installer. Where no one-line Windows installer exists the
-panel links the vendor's install docs. Detailed guides: `claude-code`,
-`codex`, `gemini-cli`.
+with its official installer. Where there is no one-line installer for your
+system the panel links the vendor's install docs instead, with a **Re-check**
+for a copy you installed yourself: several CLIs on Windows, **Kiro** on a Mac
+(its installer writes into `/Applications`, which the install sandbox blocks)
+and **Plandex** everywhere (its download site is gone). A copy you installed is
+still found and can be opened. **SWE-agent** and **mini-SWE-agent** install
+with `uv`, which is fetched when missing; SWE-agent is a clone of its
+repository (needs `git`), and running the install again updates both. Detailed
+guides: `claude-code`, `codex`, `gemini-cli`.
 
 ## Sign in
 

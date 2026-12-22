@@ -14,6 +14,7 @@ use app_core::CoreCtx;
 use crate::tauri_host::Ctx;
 
 mod daily_check;
+use crate::services::agent_registry::{install_cmd_for, remote_spec, require_installer};
 pub use daily_check::start_daily_update_check;
 
 // The registry and its lookups/probes live in `services::agent_registry` (S5);
@@ -44,27 +45,21 @@ fn windows_shell_kind(cmd: &str) -> &'static str {
 fn needs_powershell(cmd: &str) -> bool {
     cmd.contains("iex")
         || cmd.trim_start().starts_with("irm")
+        || cmd.contains("[scriptblock]::Create")
         || cmd.contains("Invoke-RestMethod")
         || cmd.contains("Invoke-Expression")
         || cmd.contains("Invoke-WebRequest")
 }
 
-/// The install command + the shell it runs in, for the host OS. On Windows the
-/// command is `None` when no one-line installer exists.
+/// The install command + the shell it runs in, for the host OS. The command is
+/// `None` when no one-line installer exists.
 fn platform_install(spec: &AgentSpec) -> (Option<&'static str>, String, &'static str) {
+    let cmd = install_cmd_for(spec, crate::paths::OsKind::current());
     if cfg!(target_os = "windows") {
-        let shell = spec
-            .install_cmd_windows
-            .map(windows_shell)
-            .unwrap_or("PowerShell")
-            .to_string();
-        let kind = spec
-            .install_cmd_windows
-            .map(windows_shell_kind)
-            .unwrap_or("powershell");
-        (spec.install_cmd_windows, shell, kind)
+        let shell = cmd.map(windows_shell).unwrap_or("PowerShell").to_string();
+        (cmd, shell, cmd.map(windows_shell_kind).unwrap_or("powershell"))
     } else {
-        (Some(spec.install_cmd), "bash".to_string(), "bash")
+        (cmd, "bash".to_string(), "bash")
     }
 }
 
@@ -145,7 +140,7 @@ fn remote_install_script(spec: &AgentSpec) -> String {
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn install_agent_remote(agent_id: String, machine_id: String) -> Result<String, String> {
     app_core::rt::try_blocking("remote agent installer", move || {
-        let spec = find_spec(&agent_id).ok_or_else(|| format!("unknown agent: {agent_id}"))?;
+        let spec = remote_spec(&agent_id)?;
         let machine = crate::commands::global_machines::find_by_id(&machine_id)
             .ok_or_else(|| "remote machine is no longer configured".to_string())?;
 
@@ -200,7 +195,7 @@ pub fn install_agent_remote_command(
     agent_id: String,
     machine_id: String,
 ) -> Result<String, String> {
-    let spec = find_spec(&agent_id).ok_or_else(|| format!("unknown agent: {agent_id}"))?;
+    let spec = remote_spec(&agent_id)?;
     let machine = crate::commands::global_machines::find_by_id(&machine_id)
         .ok_or_else(|| "remote machine is no longer configured".to_string())?;
     let script = remote_install_script(spec);
@@ -251,7 +246,7 @@ pub async fn install_agent_project_command(
     if !remote::is_connected_host(ctx.get::<remote::RemotePoolState>(), &project_id, &host_id).await {
         return Err("remote project host is not connected".into());
     }
-    let spec = find_spec(&agent_id).ok_or("unknown agent")?;
+    let spec = remote_spec(&agent_id)?;
     let target = remote::remote_target_for_host(&project_id, &host_id).ok_or("not a remote project host")?;
     // A host with an agent folder installs into it, as its agent tabs will run from it.
     let script = match target.spec.agent_home() {
@@ -449,7 +444,8 @@ fn installer_command(spec: &AgentSpec, tmp: &InstallTmp) -> Result<std::process:
         let mut c;
         if windows_shell_kind(cmd_str) == "powershell" {
             c = crate::paths::command_no_window("powershell");
-            c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command"])
+            // A prompt fails at once instead of waiting on a hidden console.
+            c.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command"])
                 // Scriptblock-wrap so `2>&1` merges the whole pipeline's error
                 // stream, not just the last command's.
                 .arg(format!("& {{ {cmd_str} }} 2>&1"));
@@ -469,6 +465,7 @@ fn installer_command(spec: &AgentSpec, tmp: &InstallTmp) -> Result<std::process:
                 spec.docs
             ));
         }
+        require_installer(spec, crate::paths::OsKind::current())?;
         let mut c = crate::paths::command_no_window("sh");
         c.arg("-c").arg(format!("{} 2>&1", installer_shell_line(spec)));
         into_install_fence(c, Some(spec), tmp)
@@ -549,6 +546,8 @@ fn into_install_fence(
             std::fs::create_dir_all(&local).map_err(|e| format!("create {}: {e}", local.display()))?;
         }
         c.envs(env);
+        // Nobody can answer a headless installer; Unix gets this in the fence.
+        c.stdin(std::process::Stdio::null());
         c.env("PATH", agent_install_path(spec));
         // Never the directory Tabtivity was started from (`src-tauri` in dev).
         c.current_dir(&root);
@@ -672,6 +671,7 @@ fn terminal_install_script(spec: &AgentSpec, root: &std::path::Path) -> Result<S
                 return Ok(format!("{} {}", quote(&bin.to_string_lossy()), argv.join(" ")));
             }
         }
+        require_installer(spec, crate::paths::OsKind::current())?;
         Ok(installer_shell_line(spec))
     }
 }
@@ -774,6 +774,8 @@ fn run_installer(
     server_installs_are_the_helpers(spec.id)?;
     // The run's temp dir, gone when this function returns, whichever way.
     let tmp = InstallTmp::create(&crate::services::agent_install::install_root())?;
+    // Windows: what the installer adds to the user's PATH goes when this drops.
+    let _user_path = crate::services::install_user_path::guard();
 
     let id_owned = spec.id.to_string();
     let emit = move |line: &str| {
@@ -3558,7 +3560,7 @@ mod tests {
         );
         assert_eq!(
             antigravity.install_cmd_windows,
-            Some("irm https://antigravity.google/cli/install.ps1 | iex")
+            Some("& ([scriptblock]::Create((irm https://antigravity.google/cli/install.ps1))) --skip-path --skip-aliases")
         );
         assert!(antigravity.extra_paths.contains(&".local/bin/agy"));
         assert!(antigravity
@@ -3577,9 +3579,9 @@ mod tests {
             ("cline", "cline", "npm install -g cline"),
             ("goose", "goose", "https://github.com/aaif-goose/goose/"),
             ("pi", "pi", "npm install -g @earendil-works/pi-coding-agent"),
-            ("plandex", "plandex", "https://plandex.ai/install.sh"),
-            ("swe-agent", "sweagent", "pip install swe-agent"),
-            ("mini-swe-agent", "mini", "pip install mini-swe-agent"),
+            ("plandex", "plandex", ""),
+            ("swe-agent", "sweagent", "https://github.com/SWE-agent/SWE-agent.git"),
+            ("mini-swe-agent", "mini", "uv tool install --upgrade --python 3.12 mini-swe-agent"),
             ("droid", "droid", "https://app.factory.ai/cli"),
             ("auggie", "auggie", "npm install -g @augmentcode/auggie"),
             ("kilo", "kilo", "https://kilo.ai/cli/install"),

@@ -3859,7 +3859,7 @@ export const enSource = {
     "Install {label} on a remote machine: pick one and the installer runs over SSH in a terminal tab.",
   "agents.orInstallInShellPre": "Or install it in a",
   "agents.orInstallInShellPost": "terminal tab:",
-  "agents.noWindowsInstallerPre": "No one-line Windows installer yet — see",
+  "agents.noWindowsInstallerPre": "No one-line installer for this system yet — see",
   "agents.installDocs": "the install docs",
   "agents.noWindowsInstallerPost": ", then click",
   "agents.versionTitle": "{label} reports: {raw}",
