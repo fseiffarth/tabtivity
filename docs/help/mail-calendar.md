@@ -86,12 +86,10 @@ account (and trusts it when every address on the key is one of your
 accounts), so use it only for a key that is really yours: an
 imported private key starts out unchecked, and a "here is my key" file can be
 someone else's private key with your contact's address on it. The button
-appears only for a key that names the account's address. Importing an **RSA**
-private key shows a warning: reading mail with it has a known timing weakness,
-so prefer a key generated here for new mail. A key the
+appears only for a key that names the account's address. A key the
 owner **revoked** or that has **expired** is labelled so and never used; an
 imported private key asks you to confirm before it is bound to an account.
-Tabtivity supports modern Curve25519 keys only, not RSA.
+Keys made in Tabtivity are Curve25519; an RSA key you import works too.
 
 ## Calendar
 

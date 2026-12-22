@@ -108,7 +108,56 @@ Flagged for user: nothing.
 
 ## B — the bump
 
-(not started)
+Branch `pgp-drag-bump` on T's `5e083f6db`: `2b01f0552` (B1, drag) and the
+commit that holds this section (B2, pgp). T's five tests pass unedited.
+
+Lock, moved by manifest edit and `cargo metadata` only:
+
+- B1: 833 packages; only `drag` and `tauri-plugin-drag` moved, to 2.2.0.
+- B2: 867 packages, 44 removed, 78 added, all from crates.io. `rsa` 0.10.0 and
+  `curve25519-dalek` 5.1.0 only. `crypto-bigint` 0.5.5 comes only from our own
+  `p256` 0.13.2.
+- Edges of kept packages changed only where the old or new pgp set features:
+  `aead` (both), `block-buffer` 0.12, `digest` 0.11, `elliptic-curve` 0.13,
+  `ff` 0.13, `hybrid-array`, `lazy_static`, `num-traits`, `sec1` 0.7,
+  `universal-hash` 0.6.
+
+Choices the plan left open, and deviations:
+
+- **`argon2` now names its `zeroize` feature.** pgp 0.20 switched it on for our
+  0.5 line; pgp 0.23 uses 0.6, so our passphrase derivation would have stopped
+  wiping its hash buffers without a word. The comment's "0.6 is an rc" went:
+  the lock resolves a stable 0.6.0.
+- `mail_pgp.rs` and `apps.rs` sit at their size budget, so a few of the lines
+  the port touched are written on one line. No test was dropped.
+- The plan's `rg 'patches|gdkx11'` check cannot be empty: `wry` and `tao`
+  use `gdkx11`, as before.
+- `scripts/size-budget.mjs:44` still excludes `src-tauri/patches/`, and
+  `SizeBudget.test.ts` tests that. Harmless, in no agent's row, left.
+
+Gates, once after the last code edit:
+
+- `scripts/gates-job.sh start --base <BASE>`: all selected gates passed (brand,
+  size, whitespace, the three clippy commands on all four crates, both test
+  commands). Frontend gates: not selected, not run.
+- `cargo test --workspace`: core 130, gateway 136, lib 7661 (23 ignored), `it`
+  149, `projects_commands` 47, `server_secrets` 1; 0 failed.
+- The daemon's build: 7444 passed (20 ignored) + 1; 0 failed.
+- `mail_pgp_compat::` 5 passed; `cargo test --lib mail_pgp` 68 passed.
+- `ci-local.sh`: Windows check and macOS check passed. **`windows-clippy`
+  fails** on an unused test import in `services/remote/ssh_exec.rs:70`
+  (`pick_control_dir` and two more, used only by a non-Windows test). Not from
+  this branch: the file is as in BASE. The same command with
+  `-A unused_imports` added passes.
+- `cargo audit --ignore RUSTSEC-2026-0387`, fresh database: exit 0, 16 allowed
+  warnings (unmaintained or yanked). Without the ignore that is the one
+  vulnerability.
+- `cargo metadata --locked` and `scripts/privacy-check.sh <BASE> HEAD`: clean.
+- `cargo-deny` and gitleaks are not installed here: not run. Nothing was built
+  or run on Windows or macOS.
+
+Flagged for user: the `windows-clippy` finding above needs a one-line fix in
+`ssh_exec.rs` (gate the import with `not(windows)`), outside this plan.
 
 ## D — docs, CI metadata, frontend
 
