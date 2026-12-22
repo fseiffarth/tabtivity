@@ -794,7 +794,7 @@ fn headless_tab_edit(
                 }
                 None => {
                     let mut answer = fallback;
-                    answer["desktop_available"] = json!(false);
+                    answer["desktop_available"] = json!(state.web.on_server());
                     (StatusCode::OK, Json(answer))
                 }
             }
@@ -1364,6 +1364,8 @@ async fn activity(State(state): State<HostState>, headers: HeaderMap) -> impl In
         return api_error(StatusCode::SERVICE_UNAVAILABLE, "catalog_unavailable");
     };
     let (desktop_available, statuses, prompts) = activity_readings(&state, catalog_snapshot.projects.iter()).await;
+    // A server daemon is its own desktop: the phone must not wait for one.
+    let desktop_available = desktop_available || state.web.on_server();
     // Tmux session names are unique across the whole server, so one map covers
     // every project's tabs.
     let statuses = statuses
@@ -1535,6 +1537,7 @@ async fn project(
         }
         _ => (false, vec![], vec![], vec![], vec![], vec![], vec![], None, None),
     };
+    let desktop_available = desktop_available || state.web.on_server();
     let mut public = project.public.clone();
     // Only the list folds members under a box, and only there are they
     // narrowed to what this phone may see: the detail sends none.
@@ -3963,7 +3966,7 @@ async fn cli_overview(
             })
             .await
             .unwrap_or_default();
-            (rows, !desktop_down(&other))
+            (rows, state.web.on_server() || !desktop_down(&other))
         }
     };
     (

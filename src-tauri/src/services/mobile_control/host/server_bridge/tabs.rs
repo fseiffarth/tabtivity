@@ -51,10 +51,9 @@ pub(super) async fn archive(state: &HostState, raw_id: &str, tmux: &str) -> Desk
         return refused("archive_failed");
     }
     // An archived tab is in the archive, not also under "Recently closed".
-    let id = workspace::tab_id(&record).map(str::to_string);
     let _ = workspace::edit_in(&path, raw_id, |session| {
         let mut closed = workspace::closed_tabs(session);
-        closed.retain(|entry| id.is_none() || workspace::tab_id(&entry.tab) != id.as_deref());
+        closed.retain(|entry| workspace::tmux_of(&entry.tab) != Some(tmux));
         workspace::set_closed_tabs(session, closed);
         Ok(())
     });
@@ -404,5 +403,31 @@ pub(super) async fn move_worktree(state: &HostState, raw_id: &str, tmux: &str, w
             },
         },
         _ => refused("move_failed"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pick_names_one_chat_or_says_why_not() {
+        let chat = |id: &str, title: &str| agent_chats::StoredChat {
+            id: id.into(),
+            title: title.into(),
+            last: None,
+            started: None,
+            updated: 0,
+            current: false,
+        };
+        let chats = [chat("aaa", "fix the parser"), chat("bbb", "fix the plot")];
+        let token = |id: &str| Some(format!("t-{id}"));
+        let pick = |wanted: Option<&str>, query: Option<&str>| pick_chat(&chats, wanted, query, token).map(|c| c.id);
+        assert_eq!(pick(Some("t-bbb"), None), Ok("bbb".into()));
+        assert_eq!(pick(Some("bbb"), None), Err("chat_not_found"), "a raw id is no pick");
+        assert_eq!(pick(None, Some("Parser")), Ok("aaa".into()));
+        assert_eq!(pick(None, Some("aaa")), Ok("aaa".into()));
+        assert_eq!(pick(None, Some("fix")), Err("chat_ambiguous"));
+        assert_eq!(pick(None, Some("nothing")), Err("chat_not_found"));
     }
 }

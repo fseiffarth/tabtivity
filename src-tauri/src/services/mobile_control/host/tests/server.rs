@@ -11,6 +11,8 @@ fn on_server(mut host: Fixture) -> Fixture {
         content_origin: None,
         auth: host.state.auth.clone(),
     });
+    // The daemon's own singletons (the mail store's handle among them).
+    host.state.web.ctx = app_core::CoreCtx::system(Arc::new(crate::standalone_core_state()), host.state.web.events.clone());
     host
 }
 
@@ -174,7 +176,7 @@ async fn a_server_opens_sign_in_tabs_and_refuses_what_it_does_not_start() {
     assert_eq!(options.get("desktop_available"), None, "{body}");
     let claude = options["sign_in"].as_array().expect("sign-ins").iter().find(|row| row["alternate"] == "console").expect("Claude").clone();
     let create = |extra: Value| {
-        let mut body = json!({ "kind": "agent", "agent_id": claude["agent_id"], "idempotency_key": "sign-in-key-0000001" });
+        let mut body = json!({ "project_id": project_id, "kind": "agent", "agent_id": claude["agent_id"], "idempotency_key": "sign-in-key-0000001" });
         body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
         request_as("POST", &format!("/api/v1/projects/{project_id}/tabs"), &cookie, Some(body))
     };
@@ -247,4 +249,48 @@ fn the_sign_in_table_is_the_desktops() {
     assert_eq!(table.matches("args: [").count(), server_bridge::launch::SIGN_IN_LAUNCHES.len() + 2, "a row was added");
     let agy = &server_bridge::launch::AGY_SIGN_IN;
     assert!(source.contains(&format!("launch: {{ args: {}, exits: {} }}", quoted(agy.args), agy.exits)));
+}
+
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let done = std::process::Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("git runs");
+    assert!(done.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&done.stderr));
+}
+
+/// The ＋ sheet's worktrees and a start in one, with no window.
+#[tokio::test]
+async fn a_server_lists_worktrees_and_starts_an_agent_in_one() {
+    let (host, launched) = server_host();
+    git(&host.root, &["init", "-q"]);
+    git(&host.root, &["commit", "-q", "--allow-empty", "-m", "start"]);
+    let inside = std::path::Path::new(&format!(".{}", crate::brand::SLUG)).join("worktrees").join("feat");
+    git(&host.root, &["worktree", "add", "-q", &inside.to_string_lossy(), "-b", "feat"]);
+    let (cookie, _) = host.pair_device(&signing_key(12)).await;
+    let (project_id, tab_id) = project_and_tab(&host, &cookie).await;
+    let (status, _, body) = host.send(get_as(&format!("/api/v1/projects/{project_id}/launch-options"), &cookie)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let options = json(&body);
+    let worktrees = options["worktrees"].as_array().expect("worktrees").clone();
+    assert_eq!(worktrees.len(), 2, "{body}");
+    let feat = worktrees.iter().find(|wt| wt["branch"] == "feat").expect("the linked one")["id"].clone();
+    assert!(!body.contains(&*host.root.to_string_lossy()), "no paths: {body}");
+    let agent = options["sign_in"].as_array().unwrap().iter().find(|row| row["alternate"] == "console").expect("Claude")["agent_id"].clone();
+    let (status, _, body) = host
+        .send(request_as(
+            "POST",
+            &format!("/api/v1/projects/{project_id}/tabs"),
+            &cookie,
+            Some(json!({ "project_id": project_id, "kind": "agent", "agent_id": agent, "worktree": feat, "idempotency_key": "worktree-key-000001" })),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert!(launched.lock().unwrap()[0].cwd.ends_with("feat"));
+    // The first tab's move there, from the list it is offered.
+    let (status, _, body) = host.send(get_as(&format!("/api/v1/tabs/{tab_id}/worktrees"), &cookie)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(json(&body)["worktrees"].as_array().map(Vec::len), Some(2), "{body}");
 }

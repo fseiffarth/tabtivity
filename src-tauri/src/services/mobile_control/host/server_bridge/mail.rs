@@ -391,3 +391,32 @@ pub(super) async fn complete(
         Err(error) => failed("mail_unavailable", error),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reply_goes_to_the_sender_under_the_subject() {
+        let header: MailHeader = serde_json::from_value(serde_json::json!({
+            "id": "m1", "account_id": "a1", "folder_id": "f1", "uid": 1,
+            "rfc_message_id": "<x@example.invalid>",
+            "from": { "address": "ann@example.invalid" },
+            "subject": "Draft\r\nBcc: eve@example.invalid",
+            "to": [], "cc": [], "seen": false, "flagged": false, "answered": false,
+            "has_attachments": false, "size": 1, "preview": "",
+            "date": "2026-12-01T10:00:00Z",
+        }))
+        .expect("a header");
+        let draft = reply_draft(&header, Some("one\ntwo"), "Thanks");
+        assert_eq!(draft.to, ["ann@example.invalid"]);
+        assert!(draft.subject.starts_with("Re: Draft") && !draft.subject.contains('\n'), "{}", draft.subject);
+        assert!(draft.body_text.starts_with("Thanks\n\n") && draft.body_text.ends_with("> one\n> two"));
+        assert_eq!(draft.in_reply_to.as_deref(), Some("<x@example.invalid>"));
+    }
+
+    #[test]
+    fn an_html_body_reads_as_its_words() {
+        assert_eq!(text_of_html("<p>a &amp; b</p>").trim(), "a & b");
+    }
+}
