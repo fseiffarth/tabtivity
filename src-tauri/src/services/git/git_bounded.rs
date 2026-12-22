@@ -273,6 +273,10 @@ fn config_path_values(config: &Path) -> Vec<PathBuf> {
             return values.clone();
         }
     }
+    // Before the cache: a list nobody could read is not "no such key".
+    if crate::services::git_hardened::mac_stub::would_prompt() {
+        return Vec::new();
+    }
     let values = list_path_values(config);
     let mut cache = CACHE.lock_ok();
     let cache = cache.get_or_insert_with(Default::default);

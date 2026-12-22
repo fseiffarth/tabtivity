@@ -223,6 +223,7 @@ describe("freeMemoryBytes", () => {
     expect(freeMemoryBytes(null)).toBeNull();
     expect(freeMemoryBytes({ supported: false, mem_total_bytes: 32, mem_used_bytes: 32 })).toBeNull();
     expect(freeMemoryBytes({ supported: true, mem_total_bytes: null, mem_used_bytes: 3 })).toBeNull();
+    expect(freeMemoryBytes({ supported: true, mem_total_bytes: 32, mem_used_bytes: null })).toBeNull();
     expect(freeMemoryBytes({ supported: true, mem_total_bytes: 0, mem_used_bytes: 0 })).toBeNull();
   });
 });

@@ -1419,8 +1419,8 @@ fn lenient_autocomplete_delays<'de, D: serde::Deserializer<'de>>(
     Ok(if value.is_object() { serde_json::from_value(value).ok() } else { None })
 }
 
-/// Last-known geometry of the MAIN window, in PHYSICAL desktop pixels — the
-/// canonical cross-window coordinate space (see `src/lib/window/coords.ts`). Tauri's
+/// Last-known geometry of the MAIN window, in PHYSICAL desktop pixels (points on
+/// macOS) — the shared space of `src/lib/window/coords.ts`. Tauri's
 /// `outerPosition`/`outerSize`/`set_position`/`set_size` are all physical; only a
 /// *builder*'s `.position()`/`.inner_size()` are logical, which is the trap
 /// `commands::subwindow::detached_position` exists to document.

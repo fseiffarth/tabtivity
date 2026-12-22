@@ -1,14 +1,16 @@
 /**
  * #42: a popout's OS geometry, streamed back to the main window (the single
  * persistence owner) so it reopens at the same place/size after a restart. The
- * position and size come straight from the move/resize event payloads (no extra
- * window-getter permissions); a drag is debounced so it doesn't flood the
- * channel.
+ * position and size come straight from the move/resize event payloads; a drag is
+ * debounced so it doesn't flood the channel. macOS reads the window again
+ * instead: a payload is in the scale the window had at that moment, which a move
+ * to another screen changes between two of them.
  */
 
 import type { Window } from "@tauri-apps/api/window";
 import { subscribeTauri } from "../../hooks/useTauriListener";
-import { desktopCoordinatesSupported } from "./coords";
+import { isMacApp } from "./macApp";
+import { desktopCoordinatesSupported, windowRect } from "./coords";
 import { detachedWindowVisible } from "./detachedVisibility";
 import { useFullscreenMode } from "./fullscreenMode";
 import { sizeFillsScreen } from "./strayFullscreen";
@@ -16,7 +18,17 @@ import { sizeFillsScreen } from "./strayFullscreen";
 export type StreamedBounds = { x: number; y: number; w: number; h: number };
 
 export function startBoundsStream(
-  win: Pick<Window, "innerSize" | "onMoved" | "onResized" | "isVisible" | "isMinimized">,
+  win: Pick<
+    Window,
+    | "innerSize"
+    | "outerPosition"
+    | "outerSize"
+    | "scaleFactor"
+    | "onMoved"
+    | "onResized"
+    | "isVisible"
+    | "isMinimized"
+  >,
   emitBounds: (bounds: StreamedBounds) => void,
   debounceMs = 300,
 ): () => void {
@@ -60,7 +72,10 @@ export function startBoundsStream(
         ) {
           return;
         }
-        emitBounds({ x: pos.x, y: pos.y, w: size.w, h: size.h });
+        if (!isMacApp()) return emitBounds({ x: pos.x, y: pos.y, w: size.w, h: size.h });
+        return windowRect(win, "inner").then((rect) => {
+          if (!cancelled) emitBounds(rect);
+        });
       })
       .catch(() => {});
   };

@@ -762,7 +762,8 @@ before the first agent tab starts and asks you to accept that once; declining
 starts nothing. For a real boundary on Windows, open the project in a
 container.
 
-The sandbox hides the system keyring, so Copilot can't store its login there.
+The sandbox hides the system keyring (on a Mac, an agent's home has no login
+keychain), so Copilot can't store its login there.
 Tabtivity does it instead: run `/login` once in any sandboxed Copilot tab, and
 every sandboxed Copilot tab started after that is signed in. Tabtivity keeps the
 sign-in in its own keyring entry, never as plain text. Settings → Agent

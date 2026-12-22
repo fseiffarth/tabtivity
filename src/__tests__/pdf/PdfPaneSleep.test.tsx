@@ -89,7 +89,7 @@ vi.mock("pdfjs-dist", () => {
     },
   };
 });
-vi.mock("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "" }));
+vi.mock("pdfjs-dist/legacy/build/pdf.worker.min.mjs?url", () => ({ default: "" }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: io.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({
   emit: vi.fn(() => Promise.resolve()),

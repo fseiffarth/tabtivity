@@ -5,7 +5,7 @@ import { useSettingsStore } from "../../../stores/settings";
 import { HOST_OS } from "../../../lib/platform";
 import {
   NODE_DOWNLOAD_URL,
-  NODE_INSTALL,
+  nodeInstall,
   runInstallInTab,
   type InstallShellKind,
   type NodeRuntimeStatus,
@@ -268,7 +268,7 @@ export function AgentsPage({ onClose }: { onClose: () => void }) {
                       type="button"
                       className="settings-btn sm"
                       onClick={() => {
-                        const { command, shellKind } = NODE_INSTALL[HOST_OS];
+                        const { command, shellKind } = nodeInstall(HOST_OS, t);
                         runInTerminal(t("install.nodeTabLabel"), command, shellKind);
                       }}
                     >

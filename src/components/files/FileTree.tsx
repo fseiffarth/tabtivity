@@ -62,6 +62,7 @@ import { MenuShortcut } from "../common/MenuShortcut";
 import type { ChordDescriptor } from "../../lib/shortcuts/shortcuts";
 import { IdeMenuItems } from "../projects/IdeMenuItems";
 import { RenameDialog, containingFolderLabel } from "./RenameDialog";
+import { importsDrop } from "./importDrop";
 import { useDialogs } from "../common/PromptDialogs";
 import { SidePanelViewTitle } from "./SidePanelViewTitle";
 import { FileIcon } from "../common/icons/FileIcon";
@@ -2588,7 +2589,7 @@ export function FileTree({
   async function handleDrop(e: React.DragEvent<HTMLDivElement>) {
     e.preventDefault();
     setIsDragOver(false);
-    if (!projectDir) return;
+    if (!projectDir || importsDrop(e.currentTarget)) return;
     const files = Array.from(e.dataTransfer.files).filter((f) => f.size > 0 || f.type !== "");
     if (!files.length) return;
     setLoading(true);
@@ -2610,9 +2611,8 @@ export function FileTree({
     }
   }
 
-  // The tree's own prompts own the keyboard while they are up (Escape, Tab,
-  // and no app shortcuts underneath). A busy one ignores Escape like its
-  // backdrop does.
+  // The tree's own prompts own the keyboard while they are up (Escape, Tab, no
+  // app shortcuts). A busy one ignores Escape like its backdrop does.
   const deleteModalRef = useModalFocus(() => setDeleteConfirm(null), !!deleteConfirm);
   const autoModalRef = useModalFocus(() => setAutoConfirm(null), !!autoConfirm);
   const pushModalRef = useModalFocus(

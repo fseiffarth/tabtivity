@@ -125,6 +125,7 @@ fn fill(template: &str, live_dir: &str, quote: fn(&str) -> String) -> String {
         .replace("@DISPLAY@", crate::brand::DISPLAY)
         .replace("@ENV@", concat!(crate::app_upper!(), "_"))
         .replace("@LIVE_DIR@", &quote(live_dir))
+        .replace("@LIVE_SLICE@", &crate::services::hook_shell::live_slice_sh())
         .replace("@PROOF@", &quote(PROOF))
         // Last: the hint's own text is never read for a placeholder.
         .replace("@HINT@", &quote(&hint_output()))
@@ -397,6 +398,7 @@ mod tests {
         assert!(sh.contains(&format!("\"${{{}-}}\" = agy", crate::app_env!("TAB_AGENT"))));
         assert!(sh.contains(&format!("uid=${{{}-}}", crate::app_env!("TAB_UID"))));
         assert!(sh.contains("dir='/state/live o'\\''dir'"));
+        assert!(sh.contains(&crate::services::hook_shell::live_slice_sh()));
         assert!(!sh.contains('@'), "a placeholder left: {sh}");
         let ps = powershell_script_in("C:\\state\\live");
         assert!(ps.contains(&format!("$env:{} -ne 'agy'", crate::app_env!("TAB_AGENT"))));

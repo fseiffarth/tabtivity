@@ -65,7 +65,8 @@ export interface MachineLoad {
   num_cores: number;
   load_avg: [number, number, number];
   mem_total_bytes: number;
-  mem_used_bytes: number;
+  /** `null` when the free memory could not be read. */
+  mem_used_bytes: number | null;
   swap_total_bytes: number;
   swap_used_bytes: number;
   cpu_temp_c: number | null;

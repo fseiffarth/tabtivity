@@ -37,6 +37,7 @@ export const BROWSER_HIDDEN: Readonly<Record<string, string>> = {
   cancel_file_drag: DRAG_OUT,
   drag_preview_icon: DRAG_OUT,
   start_file_drag: DRAG_OUT,
+  take_dropped_paths: "the macOS window's own; a browser drop has no path to give",
   pty_drop_files: "a browser drop has no path; the terminal says so and points at upload or paste",
 
   gpu_memory_snapshot: THIS_MACHINE,
@@ -49,6 +50,7 @@ export const BROWSER_HIDDEN: Readonly<Record<string, string>> = {
 
   print_job_cancel: PRINTERS,
   print_jobs_cancel_all: PRINTERS,
+  print_html_native: PRINTERS,
   print_pdf_native: PRINTERS,
   print_set_default: PRINTERS,
   print_set_enabled: PRINTERS,

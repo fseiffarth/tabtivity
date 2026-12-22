@@ -195,6 +195,9 @@ fn git_args<S: AsRef<str>>(args: &[S], hooks: Hooks) -> Vec<String> {
 /// `crate::paths::command_no_window("git")` with [`git_args`] already applied —
 /// the base of [`hardened_git_command_in`] and [`hooked_git_command_in`].
 fn git_command<S: AsRef<str>>(args: &[S], hooks: Hooks) -> std::process::Command {
+    if mac_stub::would_prompt() {
+        return refusing_command(mac_stub::MISSING);
+    }
     let mut cmd = crate::paths::command_no_window("git");
     cmd.args(if hooks == Hooks::Off {
         hardened_git_args(args)
@@ -818,6 +821,10 @@ fn subcommand_of<S: AsRef<str>>(args: &[S]) -> Option<&str> {
 }
 
 fn git_command_in<S: AsRef<str>>(project_dir: &Path, args: &[S], hooks: Hooks) -> std::process::Command {
+    // Before the sanitizer, whose own `git config` would raise the dialog too.
+    if mac_stub::would_prompt() {
+        return refusing_command(mac_stub::MISSING);
+    }
     // `init` creates a new repository here, and `clone` a new one below it
     // (a shared project's clone-to-add, hosted plan §6.2). An ancestor may
     // itself be a repo (including a shared temp root); pinning its common dir
@@ -949,7 +956,7 @@ pub(crate) fn local_non_repo(target: Option<&RemoteTarget>, project_dir: &str) -
 
 /// [`git_available`] on the calling thread, for code already off the window's.
 pub fn git_available_blocking() -> bool {
-    if git_probe_would_prompt() {
+    if mac_stub::would_prompt_now() {
         return false;
     }
     // Bare on purpose: `--version` touches no repo.
@@ -960,36 +967,10 @@ pub fn git_available_blocking() -> bool {
         .unwrap_or(false)
 }
 
-/// macOS (2442t): `/usr/bin/git` is a stub that, without Apple's Command Line
-/// Tools, raises the system "install developer tools" dialog instead of
-/// answering. When that stub is the git found and `xcode-select -p` names no
-/// developer dir, git counts as missing — the app's own "Install git" offer
-/// (`xcode-select --install`) is then the one dialog the user sees.
-fn git_probe_would_prompt() -> bool {
-    if !cfg!(target_os = "macos") {
-        return false;
-    }
-    // The git `command_no_window` will run: the root-owned system copy first.
-    let resolved = crate::paths::helper_program(std::ffi::OsStr::new("git"))
-        .or_else(|| crate::paths::resolve_executable("git"));
-    stub_without_tools(resolved.as_deref(), || {
-        crate::paths::command_no_window("/usr/bin/xcode-select")
-            .arg("-p")
-            .output()
-            .is_ok_and(|o| o.status.success())
-    })
-}
-
-/// Whether `resolved` is the macOS git stub and `developer_dir` says the tools
-/// it would run are not installed. Pure over `developer_dir`.
-fn stub_without_tools(resolved: Option<&Path>, developer_dir: impl FnOnce() -> bool) -> bool {
-    resolved.is_some_and(|p| p == Path::new("/usr/bin/git")) && !developer_dir()
-}
-
 /// The local git's `(major, minor)`, or `None` when there is no git or its
 /// banner doesn't parse. Bare on purpose, as [`git_available_blocking`].
 pub fn local_git_version_blocking() -> Option<(u32, u32)> {
-    if git_probe_would_prompt() {
+    if mac_stub::would_prompt() {
         return None;
     }
     let out = crate::paths::command_no_window("git").arg("--version").output().ok()?;
@@ -1321,6 +1302,9 @@ pub(crate) fn clone_error(stderr: &str, had_token: bool, https: bool) -> String 
 pub(crate) fn git_clone_blocking(url: String, dest: String) -> Result<String, String> {
     let url = url.trim().to_string();
     validate_clone_url(&url)?;
+    if mac_stub::would_prompt_now() {
+        return Err(mac_stub::MISSING.to_string());
+    }
 
     let dest_path = PathBuf::from(&dest);
     if dest_path.exists() {
@@ -1374,6 +1358,8 @@ pub(crate) fn git_clone_blocking(url: String, dest: String) -> Result<String, St
     }
     Ok(dest)
 }
+
+pub(crate) mod mac_stub;
 
 #[cfg(test)]
 mod stub_probe_tests;

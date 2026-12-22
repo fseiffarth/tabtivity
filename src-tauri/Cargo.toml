@@ -467,10 +467,15 @@ windows = { version = "0.62", features = [
 plist = "1"
 # Native PDF printing (`commands/print_native.rs`): PDFKit's own print
 # operation, the one Preview runs. Same objc2 0.6 / 0.3 line tao already pulls
-# in, so only the PDFKit bindings are new.
+# in, so only the PDFKit bindings are new. `NSProcessInfo` is for
+# `prevent_app_nap` (`lib.rs`); WebKit for `commands/print_html.rs`, the drag
+# and notification bindings for `platform/macos_drop.rs` and `macos_window.rs`.
+# All of these are already in the tree through wry.
+block2 = "0.6"
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSString"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSArray", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSNotification", "NSObject", "NSOperation", "NSProcessInfo", "NSString", "NSURL"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSDragging", "NSPasteboard", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSView", "NSWindow"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKWebView", "WKWebViewConfiguration", "WKWebpagePreferences", "WKWebsiteDataStore"] }
 objc2-pdf-kit = { version = "0.3", default-features = false, features = ["std", "PDFDocument", "objc2-app-kit"] }
 
 # The OS voice on Windows (WinRT) and macOS (AVFoundation) for read-aloud. Not

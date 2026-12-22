@@ -304,6 +304,8 @@ if [ "$event" = SessionStart ]; then
   exit 0
 fi
 dir="{live_dir}"
+slice=$(printf '%s\n' "$e" | sed -n 's/^{slice_var}=//p' | head -n 1)
+{live_slice}
 mkdir -p "$dir" 2>/dev/null || exit 0
 if [ "$event" = UserPromptSubmit ]; then
   [ -e "$dir/{PROOF}" ] || : > "$dir/{PROOF}"
@@ -322,6 +324,8 @@ printf '%s %s' "$turn" "$(date +%s)" > "$dir/$uid.turn"
 exit 0
 "#,
         uid_var = crate::app_env!("TAB_UID"),
+        slice_var = crate::services::hook_shell::LIVE_SLICE_ENV,
+        live_slice = crate::services::hook_shell::live_slice_sh_from("$slice"),
         agent_var = crate::services::agent_session::TAB_AGENT_ENV,
         project_var = crate::app_env!("PROJECT_DIR"),
         hint = hint_output(),

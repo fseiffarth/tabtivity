@@ -133,11 +133,11 @@ function StatMeter({
       the driver won't report one, rather than shown as a zero. */
   note?: string | null;
   detail: string;
-  /** 0–100; drives both the bar's width and its tone. */
-  percent: number;
+  /** 0–100; drives both the bar's width and its tone. `null`: no reading. */
+  percent: number | null;
   title: string;
 }) {
-  const pct = Math.min(100, Math.max(0, percent));
+  const pct = Math.min(100, Math.max(0, percent ?? 0));
   return (
     <div className="local-model-stat" title={title}>
       <div className="local-model-stat-head">
@@ -152,7 +152,7 @@ function StatMeter({
         aria-label={label}
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={Math.round(pct)}
+        aria-valuenow={percent === null ? undefined : Math.round(pct)}
       >
         <div
           className={`local-model-meter-fill ${gpuTone(pct, 100)}`}
@@ -1868,6 +1868,7 @@ export function MachineMeters({ hub, layout = "menu" }: { hub: Pick<ModelsHub, "
       ]
         .filter(Boolean)
         .join("\n");
+  const ramUsed = machine?.mem_used_bytes ?? null;
   const ramTitle = !showMachine
     ? ""
     : [
@@ -1900,7 +1901,7 @@ export function MachineMeters({ hub, layout = "menu" }: { hub: Pick<ModelsHub, "
           <StatMeter
             label="RAM"
             value={t("localModel.statUsedTotal", {
-              used: formatBytes(machine.mem_used_bytes),
+              used: ramUsed === null ? "—" : formatBytes(ramUsed),
               total: formatBytes(machine.mem_total_bytes),
             })}
             // The hottest DIMM, on the boards that wire a sensor at
@@ -1908,11 +1909,9 @@ export function MachineMeters({ hub, layout = "menu" }: { hub: Pick<ModelsHub, "
             // answer here, which is exactly why it must not be a zero.
             note={memTemp}
             detail={t("localModel.ramFree", {
-              free: formatBytes(
-                Math.max(0, machine.mem_total_bytes - machine.mem_used_bytes),
-              ),
+              free: ramUsed === null ? "—" : formatBytes(Math.max(0, machine.mem_total_bytes - ramUsed)),
             })}
-            percent={gpuPercent(machine.mem_used_bytes, machine.mem_total_bytes)}
+            percent={ramUsed === null ? null : gpuPercent(ramUsed, machine.mem_total_bytes)}
             title={ramTitle}
           />
         </>

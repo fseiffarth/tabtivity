@@ -509,9 +509,14 @@ fn prepare_home_with(
     // Copilot signs in through a keyring the fence hides: its home gets the
     // plain-text token setting Tabtivity's keeper collects from (`copilot_auth`).
     // That is the scope's own home; Copilot drives no local model.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     if !matches!(seed, Seed::LocalModel | Seed::Assistant | Seed::Probe) {
         let _ = crate::services::copilot_auth::prepare_home(scope_id);
+    }
+    // Without it Claude asks for a keychain this home does not have.
+    #[cfg(target_os = "macos")]
+    if let Err(e) = crate::services::agent::keychain_shim::install_in(state_dir) {
+        eprintln!("agent_home: install the security shim: {e}");
     }
     crate::services::agent_auth::link_into_home(state_dir, home);
     Ok(PreparedHome {

@@ -176,6 +176,10 @@ fn the_seatbelt_profile_writes_the_probe_home_and_work_and_shows_the_install_roo
     let show_home = profile.rfind(&format!("(allow file-read* file-write* (subpath \"{home}\"))")).expect("home allowed");
     assert!(deny_all < show_root && hide_state < show_root && hide_state < show_home, "restored after the state is hidden");
     assert!(!profile.contains(&format!("(allow file-read* file-write* (subpath \"{root}\"))")), "the root is never writable");
+    // Of the app's own commands only Claude's `security` shim is shown.
+    let shims = run.state_dir.join("bin");
+    let show_shim = profile.rfind(&format!("(allow file-read* (subpath \"{}\"))", sb(&shims.join("probe")))).expect("shim shown");
+    assert!(hide_state < show_shim && !profile.contains(&format!("(subpath \"{}\")", sb(&shims))));
     // Another scope's home is not named anywhere, so it stays under the state denial.
     assert!(!profile.contains("scope-a"));
     // The user's own $TMPDIR is hidden and the toolchain stays readable.

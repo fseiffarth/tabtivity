@@ -22,7 +22,8 @@ import { basename } from "../../../lib/paths";
 import { useT } from "../../../lib/i18n";
 import { CloseIcon, PlayIcon } from "../../common/icons/Icon";
 import { registerFileDropZone } from "../../../lib/files/fileDropZones";
-import { isExternalFileDrag, parseDroppedFilePaths } from "../../../lib/files/droppedFiles";
+import { isExternalFileDrag, parseDroppedFilePaths, takeDroppedPaths } from "../../../lib/files/droppedFiles";
+import { isMacApp } from "../../../lib/window/macApp";
 import { bindDragRelease, dragPlatform } from "../../../lib/window/dragPlatform";
 
 /** Marks a slide's thumbnail in the rail with its slide id: what a drop is measured against. */
@@ -209,7 +210,9 @@ export function useRailClips({ railRef, enabled, onFile, onRefused, onMove, onOp
       if (!id) return;
       e.preventDefault();
       e.stopPropagation();
-      dropFiles(id, parseDroppedFilePaths(e.dataTransfer));
+      const paths = parseDroppedFilePaths(e.dataTransfer);
+      if (isMacApp() && paths.length === 0) void takeDroppedPaths().then((taken) => dropFiles(id, taken));
+      else dropFiles(id, paths);
     },
     [enabled, railRef, dropFiles],
   );

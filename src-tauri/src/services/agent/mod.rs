@@ -46,6 +46,7 @@ pub mod agent_import_offer;
 pub mod agent_install;
 // The sandbox an agent CLI's installer, update and uninstall run in: writes only the
 // install root, sees neither the home nor the state dir (docs/install_fence_plan.md).
+pub mod hook_shell;
 pub mod install_fence;
 pub mod agent_latest;
 pub mod agent_privacy;
@@ -101,6 +102,9 @@ pub mod codex_store;
 // keyring entry (the fence hides the keyring) and hands it to each fenced
 // Copilot as COPILOT_GITHUB_TOKEN.
 pub mod copilot_auth;
+// macOS: the `security` in front of the system's that keeps Claude's login in its file.
+#[cfg(any(target_os = "macos", test))]
+pub mod keychain_shim;
 // Copilot CLI's own session store: the tab's pinned session, its events, its
 // folder's chats (the Reader's chat, Diffs and Resume menu).
 pub mod copilot_session;

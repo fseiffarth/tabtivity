@@ -1435,14 +1435,14 @@ pub fn sweep_sessions_in(
 }
 
 /// One call of this machine's tmux client (`TmuxMux::command`: the app's server, on
-/// the app's PATH). Blocking. The sweep stays in tmux's own argv on purpose — one pane
+/// the app's PATH, UTF-8 so a folder's `ü` survives the listing). Blocking. The sweep stays in tmux's own argv on purpose — one pane
 /// table read before any session ends, then one confirming listing, pinned call by call
 /// in its tests — so it runs only where the session mux is tmux ([`tmux_sweep_runs`]);
 /// the Windows session host will get its own over `SessionMux`.
 fn machine_tmux(argv: &[String]) -> Result<TmuxRun, String> {
     let out = crate::services::session_mux::tmux::TmuxMux::default()
         .command()
-        .args(argv)
+        .arg("-u").args(argv)
         .output()
         .map_err(|e| e.to_string())?;
     Ok(TmuxRun {

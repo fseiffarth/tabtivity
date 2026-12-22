@@ -16,6 +16,7 @@
 # marks an `agy -p` the tab's agent started; a subagent's event carries no
 # prompt of its own (an empty lastUserInput) or names its parent.
 dir=@LIVE_DIR@
+@LIVE_SLICE@
 proof=@PROOF@
 [ "${@ENV@TAB_AGENT-}" = agy ] || exit 0
 [ -z "${ANTIGRAVITY_AGENT-}" ] || exit 0

@@ -1956,7 +1956,6 @@ pub fn wrap_pty_options_bwrap(
     set_agent_path(opts);
     // Before `opts.cmd` and `opts.args` become bwrap's below.
     let agent_cmd = opts.cmd.clone();
-    let copilot = basename(&agent_cmd) == "copilot";
     let (mounts, control_pins) = agent_state_mounts(scope_id, &opts.env, &opts.cwd)?;
     let support_mounts = mounts.clone();
     // The user's toolchain allowlist, except in the assistant's fence.
@@ -2089,9 +2088,7 @@ pub fn wrap_pty_options_bwrap(
     crate::services::agent_install::apply_fence_env(&agent_cmd, &mut opts.env);
     // The fence hides the keyring Copilot signs in through; Tabtivity holds the
     // sign-in for it instead (`copilot_auth`).
-    if copilot {
-        crate::services::copilot_auth::inject_env(&mut opts.env);
-    }
+    crate::services::copilot_auth::inject_env(&agent_cmd, &mut opts.env);
     // A proxy token and base URL for a CLI the user switched on for a key
     // (`agent_api_keys`, `api_proxy`), the token under its app-named carrier.
     // The step in front of bwrap maps it to the CLI's variable (`agent_exec`);
@@ -2930,8 +2927,8 @@ pub fn wrap_pty_options_sandbox_exec(
     opts.env.insert("TMPDIR".to_string(), private_tmp.clone());
     opts.cmd = "/usr/bin/sandbox-exec".to_string();
     opts.args = args;
-    opts.env
-        .insert(crate::app_env!("AGENT_FENCE").to_string(), "1".to_string());
+    opts.env.insert(crate::app_env!("AGENT_FENCE").to_string(), "1".to_string());
+    crate::services::hook_shell::name_live_slice(&mut opts.env, scope_id);
     // Seatbelt cannot redirect a path: the agent's home is the scope home by
     // environment, with the user's git config and toolchains passed through.
     for (k, v) in home_env(scope_home, &paths::home_dir(), &agent_cmd) {
@@ -2939,6 +2936,7 @@ pub fn wrap_pty_options_sandbox_exec(
     }
     crate::services::agent_auth::apply_fence_env(&agent_cmd, &mut opts.env);
     crate::services::agent_install::apply_fence_env(&agent_cmd, &mut opts.env);
+    crate::services::copilot_auth::inject_env(&agent_cmd, &mut opts.env);
     // A proxy token and base URL for a CLI the user switched on for a key
     // (`agent_api_keys`, `api_proxy`), the token under its app-named carrier;
     // `agent_exec` in front of sandbox-exec maps it to the CLI's variable, and

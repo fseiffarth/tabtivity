@@ -361,7 +361,8 @@ Settings shows the refusal, and switching accounts is Sign out then log in
 again (the same rule `copilot_auth` had). The fence also sets the per-CLI
 "keep your login in a file" variables (`GEMINI_FORCE_FILE_STORAGE`,
 `FACTORY_DISABLE_KEYRING`, …), since the keyring is not reachable inside
-it. Settings → Manage CLIs → Accounts & keys → Agent logins imports a login this computer
+it (`agent_auth::fence_env`; on macOS also Cursor's and Antigravity's, see
+"Logins on macOS" below). Settings → Manage CLIs → Accounts & keys → Agent logins imports a login this computer
 already holds (the one safe direction) and signs out. An older Tabtivity's
 Claude mirror (`agent-creds/`) is adopted into the store at startup. The
 first start after the upgrade also runs both imports once
@@ -543,7 +544,7 @@ the native Claude installer leaves `~/.local/bin/claude` pointing into
 `~/.local/share/claude/versions/`, and with only `~/.local/bin` restored the
 link dangles inside the sandbox and bubblewrap fails with `execvp claude: No
 such file or directory`. Copilot signs in through the keyring, which the
-fence hides; `services::copilot_auth` holds the sign-in in Tabtivity's own
+fence hides (on macOS the login keychain follows the scope's `$HOME` instead); `services::copilot_auth` holds the sign-in in Tabtivity's own
 keyring entry and hands it to each fenced Copilot as `COPILOT_GITHUB_TOKEN`
 (its `~/.copilot` of the scope home gets Copilot's `storeTokenPlaintext`, the
 keeper moves a `/login` token out of the file within seconds). A harvested
@@ -805,7 +806,8 @@ Composition is explicit:
     clang's module cache) stays writable. macOS's `mktemp` never reads
     `$TMPDIR` (it asks `confstr(_CS_DARWIN_USER_TEMP_DIR)`, the hidden dir),
     so a `mktemp` shim in `<state_dir>/bin` gives a fenced call without a
-    template one in `$TMPDIR` (`agent_bin::mktemp_shim_script`). One-shots
+    template one in `$TMPDIR` (`agent_bin::mktemp_shim_script`). An installer's
+    run gets that shim alone, in its own temp dir (`install_fence::RunTmp`). One-shots
     (push preflight) hide the whole state dir and do not see the shim.
   - Every rule is written under each path's resolved spelling too (2442w), so
     a project below a symlink (`~/work` → another volume) or `/var` vs
@@ -834,12 +836,29 @@ Composition is explicit:
 - The macOS fence's other gap is Mach. The profile starts from
   `(allow default)`, so mach services stay reachable — `securityd` among them.
   A fenced agent can therefore ask the keychain for any item whose access list
-  trusts the requesting tool (`/usr/bin/security` included), which is how the
-  agents sign in at all. The Linux fence hides the keyring (Secret Service and
-  kernel keyring alike); the macOS one cannot
-  without breaking agent authentication, so treat login-keychain items as
-  reachable from a fenced Mac agent. The keychain *file* itself stays unreadable
+  trusts the requesting tool (`/usr/bin/security` included). The Linux fence
+  hides the keyring (Secret Service and kernel keyring alike); the macOS one
+  does not, so treat login-keychain items as reachable from a fenced Mac agent
+  that names the user's keychain. The keychain *file* itself stays unreadable
   (it sits under the hidden `$HOME`).
+- **Logins on macOS** (2026-12-22, not run on a Mac). The default login keychain
+  follows `$HOME`, and an agent's `$HOME` is its scope's home, where there is
+  none. So the CLIs are kept off it, and one sign-in covers every scope through
+  the shared files as on Linux:
+  - Cursor (`AGENT_CLI_CREDENTIAL_STORE=file`, `~/.cursor/auth.json`) and
+    Antigravity (`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true`, the token file) have a
+    switch.
+  - Claude has none. Its keychain calls go through `security` on PATH, so
+    `keychain_shim` puts one in front in `<state_dir>/bin`: for the
+    `Claude Code-…` items of an agent home a read answers "no such item" and a
+    write fails, and Claude keeps `~/.claude/.credentials.json`. Denying
+    `/usr/bin/security` in the profile would break the sign-in: Claude skips
+    the write after a read that failed any other way. A probe, whose fence
+    hides that folder, is shown a copy alone in `bin/probe`. A Console login's
+    API key (the item `Claude Code`) has no file and still needs a keychain.
+  - Copilot's `/login` token goes through `copilot_auth` as in the Linux fence.
+    With no pid namespace, another agent of the same user can read the token
+    in the process's environment there.
 - Windows has no fence; the status says so rather than presenting a false
   guarantee, and the first local agent spawn is refused
   (`FenceDecision::PlatformUnaccepted`) until the user accepts once that

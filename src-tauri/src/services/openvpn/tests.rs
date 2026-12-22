@@ -1150,6 +1150,24 @@ fn wait_for_ready_logfile_reports_death_with_tail() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A wrong key passphrase: OpenVPN daemonized, failed and took its pid file
+/// with it, so nothing recorded a pid to probe. The words are 2.6's.
+#[test]
+fn wait_for_ready_logfile_believes_openvpns_own_goodbye() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("log");
+    for (last, reason) in [
+        ("Error: private key password verification failed\nExiting due to fatal error\n", "passphrase"),
+        ("AUTH: Received control message: AUTH_FAILED\nSIGTERM[soft,auth-failure] received, process exiting\n", "password"),
+    ] {
+        std::fs::write(&log, last).unwrap();
+        let error = wait_for_ready_logfile(&log, Duration::from_secs(20), Duration::from_millis(5), || true, |_| {})
+            .unwrap_err();
+        assert!(error.starts_with("OpenVPN failed: "), "{error}");
+        assert!(explain_openvpn_error(&error).unwrap().contains(reason), "{error}");
+    }
+}
+
 #[test]
 fn wait_for_ready_logfile_times_out_and_holds_partial_lines() {
     let dir = std::env::temp_dir().join(format!(concat!(crate::app_slug!(), "-ovpnlog-c-{}"), std::process::id()));

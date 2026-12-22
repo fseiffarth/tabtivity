@@ -7,12 +7,11 @@
  * so every `import … from "pdfjs-dist"` in the code under test (`pdfLoad.ts`,
  * `pageText.ts`, `pageInk.ts`, …) gets it.
  *
- * Why the `legacy` build of the same package version: the modern build the app
- * bundles calls built-ins Node 22 does not have yet (`Promise.try`,
+ * The `legacy` build, named here because vitest has none of the app's aliases: it
+ * is what the desktop and the phone's PDF frame ship. The modern build calls
+ * built-ins Node 22 does not have yet (`Promise.try`,
  * `Map.prototype.getOrInsertComputed`, `Math.sumPrecise`) and fails on its
- * first message. The legacy build is the same source with those polyfilled —
- * the build the phone's PDF frame ships — so the API shapes, the parser and the
- * annotation/outline/text extraction under test are the bumped version's own.
+ * first message.
  *
  * Node has no Worker: pdf.js runs its worker code on the main thread through
  * `globalThis.pdfjsWorker`, exactly as `mobile-web/src/pdfFrame/main.ts` does.

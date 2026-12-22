@@ -5,7 +5,7 @@ pub mod agent;
 pub use agent::{
     agent_api_keys, agent_artifacts, agent_auth, agent_bin, agent_changes, agent_cli_handoff, agent_chats, agent_defaults, agent_exec,
     agent_features, agent_fence, agent_global, agent_hint, agent_history, agent_home, agent_storage,
-    agent_import_offer, agent_install, install_fence, agent_latest, agent_privacy, agent_prompts, agent_registry, agent_relocate, agent_resume_pinned, agent_session, agent_shim,
+    agent_import_offer, agent_install, hook_shell, install_fence, agent_latest, agent_privacy, agent_prompts, agent_registry, agent_relocate, agent_resume_pinned, agent_session, agent_shim,
     agent_sqlite, agent_tasks, agent_transcript, agent_turn, agent_versions, antigravity_line, antigravity_login, antigravity_session, assistant,
     assistant_attach, assistant_model_probe, claude_doctor, claude_otel, claude_token, cli_overview, codex_bind, codex_store, copilot_auth, copilot_session, cursor_session, google_chat,
     model_catalog, model_rows, muse_session, next_prompt, opencode_models, opencode_session, opencode_store, transcript_watch, warmup_watch,
@@ -185,6 +185,7 @@ pub mod session_host;
 // Same-user named-pipe IPC on Windows (protected DACL, peer SID checks, token
 // file): the admin pipe and the session host.
 pub mod local_pipe;
+pub mod terminal_locale;
 pub mod tmux_local;
 // The session mux: one seam in front of every local persistent-session use
 // (tmux on Unix, the native session host on Windows).
@@ -234,6 +235,7 @@ pub mod webkit_gpu;
 // shared by box member links, the state-dir migration and project import.
 pub mod win_links;
 pub mod window_service;
+pub mod desktop_space;
 pub mod window_state;
 // Which screen a native-Wayland popout was last truly shown on, and when a
 // toolkit reading may become that record (kept across a crash in a small file).

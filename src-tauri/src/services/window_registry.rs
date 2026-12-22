@@ -69,16 +69,15 @@ pub struct LaunchTrack {
     pub ide_project: Option<(crate::services::ide_detect::IdeId, Vec<String>)>,
 }
 
-/// A detached popout's last on-screen geometry in PHYSICAL desktop px (#42).
+/// A detached popout's last on-screen geometry, in the shared desktop space
+/// (`services::desktop_space`, #42).
 ///
 /// Captured by the project-switch path just BEFORE it hides an inactive
 /// project's popout, and re-applied right after it re-shows it on switch-back —
 /// `hide()`/`show()` lets the WM re-place the window (typically onto the primary
 /// monitor), so switch-back must put it back explicitly or a multi-monitor
-/// popout jumps to the wrong screen. Physical px are scale-invariant for
-/// placement, so no per-monitor scale conversion is needed on re-apply.
-/// Transient (not persisted): the *restart* path restores popouts from the
-/// frontend's saved bounds instead.
+/// popout jumps to the wrong screen. Transient (not persisted): the *restart*
+/// path restores popouts from the frontend's saved bounds instead.
 ///
 /// Native Wayland has no position to capture, so a retired popout records the
 /// screen it was on instead (`monitor`, GDK's own logical rect for it) and is

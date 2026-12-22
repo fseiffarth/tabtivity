@@ -45,7 +45,11 @@ TOML text-append, Vibe's `hooks.toml`; never the user's own `~/.claude` or
 `~/.codex`) — that records each tab's live
 `session_id` under `<state_dir>/live_sessions/<key>` (`~/.local/share/tabtivity/`
 on Linux), keyed by the
-`TABTIVITY_TAB_UID` env var Tabtivity sets on the agent. At spawn,
+`TABTIVITY_TAB_UID` env var Tabtivity sets on the agent. In a fenced or
+container tab the scope's slice `live_sessions/<scope>/` is mounted there; the
+macOS Seatbelt fence cannot mount, so it names the slice in
+`TABTIVITY_LIVE_SLICE` and every hook script moves into it (`live_slice_sh`:
+a plain name inside the baked-in folder, nothing else). At spawn,
 `resolve_{claude,codex}_session` reads that to resume the *current* session,
 following a `/clear`. The same script is also registered as a Claude `Stop`
 hook: `Stop` fires after every response and — unlike `SessionStart` — carries

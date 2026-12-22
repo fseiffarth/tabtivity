@@ -19,6 +19,10 @@ pub mod null;
 
 #[cfg(target_os = "macos")]
 pub mod macos;
+#[cfg(all(target_os = "macos", feature = "desktop"))]
+pub mod macos_drop;
+#[cfg(all(target_os = "macos", feature = "desktop"))]
+pub mod macos_window;
 /// Pure parking logic for the macOS backend. Compiled on every OS (not
 /// `#[cfg]`-gated) so its safety-critical unit tests run on any platform; the
 /// CoreGraphics/objc FFI that consumes it lives in `macos.rs`.

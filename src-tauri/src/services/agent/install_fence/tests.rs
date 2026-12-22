@@ -64,6 +64,50 @@ fn the_run_environment_is_the_allowlist_plus_the_install_home_path_and_tmpdir() 
     );
 }
 
+/// macOS's `mktemp` ignores `$TMPDIR` without a template, and the folder it
+/// uses instead is hidden from the run: the shim leads the PATH, alone.
+#[cfg(unix)]
+#[test]
+fn a_bare_mktemp_of_a_macos_run_lands_in_the_runs_temp_dir() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = run_in(dir.path());
+    let shims = run.tmp.join(SHIM_DIR);
+    crate::services::agent_bin::install_mktemp_shim(&shims).unwrap();
+    let names: Vec<_> = std::fs::read_dir(&shims).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(names, [os("mktemp")], "no CLI shim comes along");
+
+    let extra = mktemp_shim_env(&run);
+    let path = extra.iter().find(|(k, _)| *k == "PATH").unwrap().1.clone();
+    assert_eq!(std::env::split_paths(&path).collect::<Vec<_>>(), [shims, "/usr/bin".into(), "/bin".into()]);
+
+    let mut sh = Command::new("/bin/sh");
+    sh.args(["-c", "mktemp && mktemp -d && mktemp -t vendor"]).env_clear().envs(command_env(&run, |_| None)).envs(extra);
+    let out = sh.output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let made = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(made.lines().count(), 3, "{made}");
+    for path in made.lines().map(Path::new) {
+        assert!(path.exists() && path.parent() == Some(run.tmp.as_path()), "{}", path.display());
+    }
+}
+
+/// The same through the real profile, for the installs' runs and the runtimes'.
+/// Under the crate dir: `$TMPDIR` is what the profile hides.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_bare_mktemp_works_in_a_real_fenced_run() {
+    let dir = tempfile::Builder::new().prefix(".ift").tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let mut run = run_in(dir.path());
+    let tmp = RunTmp::create(&run.root).unwrap();
+    run.tmp = tmp.path().to_path_buf();
+    let mut sh = Command::new("sh");
+    sh.args(["-c", "f=$(mktemp) && echo x > \"$f\" && d=$(mktemp -d) && touch \"$d/y\" && echo \"$f\""]);
+    let out = wrap(sh, &run).unwrap().output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let made = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(Path::new(made.trim()).parent(), Some(run.tmp.as_path()), "{made}");
+}
+
 // ── the refusal ─────────────────────────────────────────────────────────
 
 #[test]

@@ -13776,6 +13776,7 @@ export const enSource = {
   "pill.moveHere": "Move here",
   "pill.moveLocalFolderName": "Local folder name",
   "install.nodeTabLabel": "Install Node.js (npm)",
+  "install.macToolsWait": "Click Install in Apple's window. This continues once the tools are installed.",
   "install.ollamaTabLabel": "Install Ollama",
   "install.agentTabLabel": "Install {label}",
   "install.removeTabLabel": "Remove {label}",

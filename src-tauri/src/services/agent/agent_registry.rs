@@ -5,24 +5,43 @@
 //! install/usage commands and re-exports these names.
 
 use crate::services::agent_auth::{dir as auth_dir, file as auth_file, AuthPath, DirNames};
-#[cfg(not(target_os = "linux"))]
 use crate::services::agent_auth::marker as auth_marker;
 
-/// Antigravity's login. Where `agy` reaches the OS credential store (Windows
-/// Credential Manager, checked 2026-12-15 on 1.5.31; the macOS Keychain) it
-/// keeps the token there, once per user, and writes no token file: only an
-/// empty `~/.gemini/antigravity-unified-session`, and it reads the credential
-/// store only in a home that has that file. Without the marker shared, every
-/// new scope home asked for a sign-in again. Off Linux only: in the bubblewrap
-/// fence `agy` reaches no keyring and keeps the token file, so Linux shares
-/// exactly what it did before.
-#[cfg(not(target_os = "linux"))]
-const ANTIGRAVITY_AUTH: &[AuthPath] = &[
-    auth_file(".gemini/antigravity-cli/antigravity-oauth-token"),
-    auth_marker(".gemini/antigravity-unified-session"),
-];
-#[cfg(target_os = "linux")]
-const ANTIGRAVITY_AUTH: &[AuthPath] = &[auth_file(".gemini/antigravity-cli/antigravity-oauth-token")];
+/// Antigravity's login. On Windows `agy` keeps the token in the Credential
+/// Manager (checked 2026-12-15 on 1.5.31), once per user, and writes no token
+/// file: only an empty `~/.gemini/antigravity-unified-session`, and it reads
+/// the credential store only in a home that has that file. Without the marker
+/// shared, every new scope home asked for a sign-in again.
+///
+/// macOS's login keychain follows `$HOME` instead, one per scope, so there
+/// `agent_auth::fence_env` turns on `agy`'s own file store (1.6.2): the token
+/// file, or `…-unified` where its flag file lies beside it. In the bubblewrap
+/// fence `agy` reaches no keyring and keeps the token file by itself.
+const ANTIGRAVITY_AUTH: &[AuthPath] = if cfg!(target_os = "macos") {
+    &[
+        auth_file(".gemini/antigravity-cli/antigravity-oauth-token"),
+        auth_file(".gemini/antigravity-cli/antigravity-oauth-token-unified"),
+        auth_marker(".gemini/antigravity-cli/antigravity-oauth-token-unified-session"),
+    ]
+} else if cfg!(windows) {
+    &[
+        auth_file(".gemini/antigravity-cli/antigravity-oauth-token"),
+        auth_marker(".gemini/antigravity-unified-session"),
+    ]
+} else {
+    &[auth_file(".gemini/antigravity-cli/antigravity-oauth-token")]
+};
+
+/// Cursor's login file: another folder on each OS (its bundle, 2026.12.15).
+/// macOS keeps it in the keychain unless `agent_auth::fence_env` says file; the
+/// `.config` path stays shared there for a container's Linux CLI.
+const CURSOR_AUTH: &[AuthPath] = if cfg!(target_os = "macos") {
+    &[auth_file(".cursor/auth.json"), auth_file(".config/cursor/auth.json")]
+} else if cfg!(windows) {
+    &[auth_file("AppData/Roaming/Cursor/auth.json")]
+} else {
+    &[auth_file(".config/cursor/auth.json")]
+};
 
 /// A single installable agent CLI.
 #[derive(Clone, Copy)]
@@ -295,7 +314,7 @@ pub(crate) const AGENTS: &[AgentSpec] = &[
         install_cmd_windows: Some("irm 'https://cursor.com/install?win32=true' | iex"),
         extra_paths: &[".local/bin/cursor-agent"],
         docs: "https://cursor.com/docs/cli/installation",
-        auth_paths: &[auth_file(".config/cursor/auth.json")],
+        auth_paths: CURSOR_AUTH,
     },
     AgentSpec {
         id: "copilot",

@@ -14,6 +14,7 @@
 # be the session the tab is pinned to (its record, which the sessionStart hook
 # moves on /new, else its key) — a subagent's events carry the subagent's id.
 dir=@LIVE_DIR@
+@LIVE_SLICE@
 [ "${@ENV@TAB_AGENT-}" = copilot ] || exit 0
 [ -z "${COPILOT_AGENT_SESSION_ID-}" ] || exit 0
 uid=${@ENV@TAB_UID-}

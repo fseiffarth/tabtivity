@@ -38,8 +38,8 @@ const CONTROL_ENV: &[&str] = &[
     crate::app_env!("SCOPE"),
     crate::app_env!("PROJECT_DIR"),
     crate::app_env!("TAB_AGENT"),
-    crate::app_env!("STATE_DIR"),
-    crate::app_env!("HOME"),
+    crate::app_env!("STATE_DIR"), crate::app_env!("HOME"),
+    crate::services::hook_shell::LIVE_SLICE_ENV,
     crate::app_env!("PUSH_PREFLIGHT"),
     crate::services::git_hosting::GIT_TOKEN_ENVS[0],
     crate::services::git_hosting::GIT_TOKEN_ENVS[1],
@@ -1893,6 +1893,7 @@ pub async fn prepare(
                 }
                 crate::services::agent_auth::apply_fence_env(&opts.cmd, &mut opts.env);
                 crate::services::agent_install::apply_unfenced_env(&opts.cmd, &mut opts.env);
+                crate::services::copilot_auth::inject_env(&opts.cmd, &mut opts.env);
                 opts.env.insert(crate::app_env!("HOST_SESSION").into(), "1".into());
                 mark_unfenced_agent(&mut opts.env);
                 add_home_helpers_to_path(&mut opts.env, &home.dir);
@@ -2011,13 +2012,12 @@ pub async fn prepare(
         crate::services::root_mcp::mark_tab_projects_readable(&opts.id, root_projects);
     }
 
-    // Persistent LOCAL (tmux) sessions (TODO #85): a tab that resolved to a LOCAL
-    // spawn — i.e. ssh/docker wrapping did NOT rewrite it — and carries a
-    // `tmux_session` name is wrapped in a tmux session on this machine, so the run
-    // survives a Tabtivity crash and the tab reattaches on restart. A remote tab is
-    // now `cmd == "ssh"` (its tmux is inside the remote command) and a container tab
-    // is `cmd == "docker"` (or `podman` on a server), so both are skipped. No-op on Windows / without tmux.
+    // Persistent LOCAL (tmux) sessions (TODO #85): a local tab with a `tmux_session`
+    // name is wrapped in tmux here, so it survives a crash and reattaches. Not `ssh`
+    // (its tmux is remote) or a container; no-op on Windows / without tmux.
     crate::brand::PAIR.export_both(&mut opts.env);
+    crate::services::terminal_locale::apply(&mut opts);
+    crate::services::agent_bin::shell_path::apply(&mut opts);
     #[cfg(unix)]
     if opts.tmux_session.is_some() && opts.cmd != "ssh" && !crate::services::sandbox::is_engine_cmd(&opts.cmd) {
         // On a hosted server the tmux server is its own unit's (`tmux -L

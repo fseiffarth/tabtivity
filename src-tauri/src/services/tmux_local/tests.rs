@@ -29,6 +29,7 @@ fn shell_tab_uses_default_login_shell_and_options() {
     assert_eq!(
         args,
         vec![
+            "-u",
             // history-limit precedes new-session: a pane copies it at
             // creation, so the trailing `-t`-scoped sets are too late.
             "set-option",
@@ -148,8 +149,9 @@ fn without_session_env_support_a_command_tab_exports_inline() {
     let env = env_of(&[(crate::app_env!("TAB_UID"), "tab-uid-1"), ("_Q", "a'b c")]);
     let args = local_tmux_args_with(concat!(crate::app_slug!(), "-x"), "claude", &[], &env, false);
     assert!(!args.iter().any(|a| a == "-e"));
+    let name = args.iter().position(|a| a == "-s").unwrap();
     assert_eq!(
-        args[9],
+        args[name + 2],
         concat!("export ", crate::app_upper!(), "_TAB_UID='tab-uid-1'; export _Q='a'\\''b c'; \
              'claude'; exec \"${SHELL:-/bin/bash}\" -l")
     );

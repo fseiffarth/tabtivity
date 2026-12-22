@@ -21,9 +21,11 @@
 //! back (`presenter_unpark_talks`), the talk running on underneath
 //! (`src/lib/window/presentScope.ts`).
 
-use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
 
-/// A monitor's placement, in physical desktop px — the shape both the real
+use crate::services::desktop_space;
+
+/// A monitor's placement, in the shared desktop space — the shape both the real
 /// `tauri::Monitor` and the unit tests reduce to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MonitorRect {
@@ -254,8 +256,8 @@ pub async fn open_presenter_window(
     // dragged to a projector by hand, and a borderless window is awkward to move
     // and impossible to close if the renderer never seeds.
     .decorations(true);
-    // LOGICAL default size only; any monitor geometry below is PHYSICAL and is
-    // applied through the physical setters after the build.
+    // LOGICAL default size only; any monitor geometry below is in the shared
+    // desktop space and is applied through its setters after the build.
     builder = if speaker {
         builder.inner_size(1280.0, 800.0)
     } else {
@@ -275,10 +277,10 @@ pub async fn open_presenter_window(
     // The other windows raise their privacy curtains on this.
     announce_presenting(&app, None);
 
-    // Physical setters, never the builder's logical ones: a monitor's origin/size
-    // are PHYSICAL px, and feeding those to a logical setter multiplies them by
-    // the display scale — the bug that put a detached window off-screen on every
-    // scaled display (#42).
+    // `desktop_space`'s setters, never the builder's logical ones: a monitor's
+    // origin/size are PHYSICAL px outside macOS, and feeding those to a logical
+    // setter multiplies them by the display scale — the bug that put a detached
+    // window off-screen on every scaled display (#42).
     //
     // Placed here, pre-fullscreen. Going fullscreen is DEFERRED into the kick
     // below and deliberately not done here: the resize nudge that forces
@@ -287,8 +289,7 @@ pub async fn open_presenter_window(
     // the nudge never ran — i.e. the workaround skipped exactly the case it
     // exists for, and first real use was a black projector (TODO V #97).
     if let Some(m) = target {
-        let _ = win.set_position(PhysicalPosition::new(m.x, m.y));
-        let _ = win.set_size(PhysicalSize::new(m.w, m.h));
+        cover(&win, m);
     }
 
     // Force the first paint, deferred so the webview has mounted. Same two
@@ -460,36 +461,88 @@ enum Fit {
 /// Wayland ignores the placement and goes by the output named in the
 /// fullscreen request (`fullscreen_on`).
 fn move_window_to(app: &AppHandle, label: String, target: MonitorRect, index: usize, fit: Fit) {
-    let app_main = app.clone();
-    let move_label = label.clone();
-    let _ = app.run_on_main_thread(move || {
-        if let Some(w) = app_main.get_webview_window(&move_label) {
-            let _ = w.set_fullscreen(false);
-            let _ = w.unmaximize();
-            let _ = w.set_position(PhysicalPosition::new(target.x, target.y));
-            if matches!(fit, Fit::Fullscreen) {
-                let _ = w.set_size(PhysicalSize::new(target.w, target.h));
-            }
+    let place = move |w: &tauri::WebviewWindow| {
+        let _ = w.unmaximize();
+        if matches!(fit, Fit::Fullscreen) {
+            cover(w, target);
+        } else {
+            let _ = w.set_position(desktop_space::position(target.x, target.y));
         }
+    };
+    let refit = move |w: &tauri::WebviewWindow| match fit {
+        Fit::Fullscreen => fullscreen_on(w, Some(index)),
+        Fit::Maximized => {
+            let _ = w.maximize();
+        }
+        Fit::Keep => {}
+    };
+    out_of_fullscreen(app, label, place, refit);
+}
+
+/// Take window `label` out of fullscreen and run `place` on it, then `refit`
+/// after a beat; both on the main thread. A window that went away is skipped.
+#[cfg(not(target_os = "macos"))]
+fn out_of_fullscreen(
+    app: &AppHandle,
+    label: String,
+    place: impl FnOnce(&tauri::WebviewWindow) + Send + 'static,
+    refit: impl FnOnce(&tauri::WebviewWindow) + Send + 'static,
+) {
+    on_window(app, &label, move |w| {
+        let _ = w.set_fullscreen(false);
+        place(w);
     });
-    if matches!(fit, Fit::Keep) {
-        return;
-    }
-    let fs_app = app.clone();
+    let app = app.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(150));
-        let app_main = fs_app.clone();
-        let _ = fs_app.run_on_main_thread(move || {
-            if let Some(w) = app_main.get_webview_window(&label) {
-                match fit {
-                    Fit::Fullscreen => fullscreen_on(&w, Some(index)),
-                    Fit::Maximized => {
-                        let _ = w.maximize();
-                    }
-                    Fit::Keep => {}
-                }
-            }
+        std::thread::sleep(REFIT_BEAT);
+        on_window(&app, &label, refit);
+    });
+}
+
+/// macOS animates a window out of its fullscreen Space for about a second, and
+/// ignores or undoes a move made meanwhile, so `place` waits for AppKit to say
+/// it is out. tao's own `is_fullscreen` is false from the moment it is asked.
+#[cfg(target_os = "macos")]
+fn out_of_fullscreen(
+    app: &AppHandle,
+    label: String,
+    place: impl FnOnce(&tauri::WebviewWindow) + Send + 'static,
+    refit: impl FnOnce(&tauri::WebviewWindow) + Send + 'static,
+) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let (tx, rx) = std::sync::mpsc::channel();
+        on_window(&app, &label, move |w| {
+            let leaving = w
+                .ns_window()
+                .ok()
+                .and_then(|ns| crate::platform::macos_window::FullscreenExit::of(ns, w.is_fullscreen().unwrap_or(false)));
+            let _ = w.set_fullscreen(false);
+            let _ = tx.send(leaving);
         });
+        if let Ok(Some(leaving)) = rx.recv() {
+            leaving.wait(FULLSCREEN_EXIT_LIMIT);
+        }
+        on_window(&app, &label, place);
+        std::thread::sleep(REFIT_BEAT);
+        on_window(&app, &label, refit);
+    });
+}
+
+/// Between placing a window and filling its new monitor.
+const REFIT_BEAT: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// How long a move waits for a fullscreen exit that never reports its end.
+#[cfg(target_os = "macos")]
+const FULLSCREEN_EXIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Run `f` on window `label` on the main thread, if it is still there.
+fn on_window(app: &AppHandle, label: &str, f: impl FnOnce(&tauri::WebviewWindow) + Send + 'static) {
+    let (main, label) = (app.clone(), label.to_string());
+    let _ = app.run_on_main_thread(move || {
+        if let Some(w) = main.get_webview_window(&label) {
+            f(&w);
+        }
     });
 }
 
@@ -595,19 +648,14 @@ pub fn presenter_unpark_talks(app: AppHandle, talks: Vec<ParkedTalk>) {
 /// Leave fullscreen and re-enter it after a beat, wherever the window is: the
 /// unpark repaint for a window whose monitor is gone or unknown.
 fn refullscreen_in_place(app: &AppHandle, label: String) {
-    if let Some(w) = app.get_webview_window(&label) {
-        let _ = w.set_fullscreen(false);
-    }
-    let app = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(150));
-        let app_main = app.clone();
-        let _ = app.run_on_main_thread(move || {
-            if let Some(w) = app_main.get_webview_window(&label) {
-                let _ = w.set_fullscreen(true);
-            }
-        });
-    });
+    out_of_fullscreen(
+        app,
+        label,
+        |_| {},
+        |w| {
+            let _ = w.set_fullscreen(true);
+        },
+    );
 }
 
 /// Grow a windowed window by 1 px and shrink it back after a beat: the genuine
@@ -882,12 +930,22 @@ fn fullscreen_on(w: &tauri::WebviewWindow, _index: Option<usize>) {
 }
 
 fn monitor_rect(m: &tauri::Monitor) -> MonitorRect {
+    let r = desktop_space::monitor_rect(m);
     MonitorRect {
-        x: m.position().x,
-        y: m.position().y,
-        w: m.size().width,
-        h: m.size().height,
+        x: r.x,
+        y: r.y,
+        w: r.w,
+        h: r.h,
     }
+}
+
+/// Put a windowed `win` over monitor `m`, for the fullscreen that follows.
+fn cover(win: &tauri::WebviewWindow, m: MonitorRect) {
+    let _ = win.set_position(desktop_space::position(m.x, m.y));
+    let _ = win.set_size(desktop_space::size(m.w, m.h));
+    // AppKit sizes a window from its bottom edge, so its top has moved.
+    #[cfg(target_os = "macos")]
+    let _ = win.set_position(desktop_space::position(m.x, m.y));
 }
 
 /// Every monitor with its name, in `available_monitors()` order — the order

@@ -12,6 +12,8 @@
 use crate::brand::{DISPLAY, UPPER};
 use std::{fs, io, path::{Path, PathBuf}};
 
+pub mod shell_path;
+
 /// A second name a vendor's installer writes beside its CLI, and the registry
 /// CLI it runs. `opencode.ai/v2/install` leaves an `opencode2` that execs the
 /// real `opencode` next to it, in a folder on every tab's PATH: unshadowed,
@@ -129,7 +131,7 @@ fn install_in(dir: &Path, exe: Option<&Path>, clis: &[&str]) -> io::Result<()> {
         }
     }
     #[cfg(target_os = "macos")]
-    write_script(dir, "mktemp", mktemp_shim_script().as_bytes())?;
+    install_mktemp_shim(dir)?;
     if let Some(exe) = exe {
         let aliases = VENDOR_ALIASES.iter().filter(|(_, cli)| clis.contains(cli)).copied();
         for (name, cli) in clis.iter().map(|cli| (*cli, *cli)).chain(aliases) {
@@ -146,6 +148,15 @@ fn install_in(dir: &Path, exe: Option<&Path>, clis: &[&str]) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// The `mktemp` shim alone into `dir`: for a tab's [`bin_dir`], and for an
+/// installer's run, whose PATH leaves the CLI shims out
+/// (`install_fence::RunTmp`).
+#[cfg(any(target_os = "macos", all(test, unix)))]
+pub(crate) fn install_mktemp_shim(dir: &Path) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    write_script(dir, "mktemp", mktemp_shim_script().as_bytes())
 }
 
 /// The `mktemp` in front of macOS's (installed on macOS only). Its `mktemp`

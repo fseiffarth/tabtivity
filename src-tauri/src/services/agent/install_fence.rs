@@ -43,6 +43,10 @@ const INSTALL_PROGRAMS: [&str; 9] = ["sh", "bash", "curl", "tar", "node", "npm",
 /// Where the per-run temp dirs live, relative to the install root.
 const TMP_DIR: &str = ".tmp";
 
+/// The folder in a run's temp dir that holds its `mktemp` shim (macOS).
+#[cfg(any(target_os = "macos", all(test, unix)))]
+const SHIM_DIR: &str = ".shims";
+
 /// A run's dir older than this is left over from an app that died mid-install.
 const STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
 
@@ -109,6 +113,11 @@ impl RunTmp {
             .prefix("run-")
             .tempdir_in(&parent)
             .map_err(|e| format!("create a temp dir in {}: {e}", parent.display()))?;
+        // Here, before anything of the run has started, and never again for a
+        // retry: later the run could have a link in the folder's place.
+        #[cfg(target_os = "macos")]
+        crate::services::agent_bin::install_mktemp_shim(&dir.path().join(SHIM_DIR))
+            .map_err(|e| format!("write the mktemp shim in {}: {e}", dir.path().display()))?;
         Ok(Self { dir })
     }
 
@@ -176,6 +185,17 @@ pub fn command_env(run: &InstallRun, host: impl Fn(&str) -> Option<OsString>) ->
     env.push(("PATH".into(), run.path.clone()));
     env.push(("TMPDIR".into(), run.tmp.clone().into_os_string()));
     env
+}
+
+/// What a macOS run gets on top of [`command_env`]: the run's `mktemp` shim
+/// first on its PATH, and the marker the shim acts on. Vendor scripts call a
+/// bare `mktemp`, which on macOS ignores `$TMPDIR` for a folder the profile
+/// hides (`agent_bin::mktemp_shim_script`). The CLI shims stay off the PATH.
+#[cfg(any(target_os = "macos", all(test, unix)))]
+fn mktemp_shim_env(run: &InstallRun) -> [(&'static str, OsString); 2] {
+    let dirs = std::iter::once(run.tmp.join(SHIM_DIR)).chain(std::env::split_paths(&run.path));
+    let path = std::env::join_paths(dirs).unwrap_or_else(|_| run.path.clone());
+    [("PATH", path), (crate::app_env!("AGENT_FENCE"), "1".into())]
 }
 
 /// `text`, an installer's own output, with [`INSTALL_FENCE_UNAVAILABLE`] taken
@@ -413,6 +433,7 @@ fn wrap_macos(cmd: &Command, run: &InstallRun) -> Result<Command, String> {
     let mut command = Command::new("/usr/bin/sandbox-exec");
     command.arg("-p").arg(fence::sandbox_exec_profile(&inputs)).arg(program).args(args);
     finish(&mut command, run);
+    command.envs(mktemp_shim_env(run));
     Ok(command)
 }
 

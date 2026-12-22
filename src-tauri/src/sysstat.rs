@@ -25,6 +25,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+#[cfg(any(target_os = "macos", test))]
+mod mach;
+
 /// Cumulative CPU jiffies for one core (or the machine aggregate), as read from
 /// `/proc/stat`. `busy = total − idle − iowait`. CPU **percentages** are derived
 /// on the frontend from the delta of two successive snapshots
@@ -96,7 +99,8 @@ pub struct SystemSnapshot {
     pub cpu: CpuTimes,
     pub per_core: Vec<CpuTimes>,
     pub mem_total_kib: u64,
-    pub mem_available_kib: u64,
+    /// `None` when the reading failed: unknown, never "nothing left".
+    pub mem_available_kib: Option<u64>,
     pub swap_total_kib: u64,
     pub swap_free_kib: u64,
     pub load_avg: [f64; 3],
@@ -159,7 +163,8 @@ pub struct MachineLoad {
     pub num_cores: u32,
     pub cpu: CpuTimes,
     pub mem_total_kib: u64,
-    pub mem_available_kib: u64,
+    /// `None` when unknown, as [`SystemSnapshot::mem_available_kib`].
+    pub mem_available_kib: Option<u64>,
     pub swap_total_kib: u64,
     pub swap_free_kib: u64,
     pub load_avg: [f64; 3],
@@ -612,22 +617,17 @@ fn parse_cpu_stat(content: &str) -> (CpuTimes, Vec<CpuTimes>) {
 }
 
 /// Extract (MemTotal, MemAvailable, SwapTotal, SwapFree) from `/proc/meminfo`,
-/// all in KiB. Missing keys default to 0.
-fn parse_meminfo(content: &str) -> (u64, u64, u64, u64) {
-    let get = |key: &str| -> u64 {
+/// all in KiB. A missing MemAvailable is `None`, the other keys default to 0.
+fn parse_meminfo(content: &str) -> (u64, Option<u64>, u64, u64) {
+    let get = |key: &str| -> Option<u64> {
         content
             .lines()
             .find_map(|l| l.strip_prefix(key))
             .and_then(|r| r.split_whitespace().next())
             .and_then(|v| v.parse().ok())
-            .unwrap_or(0)
     };
-    (
-        get("MemTotal:"),
-        get("MemAvailable:"),
-        get("SwapTotal:"),
-        get("SwapFree:"),
-    )
+    let or_zero = |key: &str| get(key).unwrap_or(0);
+    (or_zero("MemTotal:"), get("MemAvailable:"), or_zero("SwapTotal:"), or_zero("SwapFree:"))
 }
 
 /// First three floats of `/proc/loadavg` (1/5/15-minute load averages).
@@ -1481,7 +1481,7 @@ fn decode_utf16_le(raw: &[u8]) -> String {
 /// (`PROCESSOR_CPU_LOAD_INFO`: 4 cumulative `u32` tick counters per core, in
 /// CPU_STATE order user/system/idle/nice) into one [`CpuTimes`] per core, with
 /// ticks scaled to nanoseconds (`ns_per_tick = 1e9 / clk_tck`). The macOS
-/// "tick" unit for per-PROCESS times is already nanoseconds (`clk_tck()` is
+/// "tick" unit for per-PROCESS times is nanoseconds too (`clk_tck()` is
 /// 1e9), so machine times MUST be converted to ns too — the frontend divides
 /// per-process by machine deltas and the units have to match. `busy` is
 /// user+system+nice; `total` adds idle. A trailing partial chunk is ignored.
@@ -2212,7 +2212,7 @@ mod platform {
     /// `(mem_total, mem_available, swap_total, swap_free)` in KiB from
     /// `GlobalMemoryStatusEx`; swap ≈ pagefile − physical, since both counters
     /// include RAM.
-    fn memory_kib() -> (u64, u64, u64, u64) {
+    fn memory_kib() -> (u64, Option<u64>, u64, u64) {
         use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
         let mut mem = MEMORYSTATUSEX {
@@ -2223,12 +2223,12 @@ mod platform {
         if unsafe { GlobalMemoryStatusEx(&mut mem) }.is_ok() {
             (
                 mem.ullTotalPhys / 1024,
-                mem.ullAvailPhys / 1024,
+                Some(mem.ullAvailPhys / 1024),
                 mem.ullTotalPageFile.saturating_sub(mem.ullTotalPhys) / 1024,
                 mem.ullAvailPageFile.saturating_sub(mem.ullAvailPhys) / 1024,
             )
         } else {
-            (0, 0, 0, 0)
+            (0, None, 0, 0)
         }
     }
 
@@ -2350,8 +2350,7 @@ mod platform {
 mod platform {
     use std::collections::HashMap;
 
-    /// Ticks per second for [`proc_ticks`]: macOS task CPU times are nanoseconds,
-    /// so one "tick" is one nanosecond and there are 1e9 per second.
+    /// Ticks per second for [`proc_ticks`], which answers nanoseconds.
     pub fn clk_tck() -> u64 {
         1_000_000_000
     }
@@ -2407,8 +2406,20 @@ mod platform {
 
     /// Total user + system CPU time for `pid`, in nanoseconds (the macOS "tick").
     pub fn proc_ticks(pid: u32) -> Option<u64> {
-        let info = task_info(pid)?;
-        Some(info.pti_total_user.wrapping_add(info.pti_total_system))
+        cpu_ns(&task_info(pid)?)
+    }
+
+    /// A task's CPU time in nanoseconds. The kernel fills `pti_total_*` in Mach
+    /// absolute time units (`recount_task_times`), which only Intel counts in ns.
+    fn cpu_ns(info: &libc::proc_taskinfo) -> Option<u64> {
+        static TIMEBASE: std::sync::OnceLock<(u32, u32)> = std::sync::OnceLock::new();
+        let timebase = *TIMEBASE.get_or_init(|| {
+            let mut info = MachTimebaseInfo { numer: 0, denom: 0 };
+            // SAFETY: `info` is the two-`u32` struct the call fills.
+            let status = unsafe { mach_timebase_info(&mut info) };
+            if status == 0 { (info.numer, info.denom) } else { (0, 0) }
+        });
+        super::mach::ticks_to_ns(info.pti_total_user.wrapping_add(info.pti_total_system), timebase)
     }
 
     /// Resident set size for `pid`, in KiB (`pti_resident_size` is bytes).
@@ -2552,9 +2563,15 @@ mod platform {
 
     // ── whole-system snapshot (mach host FFI) ───────────────────────────────
     //
-    // The mach host calls below are not in the `libc` crate, so they are
-    // declared manually (same raw-FFI pattern as the libproc calls above; all
-    // live in the always-linked libSystem).
+    // The mach calls the `libc` crate lacks or deprecates (for `mach2`) are
+    // declared here; all live in the always-linked libSystem.
+
+    /// `struct mach_timebase_info`.
+    #[repr(C)]
+    struct MachTimebaseInfo {
+        numer: u32,
+        denom: u32,
+    }
 
     extern "C" {
         fn mach_host_self() -> u32;
@@ -2565,15 +2582,13 @@ mod platform {
             out_processor_info: *mut *mut u32,
             out_processor_info_count: *mut u32,
         ) -> i32;
-        fn host_statistics64(host: u32, flavor: i32, info: *mut i32, count: *mut u32) -> i32;
+        fn mach_timebase_info(info: *mut MachTimebaseInfo) -> i32;
         fn vm_deallocate(task: u32, address: usize, size: usize) -> i32;
         static mach_task_self_: u32;
     }
 
     /// `PROCESSOR_CPU_LOAD_INFO`.
     const CPU_LOAD_INFO: i32 = 2;
-    /// `HOST_VM_INFO64`.
-    const HOST_VM_INFO64: i32 = 4;
     /// sysctl MIB names (numeric so no reliance on libc exposing each const).
     const CTL_KERN: i32 = 1;
     const KERN_BOOTTIME: i32 = 21;
@@ -2581,19 +2596,6 @@ mod platform {
     const VM_SWAPUSAGE: i32 = 5;
     const CTL_HW: i32 = 6;
     const HW_MEMSIZE: i32 = 24;
-
-    /// The head of `struct vm_statistics64` — only the leading fixed-width
-    /// counters this module reads. `host_statistics64` copies out at most the
-    /// count we pass, so declaring a prefix is sound (the kernel truncates to
-    /// the caller's count; it never writes past it).
-    #[repr(C)]
-    #[derive(Default, Clone, Copy)]
-    struct VmStatistics64Head {
-        free_count: u32,
-        active_count: u32,
-        inactive_count: u32,
-        wire_count: u32,
-    }
 
     /// Generic fixed-size sysctl read. `None` when the kernel rejects the MIB
     /// or writes a different size than expected.
@@ -2651,7 +2653,7 @@ mod platform {
 
     /// `(mem_total, mem_available, swap_total, swap_free)` in KiB, from
     /// `sysctl hw.memsize` + the mach VM statistics + `sysctl vm.swapusage`.
-    fn memory_kib() -> (u64, u64, u64, u64) {
+    fn memory_kib() -> (u64, Option<u64>, u64, u64) {
         let mem_total_kib = sysctl_read::<u64>(&mut [CTL_HW, HW_MEMSIZE])
             .map(|bytes| bytes / 1024)
             .unwrap_or(0);
@@ -2664,27 +2666,17 @@ mod platform {
                 4
             }
         };
-        let mem_available_kib = {
-            let mut head = VmStatistics64Head::default();
-            let mut count =
-                (std::mem::size_of::<VmStatistics64Head>() / std::mem::size_of::<i32>()) as u32;
-            // SAFETY: `head` is a valid prefix buffer and `count` is its exact
-            // size in integer_t units; the kernel copies out at most `count`.
-            let rc = unsafe {
-                host_statistics64(
-                    mach_host_self(),
-                    HOST_VM_INFO64,
-                    &mut head as *mut VmStatistics64Head as *mut i32,
-                    &mut count,
-                )
-            };
-            if rc == 0 {
-                // free + inactive ≈ reclaimable, the usual "available" proxy.
-                (head.free_count as u64 + head.inactive_count as u64) * page_kib
-            } else {
-                0
-            }
+        // The whole struct: the kernel refuses (KERN_FAILURE) a count below the
+        // first revision's, and shortens a longer one to what it knows.
+        let mut count = libc::HOST_VM_INFO64_COUNT;
+        // SAFETY: `vm_statistics64` is plain integers, so zeroed is valid, and
+        // `count` is its exact size in integer_t units: no write past it.
+        let (status, stat) = unsafe {
+            let mut stat: libc::vm_statistics64 = std::mem::zeroed();
+            let info = &mut stat as *mut libc::vm_statistics64 as *mut i32;
+            (libc::host_statistics64(mach_host_self(), libc::HOST_VM_INFO64, info, &mut count), stat)
         };
+        let mem_available_kib = super::mach::available_kib(status, stat.free_count, stat.inactive_count, page_kib);
 
         let (swap_total_kib, swap_free_kib) =
             sysctl_read::<libc::xsw_usage>(&mut [CTL_VM, VM_SWAPUSAGE])
@@ -2782,7 +2774,7 @@ mod platform {
             let Some(task) = task_info(pid) else {
                 continue;
             };
-            let Some(bsd) = bsd_info(pid) else {
+            let (Some(bsd), Some(cpu_jiffies)) = (bsd_info(pid), cpu_ns(&task)) else {
                 continue;
             };
             let comm = super::decode_ansi_nul(&bsd.pbi_comm);
@@ -2793,7 +2785,7 @@ mod platform {
                 comm,
                 state: super::bsd_process_state(bsd.pbi_status),
                 rss_kib: task.pti_resident_size / 1024,
-                cpu_jiffies: task.pti_total_user.wrapping_add(task.pti_total_system),
+                cpu_jiffies,
                 threads: task.pti_threadnum.max(0) as u32,
                 // Owner name isn't resolved here (only the calling user's processes
                 // are visible anyway); the pane hides the per-user section when no
@@ -3288,11 +3280,11 @@ SwapFree:        2000000 kB
 ";
         let (total, avail, swap_total, swap_free) = parse_meminfo(mem);
         assert_eq!(total, 16_308_668);
-        assert_eq!(avail, 9_876_543);
+        assert_eq!(avail, Some(9_876_543));
         assert_eq!(swap_total, 2_097_148);
         assert_eq!(swap_free, 2_000_000);
-        // A missing key defaults to 0 rather than panicking.
-        assert_eq!(parse_meminfo("MemTotal: 42 kB").1, 0);
+        // Without the key the reading is unknown, never "nothing left".
+        assert_eq!(parse_meminfo("MemTotal: 42 kB"), (42, None, 0, 0));
     }
 
     #[test]
@@ -3477,7 +3469,7 @@ R\t7\t0\n\
         assert_eq!(snap.cpu.total, 100 + 50 + 800);
         assert_eq!(snap.cpu.busy, 150);
         assert_eq!(snap.mem_total_kib, 8_192_000);
-        assert_eq!(snap.mem_available_kib, 4_096_000);
+        assert_eq!(snap.mem_available_kib, Some(4_096_000));
         assert_eq!(snap.swap_total_kib, 2_048_000);
         assert_eq!(snap.load_avg, [0.50, 0.40, 0.30]);
         assert_eq!(snap.uptime_secs as u64, 123_456);

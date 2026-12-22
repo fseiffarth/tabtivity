@@ -100,6 +100,7 @@ fn fill(template: &str, live_dir: &str, quote: fn(&str) -> String) -> String {
         .replace("@DISPLAY@", crate::brand::DISPLAY)
         .replace("@ENV@", concat!(crate::app_upper!(), "_"))
         .replace("@LIVE_DIR@", &quote(live_dir))
+        .replace("@LIVE_SLICE@", &crate::services::hook_shell::live_slice_sh())
 }
 
 /// The POSIX script, recording under `live_dir`.

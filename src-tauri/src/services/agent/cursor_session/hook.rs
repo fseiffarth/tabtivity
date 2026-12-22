@@ -158,6 +158,7 @@ case "$uid" in ""|*[!0-9a-fA-F-]*) exit 0 ;; esac
 sid=$(printf '%s' "$input" | sed -n 's/^[[:space:]]*{{[[:space:]]*"conversation_id"[[:space:]]*:[[:space:]]*"\([0-9a-fA-F-]*\)".*/\1/p')
 printf '%s\n' "$sid" | grep -Eqx '[0-9a-fA-F]{{8}}-[0-9a-fA-F]{{4}}-[0-9a-fA-F]{{4}}-[0-9a-fA-F]{{4}}-[0-9a-fA-F]{{12}}' || exit 0
 dir="{live_dir}"
+{live_slice}
 mkdir -p "$dir" 2>/dev/null || exit 0
 [ -e "$dir/{PROOF}" ] || : > "$dir/{PROOF}"
 if [ "$(cat "$dir/$uid" 2>/dev/null)" != "$sid" ]; then
@@ -169,6 +170,7 @@ exit 0
 "#,
         agent_var = crate::services::agent_session::TAB_AGENT_ENV,
         uid_var = crate::app_env!("TAB_UID"),
+        live_slice = crate::services::hook_shell::live_slice_sh(),
     )
 }
 

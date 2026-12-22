@@ -184,6 +184,7 @@ fn fill(template: &str, live_dir: &str, quote: fn(&str) -> String) -> String {
         .replace("@DISPLAY@", crate::brand::DISPLAY)
         .replace("@ENV@", concat!(crate::app_upper!(), "_"))
         .replace("@LIVE_DIR@", &quote(live_dir))
+        .replace("@LIVE_SLICE@", &crate::services::hook_shell::live_slice_sh())
         .replace("@TURN_FILE@", TURN_HOOKS.rsplit('/').next().unwrap_or(TURN_HOOKS))
         .replace("@MAIL_SUFFIX@", crate::services::agent_turn::MAIL_SUFFIX)
         .replace("@MAIL_OUT@", &quote(&crate::services::agent_turn::mail_hook_json_flat()))
@@ -728,6 +729,7 @@ mod tests {
         }
         assert!(!body.contains('@'), "an unfilled placeholder");
         assert!(!posix_turn_in("/state/live").contains('@'), "an unfilled placeholder");
+        assert!(posix_turn_in("/state/live").contains(&crate::services::hook_shell::live_slice_sh()));
         // Both twins print the one fixed mail notice, from the same builder.
         let out = crate::services::agent_turn::mail_hook_json_flat();
         assert!(body.contains(&format!("Write-Output '{out}'")) && body.contains("_TABS_MCP_URL"), "{body}");

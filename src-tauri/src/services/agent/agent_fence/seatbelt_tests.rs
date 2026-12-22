@@ -104,6 +104,12 @@ fn the_private_tmp_is_per_scope_short_and_inside_the_users_tmpdir() {
     assert_ne!(dir, seatbelt_private_tmp(Some(t), stage, "other"));
     assert_eq!(seatbelt_private_tmp(None, stage, long_scope), stage.join("tmp"));
     assert_eq!(seatbelt_private_tmp(Some("relative"), stage, long_scope), stage.join("tmp"));
+    // Cursor makes its worker's socket in `$TMPDIR/.cursor` while that is at most
+    // 83 bytes, else in the shared `/tmp`, where the fence refuses a socket and
+    // each prompt waits about 3.5 s for it (bundle 2026.12.15). macOS's folder
+    // name is 30 characters.
+    let real = seatbelt_private_tmp(Some("/var/folders/ab/cdefghijklmnopqrstuvwxyz0123gn/T/"), stage, long_scope);
+    assert!(real.to_string_lossy().len() + "/.cursor".len() <= 83, "{real:?}");
 }
 
 #[test]

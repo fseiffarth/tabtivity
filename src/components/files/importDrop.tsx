@@ -4,7 +4,9 @@ import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { basename } from "../../lib/paths";
-import { isExternalFileDrag, parseDroppedFiles } from "../../lib/files/droppedFiles";
+import { isExternalFileDrag, readDroppedFiles } from "../../lib/files/droppedFiles";
+import { isMacApp } from "../../lib/window/macApp";
+import { useProjectsStore } from "../../stores/projects";
 import { useT } from "../../lib/i18n";
 import { UntestedTag } from "../common/UntestedTag";
 import { ErrorNote } from "../common/ErrorNote";
@@ -77,6 +79,12 @@ interface Options {
   /** Fired once the whole batch has been copied (e.g. to refresh git). */
   onImported?: () => void;
 }
+
+/** Whether the view around `el` imports this drop by its paths, collision
+ *  prompt included. On macOS WebKit also hands a page the files' bytes, which a
+ *  tree inside that view would otherwise write a second time, unasked. */
+export const importsDrop = (el: Element): boolean =>
+  isMacApp() && !!el.closest('[data-import-drop="true"]');
 
 /**
  * OS file drop → copy into the project, prompting on name collisions. Returns
@@ -207,8 +215,11 @@ export function useImportDrop({ projectDir, enabled, destRel, onImported }: Opti
     setDropActive(false);
     if (!canImport || !isExternalFileDrag(e.dataTransfer)) return;
     e.preventDefault();
-    const files = parseDroppedFiles(e.dataTransfer);
-    importPaths(files.map((f) => f.path), files.map((f) => f.size));
+    void readDroppedFiles(e.dataTransfer)?.then((files) => {
+      importPaths(files.map((f) => f.path), files.map((f) => f.size));
+      // A picture out of Photos, a mail attachment: a file with no path yet.
+      if (isMacApp() && files.length === 0) useProjectsStore.setState({ switchToast: t("terminal.drop.noPath") });
+    });
   };
 
   // Reliable multi-file import: native OS file picker → same copy+conflict flow.
@@ -338,6 +349,7 @@ export function useImportDrop({ projectDir, enabled, destRel, onImported }: Opti
     importFolderViaDialog,
     conflictModal,
     handlers: {
+      "data-import-drop": canImport,
       onDragEnter: onDragOver,
       onDragOver,
       onDragLeave,

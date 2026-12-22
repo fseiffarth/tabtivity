@@ -1,17 +1,13 @@
 // Frontend-only print pipeline for the in-app file viewers.
 //
-// The strategy is deliberately dependency-free: instead of generating a PDF on
-// disk, each viewer renders the content it already has into a clean, paginated
-// standalone HTML document, which we drop into an off-screen iframe and hand to
-// the platform's own `window.print()`. The native (GTK/WebKit) print dialog then
-// lets the user send it to a printer OR "Print to File → PDF" — so for plain text
-// and Markdown this *is* the "transform to PDF before printing" step, with no
-// backend and no new dependency.
+// Instead of generating a PDF on disk, each viewer renders the content it already
+// has into a clean, paginated standalone HTML document, which we drop into an
+// iframe and hand to the platform's own `window.print()` — on macOS, where that
+// does nothing in a frame, to `printHtmlNative`. The system's print dialog then
+// lets the user send it to a printer or save it as a PDF.
 //
-// WebKitGTK has no built-in PDF engine (that's why the app renders PDFs with
-// pdf.js onto <canvas>), so a PDF can't be printed by feeding the file to an
-// iframe. `renderPdfToPrintImages` re-renders the already-open pages to images
-// which then print through the same path as everything else.
+// WebKitGTK has no built-in PDF engine, so `renderPdfToPrintImages` re-renders a
+// PDF's already-open pages to images, which print like everything else.
 
 import { createElement } from "react";
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
@@ -34,6 +30,8 @@ import {
 } from "../window/printing";
 import type { PrintSnapshot } from "../../types/printing";
 import { storageKey as brandStorageKey } from "../brand";
+import { isMacApp } from "../window/macApp";
+import { printHtmlNative } from "./printHtmlNative";
 import {
   DUPLEX_CHOICES,
   GUTTER_CM,
@@ -1453,24 +1451,27 @@ export function printDocument(
     const onPrint = async () => {
       if (printBtn.disabled || !frameWin || decided || claimHeld) return;
       printBtn.disabled = true;
-      // Nothing below lays out or sends a page unless this window won the
-      // request's claim (`services::print_mcp::claim`).
+      // Nothing is sent unless this window won the claim (`print_mcp::claim`).
       if (!(await claimed())) return;
       if (done) {
         // The preview closed while the claim was on its way: nothing was sent.
         released();
         return;
       }
-      if (!native || pageEls.length === 0) {
+      const doc = frameWin.document;
+      const send =
+        native && pageEls.length > 0
+          ? () => native(printSequence(arrangement, opts), opts)
+          : isMacApp() && (() => printHtmlNative(doc, pageBoxCm(opts)));
+      if (!send) {
         printBtn.disabled = false;
-        // `window.print()` says nothing about a cancelled dialog: the user saw
-        // the job and pressed Approve, which is the decision — once the dialog
-        // could be asked for at all.
+        // `window.print()` says nothing about a cancelled dialog: pressing Approve
+        // is the decision, once the dialog could be asked for at all.
         if (printFrame()) approved();
         else released();
         return;
       }
-      native(printSequence(arrangement, opts), opts)
+      send()
         .then((outcome) => {
           if (outcome === "sent" || outcome === "opened") {
             // Recorded even when the preview closed meanwhile: the job left.
@@ -1479,8 +1480,7 @@ export function printDocument(
           } else if (outcome === "unsupported" && !done && printFrame()) {
             approved();
           } else {
-            // The system dialog was cancelled, or the preview closed before
-            // the fallback could open: nothing was sent.
+            // Cancelled, or closed before the fallback could open.
             released();
           }
         })
@@ -1489,7 +1489,7 @@ export function printDocument(
           if (!done) showFailure(e);
         })
         .finally(() => {
-          if (!done) printBtn.disabled = decided || printSequence(arrangement, opts).length === 0;
+          if (!done) printBtn.disabled = decided || (pageEls.length > 0 && printSequence(arrangement, opts).length === 0);
         });
     };
 

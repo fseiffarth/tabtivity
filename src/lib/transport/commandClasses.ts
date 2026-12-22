@@ -642,6 +642,8 @@ export const COMMAND_CLASS_ROWS: readonly (readonly [string, CommandClass])[] = 
   ["print_system_snapshot", "client"],
   ["print_test_page", "client"],
   ["print_pdf_native", "client"],
+  ["print_html_native", "client"],
+  ["take_dropped_paths", "client"],
   ["print_mcp_decide", "core"],
   ["print_mcp_pdf", "core"],
   ["print_mcp_requests", "core"],

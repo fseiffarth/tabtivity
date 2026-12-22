@@ -6,7 +6,7 @@ import { useSettingsStore } from "../../stores/settings";
 import { HOST_OS } from "../../lib/platform";
 import {
   NODE_DOWNLOAD_URL,
-  NODE_INSTALL,
+  nodeInstall,
   runInstallInTab,
   type NodeRuntimeStatus,
 } from "../../lib/installCommand";
@@ -181,7 +181,7 @@ export function NodeRuntimeNotice({
   const t = useT();
   const tooOld = status.npm && status.too_old;
 
-  const { command, shellKey, shellKind } = NODE_INSTALL[HOST_OS];
+  const { command, shellKey, shellKind } = nodeInstall(HOST_OS, t);
   return (
     <div className="agents-notice is-warn">
       <div className="agents-notice-head">

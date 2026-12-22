@@ -884,6 +884,10 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("print_test_page", Client),
     // commands/print_native.rs
     ("print_pdf_native", Client),
+    // commands/print_html.rs
+    ("print_html_native", Client),
+    // commands/dropped_files.rs
+    ("take_dropped_paths", Client),
     // commands/print_mcp.rs — agent print requests are approved in the user's
     // own preview (window or browser) and printed on the machine they sit at;
     // the request and its snapshot live where the lane is served.

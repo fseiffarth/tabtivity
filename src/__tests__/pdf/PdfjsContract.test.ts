@@ -75,7 +75,7 @@ describe("worker setup", () => {
   it("points pdf.js at the bundled worker asset, not its own default", () => {
     // `pdfLoad` is the one place this is set; without it a worker-less pdf.js
     // parses on the UI thread (the black projector of a 300-page deck).
-    expect(pdfjs.GlobalWorkerOptions.workerSrc).toMatch(/pdfjs-dist\/build\/pdf\.worker\.min\.mjs$/);
+    expect(pdfjs.GlobalWorkerOptions.workerSrc).toMatch(/pdfjs-dist\/legacy\/build\/pdf\.worker\.min\.mjs$/);
   });
 });
 

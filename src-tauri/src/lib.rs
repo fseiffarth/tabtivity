@@ -175,6 +175,21 @@ fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Keep App Nap off this process: it coalesces a background app's timers, which
+/// the desktop bridge and every agent tab run on while the window is hidden.
+/// The Mac may still sleep when idle. Held until the process ends.
+#[cfg(feature = "desktop")]
+#[cfg(target_os = "macos")]
+fn prevent_app_nap() {
+    use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
+    let activity = NSProcessInfo::processInfo().beginActivityWithOptions_reason(
+        NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
+        &NSString::from_str("Agents, scheduled prompts and the phone run in the background"),
+    );
+    // Dropping the token would end the activity.
+    std::mem::forget(activity);
+}
+
 /// Webview renderer crashes (e.g. WebKitWebProcess SIGBUS) happen in a child
 /// process, so the signal handlers above never fire and the window keeps
 /// showing its last frame — an apparent freeze. Hook WebKit's
@@ -655,17 +670,7 @@ fn restore_main_window(app: &tauri::App) {
     let saved = storage::read_json::<schema::Settings>(&storage::settings_path())
         .ok()
         .and_then(|s| s.window_state);
-    let monitors: Vec<services::window_state::MonitorRect> = win
-        .available_monitors()
-        .unwrap_or_default()
-        .iter()
-        .map(|m| services::window_state::MonitorRect {
-            x: m.position().x,
-            y: m.position().y,
-            w: m.size().width,
-            h: m.size().height,
-        })
-        .collect();
+    let monitors = services::desktop_space::monitor_rects(&win);
     if saved.is_some() && monitors.is_empty() {
         // We have a rect to restore but nothing to validate it against, so it is
         // dropped and the window opens at the configured default. Not fatal, but
@@ -683,8 +688,8 @@ fn restore_main_window(app: &tauri::App) {
             // is the full monitor, so the maximize button appears to do nothing —
             // the exact bug `WindowControls.tsx` has to work around today.
             let _ = win.unmaximize();
-            let _ = win.set_size(tauri::PhysicalSize::new(g.w, g.h));
-            let _ = win.set_position(tauri::PhysicalPosition::new(g.x, g.y));
+            let _ = win.set_size(services::desktop_space::size(g.w, g.h));
+            let _ = win.set_position(services::desktop_space::position(g.x, g.y));
             if g.maximized {
                 let _ = win.maximize();
             }
@@ -1011,7 +1016,13 @@ pub fn run() {
             // The main window is built here, not by Tauri from the config,
             // so it gets the new-window gate (`create_main_window`). Before
             // anything below looks it up.
+            #[cfg(target_os = "macos")]
+            platform::macos_window::disable_automatic_tabbing();
             create_main_window(_app)?;
+            #[cfg(target_os = "macos")]
+            prevent_app_nap();
+            #[cfg(target_os = "macos")]
+            commands::dropped_files::watch_drops(_app.handle());
             // First: converted commands and services read their `CoreCtx`
             // from here, and `rt::spawn` needs Tauri's runtime installed.
             let core = tauri_host::install(_app.handle(), core_state);
@@ -1217,8 +1228,9 @@ pub fn run() {
             services::agent_auth::start();
             // Moves a fenced Copilot's `/login` token out of its private config
             // into the keyring, for every later fenced Copilot tab (the fence
-            // hides the keyring Copilot would use). Linux only, like the fence.
-            #[cfg(target_os = "linux")]
+            // hides the keyring Copilot would use, and macOS's follows the
+            // scope's home). Not on Windows, which has no fence.
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             services::copilot_auth::start();
             // Remove project containers a previous run left behind (a crash
             // skips the exit teardown). Off-thread: docker may be slow or
@@ -1872,6 +1884,8 @@ pub fn run() {
             commands::printing::print_set_enabled,
             commands::printing::print_test_page,
             commands::print_native::print_pdf_native,
+            commands::print_html::print_html_native,
+            commands::dropped_files::take_dropped_paths,
             commands::print_mcp::print_mcp_requests,
             commands::print_mcp::print_mcp_pdf,
             commands::print_mcp::print_mcp_decide,

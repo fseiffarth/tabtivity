@@ -45,7 +45,7 @@ import { registerTerminal, unregisterTerminal } from "../../lib/terminal/termina
 // Aliased: the component has its own `copyText` (a link copy with its toast).
 import { copyText as writeClipboard, readClipboardText } from "../../lib/terminal/copyText";
 import { deliverDrop, insertIntoReader, pasteClipboardImage } from "../../lib/terminal/terminalDrop";
-import { isExternalFileDrag, parseDroppedFiles } from "../../lib/files/droppedFiles";
+import { isExternalFileDrag, readDroppedFiles } from "../../lib/files/droppedFiles";
 import { isServerClient } from "../../lib/transport/linkState";
 import { clearPtyInput, writePtyInput } from "../../lib/terminal/terminalInput";
 import { registerScheduledAgentInput } from "../../lib/agents/scheduledAgentInput";
@@ -2836,16 +2836,12 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
     const onDrop = (e: DragEvent) => {
       setDropActive(false);
       if (!e.dataTransfer) return;
-      const files = parseDroppedFiles(e.dataTransfer);
-      if (files.length === 0) {
-        if (Array.from(e.dataTransfer.types ?? []).includes("Files")) {
-          e.preventDefault();
-          toast(isServerClient() ? "terminal.drop.browser" : "terminal.drop.noPath");
-        }
-        return;
-      }
+      const dropped = readDroppedFiles(e.dataTransfer);
+      if (!dropped) return;
       e.preventDefault();
-      void deliverDrop(id, files, agentPane).then(({ text, error }) => {
+      void dropped.then(async (files) => {
+        if (files.length === 0) return toast(isServerClient() ? "terminal.drop.browser" : "terminal.drop.noPath");
+        const { text, error } = await deliverDrop(id, files, agentPane);
         if (text && !(readerOnRef.current && insertIntoReader(id, text))) {
           termRef.current?.paste(text);
           termRef.current?.focus();

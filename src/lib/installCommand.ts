@@ -24,6 +24,16 @@ export function withHomebrew(command: string): string {
  *  system's own dialog, so no Homebrew is needed for it (2442t). */
 export const MAC_GIT_INSTALL = "xcode-select --install";
 
+/** `command` for a Mac that may have no Command Line Tools: asks for them when
+ *  no developer folder holds a git, shows `note`, waits until Apple's installer
+ *  is done, then runs `command`. Ctrl+C ends the wait and the line. Runs in zsh
+ *  and in the Mac's bash 3.2, typed: no `!`, which bash would expand. */
+export function withCommandLineTools(command: string, note: string): string {
+  const quoted = `'${note.replace(/'/g, `'\\''`)}'`;
+  const ready = 'clt() { d=$(xcode-select -p 2>/dev/null) && [ -x "$d/usr/bin/git" ]; }';
+  return `${ready}; { clt || { ${MAC_GIT_INSTALL}; echo ${quoted}; until clt; do sleep 3; done; }; } && ${command}`;
+}
+
 /** Installs tmux, which persistent local terminals and phone terminals run in
  *  (2442r). A Mac ships without it. */
 export const TMUX_INSTALL_CMD = IS_HOST_MAC ? withHomebrew("brew install tmux") : "sudo apt-get install -y tmux";
@@ -158,6 +168,15 @@ export const NODE_INSTALL: Record<
     shellKind: "default",
   },
 };
+
+/** {@link NODE_INSTALL} for `os` as it is run: on a Mac nvm stops without the
+ *  Command Line Tools, so the line gets those first. */
+export function nodeInstall(os: keyof typeof NODE_INSTALL, t: (key: TranslationKey) => string) {
+  const install = NODE_INSTALL[os];
+  if (os !== "macos") return install;
+  return { ...install, command: withCommandLineTools(install.command, t("install.macToolsWait")) };
+}
+
 export const NODE_DOWNLOAD_URL = "https://nodejs.org/en/download";
 
 /** Backend `NodeRuntimeStatus` (`node_runtime_status`). */

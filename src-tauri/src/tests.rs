@@ -48,6 +48,20 @@ fn every_window_config_starts_hidden() {
     }
 }
 
+/// WebKit suspends a hidden or minimised window's page after about five
+/// minutes; the main window's page runs scheduled prompts, auto-continue and
+/// the phone's requests. Read through Tauri's own type, so a key it stops
+/// knowing fails here.
+#[cfg(feature = "desktop")]
+#[test]
+fn the_macos_main_window_is_never_throttled_in_the_background() {
+    use tauri::utils::config::{BackgroundThrottlingPolicy, WindowConfig};
+    let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.macos.conf.json")).unwrap();
+    let windows: Vec<WindowConfig> = serde_json::from_value(conf["app"]["windows"].clone()).unwrap();
+    let main = windows.iter().find(|w| w.label == services::window_service::MAIN_WINDOW_LABEL).unwrap();
+    assert_eq!(main.background_throttling, Some(BackgroundThrottlingPolicy::Disabled));
+}
+
 #[test]
 fn macos_menu_never_offers_close_window_and_keeps_edit() {
     let plan = macos_menu_plan();

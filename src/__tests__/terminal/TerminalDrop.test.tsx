@@ -166,4 +166,19 @@ describe("TerminalView — files dropped from the file manager", () => {
     expect(pasted).toEqual([]);
     expect(useProjectsStore.getState().switchToast).toBeTruthy();
   });
+
+  it("a drop that names no path types nothing and says why", async () => {
+    invoke.mockResolvedValue(undefined);
+    let host: HTMLElement | null = null;
+    await act(async () => {
+      host = render(<TerminalView id="p:drop" cmd="claude" cwd="/p" visible focused />).container;
+    });
+    const drop = fileDrop("drop", "", [{ name: "a.png", size: 1 }]);
+    await act(async () => {
+      host!.firstElementChild!.dispatchEvent(drop);
+    });
+    expect(drop.defaultPrevented).toBe(true);
+    expect(invoke.mock.calls.some((c) => c[0] === "pty_drop_files")).toBe(false);
+    expect(useProjectsStore.getState().switchToast).toBeTruthy();
+  });
 });

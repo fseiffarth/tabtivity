@@ -1295,9 +1295,8 @@ export interface Settings {
 }
 
 /**
- * The main window's geometry in PHYSICAL desktop px — the canonical cross-window
- * space (`src/lib/window/coords.ts`), which is also what `outerPosition`/`outerSize`
- * report and what `setPosition`/`setSize` consume.
+ * The main window's geometry in PHYSICAL desktop px (points on macOS) — the
+ * canonical cross-window space (`src/lib/window/coords.ts`).
  *
  * `x`/`y`/`w`/`h` is the *restore* (non-maximized) rect: while the window is
  * maximized the rect is left alone and only `maximized` flips, so un-maximizing

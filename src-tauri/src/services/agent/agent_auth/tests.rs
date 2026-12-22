@@ -1,3 +1,4 @@
+use super::file_store_env::fence_env_on;
 use super::*;
 
 fn store_of(state: &Path, cli: &str, rel: &'static str) -> PathBuf {
@@ -1303,6 +1304,71 @@ fn fence_env_is_per_cli_and_never_overrides_the_users_value() {
     assert!(fence_env("claude").is_empty());
 }
 
+/// The login keychain follows `$HOME` on macOS alone; elsewhere these CLIs
+/// keep the store they had.
+#[test]
+fn antigravity_and_cursor_are_told_to_use_their_file_on_macos_only() {
+    use crate::paths::OsKind;
+    assert_eq!(fence_env_on(OsKind::Macos, "agy"), &[("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "true")]);
+    assert_eq!(fence_env_on(OsKind::Macos, "cursor-agent"), &[("AGENT_CLI_CREDENTIAL_STORE", "file")]);
+    for os in [OsKind::Unix, OsKind::Windows] {
+        assert!(fence_env_on(os, "agy").is_empty() && fence_env_on(os, "cursor-agent").is_empty());
+    }
+    assert_eq!(fence_env_on(OsKind::Unix, "goose"), fence_env_on(OsKind::Macos, "goose"));
+}
+
+/// Cursor's login file, wherever this OS has it: a sign-in in one project is a
+/// sign-in in every other, Sign out undoes it, and the user's own is imported.
+#[test]
+fn a_cursor_login_reaches_every_scope() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, user) = (tmp.path().join("state"), tmp.path().join("user"));
+    let rel = if cfg!(target_os = "macos") {
+        ".cursor/auth.json"
+    } else if cfg!(windows) {
+        "AppData/Roaming/Cursor/auth.json"
+    } else {
+        ".config/cursor/auth.json"
+    };
+    let a = crate::services::agent_home::scope_home_in(&state, "a");
+    let b = crate::services::agent_home::scope_home_in(&state, "b");
+    std::fs::create_dir_all(&b).unwrap();
+    for (home, body) in [(&a, "{\"accessToken\":\"a\"}"), (&user, "{\"accessToken\":\"u\"}")] {
+        std::fs::create_dir_all(home.join(rel).parent().unwrap()).unwrap();
+        std::fs::write(home.join(rel), body).unwrap();
+    }
+    reconcile_all_in(&state);
+    assert_eq!(std::fs::read(b.join(rel)).unwrap(), std::fs::read(a.join(rel)).unwrap());
+    assert!(signed_in_in(&state, "cursor-agent"));
+    sign_out_in(&state, "cursor-agent").unwrap();
+    assert!(!a.join(rel).exists() && !b.join(rel).exists() && !signed_in_in(&state, "cursor-agent"));
+    assert_eq!(import_from_user_home_in(&state, &user, "cursor-agent"), Ok(1));
+    assert_eq!(std::fs::read(b.join(rel)).unwrap(), std::fs::read(user.join(rel)).unwrap());
+}
+
+/// macOS: `agy` told to use its file store keeps the token in one of two files,
+/// and the flag file that picks the second is no login by itself.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_antigravity_file_login_reaches_every_scope() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path();
+    let dir = ".gemini/antigravity-cli";
+    let a = crate::services::agent_home::scope_home_in(state, "a");
+    let b = crate::services::agent_home::scope_home_in(state, "b");
+    std::fs::create_dir_all(a.join(dir)).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    let flag = format!("{dir}/antigravity-oauth-token-unified-session");
+    let token = format!("{dir}/antigravity-oauth-token-unified");
+    std::fs::write(a.join(&flag), b"").unwrap();
+    reconcile_all_in(state);
+    assert!(!signed_in_in(state, "antigravity"));
+    std::fs::write(a.join(&token), b"{}").unwrap();
+    reconcile_all_in(state);
+    assert!(signed_in_in(state, "antigravity"));
+    assert!(b.join(&flag).is_file() && b.join(&token).is_file());
+}
+
 /// A Claude login as its credentials file holds it, with made-up tokens.
 fn claude_login(tag: &str) -> String {
     format!(r#"{{"claudeAiOauth":{{"accessToken":"at-{tag}","refreshToken":"rt-{tag}","expiresAt":1}}}}"#)
@@ -1455,11 +1521,11 @@ fn a_login_marker_is_shared_by_presence_only() {
     assert!(a.join(rel).is_file());
 }
 
-/// Antigravity off Linux keeps its token in the OS credential store and reads
+/// Antigravity on Windows keeps its token in the Credential Manager and reads
 /// it only where `~/.gemini/antigravity-unified-session` exists: a sign-in in
 /// one project's home is a sign-in in every other, the Agents view says so,
 /// Sign out undoes it, and a user's own signed-in `agy` imports it.
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
 #[test]
 fn an_antigravity_keyring_login_reaches_every_scope() {
     let tmp = tempfile::tempdir().unwrap();

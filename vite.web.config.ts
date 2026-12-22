@@ -33,10 +33,11 @@ export default defineConfig({
   clearScreen: false,
   resolve: {
     alias: [
-      // Same reason as vite.config.ts: pdfjs-dist exposes only `main`.
+      // Same reasons as vite.config.ts: pdfjs-dist exposes only `main`, and
+      // the legacy build carries the polyfills.
       {
         find: /^pdfjs-dist$/,
-        replacement: fileURLToPath(new URL("./node_modules/pdfjs-dist/build/pdf.mjs", import.meta.url)),
+        replacement: fileURLToPath(new URL("./node_modules/pdfjs-dist/legacy/build/pdf.mjs", import.meta.url)),
       },
     ],
   },

@@ -13466,6 +13466,7 @@ export const dict: Dict = {
   "pill.moveHere": "Déplacer ici",
   "pill.moveLocalFolderName": "Nom du dossier local",
   "install.nodeTabLabel": "Installer Node.js (npm)",
+  "install.macToolsWait": "Cliquez sur « Installer » dans la fenêtre d’Apple. La suite démarre une fois les outils installés.",
   "install.ollamaTabLabel": "Installer Ollama",
   "install.agentTabLabel": "Installer {label}",
   "install.removeTabLabel": "Supprimer {label}",

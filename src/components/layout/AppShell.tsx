@@ -16,6 +16,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { PLATFORM } from "../../lib/window/dragPlatform";
 import { nextWindowState } from "../../lib/window/windowState";
+import { windowRect } from "../../lib/window/coords";
 import { noteAgentSessionStart, noteAgentTurn, notePtyOutput, startActivityTicks, useActivityStore } from "../../stores/activity";
 import { onAnyTerminalOutput } from "../../lib/terminal/terminalBus";
 import { noteActivityDigests, type ActivityDigest } from "../../lib/terminal/activityDigests";
@@ -297,19 +298,10 @@ async function saveWindowGeometry(): Promise<void> {
   // macOS's startup fullscreen, or the user's F11 / fullscreen-button mode
   // (`lib/window/fullscreenMode`), whose own write this read reflects.
   if (await win.isFullscreen()) return;
-  const [pos, size, maximized] = await Promise.all([
-    win.outerPosition(),
-    win.outerSize(),
-    win.isMaximized(),
-  ]);
-  // outerPosition/outerSize are already PHYSICAL px, which is what the backend
-  // consumes — nothing is converted anywhere along this path (src/lib/window/coords.ts).
+  // In the space the backend places windows in (src/lib/window/coords.ts).
+  const [rect, maximized] = await Promise.all([windowRect(win, "outer"), win.isMaximized()]);
   const store = useSettingsStore.getState();
-  const next = nextWindowState(
-    store.settings?.window_state,
-    { x: pos.x, y: pos.y, w: size.width, h: size.height },
-    maximized,
-  );
+  const next = nextWindowState(store.settings?.window_state, rect, maximized);
   if (next) await store.saveWindowState(next);
 }
 

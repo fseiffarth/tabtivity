@@ -34,7 +34,7 @@ use super::{
     auth::AuthStore,
     chat_changes,
     chat_uncommitted,
-    config::{verify_tailscale_serve, HostConfig},
+    config::{recheck_tailscale_serve, verify_tailscale_serve, HostConfig},
     deadline,
     deck,
     diverged,
@@ -10507,11 +10507,11 @@ pub async fn run_with(config: HostConfig, listen: Listen) -> Result<(), String> 
         let publisher_origin = config.origin.clone();
         let publisher_failure = serve_failure.clone();
         tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(30));
+            let (mut interval, mut late) = (tokio::time::interval(Duration::from_secs(30)), 0);
             interval.tick().await;
             loop {
                 interval.tick().await;
-                if let Err(error) = verify_tailscale_serve(&publisher_origin, port) {
+                if let Err(error) = recheck_tailscale_serve(&publisher_origin, port, &mut late) {
                     *publisher_failure.lock_ok() = Some(error);
                     let _ = publisher_shutdown.send(true);
                     break;

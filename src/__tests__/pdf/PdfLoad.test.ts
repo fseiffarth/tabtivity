@@ -104,6 +104,17 @@ describe("BundledPdfData (the standard fonts pdf.js asks for)", () => {
   });
 });
 
+describe("the bundled pdf.js build", () => {
+  it("is the legacy one for the main module and the worker, in every bundle", () => {
+    // The modern build has no polyfills for WebKit older than Safari 26.2.
+    const read = (path: string): string => readFileSync(path, "utf8");
+    for (const config of ["vite.config.ts", "vite.web.config.ts"]) {
+      expect(read(config), config).toContain('"./node_modules/pdfjs-dist/legacy/build/pdf.mjs"');
+    }
+    expect(read("src/lib/viewers/pdfLoad.ts")).toContain('"pdfjs-dist/legacy/build/pdf.worker.min.mjs?url"');
+  });
+});
+
 describe("loadPdf on a caller's worker", () => {
   it("hands the worker to pdf.js", async () => {
     const worker = { id: "w" };

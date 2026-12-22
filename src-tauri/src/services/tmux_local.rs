@@ -601,6 +601,10 @@ fn local_tmux_args_on_end(
     let pairs = session_env_pairs(env);
     let mut args: Vec<String> = socket;
     args.extend([
+        // UTF-8 whatever the locale: the client draws on the app's own xterm,
+        // which is always UTF-8, and without a UTF-8 `LANG` (an app started
+        // from Finder, `LANG=C` on Linux) tmux prints `_` for `✓` and `ü`.
+        "-u".into(),
         "set-option".into(),
         "-g".into(),
         "history-limit".into(),
