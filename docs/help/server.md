@@ -63,6 +63,20 @@ to an account, and pairs the browser or phone like an invite code would. The
 administrator sets it up with `oidc-set` and links people with `user-oidc NAME
 --sub <their id>`.
 
+## The phone app on a server
+
+On a server your own daemon answers the phone app: there is no window to keep
+open. Alerts, mail, calendar and to-do work as they do with a computer, with
+the same three mail switches, and a section the administrator switched off is
+not shown. From the phone you can archive and restore tabs, resume an earlier
+chat of a tab, move a Claude or Codex tab between a project's worktrees, start
+an agent in a worktree and open a CLI's sign-in tab. Reminders also reach you
+when an agent asks something or finishes while no phone is looking at its tab.
+
+Not offered there: the assistant, the presenter clicker, the Diverged list,
+moving a tab to another machine, and starting a tab with a local model, a
+start mode or a stored API key.
+
 ## The desktop app as a client
 
 **Settings → Remote & mobile → Mobile → Connect to a server**: the server's

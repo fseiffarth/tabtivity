@@ -790,7 +790,7 @@ pub fn session_file(state_dir: &Path, raw_id: &str) -> std::path::PathBuf {
 /// Start the tab the owner just minted, detached. A refused or failed launch
 /// takes the record back out of the session file, so a tab that never ran is
 /// not left for a window to restore.
-async fn launch_minted(state_dir: &Path, path: &Path, raw_id: &str, tab: &TabEntry, launch: &HeadlessLaunch) -> Result<(), CreateRefusal> {
+pub(super) async fn launch_minted(state_dir: &Path, path: &Path, raw_id: &str, tab: &TabEntry, launch: &HeadlessLaunch) -> Result<(), CreateRefusal> {
     let launched = match launch_options(state_dir, raw_id, tab) {
         Ok(options) => launch(options).await.map_err(CreateRefusal::LaunchFailed),
         Err(NotAttachable) => Err(CreateRefusal::NotAttachable),
@@ -851,7 +851,7 @@ async fn create_chat(
 /// one at launch (Claude, Gemini), `--session-id`. The owner mints the id,
 /// the tmux name and the schedule binding (`workspace::create_tab_in`); the
 /// key is re-minted by every window that loads it.
-fn tab_record(kind: &CreateTabKind, agent: Option<&AgentChoice>, cwd: &Path, request_hash: &str) -> TabEntry {
+pub(super) fn tab_record(kind: &CreateTabKind, agent: Option<&AgentChoice>, cwd: &Path, request_hash: &str) -> TabEntry {
     let mut extra: HashMap<String, serde_json::Value> = HashMap::new();
     let (label, cmd, session_id) = match (kind, agent) {
         (CreateTabKind::Agent, Some(agent)) => {
