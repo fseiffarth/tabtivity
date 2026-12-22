@@ -73,6 +73,7 @@ import {
   type WindowFrame,
 } from "../../lib/window/coords";
 import { dragPlatform } from "../../lib/window/dragPlatform";
+import { settleSeen } from "../../lib/window/dropCover";
 import { useLocalSessionsAvailable } from "../../lib/terminal/localSessions";
 import { restoreProjectScope, useProjectsStore } from "../../stores/projects";
 import { BOX_SCOPE_PREFIX, boxFolderOfScope, restoreBoxScope, useBoxesStore } from "../../stores/boxes";
@@ -919,9 +920,8 @@ function CenterPanelImpl() {
         }
         const inMain =
           px >= 0 && py >= 0 && px <= window.innerWidth && py <= window.innerHeight;
-        // The sibling popout under the final cursor (null if none / it's the source).
-        const sibling = siblingAt(phys);
-        settle({
+        const sibling = siblingAt(phys); // null: none, or the source popout
+        settleSeen(win.label, sibling?.label, d, () => session, settle, {
           cancelled: ev.payload.cancelled,
           shift: ev.payload.shift ?? false,
           inMain,

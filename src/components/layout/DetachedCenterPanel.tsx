@@ -1902,7 +1902,8 @@ export function DetachedCenterPanel({
           the popout was split; an outer frame keeps them pinned. The empty strip
           is a drag handle for moving / docking the whole window. */}
       <div
-        className="detached-titlebar detached-drag-handle"
+        // macOS: the traffic lights lie over the left end, as on the main header.
+        className={`detached-titlebar detached-drag-handle${PLATFORM === "macos" ? " is-mac" : ""}`}
         onPointerDown={onTitlebarPointerDown}
         onContextMenu={(e) => openNameMenu(e)}
       >

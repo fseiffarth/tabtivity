@@ -28,6 +28,7 @@ export function startBoundsStream(
     | "onResized"
     | "isVisible"
     | "isMinimized"
+    | "isFullscreen"
   >,
   emitBounds: (bounds: StreamedBounds) => void,
   debounceMs = 300,
@@ -56,7 +57,10 @@ export function startBoundsStream(
     // that would move the popout on the next launch, so a flush is only taken
     // while the window is actually visible.
     void Promise.all([detachedWindowVisible(win), desktopCoordinatesSupported()])
-      .then(([visible, coordinates]) => {
+      .then(async ([visible, coordinates]) => {
+        // macOS's green button makes a fullscreen Space without the mode
+        // record above. The exit's last events arrive windowed and flush again.
+        if (isMacApp() && (await win.isFullscreen())) return;
         if (!visible || cancelled || !pos || !size) return;
         // Native Wayland: the backend holds a popout fullscreen on its target
         // screen while it places it, and the resize events of that hold carry

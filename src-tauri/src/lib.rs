@@ -661,10 +661,7 @@ fn restore_main_window(app: &tauri::App) {
     // the window UNMOVABLE — KWin refuses the `_NET_WM_MOVERESIZE` that
     // `startDragging` sends, so the header title-bar drag silently no-ops. A
     // maximized window fills the monitor identically yet stays draggable and
-    // edge-snappable, so that is what Tabtivity uses instead. macOS is excluded: real
-    // fullscreen (its own Space) is the platform-expected behaviour there, and
-    // `AppShell.tsx` opts into it explicitly after load.
-    #[cfg(not(target_os = "macos"))]
+    // edge-snappable, so that is what Tabtivity uses instead, on macOS too.
     let _ = win.set_fullscreen(false);
 
     let saved = storage::read_json::<schema::Settings>(&storage::settings_path())
@@ -699,7 +696,6 @@ fn restore_main_window(app: &tauri::App) {
             // undocked-external-display case). Fall back to the configured default
             // and re-assert it, in case the WM dropped the `maximized` hint at map
             // time.
-            #[cfg(not(target_os = "macos"))]
             let _ = win.maximize();
         }
     }
@@ -2325,6 +2321,11 @@ pub fn run() {
         .build(context)
         .expect("error while building tauri application")
         .run(|_app, event| {
+            // Every window minimised: a Dock click does nothing by itself.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { has_visible_windows: false, .. } = event {
+                platform::macos_window::reveal_main(_app);
+            }
             // A detached popout can die WITHOUT going through `attach_subwindow`
             // (seed-timeout self-destroy, last-tab close, the WM-close safety
             // net in DetachedApp). Free its registry footprint — display number

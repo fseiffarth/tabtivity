@@ -20,6 +20,19 @@ pub fn disable_automatic_tabbing() {
     }
 }
 
+/// The Dock icon was clicked with no window on screen (all minimised): bring
+/// the main window back.
+pub fn reveal_main(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let label = crate::services::window_service::MAIN_WINDOW_LABEL;
+    let Some(win) = app.get_webview_window(label) else {
+        return;
+    };
+    let _ = win.unminimize();
+    let _ = win.show();
+    let _ = win.set_focus();
+}
+
 /// A window on its way out of fullscreen.
 pub struct FullscreenExit {
     done: Receiver<()>,

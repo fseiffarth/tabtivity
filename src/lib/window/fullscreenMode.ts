@@ -60,7 +60,7 @@ export async function leaveWindowFullscreen(): Promise<void> {
 export async function toggleWindowFullscreen(): Promise<void> {
   const win = getCurrentWindow();
   // `isFullscreen()` answers tao's cache of the last `set_fullscreen`, which is
-  // this toggle's own last write — or macOS's startup fullscreen and a talk's,
+  // this toggle's own last write — or macOS's green button and a talk's,
   // both of which the user expects F11 to leave. Only if the read fails does
   // the record decide.
   const was = await win.isFullscreen().catch(() => useFullscreenMode.getState().on);

@@ -14,7 +14,6 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { message } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { PLATFORM } from "../../lib/window/dragPlatform";
 import { nextWindowState } from "../../lib/window/windowState";
 import { windowRect } from "../../lib/window/coords";
 import { noteAgentSessionStart, noteAgentTurn, notePtyOutput, startActivityTicks, useActivityStore } from "../../stores/activity";
@@ -296,7 +295,7 @@ function StartupSplash({ ready }: { ready: boolean }) {
 async function saveWindowGeometry(): Promise<void> {
   const win = getCurrentWindow();
   // A fullscreen window's rect is just the monitor, not a restore geometry —
-  // macOS's startup fullscreen, or the user's F11 / fullscreen-button mode
+  // the user's F11 / fullscreen-button mode or macOS's green button
   // (`lib/window/fullscreenMode`), whose own write this read reflects.
   if (await win.isFullscreen()) return;
   // In the space the backend places windows in (src/lib/window/coords.ts).
@@ -456,24 +455,14 @@ export function AppShell() {
     // owned ENTIRELY by the backend now (`restore_main_window` in lib.rs), which
     // reapplies the rect saved by the effect below before the window is ever shown.
     // Nothing may be re-asserted from here: a `maximize()` fired after load would
-    // land on top of a restore onto the secondary monitor and undo it.
-    //
-    // macOS is the exception and stays here: real fullscreen (its own Space) is the
-    // platform-expected behavior, and the system traffic-light controls keep the
-    // window manageable. Linux must never follow suit — a window the WM has put into
-    // fullscreen keeps `_NET_WM_STATE_FULLSCREEN`, which under KWin wins over
-    // MAXIMIZED and makes the window UNMOVABLE (KWin refuses the
-    // `_NET_WM_MOVERESIZE` that `startDragging` sends, so the header title-bar drag
-    // silently no-ops). See the matching note in `restore_main_window`.
-    if (PLATFORM === "macos") {
-      getCurrentWindow().setFullscreen(true).catch(() => {});
-    }
+    // land on top of a restore onto the secondary monitor and undo it. Nor a
+    // fullscreen, on any platform: it is the user's to choose.
   }, [loadSettings, loadProjects]);
 
   // WebKitGTK doesn't reliably fire DOM 'resize' / ResizeObserver for OS-level
-  // window size changes — notably the startup fullscreen transition, which on a
-  // larger screen jumps the window from its 1400x900 config size to the full
-  // monitor, and switching the window to a differently-sized monitor. Terminals
+  // window size changes — a fullscreen transition, which on a larger screen
+  // jumps the window to the full monitor, or a switch to a differently-sized
+  // monitor. Terminals
   // (and other panes) refit off the DOM 'resize' event, so without this they
   // open at the pre-fullscreen size and never refit. Bridge Tauri's reliable
   // window events into a DOM resize event:

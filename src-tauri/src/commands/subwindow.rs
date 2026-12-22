@@ -395,6 +395,7 @@ pub async fn detach_subwindow(
     // scale != 1.0 display, which is why detach worked on the scale-1.0 Linux dev
     // box but spawned an invisible, off-screen window on scaled Windows (#42).
     builder = builder.inner_size(900.0, 640.0);
+    builder = platform_fit::mac_chrome(builder);
     if respawn {
         builder = builder.focused(false);
     }
@@ -1528,8 +1529,15 @@ pub fn hide_detached_windows(
         let Some(win) = app.get_webview_window(label) else {
             continue;
         };
-        let visible = win.is_visible().unwrap_or(false);
-        let minimized = visible && win.is_minimized().unwrap_or(false);
+        // Still leaving fullscreen from the last park: it reads windowed.
+        if crate::platform::macos_hide::hide_pending(label) {
+            continue;
+        }
+        let (visible, minimized) = platform_fit::park_visibility(
+            win.is_visible().unwrap_or(false),
+            win.is_minimized().unwrap_or(false),
+            cfg!(target_os = "macos"),
+        );
         let reading = ParkReading {
             visible,
             minimized,
@@ -1544,7 +1552,7 @@ pub fn hide_detached_windows(
             },
         };
         record_park(&mut win_registry.lock_ok(), label, reading);
-        let _ = win.hide();
+        platform_fit::park_hide(app, &win, label);
     }
 }
 
@@ -1638,6 +1646,7 @@ pub fn show_detached_windows(
         arm_main_focus_guard(app);
     }
     for label in labels {
+        crate::platform::macos_hide::cancel_pending_hide(label);
         let Some(win) = app.get_webview_window(label) else {
             continue;
         };
@@ -2580,15 +2589,20 @@ pub fn desktop_coordinates_supported() -> bool {
 /// for the Wayland session; assuming that popout is on top steals local drops.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub fn detached_window_frontmost(
+    app: AppHandle,
     win_registry: State<'_, WindowRegistryState>,
     registry_id: String,
-) -> bool {
+    cover_source: Option<String>,
+) -> serde_json::Value {
     let wid = win_registry
         .lock_ok()
         .windows
         .get(&registry_id)
         .and_then(|w| w.window_id);
-    match wid {
+    if let Some(source) = cover_source {
+        return platform_fit::cover_reply(&app, &win_registry, &registry_id, &source);
+    }
+    serde_json::Value::Bool(match wid {
         None => false,
         Some(wid) => {
             #[cfg(target_os = "linux")]
@@ -2618,7 +2632,7 @@ pub fn detached_window_frontmost(
                 false
             }
         }
-    }
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -2664,6 +2678,8 @@ fn resolve_detached_window_id(app: &AppHandle, label: &str, _title: &str) -> Opt
 fn resolve_detached_window_id(_app: &AppHandle, _label: &str, _title: &str) -> Option<u64> {
     None
 }
+
+mod platform_fit;
 
 #[cfg(test)]
 mod tests {

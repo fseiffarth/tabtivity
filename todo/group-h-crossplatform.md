@@ -1225,8 +1225,9 @@ Open gaps that are *not* decided: item 2442 (audit of 2026-11-12).
         - [ ] ❌ Doesn't work on Windows
         - [ ] ✅ Works on macOS
         - [ ] ❌ Doesn't work on macOS
-    - [ ] **2442u — the main window is forced fullscreen at every launch.**
-      Deferred in 32z ("fullscreen restore") as a product decision.
+    - [x] **2442u — the main window is forced fullscreen at every launch.**
+      Removed 2026-12-22 (user's decision): it opens where it was left, else
+      maximised, as elsewhere. ⚠️ never run on a Mac.
     - [ ] **2442v — the phone sidecar is the bundle's executable copied out**
       *(likely)*. May fail signature validation on arm64. Check on a Mac; if
       it fails, point the launchd plist into the bundle.

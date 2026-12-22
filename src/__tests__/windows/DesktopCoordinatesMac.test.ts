@@ -97,6 +97,7 @@ it("streams a popout's rect from the window, not from payloads of two scales", a
     {
       ...(win(1, [1500, 50, 800, 600]) as object),
       isVisible: async () => true,
+      isFullscreen: async () => false,
       isMinimized: async () => false,
       onMoved: async (h: typeof moved) => {
         moved = h;

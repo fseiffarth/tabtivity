@@ -11,8 +11,9 @@
  * After a PDF it also offers Back to fullscreen (`lib/viewers/pdfPresent`).
  *
  * Raising and lifting also set the window's OS capture protection
- * (`privacy_curtain_set`: black in any capture on Windows/macOS, nothing on
- * Linux). The component is `components/layout/PrivacyCurtain`.
+ * (`privacy_curtain_set`: black in any capture on Windows; on macOS only in
+ * captures that honour it, which ScreenCaptureKit since macOS 15 does not;
+ * nothing on Linux). The component is `components/layout/PrivacyCurtain`.
  */
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";

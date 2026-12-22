@@ -549,6 +549,13 @@ pub fn frontmost_window_under_pointer() -> Option<u64> {
     super::macos_park::frontmost_at_point(&rects, x, y)
 }
 
+/// Whether window `id` is on screen: not minimised, hidden or in another Space.
+/// `None` when the window list cannot be read.
+pub fn window_on_screen(id: u64) -> Option<bool> {
+    let list = window_list();
+    (!list.is_empty()).then(|| list.iter().any(|w| w.id == id))
+}
+
 /// The `CGWindowID` of an `NSWindow*`, via its `windowNumber` property (the
 /// two are the same numbering). Used at startup to bind the MAIN window id for
 /// the structural parkable guard. Must be called on the main thread (AppKit
