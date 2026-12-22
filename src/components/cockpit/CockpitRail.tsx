@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import type { DecisionGroupId, Decisions } from "../../lib/cockpit/decisions";
 import type { RosterRow } from "../../lib/cockpit/roster";
 import { useT, type TranslationKey } from "../../lib/i18n";
+import { gitProposalLabel } from "../../lib/gitProposalLabel";
 import { useCockpitStore } from "../../stores/cockpit";
 import { useRootOverlayStore } from "../../stores/rootOverlay";
 import { GitPushProposalCard } from "../agents/GitPushMcp";
@@ -239,7 +240,7 @@ export function CockpitRail({
                   {items.push.map(({ projectId, proposal }) => (
                     <details key={proposal.id} className="cockpit-rail-fold">
                       <summary>
-                        {t("cockpit.rail.pushLine", { project: decisions.names[projectId] ?? projectId, branch: proposal.branch ?? proposal.tag ?? "…" })}
+                        {t("cockpit.rail.pushLine", { project: decisions.names[projectId] ?? projectId, branch: gitProposalLabel(t, proposal) || "…" })}
                       </summary>
                       <GitPushProposalCard proposal={proposal} />
                     </details>

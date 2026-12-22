@@ -74,6 +74,7 @@ import { AgentTabStopHost } from "./AgentTabStopHost";
 import { TabHelperRequestsHost } from "./TabHelperRequests";
 import { TabHelperHost } from "./TabHelperHost";
 import { TabMessagesHost } from "./TabMessagesHost";
+import { CiWatchWakeHost } from "./CiWatchWakeHost";
 import { TimerLeaseHost } from "./TimerLeaseHost";
 import { WorkspacePatchHost } from "./WorkspacePatchHost";
 import { CalDavConflictDialog } from "../calendar/CalDavConflictDialog";
@@ -1602,6 +1603,7 @@ export function AppShell() {
           <AgentScheduleHost />
           <AgentTabStopHost />
           <TabMessagesHost />
+          <CiWatchWakeHost />
       {/* The root console (Ctrl+Shift+R): the root scope as a floating subwindow
           instead of a scope to switch to, and the one overlay onto the root
           terminal — a one-click install (`runInstallInTab`) and a parked login

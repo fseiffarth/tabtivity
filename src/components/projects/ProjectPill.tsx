@@ -52,6 +52,7 @@ import { Dropdown } from "../common/Dropdown";
 import { FolderPickerDialog } from "../common/FolderPickerDialog";
 import { basename, dirname } from "../../lib/paths";
 import { AsyncConfirmDialog, useDialogs } from "../common/PromptDialogs";
+import { GitLaneMenuItems } from "./GitLaneMenuItems";
 import { RemoteConnMenu } from "../header/RemoteConnMenu";
 import { VmSettingsDialog } from "./VmSettingsDialog";
 import { usePillDragStore } from "../../stores/drag/pillDrag";
@@ -961,8 +962,7 @@ export function ProjectPill({
   const setProjectSandbox = useProjectsStore((s) => s.setProjectSandbox);
   const setProjectRemoteControl = useProjectsStore((s) => s.setProjectRemoteControl);
   const setProjectScheduleMcp = useProjectsStore((s) => s.setProjectScheduleMcp);
-  const setProjectGitPushMcp = useProjectsStore((s) => s.setProjectGitPushMcp);
-  const { confirmAction, showMessage, dialogs: pillDialogs } = useDialogs();
+  const { confirmAction, showMessage, chooseOption, dialogs: pillDialogs } = useDialogs();
   // "Box these (N)…" and "New box with ⟨project⟩…": the one name prompt, then in.
   const { quickCreateBox, dialogs: quickCreateDialogs } = useQuickCreateBox();
   const [agentFenceStatus, setAgentFenceStatus] = useState<AgentFenceStatus | null>(null);
@@ -2097,37 +2097,7 @@ export function ProjectPill({
               })}
               <UntestedTag id="scheduleMcp" />
             </button>
-            {!project.remote && (
-            <button
-              className="untested"
-              onClick={() => {
-                setContextMenu(null);
-                const levels = ["off", "propose", "apply"] as const;
-                const current = levels.indexOf(project.git_push_mcp?.level ?? "propose");
-                const next = levels[(current + 1) % levels.length];
-                // Apply lets an agent's push land with no card at all (the
-                // first push to a URL still asks): that step asks first.
-                void (async () => {
-                  if (next === "apply") {
-                    const ok = await confirmAction({
-                      title: t("gitPushMcp.confirmApplyTitle"),
-                      body: t("gitPushMcp.confirmApplyBody", { project: project.name }),
-                      confirmLabel: t("gitPushMcp.apply"),
-                      danger: true,
-                    });
-                    if (!ok) return;
-                  }
-                  await setProjectGitPushMcp(project.id, next);
-                })();
-              }}
-              title={t("gitPushMcp.menuTitle")}
-            >
-              {t("gitPushMcp.menuItem", {
-                level: t(`gitPushMcp.${project.git_push_mcp?.level ?? "propose"}`),
-              })}
-              <UntestedTag id="gitPushMcp" />
-            </button>
-            )}
+            {!project.remote && <GitLaneMenuItems project={project} onClose={() => setContextMenu(null)} confirmAction={confirmAction} chooseOption={chooseOption} showMessage={showMessage} />}
             {IS_HOST_LINUX && agentFenceInstallCommand(agentFenceStatus) && (
                 <button
                   className="untested"

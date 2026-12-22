@@ -2285,6 +2285,31 @@ same review widened gap 29 (#2520 here), gap 155 (#2523 and #2524 here, with
     components, `ImageAnnotator.tsx`, the Reader's file groups,
     `MobileBridgeHost.tsx`, and #2519's list. One reader, no second pass.
 
+### Agent pull requests and the CI autopilot (2026-12-22)
+
+Plan: `docs/git_lane_pr_plan.md`. Not run live.
+
+2527. **Agents open and comment on pull requests; "Fix CI while I'm away".**
+    `pr_create` / `pr_comment` cards, `ci_watch` and its fixed wake, the
+    per-project self-expiring switch.
+    - [ ] 🖐️ Manual test — with a token holding "Pull requests: Read and
+      write", ask a fenced agent for a PR into the default branch: the card
+      shows title, head → base, the whole text as plain text, commits and
+      files; **Open PR** opens it and **View on GitHub** shows the address and
+      asks. A comment on another author's PR waits on a card. Turn **Fix CI
+      while I'm away** on (pill menu or git bar), check the chip and its
+      expiry, let the agent push a feature branch and `ci_watch` it: no card
+      for the push, one fixed notice once the run has finished and the tab is
+      idle, the watch row kept afterwards. Turn it off: the watches drop.
+      - [ ] ✅ Works on Linux (X11)
+      - [ ] ❌ Doesn't work on Linux (X11)
+      - [ ] ✅ Works on Linux (Wayland)
+      - [ ] ❌ Doesn't work on Linux (Wayland)
+      - [ ] ✅ Works on Windows
+      - [ ] ❌ Doesn't work on Windows
+      - [ ] ✅ Works on macOS
+      - [ ] ❌ Doesn't work on macOS
+
 ### Safe for everyone — non-expert users (2026-09-24)
 
 Plan: `docs/safe_for_everyone_plan.md`. Goal: every "⚠️ yours" row in
