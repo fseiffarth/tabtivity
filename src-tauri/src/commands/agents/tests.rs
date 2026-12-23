@@ -157,11 +157,12 @@ fn usage_version_warmup_models_and_doctor_spawns_use_the_probe_fence() {
         &src[start..end]
     }
     let this = include_str!("../agents.rs");
+    let warmup = include_str!("warmup.rs");
     let registry = include_str!("../../services/agent/agent_registry.rs");
     let catalog = include_str!("../../services/agent/model_catalog.rs");
     let doctor = include_str!("../../services/agent/claude_doctor.rs");
     for (what, text) in [
-        ("agent_warmup", body(this, "pub async fn agent_warmup(")),
+        ("agent_warmup", body(warmup, "pub async fn agent_warmup(")),
         ("agent_usage", body(this, "pub async fn agent_usage(")),
         ("antigravity_login_check", body(this, "async fn antigravity_login_check(")),
         ("probe_agent_version", body(registry, "pub(crate) async fn probe_agent_version(")),
