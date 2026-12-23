@@ -58,8 +58,7 @@ import { useReaderCheckpoints } from "./ReaderCheckpoints";
 import { TerminalReaderFiles } from "./TerminalReaderFiles";
 import { MarkupHostTabContext } from "../embed/pdf/markupHostTab";
 import { stopKey, stopWouldRewind } from "../../../mobile-web/src/terminal/agentBusy";
-import { chatWhen, resumeChatWithToast } from "./TerminalReaderChats";
-import { chatPosition, RESUME_REREAD_MS, stepChat, useReaderChatsStore } from "../../lib/agents/agentChats";
+import { RESUME_REREAD_MS, useReaderChatsStore } from "../../lib/agents/agentChats";
 import { UntestedTag } from "../common/UntestedTag";
 import { editOffered, useMessageEdit, withoutTakenBack } from "../../../mobile-web/src/terminal/rewind/edit";
 import { ReaderAnswerFilesContext, ReaderWorkAlbums, useReaderAnswerFiles } from "./ReaderAnswerFiles";
@@ -95,6 +94,7 @@ import { useContinueOnToken, useReaderSignIn } from "./useReaderSignIn";
 import { useReaderSubagentFacts, useReaderSubagentStop } from "./useReaderSubagents";
 import { ReaderAgentMenus } from "./ReaderAgentMenus";
 import { useReaderFileList } from "./useReaderFileList";
+import { ReaderEarlierChatBar, ReaderEarlierChatFoot, useReaderEarlierChat } from "./ReaderEarlierChat";
 
 /** How long the screen must show something the Reader cannot read
  * (`ReaderLive.stray`) before the chat points at the terminal: a CLI starting
@@ -1098,23 +1098,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     return lines.length ? lines.join("\n") : undefined;
   })();
 
-  /** Where the earlier chat shown stands among the menu's, and the ways
-   * along them, back to the session and onto it in the tab. */
-  const chatAt = browsed ? chatPosition(browsed) : { index: -1, count: 0 };
-  const chatBack = () => useReaderChatsStore.getState().back(ptyId);
-  const chatStep = (delta: number) => {
-    const next = browsed && stepChat(browsed, delta);
-    if (!browsed || !next) return;
-    restoreScroll.current = null;
-    useReaderChatsStore.getState().browse(ptyId, next, browsed.list);
-  };
-  const [resumingChat, setResumingChat] = useState(false);
-  const resumeChat = () => {
-    if (!browsed || !tab || resumingChat || live.working) return;
-    setResumingChat(true);
-    void resumeChatWithToast(scope, tab, cwd, browsed.chat, t).finally(() => setResumingChat(false));
-  };
-  const resumeLabel = t(live.working ? "terminal.chats.resumeBusy" : "terminal.chats.resumeHint");
+  const earlierChat = useReaderEarlierChat({ ptyId, scope, tab, cwd, browsed, live, restoreScroll });
   /** The dock's "Answer in Chat": Chat, the keyboard on the question's rows
    * once they are drawn (its composer is locked, so focus would fall to the
    * page). */
@@ -1134,7 +1118,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     if (panelShown && !regionRef.current?.contains(target) && !streamHost.contains(target) && !dockHost.contains(target)) return;
     event.preventDefault();
     if (openStep) subagentUp();
-    else chatBack();
+    else earlierChat.chatBack();
   };
 
   const { readerFiles, readerLinks, readerShells } = useReaderFileList({
@@ -1184,28 +1168,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       tabIndex={browsed ? -1 : undefined}
       onKeyDown={onRegionKey}
     >
-      {browsed && !openStep && (
-        <nav className="terminal-reader-subagent-bar terminal-reader-chat-bar" aria-label={t("terminal.chats.earlier")}>
-          <button type="button" className="terminal-reader-subagent-nav" onClick={chatBack} aria-label={t("terminal.chats.back")} title={`${t("terminal.chats.back")} (Esc)`}>‹</button>
-          <div className="terminal-reader-subagent-title">
-            <small>
-              {t("terminal.chats.earlierWhen", { when: chatWhen(browsed.chat.updated, use24h, t("mobile.transcript.yesterday")) })}
-              {" "}<UntestedTag id="terminal.reader.chats" />
-            </small>
-            <strong title={browsed.chat.title}>{browsed.chat.title}</strong>
-          </div>
-          {chatAt.count > 1 && chatAt.index >= 0 && (
-            <div className="terminal-reader-subagent-steps">
-              <button type="button" className="terminal-reader-subagent-nav" disabled={chatAt.index <= 0} onClick={() => chatStep(-1)} aria-label={t("terminal.chats.newer")} title={t("terminal.chats.newer")}>‹</button>
-              <span>{t("mobile.subagent.position", { index: chatAt.index + 1, count: chatAt.count })}</span>
-              <button type="button" className="terminal-reader-subagent-nav" disabled={chatAt.index >= chatAt.count - 1} onClick={() => chatStep(1)} aria-label={t("terminal.chats.older")} title={t("terminal.chats.older")}>›</button>
-            </div>
-          )}
-          <button type="button" className="terminal-reader-chat-resume" disabled={!!live.working || resumingChat} onClick={resumeChat} title={resumeLabel}>
-            {t("terminal.chats.resume")}
-          </button>
-        </nav>
-      )}
+      {browsed && !openStep && <ReaderEarlierChatBar browsed={browsed} chat={earlierChat} live={live} use24h={use24h} />}
       {openStep ? (
         // Its siblings are the dock's pills: no ‹ n of m › here.
         <nav className="terminal-reader-subagent-bar" aria-label={subagentLabel}>
@@ -1592,15 +1555,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       {/* The dock: no box of its own (`display: contents`), only where a press
           or focus inside it engages it (`engageDock`). */}
       <div className="terminal-reader-dock" onPointerDown={engageOpenDock} onClick={engageOpenDock} onFocus={engageOpenDock} onBlur={leaveDock}>
-      {browsed ? (
-        <div className="terminal-reader-chat-foot" role="note">
-          <span>{t("terminal.chats.readOnly")}</span>
-          <button type="button" className="terminal-reader-earlier" onClick={chatBack}>{t("terminal.chats.back")}</button>
-          <button type="button" className="terminal-reader-chat-resume" disabled={!!live.working || resumingChat} onClick={resumeChat} title={resumeLabel}>
-            {t("terminal.chats.resumeHere")}
-          </button>
-        </div>
-      ) : <ReaderComposer
+      {browsed ? <ReaderEarlierChatFoot chat={earlierChat} live={live} /> : <ReaderComposer
         key={JSON.stringify([scope, tabKey])}
         scope={scope}
         tabKey={tabKey}
