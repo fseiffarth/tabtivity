@@ -347,7 +347,9 @@ browser token never names a transfer. Hidden names (`files::hidden`) are only
 counted. A failure crosses as a count, because the backend's sentences can name
 full paths. Three rules keep a stale phone from losing data:
 - **The window re-reads status before every act** and skips, and reports, any
-  file that no longer stands as the row offered it (`stillStands`). A read that
+  file that no longer stands as the row offered it (`stillStands`). A file whose
+  copy the act would end moved since the preview refuses the whole act
+  (`previewFingerprint`); the copy a take-a-side takes may have moved on. A read that
   fails or is out after 15 s refuses the act, and the preview before it, as
   `sync_failed`: only the list falls back to the last known rows. A deletion also
   meets `sync_apply_delete`'s own live premise.

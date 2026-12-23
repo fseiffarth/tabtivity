@@ -185,12 +185,12 @@ function blocked(projectId: string, op: MobileSyncOp): MobileSyncRefusal | undef
  * What a preview or a resolve bound itself to: the op, and for each named path
  * the row's `rowStamp` in the fresh status pass (a path with no row reads as
  * absent). The sidecar seals this into the phone's token at
- * preview and hands it back at resolve, where it is recomputed: a file that
- * changed, appeared or vanished between the two changes it, and the act is
- * refused. Order does not matter; the hash is over the sorted rows.
+ * preview and hands it back at resolve, where it is recomputed: a file whose
+ * copy the act would end changed, appeared or vanished between the two changes
+ * it, and the act is refused. A side taken may have moved on meanwhile. Order does not matter; the hash is over the sorted rows.
  */
 export function previewFingerprint(op: MobileSyncOp, paths: string[], status: Record<string, SyncEntryStatus>): string {
-  const rows = [...paths].sort().map((rel) => [rel, ...rowStamp(status[rel])]);
+  const rows = [...paths].sort().map((rel) => [rel, ...rowStamp(op, status[rel])]);
   return sha256Hex(JSON.stringify([op, rows]));
 }
 
@@ -233,8 +233,8 @@ export async function divergedResolve<Refusal>(projectId: string, op: MobileSync
   if (since) return since;
   if (!status) return UNREAD;
   // Everything but forgetting acts only on the rows the phone confirmed: the
-  // sidecar has checked its token, and the rows it vouched for must still be
-  // the ones on this side now.
+  // sidecar has checked its token, and what the act ends of the rows it vouched
+  // for must still be as it was.
   if (op !== "forget" && (!expect || previewFingerprint(op, paths, status) !== expect)) {
     return refusal("preview_stale", "The files changed since the preview");
   }

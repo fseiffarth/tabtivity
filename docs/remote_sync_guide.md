@@ -241,7 +241,7 @@ starts after it; the ones already in flight finish under their own 120 s and are
 reported, and the rest are not attempted. The tree then asks per file — *keep local* (force push), *take
 host* (pull), *skip* — and *skip all* drops the queue, leaving the files orange.
 After *keep local* or *take host* the copy about to be written over is looked at
-again (`useFileTreePushConflicts`): by the rule of 2.6 against the status as the
+again (`useFileTreePushConflicts`): by the same rule (2.6) against the status as the
 push left it, or, for a file the status does not compare (never synced, not
 selected), by its size and time (`sync_file_meta`) against those read when the
 question came up; a host copy missing there counts as gone only if the push
@@ -275,10 +275,14 @@ From the *± diverged* list or the row's context menu:
 Every take-a-side and delete above, one row's as well as "for all", is held to
 what its confirmation described (an upload never forces, so it needs no second
 look): after the yes, and again before the second half of a two-sided one, the
-status is read anew (`readStatus`) and only rows with the same state, times and
-per-side verdicts are touched (`splitByStanding` in `lib/remote/divergedRows.ts`,
-the rule the phone's preview receipt uses too). A row that moved is skipped and
-counted; a read that fails, does not reach the host or is out for two minutes
+status is read anew (`readStatus`) and only rows that still stand are touched
+(`splitByStanding` in `lib/remote/divergedRows.ts`). What must be unchanged is what
+the act ends (`rowStamp`, which the phone's preview receipt and the tree's push
+prompt use too): for a take-a-side the time and verdict of the copy **written
+over**, the mirror's for *take host*, the host's for *keep local*. The copy taken may
+have moved on, so a log the host keeps writing can be taken; it only has to be
+there. A delete needs the row whole: state, both times, both verdicts. A row that
+moved is skipped and counted; a read that fails, does not reach the host or is out for two minutes
 touches nothing in that half and is reported.
 
 A **file only the host holds** (*Find remote-only files*, `sync_scan_host_new`)

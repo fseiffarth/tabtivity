@@ -176,10 +176,15 @@ export function stillStands(op: DivergedOp, entry: SyncEntryStatus | undefined):
   }
 }
 
-/** What of a row a confirmation binds itself to: its state, both modification
- *  times, and which side left its recorded base (a copy that kept its time but
- *  not its size shows only there). Two equal stamps are the same row. */
-export function rowStamp(entry: SyncEntryStatus | undefined): (string | number | boolean | null)[] {
+/** What of a row a confirmation of `op` binds itself to. Taking a side ends one
+ *  copy, the one written over, so only that side is held: the copy taken may have
+ *  moved on (a log a job is writing) and goes as it is by then. Everything else
+ *  rests on both sides. A side is its modification time and whether it left its
+ *  recorded base (a copy that kept its time but not its size shows only there).
+ *  Two equal stamps are the same row to `op`. */
+export function rowStamp(op: DivergedOp, entry: SyncEntryStatus | undefined): (string | number | boolean | null)[] {
+  if (op === "pull") return entry ? [entry.localMtime, entry.localDiverged] : [null, null];
+  if (op === "push") return entry ? [entry.hostMtime, entry.hostDiverged] : [null, null];
   if (!entry) return [null, null, null, null, null];
   return [entry.state, entry.hostMtime, entry.localMtime, entry.hostDiverged, entry.localDiverged];
 }
@@ -192,11 +197,12 @@ export function hostUnread(entry: SyncEntryStatus | undefined): boolean {
 
 /**
  * The confirmed files, sorted by what a status read after the yes says of them:
- * `standing` are still the rows the confirmation was asked over (`before`),
- * `moved` changed on either side since, and `unchecked` are ones whose host copy
- * that read could not look at, which is no evidence of either. Only `standing`
- * may be acted on. A row `op` never fitted (taking a host copy that is gone)
- * stands as long as it is unchanged: the backend says why it does not go.
+ * `standing` are still the rows the confirmation was asked over (`before`), as
+ * far as `op` ends anything (`rowStamp`), `moved` changed there since or no longer
+ * fit `op`, and `unchecked` are ones whose host copy that read could not look at,
+ * which is no evidence of either. Only `standing` may be acted on. A row `op`
+ * never fitted (taking a host copy that is gone) stands as long as it is
+ * unchanged: the backend says why it does not go.
  */
 export function splitByStanding(
   op: DivergedOp,
@@ -208,9 +214,9 @@ export function splitByStanding(
   for (const rel of relPaths) {
     const was = before?.[rel];
     const is = now[rel];
-    const stamp = rowStamp(is);
+    const stamp = rowStamp(op, is);
     if (hostUnread(is)) split.unchecked.push(rel);
-    else if (rowStamp(was).every((v, i) => v === stamp[i]) && (stillStands(op, is) || !stillStands(op, was)))
+    else if (rowStamp(op, was).every((v, i) => v === stamp[i]) && (stillStands(op, is) || !stillStands(op, was)))
       split.standing.push(rel);
     else split.moved.push(rel);
   }

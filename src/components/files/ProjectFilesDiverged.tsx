@@ -65,8 +65,8 @@ export function useProjectDiverged({ t, projectId, project, projectDir, active, 
   /**
    * Run a confirmed action, one half after the other. The yes was about the
    * files as `syncMap` had them, so before each half the status is read again and
-   * only the files that still stand are touched (`splitByStanding`); the others
-   * are counted. No answer about the host is no licence: that half moves nothing.
+   * only the files whose doomed copy still stands are touched (`splitByStanding`:
+   * a source still being written is taken as it is); the others are counted. No answer about the host is no licence: that half moves nothing.
    */
   const runConfirmed = async (halves: { op: Exclude<DivergedOp, "forget">; relPaths: string[] }[]) => {
     if (!projectId) return;

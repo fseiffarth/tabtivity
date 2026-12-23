@@ -38,16 +38,6 @@ const goneFromHost = async (projectId: string, relPath: string): Promise<boolean
 const sameCopy = (was: SyncSideMeta, is: SyncSideMeta) =>
   was.exists === is.exists && was.size === is.size && was.mtime === is.mtime;
 
-/** `was` with the copy `op` only reads as it is now, so that `splitByStanding`
- *  holds just the one it writes over to how it stood. */
-const besidesSource = (op: "push" | "pull", was: SyncEntryStatus, is: SyncEntryStatus): SyncEntryStatus => ({
-  ...was,
-  state: is.state,
-  ...(op === "pull"
-    ? { hostMtime: is.hostMtime, hostDiverged: is.hostDiverged }
-    : { localMtime: is.localMtime, localDiverged: is.localDiverged }),
-});
-
 export function useFileTreePushConflicts({ t, projectId, reload, setError }: {
   t: ReturnType<typeof useT>;
   projectId: string | null;
@@ -112,7 +102,7 @@ export function useFileTreePushConflicts({ t, projectId, reload, setError }: {
     if (row && inStatus(row)) {
       const now = await useSyncStore.getState().readStatus(project);
       if (!now) return unchecked;
-      const split = splitByStanding(op, [rel], { [rel]: now[rel] ? besidesSource(op, row, now[rel]) : row }, now);
+      const split = splitByStanding(op, [rel], before, now);
       return split.standing.length > 0 ? null : split.unchecked.length > 0 ? unchecked : moved;
     }
     const was = await asked.current;

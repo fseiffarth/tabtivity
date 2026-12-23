@@ -177,16 +177,36 @@ describe("splitByStanding", () => {
   it.each([
     ["the same row, read again", entry({}), "standing"],
     ["a marker that says nothing about the bytes", entry({ auto: true }), "standing"],
-    ["changed on the host", entry({ hostMtime: 21 }), "moved"],
-    ["changed locally", entry({ localMtime: 11 }), "moved"],
-    ["changed locally with its time kept", entry({ localDiverged: true }), "moved"],
+    ["changed on both sides", entry({ hostMtime: 21, localMtime: 11 }), "moved"],
     ["deleted on the host", entry({ hostMtime: null }), "moved"],
+    ["deleted locally", entry({ localMtime: null, localDiverged: true }), "moved"],
     ["in step by now", entry({ state: "green", hostDiverged: false }), "moved"],
     ["no longer listed", undefined, "moved"],
     ["a host nobody could ask", entry({ hostMtime: null, hostChecked: false }), "unchecked"],
   ])("%s", (_, now, verdict) => {
     expect(one("pull", before, now)).toBe(verdict);
     expect(one("push", before, now)).toBe(verdict);
+  });
+
+  it.each([
+    ["the host's copy changed", { hostMtime: 21 }, "pull", "push"],
+    ["the host's copy left its base with its time kept", { hostDiverged: false }, "pull", "push"],
+    ["the local copy changed", { localMtime: 11 }, "push", "pull"],
+    ["the local copy left its base with its time kept", { localDiverged: true }, "push", "pull"],
+  ] as const)("%s: only the act that writes over it is held back", (_, change, taking, overwriting) => {
+    expect(one(taking, before, entry(change))).toBe("standing");
+    expect(one(overwriting, before, entry(change))).toBe("moved");
+  });
+
+  it.each([
+    ["delete_host", { localMtime: null, localDiverged: true }],
+    ["delete_local", { hostMtime: null }],
+  ] as const)("a %s needs both sides as they were", (op, gone) => {
+    const was = entry(gone);
+    expect(one(op, was, entry(gone))).toBe("standing");
+    for (const change of [{ hostMtime: 21 }, { localMtime: 11 }, { hostDiverged: false }, { localDiverged: !was.localDiverged }]) {
+      expect(one(op, was, entry({ ...gone, ...change }))).toBe("moved");
+    }
   });
 
   it("does not delete the mirror copy on a deletion the host did not confirm this time", () => {
@@ -210,7 +230,7 @@ describe("splitByStanding", () => {
 
   it("keeps each file's place in the list", () => {
     const was = { a: before, b: before, c: before };
-    expect(splitByStanding("pull", ["a", "b", "c"], was, { ...was, b: entry({ hostMtime: 21 }) }))
+    expect(splitByStanding("pull", ["a", "b", "c"], was, { ...was, b: entry({ localMtime: 11 }) }))
       .toEqual({ standing: ["a", "c"], moved: ["b"], unchecked: [] });
   });
 });

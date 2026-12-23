@@ -97,8 +97,10 @@ deleted, and names the files on each side; **Cancel** deletes nothing.
 
 **Files that change while you decide.** After you confirm one of these buttons,
 **Host** or **Local**, or one file's own arrow or bin, the files are checked once
-more. One that changed on either side since the list was read is left as it is
-and counted as skipped; look at its row and decide again. If the host cannot be
+more. A file whose copy about to be replaced or deleted changed since the list was
+read is left as it is and counted as skipped; look at its row and decide again. The
+copy you chose is taken as it is by then, so **Host** works on a log that a job
+keeps writing. A deletion needs both sides as they were. If the host cannot be
 checked, nothing is transferred or deleted, and the list says so.
 
 **Files only on the host.** **Find remote-only files** (the magnifier in the

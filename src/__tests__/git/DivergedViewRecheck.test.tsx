@@ -1,9 +1,10 @@
 /**
  * The Diverged view's actions, one row's as well as the bulk ones, act on what
  * their confirmation described: the status is read again after the yes, before
- * each half, and a file that moved on
- * either side meanwhile is left alone and counted. A read that fails, does not
- * reach the host or never answers moves nothing and says so.
+ * each half, and a file whose doomed copy moved meanwhile is left alone and
+ * counted: for a take-a-side the copy written over, for a delete either side. A
+ * read that fails, does not reach the host or never answers moves nothing and
+ * says so.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
@@ -98,10 +99,23 @@ describe("Diverged view, files that moved while the confirmation was open", () =
     await mountWith(row("a.txt"), row("b.txt"), row("c.txt"));
     await confirm(HOST, () => {
       touch("a.txt", { local_mtime: 150, local_diverged: true });
-      touch("b.txt", { host_mtime: 250 });
+      // The host's bytes gone meanwhile: nothing left to take.
+      touch("b.txt", { host_mtime: null });
     });
     expect(await alertText()).toBe(CHANGED(2));
     expect(moves()).toEqual([["sync_pull", ["c.txt"], undefined]]);
+  });
+
+  it.each([
+    [HOST, {}, { host_mtime: 250 }, ["sync_pull", ["b.txt", "log.txt"], undefined]],
+    [LOCAL, { host_diverged: false, local_diverged: true }, { local_mtime: 150 }, ["sync_push", ["b.txt", "log.txt"], true]],
+    [NEWER, {}, { host_mtime: 250 }, ["sync_pull", ["b.txt", "log.txt"], undefined]],
+  ])("%s takes a file whose own source is still being written, as it is by then", async (name, listed, change, expected) => {
+    await mountWith(row("log.txt", listed), row("b.txt", listed));
+    await confirm(name, () => touch("log.txt", change));
+    await settled();
+    expect(moves()).toEqual([expected]);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("keeps the force it was confirmed with for the files that still stand", async () => {
@@ -236,6 +250,17 @@ describe("Diverged view, one row's action", () => {
     await confirm(rowButton("a.txt", name), () => touch("a.txt", change));
     expect(await alertText()).toBe(CHANGED(1));
     expect(moves()).toEqual([]);
+  });
+
+  it.each([
+    [TAKE, { host_mtime: 250 }, ["sync_pull", ["a.txt"], undefined]],
+    [KEEP, { local_mtime: 150, local_diverged: true }, ["sync_push", ["a.txt"], true]],
+  ])("%s goes through when only the copy it takes changed", async (name, change, expected) => {
+    await mountWith(row("a.txt"), row("b.txt"));
+    await confirm(rowButton("a.txt", name), () => touch("a.txt", change));
+    await settled();
+    expect(moves()).toEqual([expected]);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it.each([

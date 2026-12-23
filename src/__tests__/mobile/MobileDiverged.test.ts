@@ -242,6 +242,28 @@ describe("the receipt of a preview (gap 97)", () => {
     expect(calls("sync_apply_delete")).toEqual([{ projectId: "p", relPath: "a.txt", side: "host" }]);
   });
 
+  it.each([
+    ["pull", { host_mtime: 21 }, { local_mtime: 11, local_diverged: true }, "sync_pull"],
+    ["push", { local_mtime: 11, local_diverged: true }, { host_mtime: 21 }, "sync_push"],
+  ] as const)("takes a side whose own copy changed since, never over one that did: %s", async (op, source, target, command) => {
+    desktopWith([row("log.txt")]);
+    const receipt = await fingerprintOf(op, ["log.txt"]);
+    desktopWith([row("log.txt", target)]);
+    await expect(divergedResolve("p", op, ["log.txt"], receipt)).resolves.toMatchObject({ code: "preview_stale" });
+    expect(calls(command)).toEqual([]);
+    desktopWith([row("log.txt", source)]);
+    await expect(divergedResolve("p", op, ["log.txt"], receipt)).resolves.toEqual({ status: "sync_resolved", done: 1, failed: 0, skipped: 0 });
+    expect(calls(command)).toHaveLength(1);
+  });
+
+  it("skips a host copy that is gone since the preview", async () => {
+    desktopWith([row("a.txt")]);
+    const receipt = await fingerprintOf("pull", ["a.txt"]);
+    desktopWith([row("a.txt", { host_mtime: null })]);
+    await expect(divergedResolve("p", "pull", ["a.txt"], receipt)).resolves.toMatchObject({ done: 0, skipped: 1 });
+    expect(calls("sync_pull")).toEqual([]);
+  });
+
   it("refuses when a side moved without its time changing", async () => {
     // A copy that keeps its times (`cp -p`): the host's size left the recorded base.
     desktopWith([row("a.txt", { host_diverged: false, local_diverged: true })]);
