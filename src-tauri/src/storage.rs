@@ -285,7 +285,10 @@ pub fn write_private_atomic_mode(path: &Path, bytes: &[u8], mode: u32) -> Result
 /// CLI's sandbox user) may be the one that runs it. A file that holds `bytes`
 /// already is not rewritten. A changed one is replaced by rename, never written
 /// in place: a shell reads its script as it goes, so one that is running keeps
-/// the old file to its end instead of a cut or mixed one.
+/// the old file to its end instead of a cut or mixed one. Nothing is flushed to
+/// disk: an AppImage runs from a new path at every start, which changes every
+/// agent shim (some 35) while the window waits, and what a power cut spoils is
+/// written again at the next start.
 pub fn write_script(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if fs::read(path).ok().as_deref() != Some(bytes) {
         write_atomic(path, bytes, Access::Shared(0o755), Landing::Replace)?;
@@ -316,7 +319,8 @@ enum Access {
     AsStaged,
     /// This Unix mode, and the owner-only ACL on Windows.
     Private(u32),
-    /// This Unix mode, and the folder's own ACL on Windows.
+    /// This Unix mode, and the folder's own ACL on Windows; not flushed to disk
+    /// ([`write_script`]).
     Shared(u32),
 }
 
@@ -369,9 +373,12 @@ fn write_atomic(path: &Path, bytes: &[u8], access: Access, landing: Landing) -> 
         #[cfg(not(any(unix, windows)))]
         let _ = mode;
     }
+    let durable = !matches!(access, Access::Shared(_));
     staged.as_file_mut().write_all(bytes)?;
-    staged.as_file_mut().sync_all()?;
-    durability::record(DurabilityStep::FileSynced, staged.path());
+    if durable {
+        staged.as_file_mut().sync_all()?;
+        durability::record(DurabilityStep::FileSynced, staged.path());
+    }
     match landing {
         Landing::Replace => {
             let mut staged = staged;
@@ -399,6 +406,9 @@ fn write_atomic(path: &Path, bytes: &[u8], access: Access, landing: Landing) -> 
         },
     }
     durability::record(DurabilityStep::Persisted, path);
+    if !durable {
+        return Ok(true);
+    }
     // The data is durable, but the directory entry pointing at it is not until
     // the parent directory is flushed too: a crash after the rename can
     // otherwise roll the directory back to the old (or no) file (#172). Best

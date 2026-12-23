@@ -880,3 +880,13 @@ fn write_script_that_fails_leaves_the_old_script() {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 }
+
+/// Every agent shim changes at each start of an AppImage, on the thread the
+/// window waits for: a script is renamed into place and not flushed to disk.
+#[test]
+fn write_script_waits_for_no_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    super::write_script(&dir.path().join("shim"), b"new").unwrap();
+    let steps: Vec<_> = super::durability::steps_under(dir.path()).into_iter().map(|(step, _)| step).collect();
+    assert_eq!(steps, [super::DurabilityStep::Persisted]);
+}
