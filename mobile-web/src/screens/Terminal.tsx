@@ -44,7 +44,7 @@ import "@xterm/xterm/css/xterm.css";
 import {
   inboxFileUrl, refreshProjectFile, sentName, getProjectDetail, PROJECT_DETAIL_POLL,
   type OutboxFile, type PhoneMarkupFile, type ViewerScope, type SessionTranscript,
-  type TranscriptEntry, type TabRow, deleteInboxFile, completePrompt, getNextPrompt,
+  type TranscriptEntry, type TabRow, deleteInboxFile,
 } from "../api";
 import { readDraft } from "../drafts";
 import { readFlag, readOverviewPane, writeFlag, writeTerminalView, type TerminalViewChoice } from "../prefs";
@@ -55,26 +55,19 @@ import { readableText, type ReadableLine } from "../terminal/readableScreen";
 import { type HistoryChunk } from "../terminal/readableHistory";
 import { type TerminalControl } from "../terminal/protocol";
 import { inputFrameStart, sessionStatus } from "../terminal/statusLine";
-import { readPromptSuggestion } from "../terminal/promptSuggestion";
-import { NEXT_PROMPT_CLAUDE_SETTLE_MS, NEXT_PROMPT_SETTLE_MS, useNextPrompt, usePageShown, usePromptCompletion, useWorkEndKey } from "../terminal/nextPrompt";
-import { readLiveQuestion } from "../terminal/liveDialog";
 import { shownContextLeft } from "../terminal/contextMeter";
 import { installFocusSwipe } from "../terminal/focusSwipe";
 import { cachedWheelData } from "../wheel/wheelCache";
 import { selectionReaches } from "../textSelection";
 import { BackNest } from "../backStack";
-import { readCodexHooksPage, pressHintShown, dialogFooterShown } from "../terminal/selectPrompt";
-import { isAntigravityTab, readAntigravityFirstRun } from "../terminal/antigravity";
+import { pressHintShown } from "../terminal/selectPrompt";
 import { agentFamily } from "../terminal/composer";
 import { CommitFiles } from "./CommitFiles";
 import { agentWork } from "../terminal/agentBusy";
-import { isLiveEcho } from "../terminal/chatTurns";
 import { useTapOutside } from "../tapOutside";
 import { fileKey, useViewableNamed } from "../terminal/chatFiles";
 import { chatMoment, chatTime } from "../terminal/chatTimes";
 import { pinnedPromptText, transcriptTurns } from "../terminal/transcriptTurns";
-import { waitingQuestion } from "../terminal/askedQuestion";
-import { useAskedCard } from "./terminal/useAskedCard";
 import { isPermissionDialog, permissionSubject, permissionSubjectLabel } from "../terminal/permissionSubject";
 import {
   compactTokens, openSubagentRunning, siblingPosition, splitByWork, workingElapsed,
@@ -134,6 +127,8 @@ import { ModelSheet, useModelChip, useModelSheet } from "./terminal/useModelShee
 import { useAttachments } from "./terminal/useAttachments";
 import { SessionFacts, useSessionLimits } from "./terminal/SessionFacts";
 import { SignInFailure, SignInNotices, SignInPanel, useSignInActions, useSignInState } from "./terminal/useSignIn";
+import { usePromptSuggestions } from "./terminal/usePromptSuggestions";
+import { useScreenQuestion } from "./terminal/useScreenQuestion";
 import {
   type VoiceNote, TRANSCRIPT_STEP, type InboxUpload, leafOfReference, liftedDraft, uploadInFlight,
   withAttachments,
@@ -1160,132 +1155,14 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
    * (`GET /tabs/{id}/changes` refuses Tabby's chats and host tabs). */
   const diffsOffered = chat && !bare && !tab.on_host && !tab.no_chat;
   const diffsShown = diffsOpen && diffsOffered;
-  /** The live screen after the last prompt echo — what the session is
-   * drawing right now. Shown under the stored session while it holds a
-   * choice the session is waiting on, which the transcript cannot carry. */
-  const liveTail = useMemo(() => {
-    if (!sessionFocus) return [];
-    // Codex's hooks page replaces the input box, whose `›` its highlighted
-    // row reads as: it is read off the whole screen. So is Antigravity's
-    // first-run step, whose highlight is its box's `>`.
-    if (readCodexHooksPage(liveScreen, agentLabel)
-      || (isAntigravityTab(agentLabel) && readAntigravityFirstRun(liveScreen))) return liveScreen;
-    // On the alternate screen that tail is the frame itself, cut at its input
-    // box the way `painted` cuts the scrollback's: a fullscreen agent draws its
-    // session there, so a question of its own reaches the phone in no other
-    // way. A frame that holds no dialog reaches the reader in no other way
-    // either — only `liveQuestion` reads this, never the view.
-    const screen = altScreen ? liveScreen.slice(0, inputFrameStart(liveScreen, agentLabel)) : painted;
-    let start = 0;
-    screen.forEach((line, index) => { if (isLiveEcho(line, agentLabel)) start = index + 1; });
-    return screen.slice(start);
-  }, [sessionFocus, altScreen, liveScreen, painted, agentLabel]);
-  /** The choice the session is waiting on, read off the live screen. On the
-   * phone it is answered by tapping a row, so what is kept is the dialog
-   * itself — its rows, and where on the tail they start — not just that there
-   * is one. */
-  const screenQuestion = useMemo(
-    () => readLiveQuestion(liveTail, liveScreen, agentLabel, paneColumns.current),
-    [liveTail, liveScreen, agentLabel],
-  );
-  /** The question Claude is blocked on, from the stored session
-   * (`askedQuestion`): its words and previews over the screen's rows, or —
-   * while the dialog is not drawn yet — a read-only card of its own. The phone
-   * has no live lamp (`tab.agent_status` is the tab list's snapshot from when
-   * this screen opened), so the entry alone stands only while the screen shows
-   * no input box, or a busy row over one (`entryCardAllowed`); an idle session
-   * with a leftover record shows nothing. */
-  const waitingAsk = useMemo(
-    () => (sessionFocus && tab.kind === "agent" ? waitingQuestion(sessionEntries) : null),
-    [sessionFocus, tab.kind, sessionEntries],
-  );
-  const askedCard = useAskedCard({ waitingAsk, screenQuestion, liveTail, liveScreen, agentLabel });
-  const liveQuestion = messageEdit.rewinding ? null : askedCard?.question ?? screenQuestion;
-  /** Claude Code's prompt suggestion, dimmed in its own empty box
-   * (`promptSuggestion.ts`). It is put into the field in either view — never
-   * sent, and only once per suggestion — so the reader edits it or sends it as
-   * they would take it with Tab in the CLI. `liveQuestion` is the chat's alone;
-   * in the Terminal view a dialog on screen is no box, so it reads as "". */
-  const screenSuggestion = useMemo(
-    () => (tab.kind === "agent" && !liveQuestion && !liveBusy ? readPromptSuggestion(liveScreen, agentLabel) : ""),
-    [tab.kind, liveQuestion, liveBusy, liveScreen, agentLabel],
-  );
-  /** Where the CLI draws none (any but Claude, or a Claude turn it skipped
-   * one on), the desktop's local model's guess (`terminal/nextPrompt.ts`):
-   * asked once per ended turn, the turn fed to it ahead while the agent works
-   * and the stored session moves (Chat view: Terminal reads none) — not on a
-   * local-model tab, whose turn holds the GPU. A field holding only the
-   * suggestion still counts as empty. */
-  const pageShown = usePageShown();
-  const idleTurn = useWorkEndKey(liveBusy);
-  const localSuggestion = useNextPrompt({
-    // Not before the CLI has drawn its input box: an unpainted screen reads idle.
-    enabled: tab.kind === "agent" && !cloudTab && connected && cliReady && pageShown && !subagentTarget,
-    working: liveBusy,
-    turnKey: liveQuestion ? null : idleTurn,
-    progress: transcript?.version,
-    canWarm: () => tab.local_model !== true,
-    settleMs: agentKey === "claude" ? NEXT_PROMPT_CLAUDE_SETTLE_MS : NEXT_PROMPT_SETTLE_MS,
-    screenSuggestion,
-    composerEmpty: !draft || draft === suggestionRef.current.filled,
-    ask: (phase) => getNextPrompt(tab.id, phase),
+  const { liveTail, askedCard, liveQuestion, unreadQuestion } = useScreenQuestion({
+    tab, liveScreen, painted, altScreen, sessionFocus, sessionEntries, agentLabel, paneColumns, messageEdit,
   });
-  const promptSuggestion = screenSuggestion || localSuggestion.text;
-  const suggestionOffered = promptSuggestion && connected && !subagentTarget && pending.length === 0 && !editing ? promptSuggestion : "";
-  useEffect(() => {
-    const state = suggestionRef.current;
-    let draftNow = draftRef.current;
-    // Gone from the CLI's box (sent, taken, a new turn): a field still holding
-    // exactly it goes with it; one the reader has changed is theirs.
-    if (state.filled && state.filled !== suggestionOffered) {
-      const gone = state.filled;
-      state.filled = "";
-      if (draftNow === gone) {
-        draftNow = "";
-        setDraft("");
-      }
-    }
-    if (!promptSuggestion) state.offered = "";
-    if (!suggestionOffered || suggestionOffered === state.offered) return;
-    // Offered once even when not taken: a reader typing or holding a draft
-    // does not get the suggestion dropped into the middle of it later.
-    state.offered = suggestionOffered;
-    if (draftNow || document.activeElement === composerInput.current) return;
-    state.filled = suggestionOffered;
-    setDraft(suggestionOffered);
-  }, [promptSuggestion, suggestionOffered]);
-  const suggested = !!draft && draft === suggestionRef.current.filled;
-  /** What the field holds untouched is the local model's, not Claude's. */
-  const suggestedLocal = suggested && !screenSuggestion && draft === localSuggestion.text;
-  /** Who wrote what the field holds untouched: Claude, or the local model by
-   * name ("Local model" from a backend that names none). */
-  const suggestedBy = !suggested ? "" : suggestedLocal
-    ? localSuggestion.model || t("terminal.reader.suggestionSourceLocal")
-    : t("terminal.reader.suggestionSourceClaude");
-  /** How the prompt being typed goes on, by the desktop's local model
-   * (`usePromptCompletion`, `POST …/next-prompt`): a strip over the field
-   * that a tap appends to the draft — a phone has no Tab. Not for a field
-   * that still holds the untouched suggestion, the `/` menu, a prompt being
-   * edited, a subagent's box, while the mic writes, or while a local-model
-   * tab's own turn holds the GPU. */
-  const completion = usePromptCompletion({
-    enabled: tab.kind === "agent" && !cloudTab && connected && cliReady && pageShown && !subagentTarget && !suggested
-      && !editing && !listening && slashMenu.length === 0 && !(tab.local_model === true && liveBusy),
-    draft,
-    atEnd: true,
-    complete: (text) => completePrompt(tab.id, text),
+  const { suggested, suggestedLocal, suggestedBy, localSuggestion, completion, completionShown } = usePromptSuggestions({
+    tab, cloudTab, agentLabel, agentKey, connected, cliReady, liveBusy, liveQuestion, liveScreen,
+    transcript, pending, subagentTarget, editing, listening, slashMenu, draft, setDraft, draftRef,
+    suggestionRef, composerInput,
   });
-  /** The strip's words: the continuation, led by the word it finishes. */
-  const completionShown = !completion.text ? ""
-    : /^\s/u.test(completion.text) ? completion.text.trimStart()
-    : `${/\S*$/u.exec(draft)?.[0] ?? ""}${completion.text}`;
-  /** A dialog the session is waiting on whose rows `readSelectPrompt` could
-   * not read: the chat says so and offers the screen, rather than showing
-   * nothing while the session waits. */
-  const unreadQuestion = useMemo(
-    () => sessionFocus && !liveQuestion && dialogFooterShown(liveScreen),
-    [sessionFocus, liveQuestion, liveScreen],
-  );
   /** The agent as the markup view's round pill reads it: the live screen
    * only — `tab.agent_status` is the snapshot taken when this tab was
    * opened, and would read "working" forever for a tab opened mid-turn. */
