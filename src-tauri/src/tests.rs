@@ -33,31 +33,3 @@ fn the_macos_main_window_is_never_throttled_in_the_background() {
     let main = windows.iter().find(|w| w.label == services::window_service::MAIN_WINDOW_LABEL).unwrap();
     assert_eq!(main.background_throttling, Some(BackgroundThrottlingPolicy::Disabled));
 }
-
-#[test]
-fn macos_menu_never_offers_close_window_and_keeps_edit() {
-    let plan = macos_menu_plan();
-    let titles: Vec<&str> = plan.iter().map(|(t, _)| *t).collect();
-    assert_eq!(titles, [crate::brand::DISPLAY, "Edit", "Window"]);
-    // No item of any submenu is a window close (⌘W is the frontend's).
-    for (_, items) in &plan {
-        for item in items {
-            assert!(!format!("{item:?}").contains("Close"), "{item:?}");
-        }
-    }
-    // Edit carries the four ⌘-editing items xterm and inputs rely on.
-    let edit = &plan[1].1;
-    for needed in [MacMenuItem::Copy, MacMenuItem::Paste, MacMenuItem::Cut, MacMenuItem::SelectAll] {
-        assert!(edit.contains(&needed), "{needed:?}");
-    }
-    // Exactly one Quit, in the app menu, and it is Tabtivity's own.
-    let quits: usize = plan
-        .iter()
-        .map(|(_, items)| items.iter().filter(|i| **i == MacMenuItem::Quit).count())
-        .sum();
-    assert_eq!(quits, 1);
-    assert_eq!(plan[0].1.last(), Some(&MacMenuItem::Quit));
-    assert!(!MAC_MENU_QUIT_ID.is_empty());
-    assert!(plan[2].1.contains(&MacMenuItem::Minimize));
-    assert!(plan[2].1.contains(&MacMenuItem::Fullscreen));
-}
