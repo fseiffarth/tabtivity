@@ -238,7 +238,7 @@ fn antigravity_login_is_never_asked_without_a_login_a_new_enough_cli_or_the_fenc
     assert!(usage.contains("login::usage_failure(code, error, antigravity_login_check().await)"));
     assert!(body.contains("STATUS_ARGV"));
     // Both views that show a login apply it, after the store's own answer.
-    let logins = include_str!("../agents.rs");
+    let logins = include_str!("logins.rs");
     for (what, src, head) in [("agent_logins", logins, "pub async fn agent_logins("), ("agent_overview", this, "pub async fn agent_overview(")] {
         let at = src.find(head).unwrap();
         let text = &src[at..at + src[at..].find("\n}\n").unwrap()];

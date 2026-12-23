@@ -99,6 +99,7 @@ pub const CONVERTED_COMMAND_FILES: &[&str] = &[
     "agent_prompts.rs",
     "agent_tasks.rs",
     "agents.rs",
+    "agents/logins.rs",
     "agents/tab_sessions.rs",
     "agents/usage.rs",
     "agents/versions.rs",
