@@ -76,7 +76,7 @@ beforeEach(() => {
     if (cmd === "sync_status") return status();
     if (cmd === "sync_file_meta") return fileMeta(args.relPath as string);
     if (cmd === "sync_transfer_preview" && args.force) return gone();
-    if (cmd === "sync_push") return Promise.resolve(args.force ? forced : result({ pushed: 0, conflicts: Object.keys(rows) }));
+    if (cmd === "sync_push") return Promise.resolve(args.force ? forced : result({ pushed: Object.keys(rows).length ? 0 : 1, conflicts: Object.keys(rows) }));
     if (cmd === "sync_pull") return Promise.resolve({ pulled: 1 });
     if (cmd === "git_file_statuses") return Promise.resolve({});
     return Promise.resolve([]);
@@ -233,6 +233,20 @@ describe("the file tree's push conflict prompt", () => {
     expect(await alertText()).toBe(UNREACHED(1));
     await act(async () => answer());
     expect(moves()).toEqual([]);
+  });
+
+  it("drops what the last push said once another one runs", async () => {
+    forced = result({ pushed: 0, failed_total: 1, failed: ["a.txt"], first_error: "disk full" });
+    await pushInto(row("a.txt"));
+    await userEvent.click(choice("Keep local"));
+    await closed();
+    await alertText();
+    rows = {};
+    await act(async () => { await useSyncStore.getState().refreshStatus("p"); });
+    await userEvent.click(await screen.findByRole("button", { name: /^Push .* and everything in it/ }));
+    await waitFor(() => expect(useSyncConfirmStore.getState().pending).not.toBeNull());
+    await act(async () => useSyncConfirmStore.getState().proceed());
+    await waitFor(() => expect(document.querySelector(".file-tree-error")?.textContent ?? "").not.toContain("disk full"));
   });
 
   it("says why a kept file did not reach the host", async () => {

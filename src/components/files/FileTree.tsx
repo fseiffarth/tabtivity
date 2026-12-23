@@ -1920,6 +1920,7 @@ export function FileTree({
     });
     if (!ok) return;
     setSyncNotice(null);
+    setError(null);
     try {
       const r = await syncPush(projectId, rel, false);
       if (r.conflicts.length > 0) askPushConflicts(r.conflicts);
