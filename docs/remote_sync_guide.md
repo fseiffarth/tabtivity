@@ -243,7 +243,9 @@ From the *± diverged* list or the row's context menu:
   file that has appeared on the host since the last status is left alone and
   counted as skipped; the others transfer.
 - **Delete** when one side is gone: propagates the deletion, after
-  re-verifying live that the side is positively absent.
+  re-verifying live that the side is positively absent. For all files at once it
+  asks once, up front, naming the files on each side; then the host copies go,
+  then the mirror's, and a failure on one side does not stop the other.
 
 **Take the newer copy automatically** (checkbox at the top of the diverged
 list; `sync_take_newer_get` / `sync_set_take_newer`, stored per project in

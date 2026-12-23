@@ -10035,6 +10035,7 @@ export const enSource = {
   "syncConfirm.confirmNewer": "Take newer",
   "syncConfirm.deleteHostTitle": "Delete on the host too?",
   "syncConfirm.deleteLocalTitle": "Delete the local copy too?",
+  "syncConfirm.deleteBothTitle": "Delete the remaining copies too?",
   "syncConfirm.deleteHostBody": "\"{name}\" was deleted from the local mirror. This deletes the remote host's copy as well, so the deletion applies on both sides.",
   "syncConfirm.deleteLocalBody": "\"{name}\" was deleted on the remote host. This deletes the local mirror's copy as well, so the deletion applies on both sides.",
   "syncConfirm.deleteHostSelectedBody": "{count} file(s) were deleted from the local mirror. This deletes the remote host's copies as well, so the deletion applies on both sides:",

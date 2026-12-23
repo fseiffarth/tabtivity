@@ -9615,6 +9615,7 @@ export const dict: Dict = {
   "syncConfirm.confirmNewer": "Tomar las más recientes",
   "syncConfirm.deleteHostTitle": "¿Eliminar también en el host?",
   "syncConfirm.deleteLocalTitle": "¿Eliminar también la copia local?",
+  "syncConfirm.deleteBothTitle": "¿Eliminar también las copias restantes?",
   "syncConfirm.deleteHostBody": "«{name}» se eliminó del espejo local. Esto elimina también la copia del host, para que la eliminación aplique en ambos lados.",
   "syncConfirm.deleteLocalBody": "«{name}» se eliminó en el host. Esto elimina también la copia del espejo local, para que la eliminación aplique en ambos lados.",
   "syncConfirm.deleteHostSelectedBody": "Se eliminaron {count} archivo(s) del espejo local. Esto elimina también las copias del host, para que la eliminación aplique en ambos lados:",

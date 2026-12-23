@@ -53,6 +53,31 @@ describe("SyncConfirmDialog", () => {
     expect(await answer).toBe(true);
   });
 
+  it("asks once for a delete on both sides, naming each side's files and pricing nothing", async () => {
+    render(<SyncConfirmDialog />);
+    let answer: Promise<boolean> = Promise.resolve(false);
+    act(() => {
+      answer = confirmSyncTransfer({
+        projectId: "p1",
+        relPath: "",
+        isDir: true,
+        label: "proj",
+        deletes: { host: Array.from({ length: 22 }, (_, i) => `h${i}.txt`), local: ["l.txt"] },
+      });
+    });
+    expect(await screen.findByRole("heading", { name: /Delete the remaining copies too\?/ })).toBeTruthy();
+    expect(screen.getByText(/^22 file\(s\) were deleted from the local mirror\. This deletes the remote host's copies/)).toBeTruthy();
+    expect(screen.getByText(/^1 file\(s\) were deleted on the remote host\. This deletes the local mirror's copies/)).toBeTruthy();
+    expect(screen.getByText("h0.txt")).toBeTruthy();
+    expect(screen.getByText("…and 2 more.")).toBeTruthy();
+    expect(screen.getByText("l.txt")).toBeTruthy();
+    expect(screen.getByText(/last remaining copy/)).toBeTruthy();
+    expect(screen.queryByText(/Checking what this would transfer/)).toBeNull();
+    expect(mockInvoke).not.toHaveBeenCalled();
+    act(() => screen.getByRole("button", { name: "Delete" }).click());
+    expect(await answer).toBe(true);
+  });
+
   it("offers Git sync, not a lone Cancel, when only git-tracked files are in scope", async () => {
     mockInvoke.mockImplementation(async (cmd: string) =>
       cmd === "sync_transfer_preview"

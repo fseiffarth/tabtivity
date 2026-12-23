@@ -9621,6 +9621,7 @@ export const dict: Dict = {
   "syncConfirm.confirmNewer": "Neuere übernehmen",
   "syncConfirm.deleteHostTitle": "Auch auf dem Host löschen?",
   "syncConfirm.deleteLocalTitle": "Auch die lokale Kopie löschen?",
+  "syncConfirm.deleteBothTitle": "Auch die verbliebenen Kopien löschen?",
   "syncConfirm.deleteHostBody": "„{name}“ wurde aus dem lokalen Spiegel gelöscht. Dies löscht auch die Kopie auf dem Host, damit die Löschung auf beiden Seiten gilt.",
   "syncConfirm.deleteLocalBody": "„{name}“ wurde auf dem Host gelöscht. Dies löscht auch die Kopie im lokalen Spiegel, damit die Löschung auf beiden Seiten gilt.",
   "syncConfirm.deleteHostSelectedBody": "{count} Datei(en) wurden aus dem lokalen Spiegel gelöscht. Dies löscht auch die Kopien auf dem Host, damit die Löschung auf beiden Seiten gilt:",

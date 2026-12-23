@@ -83,6 +83,11 @@ them before relying on it.
 diverged file in one go: the remote copy where the host is newer, the local one
 where the mirror is; a file deleted on one side is skipped.
 
+**Delete for all** (the bin above the **± diverged** list) finishes every
+one-sided deletion: a file you deleted locally goes from the host too, and one
+deleted on the host goes from the mirror. It asks once, before anything is
+deleted, and names the files on each side; **Cancel** deletes nothing.
+
 **Which side is newer.** The merge viewer for a diverged file shows each side's
 modification time (or, for a tracked change, its commit or save time) and marks
 the newer side, saying whether that is because only that side changed since the

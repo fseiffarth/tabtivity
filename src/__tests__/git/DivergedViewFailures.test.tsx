@@ -63,14 +63,18 @@ beforeEach(() => {
   useSyncStore.setState({ byProject: { p: rows } });
 });
 
+const orangeView = (of: typeof project) => (
+  <ProjectFilesView scope={of.id} projectId={of.id} project={of as never} projectDir={`/${of.id}`}
+    folder="" onFolderChange={() => {}} source="local" setSource={() => {}}
+    active mountTree={false} containerClassName="test-view" view="orange" />
+);
+
 async function mountOrange() {
+  let view!: ReturnType<typeof render>;
   await act(async () => {
-    render(
-      <ProjectFilesView scope="p" projectId="p" project={project as never} projectDir="/p"
-        folder="" onFolderChange={() => {}} source="local" setSource={() => {}}
-        active mountTree={false} containerClassName="test-view" view="orange" />,
-    );
+    view = render(orangeView(project));
   });
+  return view;
 }
 
 /** Click a control and answer its confirmation with yes. */
@@ -242,5 +246,89 @@ describe("Diverged view, bulk actions against a host that moved", () => {
     await waitFor(() => expect(overwritten).toEqual(["edited.txt"]));
     expect(calls("sync_transfer_preview")).toEqual([expect.objectContaining({ force: true, relPaths: ["edited.txt"] })]);
     expect(calls("sync_push")).toEqual([{ projectId: "p", relPath: "", force: true, relPaths: ["edited.txt"] }]);
+  });
+});
+
+describe("Diverged view, deleting for all files deleted on one side", () => {
+  const deleteAll = () => screen.getByRole("button", { name: "Delete for all files deleted on one side" });
+  const deleted = () => mockInvoke.mock.calls.filter(([c]) => c === "sync_apply_delete").map(([, args]) => args);
+  const goneHere = { "here-1.txt": entry({ localMtime: null }), "here-2.txt": entry({ localMtime: null }) };
+  const goneThere = { "there-1.txt": entry({ hostMtime: null }) };
+
+  beforeEach(() => {
+    useSyncStore.setState({ byProject: { p: { ...goneHere, ...goneThere } } });
+    answers.sync_apply_delete = () => Promise.resolve();
+  });
+
+  it("asks once for both sides, before anything is deleted, then deletes both", async () => {
+    const asked: unknown[] = [];
+    const stop = useSyncConfirmStore.subscribe((s, before) => {
+      if (s.pending && !before.pending) asked.push(s.pending);
+    });
+    await mountOrange();
+    await userEvent.click(deleteAll());
+    await waitFor(() => expect(useSyncConfirmStore.getState().pending).not.toBeNull());
+    expect(useSyncConfirmStore.getState().pending).toMatchObject({
+      projectId: "p", deletes: { host: ["here-1.txt", "here-2.txt"], local: ["there-1.txt"] },
+    });
+    expect(deleted()).toEqual([]);
+    await act(async () => useSyncConfirmStore.getState().proceed());
+    await waitFor(() => expect(deleted()).toEqual([
+      { projectId: "p", relPath: "here-1.txt", side: "host" },
+      { projectId: "p", relPath: "here-2.txt", side: "host" },
+      { projectId: "p", relPath: "there-1.txt", side: "local" },
+    ]));
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith("sync_status", expect.anything()));
+    expect(asked).toHaveLength(1);
+    expect(useSyncConfirmStore.getState().pending).toBeNull();
+    stop();
+  });
+
+  it("deletes nothing on either side when declined", async () => {
+    await mountOrange();
+    await userEvent.click(deleteAll());
+    await waitFor(() => expect(useSyncConfirmStore.getState().pending).not.toBeNull());
+    await act(async () => useSyncConfirmStore.getState().cancel());
+    expect(useSyncConfirmStore.getState().pending).toBeNull();
+    expect(deleted()).toEqual([]);
+  });
+
+  it("still deletes the second side when the first failed, and reports both together", async () => {
+    answers.sync_apply_delete = () => {
+      const { relPath } = mockInvoke.mock.lastCall![1] as { relPath: string };
+      return relPath === "here-2.txt" ? Promise.resolve() : Promise.reject(`refused ${relPath}`);
+    };
+    await mountOrange();
+    await clickAndConfirm(deleteAll());
+    expect((await screen.findByRole("alert")).textContent).toBe("2 file(s) did not transfer: refused here-1.txt");
+    expect(deleted()).toHaveLength(3);
+  });
+
+  it("asks about one side as before when only that side has files", async () => {
+    useSyncStore.setState({ byProject: { p: goneThere } });
+    await mountOrange();
+    await userEvent.click(deleteAll());
+    await waitFor(() => expect(useSyncConfirmStore.getState().pending).toMatchObject({ deleteSide: "local", relPaths: ["there-1.txt"] }));
+  });
+
+  it("finishes in its own project and says nothing over the one shown meanwhile", async () => {
+    let refuse!: (why: string) => void;
+    answers.sync_apply_delete = () => new Promise((_, reject) => { refuse = reject; });
+    const other = { ...project, id: "q", name: "Other", local_file: "/q/project.json" };
+    useProjectsStore.setState({ projects: [project, other] as never });
+    const view = await mountOrange();
+    await clickAndConfirm(deleteAll());
+    await waitFor(() => expect(deleted()).toHaveLength(1));
+    // The same panel now shows another project (a docked file view is not remounted).
+    await act(async () => view.rerender(orangeView(other)));
+    for (let n = 1; n <= 3; n++) {
+      await waitFor(() => expect(deleted()).toHaveLength(n));
+      await act(async () => refuse("the host went away"));
+    }
+    expect(deleted().map((args) => (args as { projectId: string }).projectId)).toEqual(["p", "p", "p"]);
+    expect(useSyncConfirmStore.getState().pending).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    await act(async () => view.rerender(orangeView(project)));
+    expect(screen.getByRole("alert").textContent).toContain("3 file(s) did not transfer");
   });
 });

@@ -9617,6 +9617,7 @@ export const dict: Dict = {
   "syncConfirm.confirmNewer": "Prendre les plus récentes",
   "syncConfirm.deleteHostTitle": "Supprimer aussi sur l'hôte ?",
   "syncConfirm.deleteLocalTitle": "Supprimer aussi la copie locale ?",
+  "syncConfirm.deleteBothTitle": "Supprimer aussi les copies restantes ?",
   "syncConfirm.deleteHostBody": "« {name} » a été supprimé du miroir local. Ceci supprime aussi la copie de l'hôte, pour que la suppression s'applique des deux côtés.",
   "syncConfirm.deleteLocalBody": "« {name} » a été supprimé sur l'hôte. Ceci supprime aussi la copie du miroir local, pour que la suppression s'applique des deux côtés.",
   "syncConfirm.deleteHostSelectedBody": "{count} fichier(s) ont été supprimés du miroir local. Ceci supprime aussi les copies de l'hôte, pour que la suppression s'applique des deux côtés :",

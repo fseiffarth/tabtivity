@@ -40,7 +40,12 @@ export function useProjectDiverged({ t, projectId, project, projectDir, active, 
 }) {
   // Why a take-a-side in the diverged view did not transfer: the backend's
   // refusal used to reach only the console, so the click read as doing nothing.
-  const [orangeError, setOrangeError] = useState<string | null>(null);
+  // Kept per project: a bulk action can outlast the project shown (a docked file
+  // view changes project without a remount), and what it says belongs to its own.
+  const [orangeErrors, setOrangeErrors] = useState<Record<string, string | null>>({});
+  const errorKey = projectId ?? "";
+  const orangeError = orangeErrors[errorKey] ?? null;
+  const setOrangeError = (message: string | null) => setOrangeErrors((all) => ({ ...all, [errorKey]: message }));
   const noteResolveFailures = (...outcomes: SyncResolveOutcome[]) => {
     // A file the host's own copy blocked is a skip, not a failure: named as the
     // single-row upload names it.
@@ -298,28 +303,28 @@ export function DivergedView({ diverged, projectId, project, remoteBlocked }: {
                 title={t("projectFilesView.deleteAllTitle")}
                 disabled={remoteBlocked || deleteSplit.host.length + deleteSplit.local.length === 0}
                 // Every row's 🗑 at once: each file deleted on one side loses
-                // its surviving copy too. One confirmation per side, each
-                // naming the files whose last copy it removes.
+                // its surviving copy too. ONE confirmation for both sides, naming
+                // the files whose last copy goes on each, like take-newer above:
+                // a second ask would only come up once the first side's files were
+                // gone, maybe over another project.
                 onClick={() => {
                   if (!projectId) return;
+                  const sides = (["host", "local"] as const).filter((side) => deleteSplit[side].length > 0);
                   void (async () => {
+                    const ask = { projectId, relPath: "", isDir: true, label: project?.name ?? projectId };
+                    const ok = await confirmSyncTransfer(
+                      sides.length > 1
+                        ? { ...ask, deletes: deleteSplit }
+                        : { ...ask, deleteSide: sides[0], relPaths: deleteSplit[sides[0]] },
+                    );
+                    if (!ok) return;
                     setOrangeError(null);
                     const outcomes: SyncResolveOutcome[] = [];
-                    for (const side of ["host", "local"] as const) {
-                      const relPaths = deleteSplit[side];
-                      if (relPaths.length === 0) continue;
-                      const ok = await confirmSyncTransfer({
-                        projectId,
-                        deleteSide: side,
-                        relPath: "",
-                        isDir: true,
-                        label: project?.name ?? projectId,
-                        relPaths,
-                      });
-                      if (ok)
-                        outcomes.push(
-                          await useSyncStore.getState().applyDeleteAll(projectId, relPaths, side),
-                        );
+                    // A file that fails is counted; the other side still runs.
+                    for (const side of sides) {
+                      outcomes.push(
+                        await useSyncStore.getState().applyDeleteAll(projectId, deleteSplit[side], side),
+                      );
                     }
                     noteResolveFailures(...outcomes);
                   })();

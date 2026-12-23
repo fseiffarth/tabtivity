@@ -58,6 +58,7 @@ interface SyncConfirmBase {
 export interface SyncTransferRequest extends SyncConfirmBase {
   direction: SyncDirection;
   deleteSide?: undefined;
+  deletes?: undefined;
   newer?: undefined;
 }
 
@@ -70,6 +71,7 @@ export interface SyncNewerRequest extends SyncConfirmBase {
   newer: { host: string[]; local: string[] };
   direction?: undefined;
   deleteSide?: undefined;
+  deletes?: undefined;
 }
 
 /** Propagating a one-sided deletion (the orange view's delete-the-other-copy
@@ -81,14 +83,31 @@ export interface SyncNewerRequest extends SyncConfirmBase {
 export interface SyncDeleteRequest extends SyncConfirmBase {
   deleteSide: "host" | "local";
   direction?: undefined;
+  deletes?: undefined;
   newer?: undefined;
   /** The host copy is the file's only one because it was never synced (the
    *  orange view's remote-only rows), not because the mirror's was deleted. */
   hostOnly?: boolean;
 }
 
+/** The orange view's "delete for all" with deletions on both sides: ONE ask that
+ *  names each side's files, for the reason a take-newer ask is one
+ *  (`SyncNewerRequest`). */
+export interface SyncDeleteBothRequest extends SyncConfirmBase {
+  /** `host`: the host copies to delete; `local`: the mirror copies. */
+  deletes: { host: string[]; local: string[] };
+  hostOnly?: undefined;
+  direction?: undefined;
+  deleteSide?: undefined;
+  newer?: undefined;
+}
+
 /** What the dialog is being asked about. */
-export type SyncConfirmRequest = SyncTransferRequest | SyncDeleteRequest | SyncNewerRequest;
+export type SyncConfirmRequest =
+  | SyncTransferRequest
+  | SyncDeleteRequest
+  | SyncDeleteBothRequest
+  | SyncNewerRequest;
 
 /** One side's metadata from `sync_file_meta` (the doomed copy, for a delete ask). */
 export interface SyncDoomedMeta {
@@ -149,9 +168,9 @@ export const useSyncConfirmStore = create<SyncConfirmState>((set, get) => ({
         resolve(false);
         return;
       }
-      // A batch delete (`relPaths`) names its files instead of pricing one
-      // copy, so there is nothing to load.
-      const batchDelete = !!req.deleteSide && !!req.relPaths;
+      // A batch delete (`relPaths`, or both sides at once) names its files
+      // instead of pricing one copy, so there is nothing to load.
+      const batchDelete = !!req.deletes || (!!req.deleteSide && !!req.relPaths);
       set({
         pending: {
           ...req,

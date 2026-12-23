@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { useT } from "../../lib/i18n";
@@ -149,49 +149,70 @@ export function SyncConfirmDialog() {
   // Propagating a one-sided deletion: no transfer preview applies — the question
   // is one named copy, and the load-bearing sentence is that it is the file's
   // LAST copy on either side (the other side is already gone).
-  if (deleteSide) {
+  if (deleteSide || pending.deletes) {
     const host = deleteSide === "host";
+    // The batches to name: one side's list, or both sides' in one ask.
+    const batches = pending.deletes
+      ? (["host", "local"] as const).map((side) => ({ side, files: pending.deletes![side] }))
+      : relPaths && deleteSide
+        ? [{ side: deleteSide, files: relPaths }]
+        : null;
     return (
       <div className="modal-backdrop" onMouseDown={cancel}>
         <div ref={modalRef} tabIndex={-1} role="dialog" aria-modal="true" className="file-delete-dialog" onMouseDown={(e) => e.stopPropagation()}>
           <h2>
             {t(
-              pending.hostOnly
-                ? "syncConfirm.deleteHostOnlyTitle"
-                : host
-                  ? "syncConfirm.deleteHostTitle"
-                  : "syncConfirm.deleteLocalTitle",
+              pending.deletes
+                ? "syncConfirm.deleteBothTitle"
+                : pending.hostOnly
+                  ? "syncConfirm.deleteHostOnlyTitle"
+                  : host
+                    ? "syncConfirm.deleteHostTitle"
+                    : "syncConfirm.deleteLocalTitle",
             )}{" "}
             <UntestedTag id="syncConfirmDialog.1" />
           </h2>
-          <p>
-            {pending.hostOnly
-              ? relPaths
-                ? t("syncConfirm.deleteHostOnlySelectedBody", { count: relPaths.length })
-                : t("syncConfirm.deleteHostOnlyBody", { name: label })
-              : relPaths
-                ? t(host ? "syncConfirm.deleteHostSelectedBody" : "syncConfirm.deleteLocalSelectedBody", {
-                    count: relPaths.length,
-                  })
-                : t(host ? "syncConfirm.deleteHostBody" : "syncConfirm.deleteLocalBody", {
-                    name: label,
-                  })}
-          </p>
-          {relPaths ? (
-            <div className="sync-confirm-loss">
-              <ul>
-                {relPaths.slice(0, 20).map((rel) => (
-                  <li key={rel}>{rel}</li>
-                ))}
-              </ul>
-              {relPaths.length > 20 && (
-                <span className="sync-confirm-note">
-                  {t("syncConfirm.andMore", { count: (relPaths.length - 20).toLocaleString() })}
-                </span>
-              )}
-            </div>
+          {batches ? (
+            batches.map(({ side, files }) => (
+              <Fragment key={side}>
+                <p>
+                  {t(
+                    pending.hostOnly
+                      ? "syncConfirm.deleteHostOnlySelectedBody"
+                      : side === "host"
+                        ? "syncConfirm.deleteHostSelectedBody"
+                        : "syncConfirm.deleteLocalSelectedBody",
+                    { count: files.length },
+                  )}
+                </p>
+                <div className="sync-confirm-loss">
+                  <ul>
+                    {files.slice(0, 20).map((rel) => (
+                      <li key={rel}>{rel}</li>
+                    ))}
+                  </ul>
+                  {files.length > 20 && (
+                    <span className="sync-confirm-note">
+                      {t("syncConfirm.andMore", { count: (files.length - 20).toLocaleString() })}
+                    </span>
+                  )}
+                </div>
+              </Fragment>
+            ))
           ) : (
-            <div className="file-delete-path">{relPath}</div>
+            <>
+              <p>
+                {t(
+                  pending.hostOnly
+                    ? "syncConfirm.deleteHostOnlyBody"
+                    : host
+                      ? "syncConfirm.deleteHostBody"
+                      : "syncConfirm.deleteLocalBody",
+                  { name: label },
+                )}
+              </p>
+              <div className="file-delete-path">{relPath}</div>
+            </>
           )}
           {loading && <p className="sync-confirm-note">{t("syncConfirm.checking")}</p>}
           {error && <p className="sync-confirm-note">{t("syncConfirm.previewFailed", { error })}</p>}

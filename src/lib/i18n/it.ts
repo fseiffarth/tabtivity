@@ -9615,6 +9615,7 @@ export const dict: Dict = {
   "syncConfirm.confirmNewer": "Prendi le più recenti",
   "syncConfirm.deleteHostTitle": "Eliminare anche sull'host?",
   "syncConfirm.deleteLocalTitle": "Eliminare anche la copia locale?",
+  "syncConfirm.deleteBothTitle": "Eliminare anche le copie rimaste?",
   "syncConfirm.deleteHostBody": "\"{name}\" è stato eliminato dal mirror locale. Questo elimina anche la copia sull'host, così l'eliminazione vale su entrambi i lati.",
   "syncConfirm.deleteLocalBody": "\"{name}\" è stato eliminato sull'host. Questo elimina anche la copia del mirror locale, così l'eliminazione vale su entrambi i lati.",
   "syncConfirm.deleteHostSelectedBody": "{count} file sono stati eliminati dal mirror locale. Questo elimina anche le copie sull'host, così l'eliminazione vale su entrambi i lati:",
