@@ -2,10 +2,10 @@ import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useR
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { useT } from "../../lib/i18n";
-import { READER_STEP, composerHistory, readerAgent, readerReasonKey, readerRequest, turnFinishedRule, type SessionTranscript } from "../../lib/agents/agentReader";
+import { READER_STEP, readerAgent, readerReasonKey, readerRequest, turnFinishedRule, type SessionTranscript } from "../../lib/agents/agentReader";
 import { endedTurnKey, useLocalNextPrompt } from "../../lib/agents/nextPrompt";
 import { NO_LIVE } from "../../lib/agents/readerLive";
-import { forgetSentPrompts, isCodexPermissions, onSentPrompt, pendingDueAt, runsAtOnce, useSentPrompts, type SentPrompt } from "../../lib/agents/sentPrompts";
+import { forgetSentPrompts, isCodexPermissions, onSentPrompt, useSentPrompts } from "../../lib/agents/sentPrompts";
 import { sendSteeringPrompt } from "../../lib/shortcuts/steeringAgent";
 import { agentFamily, agentInputWrites, bracketsAgentMessage } from "../../../shared/agentComposer";
 import { writeAppInput } from "../../lib/terminal/terminalInput";
@@ -25,7 +25,6 @@ import { listen } from "@tauri-apps/api/event";
 import { subscribeTauri } from "../../hooks/useTauriListener";
 import { useAgentPromptsStore, type SentAgentPrompt } from "../../stores/agents/agentPrompts";
 import { useUse24h } from "../../lib/timeFormat";
-import { registerQueueMoves } from "../../lib/agents/readerSteering";
 import { agentTabLabel } from "../../stores/agents/agentModels";
 import { useAgentClearUndoStore } from "../../stores/agents/agentClearUndo";
 import { useAgentReaderStore } from "../../stores/agents/agentReader";
@@ -59,17 +58,16 @@ import { TabStatusMark } from "../tabs/TabLocalityBadges";
 import { ReaderArtifactDialog } from "./ReaderArtifactDialog";
 import { chatDayLabel, chatMoment, chatTime, dayOpeners } from "../../../mobile-web/src/terminal/chatTimes";
 import { bufferRows, isViewedSubagent, viewedSubagent, viewSubagent } from "../../../mobile-web/src/terminal/subagentInput";
-import { finishStop, queueFamily, queuedHintShown, sendQueuedNow, steerCodexQueue, stopBoxWords, takeBackStopped, takenPrompts, takesBackStopped, type QueuePullDriver } from "../../../mobile-web/src/terminal/queuePull";
+import { finishStop, queueFamily, queuedHintShown, sendQueuedNow, stopBoxWords, takeBackStopped, takesBackStopped, type QueuePullDriver } from "../../../mobile-web/src/terminal/queuePull";
 import { useReaderAsyncAsk } from "./useReaderAsyncAsk";
 import { useSettingsStore } from "../../stores/settings";
 import { insertIntoReader } from "../../lib/terminal/terminalDrop";
 import { inWorkflow, openSubagent, siblingPosition, stepSibling, subagentAtWork, type SubagentStep } from "../../../mobile-web/src/terminal/subagents";
-import { commandRuns, pinnedPromptText, slashCommand, transcriptTurns, type TranscriptTurn } from "../../../mobile-web/src/terminal/transcriptTurns";
+import { commandRuns, pinnedPromptText, transcriptTurns, type TranscriptTurn } from "../../../mobile-web/src/terminal/transcriptTurns";
 import { blockIndex, blockLive, editedFiles, toolActions, workBlocks } from "../../../mobile-web/src/terminal/workSteps";
 import { WorkBlockCard } from "../../../mobile-web/src/components/WorkBlockCard";
 import { shownShells } from "../../../mobile-web/src/components/RunningShells";
 import { afterClear, clearMark } from "../../../mobile-web/src/terminal/clearedSession";
-import { recordedRun, recordsPrompt } from "../../../mobile-web/src/terminal/pendingPrompts";
 import { limitWarnings } from "../../../mobile-web/src/terminal/sessionUsage";
 import type { RunningShell, StepOutput } from "../../../mobile-web/src/api";
 import { projectIdOfScope } from "../../lib/terminal/ptyId";
@@ -86,6 +84,7 @@ import { ReaderAgentMenus } from "./ReaderAgentMenus";
 import { useReaderFileList } from "./useReaderFileList";
 import { ReaderEarlierChatBar, ReaderEarlierChatFoot, useReaderEarlierChat } from "./ReaderEarlierChat";
 import { useChangesProbe, useSessionReads, useSubagentReads } from "./useReaderReads";
+import { useReaderQueue, useRecordedPrompts } from "./useReaderQueue";
 
 /** How long the screen must show something the Reader cannot read
  * (`ReaderLive.stray`) before the chat points at the terminal: a CLI starting
@@ -228,12 +227,6 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   // terminal: a prompt still queued shows again when the chat comes back.
   const sendTarget = tab?.scheduleTargetId;
   const pending = useSentPrompts(sendTarget);
-  const [pendingTick, setPendingTick] = useState(0);
-  /** A sent prompt was let go without the stored conversation recording it
-   * (a store the Reader cannot read, a CLI that kept the turn elsewhere): the
-   * turn is only in the terminal. The entry count at that moment — the
-   * notice stays until the conversation gains a turn. */
-  const [unrecordedAt, setUnrecordedAt] = useState<number | null>(null);
   /** The session's newest prompt when Codex's `/permissions` went into its
    * running turn, which keeps the approvals it began with. */
   const [permissionsSentIn, setPermissionsSentIn] = useState<string | null>(null);
@@ -716,49 +709,9 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     transcriptRead: readSinceShown && transcript !== null,
   });
   const sessionAgents = useMemo(() => entries.filter((entry) => entry.kind === "agent"), [entries]);
-  /** The CLI whose queue the moves on it can read, the turn running: Claude,
-   * Codex, and OpenCode while its mini footer counts one. */
-  const queueCli = live.working && (tabFamily !== "opencode" || live.openCodeQueued) ? tabFamily : null;
-  /** What ↑ in the composer can take back out of the CLI's queue: the prompts
-   * still sending while its turn runs. */
-  const queuedPrompts = useMemo(() => (queueCli ? pending.filter((item) => !runsAtOnce(item.text, queueCli)) : []), [queueCli, pending]);
-  /** A queued bubble's Send now: Claude's Ctrl+X Ctrl+S, which keeps the
-   * turn's running command and never hands the prompt back; the others' stop. */
-  const steeringQueue = useRef(false);
-  const sendQueued = () => {
-    if (!queueCli || steeringQueue.current) return;
-    if (queueCli !== "codex") {
-      void sendQueuedNow(paneDriver(), queueCli);
-      return;
-    }
-    steeringQueue.current = true;
-    const queued = [...queuedPrompts];
-    void steerCodexQueue(paneDriver(), queued.map((item) => item.text)).then((result) => {
-      if (!result.unsent) return;
-      dropPending(takenPrompts(queued, result).map((item) => item.id));
-      takeBackRef.current?.(result.unsent, result.cleared);
-    }).finally(() => { steeringQueue.current = false; });
-  };
-  stoppableRef.current = () => [
-    ...entries.filter((entry) => entry.kind === "prompt").slice(-3).map((entry) => ({ text: entry.text })),
-    ...pending.map((item) => ({ text: item.text, id: item.id })),
-  ];
-  const dropPending = useCallback((ids: number[]) => {
-    if (sendTarget) forgetSentPrompts(sendTarget, ids);
-  }, [sendTarget]);
-  /** The composer's pull, for the sending bubbles' Cancel and edit. */
-  const pullQueued = useRef<(() => void) | null>(null);
-  /** What ↑ in the composer walks: the session's prompts, as the CLI's box. */
-  const history = useMemo(() => composerHistory(entries, pending.map((item) => item.text)), [entries, pending]);
-  // Keyboard steering's Send now / Cancel and edit act on the same queue the
-  // bubbles' buttons do, and only while those buttons are drawn.
-  const queueMovesLatest = useRef({ shown: false, send: sendQueued });
-  queueMovesLatest.current = { shown: !openStep && !browsed && queuedPrompts.length > 0, send: sendQueued };
-  useEffect(() => registerQueueMoves(ptyId, {
-    available: () => queueMovesLatest.current.shown,
-    send: () => queueMovesLatest.current.send(),
-    pull: () => pullQueued.current?.(),
-  }), [ptyId]);
+  const { queueCli, queuedPrompts, sendQueued, dropPending, pullQueued, history } = useReaderQueue({
+    ptyId, live, tabFamily, sendTarget, pending, entries, openStep, browsed: !!browsed, paneDriver, stoppableRef, takeBackRef,
+  });
 
   const newestPrompt = useMemo(() => {
     const prompts = entries.filter((entry) => entry.kind === "prompt");
@@ -785,47 +738,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     });
   }, [sendTarget, ptyId, tabFamily]);
 
-  // A sent prompt shows until the transcript records it (by its words — a
-  // long one's opening, the record cut at its bound — at or after the moment
-  // it went) or it has waited long enough to be let go. Only while shown: a
-  // hidden pane's screen is not read, so the agent may be at work unseen.
-  useEffect(() => {
-    if (pending.length === 0 || !visible || !sendTarget) return;
-    const now = Date.now();
-    // A command the CLI runs at once is let go on its own short clock (`pendingDueAt`).
-    const dueAt = (item: SentPrompt) => pendingDueAt(item, tabFamily, workingSeenAt.current);
-    // A bare `/prefix` is recorded as the command the CLI's popup completed
-    // it to (`/clea` → `/clear`).
-    const recorded = (item: SentPrompt) => {
-      const sent = item.text.trim();
-      const prefix = /^\/[\w-]+$/u.test(sent) ? sent : null;
-      return entries.some((entry) =>
-        entry.kind === "prompt"
-        && (recordsPrompt(entry, sent) || (!!prefix && !!slashCommand(entry.text)?.name.startsWith(prefix))
-          || recordedRun(entry, pending.map((other) => other.text.trim())).includes(pending.indexOf(item)))
-        && (!entry.at || Date.parse(entry.at) >= item.sentAt - 5_000));
-    };
-    const left = pending.filter((item) => now < dueAt(item) && !recorded(item));
-    if (left.length !== pending.length) {
-      const gone = pending.filter((item) => !left.includes(item));
-      // An OpenCode command is never recorded: its going says nothing is missing.
-      // Nor is a Codex one whose picker the chat shows; another's answer (or
-      // its refusal mid-turn) stands only in the terminal, as the notice says.
-      const missesNothing = (item: SentPrompt) => runsAtOnce(item.text, tabFamily)
-        && (tabFamily === "opencode" || isCodexPermissions(item.text, tabFamily) || !!live.question || picking);
-      if (gone.some((item) => !recorded(item) && !missesNothing(item))) setUnrecordedAt(entries.length);
-      forgetSentPrompts(sendTarget, gone.map((item) => item.id));
-      return;
-    }
-    // Nothing new may come in to look again: let the first one go on time.
-    const due = Math.min(...left.map(dueAt)) - now;
-    const timer = setTimeout(() => setPendingTick((tick) => tick + 1), due);
-    return () => clearTimeout(timer);
-  }, [entries, pending, visible, sendTarget, pendingTick, tabFamily]);
-  useEffect(() => {
-    if (unrecordedAt !== null && entries.length > unrecordedAt) setUnrecordedAt(null);
-  }, [entries.length, unrecordedAt]);
-  const unrecorded = unrecordedAt !== null;
+  const unrecorded = useRecordedPrompts({ entries, pending, visible, sendTarget, tabFamily, live, picking, workingSeenAt });
 
   /** The prompt the answer at the top of the chat belongs to — the last one
    * that starts above the scroll position — while its bubble is scrolled off
