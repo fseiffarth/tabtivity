@@ -469,7 +469,7 @@ mod tests {
             &rest[..rest.find("\n}\n").unwrap_or(rest.len())]
         }
         let terminal = include_str!("../../commands/terminal.rs");
-        let host = include_str!("../mobile_control/host.rs");
+        let boxes = include_str!("../mobile_control/host/drop_boxes.rs");
         let bridge = include_str!("../mobile_control/pty_bridge.rs");
         let launch = include_str!("../launch_prep.rs");
         for (what, text, needle) in [
@@ -479,8 +479,8 @@ mod tests {
             ("the clipboard paste", body(terminal, "pub async fn pty_paste_clipboard_image("), "store_pasted_image("),
             ("the browser's paste", body(terminal, "pub async fn pty_paste_image("), "store_pasted_image("),
             ("the phone's bytes", body(bridge, "async fn attach_with<"), "assistant_attach::note_input_in"),
-            ("the phone's upload", body(host, "async fn inbox_upload("), "note_chat_file("),
-            ("the phone's desktop picture", body(host, "async fn attach_desktop_image("), "assistant_attach::note_attachment_in"),
+            ("the phone's upload", body(boxes, "async fn inbox_upload("), "note_chat_file("),
+            ("the phone's desktop picture", body(boxes, "async fn attach_desktop_image("), "assistant_attach::note_attachment_in"),
             ("the spawn that ties a tab to its chat", body(launch, "fn assistant_gate("), "assistant_attach::note_chat"),
             ("the window's keystrokes, for pictures", body(terminal, "pub async fn pty_write("), "assistant_attach::tab_picture_pastes"),
             ("the phone's bytes, for pictures", body(bridge, "async fn attach_with<"), "assistant_attach::picture_pastes_in"),
