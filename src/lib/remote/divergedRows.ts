@@ -241,10 +241,12 @@ export function splitHostOnlyByStanding(
   return split;
 }
 
-/** What a confirmed act left undone, in one line; null when nothing was. */
+/** What a confirmed act left undone, in one line; null when nothing was. `movedKey`
+ *  says of the files that moved since when, where no list was read. */
 export function outcomeText(
   t: (key: TranslationKey, params?: Record<string, string | number>) => string,
   outcomes: SyncResolveOutcome[],
+  movedKey: TranslationKey = "projectFilesView.changedSinceRead",
 ): string | null {
   // A file the host's own copy blocked is a skip, not a failure: named as the
   // single-row upload names it.
@@ -257,7 +259,7 @@ export function outcomeText(
     parts.push(t("projectFilesView.resolveFailed", { count: failed, error }));
   }
   if (blocked > 0) parts.push(t("projectFilesPane.syncSkipped", { count: blocked }));
-  if (moved > 0) parts.push(t("projectFilesView.changedSinceRead", { count: moved }));
+  if (moved > 0) parts.push(t(movedKey, { count: moved }));
   return parts.length > 0 ? parts.join(" · ") : null;
 }
 

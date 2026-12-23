@@ -9984,6 +9984,7 @@ export const enSource = {
   "fileTree.pullDoneNotice": "Synced {name} from the host.",
   "fileTree.pushDoneNotice": "Pushed {count} file(s) of {name} to the host.",
   "fileTree.pushFailedCount": "{count} file(s) failed to push.",
+  "fileTree.pushChangedSince": "{count} skipped (changed after the push)",
   "syncMerge.applyNothingPushed": "The merged file was written locally but the push to the host did not land — check the connection and apply again.",
   // The transfer confirmation (components/common/SyncConfirmDialog).
   "syncConfirm.pullTitle": "Sync to local?",

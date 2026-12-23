@@ -9569,6 +9569,7 @@ export const dict: Dict = {
   "fileTree.pullDoneNotice": "{name} sincronizado desde el host.",
   "fileTree.pushDoneNotice": "Se enviaron {count} archivo(s) de {name} al host.",
   "fileTree.pushFailedCount": "{count} archivo(s) no se pudieron enviar.",
+  "fileTree.pushChangedSince": "{count} omitidos (modificados después del envío)",
   "syncMerge.applyNothingPushed": "El archivo fusionado se escribió localmente, pero el envío al host no llegó — comprueba la conexión y vuelve a aplicar.",
   "syncConfirm.pullTitle": "¿Sincronizar a local?",
   "syncConfirm.pushTitle": "¿Enviar al host?",

@@ -58,7 +58,7 @@ const alertText = async () => (await waitFor(() => {
   return note as HTMLElement;
 })).textContent;
 const closed = () => waitFor(() => expect(prompt()).toBeNull());
-const CHANGED = (n: number) => `${n} skipped (changed since this list was read)`;
+const CHANGED = (n: number) => `${n} skipped (changed after the push)`;
 const UNREACHED = (n: number) => `${n} file(s) did not transfer: the host could not be checked`;
 
 beforeEach(() => {

@@ -9575,6 +9575,7 @@ export const dict: Dict = {
   "fileTree.pullDoneNotice": "{name} vom Host synchronisiert.",
   "fileTree.pushDoneNotice": "{count} Datei(en) aus {name} zum Host gepusht.",
   "fileTree.pushFailedCount": "{count} Datei(en) konnten nicht gepusht werden.",
+  "fileTree.pushChangedSince": "{count} übersprungen (nach dem Push geändert)",
   "syncMerge.applyNothingPushed": "Die zusammengeführte Datei wurde lokal geschrieben, aber der Push zum Host kam nicht an — Verbindung prüfen und erneut anwenden.",
   "syncConfirm.pullTitle": "Lokal synchronisieren?",
   "syncConfirm.pushTitle": "Zum Host pushen?",

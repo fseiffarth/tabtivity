@@ -87,7 +87,7 @@ export function useFileTreePushConflicts({ t, projectId, reload, setError }: {
     // Another push may have asked its own questions meanwhile: those stay.
     setQueue((now) => (now.rels === rels ? { rels: left, before } : now));
     await reload();
-    const text = outcomeText(t, undone.current);
+    const text = outcomeText(t, undone.current, "fileTree.pushChangedSince");
     if (text && mounted.current) setError(text);
   }
 
