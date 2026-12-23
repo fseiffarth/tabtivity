@@ -115,6 +115,12 @@ describe("limitNoticeReset across the wrapped CLIs", () => {
     { cli: "antigravity 5-hour third-party", screen: ["5-hour third-party usage limit reached"], at: null },
     // Gemini CLI transcript (src-tauri google_chat.rs test): `You have exhausted your capacity on this model.`
     { cli: "gemini", screen: ["You have exhausted your capacity on this model."], at: null },
+    // Vibe 3.2.8 changelog and `vibe-rs` strings, not seen live: the plan's allowance. `✕ Error: ` is
+    // how 3.2.8 prefixes a refused turn on screen (`scripts/verify-cli/vibe/notices.py`).
+    { cli: "vibe weekly", screen: ["✕ Error: You've used your weekly included Vibe usage · resets Mon 09:00 UTC. Enable pay-as-you-go at", "admin.mistral.ai to keep going."], resets: "Mon 09:00 (UTC)", at: new Date(Date.UTC(2026, 8, 7, 9, 0)) },
+    { cli: "vibe monthly", screen: ["You've used your monthly included Vibe usage · resets 1 Oct 09:00 UTC."], resets: "Oct 1, 2026 09:00 (UTC)", at: new Date(Date.UTC(2026, 9, 1, 9, 0)) },
+    { cli: "vibe next year", screen: ["You've used your monthly included Vibe usage · resets 1 Jan 09:00 UTC."], resets: "Jan 1, 2027 09:00 (UTC)", at: new Date(Date.UTC(2027, 0, 1, 9, 0)) },
+    { cli: "vibe goal card", screen: ["Weekly Vibe limit reached"], at: null },
   ];
 
   it.each(NOTICES)("finds the $cli notice and places its reset", ({ screen, resets, at }) => {
@@ -136,6 +142,7 @@ describe("limitNoticeReset across the wrapped CLIs", () => {
       "Session limit almost reached",                                    // Copilot 1.0.118
       "Autopilot credit limit reached",                                  // Copilot 1.0.118
       "Rate limits exceeded. Please wait a moment before trying again.", // Vibe 3.2.0: transient, names no time
+      "Your account has no credit left. Add credit, then run /goal resume or retry.", // Vibe 3.2.8, API key: nothing resets
       "You've hit your fast limit · resets in 5m",                       // Claude fast mode: the turn goes on with the normal model
       "Your usage will reset after 15:55",                               // not a notice at all
     ]) {

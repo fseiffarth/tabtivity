@@ -20,7 +20,7 @@ export interface LocalDriverInfo {
   /**
    * The model is known to lack tool calling (on every row, installed or not).
    * Mistral has no row of its own on an Ollama model, so this is what withholds
-   * it: Vibe sends its own tools whatever its config says (3.1.5 to 3.2.7).
+   * it: Vibe sends its own tools whatever its config says (3.1.5 to 3.2.8).
    */
   model_lacks_tools?: boolean;
   /**

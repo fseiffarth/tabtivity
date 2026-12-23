@@ -10,6 +10,15 @@ const HIT_WINDOW = "(?:(?:usage credit|usage|5-hour|weekly|session|monthly spend
  *  `ChatGPT usage limit reached`, `OpenCode Go [5-hour] usage limit reached`, the free panel's
  *  `Free limit reached` (2.4.3 bundle). */
 const USAGE_LIMIT_TITLE = "(?:(?:free|workspace|chatgpt|opencode go(?: [\\w-]+)?) )?usage limit (?:reached|exceeded)";
+/** Mistral Vibe 3.2.8's plan-allowance notices (`vibe-rs` strings and changelog; not seen live,
+ *  they need an account with a plan): `You've used your weekly included Vibe usage · resets
+ *  Mon 09:00 UTC. …`, the goal card's `Weekly Vibe limit reached`. An error row starts `✕ Error: `.
+ *  An API-key account's `no credit left` names no reset and stays out. */
+const VIBE_LIMIT = "(?:✕\\s*)?(?:error:\\s*)?(?:"
+  + "you(?:'|’)?ve used your (?:(?:weekly|monthly) )?included vibe usage"
+  + "|your plan(?:'|’)?s (?:included vibe usage is used up|vibe budget exhausted)"
+  + "|(?:weekly|monthly) vibe limit reached"
+  + ")";
 const LIMIT_LINE = new RegExp(
   "^(?:[\\s✻●⎿!■]*)(?:"
   + `you(?:'|’)?ve hit your ${HIT_WINDOW}limit`
@@ -22,6 +31,7 @@ const LIMIT_LINE = new RegExp(
   // Antigravity 1.5.25's rolling-window limit, no longer retried (binary strings).
   + "|5-hour (?:third-party )?usage limit reached"
   + "|rate limit (?:reached|exceeded)|quota exceeded|limit reached"
+  + `|${VIBE_LIMIT}`
   + ")(?:\\b|[.!])",
   "iu",
 );
@@ -67,6 +77,8 @@ function unitMs(unit: string): number {
   if (u.startsWith("m")) return 60_000;
   return 1_000;
 }
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
 export interface LimitNoticeReset {
   /** The notice as the dialog would quote it. */
@@ -118,8 +130,16 @@ export function limitNoticeReset(screen: string, now: Date): LimitNoticeReset | 
     }
     return null;
   };
-  // Codex writes ordinals (`Nov 20th, 2026`), which the panel reader does not.
-  const plain = (text: string) => text.replace(/\b(\d{1,2})(?:st|nd|rd|th)\b/giu, "$1");
+  // Codex writes ordinals (`Nov 20th, 2026`), which the panel reader does not. Vibe writes
+  // `3 Jan 09:00 UTC` or `Mon 09:00 UTC`: the panel reader wants the month first and the zone
+  // in parentheses, and a month behind this one is next year's.
+  const plain = (text: string) => text
+    .replace(/\b(\d{1,2})(?:st|nd|rd|th)\b/giu, "$1")
+    .replace(/\b(\d{1,2}) (jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec) (?=\d{1,2}:\d{2} UTC\b)/giu, (_, day: string, month: string) => {
+      const year = now.getUTCFullYear() + (MONTHS.indexOf(month.toLowerCase()) < now.getUTCMonth() ? 1 : 0);
+      return `${month} ${day}, ${year} `;
+    })
+    .replace(/\b(\d{1,2}:\d{2}) UTC\b/gu, "$1 (UTC)");
   const wrapped = tail.slice(index, index + 3).map(quotableLine).join(" ");
   return read(plain(line)) ?? read(plain(wrapped)) ?? { line };
 }

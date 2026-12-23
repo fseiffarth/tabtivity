@@ -77,7 +77,7 @@ const FRONTEND_VERIFIED: Readonly<Record<string, string>> = {
   copilot: "1.0.129",
   muse: "1.5.1",
   "cursor-agent": "2026.12.15-99da7c2",
-  vibe: "3.2.7",
+  vibe: "3.2.8",
 };
 
 interface AgentVersionNoticeStore {

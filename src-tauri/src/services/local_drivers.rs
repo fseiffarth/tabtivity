@@ -44,7 +44,7 @@ pub(crate) struct LocalDriver {
     /// deliberately *not* in this list, it has its own home and config — needs
     /// them too: it used to be offered on a model without the `tools`
     /// capability with `enabled_tools = ["__no_tools__"]` ([`vibe_local_config`]),
-    /// but 3.1.5 to 3.2.7 send `read_file`, `bash`, `run_typescript` and the
+    /// but 3.1.5 to 3.2.8 send `read_file`, `bash`, `run_typescript` and the
     /// rest whatever that says (it only denies their calls), so such a model is
     /// refused like the others (`commands::ollama::prepare_local_agent`).
     pub(crate) needs_tools: bool,
@@ -689,7 +689,7 @@ pub(crate) fn opencode_runtime_config(
 
 /// The line an older build wrote for a model without tools: no tool is named
 /// `__no_tools__`, and Vibe's `enabled_tools` is an allowlist of name globs. On
-/// 3.1.5 to 3.2.7 it drops only the Python tools and denies the native ones'
+/// 3.1.5 to 3.2.8 it drops only the Python tools and denies the native ones'
 /// calls, still sending them (`scripts/verify-cli/vibe/local_config.py`): nothing
 /// writes it for a new tab, the config check still reads it.
 const VIBE_NO_TOOLS: &str = "enabled_tools = [\"__no_tools__\"]\n";

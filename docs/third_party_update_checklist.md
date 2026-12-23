@@ -5397,6 +5397,33 @@ Changelog items near what Tabtivity reads: queued prompts now go one turn each (
 typed first opens command or shell mode keeping the text (3.2.7); Linux OIDC falls back to a 0600
 token file when Secret Service fails (3.2.6).
 
+**Vibe 3.2.8 (2026-12-22, Linux, offline beside 3.2.7 in two uv venvs; row at 3.2.8).**
+`resume.py` 23/23 on both; `turn_hooks.py` and `apierr` fire the same hooks with the same keys per
+step (the logs differ only in paths and ids); `approval.py` identical; `headless.py` 9/10 and
+`local_config.py` 5/6 on both (the one failure each is the known tools-off bug, also with
+`disabled_tools = ["*"]` and `["nonexistent"]`); `update_dialog.py` 2/2 on both
+(`VIBE_ENABLE_UPDATE_CHECKS=false` still keeps a second start off the new-release dialog);
+`--help`/`logout` help byte-identical. Frame replay: 54 the same, 7 differ only in `live.screen`
+(spinner and ids; the running-call mark blinks `■`/`□`; a declined call now reads `⏵ Denied …`
+where 3.2.7 wrote `Ran`; the quit screen puts `vibe --continue` and `vibe --resume <id>` on lines
+of their own; nothing reads any of these). Config schema, `$VIBE_HOME` file names and the `press c`
+sign-in hint are unchanged; `VIBE_CLI_OIDC_ENABLED` is gone (the app never set it; a `.env`
+`MISTRAL_API_KEY` still means API-key mode, from source). `shared.py`: with
+`VIBE_EXPERIMENTAL_SHARED_APP_SERVER=1` each tab still served itself on both ("not active yet"),
+so the experimental shared app server is unverified; re-run it when Vibe turns it on.
+`mcp.py` 5/5 on both: under `VIBE_MCP_SERVERS` + `VIBE_ENABLED_TOOLS=["<server>_*"]` (the root
+MCP lane, which the mail tools lean on) the server's tool is found by `search_tool_functions`, and
+forced `bash`, `write_file` and `read_file` calls are denied ("Tool execution denied by approval
+policy") though the request still lists them.
+**New, read by the app:** a plan account's allowance notices (`You've used your weekly|monthly
+included Vibe usage · resets Mon 09:00 UTC`, `Weekly|Monthly Vibe limit reached`, `Your plan's
+included Vibe usage is used up`) are matched by `limitHandoff.ts` (the hand-off dialog and
+auto-continue), the UTC time or `3 Jan` date placed; strings from `vibe-rs` and the changelog,
+**not seen live** (needs a Mistral plan). A refused turn's row is `✕ Error: <message>`
+(`notices.py`). Not exercised (login/network): `/login`, the in-app re-login offered on startup or
+resume when a sign-in expired (a restored tab could open on it), `/usage`, OpenTelemetry.
+[Vibe release notes](https://github.com/mistralai/mistral-vibe/releases/tag/v3.2.8)
+
 Cursor's checks are in its own section above (2026.11.22: `--continue`,
 `--resume <id>`, the chat store, the hook). Aider 0.86.2 (latest) needs
 only its binary name and `aider.chat/install.sh`, still served. Droid, OpenClaw and OpenCode are also `LOCAL_DRIVERS` (Ollama-backed

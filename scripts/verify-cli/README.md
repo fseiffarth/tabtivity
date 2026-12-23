@@ -510,6 +510,15 @@ gives its usage.
   `approval.py <label> <bin> <port>` forces two `bash` calls on the stub (one with
   only a `command`, one that also names a `description`, which 3.2.7 shows above the
   command) and saves each open approval dialog as a frame for `frames.probe.ts`.
+  `notices.py <label> <bin> <port>` saves the screen a refused model call leaves
+  (402, 429). `update_dialog.py <label> <bin> <port>` checks that
+  `VIBE_ENABLE_UPDATE_CHECKS=false` still keeps a home that knows a newer release
+  off the "new release" dialog. `shared.py <label> <bin> <port>` runs two tabs at
+  once with the experimental shared app server asked for: each hook must see its
+  own tab's variable and nothing may be left after the windows close.
+  `mcp.py <label> <bin> <port>` launches with the root MCP lane's
+  `VIBE_MCP_SERVERS`/`VIBE_ENABLED_TOOLS` and checks the lane's tool is found
+  and that forced shell and file calls do nothing.
 
 - **Muse** (`muse/`): `resume.py <label> <bin>` writes the app's session
   hook (through the ignored test `writes_the_hook_for_a_probe`) into a scratch

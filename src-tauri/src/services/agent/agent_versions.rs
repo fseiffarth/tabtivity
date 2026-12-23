@@ -171,7 +171,7 @@ const VERIFIED: &[Verified] = &[
     },
     Verified {
         agent: "vibe",
-        version: "3.2.7",
+        version: "3.2.8",
         surface: "§1.5 — hooks.toml session hooks, --resume <id> and the unified store, VIBE_ACTIVE_MODEL, .vibe/AGENTS.md",
     },
 ];
