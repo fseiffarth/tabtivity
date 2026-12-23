@@ -1273,9 +1273,10 @@ fn host_new_candidates_keeps_only_files_the_host_holds_alone() {
         f("logs/run_a.log"),
     ];
     let tracked: HashSet<String> = ["src/lib.rs".to_string()].into_iter().collect();
-    let got = host_new_candidates(&m, host, &tracked, true, |rel| rel == "both/untracked.txt", 100);
+    let (got, cut) = host_new_candidates(&m, host, &tracked, true, |rel| rel == "both/untracked.txt", 2);
     let rels: Vec<&str> = got.iter().map(|f| f.rel.as_str()).collect();
     assert_eq!(rels, vec!["logs/run_a.log", "logs/run_b.log"]);
+    assert!(!cut, "what other lists hold does not count towards the cap");
 }
 
 #[test]
@@ -1287,9 +1288,13 @@ fn host_new_candidates_caps_after_sorting() {
         mtime: None,
         mode: None,
     };
-    let got = host_new_candidates(&m, vec![f("c"), f("a"), f("b")], &HashSet::new(), true, |_| false, 2);
+    let listed = |cap| host_new_candidates(&m, vec![f("c"), f("a"), f("b")], &HashSet::new(), true, |_| false, cap);
+    let (got, cut) = listed(2);
     let rels: Vec<&str> = got.iter().map(|f| f.rel.as_str()).collect();
     assert_eq!(rels, vec!["a", "b"]);
+    assert!(cut, "a list the cap cut says so");
+    let (got, cut) = listed(3);
+    assert_eq!((got.len(), cut), (3, false), "exactly the cap is the whole list");
 }
 
 #[test]

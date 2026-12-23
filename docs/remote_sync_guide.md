@@ -295,9 +295,8 @@ download does not, since it writes over nothing, so a log still being written ca
 be downloaded but not deleted. Times are whole seconds: a file replaced within the
 same second by one of the same size reads as unchanged. A scan that fails, is
 declined, or is out for ten minutes touches nothing; a file beyond a scan cut short
-is reported as not checked. The list holds 2,000 files at most, without saying so:
-one pushed past that by new files is left alone and counted as changed. The new
-scan replaces the list.
+is reported as not checked. The list holds 2,000 files at most, and says so when that
+or the walk's 50,000 cut it (`truncated`). The new scan replaces the list.
 
 **Take the newer copy automatically** (checkbox at the top of the diverged
 list; `sync_take_newer_get` / `sync_set_take_newer`, stored per project in

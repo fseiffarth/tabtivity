@@ -193,7 +193,7 @@ export interface HostNewFile {
   mtime: number | null;
 }
 
-/** What an explicit host scan found; `truncated` when its walk hit the cap. */
+/** What an explicit host scan found; `truncated` when its walk or the list hit its cap. */
 export interface HostNewScan {
   files: HostNewFile[];
   truncated: boolean;

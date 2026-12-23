@@ -483,7 +483,7 @@ pub struct HostNewFile {
 #[serde(rename_all = "camelCase")]
 pub struct HostNewScan {
     pub files: Vec<HostNewFile>,
-    /// The walk stopped at its cap, so the list may be missing files.
+    /// The walk or the list stopped at its cap, so files may be missing here.
     pub truncated: bool,
 }
 
@@ -518,7 +518,7 @@ pub async fn sync_scan_host_new(
         ensure_loaded(&mut guard, &project_id).clone()
     };
     let skip = |rel: &str| remote_sync::is_excluded(&snapshot, rel, "");
-    let (host, truncated) = remote_sync::walk_host_files_bounded(
+    let (host, walk_cut) = remote_sync::walk_host_files_bounded(
         &sftp,
         &target.spec.remote_path,
         "",
@@ -527,7 +527,7 @@ pub async fn sync_scan_host_new(
     )
     .await?;
     let pid = project_id.clone();
-    let files = app_core::rt::spawn_blocking(move || {
+    let (files, list_cut) = app_core::rt::spawn_blocking(move || {
         // Display only, as in the local-new pass: an unlisted set hides nothing.
         let (lockstep, tracked) = crate::services::git_peer::lockstep_tracked(&pid);
         let tracked = tracked.unwrap_or_default();
@@ -550,7 +550,7 @@ pub async fn sync_scan_host_new(
                 mtime: f.mtime,
             })
             .collect(),
-        truncated,
+        truncated: walk_cut || list_cut,
     })
 }
 

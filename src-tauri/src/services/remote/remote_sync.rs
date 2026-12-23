@@ -956,11 +956,10 @@ pub fn lockstep_unrecorded(manifest: &Manifest, tracked: &HashSet<String>, cap: 
     out
 }
 
-/// The host-side counterpart of [`local_new_candidates`]: of the files an
-/// explicit host scan found, the ones the host holds alone — no manifest entry
-/// and no mirror copy (`in_mirror`; a file on both sides with no record is
-/// already a local-new row). Lockstep-tracked and effectively excluded paths
-/// drop out for the same reasons as there. Sorted by path and capped.
+/// The host-side counterpart of [`local_new_candidates`]: of the files a host
+/// scan found, the ones the host holds alone — no manifest entry, no mirror copy
+/// (`in_mirror`; on both sides it is already a local-new row), not tracked or
+/// excluded, as there. Sorted by path, capped, with whether the cap dropped any.
 pub fn host_new_candidates(
     manifest: &Manifest,
     host: Vec<HostFile>,
@@ -968,7 +967,7 @@ pub fn host_new_candidates(
     lockstep_enabled: bool,
     in_mirror: impl Fn(&str) -> bool,
     cap: usize,
-) -> Vec<HostFile> {
+) -> (Vec<HostFile>, bool) {
     let mut out: Vec<HostFile> = host
         .into_iter()
         .filter(|f| !f.rel.is_empty())
@@ -978,8 +977,9 @@ pub fn host_new_candidates(
         .filter(|f| !in_mirror(&f.rel))
         .collect();
     out.sort_by(|a, b| a.rel.cmp(&b.rel));
+    let cut = out.len() > cap;
     out.truncate(cap);
-    out
+    (out, cut)
 }
 
 /// Borrow (loading from disk on first touch) the project's manifest from the
