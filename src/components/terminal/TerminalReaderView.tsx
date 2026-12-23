@@ -15,8 +15,7 @@ import {
 } from "../../lib/agents/agentReader";
 import { watchedReads } from "../../lib/agents/transcriptWatch";
 import { endedTurnKey, useLocalNextPrompt } from "../../lib/agents/nextPrompt";
-import { NO_LIVE, answerKeys, answerTextKeys, readReaderLive, sameReaderLive, tabStepKeys, type ReaderLive } from "../../lib/agents/readerLive";
-import { isAiOffRefusal } from "../../lib/aiSwitch";
+import { NO_LIVE } from "../../lib/agents/readerLive";
 import { forgetSentPrompts, isCodexPermissions, onSentPrompt, pendingDueAt, runsAtOnce, useSentPrompts, type SentPrompt } from "../../lib/agents/sentPrompts";
 import { sendSteeringPrompt } from "../../lib/shortcuts/steeringAgent";
 import { agentFamily, agentInputWrites, bracketsAgentMessage } from "../../../shared/agentComposer";
@@ -24,12 +23,9 @@ import { writeAppInput } from "../../lib/terminal/terminalInput";
 import { endTabHelper } from "../../lib/window/tabHelpers";
 import { useTabHelpersStore } from "../../stores/tabHelpers";
 import { isClaudeCommand, isCodexCommand } from "../../lib/terminal/terminalControl";
-import { terminalFor, watchTerminal } from "../../lib/terminal/terminalRegistry";
+import { terminalFor } from "../../lib/terminal/terminalRegistry";
 import { noteUserInput, useActivityStore } from "../../stores/activity";
 import { typePaneKeys } from "../../lib/agents/paneKeys";
-import { dialogOnScreen } from "../../lib/agents/dialogOnScreen";
-import { withWaitingEntry } from "../../lib/agents/liveCardGate";
-import { dialogSeenFor, entryStands, waitingQuestion } from "../../../mobile-web/src/terminal/askedQuestion";
 import { isPermissionDialog, permissionSubject } from "../../../mobile-web/src/terminal/permissionSubject";
 import { CliHandoffDialog } from "../agents/CliHandoffDialog";
 import { canContinueInAnotherCli } from "../agents/CliHandoffMenuItem";
@@ -41,7 +37,7 @@ import { subscribeTauri } from "../../hooks/useTauriListener";
 import { useAgentPromptsStore, type SentAgentPrompt } from "../../stores/agents/agentPrompts";
 import { useUse24h } from "../../lib/timeFormat";
 import { registerQueueMoves } from "../../lib/agents/readerSteering";
-import { agentTabLabel, useAgentModelsStore, useAgentTabModelTag } from "../../stores/agents/agentModels";
+import { agentTabLabel } from "../../stores/agents/agentModels";
 import { relaunch, runsLocally, useAgentClearUndoStore } from "../../stores/agents/agentClearUndo";
 import { useAgentReaderStore } from "../../stores/agents/agentReader";
 import { useKeyboardSteeringStore } from "../../stores/keyboardSteering";
@@ -107,19 +103,8 @@ import { ReaderComposer } from "./ReaderComposer";
 import { NO_SHELLS, useReaderPathLinks } from "./useReaderPathLinks";
 import { useReaderVoiceLoop } from "./useReaderVoiceLoop";
 import { useReaderDockEngage, useReaderSideChat } from "./useReaderSideChat";
+import { useReaderAnswers, useReaderLive, useReaderModel } from "./useReaderLive";
 
-/** How soon after the pane's output the live screen is read again, and how
- * often regardless (the busy row's timer, a pane not created yet). */
-const LIVE_SETTLE_MS = 250;
-const LIVE_POLL_MS = 1500;
-/** How long an answered dialog stays unclickable while the session redraws. */
-const ANSWER_WAIT_MS = 3000;
-/** How long the dialog an answer brought up stays unclickable. A CLI asks
- * its next question at once and in the same place — Codex's "Hooks need
- * review" under its folder question, both with their first row first — so the
- * second click of a double-click, meant for the answered row, took the new
- * dialog's first row (`Review hooks`) unseen. */
-const NEXT_DIALOG_HOLD_MS = 600;
 /** How long the screen must show something the Reader cannot read
  * (`ReaderLive.stray`) before the chat points at the terminal: a CLI starting
  * up, a picker answered from the composer or a redraw passes through such a
@@ -356,18 +341,6 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   const resumedSeq = useReaderChatsStore((state) => state.resumedByPty[ptyId] ?? 0);
   const regionRef = useRef<HTMLDivElement>(null);
 
-  const [screenLive, setLive] = useState<ReaderLive>(NO_LIVE);
-  /** When a read last saw the agent at work: a sent prompt waits from then. */
-  const workingSeenAt = useRef(0);
-  const [answered, setAnswered] = useState("");
-  /** Why the last answer's keys did not reach the session: the AI switch (⏻)
-   * refuses typing into an agent, or the write itself failed. */
-  const [answerFailure, setAnswerFailure] = useState<"aiOff" | "write" | null>(null);
-  /** What `answered` waits on: a row's answer, or a walk along the tab row. */
-  const [answeredBy, setAnsweredBy] = useState<"row" | "step">("row");
-  /** The dialog drawn in place of an answered one, while it is held
-   * (`NEXT_DIALOG_HOLD_MS`). */
-  const [heldSignature, setHeldSignature] = useState("");
   const [picking, setPicking] = useState(false);
   const readEntries = useMemo(() => (transcript?.available ? transcript.entries : []), [transcript]);
   /** An earlier message in the composer to be sent again (`rewind/edit`). */
@@ -416,49 +389,9 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   const steering = useKeyboardSteeringStore((state) => state.active || state.handedTo !== null);
   const steeringPrompt = useKeyboardSteeringStore((state) => state.active || state.handedTo === "prompt");
   const agentLabel = tab ? agentTabLabel(tab) : "";
-  /** The tab's lamp says it asks (its hooks, else the screen). */
-  const lampAsking = useActivityStore((state) => state.attentionByTab[ptyId] === "decision");
-  /** The question Claude is blocked on, from the stored session: its words and
-   * previews, laid over the screen's rows (or standing alone, read-only, while
-   * the dialog is not drawn yet and the lamp says it asks) — `withWaitingEntry`.
-   * The earlier chat browsed in place of the session has none. */
-  const waitingAsk = useMemo(
-    () => (transcript?.available && !browsed && agentFamily(agentLabel) === "claude" ? waitingQuestion(transcript.entries) : null),
-    [transcript, browsed, agentLabel],
-  );
-  /** The entry a dialog was last on screen for: once answered, the lamp can
-   * still say decision for a moment and the stored session still holds the
-   * call as waiting, so a spent entry never stands alone again
-   * (`entryStands`, the phone's rule too). */
-  const dialogSeen = useRef<string | null>(null);
-  const live = useMemo(() => {
-    dialogSeen.current = dialogSeenFor(dialogSeen.current, waitingAsk, !!screenLive.question);
-    return withWaitingEntry(screenLive, waitingAsk, lampAsking && (!waitingAsk || entryStands(dialogSeen.current, waitingAsk)));
-  }, [screenLive, lampAsking, waitingAsk]);
+  const { live, lampAsking, workingSeenAt } = useReaderLive({ ptyId, visible, agentLabel, steeringPrompt, transcript, browsed: !!browsed });
   const use24h = useUse24h();
-  const modelTag = useAgentTabModelTag(scope, tab);
-  /** The working row's name for the agent, as the phone's says it: the model
-   * the session prints, its first word (`Opus is working…`). */
-  const workingModel = (live.status?.model ?? modelTag)?.trim().split(/\s+/)[0];
-  // The model store otherwise reads at a turn's edges or when a roster polls, so
-  // a Claude tab opened here showed a bare "Model" until its first answer. Read
-  // on show, and again every few seconds while no source names one.
-  const modelKnown = !!(live.status?.model ?? modelTag);
-  useEffect(() => {
-    if (!visible || !tab) return;
-    const read = () => {
-      const models = useAgentModelsStore.getState();
-      void models.refresh(scope, tab);
-      void models.refreshScreen(scope, tab);
-    };
-    read();
-    if (modelKnown) return;
-    const timer = setInterval(read, 3_000);
-    return () => clearInterval(timer);
-    // `tab` changes on every tab edit; its key and launch id are what matter.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, scope, tab?.key, tab?.sessionId, modelKnown]);
-  const workingLine = workingModel ? t("terminal.reader.workingModel", { model: workingModel }) : t("terminal.reader.working");
+  const { modelTag, workingLine, seenEffort, setSeenEffort } = useReaderModel({ scope, tab, visible, live, transcript });
   const typeIntoPane = useCallback((keys: string[], canWrite?: (key: string) => boolean) =>
     typePaneKeys(ptyId, keys, undefined, canWrite), [ptyId]);
   const signInItem = AGENT_ITEMS.find((item) => item.cmd === tab?.cmd);
@@ -539,78 +472,8 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       takeBackRef.current?.(item.text, back.cleared);
     }).catch(() => {});
   }, [paneDriver, tab?.cmd, tabFamily, stopWith, typeIntoPane]);
-  /** The reasoning effort last seen: Claude Code prints it only on its busy
-   * row, so the facts row also takes the one its transcript records (every
-   * answer, and a `/effort`'s confirmation) and the one just picked there —
-   * whichever changed last. */
-  const [seenEffort, setSeenEffort] = useState<string | undefined>();
-  const workingEffort = live.working?.effort;
-  useEffect(() => { if (workingEffort) setSeenEffort(workingEffort); }, [workingEffort]);
-  const recordedEffort = transcript?.available ? transcript.effort : undefined;
-  useEffect(() => { if (recordedEffort) setSeenEffort(recordedEffort); }, [recordedEffort]);
 
-  // The live screen: read on the pane's output (settled). The slow clock runs
-  // only while the pane has no terminal yet (it builds its xterm on first
-  // show); once one exists its own write event drives every read — the busy
-  // row's timer is repainted — and the registry says when the terminal is
-  // built, swapped under the Reader (a respawn) or retired.
-  useEffect(() => {
-    if (!visible) return;
-    let settle: ReturnType<typeof setTimeout> | undefined;
-    let subscribed: { term: NonNullable<ReturnType<typeof terminalFor>>; dispose: () => void } | undefined;
-    let clock: ReturnType<typeof setInterval> | undefined;
-    const read = () => {
-      settle = undefined;
-      const term = terminalFor(ptyId);
-      if (!term) {
-        subscribed?.dispose();
-        subscribed = undefined;
-        clock ??= setInterval(read, LIVE_POLL_MS);
-        return;
-      }
-      if (clock) {
-        clearInterval(clock);
-        clock = undefined;
-      }
-      if (subscribed?.term !== term) {
-        subscribed?.dispose();
-        const writes = term.onWriteParsed(() => { settle ??= setTimeout(read, LIVE_SETTLE_MS); });
-        subscribed = { term, dispose: () => writes.dispose() };
-      }
-      const next = readReaderLive(term.buffer.active, agentLabel, term.cols, { steering: steeringPrompt });
-      if (next.working) workingSeenAt.current = Date.now();
-      setLive((previous) => (sameReaderLive(previous, next) ? previous : next));
-    };
-    read();
-    const unwatch = watchTerminal(ptyId, read);
-    return () => {
-      unwatch();
-      if (clock) clearInterval(clock);
-      if (settle) clearTimeout(settle);
-      subscribed?.dispose();
-    };
-  }, [visible, ptyId, agentLabel, steeringPrompt]);
-
-  // An answered dialog is clickable again once it is redrawn as something
-  // else, or — the keys did not land — after a short wait.
-  useEffect(() => {
-    if (!answered) return;
-    if (live.signature !== answered) {
-      setAnswered("");
-      if (live.question) setHeldSignature(live.signature);
-      return;
-    }
-    const stuckTimer = setTimeout(() => setAnswered(""), ANSWER_WAIT_MS);
-    return () => clearTimeout(stuckTimer);
-  }, [answered, live.signature]);
-  useEffect(() => {
-    if (!heldSignature) return;
-    const holdTimer = setTimeout(() => setHeldSignature(""), NEXT_DIALOG_HOLD_MS);
-    return () => clearTimeout(holdTimer);
-  }, [heldSignature]);
-  /** The dialog on screen takes no answer: one is on its way, or it has just
-   * replaced the one answered. */
-  const held = (!!answered && answered === live.signature) || (!!heldSignature && heldSignature === live.signature);
+  const { answered, answeredBy, answerFailure, held, answer, answerText, step } = useReaderAnswers({ ptyId, agentLabel, live, stuck });
   const canAnswerAsync = visible && shown && !changesOpen && !filesOpen && !browsed && !openStep
     && !picking && agentFamily(agentLabel) === "codex";
   const sayAnswer = useCallback(async (text: string) => {
@@ -619,45 +482,6 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   }, [tab]);
   const asyncAsk = useReaderAsyncAsk(ptyId, tab?.sessionId, canAnswerAsync, sayAnswer);
 
-  const answerFailed = (error: unknown) => {
-    setAnswered("");
-    setAnswerFailure(isAiOffRefusal(error) ? "aiOff" : "write");
-  };
-  useEffect(() => setAnswerFailure(null), [live.signature]);
-
-  const answer = (index: number) => {
-    const question = live.question;
-    const option = question?.options.find((entry) => entry.index === index);
-    if (!question || question.readOnly || !option || answered || held) return;
-    const keys = answerKeys(question, option);
-    if (keys.length === 0) return;
-    setAnswered(live.signature);
-    setAnswerFailure(null);
-    setAnsweredBy("row");
-    stuck.current = true;
-    void typePaneKeys(ptyId, keys, () => dialogOnScreen(ptyId, agentLabel)).catch(answerFailed);
-  };
-  /** Answers the free-text row with the words typed under it. */
-  const answerText = (index: number, text: string) => {
-    const question = live.question;
-    const option = question?.options.find((entry) => entry.index === index);
-    if (!question || question.readOnly || !option || answered || held) return;
-    const keys = answerTextKeys(question, option, text);
-    if (keys.length === 0) return;
-    setAnswered(live.signature);
-    setAnswerFailure(null);
-    setAnsweredBy("row");
-    stuck.current = true;
-    void typePaneKeys(ptyId, keys, () => dialogOnScreen(ptyId, agentLabel)).catch(answerFailed);
-  };
-  const step = (from: number, to: number) => {
-    const keys = tabStepKeys(live, from, to);
-    if (!live.question || live.question.readOnly || keys.length === 0 || answered || held) return;
-    setAnswered(live.signature);
-    setAnswerFailure(null);
-    setAnsweredBy("step");
-    void typePaneKeys(ptyId, keys).catch(answerFailed);
-  };
   const stop = pressEscape;
   const shownLive = picking || messageEdit.rewinding ? NO_LIVE : live;
   /** A dialog waits on an answer (or one is being sent): no prompt goes. */
