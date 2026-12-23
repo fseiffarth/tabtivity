@@ -806,7 +806,7 @@ fn a_locked_projects_file_is_not_marked_up_into_another_projects_prompt() {
     assert!(foreign_source_at(state.path(), tmp.path(), &tmp.path().join("open").join("a.pdf")), "an unreadable registry refuses");
     // Both command layers that deliver a Submit's prompt, desktop and phone, ask first.
     assert!(body_of(&source("commands/pdf_markup.rs"), "pub async fn pdf_markup_submit(").contains("agent_privacy::foreign_source("));
-    assert!(source("services/mobile_control/host.rs").contains("markup::not_foreign(&state_dir, &root, &source)?;"));
+    assert!(source("services/mobile_control/host/tab_markup.rs").contains("markup::not_foreign(&state_dir, &root, &source)?;"));
 }
 
 /// A project folder is attacker-controlled and the CLIs read config from it
