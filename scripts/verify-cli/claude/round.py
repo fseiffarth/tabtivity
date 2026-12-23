@@ -104,7 +104,8 @@ def run(job):
 
 def masked(name, version):
     with open(os.path.join(common.OUT, "logs", f"{name}.{version}.log"), errors="replace") as f:
-        text = f.read().replace(version, "<version>")
+        # The folder first: one named after a version would mask differently on the two sides.
+        text = f.read().replace(common.OUT, "<out>").replace(version, "<version>")
     if name.startswith("login"):
         text = re.sub(r"(authorize|e)\?[\w\n-]+", "<link>", text)  # a fresh token, wrapped by the pane
     text = re.sub(r"(?m)^(Commit: ).*|(?<=install method)(: | is )('?)(not set|unknown)", r"\1<varies>", text)

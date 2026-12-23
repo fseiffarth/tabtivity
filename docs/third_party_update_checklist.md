@@ -1009,6 +1009,22 @@ Claude's `/fast` — different thing.
   whether the Tabby assistant's `--strict-mcp-config` keeps it out needs a subscription login),
   MCP event subscriptions, a live tab, the phone.
 
+- **2.1.356 (2026-12-22, Linux), outside Tabtivity, beside 2.1.355** (npm
+  `@anthropic-ai/claude-code-linux-x64`, `latest` and `next`, integrity matches the registry) — no
+  fix in the app. The changelog says only "Bug fixes and reliability improvements"; the binaries'
+  quoted environment and model names are unchanged. All of `round.py` reads the same on both (62
+  jobs; `pins` in another order): `--help` of the command and 18 subcommands, all 24 `turn_hooks.py`
+  cases, `startup.py`, `repo_trust.py`, `resume_open.py`, `otel.py`, `inject.py`, `mcpset.py`,
+  `attach.py`, `pins.py`, `login.sh`, the five Chat sends, `/model` (also expanded) and `claude
+  doctor` in all three cases. Also run on both: `rewind.py` all 15 cases OK, `esc_picker.py` all three
+  (a late Esc still loses the first prompt), `sedcheck.py`/`pscheck.py` over 191 payloads (the same
+  three known misses: `PermissionDenied` `reason`, `Interrupt` `source`). Frame replay: 220 frames
+  the same, 37 differ only in the login token, session id, stub port, output folder or version
+  (one of them also in a blinking `●`). The harness's own mask was wrong for an output folder named
+  after a version; `round.py` now masks the folder first. Not exercised: `hooks.sh`, `meta.py`,
+  `esc_early.py`, `send_now.py` (login), the subscription `/usage` and `/model` picker, a live tab,
+  the phone.
+
 - **2.1.355 (2026-12-22, Linux), outside Tabtivity, beside 2.1.354** (npm
   `@anthropic-ai/claude-code-linux-x64`, `latest` and `next`, integrity matches the registry) — no
   fix. The changelog says only "Bug fixes and reliability improvements"; the binaries' strings add no
