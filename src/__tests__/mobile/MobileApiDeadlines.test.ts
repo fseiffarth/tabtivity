@@ -37,6 +37,7 @@ import { BRAND } from "../../lib/brand";
 const read = (path: string): string => readFileSync(path, "utf8");
 const PROTOCOL = read("src-tauri/src/services/mobile_control/protocol.rs");
 const HOST = read("src-tauri/src/services/mobile_control/host.rs");
+const HOST_CREATE = read("src-tauri/src/services/mobile_control/host/create.rs");
 const HOST_PROJECTS = read("src-tauri/src/services/mobile_control/host/projects.rs");
 const ADMIN = read("src-tauri/src/services/mobile_control/admin.rs");
 const SIGN_IN = read("src-tauri/src/services/mobile_control/sign_in.rs");
@@ -70,7 +71,7 @@ function connectTimeout(): number {
 
 /** Seconds the sidecar may poll its catalog for a tab the desktop created. */
 function createPoll(): number {
-  const body = between(HOST, "async fn created_through_desktop(", "launch_pending");
+  const body = between(HOST_CREATE, "async fn created_through_desktop(", "launch_pending");
   const rounds = /for _ in 0\.\.(\d+)/.exec(body);
   const pause = /Duration::from_millis\((\d+)\)/.exec(body);
   if (!rounds || !pause) throw new Error("created_through_desktop no longer polls the way this test reads");
@@ -80,9 +81,9 @@ function createPoll(): number {
 /** Seconds the sidecar may poll for a tab the window started on a remote
  * host (`answer_created_on_host`), which waits for the host's tmux too. */
 function hostCreatePoll(): number {
-  const rounds = /const HOST_CREATED_POLLS: u32 = (\d+);/.exec(HOST);
-  const pause = /const HOST_CREATED_PAUSE_MS: u64 = (\d+);/.exec(HOST);
-  if (!rounds || !pause) throw new Error("host.rs no longer defines the host create poll");
+  const rounds = /const HOST_CREATED_POLLS: u32 = (\d+);/.exec(HOST_CREATE);
+  const pause = /const HOST_CREATED_PAUSE_MS: u64 = (\d+);/.exec(HOST_CREATE);
+  if (!rounds || !pause) throw new Error("host/create.rs no longer defines the host create poll");
   return (Number(rounds[1]) * Number(pause[1])) / 1000;
 }
 
