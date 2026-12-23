@@ -6,7 +6,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { invoke } from "@tauri-apps/api/core";
-import { resolveTheme, useSettingsStore } from "../../stores/settings";
+import { useSettingsStore } from "../../stores/settings";
 import { useProjectsStore } from "../../stores/projects";
 import { translateNow, useT, type TranslationKey } from "../../lib/i18n";
 import { errorKey, runtimeErrorCode } from "../../lib/agents/localRuntimes";
@@ -34,7 +34,7 @@ import {
 import { noteTerminalSpawnFailed } from "../../lib/terminal/terminalSpawnFailed";
 import { clearSessionHostState, reportSessionHostSpawnError } from "../../lib/terminal/sessionHostNotice";
 import { clearContainerNotice, reportContainerSpawnError } from "../../lib/terminal/containerSpawnNotice";
-import { TERMINAL_MIN_CONTRAST, terminalPalette } from "../../lib/terminal/terminalPalette";
+import { TERMINAL_MIN_CONTRAST } from "../../lib/terminal/terminalPalette";
 import { hpcGuardRefusal } from "../../lib/remote/hpc/hpcGuard";
 import { useHpcGuardStore } from "../../stores/remote/hpc/hpcGuardPrompt";
 import { unfencedPlatformRefusal } from "../../lib/agents/agentFence";
@@ -56,6 +56,8 @@ import { bufferRows } from "../../../mobile-web/src/terminal/subagentInput";
 import { asleepPty, killAsleepPty, parkPty, takeAsleepPty } from "../../lib/terminal/sleepingPtys";
 import { terminalSpawnKey, terminalViewKind } from "../../lib/terminal/terminalSpawn";
 import type { LoginTarget } from "../../lib/remote/loginTarget";
+import type { HostRuntimeSpawn, TerminalViewProps } from "./terminalViewProps";
+import { AGENT_FONT_KEY, AGENT_ZOOM_EVENT, DEFAULT_FONT_SIZE, clampFontSize, readAgentFontSize, sweepXtermElements, terminalTheme } from "./terminalViewLook";
 import { scrollbackRowsFor } from "../../lib/terminal/scrollback";
 import { PaneSleepHoldContext } from "../../lib/sleepWhenHidden";
 import { wakePhoneHolds } from "../../lib/agents/phoneHolds";
@@ -107,7 +109,7 @@ import { noteTypedLine, screenAtCursor } from "../../lib/agents/typedClear";
 import { isSessionCommand } from "../../lib/agents/prompt/chart";
 import { notePromptTrailInput } from "../../stores/agents/promptTrail";
 import "@xterm/xterm/css/xterm.css";
-import { MOBILE_HOST_KEY, envName, storageKey } from "../../lib/brand";
+import { MOBILE_HOST_KEY, envName } from "../../lib/brand";
 import { noteCheckpointKey } from "../../lib/agents/checkpoints";
 import { useCheckpointsStore } from "../../stores/agents/checkpoints";
 import type { AssistantLaunch } from "../../lib/assistant";
@@ -156,9 +158,6 @@ function spawnErrorNote(err: unknown): string {
   return `\r\n\x1b[31m[spawn error: ${err}]\x1b[0m\r\n`;
 }
 
-/** `TerminalSpawnInputs.hostRuntime`: an agent tab on its machine's model server. */
-type HostRuntimeSpawn = { runtimeId: string; driver: string; model: string };
-
 /** The spawn's `host_runtime` (snake case, as `PtyOptions` takes it), from the
  *  prop's JSON key; nothing for a tab without one. */
 function hostRuntimeOpts(key: string): { host_runtime?: { runtime_id: string; driver: string; model: string } } {
@@ -177,111 +176,6 @@ export function outputAfterScrollback(
   if (range.startOffset >= snapshotEnd) return data;
   const cut = snapshotEnd - range.startOffset;
   return PTY_DECODER.decode(PTY_ENCODER.encode(data).slice(cut));
-}
-
-interface Props {
-  id: string;
-  cmd: string;
-  args?: string[];
-  env?: Record<string, string>;
-  initialInput?: string;
-  // A login terminal (`lib/remote/loginTarget`): the backend runs this ssh/OpenVPN
-  // login as the PTY's own program and ignores `cmd`/`args`/`env`/`cwd`. Only such
-  // a PTY, while the login runs, accepts a pasted saved credential.
-  login?: LoginTarget | null;
-  cwd: string;
-  // When true, never run this tab over ssh even for remote projects (e.g.
-  // locally-bound Ollama agents). Forwarded to the backend spawn.
-  localOnly?: boolean;
-  // When true, run this (agent) tab inside a Docker sandbox that mounts only the
-  // project dir. Set only for agent tabs of a sandbox-enabled local project.
-  sandbox?: boolean;
-  // The owning project's id for a project-scope tab (null/undefined for the root
-  // scope and connection terminals). Forwarded to the backend spawn so it can
-  // detect remoteness explicitly (resolve the project's RemoteSpec) instead of
-  // sniffing the cwd. Harmless for local projects — they resolve to no remote.
-  projectId?: string | null;
-  // Which of the project's remote hosts this tab runs on (multi-host remote,
-  // `docs/multi_host_remote_plan.md`): "primary" / undefined for the primary
-  // remote, a worker id for a `host:<id>` locality. Forwarded to the backend so
-  // it resolves the right worker's RemoteSpec. Ignored for local projects/tabs.
-  remoteHostId?: string | null;
-  // Persistent remote sessions (TODO #85): the stable tmux session name to spawn-
-  // or-attach this remote spawn into, so the run survives an SSH drop / relaunch.
-  // Set only for remote shell/script tabs of a persist-enabled project. No-op locally.
-  tmuxSession?: string | null;
-  // Attach this tab to an existing named tmux session instead of spawning one
-  // (TODO #85 Sessions view). Takes precedence over `tmuxSession`. No-op locally.
-  tmuxAttach?: string | null;
-  /** Host-bound marker id (#150) — see `lib/remote/hostBound.ts`. */
-  hostBoundUid?: string | null;
-  /** The saved runtime other than Ollama this local-model tab runs on (`TabEntry.localRuntime`). */
-  localRuntime?: string | null;
-  /** The user started this tab by hand (`TabEntry.userStarted`): sent as
-   *  `PtyOptions.user_started`, so a runtime on a connected machine may open its
-   *  tunnel for this spawn. Not a spawn dependency. */
-  userStarted?: boolean;
-  /** An agent tab on the model server of the machine it runs on
-   *  (`TabEntry.hostModel`): sent as `PtyOptions.host_runtime`, ids only. */
-  hostRuntime?: HostRuntimeSpawn | null;
-  /** The root console's Host session: spawned unfenced in Tabtivity's `host`
-   *  home (`PtyOptions.host_session`). Honoured by the backend only with no
-   *  project id. */
-  hostSession?: boolean;
-  /** The tab's login-or-key pick (`TabEntry.apiKey`); null leaves it to the
-   *  Manage CLIs switch. */
-  apiKey?: boolean | null;
-  /** A Tabby chat's launch (`PtyOptions.assistant`): the backend builds the
-   *  argv from it and ignores `cmd`/`args`/`env` but the `TAB_UID` in `env`. */
-  assistant?: AssistantLaunch | null;
-  // Whether this pane is laid out on screen (single-mode active tab, or any
-  // pane in grid mode). Drives display + xterm fit.
-  visible: boolean;
-  // Whether this pane holds keyboard focus / shows the active highlight.
-  focused: boolean;
-  // #42: ATTACH-ONLY mode for the detached subwindow. The detached window opens
-  // a SECOND TerminalView for the SAME PTY id (output is broadcast via app.emit,
-  // so it just also receives the stream). It must NOT spawn the PTY (that would
-  // kill+respawn the live one, destroying scrollback) and must NOT kill it on
-  // unmount (the main window's still-mounted pane owns the PTY lifetime). Such a
-  // terminal opens blank and only shows output produced AFTER it attached.
-  attachOnly?: boolean;
-  // When true (agent tabs), the pane is font-zoomable: Ctrl+wheel and
-  // Ctrl +/-/0 scale the font, with the level shared across all agent panes.
-  zoomable?: boolean;
-  // When true, do NOT kill the PTY when this view unmounts. Used by the
-  // non-headless connection terminals embedded in the project dialog: the
-  // OpenVPN/SSH login they run must outlive the dialog (the new project relies
-  // on the tunnel/master being up), so closing the dialog leaves the PTY
-  // running rather than tearing the connection down. This view owns the PTY
-  // (it spawns it, unlike `attachOnly`), it just declines to reap it on unmount.
-  persistOnUnmount?: boolean;
-  /** The tab-store kind. Threaded explicitly so custom/local agent launchers
-   * receive the restriction even when their command name is not recognisable. */
-  kind?: TabKind;
-  /** Stable local-only target id for per-tab scheduled prompts. */
-  scheduleTargetId?: string;
-  /** Registers the pane's prompt input under this id instead, and sends no
-   *  schedule target to the backend: a Tabby chat (`assistantPromptTarget`). */
-  promptTargetId?: string;
-  /** Bumped to respawn the PTY in place (`relaunchTabInScope`). */
-  relaunchSeq?: number;
-  /** Show the Reader always, without its on/off toggle (the Tabby overlay's
-   *  chats). Not the per-CLI preference: that one is left as it is. */
-  readerAlways?: boolean;
-  /** With `readerAlways`, the CLI's own screen instead of the Reader: the
-   *  Tabby head's Terminal switch, to answer or fix what the chat cannot. */
-  readerHidden?: boolean;
-}
-
-function terminalTheme(scheme: string | undefined) {
-  // "system" never reaches the CSS unresolved (stores/settings.applyTheme
-  // resolves it against the OS preference) and must not reach this mapping
-  // unresolved either — the terminal is the largest surface in the window, and
-  // an unrecognized scheme here would silently paint the fancy_dark palette
-  // inside a light window. (An OS flip while the app is open re-themes the
-  // window live but an open terminal only on its next theme write — accepted.)
-  return terminalPalette(scheme ? resolveTheme(scheme) : scheme);
 }
 
 // While a pane is hidden its PTY output is buffered instead of written into
@@ -324,17 +218,6 @@ export const RENDERER_RELEASE_MS = 60_000;
  *  really does reset on every load. Turning the flag off clears the count. */
 export const WEBGL_LOSS_RETRIES = 3;
 
-// Agent-terminal zoom. Agent TUIs (Claude, Codex, …) render dense layouts, so
-// zoomable agent panes let the user scale the font with Ctrl+wheel / Ctrl +/-/0.
-// The chosen size is a single global preference (one knob for every agent pane),
-// persisted in localStorage — mirrors the view-pref pattern used by FileTree /
-// GitHistory — and broadcast on a window event so all open agent panes restyle
-// live, not just the one being scrolled. Non-agent shells keep the fixed default.
-const AGENT_FONT_KEY = storageKey("agentTermFontSize");
-const AGENT_ZOOM_EVENT = "app-agent-zoom";
-const DEFAULT_FONT_SIZE = 13;
-const MIN_FONT_SIZE = 8;
-const MAX_FONT_SIZE = 32;
 /** How long a tab must have been quiet before a scheduled prompt may be typed
  *  into it. Shared by the local arming and the digest-backed fallback below so
  *  a hidden pane is held to the same cushion as a visible one. */
@@ -347,32 +230,7 @@ const HELD_INPUT_FLUSH_MS = 300;
  *  spawn too). Past it the hold lifts and what was held is dropped. */
 const HOLD_INPUT_MAX_MS = 15000;
 
-function clampFontSize(n: number): number {
-  return Math.max(MIN_FONT_SIZE, Math.min(MAX_FONT_SIZE, Math.round(n)));
-}
-
-function readAgentFontSize(): number {
-  try {
-    const raw = localStorage.getItem(AGENT_FONT_KEY);
-    if (raw) return clampFontSize(parseInt(raw, 10) || DEFAULT_FONT_SIZE);
-  } catch {
-    /* ignore storage failures */
-  }
-  return DEFAULT_FONT_SIZE;
-}
-
-/** Remove the xterm elements from a pane container, and only those. The pane's
- *  cards (sign-in, undo clear, version drift, key-select legend) are React
- *  portals into the same node: removing one behind React's back makes React's
- *  own removal throw `NotFoundError` when the card later unmounts — on a tab
- *  close that aborts the whole window's tree (a black main window). */
-function sweepXtermElements(container: HTMLElement) {
-  for (const el of Array.from(container.children)) {
-    if (el.classList.contains("xterm")) el.remove();
-  }
-}
-
-export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login = null, cwd, localOnly = false, sandbox = false, projectId = null, remoteHostId = null, tmuxSession = null, tmuxAttach = null, hostBoundUid = null, localRuntime = null, userStarted = false, hostRuntime = null, hostSession = false, apiKey = null, assistant = null, visible, focused, attachOnly = false, zoomable = false, persistOnUnmount = false, kind: declaredKind, scheduleTargetId, promptTargetId, relaunchSeq = 0, readerAlways = false, readerHidden = false }: Props) {
+export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login = null, cwd, localOnly = false, sandbox = false, projectId = null, remoteHostId = null, tmuxSession = null, tmuxAttach = null, hostBoundUid = null, localRuntime = null, userStarted = false, hostRuntime = null, hostSession = false, apiKey = null, assistant = null, visible, focused, attachOnly = false, zoomable = false, persistOnUnmount = false, kind: declaredKind, scheduleTargetId, promptTargetId, relaunchSeq = 0, readerAlways = false, readerHidden = false }: TerminalViewProps) {
   // The id the pane's prompt input is registered under (scheduler, Reader).
   const inputTargetId = promptTargetId ?? scheduleTargetId;
   const viewerId = useRef(crypto.randomUUID()).current;
