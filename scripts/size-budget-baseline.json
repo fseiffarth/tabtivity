@@ -3,7 +3,6 @@
   "mobile-web/src/components/FilesLibrary.tsx": 1636,
   "mobile-web/src/components/MarkupView.tsx": 3822,
   "mobile-web/src/markup/layer.ts": 2112,
-  "mobile-web/src/screens/Terminal.tsx": 3936,
   "mobile-web/src/terminal/selectPrompt.ts": 1654,
   "src-tauri/src/commands/agents.rs": 4110,
   "src-tauri/src/commands/apps.rs": 4359,

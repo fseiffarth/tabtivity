@@ -38,9 +38,10 @@ import { codexComposerFrame, inputFrameStart, sessionStatus, type SessionStatus 
  * screen, which the stored transcript cannot carry: a choice the session is
  * waiting on (a permission prompt, a question, a picker) and whether the agent
  * is working right now. The phone's Focus reads the same two things the same
- * way (`mobile-web/src/screens/Terminal.tsx`: `liveTail`, `liveQuestion`,
- * `sessionWork`) — this is that reading over the xterm buffer, so a beginner
- * can answer and stop the agent without leaving the chat.
+ * way (`liveTail` and `liveQuestion` in
+ * `mobile-web/src/screens/terminal/useScreenQuestion.ts`, `sessionWork` in
+ * `screens/Terminal.tsx`) — this is that reading over the xterm buffer, so a
+ * beginner can answer and stop the agent without leaving the chat.
  */
 export interface ReaderLive {
   /** The dialog on screen, when one is recognized (`readSelectPrompt`). */
