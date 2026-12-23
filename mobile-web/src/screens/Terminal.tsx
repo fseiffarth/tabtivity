@@ -1,22 +1,17 @@
 import { FileImageIcon } from "../../../src/components/common/icons/Icon";
 import { BranchIcon, ChevronLeftIcon, CloseIcon, FolderIcon, ListIcon, MeterIcon, NewChatIcon, UndoIcon } from "../glyphs";
 import { useT, type TranslationKey } from "../../../src/lib/i18n";
-import { AgentStatusMark } from "../components/AgentStatusPill";
 import { HintQueue, type HintKey } from "../components/HintMessage";
 import { RunningShells, shownShells } from "../components/RunningShells";
-import { WorktreeChip, worktreeTitle } from "../components/AgentModeMarks";
-import { AnswerText, PromptText } from "../components/ChatText";
-import { editableTurn, editOffered, useMessageEdit } from "../terminal/rewind/edit";
-import { useMessageMenu, type TapHandlers } from "../components/MessageMenu";
+import { editOffered, useMessageEdit } from "../terminal/rewind/edit";
 import { ArtifactSheet } from "../components/ArtifactSheet";
-import { useChatLinks, type LinkHandlers } from "../components/LinkSheet";
+import { useChatLinks } from "../components/LinkSheet";
 import { ChatLinksIndex } from "../components/ChatLinksIndex";
 import { ChatShellsIndex, shellHistory } from "../components/ChatShellsIndex";
 import { chatLinksOf } from "../terminal/chatLinks";
 import { OptionSheet, type SheetOption } from "../components/OptionSheet";
 import { ConfirmSheet } from "../components/ConfirmSheet";
 import { AttachSheet, type AttachTile } from "../components/AttachSheet";
-import { QuestionRows } from "../components/QuestionRows";
 import { SpeechLangSheet, speechLangSummary } from "../components/SpeechLangPicker";
 import { OutboxGallery } from "../components/OutboxGallery";
 import { OutboxViewer, type MarkupBack, type MarkupNewTab, type MarkupTarget } from "../components/OutboxViewer";
@@ -29,7 +24,7 @@ import { usePhoneLantern, tabLook } from "../components/lantern/phoneLantern";
 import { LampButton, lampLabel, TabRowGlyph } from "../components/lantern/LampButton";
 import { LanternBloom } from "../components/lantern/LanternBloom";
 import { bloomActions, type BloomAction } from "../components/lantern/bloom";
-import { ComposerThumb, InboxAlbum, viewableFile } from "../components/InboxPreview";
+import { ComposerThumb, viewableFile } from "../components/InboxPreview";
 import { ProjectFiles } from "../components/ProjectFiles";
 import { MarkupsSheet, factText } from "../components/MarkupsSheet";
 import { useProjectMarkups } from "../markup/projectMarkups";
@@ -42,48 +37,23 @@ import { SubagentIndexGroups } from "../components/SubagentIndexGroups";
 import { RAIL_WIDE_QUERY, railLayout, railOffered, rememberRailTabs, rememberedRailTabs, sameRailTabs } from "../chatRail";
 import { rememberedTranscript } from "../screenCache";
 import { useVisiblePoll } from "../visiblePoll";
-import { Fragment, memo, useContext, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  type CSSProperties, type Dispatch, type SetStateAction, useCallback, useEffect, useLayoutEffect,
+  useMemo, useRef, useState,
+} from "react";
 import "@xterm/xterm/css/xterm.css";
 import {
-  ANY_FILE_ACCEPT,
-  ApiError,
-  attachDesktopImage,
-  closeTab,
-  inboxFileUrl,
-  listDesktopImages,
-  MAX_INBOX_FILE,
-  openSignInTab,
-  openTeleportTab,
-  pickPhoneFiles,
-  refreshProjectFile,
-  sentName,
-  getProjectDetail,
-  PROJECT_DETAIL_POLL,
-  getTabWorktrees,
-  moveTabWorktree,
-  getTabLocations,
-  moveTabLocation,
-  getAssistantModels,
-  switchAssistantModel,
-  uploadToInbox,
-  type DesktopImage,
-  type OutboxFile,
-  type PhoneMarkupFile,
-  type ViewerScope,
-  type SessionTranscript, type TranscriptEntry,
-  type AskedQuestion,
-  type TabRow,
-  type TabWorktrees,
-  type TabLocations,
-  type AssistantModels,
-  deleteInboxFile,
-  completePrompt,
-  getNextPrompt,
-  getCliOverview,
+  ANY_FILE_ACCEPT, ApiError, attachDesktopImage, closeTab, inboxFileUrl, listDesktopImages,
+  MAX_INBOX_FILE, openSignInTab, openTeleportTab, pickPhoneFiles, refreshProjectFile, sentName,
+  getProjectDetail, PROJECT_DETAIL_POLL, getTabWorktrees, moveTabWorktree, getTabLocations,
+  moveTabLocation, getAssistantModels, switchAssistantModel, uploadToInbox, type DesktopImage,
+  type OutboxFile, type PhoneMarkupFile, type ViewerScope, type SessionTranscript,
+  type TranscriptEntry, type TabRow, type TabWorktrees, type TabLocations, type AssistantModels,
+  deleteInboxFile, completePrompt, getNextPrompt, getCliOverview,
 } from "../api";
 import { describeFailure } from "../connection";
 import { readDraft } from "../drafts";
-import { readFlag, readOverviewPane, readTerminalView, writeFlag, writeTerminalView, type TerminalViewChoice } from "../prefs";
+import { readFlag, readOverviewPane, writeFlag, writeTerminalView, type TerminalViewChoice } from "../prefs";
 import { PHONE_LANDSCAPE_QUERY, useTier } from "../useTier";
 import { useMediaQuery } from "../useMediaQuery";
 import { readSpeechLang, speechTag, type SpeechLang } from "../speechLang";
@@ -104,15 +74,7 @@ import { cachedWheelData } from "../wheel/wheelCache";
 import { selectionReaches } from "../textSelection";
 import { BackNest } from "../backStack";
 import {
-  freeTextRow,
-  readCodexHooksPage,
-  readSelectPrompt,
-  pressHintShown,
-  dialogFooterShown,
-  selectKeys,
-  type QuestionTab,
-  type SelectOption,
-  type SelectPrompt,
+  readCodexHooksPage, readSelectPrompt, pressHintShown, dialogFooterShown, selectKeys,
   type SelectStep,
 } from "../terminal/selectPrompt";
 import { isCopilotTab } from "../terminal/copilotStatus";
@@ -125,21 +87,20 @@ import { agentFamily } from "../terminal/composer";
 import { CLAUDE_EFFORTS } from "../../../shared/claudeEfforts";
 import { CommitFiles } from "./CommitFiles";
 import { agentWork } from "../terminal/agentBusy";
-import { chatTurns, isLiveEcho } from "../terminal/chatTurns";
-import { QuestionText } from "../components/QuestionText";
+import { isLiveEcho } from "../terminal/chatTurns";
 import { useTapOutside } from "../tapOutside";
 import { fileKey, useViewableNamed } from "../terminal/chatFiles";
-import { chatDayLabel, chatMoment, chatTime, dayOpeners } from "../terminal/chatTimes";
-import { COMMAND_SEPARATOR, commandArgsInline, commandRuns, pinnedPromptText, readableCommandLabel, slashCommand, transcriptTurns, type SlashCommand, type TranscriptTurn } from "../terminal/transcriptTurns";
-import { blockIndex, blockLive, workBlocks } from "../terminal/workSteps";
-import { WorkBlockCard } from "../components/WorkBlockCard";
+import { chatMoment, chatTime } from "../terminal/chatTimes";
+import { pinnedPromptText, transcriptTurns } from "../terminal/transcriptTurns";
 import { waitingQuestion } from "../terminal/askedQuestion";
 import { useAskedCard } from "./terminal/useAskedCard";
 import { isPermissionDialog, permissionSubject, permissionSubjectLabel } from "../terminal/permissionSubject";
-import { compactTokens, openSubagentRunning, siblingPosition, splitByWork, subagentAtWork, workingElapsed, workingModelName, type SubagentStep } from "../terminal/subagents";
+import {
+  compactTokens, openSubagentRunning, siblingPosition, splitByWork, workingElapsed,
+  workingModelName, type SubagentStep,
+} from "../terminal/subagents";
 import { MAX_PENDING, pendingPrompt, withPending, type PendingPrompt } from "../terminal/pendingPrompts";
-import { type OutboxPost as ChatPost, postsByTurn } from "../terminal/outboxPosts";
-import { inboxInPlace, inboxLeaves, inboxSegments, markInboxGone, withoutInboxReferences } from "../terminal/inboxRefs";
+import { markInboxGone } from "../terminal/inboxRefs";
 import { afterClear, type ClearMark } from "../terminal/clearedSession";
 import { readHeld } from "../terminal/heldPrompts";
 import { ageLabel } from "../terminal/fileLabels";
@@ -152,7 +113,7 @@ import { isUntested } from "../../../src/lib/untested";
 import { ChatChanges } from "../components/ChatChanges";
 import { TerminalMirror } from "../components/TerminalMirror";
 import { EMPTY_MIRROR, type MirrorView } from "../terminal/terminalMirror";
-import { AnswerAlbum, WorkBlockAlbums, type AnswerFiles } from "../components/AnswerFiles";
+import { type AnswerFiles } from "../components/AnswerFiles";
 import { readSlashCommands, slashCli } from "../slashCommands";
 import {
   onDeviceSpeechAsked,
@@ -180,7 +141,7 @@ import { useOutboxPoll, useOutboxViewers } from "./terminal/useOutbox";
 import { useModelPicker, useModelPickerAnswers } from "./terminal/useModelPicker";
 import { useSignInPageWalk } from "./terminal/useSignInPageWalk";
 import { useLiveQuestion } from "./terminal/useLiveQuestion";
-import { type AsyncAnswer, type AsyncAsk, type AsyncAskSending, useAsyncAsk } from "./terminal/useAsyncAsk";
+import { useAsyncAsk } from "./terminal/useAsyncAsk";
 import { useVoiceInput, type StartVoiceOptions } from "./terminal/useVoiceInput";
 import { useTabbyGate } from "./terminal/useTabbyGate";
 import { useTerminalSteering } from "./terminal/useTerminalSteering";
@@ -190,9 +151,13 @@ import { useVoiceLanding } from "./terminal/useVoiceLanding";
 import { type SendGuard } from "../../../shared/handsFree";
 import { codexSteering, queueFamily, queuedHintShown } from "../terminal/queuePull";
 import { useDocumentScanner } from "../scan/useDocumentScanner";
+import { QuestionList } from "./terminal/QuestionCards";
+import { ReadableTurns } from "./terminal/ReadableTurns";
+import { TranscriptTurns } from "./terminal/TranscriptTurns";
+import { initialView, noSessionReason, viewAgentOf } from "./terminal/terminalViews";
 import {
   type VoiceNote, TRANSCRIPT_STEP, UNDO_RELOADS, LINK_WAIT_MS, type InboxUpload, leafOfReference,
-  liftedDraft, uploadInFlight, withAttachments, type ChatInbox,
+  liftedDraft, uploadInFlight, withAttachments,
 } from "./terminal/terminalShared";
 
 /** `hiddenSignIn`'s value once the reader hid the hidden-link notice. */
@@ -244,85 +209,6 @@ function desktopImageDescription(image: DesktopImage) {
   ].filter(Boolean).join(" · ");
 }
 
-/** One logical line of the session, with the colours the program actually
- * emitted. Style is never inferred from the text — see `readableScreen`.
- *
- * `plain` keeps the emphasis and drops the palette, for the one place the
- * phone shows a line as its own text rather than as the screen: a dialog's
- * question, whose rows below it are already the phone's list (`QuestionList`).
- * A TUI paints a dialog in its own theme — Codex draws its question on a
- * near-white card — and that card transplanted into this dark view is a white
- * slab with the reading view's own type inside it. */
-const ReadableRow = memo(function ReadableRow({ line, plain }: { line: ReadableLine; plain?: boolean }) {
-  if (line.spans.length === 0) return <div className="readable-blank" aria-hidden="true" />;
-  return <div className="readable-line">{line.spans.map((span, index) => (
-    span.className || (!plain && (span.color || span.background))
-      ? <span key={index} className={span.className} style={plain ? undefined : { color: span.color, background: span.background }}>{plain ? <QuestionText text={span.text} /> : span.text}</span>
-      : <span key={index}>{plain ? <QuestionText text={span.text} /> : span.text}</span>
-  ))}</div>;
-});
-
-/** A block of screen lines: a shell's Focus output, or the screen a dialog an
- * agent waits on was drawn onto. On an agent tab they lay out as a chat: the
- * agent's turns on the left as printed, a prompt echo as a bubble on the
- * right, see `chatTurns`. A shell has no turns and paints flat. Memoized on
- * the `lines` reference: a frozen history chunk and the open chunk keep
- * theirs, so the per-frame rebuild of the live tail costs nothing for however
- * much history is on screen. */
-const ReadableTurns = memo(function ReadableTurns({ lines, chat, agent, promptLabel, columns = 0 }: {
-  lines: readonly ReadableLine[];
-  chat: boolean;
-  agent?: string;
-  promptLabel: string;
-  /** The pane's width, for a CLI that wrapped its own rows against it. */
-  columns?: number;
-}) {
-  const { tap, menu } = useMessageMenu();
-  const t = useT();
-  if (!chat) return <>{lines.map((line) => <ReadableRow key={line.key} line={line} />)}</>;
-  return <>{chatTurns(lines, agent, columns).map((turn) => {
-    const shown = turn.role === "user" ? (turn.prompt ?? turn.lines) : (turn.answer ?? turn.lines);
-    const rows = shown.map((line) => <ReadableRow key={line.key} line={line} />);
-    // A message is a bubble — a prompt or an answer; tool output and raw
-    // screen rows are not one, and a tap on them opens nothing.
-    const press = turn.role === "user" || turn.answer ? tap(`screen:${turn.key}`, () => readableText(shown)) : undefined;
-    const command = turn.role === "user" ? slashCommand(readableText(shown)) : null;
-    if (command) return <Fragment key={turn.key}><CommandDivider command={command} text={readableCommandLabel(command, { model: t("terminal.reader.model"), effort: t("terminal.reader.effortUnknown") })} label={promptLabel} press={press} /></Fragment>;
-    return turn.role === "user"
-      ? <div key={turn.key} className="readable-turn user" role="group" aria-label={promptLabel} data-prompt={readableText(shown)} {...press}>{rows}</div>
-      : <div key={turn.key} className={turn.answer ? "readable-turn agent answer" : "readable-turn agent"} {...press}>{rows}</div>;
-  })}{menu}</>;
-});
-
-/** A slash command the reader sent (`slashCommand`): the command itself is
- * a turn of the CLI's own dial, so its name reads as a rule across the chat.
- * A one-word setting rides on the rule (`/model opus`); the text of a `/goal`
- * or `/plan` is the reader's own words, so it follows as an ordinary prompt
- * bubble. Both keep the prompt's message menu. Settings sent one after
- * another share one rule (`commandRuns`), as in the desktop Reader. */
-function CommandDivider({ command, text, label, press, inbox, links }: {
-  command: SlashCommand;
-  /** The words on the rule: this command's, after any it folded in. */
-  text: string;
-  label: string;
-  press?: TapHandlers;
-  /** The stored chat's inbox: a `/design @inbox-picture` prompt's picture
-   * shows in the bubble as in any prompt (`PromptBody`). */
-  inbox?: ChatInbox;
-  links?: LinkHandlers;
-}) {
-  const inline = commandArgsInline(command.args);
-  const withFiles = !!inbox && !!links && inboxLeaves(command.args).length > 0;
-  return <>
-    <div className="readable-command" role="separator" aria-label={label} data-prompt={command.args ? `${command.name} ${command.args}` : command.name} {...press}>
-      <span className="readable-command-text">{text}</span>
-    </div>
-    {!inline && <div className={withFiles ? "readable-turn user command-args with-files" : "readable-turn user command-args"} role="group" aria-label={label} {...press}>
-      {withFiles && links ? <PromptBody text={command.args} links={links} inbox={inbox} /> : <p className="transcript-text">{command.args}</p>}
-    </div>}
-  </>;
-}
-
 /** Per tab, the markup view tucked away behind its chat (`markupAway`): the
  * chat's way back to the file outlives the tab being left, and the tab opens
  * again with the view tucked away under the same bar. For as long as the
@@ -330,357 +216,6 @@ function CommandDivider({ command, text, label, press, inbox, links }: {
 const awayMarkups = new Map<string, MarkupBack>();
 const NO_ENTRIES: TranscriptEntry[] = [];
 
-/** A prompt's words, with the files it sent from the phone drawn above them
- * as pictures — a messenger's picture with its caption — and their `@`
- * references left out of the words. Pictures the words caption in several
- * places (a markup prompt's marked picture, then its layer) are each drawn
- * where they stand instead (`inboxSegments`). Both follow from the text
- * alone, so a shown bubble keeps its shape. */
-function PromptBody({ text, links, inbox }: { text: string; links: LinkHandlers; inbox?: ChatInbox }) {
-  // A hold on one of the files asks Save, Share or Delete (the chat's menu).
-  const held = useContext(SentFileHold);
-  const onHold = held ? (file: OutboxFile) => held({ file, from: "phone" }) : undefined;
-  const leaves = useMemo(() => inbox ? inboxLeaves(text) : [], [inbox, text]);
-  const segments = useMemo(() => leaves.length > 0 ? inboxSegments(text) : [], [leaves, text]);
-  if (!inbox || leaves.length === 0) return <PromptText text={text} links={links} />;
-  if (inboxInPlace(segments)) {
-    // The untested note once, under the first album.
-    const first = segments.findIndex((segment) => segment.kind === "files");
-    return <>{segments.map((segment, i) => segment.kind === "words"
-      ? <PromptText key={i} text={segment.text} links={links} />
-      : <InboxAlbum key={i} tabId={inbox.tabId} leaves={segment.leaves} files={inbox.files} onOpen={inbox.onOpen} onHold={onHold} onSettle={inbox.onSettle} tag={i === first ? undefined : null} />)}</>;
-  }
-  const words = withoutInboxReferences(text);
-  return <>
-    <InboxAlbum tabId={inbox.tabId} leaves={leaves} files={inbox.files} onOpen={inbox.onOpen} onHold={onHold} onSettle={inbox.onSettle} />
-    {words && <PromptText text={words} links={links} />}
-  </>;
-}
-
-/** A subagent the agent spawned, in its place in the chat: what it was sent
- * to do under its kind, when it started, a tap away from its own
- * conversation. Not a bubble — the agent did not say it — but a card on the
- * agent's side. One that has reported back wears the tab cards' ✓ (where its
- * CLI records that). One whose CLI has not yet recorded where its
- * conversation lives cannot be opened yet. */
-function SubagentCard({ turn, label, untested, time, busy = false, onOpen }: {
-  turn: TranscriptTurn;
-  label: string;
-  untested: string;
-  time?: ReactNode;
-  /** The conversation it was spawned from is at work (`subagentAtWork`). */
-  busy?: boolean;
-  onOpen?: (turn: TranscriptTurn) => void;
-}) {
-  const t = useT();
-  const openable = !!turn.subagent && !!onOpen;
-  return <button type="button" className="transcript-agent" disabled={!openable} aria-label={`${label}: ${turn.role ? `${turn.role} · ` : ""}${turn.text}`} onClick={() => onOpen?.(turn)}>
-    <svg className="transcript-agent-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v7a4 4 0 0 0 4 4h7m-3-3 3 3-3 3" /></svg>
-    <span className="transcript-agent-body">
-      <small>{turn.role ?? label}{untested && <em> · {untested}</em>}</small>
-      <span>{turn.text}{turn.cut && "…"}</span>
-      {/* Where it works, when that is a worktree and not the project folder. */}
-      {turn.worktree && <span className="transcript-agent-worktree">
-        <WorktreeChip worktree={turn.worktree} title={worktreeTitle(t, turn.worktree)} />
-        {isUntested("mobile.project.subagentWorktree") && <em className="untested">{t("mobile.newTab.untested")}</em>}
-      </span>}
-      {time}
-    </span>
-    {turn.finished ? <AgentStatusMark status="done" /> : subagentAtWork(turn, busy) && <AgentStatusMark status="working" />}
-    {openable && <svg className="transcript-agent-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>}
-  </button>;
-}
-
-/** The prompts and answers of the stored session (`api.getTranscript`), laid
- * out the same way as the screen's chat — bubbles on the right for the
- * reader's own prompts, the agent's answers on the left — from the record the
- * agent itself keeps, which reaches back past the pane's scrollback and
- * carries no tool status. `cut` marks text the desktop bounded. A plan the
- * agent put up for approval is an answer bubble headed and outlined as the
- * plan. A subagent the agent spawned is a card (`SubagentCard`) that opens
- * its conversation.
- * As in a messenger, each bubble carries its time in the corner and a day
- * chip opens each day (`chatTimes`); a record with no stamp has neither.
- * What the agent sent to the phone sits after the record it followed
- * (`outboxPosts`), as picture messages.
- * `part` draws only the settled chat or only the prompts the desktop still
- * holds (`queued`), so the agent at work can be drawn between the two; both
- * halves key and date their bubbles from the whole of `entries`.
- * `queuedActions` goes under every queued prompt's bubble. */
-const TranscriptTurns = memo(function TranscriptTurns({ entries, part, cutLabel, promptLabel, taskLabel, planLabel = "", planUntested = "", agentLabel = "", agentUntested = "", busy = false, onOpenAgent, onResend, onEdit, onEditSent, queuedActions, posts, renderPost, inbox, answerFiles, asyncAsk, onOpenArtifact }: {
-  entries: SessionTranscript["entries"];
-  part?: "settled" | "queued";
-  cutLabel: string;
-  promptLabel: string;
-  taskLabel?: string;
-  /** The heading over a plan's bubble, and its untested mark. */
-  planLabel?: string;
-  planUntested?: string;
-  agentLabel?: string;
-  agentUntested?: string;
-  /** The conversation is at work: its subagents that have not reported back are too. */
-  busy?: boolean;
-  onOpenAgent?: (turn: TranscriptTurn) => void;
-  /** Send a prompt the link lost once more, by its pending id. */
-  onResend?: (pending: number) => void;
-  /** Rewrite a prompt the desktop still holds, by its pending id. */
-  onEdit?: (pending: number) => void;
-  onEditSent?: (turn: TranscriptTurn) => void;
-  /** Drawn under each queued prompt: the moves on the CLI's whole queue. */
-  queuedActions?: ReactNode;
-  /** The agent's files to draw after each record, by its index. */
-  posts?: ReadonlyMap<number, readonly ChatPost[]>;
-  renderPost?: (post: ChatPost) => ReactNode;
-  /** The files a prompt sent into the project inbox, shown in its bubble as
-   * pictures in place of their `@` references (`InboxAlbum`). */
-  inbox?: ChatInbox;
-  /** The project files the answers name: their pictures and PDFs follow
-   * each answer (`AnswerAlbum`), a path in its words opens the file. */
-  answerFiles?: AnswerFiles;
-  /** Answers a question still waiting in Codex's queue (`useAsyncAsk`). */
-  asyncAsk?: AsyncAsk;
-  /** Opens a document an Antigravity answer links (`ArtifactSheet`). */
-  onOpenArtifact?: (target: string) => void;
-}) {
-  // One bubble per record, keyed by its time (`transcriptTurns`).
-  const turns = useMemo(() => transcriptTurns(entries), [entries]);
-  // A turn's calls, reasoning and words between them, whichever CLI: one
-  // card each (`workSteps`), the turns they cover drawn inside it.
-  const blockAt = useMemo(() => blockIndex(workBlocks(turns)), [turns]);
-  // The agent's files by the turn they follow: one keyed at a call folded
-  // into its run's first goes with that run.
-  const turnPosts = useMemo(() => (posts ? postsByTurn(turns.map((turn) => turn.index), posts) : undefined), [turns, posts]);
-  const { tap, menu } = useMessageMenu();
-  const openPath = useCallback((path: string) => {
-    const file = answerFiles?.links.get(path);
-    if (file) answerFiles?.open(file);
-  }, [answerFiles]);
-  const { links, sheet: linkSheet } = useChatLinks(openPath, onOpenArtifact);
-  const t = useT();
-  // A messenger's day chip over the first message of each day (`dayOpeners`).
-  const openers = useMemo(() => dayOpeners(turns.map((turn) => turn.stamp)), [turns]);
-  // Slash commands sent one after another share one rule.
-  const commandText = useCallback((command: SlashCommand) => readableCommandLabel(command, { model: t("terminal.reader.model"), effort: t("terminal.reader.effortUnknown") }), [t]);
-  const runs = useMemo(() => commandRuns(turns, openers, commandText), [turns, openers, commandText]);
-  const now = new Date();
-  const dayLabels = { today: t("mobile.transcript.today"), yesterday: t("mobile.transcript.yesterday") };
-  const timesUntested = isUntested("mobile.transcript.times");
-  const modelUntested = isUntested("terminal.reader.modelChange");
-  return <>{turns.map((turn, index) => {
-    if (part && (part === "queued") !== (turn.queued === true)) return null;
-    if (blockAt.inside.has(index)) return null;
-    const block = blockAt.starts.get(index);
-    const moment = chatMoment(turn.stamp);
-    const time = moment && <small className="transcript-time">{chatTime(moment)}</small>;
-    if (block) {
-      return <Fragment key={block.key}>
-        {openers.has(index) && moment && <div className="transcript-day" role="separator">
-          <span>{chatDayLabel(moment, now, dayLabels)}{timesUntested && <em> · {t("mobile.focus.untested")}</em>}</span>
-        </div>}
-        <WorkBlockCard
-          block={block}
-          live={blockLive(block, turns, busy)}
-          renderText={(text, cut) => <><AnswerText text={text} links={links} paths={answerFiles?.links} />{cut && <small className="transcript-cut">{cutLabel}</small>}</>}
-          renderSubject={(_step, text) => answerFiles?.links.get(text)
-            ? <button type="button" className="work-block-path" onClick={() => openPath(text)}>{text}</button>
-            : text}
-          untested={isUntested("mobile.transcript.workBlock") ? <em className="work-block-untested">{t("mobile.focus.untested")}</em> : undefined}
-          failedUntested={isUntested("terminal.reader.work.onlyFailed") ? <em className="work-block-untested">{t("mobile.focus.untested")}</em> : undefined}
-        />
-        {answerFiles && <WorkBlockAlbums block={block} files={answerFiles} />}{renderPost && turns.slice(block.first, block.last + 1).flatMap((covered) => turnPosts?.get(covered.index) ?? []).map((post) => <Fragment key={post.key}>{renderPost(post)}</Fragment>)}
-      </Fragment>;
-    }
-    return <Fragment key={turn.key}>
-    {openers.has(index) && moment && <div className="transcript-day" role="separator">
-      <span>{chatDayLabel(moment, now, dayLabels)}{timesUntested && <em> · {t("mobile.focus.untested")}</em>}</span>
-    </div>}
-    {turn.kind === "agent"
-      ? <SubagentCard turn={turn} label={agentLabel} untested={agentUntested} time={time} busy={busy} onOpen={onOpenAgent} />
-      // The user cut the turn off: a rule across the chat, as a slash
-      // command is, in the interrupted mark's colour.
-      : turn.kind === "interrupted"
-      ? <div className="readable-command interrupted" role="separator">
-          <span className="readable-command-text"><span aria-hidden="true">■ </span>{t("tabBar.statusInterrupted")}{isUntested("mobile.transcript.interrupted") && <em> · {t("mobile.focus.untested")}</em>}</span>
-        </div>
-      // A local model's reasoning (only a local-model tab's read carries
-      // it): folded under one muted line in its place in the turn, as the
-      // desktop Chat draws it; a tap on the line opens it.
-      : turn.kind === "thinking"
-      ? <details className="transcript-thinking">
-          <summary>{t("terminal.reader.thinking")}{isUntested("mobile.transcript.thinking") && <em> · {t("mobile.focus.untested")}</em>}</summary>
-          <p>{turn.text}{turn.cut && "…"}</p>
-        </details>
-      // A step outside a work block cannot be: every run starts one.
-      : turn.kind === "step"
-      ? null
-      : turn.questions
-      ? <AskedCard questions={turn.questions} label={t("mobile.transcript.asked")} notAnswered={t(turn.asking ? "mobile.transcript.asyncWaiting" : "mobile.transcript.notAnswered")} untested={(turn.asking ? isUntested("mobile.transcript.asyncAsk") : isUntested("mobile.focus.askedCard")) ? t("mobile.focus.untested") : ""} time={time} press={tap(turn.key, () => turn.text)} links={links}
-          answer={turn.asking && asyncAsk ? { sending: asyncAsk.sending?.key === turn.key ? asyncAsk.sending : null, label: t("mobile.transcript.answering"), pick: (question, given) => (turn.questions?.[question] && asyncAsk.pick(turn.key, turn.questions[question], question, given)) } : undefined} />
-      : turn.command
-      ? !runs.folded.has(index) && <CommandDivider command={turn.command} text={[runs.lead.get(index), commandText(turn.command)].filter(Boolean).join(COMMAND_SEPARATOR)} label={promptLabel} press={tap(turn.key, () => turn.text)} inbox={inbox} links={links} />
-      : turn.kind === "prompt"
-      ? <div className={inbox && inboxLeaves(turn.text).length > 0 ? "readable-turn user with-files" : "readable-turn user"} role="group" aria-label={index === 0 && taskLabel ? taskLabel : promptLabel} data-prompt={turn.text} data-send-failed={turn.failed || undefined} {...tap(turn.key, () => turn.text, turn.held && onEdit && turn.pending !== undefined ? onEdit.bind(null, turn.pending) : onEditSent && editableTurn(turn) ? onEditSent.bind(null, turn) : undefined, !turn.held)}>
-          <PromptBody text={turn.text} links={links} inbox={inbox} />
-          {turn.cut && <small className="transcript-cut">{cutLabel}</small>}
-          {time}
-          {/* The link never acknowledged this prompt's frames: it stays where
-              it is, says so, and offers to go again (a shown bubble never
-              changes or moves). While the resend waits it says that. */}
-          {turn.retrying
-            ? <small className="transcript-send-state" role="status">{t("mobile.transcript.sendingAgain")}</small>
-            : turn.failed && <small className="transcript-send-state failed" role="alert">
-                {t("mobile.transcript.notDelivered")}
-                {onResend && turn.pending !== undefined && <button type="button" onClick={() => onResend(turn.pending as number)}>{t("mobile.transcript.resend")}</button>}
-                {isUntested("mobile.link.ack") && <em>{t("mobile.newTab.untested")}</em>}
-              </small>}
-        </div>
-      : <div className={turn.plan ? "readable-turn agent answer plan" : "readable-turn agent answer"} role={turn.plan ? "group" : undefined} aria-label={turn.plan ? planLabel : undefined} {...tap(turn.key, () => turn.text)}>
-          {turn.plan && <small className="transcript-plan-head">{planLabel}{planUntested && <em> · {planUntested}</em>}</small>}
-          <AnswerText text={turn.text} links={links} paths={answerFiles?.links} />
-          {turn.model && <small className="transcript-model" title={t("terminal.reader.modelChanged")}>{transcriptModelTag(turn.model, "claude")}{modelUntested && <em> · {t("mobile.focus.untested")}</em>}</small>}
-          {turn.cut && <small className="transcript-cut">{cutLabel}</small>}
-          {time}
-        </div>}
-    {turn.kind === "answer" && !turn.queued && !turn.questions && answerFiles && <AnswerAlbum text={turn.text} files={answerFiles} />}
-    {turn.queued && turn.kind === "prompt" && queuedActions}
-    {renderPost && turnPosts?.get(turn.index)?.map((post) => <Fragment key={post.key}>{renderPost(post)}</Fragment>)}
-  </Fragment>;
-  })}{menu}{linkSheet}</>;
-});
-
-/** The stored preference key for a tab: the agent behind it, or the shell. */
-function viewAgentOf(tab: TabRow): string {
-  return tab.kind === "agent" ? (tab.agent_label ?? "agent") : "shell";
-}
-
-/** The view a tab opens in: the reader's last choice for its agent, else Focus
- * on an agent tab — the stored session is the one reading of it that holds
- * whole turns — and Terminal on a shell. Focus hands over to Terminal once the
- * agent turns out to have no stored session to read (`unsupported`). */
-function initialView(tab: TabRow): TerminalViewChoice {
-  if (tab.no_chat) return "terminal";
-  return readTerminalView(viewAgentOf(tab)) ?? (tab.kind === "agent" ? "focus" : "terminal");
-}
-
-/** Why an agent tab's stored session is not shown: the chat's own row, and
- * the dimmed Chat entry of an agent with none. */
-function noSessionReason(transcript: SessionTranscript | null): TranslationKey {
-  if (!transcript) return "mobile.focus.sessionLoading";
-  switch (transcript.reason) {
-    case "unsupported": return "mobile.focus.sessionUnsupported";
-    case "no_session": return "mobile.focus.sessionNoId";
-    case "no_transcript": return "mobile.focus.sessionMissing";
-    default: return "mobile.focus.sessionUnreadable";
-  }
-}
-
-/**
- * The question the session is waiting on, as a phone list: the dialog's own
- * rows in its own order, laid out as the model and mode sheets lay theirs out
- * (`OptionSheet`), each a tap that answers it. It sits inline in the reading view rather than in a sheet — the question
- * is part of the conversation, and a modal over it would hide what it asks.
- *
- * Like `OptionSheet` it renders what the caller resolved and reports taps
- * back: no parsing, no keystrokes. The row the dialog highlights is marked as
- * the one Enter would take, not as an answer already given.
- */
-/** The mark Claude Code asks agents to put on the option they would pick. It
- * is shown as a tag beside the label rather than as part of it. */
-const RECOMMENDED = /\s+\((Recommended)\)$/u;
-
-function QuestionList({ prompt, tabs, tabFocus, tabSubmit, question, links, sent, sendingLabel, onPick, onType, onStep, attach }: {
-  prompt: SelectPrompt;
-  /** The headers of the questions the dialog asks (`readQuestionTabs`). */
-  tabs: readonly QuestionTab[];
-  /** The step of `tabs` on screen — `tabs.length` for Submit, null when the
-   * row does not say (`questionTabFocus`). */
-  tabFocus: number | null;
-  /** Whether the tab row ends in a Submit step. */
-  tabSubmit: boolean;
-  /** The dialog's own question — the lines `prompt.question` points at. It is
-   * the list's heading here, so it is shown in the reading view's own voice
-   * (`plain`): a TUI paints its dialog in its own theme, and Codex's light
-   * card dropped into this dark view is a white slab. */
-  question: readonly ReadableLine[];
-  /** Taps on a web address in `question` (`useChatLinks`). */
-  links: LinkHandlers;
-  /** The printed number of the row a tap answered with, while the session has
-   * not redrawn yet: that row says so, and no row can be tapped again. */
-  sent?: number;
-  sendingLabel: string;
-  onPick: (option: SelectOption) => void;
-  /** The free-text row (`freeTextRow`) answered with the words typed under it. */
-  onType: (option: SelectOption, text: string) => void;
-  /** Walks the dialog's tab row from step `from` to step `to`. */
-  onStep: (from: number, to: number) => void;
-  /** Puts a file into the tab's inbox for the typed answer (`QuestionRows`). */
-  attach?: (file: File) => Promise<string>;
-}) {
-  const t = useT();
-  /** A question that asks several: its headers are steps of the dialog's tab
-   * row, walked with ←/→ or a tap, so an answer can be changed before Submit. */
-  const last = tabs.length - (tabSubmit ? 0 : 1);
-  const stepped = last > 0;
-  const busy = sent !== undefined;
-  const stepClass = (answered: boolean, index: number) =>
-    [answered && "answered", index === tabFocus && "current"].filter(Boolean).join(" ") || undefined;
-  return <>
-    {prompt.source === "opencode" && isUntested("agents.opencode.questions") && <em>{t("mobile.focus.untested")}</em>}
-    {prompt.untested && isUntested(prompt.untested) && <em>{t("mobile.focus.untested")}</em>}
-    {tabs.length > 0 && !stepped && <div className="question-tabs">
-      {tabs.map((tab, index) => <span key={index} className={tab.answered ? "answered" : undefined}>{tab.answered && "✓ "}{tab.label}</span>)}
-    </div>}
-    {stepped && <div className="question-tabs stepped" role="toolbar" aria-label={t("terminal.reader.questionSteps")}>
-      <button className="question-step" aria-label={t("terminal.reader.questionPrevious")} disabled={busy || tabFocus === 0}
-        onClick={() => (tabFocus === null ? onStep(1, 0) : onStep(tabFocus, tabFocus - 1))}>←</button>
-      {tabs.map((tab, index) => <button key={index} className={stepClass(tab.answered, index)} aria-current={index === tabFocus ? "step" : undefined}
-        disabled={busy || tabFocus === null || index === tabFocus}
-        onClick={() => tabFocus !== null && onStep(tabFocus, index)}>{tab.answered && "✓ "}{tab.label}</button>)}
-      {tabSubmit && <button className={stepClass(false, tabs.length)} aria-current={tabFocus === tabs.length ? "step" : undefined}
-        disabled={busy || tabFocus === null || tabFocus === tabs.length}
-        onClick={() => tabFocus !== null && onStep(tabFocus, tabs.length)}>{t("terminal.reader.questionSubmitStep")}</button>}
-      <button className="question-step" aria-label={t("terminal.reader.questionNext")} disabled={busy || tabFocus === last}
-        onClick={() => (tabFocus === null ? onStep(0, 1) : onStep(tabFocus, tabFocus + 1))}>→</button>
-      {isUntested("mobile.question.steps") && <em>{t("mobile.focus.untested")}</em>}
-    </div>}
-    {question.length > 0 && <div className="question-ask" {...links}>
-      {question.map((line) => <ReadableRow key={line.key} line={line} plain />)}
-    </div>}
-    <QuestionRows
-      rows={prompt.options.map((option) => ({
-        key: option.number,
-        label: option.label,
-        ...(prompt.review ? { title: t("terminal.reader.questionSubmitStep") } : {}),
-        description: option.description,
-        ...(option.preview ? { preview: option.preview } : {}),
-        // A multi-select question read through the transcript's entry: the
-        // boxes the screen shows ticked.
-        ...(prompt.multiSelect && option.ticked !== undefined ? { box: true, checked: option.ticked } : {}),
-        current: option.index === prompt.current,
-        freeText: freeTextRow(option),
-        pending: sent === option.number,
-      }))}
-      disabled={sent !== undefined || prompt.readOnly === true}
-      sendingLabel={sendingLabel}
-      onPick={(row) => { const option = prompt.options.find((entry) => entry.number === row.key); if (option) onPick(option); }}
-      onType={(row, text) => { const option = prompt.options.find((entry) => entry.number === row.key); if (option) onType(option, text); }}
-      typeNote={(isUntested("mobile.question.freeText") || (attach && isUntested("mobile.question.freeTextFiles"))) && <em>{t("mobile.focus.untested")}</em>}
-      attach={attach}
-      links={links}
-    />
-    {(prompt.options.some((option) => option.input === "write-in") ? isUntested("mobile.question.antigravity") : prompt.options.some((option) => option.toggle) ? isUntested("mobile.question.toggleForm") : prompt.options.some((option) => option.keys) && isUntested("mobile.question.codexHooksPage")) && <em>{t("mobile.focus.untested")}</em>}
-    {prompt.readOnly && <small className="question-waiting" role="status">{t("terminal.reader.questionWaiting")}{isUntested("mobile.question.waiting") && <em> · {t("mobile.focus.untested")}</em>}</small>}
-    {prompt.source === "entry" && !prompt.readOnly && (prompt.multiSelect || prompt.options.some((option) => option.preview)) && isUntested("mobile.question.preview") && <em>{t("mobile.focus.untested")}</em>}
-  </>;
-}
-
-/**
- * A question the agent asked, kept in the chat once it is answered: the card
- * the live one was (`QuestionList`), its rows no longer taps — the ones the
- * answer took ticked, an answer typed instead of picked as a row of its own,
- * and a question turned down saying so. It is one record, so it is drawn once
- * and never changes.
- */
 /** The pinned prompt's gap below the top of the chat (px), and its height
  * before it was first drawn: two lines of `.readable-pinned-prompt`. */
 const PINNED_PROMPT_GAP = 6;
@@ -689,63 +224,6 @@ const PINNED_PROMPT_HEIGHT = 56;
 /** An agent chat's tips, in the order they come (`HintQueue`). */
 const CHAT_TIPS: readonly HintKey[] = ["statusModel", "composerAttach", "composerKeys", "composerPlanGoal", "composerClear", "composerCommit", "composerMic", "statusLamp", "statusMode", "statusWorktree", "sendHold", "chatMenu", "sentFiles", "fileHold", "markup", "pdfBlackOut", "codeCopy", "resumeChat", "handsFree", "voiceNavigate", "chatSwipe"];
 const TABBY_TIPS: readonly HintKey[] = ["sendHold", "chatMenu", "chatSwipe"];
-
-function AskedCard({ questions, label, notAnswered, untested, time, press, links, answer }: {
-  questions: readonly AskedQuestion[];
-  /** Taps on a web address in a question (`useChatLinks`). */
-  links: LinkHandlers;
-  label: string;
-  notAnswered: string;
-  untested: string;
-  time: ReactNode;
-  press: TapHandlers;
-  /** A question still waiting (Codex's async one): its rows are taps, and
-   * the one on its way says so. */
-  answer?: { sending: AsyncAskSending | null; label: string; pick: (question: number, given: AsyncAnswer) => void };
-}) {
-  const t = useT();
-  return <div className="transcript-screen transcript-asked" role="group" aria-label={label} {...press}>
-    <small>{label}{untested && <> · {untested}</>}</small>
-    {questions.map((asked, index) => {
-      const typed = asked.answer !== undefined && !asked.options?.some((option) => option.chosen);
-      return <Fragment key={index}>
-        {asked.header && <div className="question-tabs"><span>{asked.header}</span></div>}
-        <div className="question-ask" {...links}><div className="readable-line"><QuestionText text={asked.question} /></div></div>
-        {answer && asked.answer === undefined ? <QuestionRows
-          // The last row takes typed words: the only one where the question
-          // came without options.
-          rows={[...(asked.options ?? []), null].map((option, row) => ({
-            key: row,
-            label: option?.label ?? t("mobile.question.typePlaceholder"),
-            description: option?.description,
-            freeText: option === null,
-            pending: answer.sending?.question === index && answer.sending.row === row,
-          }))}
-          disabled={answer.sending !== null}
-          sendingLabel={answer.label}
-          onPick={(row) => answer.pick(index, Number(row.key))}
-          onType={(_row, text) => answer.pick(index, text)}
-          typeNote={isUntested("mobile.transcript.asyncAskTyped") && <em>{t("mobile.focus.untested")}</em>}
-          links={links}
-        /> : <ul className="option-list question-list asked-list" {...links}>
-          {asked.options?.map((option, row) => {
-            const recommended = RECOMMENDED.exec(option.label);
-            return <li key={row} className={option.chosen ? "chosen" : undefined}>
-              <span>
-                <strong><QuestionText text={recommended ? option.label.slice(0, recommended.index) : option.label} />{recommended && <em className="question-recommended">{recommended[1]}</em>}</strong>
-                {option.description && <small><QuestionText text={option.description} /></small>}
-              </span>
-              {option.chosen && <span className="asked-check" aria-hidden="true">✓</span>}
-            </li>;
-          })}
-          {typed && <li className="chosen"><span><strong>{asked.answer}</strong></span><span className="asked-check" aria-hidden="true">✓</span></li>}
-        </ul>}
-        {asked.answer === undefined && <small className="asked-none">{notAnswered}</small>}
-      </Fragment>;
-    })}
-    {time}
-  </div>;
-}
 
 /** `pickModel`: the tab card's model was tapped, so the session opens with its
  * model picker already up — once, as soon as the session has drawn.
