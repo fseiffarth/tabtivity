@@ -76,13 +76,16 @@ async fn undo_clear_headless(state: &HostState, phone: &Phone, tab_id: &str) -> 
     let Some(uid) = tab.session_id.clone().filter(|id| !id.is_empty()) else {
         return api_error(StatusCode::CONFLICT, "nothing_to_undo");
     };
-    let (agent, raw_id) = (tab.cmd.clone(), project.raw_id.clone());
+    let (agent, raw_id, kept) = (tab.cmd.clone(), project.raw_id.clone(), uid.clone());
     let plan = tokio::task::spawn_blocking(move || crate::services::agent_session::undo_clear_plan(&agent, Some(&raw_id), &uid))
         .await
         .ok()
         .flatten();
-    // Making the plan may take a second.
+    // Making the plan may take a second. The plan may already have pointed the
+    // tab's session record at the other conversation: a refusal here leaves the
+    // session running, so the record goes back to what it named.
     if let Err(error) = still_reached(state, phone, &project.raw_id, Some(&tab.tmux_name)) {
+        crate::services::agent_session::repointed::put_back(&kept);
         return error;
     }
     match headless::apply_undo_plan(&state.config.state_dir, project, tab, plan, state.runner.clone(), &state.spawner.launch).await {
