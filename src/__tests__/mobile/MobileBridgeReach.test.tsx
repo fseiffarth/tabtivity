@@ -145,6 +145,9 @@ describe("Mobile bridge — a scope the phone may not reach", () => {
       if (command.startsWith("agent_prompt")) return Promise.resolve([prompt]);
       if (command === "sync_status") return Promise.resolve([{ rel_path: "a.txt", is_dir: false, selected: true, state: "amber", auto_sync: false, excluded: false, host_mtime: 20, local_mtime: 10, host_diverged: true, local_diverged: false, host_checked: true }]);
       if (command === "sync_diff") return Promise.resolve("- secret line");
+      if (command === "markups_list") return Promise.resolve([{ id: "mk-1", file: "a.pdf" }]);
+      if (command === "markup_mcp_list") return Promise.resolve([{ id: "ask-1", asker: { scheduleTargetId: "target-on" }, questions: [] }, { id: "ask-2", asker: { scheduleTargetId: "target-other" }, questions: [] }]);
+      if (command === "markup_mcp_answer") return Promise.resolve({ prompt: "p", receipt: "r", scheduleTargetId: "target-other" });
       return Promise.resolve(undefined);
     });
     vi.mocked(listen).mockResolvedValue(() => {});
@@ -257,6 +260,17 @@ describe("Mobile bridge — a scope the phone may not reach", () => {
     // A restore reads the scope's own saved tabs; nothing is written.
     expect(touched().filter((command) => /upsert|delete|answer|dismiss|save|write|archive|kill/.test(command))).toEqual([]);
     expect(useTabsStore.getState().tabsByScope.shown).toBe(before.shown);
+  });
+
+  it("answers and dismisses a tab's own markup questions only", async () => {
+    // `ask-2` is another tab's: one the phone may not even list (an agent in a
+    // container), whose question it reads on the markup all the same.
+    for (const kind of ["markup_answer", "markup_dismiss"]) {
+      expect(await ask({ ...request(kind, "on"), ask_id: "ask-2" }), kind).toMatchObject({ status: "error", code: "gone" });
+      expect(touched().filter((command) => !["markups_list", "markup_mcp_list"].includes(command)), kind).toEqual([]);
+    }
+    expect(await ask(request("markup_dismiss", "on"))).toMatchObject({ status: "seen" });
+    expect(touched()).toContain("markup_mcp_dismiss");
   });
 
   it("refuses a write still queued when the switch goes off", async () => {

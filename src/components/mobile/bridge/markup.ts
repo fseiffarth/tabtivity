@@ -1,6 +1,6 @@
 /** An agent's markup questions on the phone: read, answered, dismissed. */
 import { holdPhonePrompt } from "../../../lib/agents/phoneHolds";
-import { answerMarkupAsk, dismissMarkupAsk, listTabMarkupAsks, listTabMarkupTicks, reopenMarkupAsk, type MarkupAnswer, type MarkupAnsweredTo, type MarkupTick } from "../../../lib/viewers/markupQuestions";
+import { answerMarkupAsk, askedByAnotherTab, dismissMarkupAsk, listTabMarkupAsks, listTabMarkupTicks, reopenMarkupAsk, type MarkupAnswer, type MarkupAnsweredTo, type MarkupTick } from "../../../lib/viewers/markupQuestions";
 import { markupErrorCode } from "../../../lib/viewers/pdfMarkup";
 import { queuePromptForTab } from "../../../stores/agents/agentPrompts";
 import type { DesktopResponse, MobileMarkupAnswer } from "./protocol";
@@ -19,6 +19,15 @@ function markupTarget(projectId: string, tmuxSession: string): { projectId: stri
   const tab = scheduleTargetTab(scope.id, tmuxSession);
   if (!tab?.scheduleTargetId) return { status: "error", code: "tab_not_found", message: "Agent tab is unavailable" };
   return { projectId: scope.id, target: tab.scheduleTargetId };
+}
+
+/** The refusal of an open ask another tab made, or undefined: a question of a
+ * tab the phone cannot list (an agent in a container) is on its markup's list
+ * all the same, and naming a tab it can list must not answer or close it. The
+ * Mobile host's own `markup_here` refuses an answer the same way. */
+async function notThisTabs(key: { projectId: string; target: string }, askId: string): Promise<DesktopResponse | undefined> {
+  if (!(await askedByAnotherTab(key.projectId, key.target, askId))) return undefined;
+  return { status: "error", code: "gone", message: "The agent's questions are not this tab's" };
 }
 
 /** The agent tab's open markup question for the phone's markup card (`path`:
@@ -65,6 +74,8 @@ export async function markupQuestionsFor(projectId: string, tmuxSession: string,
 export async function answerMarkupFromPhone(projectId: string, tmuxSession: string, askId: string, answers: MobileMarkupAnswer[], phoneDevice?: string): Promise<DesktopResponse> {
   const key = markupTarget(projectId, tmuxSession);
   if ("status" in key) return key;
+  const refused = await notThisTabs(key, askId);
+  if (refused) return refused;
   const shaped: MarkupAnswer[] = answers.map((answer) => (typeof answer.other === "string"
     ? { options: answer.options ?? [], other: answer.other }
     : { options: answer.options ?? [] }));
@@ -95,6 +106,8 @@ export async function answerMarkupFromPhone(projectId: string, tmuxSession: stri
 export async function dismissMarkupFromPhone(projectId: string, tmuxSession: string, askId: string): Promise<DesktopResponse> {
   const key = markupTarget(projectId, tmuxSession);
   if ("status" in key) return key;
+  const refused = await notThisTabs(key, askId);
+  if (refused) return refused;
   try {
     await dismissMarkupAsk(key.projectId, askId);
   } catch (cause) {
