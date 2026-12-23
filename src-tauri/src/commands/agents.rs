@@ -14,7 +14,9 @@ use app_core::CoreCtx;
 use crate::tauri_host::Ctx;
 
 mod daily_check;
-use crate::services::agent_registry::{install_cmd_for, remote_spec, require_installer};
+use crate::services::agent_registry::{install_cmd_for, remote_spec};
+#[cfg(not(windows))]
+use crate::services::agent_registry::require_installer;
 mod live_install;
 mod logins;
 mod probes;

@@ -229,7 +229,7 @@ pub fn scope_home_env(windows: bool, home: &Path, bin: &str) -> Vec<(String, Str
 /// `home`: [`windows_profile_env`] points `APPDATA` and `LOCALAPPDATA` at
 /// them, and nothing else creates them in an agent home. They must exist
 /// before a CLI runs there, for the reasons the installer's home has them
-/// (`commands::agents::into_install_home`): npm and PowerShell write into
+/// (`commands::agents::into_install_fence`): npm and PowerShell write into
 /// `%APPDATA%` without creating it, and for a missing `AppData\Local` .NET
 /// answers "", so PowerShell — which runs every session hook — puts its module
 /// cache relative to the working directory, the user's project. A `home` that

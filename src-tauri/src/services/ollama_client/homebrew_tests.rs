@@ -1,6 +1,8 @@
 use std::path::Path;
 
-use super::source::{formula_brew_for, reinstall_line, source_for, upgrade_line, OllamaSource};
+#[cfg(unix)]
+use super::source::formula_brew_for;
+use super::source::{reinstall_line, source_for, upgrade_line, OllamaSource};
 use crate::paths::OsKind;
 
 #[cfg(unix)]

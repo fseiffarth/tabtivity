@@ -4,13 +4,14 @@ use std::path::{Path, PathBuf};
 
 use super::submodules::{guard, CHILD_STATUS_FAILS};
 use super::*;
+#[cfg(unix)]
 use crate::services::git_bounded as bounded;
 use crate::test_util::{git, init_repo};
 
 /// `outer`, with a repository in `inner` that its index names as a submodule
 /// and a second branch, `side`.
 struct Fixture {
-    tmp: tempfile::TempDir,
+    _tmp: tempfile::TempDir,
     outer: PathBuf,
     inner: PathBuf,
 }
@@ -39,7 +40,7 @@ fn fixture() -> Fixture {
     git(&outer, &["add", "s.txt"]);
     git(&outer, &["commit", "-q", "-m", "side"]);
     git(&outer, &["checkout", "-q", "main"]);
-    Fixture { tmp, outer, inner }
+    Fixture { _tmp: tmp, outer, inner }
 }
 
 fn staged_pointer(outer: &Path) -> String {
@@ -54,7 +55,7 @@ mod programs {
 
     impl Fixture {
         fn marker(&self) -> PathBuf {
-            self.tmp.path().join("ran")
+            self.outer.with_file_name("ran")
         }
 
         /// The nested repository's config names programs, in every way git
