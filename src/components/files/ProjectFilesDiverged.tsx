@@ -446,8 +446,15 @@ export function DivergedView({ diverged, projectId, project, remoteBlocked }: {
                       : "projectFilesView.forgetFileUncheckedTitle",
                   )}
                   onClick={() => {
-                    if (projectId)
-                      void useSyncStore.getState().markSelected(projectId, [rel], false, false);
+                    if (!projectId) return;
+                    void (async () => {
+                      setOrangeError(null);
+                      try {
+                        await useSyncStore.getState().markSelected(projectId, [rel], false, false);
+                      } catch (e) {
+                        setOrangeError(String(e));
+                      }
+                    })();
                   }}
                 >
                   {t("projectFilesView.forgetFile")}

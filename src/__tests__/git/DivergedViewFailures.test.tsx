@@ -1,7 +1,7 @@
 /**
  * The Diverged view says when an action on a file did not go: a refused
- * deletion and a failed upload of a new local file land in the view's error
- * line, as the take-a-side buttons beside them do. And a bulk action runs with
+ * deletion or Forget and a failed upload of a new local file land in the view's
+ * error line, as the take-a-side buttons beside them do. And a bulk action runs with
  * what its confirmation was asked with: only the deliberate overwrites force.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -97,6 +97,30 @@ describe("Diverged view, a row's deletion", () => {
     await screen.findByRole("alert");
     answers.sync_apply_delete = () => Promise.resolve();
     await clickAndConfirm(row("gone-here.txt").getByRole("button", { name: "Delete the remote copy too" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  });
+});
+
+describe("Diverged view, forgetting a file deleted on both sides", () => {
+  beforeEach(() => {
+    useSyncStore.setState({ byProject: { p: { "gone.txt": entry({ hostMtime: null, localMtime: null }) } } });
+  });
+  const forget = () => userEvent.click(row("gone.txt").getByRole("button", { name: "Forget" }));
+
+  it("says why the backend refused it", async () => {
+    answers.sync_mark_selected = () => Promise.reject("could not save the sync record");
+    await mountOrange();
+    await forget();
+    expect((await screen.findByRole("alert")).textContent).toContain("could not save the sync record");
+  });
+
+  it("clears an older failure once a later one goes through", async () => {
+    answers.sync_mark_selected = () => Promise.reject("could not save the sync record");
+    await mountOrange();
+    await forget();
+    await screen.findByRole("alert");
+    answers.sync_mark_selected = () => Promise.resolve();
+    await forget();
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 });
