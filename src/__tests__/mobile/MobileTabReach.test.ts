@@ -122,6 +122,82 @@ describe("remote-host tabs", () => {
   });
 });
 
+/** Which requests of the bridge reach a scope the phone named without asking
+ * the gate, read from the source: the type of a request says whether it names
+ * a scope or a tab (`DesktopRequest`), `handleRequest` says who answers it, and
+ * the first thing that handler does with the raw id must be `mobileScope`, in
+ * its own body or in a bridge helper it hands the id to. A tab is then looked
+ * up under the scope the gate returned. */
+function pastTheGate(files: string[]): string[] {
+  const src = files.join("\n").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/.*$/gm, "$1");
+  const functionOf = (name: string) => new RegExp(`function ${name}\\(\\s*(\\w+)([\\s\\S]*?\\n\\})`).exec(src);
+  /** The bridge helper that takes the id first in `name`, or `mobileScope`. */
+  const firstTaker = (name: string): string | undefined => {
+    const [, param, body] = functionOf(name) ?? [];
+    if (!param) return undefined;
+    const raw = param === "request" ? "request\\.project_id" : param;
+    const use = new RegExp(`(\\w+\\()?(?<![\\w.])${raw}\\b(?!\\??\\s*:)`).exec(body);
+    return use?.[1]?.slice(0, -1);
+  };
+  const gated = (name: string): boolean => {
+    const taker = firstTaker(name);
+    return taker === "mobileScope" || (taker !== undefined && taker !== name && gated(taker));
+  };
+  const findsTab = (name: string): boolean => {
+    if (/\b(scheduleTargetTab|mobileTargetTab|phoneTabs)\(scope\.id\b/.test(functionOf(name)?.[2] ?? "")) return true;
+    const taker = firstTaker(name);
+    return taker !== undefined && taker !== "mobileScope" && taker !== name && findsTab(taker);
+  };
+
+  const wire = /export type DesktopRequest =([\s\S]*?)export type DesktopResponse/.exec(src)?.[1] ?? "";
+  const cases = /function handleRequest\(([\s\S]*?)\n\}/.exec(src)?.[1].split(/\n {4}(?=case |default:)/) ?? [];
+  const found: string[] = [];
+  for (const [, type, fields] of wire.matchAll(/\{ type: "(\w+)";(.*)\}/g)) {
+    if (!/\bproject_id\??:|: CreateRequest\b/.test(fields)) {
+      // No scope to gate, so no tab either: a name alone belongs to none.
+      if (/\btmux_session\??:/.test(fields)) found.push(type);
+      continue;
+    }
+    const answer = cases.find((entry) => entry.startsWith(`case "${type}":`)) ?? "";
+    const handlers = [...answer.matchAll(/(\w+)\(request\.(?:project_id|request)\b/g)].map((call) => call[1]);
+    const named = answer.match(/request\.(?:project_id|request)\b/g) ?? [];
+    const ok = handlers.length > 0 && handlers.length === named.length && handlers.every(gated)
+      && (!/\btmux_session\??:/.test(fields) || handlers.every(findsTab));
+    if (!ok) found.push(type);
+  }
+  return found;
+}
+
+describe("the bridge's reach gate", () => {
+  const files = BRIDGE_FILES.map((file) => readFileSync(file, "utf8") as string);
+
+  it("is asked by every handler of a scope or a tab the phone names", () => {
+    // `refresh` alone: the Mobile host's own "re-read this" after it wrote a
+    // file, never a phone's call. It hands nothing back (`seen`), and the host
+    // names the scope it wrote, whose switch it has already checked.
+    expect(pastTheGate(files)).toEqual(["refresh"]);
+  });
+
+  it("names a handler that loses it", () => {
+    const without = (from: string, to: string) => files.map((text) => text.replace(from, to));
+    const whole = files.join("\n");
+    for (const [from, to, type] of [
+      ["function promptsFor(projectId: string): Promise<DesktopResponse> {", "$& liveTalks(projectId);", "prompts"],
+      ["case \"prompts\": return promptsFor(request.project_id);", "case \"prompts\": return load(request.project_id);", "prompts"],
+      ["scheduleTargetTab(scope.id, tmuxSession)?.scheduleTargetId", "scheduleTargetTab(tmuxSession, tmuxSession)?.scheduleTargetId", "schedules"],
+    ]) {
+      expect(whole, from).toContain(from);
+      expect(pastTheGate(without(from, to)), to).toContain(type);
+    }
+  });
+
+  it("is where the bridge reads a scope's tabs", () => {
+    const raw = files.flatMap((text, index) => (BRIDGE_FILES[index].endsWith("/scope.ts") ? [] : text.match(/tabsByScope\[[^\]]*\]/g) ?? []));
+    // The VPN shell the bridge itself opened in the root console.
+    expect(raw).toEqual(["tabsByScope[ROOT_SCOPE]"]);
+  });
+});
+
 describe("project hosts", () => {
   it("tells the four types apart, a VM before its forwarded remote", () => {
     expect(projectHostKind(undefined)).toBe("local");
