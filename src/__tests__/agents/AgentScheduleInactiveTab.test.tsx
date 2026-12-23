@@ -1,8 +1,9 @@
 /**
  * A delivery waits for the turn it began before the tab takes the next prompt.
  * On a tab nobody opens, nothing but the scheduler ever ends that wait, so it
- * must not hold for a turn that can no longer come: one that never began (a
- * slash command of the CLI's own fires no turn hooks).
+ * must not hold for a turn that can no longer come: one whose agent process is
+ * gone (the tab was stopped), or one that never began (a slash command of the
+ * CLI's own fires no turn hooks).
  */
 import { act, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,7 +21,7 @@ vi.mock("../../lib/terminal/terminalInput", async () => (await import("../helper
 import { AgentScheduleHost } from "../../components/layout/AgentScheduleHost";
 import { writePtyInput } from "../../lib/terminal/terminalInput";
 import { _clearScheduledAgentInputsForTest, registerScheduledAgentInput } from "../../lib/agents/scheduledAgentInput";
-import { _clearPtyActivityForTest, noteAgentTurn, noteUserInput, useActivityStore } from "../../stores/activity";
+import { _clearPtyActivityForTest, noteAgentTurn, notePtyOutput, notePtySpawn, noteUserInput, useActivityStore } from "../../stores/activity";
 import { useAgentPromptsStore } from "../../stores/agents/agentPrompts";
 import { useAgentSchedulesStore } from "../../stores/agents/agentSchedules";
 import { useTabsStore, type TabEntry } from "../../stores/tabs";
@@ -47,6 +48,8 @@ const queueNext = (row: unknown) => {
   schedules = [row];
   useAgentSchedulesStore.setState({ byTarget: {} });
 };
+const setTab = (patch: Partial<TabEntry>) =>
+  act(() => { useTabsStore.setState({ tabsByScope: { p: [{ ...agent, ...patch }] } }); });
 
 beforeEach(() => {
   _grantTimerLeaseForTest();
@@ -114,5 +117,25 @@ describe("the next prompt for a tab nobody opens", () => {
     queueNext(once("s2", "second"));
     await advance(3 * 60_000);
     expect(delivered()).toBe("");
+  });
+
+  it("wakes a tab stopped while its last delivery was still waited on", async () => {
+    schedules = [once("s1", "first")];
+    const unregister = registerInput();
+    await act(async () => { render(<AgentScheduleHost />); });
+    await advance(2_000);
+    expect(delivered()).toContain("first");
+    unregister();
+    setTab({ stopped: true });
+    queueNext(once("s2", "second"));
+    await advance(30_000);
+    expect(useTabsStore.getState().tabsByScope.p?.[0]?.stopped).toBeUndefined();
+    notePtySpawn(PTY);
+    notePtyOutput(PTY, "Claude Code");
+    registerInput();
+    await advance(15_000);
+    expect(delivered()).toBe("");
+    await advance(45_000);
+    expect(delivered()).toContain("second");
   });
 });

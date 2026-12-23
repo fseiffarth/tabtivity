@@ -396,7 +396,10 @@ export function AgentScheduleHost() {
                     .catch(() => []);
                 await queueDuePhoneHold(binding, input, pending, now);
               }
-              continue;
+              // A stopped tab's agent is gone and ends no turn: fall through,
+              // so a due prompt wakes it. The wait stays, and is released by
+              // the woken agent's output (its respawn dropped the old turn).
+              if (!binding.tab.stopped) continue;
             } else {
               // Best-effort and off the delivery path: a row the user already
               // cleared, or a project without a local repo, records nothing.
