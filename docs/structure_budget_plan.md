@@ -5,8 +5,9 @@
 > gate included. The plan keeps the size budget, the untested ratchet, one
 > refactor, the backlog triage, the dead-code report and CONTRIBUTING.md.
 > See [Scope decision](#scope-decision-2026-12-21). Step 1 (the size
-> budget gate) landed on 2026-12-21, not yet run by CI; the rest is not
-> implemented.
+> budget gate) landed on 2026-12-21 and runs in CI (`ci-cd.yml`). Step 2
+> (the burn-down) is under way: see its Progress notes. Steps 5 to 7 are
+> not implemented.
 
 The [v2 scope](#core-and-add-ons-v2) superseded the October and November
 classifications (U1, U2 and U5) and is itself dropped by the scope decision
@@ -435,6 +436,27 @@ A later change to the script alone selects no vitest in gates.sh
 > `tests/project_tree_intent.rs` exempts files by exact path. Next: the
 > rest of `lib.rs`, then the S7b list.
 
+> **Progress · 2026-12-23.** The S7b list is written
+> (`docs/code_screen_plan.md`) and eleven files left the baseline, each
+> split in a worktree, reviewed independently where it was more than a
+> move, and landed on its own gate run: `lib.rs` (2,583 → 1,192, into
+> `desktop/`), `mobile_control/host.rs` (10,704 → 1,320, into `host/`),
+> `commands/agents.rs` (4,017 → 945), the phone's `screens/Terminal.tsx`
+> (3,899 → 1,264) and `api.ts` (2,815 → 34), `TerminalReaderView.tsx`
+> (4,330 → 1,256), `TerminalView.tsx` (3,068 → 1,413), `types/index.ts`
+> (2,623 → 15), `MobileBridgeHost.tsx` (3,745 → 1,438), `AppShell.tsx`
+> (1,688 → 1,361), `ProjectFilesView.tsx` (3,525 → 687). Baseline 90 → 79
+> files, 131k → 104k lines over the limit. What a split trips beyond the
+> 12-21 notes: source scans that read a file by path (Rust `include_str!`
+> of a frontend file, `?raw` and `readFileSync` tests) follow the code and
+> stay as narrow; `build.rs` now reads one level of
+> `commands/<module>/*.rs`, so a command file can be split into a folder;
+> a component cut into hooks needs an old-against-new run, not only a
+> line comparison. Left of S7b: `agent/agent_transcript.rs`,
+> `commands/ollama.rs`, `mobile_control/headless.rs`, and `DeckView.tsx`
+> and the phone's `MarkupView.tsx`, which wait for the deck and markup
+> work in flight on them.
+
 S5 and S7 landed on 2026-10-26 and several files they touched are still
 among the largest (`commands/mail.rs` 5,849, `commands/projects.rs` 5,640,
 `stores/tabs.ts` 4,665, `commands/ollama.rs` 4,227, `git_peer.rs` 4,167,
@@ -856,7 +878,9 @@ measure that day, and the split's own commits lower the numbers with
 - Deleting user data or removing existing features from the full product.
 - ESLint `max-lines`, clippy `too_many_lines`, function-length gates.
 - Splitting `src/styles/*.css` (`@import` order is load-bearing; code screen
-  decision 5), regrouping `commands/*.rs` (`build.rs` parses the flat list).
+  decision 5), regrouping `commands/*.rs` beyond one level (`build.rs` reads
+  `commands/*.rs` and `commands/<module>/*.rs`, the module re-exporting its
+  parts, and nothing deeper).
 
 ## Appendix — historical inventory for step 3
 
