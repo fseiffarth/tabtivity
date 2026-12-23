@@ -517,6 +517,31 @@ export function isAntigravityHintRow(text: string): boolean {
   return !!match && match[1] === undefined;
 }
 
+/** Whether that hint is the idle one. Mid-turn (`esc to cancel`) the box draws
+ * no mode placeholder until the mode is changed, whatever mode it is in. */
+export function isAntigravityIdleHint(text: string): boolean {
+  return /^\s*\? for shortcuts/u.test(text);
+}
+
+/** The placeholder an empty box draws off the default mode: `> Accept-edits
+ * mode: file edits auto-approved (shift+tab to cycle)`, `> Auto mode: edits &
+ * safe commands auto-approved …`, `> Plan mode: research & plan only …`, cut
+ * with `...` on a narrow pane (read off 1.6.2). */
+const MODE_PLACEHOLDER = /^\s*>\s+([A-Z][A-Za-z-]{1,20}) mode: \S/u;
+
+/** The mode the box above row `footer` names, in the footer's own word. Only
+ * for a footer that is a hint alone: the footer drops its hint beside a draft,
+ * so the row under the `>` then is the CLI's text and not the user's. */
+export function antigravityPlaceholderMode(lines: readonly AntigravityLineLike[], footer: number): string | undefined {
+  for (let index = footer - 1, seen = 0; index >= 0 && seen < INPUT_REACH; index -= 1) {
+    const text = lines[index].text;
+    if (!text.trim() || RULE.test(text)) continue;
+    if (INPUT.test(text)) return MODE_PLACEHOLDER.exec(text)?.[1].toLowerCase();
+    seen += 1;
+  }
+  return undefined;
+}
+
 /** The footer's permission mode: `accept-edits` or `plan`, the two non-default
  * modes on the Shift+Tab cycle (default → accept-edits → plan → default, read
  * off 1.5.9). The default mode, `--mode auto` and `--dangerously-skip-permissions`

@@ -5135,6 +5135,12 @@ message, the status line's `transcript_path` and sandbox fields (not read).
 Still open from 1.6.0: `media_cas/` in the history roots, `Shared Server` set by
 a user. Not reached: a login, the window, the phone. [Antigravity release
 notes](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.2)
+Added 2026-12-23 (`modes.py`, 80 to 36 columns): where mode and model do not
+fit, the footer drops both, and only the empty box's placeholder names the mode
+(`> Accept-edits mode: …`, `Plan mode: …`; `Auto mode: …` is read from the
+binary's strings, no signed-in session was run). Mid-turn the box is bare until
+the mode is changed. `antigravityPlaceholderMode` reads it; a reworded
+placeholder breaks the phone's mode switch.
 
 `--version` alone updated nothing, which the daily probe relies on: a writable
 1.4.5 stayed 1.4.5 for 90 s after one, in an empty home and a configured one

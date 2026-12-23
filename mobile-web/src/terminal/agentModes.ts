@@ -98,7 +98,7 @@ const CLAUDE: ModeFamily = {
  * silent entry a Codex session sitting in its ordinary mode had no list, and
  * one showing "plan mode" was claimed by Claude Code's family instead (both
  * offer a plan, and only the label parts them). Which of the working modes a
- * session actually has is its own business: `applyMode` verifies every step
+ * session actually has is its own business: `walkToMode` verifies every step
  * against what the session printed, so one it does not offer simply fails to
  * confirm rather than being reported as applied. */
 const CODEX: ModeFamily = {
@@ -175,6 +175,8 @@ const OPENCODE: ModeFamily = {
  * cycles are known. Under an API key (the verify runs, 1.5.9) it is default →
  * accept-edits → plan → default, and default is `silent`: it draws no word, nor
  * do `--mode auto` and `--dangerously-skip-permissions`, read as default too. A
+ * pane too narrow for mode and model draws neither: `statusLine` then reads the
+ * empty box's placeholder (`Accept-edits mode: …`) or reports `modeHidden`. A
  * signed-in account (1.5.9, 2026-11-18, the user's own session) makes Auto the
  * default ("Auto is now the default agent mode") and draws it — `auto · Gemini
  * 3.8 Flash · high` — on a cycle of accept-edits → auto → plan. Every mode is
@@ -298,6 +300,72 @@ export function currentMode(
   return choices.find((choice) => claims(choice, normalized))?.value;
 }
 
+/** What a mode is read from: the session's status line, `null` for no frame. */
+export interface ModeReading {
+  mode?: string;
+  /** The frame leaves the mode out for want of room: see `SessionStatus`. */
+  modeHidden?: boolean;
+}
+
+/** The listed choice a status line puts the session in, or `undefined` while
+ * it does not say: no frame, an unlisted mode, or one the frame hides. */
+export function shownMode(choices: readonly ModeChoice[], status: ModeReading | null | undefined): string | undefined {
+  return currentMode(choices, status?.mode, status != null && !status.modeHidden);
+}
+
+/** Time a Shift+Tab always gets before the redrawn status line is read back:
+ * one reading-view rebuild plus the TUI's own repaint. */
+const MODE_SETTLE_MS = 340;
+/** How often, and how long at most, the reading is looked at again while it
+ * still shows the mode from before the press: a phone on a mobile network sees
+ * the redraw later than the settle, and pressing on would overshoot. */
+const MODE_POLL_MS = 120;
+const MODE_REDRAW_MS = 1_300;
+/** Presses one switch may cost. Longer than any known cycle, so a mode that is
+ * offered is always reached. */
+const MODE_CYCLE_LIMIT = 6;
+
+/** Walks the Shift+Tab cycle to `value`, reading the status line after every
+ * press. No cycle order is assumed: the walk ends when the session reports the
+ * mode asked for, or when a full lap has brought it back to where it started,
+ * which leaves a mode the session does not offer with nothing changed.
+ * `press` says whether the key went out; `live` turning false (the sheet
+ * closed) ends the walk as `stopped`. */
+export async function walkToMode({ choices, value, read, press, live }: {
+  choices: readonly ModeChoice[];
+  value: string;
+  read: () => ModeReading | null;
+  press: () => boolean | Promise<boolean>;
+  live: () => boolean;
+}): Promise<"reached" | "failed" | "stopped"> {
+  const wait = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
+  /** The reading as one comparable word; `undefined` while it says nothing. */
+  const word = () => {
+    const status = read();
+    return status?.mode ?? shownMode(choices, status);
+  };
+  const start = word();
+  if (shownMode(choices, read()) === value) return "reached";
+  for (let step = 0; step < MODE_CYCLE_LIMIT; step += 1) {
+    const before = word();
+    if (!await press()) return "failed";
+    await wait(MODE_SETTLE_MS);
+    for (let waited = MODE_SETTLE_MS; live() && word() === before && waited < MODE_REDRAW_MS; waited += MODE_POLL_MS) {
+      await wait(MODE_POLL_MS);
+    }
+    if (!live()) return "stopped";
+    if (shownMode(choices, read()) === value) return "reached";
+    if (step > 0 && start !== undefined && word() === start) {
+      // A silent mode is also what a half-drawn frame reads as: look twice.
+      if (read()?.mode === undefined) await wait(MODE_SETTLE_MS);
+      if (!live()) return "stopped";
+      if (word() === start) return "failed";
+      if (shownMode(choices, read()) === value) return "reached";
+    }
+  }
+  return "failed";
+}
+
 /** Shift+Tab, the way a terminal without the kitty keyboard protocol sends it:
  * the legacy backtab. */
 const LEGACY_SHIFT_TAB = "\u001b[Z";
@@ -309,7 +377,7 @@ const CSI_U_SHIFT_TAB = "\u001b[9;2u";
  *
  * Claude Code and Qwen Code cycle on the legacy backtab. Codex does not: it
  * binds its mode cycle to Tab-with-Shift and reads only the CSI-u encoding, so
- * a backtab leaves it exactly where it was - the walk in `applyMode` would run
+ * a backtab leaves it exactly where it was - the walk in `walkToMode` would run
  * a whole lap and report a failed switch on a session that offers the mode.
  * Codex accepts CSI-u whether or not the terminal answered its keyboard-
  * enhancement probe. The desktop pane re-encodes the same key for the same

@@ -120,7 +120,7 @@ import { isOpenCodeTab } from "../terminal/openCodeMini";
 import { groupOpenCodeModels, isOpenCodeModelList, openCodeModelGroupTitle } from "../terminal/openCodeModelGroups";
 import { isAntigravityTab, readAntigravityFirstRun } from "../terminal/antigravity";
 import { isCursorTab } from "../terminal/cursorAgent";
-import { currentMode, modeChoices, modeFixed, modeOffered, shiftTabKey } from "../terminal/agentModes";
+import { modeChoices, modeFixed, modeOffered, shiftTabKey, shownMode, walkToMode } from "../terminal/agentModes";
 import { agentFamily } from "../terminal/composer";
 import { CLAUDE_EFFORTS } from "../../../shared/claudeEfforts";
 import { CommitFiles } from "./CommitFiles";
@@ -200,13 +200,6 @@ const HIDDEN_LINK = "\u0000hidden-link";
 /** How long the screen must show an idle input box before the status a tab was
  * opened with is dropped: past the repaint gap between two busy rows. */
 const OPENED_STATUS_SETTLE = 1_500;
-/** Time given to a Shift+Tab before the redrawn status line is read back. One
- * reading-view rebuild (READABLE_INTERVAL) plus the TUI's own repaint. */
-const MODE_SETTLE = 340;
-/** Shift+Tab presses one mode switch may cost. Longer than either CLI's cycle,
- * so a mode that is genuinely offered is always reached — and a mode that is
- * not ends the walk where it started. */
-const MODE_CYCLE_LIMIT = 6;
 /** How often a chat without the tablet's tabs rail rereads the project detail,
  * for its own tab's label: a rename since opening reaches the header. */
 const TAB_LABEL_POLL = 15_000;
@@ -2003,7 +1996,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
    * claims — the chip then keeps cycling, as before. */
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `lang` re-words the rows
   const modes = useMemo(() => modeChoices(status?.mode, agentLabel), [status?.mode, agentLabel, lang]);
-  const activeMode = currentMode(modes, status?.mode, status != null);
+  const activeMode = shownMode(modes, status);
   /** A family whose mode no key here can change (OpenCode's mini interface).
    * The sheet lists its modes as a readout: nothing is pressed, and the chip
    * never cycles into a session that ignores the key. */
@@ -2115,40 +2108,24 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     setSwitchFailed("");
     setModeSheet(true);
   };
-  /** Walks the Shift+Tab cycle to the tapped mode, reading the redrawn status
-   * line after every press. No cycle order is assumed: the walk stops when the
-   * session reports the mode that was asked for, or when a full lap has brought
-   * it back to where it started — which is also what leaves a mode the session
-   * does not offer with nothing changed. */
+  /** Walks the Shift+Tab cycle to the tapped mode (`walkToMode`). */
   const applyMode = async (value: string) => {
     if (switching || !connected || fixedMode) return;
-    const start = statusRef.current?.mode;
-    if (currentMode(modes, start, statusRef.current != null) === value) {
-      setModeSheet(false);
-      return;
-    }
     const walk = modeWalk.current + 1;
     modeWalk.current = walk;
     setSwitchFailed("");
     setSwitching(value);
-    for (let step = 0; step < MODE_CYCLE_LIMIT; step += 1) {
-      if (!type(shiftTab)) break;
-      await new Promise((resolve) => { window.setTimeout(resolve, MODE_SETTLE); });
-      if (modeWalk.current !== walk) return;
-      const now = statusRef.current?.mode;
-      if (currentMode(modes, now, statusRef.current != null) === value) {
-        setSwitching("");
-        setModeSheet(false);
-        return;
-      }
-      // Back where it started ends the walk — but only on a positively read
-      // mode: with a silent-mode family, `undefined` is also what a mid-redraw
-      // frame reports, and breaking on it would end a legitimate walk early.
-      if (step > 0 && now !== undefined && now === start) break;
-    }
-    if (modeWalk.current !== walk) return;
+    const outcome = await walkToMode({
+      choices: modes,
+      value,
+      read: () => statusRef.current,
+      press: () => type(shiftTab),
+      live: () => modeWalk.current === walk,
+    });
+    if (outcome === "stopped" || modeWalk.current !== walk) return;
     setSwitching("");
-    setSwitchFailed(value);
+    if (outcome === "reached") setModeSheet(false);
+    else setSwitchFailed(value);
   };
   const openAssistantSheet = () => {
     setAssistantNote("");

@@ -333,6 +333,9 @@ gives its usage.
   `effort.py <label> <bin> <port> [word …]` launches with `--effort <word>`
   (default `none low high`) and prints the footer row and `/model`'s slider,
   for what a new `--effort` word does (1.5.27's `none`).
+  `modes.py <label> <bin> <port> [cols] [agy args…]` presses Shift+Tab eight
+  times and prints the box and footer after each: the mode's word, and at 44
+  columns and less the box placeholder that names it instead (1.6.2).
   `usage.py <label> <bin> <port> [cols] [rows]` runs the same held turn with
   `usageIndicators` unset and set to all three (1.5.28), and prints the footer and
   the `ctx 19k/1M` label in the box's rule, with idle/working/queued/`/model`

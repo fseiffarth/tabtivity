@@ -539,9 +539,9 @@ describe(`${BRAND.display} Mobile — Antigravity 1.5.9, queued prompts`, () => 
   });
 
   it("names no model when a 44-column pane draws only the hint", () => {
-    expect(sessionStatus(capturedScreen(captured159["queued@44"]), LABEL)).toEqual({});
+    expect(sessionStatus(capturedScreen(captured159["queued@44"]), LABEL)).toEqual({ modeHidden: true });
     const open = capturedScreen(captured159["queued_model@44"]);
-    expect(sessionStatus(open, LABEL)).toEqual({});
+    expect(sessionStatus(open, LABEL)).toEqual({ modeHidden: true });
     expect(inputFrameStart(open, LABEL)).toBe(readAntigravityPicker(open)!.frameStart);
   });
 
@@ -612,8 +612,8 @@ describe(`${BRAND.display} Mobile — Antigravity 1.6.0, a waiting approval`, ()
   });
 
   it("names no model, and not 'Gemini', where the pane keeps only the hint and the counter", () => {
-    expect(sessionStatus(capturedScreen(sixty), LABEL)).toEqual({});
-    expect(sessionStatus(capturedScreen(narrow), LABEL)).toEqual({});
+    expect(sessionStatus(capturedScreen(sixty), LABEL)).toEqual({ modeHidden: true });
+    expect(sessionStatus(capturedScreen(narrow), LABEL)).toEqual({ modeHidden: true });
     expect(isAntigravityHintRow("esc to cancel   ⚑ 1 needs you · alt+[ agents")).toBe(true);
     expect(antigravityFooter("esc to cancel   ⚑ 1 needs you · alt+[ agents")).toBeNull();
   });

@@ -30,7 +30,7 @@ import { filterModelOptions } from "../../../mobile-web/src/terminal/modelRows";
 import type { TabEntry } from "../../stores/tabs";
 import type { SessionUsage } from "../../../mobile-web/src/api";
 import { resetCountdown, resetText } from "../../../mobile-web/src/terminal/limitResets";
-import { currentMode, modeChoices, modeFixed, modeOffered, shiftTabKey } from "../../../mobile-web/src/terminal/agentModes";
+import { modeChoices, modeFixed, modeOffered, shiftTabKey, shownMode, walkToMode } from "../../../mobile-web/src/terminal/agentModes";
 import { readableScreen } from "../../../mobile-web/src/terminal/readableScreen";
 import { CODEX_BOX_RULE, codexComposerFrame, sessionStatus } from "../../../mobile-web/src/terminal/statusLine";
 import { sessionLimits } from "../../../mobile-web/src/terminal/sessionUsage";
@@ -61,11 +61,6 @@ function readLimitBars(): boolean {
 const CLOCK_MS = 30_000;
 /** More rows than this and the model sheet gets its search field. */
 const MODEL_SEARCH_FROM = 8;
-/** The phone's mode walk (`mobile-web` `Terminal.tsx` `applyMode`): how long a
- * Shift+Tab is given to redraw the mode line, and how many presses a lap may
- * take before the walk gives up. */
-const MODE_SETTLE_MS = 340;
-const MODE_CYCLE_LIMIT = 6;
 const CODEX_PERMISSIONS_TITLE = "Update Model Permissions";
 
 function emptyCodexComposer(ptyId: string): boolean {
@@ -254,7 +249,7 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
   };
   const modeWalk = useRef(0);
   const modes = modeChoices(status?.mode, agentLabel);
-  const activeMode = currentMode(modes, status?.mode, status != null);
+  const activeMode = shownMode(modes, status);
   const fixedMode = modeFixed(agentLabel);
   const shiftTab = shiftTabKey(agentLabel);
   useEffect(() => () => { modeWalk.current += 1; }, []);
@@ -287,38 +282,24 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
     setSwitchFailed("");
     setModeOpen(true);
   };
-  /** Walks the Shift+Tab cycle to `value`, reading the redrawn status line
-   * after every press — the phone's walk: no cycle order is assumed, and a
-   * full lap back to the start ends it as a failed switch. */
+  /** Walks the Shift+Tab cycle to `value`, as the phone does (`walkToMode`). */
   const applyMode = async (value: string) => {
     if (switching || fixedMode) return;
-    const before = readStatus();
-    const start = before?.mode;
-    if (currentMode(modes, start, before != null) === value) {
-      setModeOpen(false);
-      return;
-    }
     const walk = modeWalk.current + 1;
     modeWalk.current = walk;
     setSwitchFailed("");
     setSwitching(value);
-    for (let step = 0; step < MODE_CYCLE_LIMIT; step += 1) {
-      const pressed = await typeKeys([shiftTab]).then(() => true, () => false);
-      if (!pressed) break;
-      await new Promise((resolve) => { setTimeout(resolve, MODE_SETTLE_MS); });
-      if (modeWalk.current !== walk) return;
-      const after = readStatus();
-      const now = after?.mode;
-      if (currentMode(modes, now, after != null) === value) {
-        setSwitching("");
-        setModeOpen(false);
-        return;
-      }
-      if (step > 0 && now !== undefined && now === start) break;
-    }
-    if (modeWalk.current !== walk) return;
+    const outcome = await walkToMode({
+      choices: modes,
+      value,
+      read: readStatus,
+      press: () => typeKeys([shiftTab]).then(() => true, () => false),
+      live: () => modeWalk.current === walk,
+    });
+    if (outcome === "stopped" || modeWalk.current !== walk) return;
     setSwitching("");
-    setSwitchFailed(value);
+    if (outcome === "reached") setModeOpen(false);
+    else setSwitchFailed(value);
   };
 
   // --- The reasoning effort ------------------------------------------------

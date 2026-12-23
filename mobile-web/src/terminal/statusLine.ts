@@ -20,7 +20,9 @@
 
 import {
   antigravityFooter,
+  antigravityPlaceholderMode,
   isAntigravityHintRow,
+  isAntigravityIdleHint,
   isAntigravityTab,
   readAntigravityPicker,
 } from "./antigravity";
@@ -57,6 +59,9 @@ export interface SessionStatus {
   effort?: string;
   /** Permission/approval mode (plan, accept edits, bypass permissions, …). */
   mode?: string;
+  /** The frame has no room for its mode (Antigravity's footer on a phone-wide
+   * pane): `mode` missing then says nothing, not "the default mode". */
+  modeHidden?: boolean;
   /** Remaining context, e.g. `85%` — a CLI that prints "used" is flipped. */
   context?: string;
   /** A `/goal` is running: the session keeps taking turns until its condition
@@ -495,6 +500,13 @@ function antigravityFrame(
   if (footer) status.model = footer.model;
   if (footer?.effort) status.effort = footer.effort;
   if (footer?.mode) status.mode = footer.mode;
+  // Without room the footer drops mode and model together; the empty box
+  // still names the mode. An idle box naming none is the default mode.
+  if (!footer) {
+    const mode = antigravityPlaceholderMode(lines, index);
+    if (mode) status.mode = mode;
+    else if (!isAntigravityIdleHint(lines[index].text)) status.modeHidden = true;
+  }
   const picker = readAntigravityPicker(lines);
   return { ...(picker ? { start: picker.frameStart } : {}), footer: index, status };
 }
