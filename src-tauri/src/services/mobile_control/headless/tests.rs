@@ -4,8 +4,12 @@ use super::super::protocol::{PromptMutation, ScheduleMutation};
 use crate::schema::agent_prompts::ProjectAgentPromptInput;
 use crate::schema::agent_tasks::{AgentScheduleRule, ScheduledAgentPrompt};
 use crate::schema::calendar::Calendar;
+use crate::services::agent_turn::{TurnState, TURN_SUFFIX};
 use crate::services::{agent_prompts, agent_tasks};
 use chrono::Local;
+#[cfg(windows)]
+use std::time::Duration;
+use std::time::Instant;
 
 /// [`CLOUD_LAUNCHES`] is the desktop's `CLOUD_LAUNCHES` table, entry for
 /// entry and in order: a launch changed on one side only would start a
