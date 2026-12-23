@@ -2,17 +2,7 @@ import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useR
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { useT } from "../../lib/i18n";
-import {
-  READER_STEP,
-  composerHistory,
-  mergeTranscript,
-  readerAgent,
-  readerReasonKey,
-  readerRequest,
-  turnFinishedRule,
-  type SessionTranscript,
-} from "../../lib/agents/agentReader";
-import { watchedReads } from "../../lib/agents/transcriptWatch";
+import { READER_STEP, composerHistory, readerAgent, readerReasonKey, readerRequest, turnFinishedRule, type SessionTranscript } from "../../lib/agents/agentReader";
 import { endedTurnKey, useLocalNextPrompt } from "../../lib/agents/nextPrompt";
 import { NO_LIVE } from "../../lib/agents/readerLive";
 import { forgetSentPrompts, isCodexPermissions, onSentPrompt, pendingDueAt, runsAtOnce, useSentPrompts, type SentPrompt } from "../../lib/agents/sentPrompts";
@@ -95,6 +85,7 @@ import { useReaderSubagentFacts, useReaderSubagentStop } from "./useReaderSubage
 import { ReaderAgentMenus } from "./ReaderAgentMenus";
 import { useReaderFileList } from "./useReaderFileList";
 import { ReaderEarlierChatBar, ReaderEarlierChatFoot, useReaderEarlierChat } from "./ReaderEarlierChat";
+import { useChangesProbe, useSessionReads, useSubagentReads } from "./useReaderReads";
 
 /** How long the screen must show something the Reader cannot read
  * (`ReaderLive.stray`) before the chat points at the terminal: a CLI starting
@@ -138,13 +129,6 @@ function RunningShellLine({ shell }: { shell: RunningShell }) {
   );
 }
 
-
-/** Waits for a read's path lookup `learnt`, except on a conversation's first
- * read (no `version` yet): that one is drawn without waiting. */
-async function firstReadOrLearnt(version: string | undefined, learnt: Promise<void>): Promise<void> {
-  if (version !== undefined) return learnt;
-  void learnt.catch(() => {});
-}
 
 const NO_HISTORY: readonly SentAgentPrompt[] = [];
 
@@ -308,9 +292,6 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     void writeAppInput(`${openHelper.scope}:${openHelper.id}`, ENCODER.encode(stopKey(agentFamily(openHelper.cli)))).catch(() => {});
   } : undefined;
   const subToken = openStep?.token;
-  /** The last read of a subagent's conversation, and whose it is — a read
-   * that belongs to another subagent is never drawn under this one's bar. */
-  const [subRead, setSubRead] = useState<{ token: string; transcript: SessionTranscript } | null>(null);
   const [subLimit, setSubLimit] = useState(READER_STEP);
   /** Where to scroll once the conversation just gone back up to is drawn. */
   const restoreScroll = useRef<number | null>(null);
@@ -545,104 +526,9 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     if (chatId && visible && !changesOpen && !filesOpen) regionRef.current?.focus({ preventScroll: true });
   }, [chatId, visible, changesOpen, filesOpen]);
 
-  // Read at once, then whenever the backend's watch on the transcript says it
-  // changed (`watchedReads`), with a slow backstop — or every 2 s while the
-  // read cannot be watched (nothing on disk yet).
-  /** A read has come back since the pane was last shown: what a spoken
-   * jump's landing reads must not be the transcript it held while hidden. */
-  const [readSinceShown, setReadSinceShown] = useState(false);
-  useEffect(() => {
-    setReadSinceShown(false);
-    if (!visible) return;
-    let cancelled = false;
-    const stop = watchedReads(async (watch) => {
-      const current = tabRef.current;
-      if (!current) return false;
-      const args = readerRequest(scope, current, cwd, version.current, limit, undefined, chatId, remoteHost);
-      if (!args) {
-        setTranscript({ available: false, reason: "no_session", entries: [], truncated: false });
-        setReadSinceShown(true);
-        return false;
-      }
-      // Every CLI's tool calls and written-out reasoning are shown in the
-      // chat (`thinking`), here and on the phone, as one work block per turn.
-      const next = await invoke<SessionTranscript>("agent_tab_transcript", { ...args, watch, thinking: true })
-        .catch((): SessionTranscript => ({ available: false, reason: "read_failed", entries: [], truncated: false }));
-      // The first read is drawn at once, its paths turning into links when
-      // their lookup answers: that round trip held the whole chat back. Later
-      // reads wait for theirs, so an answer already drawn does not restyle.
-      await firstReadOrLearnt(version.current, learnPaths(next.entries, next.shellsRun));
-      if (cancelled) return next.watched === true;
-      if (!next.unchanged) version.current = next.version;
-      setTranscript((previous) => mergeTranscript(previous, next));
-      setReadSinceShown(true);
-      return next.watched === true;
-    });
-    return () => {
-      cancelled = true;
-      stop();
-    };
-  }, [visible, scope, cwd, limit, sessionId, chatId, resumedSeq, readTick, learnPaths, remoteHost]);
-
-  // The open subagent's conversation, read as the session is: at once, then
-  // on each change while shown — a subagent still at work keeps writing.
-  useEffect(() => {
-    if (!visible || !subToken) return;
-    let cancelled = false;
-    let subVersion: string | undefined;
-    const stop = watchedReads(async (watch) => {
-      const current = tabRef.current;
-      if (!current) return false;
-      const args = readerRequest(scope, current, cwd, subVersion, subLimit, subToken, chatId, remoteHost);
-      if (!args) return false;
-      const next = await invoke<SessionTranscript>("agent_tab_transcript", { ...args, watch, thinking: true })
-        .catch((): SessionTranscript => ({ available: false, reason: "read_failed", entries: [], truncated: false }));
-      await firstReadOrLearnt(subVersion, learnPaths(next.entries, next.shellsRun));
-      if (cancelled) return next.watched === true;
-      if (!next.unchanged) subVersion = next.version;
-      setSubRead((previous) => ({
-        token: subToken,
-        transcript: mergeTranscript(previous?.token === subToken ? previous.transcript : null, next),
-      }));
-      return next.watched === true;
-    });
-    return () => {
-      cancelled = true;
-      stop();
-    };
-  }, [visible, scope, cwd, subToken, subLimit, sessionId, chatId, learnPaths, remoteHost]);
-
-  // Whether the Diffs tab has anything to show: one change read, watched like
-  // the chat's. While the tab is open it reads for itself.
-  const onChangesKnownRef = useRef(onChangesKnown);
-  onChangesKnownRef.current = onChangesKnown;
-  useEffect(() => {
-    if (!probeChanges || changesOpen) return;
-    let cancelled = false;
-    let probeVersion: string | undefined;
-    const stop = watchedReads(async (watch) => {
-      const current = tabRef.current;
-      if (!current) return false;
-      const args = readerRequest(scope, current, cwd, probeVersion, 0, subToken, chatId);
-      if (!args) {
-        onChangesKnownRef.current?.(false);
-        return false;
-      }
-      const next = await invoke<{ available: boolean; changes: unknown[]; version?: string; unchanged?: boolean; watched?: boolean }>(
-        "agent_tab_changes", { ...args, limit: 1, watch },
-      ).catch(() => null);
-      if (cancelled) return next?.watched === true;
-      if (next && !next.unchanged) {
-        probeVersion = next.version;
-        onChangesKnownRef.current?.(next.available && next.changes.length > 0);
-      } else if (!next) onChangesKnownRef.current?.(false);
-      return next?.watched === true;
-    });
-    return () => {
-      cancelled = true;
-      stop();
-    };
-  }, [probeChanges, changesOpen, scope, cwd, subToken, chatId, sessionId]);
+  const readSinceShown = useSessionReads({ visible, scope, tab, cwd, limit, sessionId, chatId, resumedSeq, readTick, learnPaths, remoteHost, version, setTranscript });
+  const subTranscript = useSubagentReads({ visible, scope, tab, cwd, subToken, subLimit, sessionId, chatId, learnPaths, remoteHost });
+  useChangesProbe({ probeChanges, changesOpen, scope, tab, cwd, subToken, chatId, sessionId, onChangesKnown });
 
   const { entries: storedEntries } = messageEdit;
   // A clear (`agentClearUndo`) empties the chat at once, before its card
@@ -668,8 +554,6 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   /** Codex's own "less than N% of your limit left" heads-up, off the limits
    * its rollout records. Not Claude's, which gives its own warning. */
   const lowLimits = isCodexCommand(tab?.cmd) && transcript?.available && !sinceClear && !chatId ? limitWarnings(transcript.usage, new Date()) : [];
-  /** The open subagent's conversation, once read. */
-  const subTranscript = subRead && subRead.token === subToken ? subRead.transcript : null;
   /** The conversation on screen — the session's, or the open subagent's —
    * which is where a card clicked in it was opened from. */
   const shownTranscript = openStep ? subTranscript : transcript;
