@@ -39,6 +39,8 @@ let rows: Record<string, ReturnType<typeof row>>;
 let meta: Record<string, { local: ReturnType<typeof side>; host: ReturnType<typeof side> }>;
 let status: () => Promise<unknown>;
 let fileMeta: (rel: string) => Promise<unknown>;
+/** What the preview of a forced push finds on the host. */
+let gone: () => Promise<unknown>;
 let forced: unknown;
 const touch = (rel: string, over: Record<string, unknown>) => { rows[rel] = { ...rows[rel], ...over }; };
 
@@ -67,11 +69,13 @@ beforeEach(() => {
   rows = {};
   meta = {};
   forced = result();
+  gone = () => Promise.reject("the session dropped");
   status = () => Promise.resolve(Object.values(rows));
   fileMeta = (rel) => Promise.resolve({ rel_path: rel, base_size: 0, base_mtime: null, ...meta[rel] });
   mockInvoke.mockImplementation((cmd: string, args: Record<string, unknown> = {}) => {
     if (cmd === "sync_status") return status();
     if (cmd === "sync_file_meta") return fileMeta(args.relPath as string);
+    if (cmd === "sync_transfer_preview" && args.force) return gone();
     if (cmd === "sync_push") return Promise.resolve(args.force ? forced : result({ pushed: 0, conflicts: Object.keys(rows) }));
     if (cmd === "sync_pull") return Promise.resolve({ pulled: 1 });
     if (cmd === "git_file_statuses") return Promise.resolve({});
@@ -180,6 +184,23 @@ describe("the file tree's push conflict prompt", () => {
     await closed();
     expect(await alertText()).toBe("3 file(s) did not transfer: the session dropped");
     expect(moves()).toEqual([]);
+  });
+
+  it("Keep local does not take a host copy it could not look at for one that is gone", async () => {
+    // `sync_file_meta` answers a host stat that failed like a file that is gone.
+    const unseen = { local: side(1, 1), host: { exists: false, size: 0, mtime: null as unknown as number } };
+    meta = { "a.txt": unseen, "b.txt": unseen };
+    gone = () => Promise.resolve({ files: 1, overwrites: 0, exact: false });
+    await pushInto(fresh("a.txt"), fresh("b.txt"));
+    await userEvent.click(choice("Keep local"));
+    await askedAbout("b.txt");
+    expect(moves()).toEqual([]);
+    expect(await alertText()).toBe(UNREACHED(1));
+    // Positively gone: there is nothing to write over.
+    gone = () => Promise.resolve({ files: 1, overwrites: 0, exact: true });
+    await userEvent.click(choice("Keep local"));
+    await closed();
+    expect(moves()).toEqual([["sync_push", "b.txt"]]);
   });
 
   it("says that it is checking, and starts nothing before the read answers", async () => {

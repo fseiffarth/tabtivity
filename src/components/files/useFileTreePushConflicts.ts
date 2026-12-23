@@ -3,6 +3,7 @@
 // when asked, so that one is looked at again before it is written over. The copy
 // taken instead may have moved on (a log a job is writing): it goes as it is.
 import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import type { useT } from "../../lib/i18n";
 import { outcomeText, splitByStanding } from "../../lib/remote/divergedRows";
 import {
@@ -14,6 +15,7 @@ import {
   type SyncResolveOutcome,
   type SyncSideMeta,
 } from "../../stores/remote/sync";
+import type { SyncTransferPreview } from "../../stores/remote/syncConfirm";
 
 /** How long one look at a file's two copies may take (`readStatus` waits as long). */
 const LOOK_LIMIT_MS = 120_000;
@@ -24,6 +26,14 @@ const inStatus = (entry: SyncEntryStatus | undefined) => entry?.state === "amber
 
 const lookAt = (projectId: string, rel: string): Promise<SyncFileMeta | null> =>
   answeredWithin(useSyncStore.getState().fileMeta(projectId, rel), LOOK_LIMIT_MS).catch(() => null);
+
+/** Whether the host positively has no such file. `sync_file_meta` cannot say: a
+ *  host stat that failed reads there like a missing file. */
+const goneFromHost = async (projectId: string, relPath: string): Promise<boolean> => {
+  const preview = invoke<SyncTransferPreview>("sync_transfer_preview", { projectId, relPath, direction: "push", force: true, relPaths: null });
+  const found = await answeredWithin(preview, LOOK_LIMIT_MS).catch(() => null);
+  return found?.exact === true && found.overwrites === 0;
+};
 
 const sameCopy = (was: SyncSideMeta, is: SyncSideMeta) =>
   was.exists === is.exists && was.size === is.size && was.mtime === is.mtime;
@@ -109,7 +119,8 @@ export function useFileTreePushConflicts({ t, projectId, reload, setError }: {
     const is = was && (await lookAt(project, rel));
     if (!was || !is) return unchecked;
     const side = op === "pull" ? "local" : "host";
-    return sameCopy(was[side], is[side]) ? null : moved;
+    if (!sameCopy(was[side], is[side])) return moved;
+    return op === "pull" || is.host.exists || (await goneFromHost(project, rel)) ? null : unchecked;
   }
 
   // Resolve the first queued push conflict: keep-local force-pushes, take-host
