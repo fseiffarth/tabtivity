@@ -115,7 +115,7 @@ pub(crate) fn app_new_window<R: tauri::Runtime>(
 /// `create: false`), so it carries [`app_new_window`]: a window Tauri creates
 /// from the config gets no new-window handler.
 #[cfg(feature = "desktop")]
-pub(crate) fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
+pub(super) fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
     let label = services::window_service::MAIN_WINDOW_LABEL;
     let config = app
         .config()
@@ -136,7 +136,7 @@ pub(crate) fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
 /// The Mac may still sleep when idle. Held until the process ends.
 #[cfg(feature = "desktop")]
 #[cfg(target_os = "macos")]
-pub(crate) fn prevent_app_nap() {
+pub(super) fn prevent_app_nap() {
     use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
     let activity = NSProcessInfo::processInfo().beginActivityWithOptions_reason(
         NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
@@ -181,7 +181,7 @@ pub(crate) fn with_macos_permission_deny(builder: tauri::Builder<tauri::Wry>) ->
 /// failure simply leaves the native scrollbar untouched.
 #[cfg(feature = "desktop")]
 #[cfg(target_os = "linux")]
-pub(crate) fn install_scrollbar_theme() {
+pub(super) fn install_scrollbar_theme() {
     use gtk::prelude::*;
 
     if crate::brand::env_os("NO_SCROLLBAR_THEME").is_some() {
@@ -238,7 +238,7 @@ pub(crate) fn install_scrollbar_theme() {
 /// Geometry rules (which monitor, what if it was unplugged) live in
 /// `services::window_state::resolve_startup_geometry`, which is pure and tested.
 #[cfg(feature = "desktop")]
-pub(crate) fn restore_main_window(app: &tauri::App) {
+pub(super) fn restore_main_window(app: &tauri::App) {
     use tauri::Manager;
 
     let Some(win) = app.get_webview_window("main") else {

@@ -1,6 +1,6 @@
 //! Decode the webview's video in software while the page paints in software.
 //!
-//! Tabtivity sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` (see `lib.rs::run`). With
+//! Tabtivity sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` (see `desktop/startup.rs`). With
 //! that renderer off WebKitGTK reports no hardware acceleration, so the page is
 //! painted on the CPU and the media player uses its fallback sink, which takes
 //! plain system-memory frames and is drawn in the page's software paint.

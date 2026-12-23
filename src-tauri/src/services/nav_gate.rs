@@ -195,7 +195,9 @@ mod tests {
         }
         let lib = include_str!("../lib.rs");
         assert!(lib.contains(".plugin(nav_gate_plugin())"));
-        assert!(lib.contains("create_main_window(_app)?;"));
+        assert!(lib.contains(".setup(move |app| setup(app,"));
+        let startup = include_str!("../desktop/startup.rs");
+        assert!(startup.contains("create_main_window(_app)?;"));
         let window = include_str!("../desktop/window.rs");
         assert!(window.contains(".on_new_window(app_new_window("));
         for (file, conf) in [

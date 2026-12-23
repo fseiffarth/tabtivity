@@ -93,7 +93,7 @@ pub struct DetachedBounds {
 
 /// Called with the changed row's `project_id` whenever the registry mutates
 /// outside a frontend-initiated command (a launched child exiting). Installed
-/// once in `lib.rs` setup to emit `app-windows-changed`; `None` in tests and
+/// once in `desktop/startup.rs` to emit `app-windows-changed`; `None` in tests and
 /// AppHandle-free service paths, where the mutation simply goes unannounced.
 pub type WindowsChangedNotifier = Arc<dyn Fn(Option<String>) + Send + Sync>;
 

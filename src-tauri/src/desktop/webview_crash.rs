@@ -16,7 +16,7 @@ use crate::storage;
 /// the page, which respawns the renderer.
 #[cfg(feature = "desktop")]
 #[cfg(any(target_os = "linux", target_os = "windows"))]
-pub(crate) fn install_webview_crash_reporter(app: &tauri::App) {
+pub(super) fn install_webview_crash_reporter(app: &tauri::App) {
     use tauri::Manager;
 
     // This loop runs ONCE, at setup, so it only ever sees the windows declared

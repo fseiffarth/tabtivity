@@ -2651,7 +2651,7 @@ fn resolve_detached_window_id(app: &AppHandle, label: &str, _title: &str) -> Opt
 }
 
 /// macOS: the popout's `CGWindowID` is its `NSWindow.windowNumber`, read off
-/// the Tauri window by its label — the same binding `lib.rs` does for the MAIN
+/// the Tauri window by its label — the same binding `desktop/startup.rs` does for the MAIN
 /// window at setup. AppKit wants NSWindow access on the main thread, and this
 /// runs from an async command on a worker, so the read is marshalled through
 /// `run_on_main_thread` and awaited with a bound (a wedged main loop must not

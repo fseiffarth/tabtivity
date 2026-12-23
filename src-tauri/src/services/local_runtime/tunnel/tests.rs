@@ -420,9 +420,18 @@ fn nothing_is_wanted_at_launch() {
     // The app's own session starts empty, and no launch code opens a tunnel.
     let source = include_str!("../tunnel.rs");
     assert!(source.contains("static SESSION: Mutex<Session> = Mutex::new(Session::new());"));
-    let lib = include_str!("../../../lib.rs");
-    for call in ["tunnel::open", "tunnel::reopen", "tunnel::open_accepted"] {
-        assert!(!lib.contains(call), "lib.rs must not call {call}");
+    for (file, launch) in [
+        ("lib.rs", include_str!("../../../lib.rs")),
+        ("core_state.rs", include_str!("../../../core_state.rs")),
+        ("desktop/startup.rs", include_str!("../../../desktop/startup.rs")),
+        ("desktop/run_events.rs", include_str!("../../../desktop/run_events.rs")),
+        ("desktop/window.rs", include_str!("../../../desktop/window.rs")),
+        ("desktop/webview_crash.rs", include_str!("../../../desktop/webview_crash.rs")),
+        ("desktop/macos_menu.rs", include_str!("../../../desktop/macos_menu.rs")),
+    ] {
+        for call in ["tunnel::open", "tunnel::reopen", "tunnel::open_accepted"] {
+            assert!(!launch.contains(call), "{file} must not call {call}");
+        }
     }
 }
 

@@ -5,6 +5,8 @@
 pub(super) mod macos_menu;
 #[cfg(feature = "desktop")]
 pub(super) mod run_events;
+#[cfg(feature = "desktop")]
+pub(super) mod startup;
 pub(super) mod webview_crash;
 #[cfg(feature = "desktop")]
 pub(super) mod window;
