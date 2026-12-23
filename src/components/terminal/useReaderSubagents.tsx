@@ -1,11 +1,17 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "../../lib/i18n";
 import type { SessionTranscript } from "../../lib/agents/agentReader";
 import type { ReaderLive } from "../../lib/agents/readerLive";
+import { agentInputWrites } from "../../../shared/agentComposer";
+import { writeAppInput } from "../../lib/terminal/terminalInput";
+import { terminalFor } from "../../lib/terminal/terminalRegistry";
+import { noteUserInput } from "../../stores/activity";
+import { typePaneKeys } from "../../lib/agents/paneKeys";
 import type { DockAgent } from "../../lib/agents/subagentDock";
+import { bufferRows, viewSubagent } from "../../../mobile-web/src/terminal/subagentInput";
 import { stopOpenCodeSubagents, type OpenCodeSubagentTarget } from "../../../mobile-web/src/terminal/openCodeSubagents";
 import { queueFamily, type QueuePullDriver } from "../../../mobile-web/src/terminal/queuePull";
-import { compactTokens, openSubagentRunning, subagentAtWork, workingElapsed, workingModelName, type SubagentStep } from "../../../mobile-web/src/terminal/subagents";
+import { compactTokens, inWorkflow, openSubagentRunning, subagentAtWork, workingElapsed, workingModelName, type SubagentStep } from "../../../mobile-web/src/terminal/subagents";
 import type { TranscriptEntry } from "../../../mobile-web/src/api";
 
 /** How long a failed subagent stop's note stays under its Stop. */
@@ -13,6 +19,7 @@ const SUBAGENT_STOP_NOTE_MS = 8000;
 /** After the session's stop, before the Subagents panel's keys: longer than
  * tmux's `escape-time`, as `queuePull`'s gap between OpenCode's Escs. */
 const SUBAGENT_STOP_GAP_MS = 600;
+const ENCODER = new TextEncoder();
 
 /** What the chat says about its subagents: the open one's working row and bar,
  * the way back up, and the dock's pills. */
@@ -169,4 +176,44 @@ export function useReaderSubagentStop({ entries, openStep, browsed, sessionBusy,
     <small className="terminal-reader-stop-failed" role="alert" title={t("terminal.reader.subagentStopFailed")}>{t("terminal.reader.subagentStopFailed")}</small>
   ) : null;
   return { subagentsAtWork, stopOpenSubagent, stopAllSubagents, sessionStop, subagentStopping, subagentStopNote };
+}
+
+/** The terminal follows the chat onto the open subagent. */
+export function useTerminalFollowsChat({ ptyId, shown, visible, claudeTab, openStep, subagentPath, browsed }: {
+  ptyId: string;
+  shown: boolean;
+  visible: boolean;
+  claudeTab: boolean;
+  openStep: SubagentStep | undefined;
+  subagentPath: readonly SubagentStep[];
+  browsed: boolean;
+}): void {
+  // And the terminal follows the chat: switched from Chat to Terminal with a
+  // subagent open, Claude's TUI is walked onto that subagent through its
+  // agent list, so the terminal shows what the chat did. Only for the pane
+  // the switch was made in (visible while the chat showed): the choice is per
+  // CLI, and a hidden pane's terminal is not touched behind its back.
+  const terminalTarget = claudeTab && openStep && !openStep.helper && !browsed && !inWorkflow(subagentPath)
+    ? { task: openStep.task, role: openStep.role }
+    : undefined;
+  const terminalTargetRef = useRef(terminalTarget);
+  terminalTargetRef.current = terminalTarget;
+  const chatSeen = useRef({ shown, visible });
+  useEffect(() => {
+    const before = chatSeen.current;
+    chatSeen.current = { shown, visible };
+    const target = terminalTargetRef.current;
+    if (shown || !before.shown || !before.visible || !target) return;
+    void viewSubagent({
+      rows: () => {
+        const term = terminalFor(ptyId);
+        return term ? bufferRows(term.buffer.active, term.rows) : [];
+      },
+      key: (key) => {
+        noteUserInput(ptyId);
+        return writeAppInput(ptyId, ENCODER.encode(key)).then(() => true, () => false);
+      },
+      command: (command) => typePaneKeys(ptyId, agentInputWrites(command)).then(() => true, () => false),
+    }, target).catch(() => {});
+  }, [shown, visible, ptyId]);
 }

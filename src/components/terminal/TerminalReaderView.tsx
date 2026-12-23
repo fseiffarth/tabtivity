@@ -7,22 +7,18 @@ import { endedTurnKey, useLocalNextPrompt } from "../../lib/agents/nextPrompt";
 import { NO_LIVE } from "../../lib/agents/readerLive";
 import { forgetSentPrompts, isCodexPermissions, onSentPrompt, useSentPrompts } from "../../lib/agents/sentPrompts";
 import { sendSteeringPrompt } from "../../lib/shortcuts/steeringAgent";
-import { agentFamily, agentInputWrites, bracketsAgentMessage } from "../../../shared/agentComposer";
+import { agentFamily, bracketsAgentMessage } from "../../../shared/agentComposer";
 import { writeAppInput } from "../../lib/terminal/terminalInput";
 import { useTabHelpersStore } from "../../stores/tabHelpers";
 import { isClaudeCommand, isCodexCommand } from "../../lib/terminal/terminalControl";
 import { terminalFor } from "../../lib/terminal/terminalRegistry";
-import { noteUserInput, useActivityStore } from "../../stores/activity";
+import { useActivityStore } from "../../stores/activity";
 import { typePaneKeys } from "../../lib/agents/paneKeys";
 import { isPermissionDialog, permissionSubject } from "../../../mobile-web/src/terminal/permissionSubject";
 import { CliHandoffDialog } from "../agents/CliHandoffDialog";
 import { canContinueInAnotherCli } from "../agents/CliHandoffMenuItem";
 import type { CliHandoffFrom } from "../../lib/agents/cliHandoff";
 import { ChevronLeftIcon } from "../common/icons/Icon";
-import { promptOrigins } from "../../lib/agents/prompt/origin";
-import { listen } from "@tauri-apps/api/event";
-import { subscribeTauri } from "../../hooks/useTauriListener";
-import { useAgentPromptsStore, type SentAgentPrompt } from "../../stores/agents/agentPrompts";
 import { useUse24h } from "../../lib/timeFormat";
 import { agentTabLabel } from "../../stores/agents/agentModels";
 import { useAgentClearUndoStore } from "../../stores/agents/agentClearUndo";
@@ -56,7 +52,7 @@ import { resolvePath } from "../../lib/paths";
 import { TabStatusMark } from "../tabs/TabLocalityBadges";
 import { ReaderArtifactDialog } from "./ReaderArtifactDialog";
 import { chatDayLabel, chatMoment, chatTime, dayOpeners } from "../../../mobile-web/src/terminal/chatTimes";
-import { bufferRows, isViewedSubagent, viewedSubagent, viewSubagent } from "../../../mobile-web/src/terminal/subagentInput";
+import { bufferRows, isViewedSubagent, viewedSubagent } from "../../../mobile-web/src/terminal/subagentInput";
 import { finishStop, queueFamily, queuedHintShown, sendQueuedNow, stopBoxWords, takeBackStopped, takesBackStopped, type QueuePullDriver } from "../../../mobile-web/src/terminal/queuePull";
 import { useReaderAsyncAsk } from "./useReaderAsyncAsk";
 import { useSettingsStore } from "../../stores/settings";
@@ -78,7 +74,7 @@ import { useReaderVoiceLoop } from "./useReaderVoiceLoop";
 import { useReaderDockEngage, useReaderSideChat } from "./useReaderSideChat";
 import { useReaderAnswers, useReaderLive, useReaderModel } from "./useReaderLive";
 import { useContinueOnToken, useReaderSignIn } from "./useReaderSignIn";
-import { useReaderSubagentFacts, useReaderSubagentStop } from "./useReaderSubagents";
+import { useReaderSubagentFacts, useReaderSubagentStop, useTerminalFollowsChat } from "./useReaderSubagents";
 import { ReaderAgentMenus } from "./ReaderAgentMenus";
 import { useReaderFileList } from "./useReaderFileList";
 import { ReaderEarlierChatBar, ReaderEarlierChatFoot, useReaderEarlierChat } from "./ReaderEarlierChat";
@@ -86,6 +82,7 @@ import { useChangesProbe, useSessionReads, useSubagentReads } from "./useReaderR
 import { useReaderQueue, useRecordedPrompts } from "./useReaderQueue";
 import { ReaderPendingPrompts } from "./ReaderPendingPrompts";
 import { ReaderWorkingRow, RunningShellLine, workingHoverOf } from "./ReaderWorkingRow";
+import { useReaderPromptOrigins } from "./useReaderPromptOrigins";
 
 /** How long the screen must show something the Reader cannot read
  * (`ReaderLive.stray`) before the chat points at the terminal: a CLI starting
@@ -93,12 +90,6 @@ import { ReaderWorkingRow, RunningShellLine, workingHoverOf } from "./ReaderWork
  * screen for a moment. */
 const STRAY_MS = 3000;
 const ENCODER = new TextEncoder();
-
-
-
-
-const NO_HISTORY: readonly SentAgentPrompt[] = [];
-
 
 /**
  * The agent pane's Reader (`lib/agents/agentReader`): the stored conversation
@@ -262,7 +253,6 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   /** How many resumes took the tab onto another chat (`lib/agents/agentChats`). */
   const resumedSeq = useReaderChatsStore((state) => state.resumedByPty[ptyId] ?? 0);
   const regionRef = useRef<HTMLDivElement>(null);
-
   const [picking, setPicking] = useState(false);
   const readEntries = useMemo(() => (transcript?.available ? transcript.entries : []), [transcript]);
   /** An earlier message in the composer to be sent again (`rewind/edit`). */
@@ -562,34 +552,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     keepFromBottom.current = null;
     stuck.current = true;
   }, [following, transcript, entries, browsed]);
-  // And the terminal follows the chat: switched from Chat to Terminal with a
-  // subagent open, Claude's TUI is walked onto that subagent through its
-  // agent list, so the terminal shows what the chat did. Only for the pane
-  // the switch was made in (visible while the chat showed): the choice is per
-  // CLI, and a hidden pane's terminal is not touched behind its back.
-  const terminalTarget = claudeTab && openStep && !openStep.helper && !browsed && !inWorkflow(subagentPath)
-    ? { task: openStep.task, role: openStep.role }
-    : undefined;
-  const terminalTargetRef = useRef(terminalTarget);
-  terminalTargetRef.current = terminalTarget;
-  const chatSeen = useRef({ shown, visible });
-  useEffect(() => {
-    const before = chatSeen.current;
-    chatSeen.current = { shown, visible };
-    const target = terminalTargetRef.current;
-    if (shown || !before.shown || !before.visible || !target) return;
-    void viewSubagent({
-      rows: () => {
-        const term = terminalFor(ptyId);
-        return term ? bufferRows(term.buffer.active, term.rows) : [];
-      },
-      key: (key) => {
-        noteUserInput(ptyId);
-        return writeAppInput(ptyId, ENCODER.encode(key)).then(() => true, () => false);
-      },
-      command: (command) => typePaneKeys(ptyId, agentInputWrites(command)).then(() => true, () => false),
-    }, target).catch(() => {});
-  }, [shown, visible, ptyId]);
+  useTerminalFollowsChat({ ptyId, shown, visible, claudeTab, openStep, subagentPath, browsed: !!browsed });
   const turns = useMemo(() => transcriptTurns(levelEntries), [levelEntries]);
   // The tab's own conversation only: a subagent's and an earlier chat are not
   // what the backend reads for the tab.
@@ -624,28 +587,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   const overviewDiffs = useMemo(() => (diffsOffered
     ? editedFiles(turns).map((diff) => ({ ...diff, full: pathLinks.get(diff.path)?.path ?? (tabDir ? resolvePath(tabDir, diff.path) : diff.path) }))
     : []), [diffsOffered, turns, pathLinks, tabDir]);
-  // Each prompt's sender, off the project's prompt history (which the phone's
-  // sends, the composer's and adopted terminal prompts all reach). Not on a
-  // subagent's conversation: its brief was the agent's, not a screen's.
-  const promptHistory = useAgentPromptsStore((state) => state.historyByProject[scope]);
-  const historyLoaded = promptHistory !== undefined;
-  useEffect(() => {
-    if (!visible || historyLoaded || scope === ASSISTANT_SCOPE) return;
-    void useAgentPromptsStore.getState().loadHistory(scope).catch(() => []);
-  }, [visible, historyLoaded, scope]);
-  // This window's own sends update the store as they write; a write from
-  // another window (a popout's composer, the main window's phone bridge)
-  // reaches this one's store only through the backend's change event.
-  useEffect(() => {
-    if (!visible || scope === ASSISTANT_SCOPE) return;
-    return subscribeTauri(() => listen("agent-prompts-changed", () => {
-      void useAgentPromptsStore.getState().loadHistory(scope).catch(() => []);
-    }));
-  }, [visible, scope]);
-  const origins = useMemo(
-    () => (tab && !openStep ? promptOrigins(promptHistory ?? NO_HISTORY, turns.filter((turn) => turn.kind === "prompt" && !turn.command), tab) : null),
-    [tab, openStep, promptHistory, turns],
-  );
+  const origins = useReaderPromptOrigins({ visible, scope, tab, openStep, turns });
   const transcriptWriteFailed = !browsed && !openStep && live.transcriptWriteFailed;
   const lastEntry = entries[entries.length - 1];
   const unsavedReply = transcriptWriteFailed && live.unsavedReply && lastEntry?.kind === "prompt"
