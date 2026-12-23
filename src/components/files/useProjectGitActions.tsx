@@ -272,6 +272,8 @@ export function useProjectGitActions(git: ReturnType<typeof useProjectGitBar>, {
       return;
     }
     setGitBusy(false);
+    // The dialog tags the repository it was asked for: not over another one.
+    if (context !== gitContextKeyRef.current) return;
     if (preview.problem && preview.category !== "tag_exists") {
       await showMessage({ title: t("projectFilesView.releaseBlockedTitle"), body: preview.problem, error: true });
       return;

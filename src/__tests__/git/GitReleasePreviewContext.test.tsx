@@ -1,6 +1,6 @@
 /**
- * A release preview that fails after the user moved on to another repository
- * does not put its error on the one now shown.
+ * A release preview that answers after the user moved on to another repository
+ * puts neither its error nor its dialog on the one now shown.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
@@ -14,10 +14,17 @@ import { ProjectFilesView } from "../../components/files/ProjectFilesView";
 import { useProjectsStore } from "../../stores/projects";
 import { useTabsStore } from "../../stores/tabs";
 import { clearFileViewSnapshots } from "../../lib/projects/fileViewSnapshots";
+import type { GitReleasePreview } from "../../types";
 
 const project = { id: "p", name: "Project", status: "active", position: 10, local_file: "/p/project.json" };
 
 let failPreview: (reason: string) => void;
+let answerPreview: (preview: GitReleasePreview) => void;
+
+const ready: GitReleasePreview = {
+  suggested: "v1.2.4", problem: null, category: null, head: "cccccccc", subject: "ccc Ship it", branch: "main",
+  url: "https://example.org/p.git", source: null,
+};
 
 beforeEach(() => {
   cleanup();
@@ -36,7 +43,7 @@ beforeEach(() => {
         },
       });
     }
-    if (cmd === "git_release_preview") return new Promise((_, reject) => { failPreview = reject; });
+    if (cmd === "git_release_preview") return new Promise((resolve, reject) => { answerPreview = resolve; failPreview = reject; });
     return Promise.resolve([]);
   });
 });
@@ -55,6 +62,16 @@ async function mountAndRelease() {
   await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith("git_release_preview", { projectDir: "/p", projectId: "p" }));
 }
 
+/** Show the nested repository while the preview of the project's own is out. */
+async function moveToNestedRepo() {
+  await userEvent.click(screen.getByRole("button", { name: "sub" }));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith("git_status", { projectDir: "/p/sub", branchExchange: true }));
+}
+
+/** The verb is over: the bar of the repository now shown is usable again. */
+const barUsable = () =>
+  waitFor(() => expect((screen.getByRole("button", { name: "Project" }) as HTMLButtonElement).disabled).toBe(false));
+
 describe("a failed release preview", () => {
   it("is shown on the repository it was asked for", async () => {
     await mountAndRelease();
@@ -64,11 +81,34 @@ describe("a failed release preview", () => {
 
   it("is not shown on another repository", async () => {
     await mountAndRelease();
-    await userEvent.click(screen.getByRole("button", { name: "sub" }));
-    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith("git_status", { projectDir: "/p/sub", branchExchange: true }));
+    await moveToNestedRepo();
     await act(async () => failPreview("no token for origin"));
-    // The verb is over: the bar of the repository now shown is usable again.
-    await waitFor(() => expect((screen.getByRole("button", { name: "Project" }) as HTMLButtonElement).disabled).toBe(false));
+    await barUsable();
     expect(screen.queryByText(/no token for origin/)).toBeNull();
+  });
+});
+
+describe("a release preview that succeeds", () => {
+  it("opens the release dialog on the repository it was asked for", async () => {
+    await mountAndRelease();
+    await act(async () => answerPreview(ready));
+    expect(await screen.findByDisplayValue("v1.2.4")).toBeTruthy();
+  });
+
+  it("opens no dialog over another repository", async () => {
+    await mountAndRelease();
+    await moveToNestedRepo();
+    await act(async () => answerPreview(ready));
+    await barUsable();
+    expect(screen.queryByDisplayValue("v1.2.4")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("does not say over another repository why the release is blocked", async () => {
+    await mountAndRelease();
+    await moveToNestedRepo();
+    await act(async () => answerPreview({ ...ready, problem: "push main first", category: "unpushed" }));
+    await barUsable();
+    expect(screen.queryByText(/push main first/)).toBeNull();
   });
 });
