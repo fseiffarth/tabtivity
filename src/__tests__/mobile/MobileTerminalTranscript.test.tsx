@@ -1108,6 +1108,80 @@ describe(`${BRAND.display} Mobile Focus reads the stored session`, () => {
     expect(reads.some((url) => !url.includes("version="))).toBe(true);
   });
 
+  it("leaves no Undo timer behind when the chat is closed or another tab is opened in it", async () => {
+    localStorage.setItem(storageKey("mobile.view.claude"), "focus");
+    const transcriptUrls: string[] = [];
+    const sidecar = sidecarFetch(() => STORED);
+    let answerUndo = () => {};
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url.endsWith("/undo-clear")) {
+        return new Promise((resolve) => { answerUndo = () => resolve(jsonResponse(200, { undone: true })); });
+      }
+      if (url.includes("/transcript")) transcriptUrls.push(url);
+      return sidecar(url);
+    }));
+    // The timers the Undo itself sets: the chat read again at 2, 5 and 10 s,
+    // and the chip given up on at 12 s.
+    const live = new Map<unknown, number>();
+    const set = window.setTimeout.bind(window) as (run: () => void, delay?: number) => number;
+    const clear = window.clearTimeout.bind(window) as (id?: number) => void;
+    vi.spyOn(window, "setTimeout").mockImplementation(((run: () => void, delay?: number) => {
+      const id = set(run, delay);
+      if (undoing) live.set(id, delay ?? 0);
+      return id;
+    }) as typeof window.setTimeout);
+    vi.spyOn(window, "clearTimeout").mockImplementation(((id?: number) => {
+      live.delete(id);
+      clear(id);
+    }) as typeof window.clearTimeout);
+    let undoing = false;
+    const undoTimers = () => [...live.values()].filter((delay) => [2_000, 5_000, 10_000, 12_000].includes(delay)).sort((a, b) => a - b);
+    const undo = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Start a new conversation" }));
+      await settle();
+      fireEvent.click(screen.getByRole("button", { name: "Bring back the conversation you just cleared" }));
+      await settle();
+    };
+    const answered = async () => {
+      undoing = true;
+      answerUndo();
+      await settle();
+      undoing = false;
+    };
+
+    const { rerender, unmount } = render(<Terminal tab={TAB} back={() => {}} />);
+    await settle();
+    await undo();
+    await answered();
+    expect(undoTimers()).toEqual([2_000, 5_000, 10_000, 12_000]);
+    // Another tab in the same screen: the first one's reads are off.
+    rerender(<Terminal tab={{ ...TAB, id: "tab-8" }} back={() => {}} />);
+    await settle();
+    expect(undoTimers()).toEqual([]);
+
+    await undo();
+    await answered();
+    expect(undoTimers()).toEqual([2_000, 5_000, 10_000, 12_000]);
+    unmount();
+    expect(undoTimers()).toEqual([]);
+
+    // Left before the desktop answered: the next tab is not "Undoing…", and
+    // the answer sets no timer, nor once the screen is closed.
+    const again = render(<Terminal tab={TAB} back={() => {}} />);
+    await settle();
+    await undo();
+    expect(screen.getByRole("button", { name: "Undoing…" })).toBeTruthy();
+    again.rerender(<Terminal tab={{ ...TAB, id: "tab-8" }} back={() => {}} />);
+    await settle();
+    expect(screen.queryByRole("button", { name: "Undoing…" })).toBeNull();
+    await answered();
+    expect(undoTimers()).toEqual([]);
+    await undo();
+    again.unmount();
+    await answered();
+    expect(undoTimers()).toEqual([]);
+  });
+
   it("clears the draft with the composer's ✕", async () => {
     vi.stubGlobal("fetch", sidecarFetch(() => STORED));
     render(<Terminal tab={TAB} back={() => {}} />);

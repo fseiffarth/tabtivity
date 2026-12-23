@@ -979,6 +979,19 @@ export function useComposerSend({
     clearShown();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fires on the turn's end, with the transcript as it stands then
   }, [clearQueued, agentAtWork]);
+  /** The timers an Undo sets: its reads, its settling, its second try. */
+  const undoTimers = useRef<number[]>([]);
+  const clearUndoTimers = () => {
+    undoTimers.current.forEach(window.clearTimeout);
+    undoTimers.current = [];
+  };
+  // Its timers, and an answer still on its way, belong to the tab it was
+  // tapped in: they end when the screen closes or shows another tab.
+  useEffect(() => () => {
+    undoRun.current += 1;
+    clearUndoTimers();
+    setUndoing(false);
+  }, [tab.id, undoRun, setUndoing]);
   /** The Undo chip: the desktop brings back the conversation just cleared —
    * in-session for Claude, by relaunching the tab onto it for the others, as a
    * restart of Tabtivity would. Claude's hook records the clear a moment after the
@@ -986,16 +999,18 @@ export function useComposerSend({
   const undoClearConversation = () => {
     const mark = clearedAt;
     const run = ++undoRun.current;
+    clearUndoTimers();
     setUndoable(false);
     setUndoNote("");
     setUndoing("asking");
     const attempt = (retry: boolean): void => {
       undoClear(tab.id)
         .then(() => {
+          if (undoRun.current !== run) return;
           setUndoing({ mark });
-          window.setTimeout(() => {
+          undoTimers.current.push(window.setTimeout(() => {
             if (undoRun.current === run) setUndoing(false);
-          }, UNDO_SETTLE_MAX);
+          }, UNDO_SETTLE_MAX));
           // The cleared conversation is the session read again, all of it:
           // read it afresh now, and again while a relaunched agent comes up.
           setClearedAt(null);
@@ -1004,16 +1019,17 @@ export function useComposerSend({
           transcriptVersion.current = undefined;
           setTranscriptReload((count) => count + 1);
           for (const delay of UNDO_RELOADS) {
-            window.setTimeout(() => {
+            undoTimers.current.push(window.setTimeout(() => {
               transcriptVersion.current = undefined;
               setTranscriptReload((count) => count + 1);
-            }, delay);
+            }, delay));
           }
         })
         .catch((error) => {
+          if (undoRun.current !== run) return;
           const code = error instanceof ApiError ? error.code : "";
           if (code === "nothing_to_undo" && retry) {
-            window.setTimeout(() => attempt(false), UNDO_CLEAR_RETRY);
+            undoTimers.current.push(window.setTimeout(() => attempt(false), UNDO_CLEAR_RETRY));
             return;
           }
           setUndoing(false);
