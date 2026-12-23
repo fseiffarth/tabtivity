@@ -187,8 +187,8 @@ function blocked(projectId: string, op: MobileSyncOp): MobileSyncRefusal | undef
  * absent). The sidecar seals this into the phone's token at
  * preview and hands it back at resolve, where it is recomputed: a file whose
  * copy the act would end changed, appeared or vanished between the two changes
- * it, and the act is refused. A side taken may have moved on meanwhile. Order
- * does not matter; the hash is over the sorted rows.
+ * it, and the act is refused. A side taken may have moved on meanwhile, but not
+ * have come or gone. Order does not matter; the hash is over the sorted rows.
  */
 export function previewFingerprint(op: MobileSyncOp, paths: string[], status: Record<string, SyncEntryStatus>): string {
   const rows = [...paths].sort().map((rel) => [rel, ...rowStamp(op, status[rel])]);

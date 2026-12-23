@@ -349,7 +349,8 @@ full paths. Three rules keep a stale phone from losing data:
 - **The window re-reads status before every act** and skips, and reports, any
   file that no longer stands as the row offered it (`stillStands`). A file whose
   copy the act would end moved since the preview refuses the whole act
-  (`previewFingerprint`); the copy a take-a-side takes may have moved on. A read that
+  (`previewFingerprint`); the copy a take-a-side takes may have moved on, but not
+  have come or gone. A read that
   fails or is out after 15 s refuses the act, and the preview before it, as
   `sync_failed`: only the list falls back to the last known rows. A deletion also
   meets `sync_apply_delete`'s own live premise.

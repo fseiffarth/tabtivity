@@ -256,11 +256,15 @@ describe("the receipt of a preview (gap 97)", () => {
     expect(calls(command)).toHaveLength(1);
   });
 
-  it("skips a host copy that is gone since the preview", async () => {
-    desktopWith([row("a.txt")]);
-    const receipt = await fingerprintOf("pull", ["a.txt"]);
-    desktopWith([row("a.txt", { host_mtime: null })]);
-    await expect(divergedResolve("p", "pull", ["a.txt"], receipt)).resolves.toMatchObject({ done: 0, skipped: 1 });
+  it("takes no copy that went or came since the preview", async () => {
+    // Nothing to take was nothing to lose: the preview named no file it replaces.
+    const [there, gone] = [row("a.txt"), row("a.txt", { host_mtime: null })];
+    for (const [before, now] of [[there, gone], [gone, there]]) {
+      desktopWith([before]);
+      const receipt = await fingerprintOf("pull", ["a.txt"]);
+      desktopWith([now]);
+      await expect(divergedResolve("p", "pull", ["a.txt"], receipt)).resolves.toMatchObject({ code: "preview_stale" });
+    }
     expect(calls("sync_pull")).toEqual([]);
   });
 

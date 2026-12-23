@@ -228,6 +228,15 @@ describe("splitByStanding", () => {
     expect(one("pull", gone, entry({ hostMtime: null }))).toBe("standing");
   });
 
+  // The confirmation prices and names what a transfer replaces: with nothing to
+  // take it named nothing, so a source that is there by now has no yes for it.
+  it.each([
+    ["pull", { hostMtime: null }],
+    ["push", { localMtime: null }],
+  ] as const)("writes over no copy whose twin was missing when a %s was confirmed", (op, gone) => {
+    expect(one(op, entry(gone), entry({}))).toBe("moved");
+  });
+
   it("keeps each file's place in the list", () => {
     const was = { a: before, b: before, c: before };
     expect(splitByStanding("pull", ["a", "b", "c"], was, { ...was, b: entry({ localMtime: 11 }) }))

@@ -283,7 +283,8 @@ the act ends (`rowStamp`, which the phone's preview receipt and the tree's push
 prompt use too): for a take-a-side the time and verdict of the copy **written
 over**, the mirror's for *take host*, the host's for *keep local*. The copy taken may
 have moved on, so a log the host keeps writing can be taken; it only has to be
-there. A delete needs the row whole: state, both times, both verdicts. A row that
+there, and to have been there when asked: a confirmation with nothing to take named
+nothing it replaces. A delete needs the row whole: state, both times, both verdicts. A row that
 moved is skipped and counted; a read that fails, does not reach the host or is out for two minutes
 touches nothing in that half and is reported.
 

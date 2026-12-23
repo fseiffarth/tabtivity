@@ -178,13 +178,14 @@ export function stillStands(op: DivergedOp, entry: SyncEntryStatus | undefined):
 
 /** What of a row a confirmation of `op` binds itself to. Taking a side ends one
  *  copy, the one written over, so only that side is held: the copy taken may have
- *  moved on (a log a job is writing) and goes as it is by then. Everything else
- *  rests on both sides. A side is its modification time and whether it left its
+ *  moved on (a log a job is writing) and goes as it is by then. Whether there was
+ *  one to take is held too: a confirmation without it named no file it replaces.
+ *  Everything else rests on both sides. A side is its modification time and whether it left its
  *  recorded base (a copy that kept its time but not its size shows only there).
  *  Two equal stamps are the same row to `op`. */
 export function rowStamp(op: DivergedOp, entry: SyncEntryStatus | undefined): (string | number | boolean | null)[] {
-  if (op === "pull") return entry ? [entry.localMtime, entry.localDiverged] : [null, null];
-  if (op === "push") return entry ? [entry.hostMtime, entry.hostDiverged] : [null, null];
+  if (op === "pull") return entry ? [entry.localMtime, entry.localDiverged, entry.hostMtime != null] : [null, null, null];
+  if (op === "push") return entry ? [entry.hostMtime, entry.hostDiverged, entry.localMtime != null] : [null, null, null];
   if (!entry) return [null, null, null, null, null];
   return [entry.state, entry.hostMtime, entry.localMtime, entry.hostDiverged, entry.localDiverged];
 }
