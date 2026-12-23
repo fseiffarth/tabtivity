@@ -1,5 +1,4 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type SyntheticEvent } from "react";
-import { wrapStep } from "../../lib/wrapStep";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { useT } from "../../lib/i18n";
@@ -79,7 +78,7 @@ import { finishStop, queueFamily, queuedHintShown, sendQueuedNow, steerCodexQueu
 import { useReaderAsyncAsk } from "./useReaderAsyncAsk";
 import { useSettingsStore } from "../../stores/settings";
 import { insertIntoReader } from "../../lib/terminal/terminalDrop";
-import { inWorkflow, openSubagent, siblingPosition, splitByWork, stepSibling, subagentAtWork, type SubagentStep } from "../../../mobile-web/src/terminal/subagents";
+import { inWorkflow, openSubagent, siblingPosition, stepSibling, subagentAtWork, type SubagentStep } from "../../../mobile-web/src/terminal/subagents";
 import { chatLinksOf, type ChatLink } from "../../../mobile-web/src/terminal/chatLinks";
 import { commandRuns, pinnedPromptText, slashCommand, transcriptTurns, type TranscriptTurn } from "../../../mobile-web/src/terminal/transcriptTurns";
 import { blockIndex, blockLive, editedFiles, toolActions, workBlocks } from "../../../mobile-web/src/terminal/workSteps";
@@ -88,8 +87,7 @@ import { shownShells } from "../../../mobile-web/src/components/RunningShells";
 import { afterClear, clearMark } from "../../../mobile-web/src/terminal/clearedSession";
 import { recordedRun, recordsPrompt } from "../../../mobile-web/src/terminal/pendingPrompts";
 import { limitWarnings } from "../../../mobile-web/src/terminal/sessionUsage";
-import type { RunningShell, StepOutput, TranscriptEntry } from "../../../mobile-web/src/api";
-import type { UntestedId } from "../../lib/untested";
+import type { RunningShell, StepOutput } from "../../../mobile-web/src/api";
 import { projectIdOfScope } from "../../lib/terminal/ptyId";
 import { focusQuestionOption, LiveQuestion, OPTION_BUTTONS_ROOT } from "./ReaderQuestions";
 import { PathLinksContext, phoneNameOf, PromptText, readerCommandLabel, Turn, workSubject, workText, type SubagentPick } from "./ReaderTurn";
@@ -100,6 +98,7 @@ import { useReaderDockEngage, useReaderSideChat } from "./useReaderSideChat";
 import { useReaderAnswers, useReaderLive, useReaderModel } from "./useReaderLive";
 import { useContinueOnToken, useReaderSignIn } from "./useReaderSignIn";
 import { useReaderSubagentFacts, useReaderSubagentStop } from "./useReaderSubagents";
+import { ReaderAgentMenus } from "./ReaderAgentMenus";
 
 /** How long the screen must show something the Reader cannot read
  * (`ReaderLive.stray`) before the chat points at the terminal: a CLI starting
@@ -1059,7 +1058,6 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   /** The session's subagents only earlier turns hold, counted with the
    * listed ones; none for a long session that never spawned one. */
   const agentsEarlier = transcript?.available && transcript.truncated && !sinceClear ? transcript.agentsEarlier ?? 0 : 0;
-  const moreEarlier = agentsEarlier > 0;
   const { backLabel, subagentWorking, subagentModel, subagentFacts, subagentBarFacts, upName, sessionBusy, dockAgents, dockPhases } = useReaderSubagentFacts({
     entries, levelEntries, subagentPath, openStep, transcript, subTranscript, browsed: !!browsed, live, visible,
   });
@@ -1144,94 +1142,6 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     else chatBack();
   };
 
-  /** A list of the session's `agent` entries under a toggle, the ones at work
-   * grouped above the finished ones: in the top bar over Diffs or Data,
-   * Subagents and Workspaces (Claude `Workflow` runs, the orchestrations) side
-   * by side (over Chat the dock stands for them). A pick opens it in the chat
-   * and brings the chat back. */
-  const agentMenu = ({ list, earlier, label, region, untestedId, open, setOpen, listId }: {
-    list: readonly TranscriptEntry[];
-    /** Agents only earlier turns hold: counted, and read in by the last row. */
-    earlier: number;
-    label: string;
-    region: string;
-    untestedId: UntestedId;
-    open: boolean;
-    setOpen: (update: (open: boolean) => boolean) => void;
-    listId: string;
-  }) => (
-    <nav className="terminal-reader-subagent-index" aria-label={region}>
-      <button
-        type="button"
-        className="terminal-reader-subagent-toggle"
-        aria-expanded={open}
-        aria-controls={listId}
-        onKeyDown={(event) => {
-          if (event.key === "ArrowDown") { event.preventDefault(); setOpen(() => true); }
-        }}
-        onClick={() => {
-          setOpen((was) => !was);
-          // One list open at a time in the top bar.
-          if (navigationSlot) (setOpen === setSubagentListOpen ? setWorkflowListOpen : setSubagentListOpen)(false);
-        }}
-      >
-        <span>{label}</span>
-        <UntestedTag id={untestedId} />
-        <span className={open ? "terminal-reader-subagent-caret open" : "terminal-reader-subagent-caret"} aria-hidden="true">▾</span>
-      </button>
-      {open && (
-        <div id={listId} className="terminal-reader-subagent-list" onKeyDown={(event) => {
-          if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-          event.preventDefault();
-          const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
-          if (!buttons.length) return;
-          const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
-          const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : wrapStep(at, event.key === "ArrowDown" ? 1 : -1, buttons.length);
-          buttons[next]?.focus();
-        }}>
-          {([["running", "mobile.subagent.running"], ["finished", "mobile.subagent.finished"]] as const).map(([group, heading]) => {
-            const rows = splitByWork(list, !!live.working)[group];
-            if (rows.length === 0) return null;
-            const title = t(heading, { count: rows.length });
-            return (
-              <section key={group} className="terminal-reader-subagent-group" aria-label={title}>
-                <h3 className="terminal-reader-subagent-head">{title}</h3>
-                {rows.map((entry, index) => (
-                  <button type="button" key={`${entry.at ?? ""}:${index}`} disabled={!entry.subagent} onClick={() => { openAgent(entry, true); if (navigationSlot) { setOpen(() => false); onShowChat?.(); } }}>
-                    <small>
-                      {entry.role ?? subagentLabel}
-                      {group === "running" && (
-                        <span className="terminal-reader-working-dots" role="img" aria-label={t("terminal.reader.working")}><i /><i /><i /></span>
-                      )}
-                    </small>
-                    <span>{entry.text}{entry.cut && "…"}</span>
-                  </button>
-                ))}
-              </section>
-            );
-          })}
-          {earlier > 0 && (
-            <button type="button" className="terminal-reader-subagent-earlier" onClick={showEarlier}>
-              {t("mobile.subagent.earlier")}
-            </button>
-          )}
-        </div>
-      )}
-    </nav>
-  );
-  /** In the top bar the orchestrations have their own Workspaces list. */
-  const plainAgents = navigationSlot ? sessionAgents.filter((entry) => !entry.workflow) : sessionAgents;
-  const workflowRuns = navigationSlot ? sessionAgents.filter((entry) => entry.workflow) : [];
-  const subagentsMenu = transcript?.available && (plainAgents.length > 0 || moreEarlier) ? agentMenu({
-    list: plainAgents, earlier: agentsEarlier,
-    label: t("mobile.subagent.index", { count: plainAgents.length + agentsEarlier }), region: t("mobile.subagent.indexRegion"),
-    untestedId: "terminal.reader.subagents", open: subagentListOpen, setOpen: setSubagentListOpen, listId: subagentListId,
-  }) : null;
-  const workspacesMenu = transcript?.available && workflowRuns.length > 0 ? agentMenu({
-    list: workflowRuns, earlier: 0,
-    label: t("terminal.reader.workspaces", { count: workflowRuns.length }), region: t("terminal.reader.workspacesRegion"),
-    untestedId: "terminal.reader.topbar", open: workflowListOpen, setOpen: setWorkflowListOpen, listId: workflowListId,
-  }) : null;
   // The Files tab's list, newest mention first. Scanned once per conversation
   // or link change, not on every live-screen render (each settled write of
   // the pane re-renders the Reader).
@@ -1828,10 +1738,23 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     {/* The conversation's menus only over Diffs or Data (`toolbarMenus`):
         over Chat the dock stands for them, and in Terminal the transcript and
         the live screen are not read, so they would go stale. */}
-    {toolbarMenus && navigationSlot && shown && createPortal(<>
-      {subagentsMenu}
-      {workspacesMenu}
-    </>, navigationSlot)}
+    {toolbarMenus && navigationSlot && shown && createPortal(<ReaderAgentMenus
+      navigationSlot={navigationSlot}
+      available={!!transcript?.available}
+      sessionAgents={sessionAgents}
+      agentsEarlier={agentsEarlier}
+      live={live}
+      subagentLabel={subagentLabel}
+      subagentListOpen={subagentListOpen}
+      setSubagentListOpen={setSubagentListOpen}
+      subagentListId={subagentListId}
+      workflowListOpen={workflowListOpen}
+      setWorkflowListOpen={setWorkflowListOpen}
+      workflowListId={workflowListId}
+      openAgent={openAgent}
+      showEarlier={showEarlier}
+      onShowChat={onShowChat}
+    />, navigationSlot)}
     {checkpoints.dialog}
     {continueFrom && tab && <CliHandoffDialog scope={scope} tab={tab} cwd={tab.cwd || cwd || ""} from={continueFrom} onClose={() => setContinueFrom(null)} />}
   </>, host);
