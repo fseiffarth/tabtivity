@@ -1,9 +1,8 @@
 import { useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { emit, listen } from "@tauri-apps/api/event";
+import { listen } from "@tauri-apps/api/event";
 import { subscribeTauri } from "../../hooks/useTauriListener";
-import { liveTalks, watchDeckRemote } from "../../stores/deckRemote";
-import { DECK_REMOTE_CMD, type RemoteCommand } from "../../lib/viewers/deck/present";
+import { watchDeckRemote } from "../../stores/deckRemote";
 import { useProjectsStore } from "../../stores/projects";
 import { phoneAlertDetail } from "../../lib/mobileAlertDetail";
 import { localChoiceRows } from "./localChoiceRows";
@@ -61,7 +60,7 @@ import { publicGroup, readRuntimeGroup, readRuntimeGroups, runtimeTarget, savedR
 import { kindLabelKey } from "../../lib/agents/localRuntimes";
 import { VIBE_DRIVER_ID } from "../../lib/agents/runtimeOpen";
 import { isLocalModelsOnly, runtimeModelsOffered } from "../../lib/projects/localModelsOnly";
-import type { AgentInfo, CatalogAgent, CreateRequest, MobileSignInOption, MobileApiKeyLaunch, MobileLocalAgent, AgentLoginRow, TodoTaskInput, TodoBoard, MobileAlerts, MobileCalendar, MobileCalendarEventInput, CalendarAction, TodoAction, DesktopRequest, DesktopResponse, PresentRemoteAction, MobilePresentTalk, DesktopImage, InboxAttachment } from "./bridge/protocol";
+import type { AgentInfo, CatalogAgent, CreateRequest, MobileSignInOption, MobileApiKeyLaunch, MobileLocalAgent, AgentLoginRow, TodoTaskInput, TodoBoard, MobileAlerts, MobileCalendar, MobileCalendarEventInput, CalendarAction, TodoAction, DesktopRequest, DesktopResponse } from "./bridge/protocol";
 import { phoneTabs, type MobileScope, refreshRootFacts, mobileScope, allMobileScopes, phoneMayCreate, enterScope, scheduleTargetTab } from "./bridge/scope";
 import { agentStatuses, agentTurnSnapshot, AGENT_TURN_SETTLE_MS, agentTimings, allAgentStatuses, reportAgentTurn, agentPrompts, allAgentPrompts, agentScheduleSummaries } from "./bridge/agentFacts";
 import { activate, renameAgentTab, closeMobileTab, closedAgentTabRows, reopenMobileTab, archiveMobileTab, restoreMobileArchivedTab, colorMobileTab, reorderMobileTab, markTabSeen, moveTabLocation, markTabInput } from "./bridge/tabs";
@@ -70,6 +69,8 @@ import { markupQuestionsFor, answerMarkupFromPhone, dismissMarkupFromPhone } fro
 import { refreshSlices } from "./bridge/refresh";
 import { agentStatusFor, tabAssistantModels, switchTabAssistantModel, agentNextPromptFor, agentTranscriptFor } from "./bridge/agentChat";
 import { boundedText, mailReadAllowed, MAIL_READ_DISABLED, mailOverview, mailFolderPage, mailMessage, mailMark, mailReply, mailCompleteFor } from "./bridge/mail";
+import { presentStateFor, presentStep } from "./bridge/present";
+import { desktopImagesFor, attachDesktopImage } from "./bridge/desktopImages";
 
 export type { PresentRemoteAction, MobilePresentTalk } from "./bridge/protocol";
 export { reportAgentTurn } from "./bridge/agentFacts";
@@ -1281,92 +1282,6 @@ async function moveTabWorktree(
     return { status: "error", code: "move_failed", message: "The conversation could not be moved; the agent restarted in its old folder" };
   }
   return { status: "worktree_moved", moved: result };
-}
-
-// ── Composer + → From the desktop ────────────────────────────────────────────
-// The phone lists what this desktop would copy into the project inbox and
-// names one entry by its opaque id. Both calls need the project to be one the
-// phone may reach at all; the backend command does the folder scan, the
-// clipboard read and the inbox write, and answers a refusal with a wire code
-// the phone maps to a sentence.
-
-/** The deck presenters of one project the phone may see: running talks the
- * window's registry holds (`stores/deckRemote`), for a project whose Mobile
- * switch is on. Wire shape: no project id, no path — an opaque talk id and the
- * deck's leaf name. */
-function presentStateFor(projectId: string): DesktopResponse {
-  if (!mobileScope(projectId)?.project) return { status: "present_state", talks: [] };
-  const talks = liveTalks(projectId).map((row): MobilePresentTalk => ({
-    id: row.talk,
-    name: row.name,
-    // For the sidecar only: it matches the phone's deck token and drops it.
-    ...(row.path ? { path: row.path } : {}),
-    slide: row.slide,
-    total: row.total,
-    step: row.step,
-    steps: row.steps,
-    ...(row.overlay !== undefined && row.overlays !== undefined ? { overlay: row.overlay, overlays: row.overlays } : {}),
-    stop: row.stop,
-    notes: row.notes,
-    black: row.black,
-    elapsedMs: Math.round(row.elapsedMs),
-    paused: row.paused,
-  }));
-  return { status: "present_state", talks };
-}
-
-/** One clicker press: only for a talk of this project that is still running
- * (an unknown or another project's talk is `not_presenting`, the same words),
- * relayed to that presenter on `DECK_REMOTE_CMD` — it applies `from` itself. */
-async function presentStep(projectId: string, talk: string, action: PresentRemoteAction, from?: number | null): Promise<DesktopResponse> {
-  const known = mobileScope(projectId)?.project && liveTalks(projectId).some((row) => row.talk === talk);
-  if (!known) return { status: "error", code: "not_presenting", message: "No deck is being presented" };
-  const command: RemoteCommand = { talk, action, ...(typeof from === "number" ? { from } : {}) };
-  await Promise.resolve(emit(DECK_REMOTE_CMD, command)).catch(() => undefined);
-  return { status: "seen" };
-}
-
-async function desktopImagesFor(projectId: string): Promise<DesktopResponse> {
-  if (!mobileScope(projectId)) {
-    return { status: "error", code: "project_ineligible", message: "Project is not enabled for Mobile access" };
-  }
-  return { status: "desktop_images", images: await invoke<DesktopImage[]>("mobile_desktop_images") };
-}
-
-async function attachDesktopImage(projectId: string, imageId: string, chat?: string, member?: string): Promise<DesktopResponse> {
-  const scope = mobileScope(projectId);
-  if (!scope) {
-    return { status: "error", code: "project_ineligible", message: "Project is not enabled for Mobile access" };
-  }
-  // A Tabby chat's image lands in the chat's own folder, named by its uid (the
-  // sidecar's `drop_box`). Any other scope with no folder on this machine (a
-  // VM project without a mirror) has no inbox: an empty path would be written
-  // relative to the app's own working directory.
-  const chatUid = scope.id === ASSISTANT_SCOPE ? chat : undefined;
-  if (!scope.cwd && !chatUid) return { status: "error", code: "project_ineligible", message: "Project folder is unavailable" };
-  // A box tab the desktop started in a member's root has its drop box there
-  // (the sidecar's `drop_box`): the member is named by its project id and
-  // resolved here from the live stores, so a root that is no member of this
-  // box is refused rather than written to.
-  let projectDir = scope.cwd;
-  if (member !== undefined) {
-    const place = scope.id.startsWith(BOX_SCOPE_PREFIX)
-      ? boxMembersOfScope(scope.id, useBoxesStore.getState().boxes, useProjectsStore.getState().projects).find((entry) => entry.id === member)
-      : undefined;
-    if (!place) return { status: "error", code: "project_ineligible", message: "Project folder is unavailable" };
-    projectDir = place.dir;
-  }
-  try {
-    const attachment = await invoke<InboxAttachment>("mobile_attach_desktop_image", {
-      projectDir,
-      chatUid,
-      imageId,
-    });
-    return { status: "attached", attachment };
-  } catch (error) {
-    const code = typeof error === "string" && /^[a-z_]+$/.test(error) ? error : "write_failed";
-    return { status: "error", code, message: "The image could not be copied into the project inbox" };
-  }
 }
 
 /** The project screen's git dot (`lib/mobileGitDots`). A box or the root
