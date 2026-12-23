@@ -1163,6 +1163,8 @@ async function resumeTabChat(projectId: string, tmuxSession: string, chat: strin
     if (named.kind === "several") return { status: "error", code: "chat_ambiguous", message: "Several earlier chats match" };
     if (named.kind === "one") target = named.chat;
   }
+  // Reading the folder's chats can take seconds: the switch may be off since.
+  if (!mobileScope(scope.id)) return { status: "error", code: "project_ineligible", message: "Project is not enabled for Mobile access" };
   if (!target) return gone;
   if (target.current) return { status: "error", code: "chat_current", message: "The tab is in that chat already" };
   switch (await resumeAgentChat(scope.id, tab, cwd, target.id)) {

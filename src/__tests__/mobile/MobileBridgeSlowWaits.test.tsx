@@ -156,6 +156,7 @@ describe("Mobile bridge — a project request that is still reading", () => {
   const project = (on: boolean, over: Partial<ProjectEntry> = {}) => useProjectsStore.setState({ projects: [{
     id: "p", name: "p", status: "active", position: 1, local_file: "/state/projects/p/project.json", directory: "/work/p", [MOBILE_ACCESS_KEY]: on, ...over,
   } as ProjectEntry] });
+  const off = () => project(false);
   const remote = { remote: { host: "h.invalid", user: "u", remote_path: "/srv" }, mirror: "/mirrors/p" } as Partial<ProjectEntry>;
 
   beforeEach(() => {
@@ -176,6 +177,24 @@ describe("Mobile bridge — a project request that is still reading", () => {
       project(true, remote);
       expect(await during("list_agents", create, nothing)).toMatchObject({ status: "created" });
       expect(made).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("a tab's earlier chats", () => {
+    const resume = { type: "resume_chat", ...at("claude"), query: "flaky" };
+    beforeEach(() => {
+      answers.agent_tab_chats = { supported: true, chats: [{ id: "c-tests", title: "fix the flaky tests", updated: 1, current: false }] };
+      answers.agent_tab_resume_chat = { kind: "relaunch" };
+    });
+
+    it("resumes none once the project is off", async () => {
+      expect(await during("agent_tab_chats", resume, off)).toMatchObject(REFUSED);
+      expect(called("agent_tab_resume_chat")).toHaveLength(0);
+    });
+
+    it("resumes one with the project left on", async () => {
+      expect(await during("agent_tab_chats", resume, nothing)).toEqual({ status: "seen" });
+      expect(called("agent_tab_resume_chat")).toHaveLength(1);
     });
   });
 });
