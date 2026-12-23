@@ -2285,6 +2285,630 @@ same review widened gap 29 (#2520 here), gap 155 (#2523 and #2524 here, with
     components, `ImageAnnotator.tsx`, the Reader's file groups,
     `MobileBridgeHost.tsx`, and #2519's list. One reader, no second pass.
 
+### Full threat reanalysis follow-ups (2026-12-23)
+
+From the full reanalysis of the code as it stands at `cdc8abfad`, in
+`docs/threat_model.md` ("Gaps found 2026-12-23", gaps 189–359), with the
+evidence in `docs/threat_recheck_2026_12_23_handoff.md` and the 20 reports in
+`docs/threat_recheck_2026_12_23_reports/`. Read from the code with synthetic
+checks, one reviewer per area; nothing was run live. The eight high gaps
+(#2528–#2535) were fixed the same day, not live-verified; the rest is open. Each high
+and medium gap has its own item, the low ones are grouped by area. The fix
+named in an item is its reviewer's proposal, not a decision. The handoff says
+which earlier gaps this review found wider or not holding.
+
+2528. **Gap 189 (high): A nested repo runs its filter program on the host at
+    the background `git status`.** In `git_hardened::git_args`, add
+    `--ignore-submodules=all` after `status`/`diff` (a `-c
+    diff.ignoreSubmodules=all` is overridden by a `.gitmodules` `ignore =
+    none`, tested), and always pin `submodule.recurse=false` and
+    `fetch.recurseSubmodules=false`. `add` has no such flag: refuse or exclude
+    gitlinks whose folder holds a `.git`, or sanitize each before the call.
+    Report F12-1, F09-1.
+    Fixed 2026-12-23, not live-verified (row 189).
+    - [x] 🤖 Automated test — `git_hardened/submodules_tests.rs`
+      `no_verb_the_app_runs_enters_a_nested_repository`,
+      `a_nested_repository_the_list_missed_stops_the_call`;
+      `checkpoints/tests.rs` `a_later_snapshot_does_not_enter_a_nested_repo`
+      (unix).
+    - [ ] 🖐️ Manual test — in a fenced agent tab of a scratch project, make a
+      nested repository with a harmless `filter.x.clean` program (one that
+      only touches a marker file), stage it as a gitlink and wait 15 s: before
+      the fix the marker appears outside the fence, after it it does not
+      - [ ] ✅ Works on Linux (X11)
+      - [ ] ❌ Doesn't work on Linux (X11)
+      - [ ] ✅ Works on Linux (Wayland)
+      - [ ] ❌ Doesn't work on Linux (Wayland)
+      - [ ] ✅ Works on Windows
+      - [ ] ❌ Doesn't work on Windows
+      - [ ] ✅ Works on macOS
+      - [ ] ❌ Doesn't work on macOS
+2529. **Gap 190 (high): The sanitizer reads `.git` pointers differently from
+    git, so it cleans the wrong file.** One shared parser that does what git
+    does (prefix at byte 0, strip trailing CR/LF only), used by all four
+    places; when a pointer does not resolve to a directory, do not run git.
+    Report F12-2.
+    Fixed 2026-12-23, not live-verified (row 190).
+    - [x] 🤖 Automated test — `git_pointer.rs` tests (parser, every OS);
+      `git_hardened/config_strip_tests.rs` (trailing-blank pointer and
+      `commondir`, unix).
+2530. **Gap 191 (high): Stripping filter keys is best effort: a planted
+    `config.lock` leaves them live.** Use the strict variant for every local
+    call; if a denylisted key survives, refuse to run git and show the reason
+    the way `git_bounded`'s refusals are shown. Report F12-3.
+    Fixed 2026-12-23, not live-verified (row 191).
+    - [x] 🤖 Automated test — `git_hardened/config_strip_tests.rs` (planted
+      `config.lock`, read-only config, unix); `shared_gate_tests.rs` expects
+      the refusal outside shared projects too.
+2531. **Gap 192 (high): A "partial clone" config makes read-only git start a
+    program.** `GIT_NO_LAZY_FETCH=1` in `git_command` for every call that is
+    not one of the `exec_trust`-gated exchange verbs (tested: stops it). git
+    ignores the variable before 2.44, so also treat `core.sshCommand` and
+    `remote.*.uploadpack` as denylisted on reads. Report F12-4.
+    Fixed 2026-12-23, not live-verified (row 192).
+    - [x] 🤖 Automated test — `git_hardened/lazy_fetch.rs`
+      `only_a_fetch_from_a_remote_may_fetch`,
+      `a_partial_clone_starts_no_program_for_a_missing_object` (unix).
+2532. **Gap 193 (high): Opening a project can write a `.git` pointer into any
+    folder outside it, and plain git there then runs the project's program.**
+    Before any `worktree repair`, read each `.git/worktrees/*/gitdir` through
+    `home_io::read_record` and skip the repair when one names a folder outside
+    the project whose `.git` is not already a pointer back to that entry.
+    Better, write the two files for the app's own worktrees directly and never
+    call the command. Report F14-19.
+    Fixed 2026-12-23, not live-verified (row 193).
+    - [x] 🤖 Automated test — `worktree_links/tests.rs`; `brand_migration`
+      `a_planted_worktree_entry_writes_nothing_outside_the_project` (local and
+      the remote script).
+2533. **Gap 194 (high): Background lockstep silently overwrites gitignored
+    local files.** Add `--no-overwrite-ignore` to the `merge --ff-only` calls
+    (`:1962`, `:2285`) and the two `checkout` calls (`:4053`, `:4096`).
+    `fix_flags.sh` shows both then refuse and keep the files. The refusal text
+    is the one `parse_untracked_overwrite_paths` already reads, except the
+    "Updating the following directories would lose untracked files" form,
+    which needs a case. Report F14-1, F12-8.
+    Fixed 2026-12-23, not live-verified (row 194).
+    - [x] 🤖 Automated test — `git_peer/overwrite_guard/tests.rs` (17 tests:
+      ignored file, ignored folder, ignore-then-add, replayed checkout, Back
+      up and replace).
+2534. **Gap 195 (high): A host folder spelled `.GIT` is synced into the
+    mirror's real `.git` on macOS.** Compare with `eq_ignore_ascii_case` in
+    the walk, in `rel_components_for` (refuse a `.git` or project-dir
+    component on every OS, as `services/mail/mail_attach.rs:132` does) and in
+    the rsync list; let `real_name_on_disk` run on macOS too. Report F14-2.
+    Fixed 2026-12-23, not live-verified (row 195).
+    - [x] 🤖 Automated test — `remote/reserved_names.rs` tests;
+      `a_host_folder_spelled_like_git_never_reaches_the_mirror`,
+      `a_named_path_spelled_like_git_is_refused_both_ways`,
+      `rsync_excludes_hold_git_in_any_case`. Decided on Linux by what the sync
+      transfers; no case-insensitive disk was used.
+    - [ ] 🖐️ Manual test — on a case-insensitive disk, sync a scratch remote
+      project whose host copy holds a folder `.GIT` with a file in it: nothing
+      may land in the mirror's `.git`
+      - [ ] ✅ Works on Linux (X11)
+      - [ ] ❌ Doesn't work on Linux (X11)
+      - [ ] ✅ Works on Linux (Wayland)
+      - [ ] ❌ Doesn't work on Linux (Wayland)
+      - [ ] ✅ Works on Windows
+      - [ ] ❌ Doesn't work on Windows
+      - [ ] ✅ Works on macOS
+      - [ ] ❌ Doesn't work on macOS
+2535. **Gap 196 (high): macOS: the default tmux server's socket can be moved
+    out of `/tmp` and used from inside the fence.** Give `/tmp/tmux-<uid>` and
+    the launchd listener folders to `seatbelt_hidden::deny_folders` in
+    `sandbox_exec_profile`, so every builder gets them, existing or not. Add
+    both to the real-sandbox test beside
+    `the_ssh_control_folder_cannot_be_read_moved_linked_or_reached`. A private
+    `-L` socket for the desktop, as server mode has, would be a second layer.
+    Report F06-1.
+    Fixed 2026-12-23, not live-verified (row 196).
+    - [x] 🤖 Automated test — `seatbelt_tests.rs` profile-text tests on every
+      OS; on macOS
+      `the_default_tmux_folder_cannot_be_read_moved_linked_replaced_or_reached`
+      and two more, never run. Before a release the macOS CI run must be
+      green: it parses the new `regex` rule.
+    - [ ] 🖐️ Manual test — on a Mac with a local shell tab open, in a fenced
+      agent tab try `mv` and `ln` on the default tmux socket under
+      `/private/tmp/tmux-<uid>/` and `tmux -S` on the result: each must be
+      refused
+      - [ ] ✅ Works on Linux (X11)
+      - [ ] ❌ Doesn't work on Linux (X11)
+      - [ ] ✅ Works on Linux (Wayland)
+      - [ ] ❌ Doesn't work on Linux (Wayland)
+      - [ ] ✅ Works on Windows
+      - [ ] ❌ Doesn't work on Windows
+      - [ ] ✅ Works on macOS
+      - [ ] ❌ Doesn't work on macOS
+2536. **Gap 197 (medium): The default allowlist shows git's credential file to
+    every fenced agent, installer and probe.** Add `~/.config/git/credentials`
+    (and `$XDG_CONFIG_HOME/git/credentials`) to the paths that
+    `mask_cargo_credentials` and the Seatbelt `hidden` list cover, in all
+    fences. Say in the settings text that `~/.gitconfig` is shown. Report
+    F06-2.
+    - [ ] 🤖 Automated test
+2537. **Gap 198 (medium): Codex's prefetch writes through links an installer
+    left in the install root.** Open the tree through `home_io::HomeDir` /
+    `HomeFile` (as every write into an agent home does) and unpack by handle,
+    or run fetch and unpack inside `install_fence::wrap`. `RunTmp::create`
+    (`install_fence.rs:100`) already treats the same root as hostile. Report
+    F06-3.
+    - [ ] 🤖 Automated test
+2538. **Gap 199 (medium): Linux: Unix sockets outside `/run`, `/tmp` and the
+    home stay reachable, LXD's and Incus's among them.** Cover the known
+    daemon folders with `--tmpfs` where they exist, in the shared base that
+    the agent, probe and installer fences use. A sweep of listening path
+    sockets (`/proc/net/unix`) at spawn could name the rest. Report F06-4.
+    - [ ] 🤖 Automated test
+2539. **Gap 200 (medium): macOS: the user's system cache is writable and the
+    system user folder readable in every agent fence.** Hide the whole
+    per-user folder (`…/0`, `C`, `T`, `X`), allow the private temp dir, and
+    point clang's module cache into it. Report F06-11.
+    - [ ] 🤖 Automated test
+2540. **Gap 201 (medium): macOS: all scopes and unfenced sessions share
+    Claude's work folder in `/tmp`.** Set `CLAUDE_CODE_TMPDIR` to the private
+    temp dir in both fences, and to a folder under the state directory for the
+    Host session; better, the class fix above. Report F06-12.
+    - [ ] 🤖 Automated test
+2541. **Gap 202 (medium): The agent-home marker empties any file the user can
+    write.** Write the marker through `HomeFile::write`. Raise gap 147's
+    rating. Report F05-11.
+    - [ ] 🤖 Automated test
+2542. **Gap 203 (medium): The "fast-forward only" push can be made to rewrite
+    a remote branch.** In `lane_git_command`, `push_transport_command` and the
+    preflight command also set `GIT_GRAFT_FILE` to `git_hardened::NULL_DEVICE`
+    and pass `-c core.commitGraph=false`. Extend the existing test with both
+    files. Report F08-1.
+    - [ ] 🤖 Automated test
+2543. **Gap 204 (medium): Repo-level `http.*` settings can hand the stored git
+    token to another machine.** Whenever `GitAuth` attaches a token, refuse if
+    the local or worktree scope sets any `http.*` or `remote.*.proxy*` key
+    (extend `repo_rewrites_urls`). A generic `-c http.sslVerify=true` is
+    **not** enough: a URL-scoped key in the repo beats it (case D). Report
+    F12-6, F09-2.
+    - [ ] 🤖 Automated test
+2544. **Gap 205 (medium): `http.cookieFile` with `http.saveCookies` lets a
+    fetch overwrite any file of the user.** The F09-2 refusal, applied to
+    every network verb and not only when a token is attached. Listing `http.*`
+    in `is_exec_config_key` would at least ask. Report F09-3.
+    - [ ] 🤖 Automated test
+2545. **Gap 206 (medium): The hook approval does not cover every program a
+    commit or fetch can start.** Add both keys to `is_exec_config_key`; pass
+    `--no-recurse-submodules` on fetch and pull. Report F12-5, F04-7, F09-4.
+    - [ ] 🤖 Automated test
+2546. **Gap 207 (medium): git writes its own logs through links an agent
+    plants in `.git/`.** Extend `git_bounded::hazard` (it runs before every
+    call) to refuse a symlink at `logs`, `logs/HEAD`, `COMMIT_EDITMSG`,
+    `FETCH_HEAD`, `MERGE_MSG`, `index` and along `logs/refs/**` for the branch
+    involved. `core.logAllRefUpdates=false` does not help: an existing log is
+    still appended (tested). The check-then-run window remains; closing it
+    needs `.git/logs` pinned in the fence. Report F12-7.
+    - [ ] 🤖 Automated test
+2547. **Gap 208 (medium): The hosting CLI for GitLab gets the token without a
+    pinned host.** Set the host variable to the origin the token belongs to,
+    and pass the repo explicitly (`--repo owner/name`) after comparing it with
+    the project's recorded one. Report F12-9.
+    - [ ] 🤖 Automated test
+2548. **Gap 209 (medium): Changing visibility acts on whichever repo the
+    agent-writable `.git` names.** Read the remote through the hardened
+    builder, pass `OWNER/REPO` and the host explicitly, call `pin_common_dir`,
+    and name the repo in the confirm. Report F09-6.
+    - [ ] 🤖 Automated test
+2549. **Gap 210 (medium): The text of a `.tex` file runs a shell command when
+    Build is pressed.** Run a pressed build through `run_in_fence` /
+    `agent_fence::one_shot_command` as `compile_tex_fenced` does
+    (`tex.rs:1199`, `:1407`). Filtering names in the log is not enough, since
+    latexmk has several rules of this kind. Report F04-1.
+    - [ ] 🤖 Automated test
+2550. **Gap 211 (medium): The trust gate reads "no file" where the tool finds
+    one: links through `/proc/self/cwd`.** Use `symlink_metadata`. Any entry
+    with a watched name that cannot be read, or whose link does not resolve
+    inside the project, becomes a subject through the existing `unread_path`.
+    Report F04-2.
+    - [ ] 🤖 Automated test
+2551. **Gap 212 (medium): A `.tex` file name is taken as a latexmk option or
+    as shell text.** The fence from F04-1. Also pass `./<name>` and refuse
+    names with shell characters. Report F04-5.
+    - [ ] 🤖 Automated test
+2552. **Gap 213 (medium): The build's retry runs latexmk again without asking
+    the trust gate.** Call `require` inside `run_latexmk`, and treat a
+    dangling link as a subject. Report F04-6.
+    - [ ] 🤖 Automated test
+2553. **Gap 214 (medium): Prettier configs that the app cannot parse count as
+    harmless (more shapes for gap 132).** Any parse failure is a subject. Fix
+    together with gap 132. Report F04-9.
+    - [ ] 🤖 Automated test
+2554. **Gap 215 (medium): A devcontainer `image` value is run as shell text on
+    the host.** Validate the image against the reference grammar (letters,
+    digits, `._-/:@`, not starting with `-`) in `detect_spec_source` and
+    `set_project_sandbox_spec`, next to `validate_network`; and quote it with
+    `install_shell_quote`. Report F14-3, F04-4.
+    - [ ] 🤖 Automated test
+2555. **Gap 216 (medium): A project can supply the default agent image used by
+    every other project.** Drop the in-project branch and always build the
+    embedded `REFERENCE_DOCKERFILE`. Report F14-4, F04-3.
+    - [ ] 🤖 Automated test
+2556. **Gap 217 (medium): An approved Dockerfile is rebuilt after it changes,
+    without asking.** In `ensure_image`, hash the file and refuse with the
+    existing confirm outcome when it differs from `spec_source_hash`. Report
+    F14-8.
+    - [ ] 🤖 Automated test
+2557. **Gap 218 (medium): A bundle's project id "." makes the archive hand out
+    attacker-written manifests and wipe itself.** `validate_project_id`
+    accepts one plain component only (`storage::plain_component(id) == id`,
+    and not `.`). `list_archived_projects` skips a record whose id is not its
+    folder's name. The import compares ids without case. Report F05-1.
+    - [ ] 🤖 Automated test
+2558. **Gap 219 (medium): Deleting an archived project wipes the conversations
+    and time log of a live project with the same id.** Move the popup's
+    registry check into `delete_archived_project_blocking` (delete the folder,
+    keep the home and time log when the id is registered). Restore refuses or
+    takes a new id. The import treats an archived id as in use. Report F05-2.
+    - [ ] 🤖 Automated test
+2559. **Gap 220 (medium): Export follows a linked `project.json` and puts the
+    file it points to into the bundle.** `storage::read_tree_json` in both
+    places. Report F05-3.
+    - [ ] 🤖 Automated test
+2560. **Gap 221 (medium): "New file" and "New presentation" empty an existing
+    file of that name.** `create_new(true)` for `create_file_local`, an
+    exclusive open on SFTP. Report F05-4.
+    - [ ] 🤖 Automated test
+2561. **Gap 222 (medium): "Replace" on a dropped file deletes the old copy
+    before the new one exists.** Refuse when the source is the target or below
+    it; copy to a temporary sibling, then swap. Report F05-5.
+    - [ ] 🤖 Automated test
+2562. **Gap 223 (medium): Export and Duplicate project walk the tree by path
+    while an agent can swap folders.** Walk through
+    `home_io::HomeDir::open_subdir`, as `tree_copy` and `remote_import` do.
+    Sibling of open gap 130. Report F05-6.
+    - [ ] 🤖 Automated test
+2563. **Gap 224 (medium): An agent can crash the whole app by truncating its
+    store's `-shm` file.** Never map a file an agent can write. Read a private
+    copy of the database and its `-wal`, without `-shm`, as
+    `agent_history::snapshot_for_export` already does, under a size cap. This
+    also closes F07-2. Setting `PRAGMA locking_mode=EXCLUSIVE` before the
+    first read keeps the index in heap memory, but it takes locks the CLI
+    would notice. Report F07-1, F07-2.
+    - [ ] 🤖 Automated test
+2564. **Gap 225 (medium): With no window open, a due prompt is typed into an
+    approval dialog.** Read `runner.screen()` just before `deliver`, refuse
+    while a dialog is shown, and refuse when the screen cannot be read. For
+    CLIs without hooks, require a recognised empty input box. Report F07-3.
+    - [ ] 🤖 Automated test
+2565. **Gap 226 (medium): The pending-timer check reads an agent's log with no
+    size limit.** Read through `take(cap)` with a per-record limit, as
+    `agent_transcript/steps.rs::step_output` does, treat an over-cap log as
+    "timer pending", and look up `tool_use_id` in the map after parsing.
+    Report F07-4.
+    - [ ] 🤖 Automated test
+2566. **Gap 227 (medium): Any fenced agent, and on a server any account, can
+    change or delete the shared Ollama models.** First correct line 772 and
+    record the gap. Then: Report F10-1.
+    - [ ] 🤖 Automated test
+2567. **Gap 228 (medium): "Cut network" still lets a tab send text to
+    ollama.com through Ollama's own web search.** In the lane, beside
+    `models_named`, handle `tools` on the two routes: drop or refuse every
+    entry whose `type` starts with `web_search`, with the same letter-case and
+    duplicate-key strictness the model key already has. Dropping is safer than
+    refusing if Codex always sends one. Add the case to `local_lane/tests.rs`.
+    Report F08-2, F10-5.
+    - [ ] 🤖 Automated test
+2568. **Gap 229 (medium): Model names reported by Ollama enter OpenCode's
+    inline config unchecked.** Filter `loaded_models` through the name check
+    used for the requested model. Report F10-4.
+    - [ ] 🤖 Automated test
+2569. **Gap 230 (medium): "Resolve in terminal" types an unquoted branch name
+    into an unfenced local shell.** Quote the ref with `shellQuote(…,
+    currentPlatform())` from `src/lib/terminal/pythonRun.ts`, as the other
+    typed command lines do. Report F11-1.
+    - [ ] 🤖 Automated test
+2570. **Gap 231 (medium): On a stock Ubuntu/Debian profile, a CLI typed into a
+    shell tab skips the shim and runs unfenced.** Let `shell_path::apply` run
+    on Linux too; its own comment says the hook would work there. Correct
+    #2364 and add a threat-model row. Report F11-2.
+    - [ ] 🤖 Automated test
+2571. **Gap 232 (medium): Printed output can grow and stall the replay code
+    while it holds the one lock every terminal needs.** Replace `sgr` by the
+    current attribute set (or cap it), cap `modes` and `osc` at a few hundred
+    entries, and store one index instead of a copied list in `find_cut`.
+    Report F11-3.
+    - [ ] 🤖 Automated test
+2572. **Gap 233 (medium): Dropping a file whose name holds control characters
+    runs a command in a shell tab.** Refuse a path with control characters in
+    `drop_file`, and put one shared sanitiser in front of every `term.paste`
+    (drop ESC and the rest of C0/C1 except tab and newline). That closes gap
+    137 too. Report F11-4.
+    - [ ] 🤖 Automated test
+2573. **Gap 234 (medium): On Windows, text printed in an agent tab can make
+    the app contact an attacker's network share.** Refuse network and device
+    paths in `osc_cwd` with the existing `is_network_path`, and cap the
+    length. Report F11-10.
+    - [ ] 🤖 Automated test
+2574. **Gap 235 (medium): A jump host is handed the target's password.** -
+    Pass the expected prompt to the shim and compare it exactly:
+    `<user>@<host>'s password: `, with user and host as `ssh -G` resolves <!-- privacy-check: ok — prompt text or a placeholder in a finding, no credential -->
+    them. An anchored match also refuses keyboard-interactive, whose prompts
+    OpenSSH prefixes with `(user@host) `. Report F13-1.
+    - [ ] 🤖 Automated test
+2575. **Gap 236 (medium): A hostile host can abort the whole app with one
+    13-byte SFTP answer.** Put a small framing guard between ssh's stdout and
+    `Sftp::new` in `sftp.rs:357`. It refuses a packet above a fixed size (for
+    example 1 MiB) or shorter than its header, and a name count larger than
+    the packet can hold. Or patch the crate the same way and report it
+    upstream. Report F13-2.
+    - [ ] 🤖 Automated test
+2576. **Gap 237 (medium): Pairing and "Use remote" delete local folders their
+    pre-checks do not see.** Count a path as colliding when an existing entry
+    is a prefix of, or has as prefix, an incoming path. `worker_output_guard`
+    already covers both directions. Report F14-5.
+    - [ ] 🤖 Automated test
+2577. **Gap 238 (medium): A pull overwrites a local edit saved while the host
+    copy was downloading.** Pass the judged local stat into the write and
+    re-`lstat` just before `persist`; if it moved, skip and leave the file
+    orange. Report F14-6.
+    - [ ] 🤖 Automated test
+2578. **Gap 239 (medium): Background passes take unbounded listings and
+    bundles from the host.** An entry cap in `list_dir_raw_on` and a finite
+    cap for the pass (the walk already reports "capped"); `read_bounded`-style
+    limit on the bundle; reuse `pull_space_refusal` in the background pass.
+    Report F14-7, F13-5.
+    - [ ] 🤖 Automated test
+2579. **Gap 240 (medium): "Download to…" on Windows follows a drive-relative
+    name out of the chosen folder.** Apply `windows_name_refusal` in
+    `safe_local_name`. Report F14-9.
+    - [ ] 🤖 Automated test
+2580. **Gap 241 (medium): "Move project…" on a remote project deletes work
+    written during a move to another drive.** Take `sync_op::acquire_manual`
+    around the move, close the project's local tabs as `renameProjectFolder`
+    does, use `rename_dir_no_replace`, and across drives leave the original in
+    place as `remote_unpair::keep_out` does. Show errors with `showMessage`.
+    Report F14-18.
+    - [ ] 🤖 Automated test
+2581. **Gap 242 (medium): The browser desktop client's admin session cookie
+    goes to every other port on this computer.** Do not let the cookie alone
+    authenticate. At login hand the page a second random value (URL fragment →
+    `sessionStorage`, which is scoped by port) and require it in the socket's
+    subprotocol or first frame, with its hash held in `Session`. The shell
+    page may keep using the cookie. A port in the cookie name, as the phone's
+    has, only avoids name clashes; the cookie is still sent. Report F15-1.
+    - [ ] 🤖 Automated test
+2582. **Gap 243 (medium): Upload bodies are held in memory before the sender
+    is authenticated.** Authenticate and check the origin before the body,
+    either as a `route_layer` on these routes or as a `FromRequestParts`
+    extractor placed before `Bytes`. `project_files_upload` already has the
+    right order. Report F15-3.
+    - [ ] 🤖 Automated test
+2583. **Gap 244 (medium): A key the user bound in tmux's root table works from
+    the phone and can open an unfenced shell.** Send phone input to the known
+    pane (`send-keys -l` / `paste-buffer`) instead of through an attached
+    client, or give only the phone's client an empty key table. As a stopgap,
+    refuse phone input while the session has any pane other than the original.
+    Report F16-5, F06-13.
+    - [ ] 🤖 Automated test
+2584. **Gap 245 (medium): A mail made of nested `message/rfc822` headers
+    aborts the whole app.** A pre-parse byte scan in `parse_bounded`, next to
+    `scan_headers`, that refuses more than `MAX_MIME_PARTS` `Content-Type:`
+    lines or more than `MAX_MIME_DEPTH` `message/*` headers; route
+    `apply_crypto_at` through `parse_bounded`. That scan also closes F18-3.
+    Report F18-1.
+    - [ ] 🤖 Automated test
+2585. **Gap 246 (medium): A 112 KB HTML mail grows to about 24 million nodes
+    before any limit applies.** In `bound_raw`, let a close tag lower the
+    depth only if an element of that name is open (a count per name). The
+    unclosed formatting elements then reach `MAX_NESTING` and the body is cut.
+    Report F18-2.
+    - [ ] 🤖 Automated test
+2586. **Gap 247 (medium): Answering an encrypted mail from the phone sends its
+    decrypted text back in clear.** On both paths leave out the quote when
+    `crypto.decrypted` is true, and tell the phone the message was encrypted.
+    Report F18-6.
+    - [ ] 🤖 Automated test
+2587. **Gap 248 (medium): A few hundred bytes of calendar data freeze the
+    window at every start.** Clamp in one place on each side, at parse **and**
+    when `calendar.json` or a shared record is loaded
+    (`CalendarData::normalize`): whole numbers, interval at most 1,000,
+    reminder lead at most 366 days. Compare the event's dates with the window
+    instead of walking its days; use a remainder for months; start old series
+    at the window. In Rust use `chrono` in `add_days`. Refuse out-of-range
+    numbers in `clean_record`. Report F18-7.
+    - [ ] 🤖 Automated test
+2588. **Gap 249 (medium): A second copy of the app with its own state folder
+    overwrites the only key of the first copy's encrypted mail store.** Name
+    the entry after the store (a random id kept in `key.json`, the old name
+    still read), and refuse to replace an existing entry without a question.
+    Report F09-9.
+    - [ ] 🤖 Automated test
+2589. **Gap 250 (medium): The shared-project merge review does not show
+    everything the merge changes.** Compute the merge first (`git merge-tree
+    --write-tree HEAD <commit>`), diff HEAD's tree against the result over
+    `AGENT_PATHSPEC` with `--no-renames`, and bind the digest to that tree.
+    Then check that the merge commit's tree is the reviewed one before calling
+    `mark_reviewed`. Add both shapes to `share/tests.rs`. Report F19-1.
+    - [ ] 🤖 Automated test
+2590. **Gap 251 (medium): Merging any harmless branch clears a pending review
+    the user never saw.** Refuse `merge_in` while `unreviewed(link)` is not
+    empty, as `push_in` does. In general never mark HEAD reviewed unless
+    everything unreviewed behind it was shown. Report F19-6.
+    - [ ] 🤖 Automated test
+2591. **Gap 252 (medium): Another account can take a user's agent API proxy
+    port while that user's daemon restarts, and answer the user's agents as
+    the provider.** Let systemd hold a per-user socket for the proxy across
+    restarts, as for the broker; or end the keyed sessions when the daemon
+    stops. Until then, record the restart window in row 590. Report F19-7.
+    - [ ] 🤖 Automated test
+2592. **Gap 253 (medium): A linked agent folder passes the shared-project
+    review unseen.** Add the bare folder names to the list, and refuse or list
+    any link among agent-facing paths, together with its target. Report
+    F12-11.
+    - [ ] 🤖 Automated test
+2593. **Gap 254 (medium): An imported `.ovpn` can load a library as root and
+    send a root-only file's first lines to its server; the recorded residual
+    is narrower.** One directive check in `S/openvpn.rs`, called from
+    `store_config` and again before every connect (terminal and phone
+    included): refuse `plugin`, `pkcs11-providers`, `providers`, `engine`,
+    `iproute`, `config`, `cd`, `chroot`, `log*`, `status`, `writepid`, and any
+    `auth-user-pass`, `askpass` or proxy login that names a file outside the
+    store. Name the refused line to the user. Report F20-1.
+    - [ ] 🤖 Automated test
+2594. **Gap 255 (medium): A `v*` tag runs the tagged commit's own release
+    workflow with the signing environment.** Let the `release` environment
+    admit `main` only, and turn the tag route into a start of the workflow on
+    `main` with the tag as input. A ruleset on `v*` tags plus a required
+    reviewer is the settings-only version. Report F20-2.
+    - [ ] 🤖 Automated test
+2595. **Gap 256 (medium): An answer can put its own HTML into the Chat, past
+    the allowlist.** Wrap the `<pre>` elements as DOM nodes inside
+    `copyChildren`, or in the template `linkPathsInHtml` already parses, never
+    by a text replace; and have `artifactTargetOf` refuse `<`, `>`, quotes and
+    control characters. Report F02-1.
+    - [ ] 🤖 Automated test
+2596. **Gap 257 (medium): A 200-byte `.jsx`/`.tsx` file hangs the window,
+    again at every start.** Decide first whether the element closes (one
+    forward pass, no output), or carry a work budget through
+    `scanJsx`/`nestedCode` that falls back to `scanPlain`. Report F02-2.
+    - [ ] 🤖 Automated test
+2597. **Gap 258 (medium): A short formula freezes the window: macro expansion
+    in KaTeX has no budget.** Pass a small `maxExpand` (about 50) and
+    `maxSize`, refuse macro definitions in document text, and wrap each
+    `katex.render` in try/catch. Report F02-3.
+    - [ ] 🤖 Automated test
+2598. **Gap 259 (medium): Format on a Rust file: rustup reads the toolchain
+    file again after the check.** For Rust always set `RUSTUP_TOOLCHAIN`: the
+    channel just parsed, or `rustup default`. If a toolchain file exists and
+    `rustup` cannot be found, refuse. Report F02-8.
+    - [ ] 🤖 Automated test
+2599. **Gap 260 (medium): Saving a remark on an owner-locked PDF leaves it
+    unreadable.** After each `PDFDocument.load`, refuse when `doc.isEncrypted`
+    is true, with the phone's wording. Do it before the write and before a
+    print layout. Report F03-1.
+    - [ ] 🤖 Automated test
+2600. **Gap 261 (medium): A marked PDF can exhaust the app's memory while its
+    marked copy is made.** Call `charge_inflated(raw.len())` on the unfiltered
+    branch, and refuse in `packed()` when the object number found is not
+    `stream`. Report F03-2.
+    - [ ] 🤖 Automated test
+2601. **Gap 262 (medium): A small 3MF model exhausts the window's memory.**
+    Cap objects (10,000, like `OBJ_MAX_OBJECTS`), components and build items,
+    and allocate `Grow` on the first push. Report F03-3.
+    - [ ] 🤖 Automated test
+2602. **Gap 263 (medium): On Windows a live browsed page can frame the app
+    itself, with the full command bridge in that frame.** In `window_may_call`
+    refuse every app command for a label whose `nav_gate::gate_for` is
+    `Gate::Own` (`browser-*` needs none), with a test beside
+    `connect.rs:275-282`. That closes it on every platform whatever the engine
+    does with frames. Report F01-1.
+    - [ ] 🤖 Automated test
+2603. **Gap 264 (medium): A tiny agent database makes the app allocate about
+    20 GB.** Refuse a store whose queried tables have generated columns
+    (`pragma table_xinfo`, `hidden` 2 or 3). Add a total byte budget while
+    collecting rows, and lower the per-value limit for each use. The budget is
+    needed on its own: rows sharing overflow pages might give similar growth
+    without generated columns (plausible, not tested). Report F07-9.
+    - [ ] 🤖 Automated test
+2604. **Gap 265 (medium): One SQL function call outlives the read deadline.**
+    Refuse generated columns, as in F07-9. Where that is not enough, read in a
+    child process that can be killed. Report F07-10.
+    - [ ] 🤖 Automated test
+2605. **Gap 266 (medium): A permission card can leave out the dangerous part
+    of the command.** Inside a dialog that is ruled or fenced (`afterRule`,
+    `afterFence`) never stop at `sessionRow`. When rows were cut, or the walk
+    ended before the dialog's heading, say so on the card and send the user to
+    the Terminal view: the unread-question card already has that wording. End
+    a cut label with "…", and do not cut a "don't ask again" label at all.
+    Report F17-5.
+    - [ ] 🤖 Automated test
+2606. **Gap 267 (medium): Editing a synced event removes its guests,
+    organiser, time zone and attachments on the server.** Keep the raw
+    resource text at sync, and on a push change only the edited properties in
+    it. Until then, refuse to push (or ask first) when the server copy holds
+    properties the app would drop. Report F18-10.
+    - [ ] 🤖 Automated test
+2607. **Low gaps in webview perimeter: 268, 269, 270, 271.** One fix each, as
+    its report section proposes
+    (`docs/threat_recheck_2026_12_23_reports/01_renderer_perimeter.md`).
+    - [ ] 🤖 Automated test
+2608. **Low gaps in text viewers and the Chat: 272, 273, 274.** One fix each,
+    as its report section proposes
+    (`docs/threat_recheck_2026_12_23_reports/02_text_viewers_chat.md`).
+    - [ ] 🤖 Automated test
+2609. **Low gaps in PDF, print, Mark up, media and data viewers: 275, 276,
+    277, 278, 279, 280, 281.** One fix each, as its report section proposes
+    (`docs/threat_recheck_2026_12_23_reports/03_pdf_media_data_viewers.md`).
+    - [ ] 🤖 Automated test
+2610. **Low gaps in TeX, decks and host-run project code: 282, 283, 284.** One
+    fix each, as its report section proposes
+    (`docs/threat_recheck_2026_12_23_reports/04_tex_deck_exec_trust.md`).
+    - [ ] 🤖 Automated test
+2611. **Low gaps in file commands, storage and project transfer: 285, 286,
+    287, 288, 289, 290, 291.** One fix each, as its report section proposes
+    (`docs/threat_recheck_2026_12_23_reports/05_files_storage_transfer.md`).
+    - [ ] 🤖 Automated test
+2612. **Low gaps in agent fence, homes and installers: 292, 293, 294, 295,
+    296, 297.** One fix each, as its report section proposes
+    (`docs/threat_recheck_2026_12_23_reports/06_fence_homes_installers.md`).
+    - [ ] 🤖 Automated test
+2613. **Low gaps in agent sessions and automation: 298, 299, 300, 301.** One
+    fix each, as its report section proposes
+    (`docs/threat_recheck_2026_12_23_reports/07_agent_sessions_automation.md`).
+    - [ ] 🤖 Automated test
+2614. **Low gaps in MCP lanes and the root console: 302, 303, 304, 305.** One
+    fix each, as its report section proposes
+    (`docs/threat_recheck_2026_12_23_reports/08_mcp_lanes_root_console.md`).
+    - [ ] 🤖 Automated test
+2615. **Low gaps in secrets and the API proxy: 306, 307, 308, 309.** One fix
+    each, as its report section proposes
+    (`docs/threat_recheck_2026_12_23_reports/09_secrets_api_proxy.md`).
+    - [ ] 🤖 Automated test
+2616. **Low gaps in local models and runtimes: 310, 311.** One fix each, as
+    its report section proposes
+    (`docs/threat_recheck_2026_12_23_reports/10_local_models_runtimes.md`).
+    - [ ] 🤖 Automated test
+2617. **Low gaps in terminals: 312, 313, 314, 315, 316, 317.** One fix each,
+    as its report section proposes
+    (`docs/threat_recheck_2026_12_23_reports/11_terminal_pty_tmux.md`).
+    - [ ] 🤖 Automated test
+2618. **Low gaps in git: 318.** One fix each, as its report section proposes
+    (`docs/threat_recheck_2026_12_23_reports/12_git.md`).
+    - [ ] 🤖 Automated test
+2619. **Low gaps in SSH and remote machines: 319, 320, 321.** One fix each, as
+    its report section proposes
+    (`docs/threat_recheck_2026_12_23_reports/13_ssh_remote.md`).
+    - [ ] 🤖 Automated test
+2620. **Low gaps in sync, containers and VMs: 322, 323, 324, 325, 326, 327,
+    328, 329.** One fix each, as its report section proposes
+    (`docs/threat_recheck_2026_12_23_reports/14_sync_containers_vms.md`).
+    - [ ] 🤖 Automated test
+2621. **Low gaps in the phone's front door: 330, 331, 332, 333.** One fix
+    each, as its report section proposes
+    (`docs/threat_recheck_2026_12_23_reports/15_phone_auth_transport.md`).
+    - [ ] 🤖 Automated test
+2622. **Low gaps in the phone's data surface: 334, 335, 336, 337.** One fix
+    each, as its report section proposes
+    (`docs/threat_recheck_2026_12_23_reports/16_phone_data_surface.md`).
+    - [ ] 🤖 Automated test
+2623. **Low gaps in the phone app: 338, 339, 340, 341.** One fix each, as its
+    report section proposes
+    (`docs/threat_recheck_2026_12_23_reports/17_phone_pwa_client.md`).
+    - [ ] 🤖 Automated test
+2624. **Low gaps in mail and calendar: 342, 343, 344, 345, 346, 347.** One fix
+    each, as its report section proposes
+    (`docs/threat_recheck_2026_12_23_reports/18_mail_calendar.md`).
+    - [ ] 🤖 Automated test
+2625. **Low gaps in the server version: 348, 349, 350, 351, 352.** One fix
+    each, as its report section proposes
+    (`docs/threat_recheck_2026_12_23_reports/19_server_mode.md`).
+    - [ ] 🤖 Automated test
+2626. **Low gaps in supply chain, update, VPN and platform: 353, 354, 355,
+    356, 357, 358, 359.** One fix each, as its report section proposes
+    (`docs/threat_recheck_2026_12_23_reports/20_supply_chain_platform_misc.md`).
+    - [ ] 🤖 Automated test
+
+2627. **Read what the 2026-12-23 reanalysis left unread** (handoff, "Coverage
+    limits"), first area 04's second pass, which was cut off: `launch_prep.rs`,
+    the rest of `sandbox.rs`, `shellScriptRun.ts`, the deck presenter files
+    and the table of every host spawn fed by project content. Then a second,
+    independent reader for the high gaps, and a Mac for gaps 195 and
+    196.
+
 ### Agent pull requests and the CI autopilot (2026-12-22)
 
 Plan: `docs/git_lane_pr_plan.md`. Not run live.
