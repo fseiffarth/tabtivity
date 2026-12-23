@@ -2377,14 +2377,25 @@ fn sync_commands_in(file: &str) -> Vec<(String, String)> {
     out
 }
 
-/// Every `src/commands/*.rs` file name.
+/// Every `src/commands/*.rs` file name, and as `<module>/<part>.rs` the parts
+/// of a command module that is cut into several files (its tests left out).
 fn command_files() -> Vec<String> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("commands");
-    let mut files: Vec<String> = std::fs::read_dir(&dir)
-        .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
-        .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
-        .filter(|n| n.ends_with(".rs"))
-        .collect();
+    let names = |dir: &Path| -> Vec<String> {
+        std::fs::read_dir(dir)
+            .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+            .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
+            .collect()
+    };
+    let mut files = Vec::new();
+    for name in names(&dir) {
+        if name.ends_with(".rs") {
+            files.push(name);
+        } else if dir.join(&name).is_dir() {
+            let parts = names(&dir.join(&name));
+            files.extend(parts.iter().filter(|n| n.ends_with(".rs") && !n.ends_with("tests.rs")).map(|n| format!("{name}/{n}")));
+        }
+    }
     files.sort();
     files
 }
