@@ -3,7 +3,6 @@
   "mobile-web/src/components/MarkupView.tsx": 3822,
   "mobile-web/src/markup/layer.ts": 2112,
   "mobile-web/src/terminal/selectPrompt.ts": 1654,
-  "src-tauri/src/commands/agents.rs": 4110,
   "src-tauri/src/commands/apps.rs": 4359,
   "src-tauri/src/commands/fs.rs": 2577,
   "src-tauri/src/commands/git.rs": 2865,
