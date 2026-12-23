@@ -18,8 +18,8 @@ import { useProjectsStore } from "../../stores/projects";
 import { useVpnStatusStore } from "../../stores/remote/vpn/vpnStatus";
 import { useSettingsStore } from "../../stores/settings";
 import { useTabsStore, type TabEntry } from "../../stores/tabs";
-import type { Settings } from "../../types";
-import { BRAND, MOBILE_HOST_KEY, NAMES } from "../../lib/brand";
+import type { ProjectEntry, Settings } from "../../types";
+import { BRAND, MOBILE_ACCESS_KEY, MOBILE_HOST_KEY, NAMES } from "../../lib/brand";
 
 const WORK = "/state/openvpn/configs/a__work.ovpn";
 const REFUSED = { status: "error", code: "project_ineligible" };
@@ -145,5 +145,37 @@ describe("Mobile bridge — a VPN request whose checks are still running", () =>
     answers.openvpn_unattended_way = "terminal";
     expect(await during("openvpn_unattended_way", vpn("restart"), shellsOff)).toMatchObject({ status: "vpn" });
     expect(called("openvpn_restart")).toHaveLength(1);
+  });
+});
+
+describe("Mobile bridge — a project request that is still reading", () => {
+  const at = (key: string) => ({ project_id: "p", tmux_session: `${BRAND.slug}-${key}-123456789` });
+  const tab = (key: string, cmd: string): TabEntry => ({
+    key, label: key, kind: "agent", cmd, cwd: "/work/p", tmuxSession: at(key).tmux_session, scheduleTargetId: `target-${key}`, sessionId: `launch-${key}`,
+  } as TabEntry);
+  const project = (on: boolean, over: Partial<ProjectEntry> = {}) => useProjectsStore.setState({ projects: [{
+    id: "p", name: "p", status: "active", position: 1, local_file: "/state/projects/p/project.json", directory: "/work/p", [MOBILE_ACCESS_KEY]: on, ...over,
+  } as ProjectEntry] });
+  const remote = { remote: { host: "h.invalid", user: "u", remote_path: "/srv" }, mirror: "/mirrors/p" } as Partial<ProjectEntry>;
+
+  beforeEach(() => {
+    project(true);
+    useTabsStore.setState({ tabsByScope: { p: [tab("claude", "claude"), tab("codex", "codex")] }, relaunchTabInScope: made } as never);
+  });
+
+  describe("an agent on the project's host", () => {
+    const create = { type: "create", request: { project_id: "p", kind: "agent", agent_id: "agent-claude", host: "remote", idempotency_key: "0123456789abcdef" } };
+
+    it("is not started once the project is off", async () => {
+      project(true, remote);
+      expect(await during("list_agents", create, () => project(false, remote))).toMatchObject(REFUSED);
+      expect(made).not.toHaveBeenCalled();
+    });
+
+    it("is started with the project left on", async () => {
+      project(true, remote);
+      expect(await during("list_agents", create, nothing)).toMatchObject({ status: "created" });
+      expect(made).toHaveBeenCalledTimes(1);
+    });
   });
 });

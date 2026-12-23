@@ -448,6 +448,8 @@ async function createOnHost(scope: MobileScope, request: CreateRequest, t: Retur
   }
   await enterScope(scope);
   const requestHash = await invoke<string>("mobile_opaque_id", { domain: "request", value: request.idempotency_key });
+  // Reading the agents can take seconds: the switch may be off since.
+  if (!mobileScope(scope.id)) return { status: "error", code: "project_ineligible", message: "Project is not enabled for Mobile access" };
   let created: TabEntry;
   try {
     created = await useTabsStore.getState().hydrateThenCreateInScope({
