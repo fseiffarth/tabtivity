@@ -20,7 +20,6 @@
   "src-tauri/src/services/agent/agent_fence.rs": 3670,
   "src-tauri/src/services/agent/agent_privacy.rs": 1721,
   "src-tauri/src/services/agent/agent_session.rs": 4140,
-  "src-tauri/src/services/agent/agent_transcript.rs": 3658,
   "src-tauri/src/services/agent/agent_turn.rs": 2926,
   "src-tauri/src/services/api/api_proxy.rs": 2272,
   "src-tauri/src/services/calendar/caldav.rs": 1693,

@@ -452,10 +452,11 @@ A later change to the script alone selects no vitest in gates.sh
 > stay as narrow; `build.rs` now reads one level of
 > `commands/<module>/*.rs`, so a command file can be split into a folder;
 > a component cut into hooks needs an old-against-new run, not only a
-> line comparison. Left of S7b: `agent/agent_transcript.rs`,
-> `commands/ollama.rs`, `mobile_control/headless.rs`, and `DeckView.tsx`
-> and the phone's `MarkupView.tsx`, which wait for the deck and markup
-> work in flight on them.
+> line comparison. `agent/agent_transcript.rs` followed the same day
+> (3,624 → 771). Left of S7b: `commands/ollama.rs`,
+> `mobile_control/headless.rs`, and `DeckView.tsx` and the phone's
+> `MarkupView.tsx`, which wait for the deck and markup work in flight
+> on them (the user's decision, 2026-12-23).
 
 S5 and S7 landed on 2026-10-26 and several files they touched are still
 among the largest (`commands/mail.rs` 5,849, `commands/projects.rs` 5,640,
