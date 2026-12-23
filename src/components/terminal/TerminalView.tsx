@@ -2,7 +2,6 @@ import { TerminalLimitHandoff } from "./TerminalLimitHandoff";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Terminal } from "@xterm/xterm";
-import { WebglAddon } from "@xterm/addon-webgl";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { invoke } from "@tauri-apps/api/core";
@@ -12,7 +11,6 @@ import { translateNow, useT } from "../../lib/i18n";
 import { errorKey, runtimeErrorCode } from "../../lib/agents/localRuntimes";
 import { useExperimental } from "../../lib/experimental";
 import { IS_HOST_WINDOWS, IS_MAC } from "../../lib/platform";
-import { reportFrontendIssue } from "../../crashReporter";
 import { isDetachedPtyId, useTabsStore, type TabKind } from "../../stores/tabs";
 import { paintsOnlySnow } from "../../lib/terminal/idleAnimation";
 import { agentDeliveryTurn, isDialogNavigationInput, isInterruptInput, lastPtyOutputAt, noteAgentResting, noteLiveTurn, notePtyResize, notePtySpawn, noteTurnCutOff, noteUserInput, splitPtyId, useActivityStore } from "../../stores/activity";
@@ -63,6 +61,8 @@ import { useTerminalAgentsEmpty } from "./useTerminalAgentsEmpty";
 import { useTerminalFileDrop } from "./useTerminalFileDrop";
 import { TerminalKeySelectLegend } from "./TerminalKeySelectLegend";
 import { useTerminalNotices } from "./useTerminalNotices";
+import type { TerminalDisposables, TerminalLife } from "./terminalViewLife";
+import { createTerminalRenderer } from "./terminalViewRenderer";
 import type { HostRuntimeSpawn, TerminalViewProps } from "./terminalViewProps";
 import { AGENT_FONT_KEY, AGENT_ZOOM_EVENT, DEFAULT_FONT_SIZE, clampFontSize, readAgentFontSize, sweepXtermElements, terminalTheme } from "./terminalViewLook";
 import { scrollbackRowsFor } from "../../lib/terminal/scrollback";
@@ -168,6 +168,8 @@ export function outputAfterScrollback(
   return PTY_DECODER.decode(PTY_ENCODER.encode(data).slice(cut));
 }
 
+export { RENDERER_RELEASE_MS, WEBGL_LOSS_RETRIES } from "./terminalViewRenderer";
+
 // While a pane is hidden its PTY output is buffered instead of written into
 // xterm — before the first open because xterm has no renderer to write into,
 // and for every hidden spell after it because a `display: none` pane still
@@ -189,24 +191,6 @@ const LOST_CATCH_UP_REPAINT_MS = 300;
 
 /** Trailing delay before a refit's new size reaches the PTY (see `doFit`). */
 const PTY_RESIZE_DEBOUNCE_MS = 80;
-
-/** How long an OPEN pane must stay hidden before its renderer addon is
- *  released. The WebGL renderer holds a GL context (plus its glyph atlas and
- *  full-pane canvas) that the browser evicts once too many are live, and every
- *  tab of every open project stays mounted, so a session with several
- *  projects carried that for every terminal ever shown. Releasing the addon
- *  leaves xterm's paused DOM renderer in place; the buffer, scrollback,
- *  selection and PTY are untouched, and the addon is re-loaded the moment the
- *  pane is shown again (the same swap a WebGL context loss or the renderer
- *  flag already performs). The delay keeps ordinary tab flipping from paying
- *  the re-load. A pane on the DOM renderer has no addon to release. */
-export const RENDERER_RELEASE_MS = 60_000;
-
-/** How many lost WebGL contexts a pane recovers from. WebKit keeps 16 live and
- *  evicts the oldest, even the pane in view (measured on 2.52.6: 24 panes, 8
- *  lost), so a loss is usually not a broken GPU. The cap is for the driver that
- *  really does reset on every load. Turning the flag off clears the count. */
-export const WEBGL_LOSS_RETRIES = 3;
 
 /** How long a tab must have been quiet before a scheduled prompt may be typed
  *  into it. Shared by the local arming and the digest-backed fallback below so
@@ -381,7 +365,8 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
     /** Registrations on the terminal, run in order once it is built. */
     const onBuild: Array<(term: Terminal) => void> = [];
     /** What they hand back, disposed before the terminal itself. */
-    const termDisposables: Array<{ dispose(): void }> = [];
+    const termDisposables: TerminalDisposables = [];
+    const life: TerminalLife = { term: () => term, cancelled: () => cancelled };
     const buildTerm = (): Terminal => {
       if (term) return term;
       const built = new Terminal({
@@ -530,99 +515,11 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
     openedRef.current = false;
     pendingOutput.current = "";
 
-    // Which renderer paints this terminal. xterm 6 has two: its built-in DOM
-    // renderer (styled spans per visible row, on the safe software path) and
-    // WebGL (GPU glyph atlas, faster). The canvas renderer that used to sit
-    // between them — the default here, because the DOM renderer's per-row
-    // rebuild made scrolling densely colored agent output slow under WebKitGTK
-    // with GPU compositing disabled (WEBKIT_DISABLE_DMABUF_RENDERER=1) — was
-    // removed upstream in xterm 6. WebGL rides the GPU/driver territory the
-    // DMABUF re-test failed on (docs/typing_latency_plan.md Step 4), so it
-    // stays opt-in via the `terminal_webgl` experimental flag and demotes
-    // itself: a construction/load failure falls back to the DOM renderer in
-    // the same call, and a context lost at runtime (driver reset, or the
-    // browser evicting the oldest of too many live contexts — every open pane
-    // holds one) disposes the addon, which leaves the DOM renderer until the
-    // pane is next on screen (WEBGL_LOSS_RETRIES). Either way the reason goes
-    // to crash.log: a frozen build has no devtools, and the two renderers look
-    // alike. A renderer must never take the terminal down. term.dispose() in
-    // the cleanup disposes the addon if one is loaded, so no teardown is kept
-    // here.
-    let webglAddon: WebglAddon | null = null;
-    const dropWebgl = () => {
-      if (!webglAddon) return;
-      const addon = webglAddon;
-      webglAddon = null;
-      try {
-        addon.dispose();
-      } catch {
-        /* already torn down */
-      }
-    };
-    // Hibernation state: true while a long-hidden pane has had its renderer
-    // addon released (RENDERER_RELEASE_MS). While set, `applyRenderer` stands
-    // down — a renderer-flag flip on a hidden pane would otherwise re-allocate
-    // what was just released; `restoreRenderer` picks the current flag on show.
-    let rendererReleased = false;
-    let releaseTimer: ReturnType<typeof setTimeout> | null = null;
-    let webglLosses = 0;
-    // A hidden pane takes the hibernation path back: `restoreRenderer` picks
-    // the current flag on show, and spends no context until then.
-    const onWebglLost = () => {
-      if (!webglAddon) return;
-      dropWebgl();
-      webglLosses += 1;
-      const retry = webglLosses <= WEBGL_LOSS_RETRIES;
-      reportFrontendIssue(
-        "terminal-webgl",
-        `context lost, ${webglLosses} in this pane${retry ? "" : "; staying on the DOM renderer"}`,
-      );
-      if (!retry) return;
-      if (visibleRef.current) applyRenderer(webglWantedRef.current);
-      else rendererReleased = true;
-    };
-    const applyRenderer = (wantWebgl: boolean) => {
-      if (cancelled || !openedRef.current || rendererReleased || !term) return;
-      if (wantWebgl) {
-        if (webglAddon) return;
-        try {
-          webglAddon = new WebglAddon();
-          webglAddon.onContextLoss(onWebglLost);
-          term.loadAddon(webglAddon);
-        } catch (e) {
-          dropWebgl();
-          reportFrontendIssue("terminal-webgl", `renderer failed to load: ${String(e)}`);
-        }
-      } else {
-        dropWebgl();
-        webglLosses = 0;
-      }
-    };
+    // Which renderer paints this terminal, and its release while the pane is
+    // long hidden (`createTerminalRenderer`).
+    const { applyRenderer, restoreRenderer, rendererVisibility, stopRelease } = createTerminalRenderer(life, { openedRef, visibleRef, webglWantedRef });
     applyRendererRef.current = applyRenderer;
-    const releaseRenderer = () => {
-      releaseTimer = null;
-      if (cancelled || !openedRef.current || visibleRef.current) return;
-      if (!webglAddon) return;
-      dropWebgl();
-      rendererReleased = true;
-    };
-    const restoreRenderer = () => {
-      if (releaseTimer) {
-        clearTimeout(releaseTimer);
-        releaseTimer = null;
-      }
-      if (!rendererReleased) return;
-      rendererReleased = false;
-      applyRenderer(webglWantedRef.current);
-    };
-    rendererVisibilityRef.current = (nowVisible: boolean) => {
-      if (nowVisible) {
-        restoreRenderer();
-        return;
-      }
-      if (releaseTimer || rendererReleased || !openedRef.current) return;
-      releaseTimer = setTimeout(releaseRenderer, RENDERER_RELEASE_MS);
-    };
+    rendererVisibilityRef.current = rendererVisibility;
 
     // THE one way buffered output reaches xterm — every catch-up goes through
     // here, never through a bare `term.write`, because output written late is
@@ -2098,7 +1995,7 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
       doFitRef.current = null;
       applyRendererRef.current = null;
       rendererVisibilityRef.current = null;
-      if (releaseTimer) clearTimeout(releaseTimer);
+      stopRelease();
       unlistenOutput.current?.();
       unlistenReplay.current?.();
       unlistenReady.current?.();

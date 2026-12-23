@@ -1,6 +1,7 @@
 import { useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import type { Terminal } from "@xterm/xterm";
 import { findSignInDone, findSignInRequest, type SignInRequest } from "../../lib/terminal/terminalUrls";
+import type { TerminalDisposables } from "./terminalViewLife";
 
 /** Rows above the live screen still searched for a sign-in link: a flow that
  *  printed a few lines after the link must not lose its card. */
@@ -42,7 +43,7 @@ export function createSignInScan({ setSignIn, setSignInDone, signInWatched, dism
   let signInScanTimer: ReturnType<typeof setTimeout> | null = null;
   return {
     /** Watch a terminal, once it is built. */
-    watch: (term: Terminal, termDisposables: Array<{ dispose(): void }>) => {
+    watch: (term: Terminal, termDisposables: TerminalDisposables) => {
       const scanForSignIn = () => {
         signInScanTimer = null;
         const buf = term.buffer.active;
