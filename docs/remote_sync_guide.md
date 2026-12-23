@@ -233,12 +233,16 @@ as a conflict. A file whose transfer stalls for 120 s fails, and no further file
 starts after it; the ones already in flight finish under their own 120 s and are
 reported, and the rest are not attempted. The tree then asks per file — *keep local* (force push), *take
 host* (pull), *skip* — and *skip all* drops the queue, leaving the files orange.
-After *keep local* or *take host* the file is looked at again
-(`useFileTreePushConflicts`): by the rule of 2.6 against the status as the push
-left it, or, for a file the status does not compare (never synced, not selected),
-by both copies' size and time (`sync_file_meta`) against those read when the
-question came up. One that moved is left alone, one that cannot be read is not
-touched, and both are reported in the tree's error line.
+After *keep local* or *take host* the copy about to be written over is looked at
+again (`useFileTreePushConflicts`): by the rule of 2.6 against the status as the
+push left it, or, for a file the status does not compare (never synced, not
+selected), by its size and time (`sync_file_meta`) against those read when the
+question came up. If it moved the file is left alone, if it cannot be read the file
+is not touched, and both are reported in the tree's error line. The copy taken
+instead may have moved on: nothing is lost by taking a log as it is by now. The
+push names its conflicts without their stats, so a change to the host's copy
+between the push's own check and that first read (one status pass; for a file the
+status does not compare, until its question comes up) counts as how it stood.
 
 A targeted pull or push whose every candidate was withheld (tracked by git under
 lockstep, or excluded) **errors with the reason** instead of reporting success.

@@ -1,6 +1,7 @@
 // The file tree's push conflicts: the files a push left alone because the host's
-// copy changed, asked about one at a time. An answer is about the file as it
-// stood when asked, so both copies are looked at again before either is written.
+// copy changed, asked about one at a time. An answer gives up one copy as it stood
+// when asked, so that one is looked at again before it is written over. The copy
+// taken instead may have moved on (a log a job is writing): it goes as it is.
 import { useEffect, useRef, useState } from "react";
 import type { useT } from "../../lib/i18n";
 import { outcomeText, splitByStanding } from "../../lib/remote/divergedRows";
@@ -11,6 +12,7 @@ import {
   type SyncEntryStatus,
   type SyncFileMeta,
   type SyncResolveOutcome,
+  type SyncSideMeta,
 } from "../../stores/remote/sync";
 
 /** How long one look at a file's two copies may take (`readStatus` waits as long). */
@@ -23,9 +25,18 @@ const inStatus = (entry: SyncEntryStatus | undefined) => entry?.state === "amber
 const lookAt = (projectId: string, rel: string): Promise<SyncFileMeta | null> =>
   answeredWithin(useSyncStore.getState().fileMeta(projectId, rel), LOOK_LIMIT_MS).catch(() => null);
 
-const sameCopies = (was: SyncFileMeta, is: SyncFileMeta) =>
-  (["local", "host"] as const).every((side) =>
-    was[side].exists === is[side].exists && was[side].size === is[side].size && was[side].mtime === is[side].mtime);
+const sameCopy = (was: SyncSideMeta, is: SyncSideMeta) =>
+  was.exists === is.exists && was.size === is.size && was.mtime === is.mtime;
+
+/** `was` with the copy `op` only reads as it is now, so that `splitByStanding`
+ *  holds just the one it writes over to how it stood. */
+const besidesSource = (op: "push" | "pull", was: SyncEntryStatus, is: SyncEntryStatus): SyncEntryStatus => ({
+  ...was,
+  state: is.state,
+  ...(op === "pull"
+    ? { hostMtime: is.hostMtime, hostDiverged: is.hostDiverged }
+    : { localMtime: is.localMtime, localDiverged: is.localDiverged }),
+});
 
 export function useFileTreePushConflicts({ t, projectId, reload, setError }: {
   t: ReturnType<typeof useT>;
@@ -82,20 +93,23 @@ export function useFileTreePushConflicts({ t, projectId, reload, setError }: {
     if (!pushPhase) void advance([]);
   }
 
-  /** Whether the file still stands as it was asked about, or why it is not touched. */
+  /** Whether the copy `op` writes over still stands as it was asked about, or why
+   *  the file is not touched. */
   async function recheck(project: string, rel: string, op: "push" | "pull"): Promise<SyncResolveOutcome | null> {
     const unchecked = { failed: 1, firstError: t("projectFilesView.hostNotChecked") };
     const moved = { failed: 0, firstError: null, moved: 1 };
-    if (inStatus(before?.[rel])) {
+    const row = before?.[rel];
+    if (row && inStatus(row)) {
       const now = await useSyncStore.getState().readStatus(project);
       if (!now) return unchecked;
-      const split = splitByStanding(op, [rel], before, now);
+      const split = splitByStanding(op, [rel], { [rel]: now[rel] ? besidesSource(op, row, now[rel]) : row }, now);
       return split.standing.length > 0 ? null : split.unchecked.length > 0 ? unchecked : moved;
     }
     const was = await asked.current;
     const is = was && (await lookAt(project, rel));
     if (!was || !is) return unchecked;
-    return sameCopies(was, is) ? null : moved;
+    const side = op === "pull" ? "local" : "host";
+    return sameCopy(was[side], is[side]) ? null : moved;
   }
 
   // Resolve the first queued push conflict: keep-local force-pushes, take-host

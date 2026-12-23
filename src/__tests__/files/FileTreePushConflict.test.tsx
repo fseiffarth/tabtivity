@@ -148,6 +148,22 @@ describe("the file tree's push conflict prompt", () => {
     expect(await alertText()).toBe(CHANGED(1));
   });
 
+  it.each([
+    ["Take host", "sync_pull", { host_mtime: 300 }, "host"],
+    ["Keep local", "sync_push", { local_mtime: 150, local_diverged: true }, "local"],
+  ] as const)("%s goes ahead when only the copy it takes changed: it writes over the other", async (answer, command, change, taken) => {
+    meta = { "b.txt": { local: side(1, 1), host: side(2, 2) } };
+    await pushInto(row("a.txt"), fresh("b.txt"));
+    touch("a.txt", change);
+    await userEvent.click(choice(answer));
+    await askedAbout("b.txt");
+    meta["b.txt"] = { ...meta["b.txt"], [taken]: side(9, 9) };
+    await userEvent.click(choice(answer));
+    await closed();
+    expect(moves()).toEqual([[command, "a.txt"], [command, "b.txt"]]);
+    expect(document.querySelector(".file-tree-error")).toBeNull();
+  });
+
   it.each(["Keep local", "Take host"])("%s touches nothing when the files cannot be looked at", async (answer) => {
     await pushInto(row("a.txt"), row("b.txt"), fresh("c.txt"));
     status = () => Promise.reject("the session dropped");
