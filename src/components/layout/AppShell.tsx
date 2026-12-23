@@ -1,6 +1,5 @@
 import {
   Fragment,
-  lazy,
   Suspense,
   useEffect,
   useRef,
@@ -8,7 +7,6 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type MutableRefObject,
-  type ReactNode,
 } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { message } from "@tauri-apps/plugin-dialog";
@@ -65,6 +63,16 @@ import { ArchiveDueDialog } from "../projects/ArchiveDueDialog";
 import { CalDavSyncHost } from "../calendar/CalDavSyncHost";
 import { PrinterNetworkDefaultsHost } from "../printing/PrinterNetworkDefaultsHost";
 import { PrintRequestsHost } from "../printing/PrintRequests";
+import {
+  DevPerfHost,
+  HowToStart,
+  LazyHpcPipelineWizardHost,
+  LazyRemoteMachinesDialogHost,
+  LazyWhen,
+  LessonsMenu,
+  RemoteFeaturesPrompt,
+  StayAfterQuitPrompt,
+} from "./appShellLazyHosts";
 import { AppUpdateCard } from "./AppUpdateCard";
 import { AgentContinueHost } from "./AgentContinueHost";
 import { AgentCronHost } from "./AgentCronHost";
@@ -130,8 +138,6 @@ import { SideViewKey } from "../files/SideViewKey";
 import { SidePanelViewBadge, sidePanelBadgeOf, withBadgeWord } from "../files/SidePanelViewBadge";
 import { useSidePanelCounts } from "../../stores/sidePanelCounts";
 import { useTimerStore } from "../../stores/timer";
-import { useHpcPipelineStore } from "../../stores/remote/hpc/hpcPipeline";
-import { useRemoteMachinesStore } from "../../stores/remote/remoteMachines";
 import { flushUsage } from "../../stores/usage";
 import { useReaderSideChatStore } from "../../stores/agents/readerSideChat";
 import { useKeyboard } from "../../hooks/useKeyboard";
@@ -150,60 +156,6 @@ import { isServerClient } from "../../lib/transport/linkState";
 import { PdfLoadWarningHost } from "./PdfLoadWarningHost";
 import { CheckIcon } from "../common/icons/Icon";
 import { startSessionHostNotices } from "../../lib/terminal/sessionHostNotice";
-
-// Dev-only perf panel (src/dev/). The ternary is statically resolved at build
-// time (`import.meta.env.DEV` → false), so in a shipped bundle the lazy() —
-// and with it the whole src/dev/ chunk — is dead code and never emitted.
-const DevPerfHost = import.meta.env.DEV
-  ? lazy(() => import("../../dev/DevPerfHost").then((m) => ({ default: m.DevPerfHost })))
-  : null;
-
-// Code-split (perf plan §6): each of these hosts renders null until its store
-// says open, so this shell reads that one flag and mounts the lazy host only
-// then; the host keeps its own full gate. Their stores live in their own
-// modules, so reading the flag here pulls in none of the host's graph. The
-// stacking order among `.modal-backdrop`s is DOM order, and the fallback is
-// null, the same nothing a closed host renders. (Mail, Calendar, To-do, Agents,
-// Models and Machines are views of the console window now, `RootOverlayHost`.)
-const RemoteMachinesDialogHost = lazy(() =>
-  import("../projects/RemoteMachinesWindow").then((m) => ({ default: m.RemoteMachinesDialogHost })),
-);
-const HpcPipelineWizardHost = lazy(() =>
-  import("../projects/HpcPipelineWizard").then((m) => ({ default: m.HpcPipelineWizardHost })),
-);
-// First-run and on-demand pages, mounted only while this shell's own state
-// shows them.
-const HowToStart = lazy(() => import("./HowToStart").then((m) => ({ default: m.HowToStart })));
-const RemoteFeaturesPrompt = lazy(() =>
-  import("./RemoteFeaturesPrompt").then((m) => ({ default: m.RemoteFeaturesPrompt })),
-);
-const StayAfterQuitPrompt = lazy(() =>
-  import("../mobile/StayAfterQuitPrompt").then((m) => ({ default: m.StayAfterQuitPrompt })),
-);
-const LessonsMenu = lazy(() => import("./LessonsMenu").then((m) => ({ default: m.LessonsMenu })));
-
-function LazyWhen({ when, children }: { when: boolean; children: ReactNode }) {
-  if (!when) return null;
-  return <Suspense fallback={null}>{children}</Suspense>;
-}
-
-function LazyRemoteMachinesDialogHost() {
-  const open = useRemoteMachinesStore((s) => !!s.projectId);
-  return (
-    <LazyWhen when={open}>
-      <RemoteMachinesDialogHost />
-    </LazyWhen>
-  );
-}
-
-function LazyHpcPipelineWizardHost() {
-  const open = useHpcPipelineStore((s) => s.open);
-  return (
-    <LazyWhen when={open}>
-      <HpcPipelineWizardHost />
-    </LazyWhen>
-  );
-}
 
 // How long the pointer must rest on the edge rail before the panel reveals
 // itself. The hover-open used to be instant, fired by a mousemove anywhere in
