@@ -273,6 +273,18 @@ describe("Mobile bridge — a scope the phone may not reach", () => {
     expect(touched()).toContain("markup_mcp_dismiss");
   });
 
+  it.each([
+    schedules("assistant"),
+    scheduleMutate("assistant", { type: "create", schedule: { enabled: true, message: "x", rule } }),
+    prompts("assistant"),
+    promptMutate("assistant", { type: "send", prompt_id: prompt.id, tmux_session: tmux("assistant") }),
+  ])("takes no $type for an assistant the phone may open", async (sent) => {
+    useSettingsStore.setState({ settings: { assistant: true, [MOBILE_HOST_KEY]: { enabled: true, assistant_access: true } } as Settings });
+    expect(await ask(request("tab_seen", "assistant"))).toMatchObject({ status: "seen" });
+    expect(await ask(sent)).toMatchObject(REFUSED);
+    expect(touched()).toEqual([]);
+  });
+
   it("refuses a write still queued when the switch goes off", async () => {
     let release: (value: unknown) => void = () => {};
     const answers = vi.mocked(invoke).getMockImplementation()!;

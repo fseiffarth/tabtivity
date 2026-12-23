@@ -10,10 +10,19 @@ import { isSessionCommand } from "../../../lib/agents/prompt/chart";
 import { undoAgentClear } from "../../../stores/agents/agentClearUndo";
 import { desktopTimeZone, nextScheduleOccurrence, type ScheduledAgentPrompt } from "../../../lib/agents/agentSchedule";
 import type { ScheduleMutation, PromptMutation, DesktopResponse } from "./protocol";
-import { mobileScope, scheduleTargetTab } from "./scope";
+import { type MobileScope, mobileScope, scheduleTargetTab } from "./scope";
+
+/** The scope behind the phone's schedules and collected prompts. Never the
+ * assistant, open to the phone or not: a chat is typed into, never scheduled,
+ * and its words stay in the CLI's transcript (the sidecar's `no_schedules_here`).
+ * A prompt held while a chat works is the composer's, not one of these. */
+function promptScope(projectId: string): MobileScope | undefined {
+  const scope = mobileScope(projectId);
+  return scope?.id === ASSISTANT_SCOPE ? undefined : scope;
+}
 
 export async function schedulesFor(projectId: string, tmuxSession: string): Promise<DesktopResponse> {
-  const scope = mobileScope(projectId);
+  const scope = promptScope(projectId);
   if (!scope) {
     return { status: "error", code: "project_ineligible", message: "Project is not enabled for Mobile access" };
   }
@@ -37,7 +46,7 @@ export async function mutateSchedule(
   action: ScheduleMutation,
   phoneDevice?: string,
 ): Promise<DesktopResponse> {
-  const scope = mobileScope(projectId);
+  const scope = promptScope(projectId);
   if (!scope) {
     return { status: "error", code: "project_ineligible", message: "Project is not enabled for Mobile access" };
   }
@@ -87,7 +96,7 @@ export async function mutateSchedule(
 // reasons about the desktop clock and delivery keeps the scheduler's idle gate.
 
 export async function promptsFor(projectId: string): Promise<DesktopResponse> {
-  const scope = mobileScope(projectId);
+  const scope = promptScope(projectId);
   if (!scope) {
     return { status: "error", code: "project_ineligible", message: "Project is not enabled for Mobile access" };
   }
@@ -96,7 +105,7 @@ export async function promptsFor(projectId: string): Promise<DesktopResponse> {
 }
 
 export async function mutatePrompt(projectId: string, action: PromptMutation, phoneDevice?: string): Promise<DesktopResponse> {
-  const scope = mobileScope(projectId);
+  const scope = promptScope(projectId);
   if (!scope) {
     return { status: "error", code: "project_ineligible", message: "Project is not enabled for Mobile access" };
   }
