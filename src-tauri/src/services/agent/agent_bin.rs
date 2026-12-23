@@ -263,14 +263,7 @@ pub(crate) fn cmd_shim_script(cli: &str, exe: &Path) -> String {
 }
 
 fn write_script(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
-    let path = dir.join(name);
-    if fs::read(&path).ok().as_deref() != Some(bytes) { fs::write(&path, bytes)?; }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
-    }
-    Ok(())
+    crate::storage::write_script(&dir.join(name), bytes)
 }
 
 #[cfg(test)]
@@ -294,6 +287,24 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(fs::metadata(script).unwrap().permissions().mode() & 0o777, 0o755);
         }
+    }
+
+    /// A tab may be running the shim that an update changes: its shell keeps
+    /// reading the script it started.
+    #[cfg(unix)]
+    #[test]
+    fn a_changed_shim_is_not_rewritten_under_a_shell_that_runs_it() {
+        use std::io::Read;
+        let dir = tempfile::tempdir().unwrap();
+        install_in(dir.path(), Some(Path::new("/opt/old/app")), &["claude"]).unwrap();
+        let shim = dir.path().join("claude");
+        let old = fs::read_to_string(&shim).unwrap();
+        let mut running = fs::File::open(&shim).unwrap();
+        install_in(dir.path(), Some(Path::new("/opt/new/app")), &["claude"]).unwrap();
+        let mut rest = String::new();
+        running.read_to_string(&mut rest).unwrap();
+        assert_eq!(rest, old);
+        assert!(fs::read_to_string(&shim).unwrap().contains("/opt/new/app"));
     }
 
     /// A machine at `AllSigned` refuses the unsigned `.ps1`, and PowerShell

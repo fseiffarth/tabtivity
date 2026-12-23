@@ -55,20 +55,8 @@ fn command() -> String {
 pub fn write_script() -> std::io::Result<()> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let path = script_path();
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
         let body = script_body(&crate::services::agent_session::live_sessions_dir().to_string_lossy());
-        if std::fs::read(&path).ok().as_deref() != Some(body.as_bytes()) {
-            std::fs::write(&path, body)?;
-        }
-        let mut perm = std::fs::metadata(&path)?.permissions();
-        if perm.mode() & 0o777 != 0o755 {
-            perm.set_mode(0o755);
-            std::fs::set_permissions(&path, perm)?;
-        }
+        crate::storage::write_script(&script_path(), body.as_bytes())?;
     }
     Ok(())
 }

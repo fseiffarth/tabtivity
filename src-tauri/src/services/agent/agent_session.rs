@@ -3110,18 +3110,7 @@ fn is_local_vibe_home_in(home: &std::path::Path, local_root: &std::path::Path) -
 fn write_hook_script() -> std::io::Result<()> {
     let live_dir = live_sessions_dir();
     std::fs::create_dir_all(&live_dir)?;
-    let script_path = hook_script_path();
-    if let Some(parent) = script_path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::write(&script_path, hook_script_body(&live_dir.to_string_lossy()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perm = std::fs::metadata(&script_path)?.permissions();
-        perm.set_mode(0o755);
-        std::fs::set_permissions(&script_path, perm)?;
-    }
+    storage::write_script(&hook_script_path(), hook_script_body(&live_dir.to_string_lossy()).as_bytes())?;
     // Windows: the project container is Linux, so beside the registered
     // PowerShell hook write the POSIX twin the staged in-container configs
     // point at, with the live-sessions dir spelled the way the container sees
@@ -3131,10 +3120,7 @@ fn write_hook_script() -> std::io::Result<()> {
     #[cfg(windows)]
     {
         let container_live = crate::services::sandbox::container_path(&live_dir.to_string_lossy());
-        std::fs::write(
-            container_hook_script_path(),
-            posix_hook_script_body(&container_live),
-        )?;
+        storage::write_script(&container_hook_script_path(), posix_hook_script_body(&container_live).as_bytes())?;
     }
     Ok(())
 }

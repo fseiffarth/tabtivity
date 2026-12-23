@@ -205,28 +205,12 @@ fn powershell_turn_in(live_dir: &str) -> String {
 /// Write the turn script beside the session hook. Idempotent; part of
 /// `agent_session::install_session_start_hook`.
 pub fn write_turn_hook() -> std::io::Result<()> {
-    let path = turn_script_path();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
     let live = live_sessions_dir().to_string_lossy().into_owned();
     #[cfg(windows)]
     let body = powershell_turn_in(&live);
     #[cfg(not(windows))]
     let body = posix_turn_in(&live);
-    if std::fs::read(&path).ok().as_deref() != Some(body.as_bytes()) {
-        std::fs::write(&path, body)?;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perm = std::fs::metadata(&path)?.permissions();
-        if perm.mode() & 0o777 != 0o755 {
-            perm.set_mode(0o755);
-            std::fs::set_permissions(&path, perm)?;
-        }
-    }
-    Ok(())
+    crate::storage::write_script(&turn_script_path(), body.as_bytes())
 }
 
 /// The command Copilot runs for `event`; the path is one quoted word.

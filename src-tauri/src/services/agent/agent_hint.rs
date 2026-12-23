@@ -432,16 +432,10 @@ pub fn write_script() -> io::Result<()> {
     }
     std::fs::write(instructions_path(), format!("{HOOK_HINT}\n"))?;
     #[cfg(windows)]
-    std::fs::write(&path, powershell_script_body())?;
+    let body = powershell_script_body();
     #[cfg(not(windows))]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::write(&path, posix_script_body())?;
-        let mut perm = std::fs::metadata(&path)?.permissions();
-        perm.set_mode(0o755);
-        std::fs::set_permissions(&path, perm)?;
-    }
-    Ok(())
+    let body = posix_script_body();
+    crate::storage::write_script(&path, body.as_bytes())
 }
 
 /// Register the hint in one Tabtivity agent home. Best effort per file, logged; a

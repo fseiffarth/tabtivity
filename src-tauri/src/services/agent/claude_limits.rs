@@ -70,16 +70,8 @@ fn script_in(live_dir: &str) -> String {
 pub fn write_script() -> std::io::Result<()> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let path = script_path();
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
         let body = script_in(&live_sessions_dir().to_string_lossy());
-        if std::fs::read(&path).ok().as_deref() != Some(body.as_bytes()) {
-            std::fs::write(&path, body)?;
-        }
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+        crate::storage::write_script(&script_path(), body.as_bytes())?;
     }
     Ok(())
 }
