@@ -197,4 +197,34 @@ describe("TerminalView on the real xterm 6", () => {
     expect(term.hasSelection()).toBe(false);
     expect(ptyInput("p:keysel")).toBe("");
   });
+
+  it("takes the keyboard-select legend down with the terminal that was selecting", async () => {
+    const pane = (relaunchSeq: number) => (
+      <TerminalView id="p:relaunch" cmd="bash" cwd="/p" visible focused={false} relaunchSeq={relaunchSeq} />
+    );
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(pane(0));
+    });
+    const press = (init: KeyboardEventInit) =>
+      act(() => {
+        view.container.querySelector(".xterm-helper-textarea")!
+          .dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+      });
+    const legend = () => view.container.querySelector(".terminal-key-select");
+    await press(KEY_SELECT);
+    expect(legend()).not.toBeNull();
+
+    // Relaunched: another terminal in the same pane, and it is not selecting.
+    const before = terminalFor("p:relaunch");
+    await act(async () => {
+      view.rerender(pane(1));
+    });
+    await waitFor(() => expect(terminalFor("p:relaunch")).toBeDefined());
+    expect(terminalFor("p:relaunch")).not.toBe(before);
+    expect(legend()).toBeNull();
+    // The new terminal's own keyboard select shows it again.
+    await press(KEY_SELECT);
+    expect(legend()).not.toBeNull();
+  });
 });

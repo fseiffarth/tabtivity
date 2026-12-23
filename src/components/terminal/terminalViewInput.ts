@@ -413,8 +413,13 @@ export function createTerminalPaneInput(life: TerminalLife, { id, cmd, zoomable,
     document.addEventListener("mouseup", onDocMouseUp);
     window.addEventListener("blur", onDocMouseUp);
   };
-  /** Teardown: take them off again. */
+  /** Teardown: take them off again, and end keyboard select with the terminal
+   *  it ran on (its legend would stay up over the next one). */
   const detach = () => {
+    if (keySelect) {
+      keySelect = null;
+      setKeySelecting(false);
+    }
     contextMenuTarget?.removeEventListener("contextmenu", onContextMenu, true);
     contextMenuTarget?.removeEventListener("mousemove", onMouseMoveCapture, true);
     contextMenuTarget?.removeEventListener("mousedown", onMouseDownCapture, true);
