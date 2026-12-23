@@ -191,6 +191,7 @@ export default tseslint.config(
       'src/components/embed/pdf/PdfMarkupBar.tsx',
       'src/components/layout/RootReviewStrip.tsx',
       'src/components/terminal/ReaderQuestions.tsx',
+      'src/components/terminal/ReaderTurn.tsx',
       'src/components/terminal/TerminalReaderFacts.tsx',
       'src/components/terminal/TerminalReaderView.tsx',
     ],
