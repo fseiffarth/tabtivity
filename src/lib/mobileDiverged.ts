@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { MOBILE_HOST_KEY } from "./brand";
 import { primaryTargetOf } from "./remote/carefulHost";
-import { deleteSideOf } from "./remote/divergedRows";
+import { rowStamp, stillStands, type DivergedOp } from "./remote/divergedRows";
 import { isHpcHost } from "./remote/hpc/hpcHost";
 import { sha256Hex } from "./sha256";
 import { useProjectsStore } from "../stores/projects";
@@ -28,7 +28,7 @@ export interface MobileDivergedFile {
   host_checked: boolean;
 }
 
-export type MobileSyncOp = "pull" | "push" | "delete_host" | "delete_local" | "forget";
+export type MobileSyncOp = DivergedOp;
 /** The ops a preview prices: all but `forget`. */
 export type MobilePreviewOp = Exclude<MobileSyncOp, "forget">;
 
@@ -163,17 +163,14 @@ function blocked(projectId: string, op: MobileSyncOp): MobileSyncRefusal | undef
 
 /**
  * What a preview or a resolve bound itself to: the op, and for each named path
- * the row's state and the two mtimes the fresh status pass read (a path with no
- * row reads as absent). The sidecar seals this into the phone's token at
+ * the row's `rowStamp` in the fresh status pass (a path with no row reads as
+ * absent). The sidecar seals this into the phone's token at
  * preview and hands it back at resolve, where it is recomputed: a file that
  * changed, appeared or vanished between the two changes it, and the act is
  * refused. Order does not matter; the hash is over the sorted rows.
  */
 export function previewFingerprint(op: MobileSyncOp, paths: string[], status: Record<string, SyncEntryStatus>): string {
-  const rows = [...paths].sort().map((rel) => {
-    const entry = status[rel];
-    return [rel, entry?.state ?? null, entry?.hostMtime ?? null, entry?.localMtime ?? null];
-  });
+  const rows = [...paths].sort().map((rel) => [rel, ...rowStamp(status[rel])]);
   return sha256Hex(JSON.stringify([op, rows]));
 }
 
@@ -202,23 +199,6 @@ export async function divergedPreview(projectId: string, op: MobilePreviewOp, pa
   });
   const { destructiveTotal, ...facts } = preview;
   return { status: "sync_preview" as const, preview: { ...facts, destructive_total: destructiveTotal }, fingerprint };
-}
-
-/** Whether `op` still does what the phone's row offered. A list can be minutes
- *  old by the time its confirmation is answered, and the row's side may have
- *  changed since: a file both sides hold again must not lose its copy to a
- *  deletion asked about before. */
-export function stillStands(op: MobileSyncOp, entry: SyncEntryStatus | undefined): boolean {
-  if (!entry) return false;
-  if (op === "push" && entry.state === "localnew") return true;
-  if (entry.state !== "amber") return false;
-  switch (op) {
-    case "pull": return entry.hostMtime != null;
-    case "push": return entry.localMtime != null;
-    case "delete_host": return deleteSideOf(entry) === "host";
-    case "delete_local": return deleteSideOf(entry) === "local";
-    case "forget": return entry.hostMtime == null && entry.localMtime == null;
-  }
 }
 
 /** Take a side, delete or forget. `closed` is the bridge's reach gate, asked

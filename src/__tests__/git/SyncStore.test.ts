@@ -198,6 +198,38 @@ describe("sync store actions", () => {
     }
   });
 
+  it("readStatus answers with the rows as they are now, and caches them", async () => {
+    invokeMock.mockResolvedValue([{ rel_path: "a.txt", is_dir: false, selected: true, state: "amber", host_mtime: 7 }] as never);
+    const rows = await useSyncStore.getState().readStatus("p1");
+    expect(rows?.["a.txt"]).toMatchObject({ state: "amber", hostMtime: 7 });
+    expect(useSyncStore.getState().byProject["p1"]["a.txt"].hostMtime).toBe(7);
+  });
+
+  it("readStatus does not take the answer of a pass that began before it was asked", async () => {
+    const answers = [100, 200].map((host_mtime) => [{ rel_path: "a.txt", is_dir: false, selected: true, state: "amber", host_mtime }]);
+    invokeMock.mockImplementation((() => Promise.resolve(answers.shift())) as never);
+    void useSyncStore.getState().refreshStatus("p1");
+    expect((await useSyncStore.getState().readStatus("p1"))?.["a.txt"].hostMtime).toBe(200);
+  });
+
+  it("readStatus says that the read failed, where refreshStatus stays quiet", async () => {
+    invokeMock.mockRejectedValue(new Error("session lost") as never);
+    await expect(useSyncStore.getState().refreshStatus("p1")).resolves.toBeUndefined();
+    await expect(useSyncStore.getState().readStatus("p1")).rejects.toThrow("session lost");
+  });
+
+  it("readStatus gives up on a read that never answers", async () => {
+    vi.useFakeTimers();
+    try {
+      invokeMock.mockImplementation((() => new Promise(() => {})) as never);
+      const read = useSyncStore.getState().readStatus("p1");
+      await vi.advanceTimersByTimeAsync(120_000);
+      await expect(read).resolves.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("a status pass that found nothing new keeps the cached map", async () => {
     const rows = [{ rel_path: "a.txt", is_dir: false, selected: true, state: "green" }];
     invokeMock.mockResolvedValue(rows as never);

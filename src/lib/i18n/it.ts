@@ -9346,6 +9346,8 @@ export const dict: Dict = {
   "projectFilesView.deleteHostOnlyAllAria": "Elimina tutti sull'host",
   "projectFilesView.deleteHostOnlyAllTitle": "Elimina ogni file solo remoto sull'host (nessuno ha una copia locale)",
   "projectFilesView.resolveFailed": "{count} file non trasferiti: {error}",
+  "projectFilesView.hostNotChecked": "non è stato possibile verificare l'host",
+  "projectFilesView.changedSinceRead": "{count} saltati (modificati dopo la lettura di questo elenco)",
   "projectFilesView.gitStatusFailed": "Impossibile leggere lo stato di git: {error}",
   "projectFilesView.openFileTitle": "Apri {rel}",
   "projectFilesView.takeRemoteAria": "Prendi la copia remota",

@@ -9761,6 +9761,8 @@ export const enSource = {
   "projectFilesView.deleteHostOnlyAllAria": "Delete all on the host",
   "projectFilesView.deleteHostOnlyAllTitle": "Delete every remote-only file on the remote host (none has a local copy)",
   "projectFilesView.resolveFailed": "{count} file(s) did not transfer: {error}",
+  "projectFilesView.hostNotChecked": "the host could not be checked",
+  "projectFilesView.changedSinceRead": "{count} skipped (changed since this list was read)",
   "projectFilesView.gitStatusFailed": "Couldn't read git status: {error}",
   "projectFilesView.openFileTitle": "Open {rel}",
   "projectFilesView.takeRemoteAria": "Take the remote copy",

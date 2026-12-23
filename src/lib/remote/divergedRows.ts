@@ -153,3 +153,59 @@ export function bothChangedPaths(
     return !!(e && e.hostMtime != null && e.localMtime != null && e.hostDiverged && e.localDiverged);
   });
 }
+
+/** What can be done to one row: take the host's copy, take the mirror's,
+ *  finish a deletion on the side named, or stop tracking it. */
+export type DivergedOp = "pull" | "push" | "delete_host" | "delete_local" | "forget";
+
+/** Whether `op` still does what the row offered. A list can be minutes old by
+ *  the time its confirmation is answered, and the row's side may have changed
+ *  since: a file both sides hold again must not lose its copy to a deletion
+ *  asked about before. */
+export function stillStands(op: DivergedOp, entry: SyncEntryStatus | undefined): boolean {
+  if (!entry) return false;
+  if (op === "push" && entry.state === "localnew") return true;
+  if (entry.state !== "amber") return false;
+  switch (op) {
+    case "pull": return entry.hostMtime != null;
+    case "push": return entry.localMtime != null;
+    case "delete_host": return deleteSideOf(entry) === "host";
+    case "delete_local": return deleteSideOf(entry) === "local";
+    case "forget": return entry.hostMtime == null && entry.localMtime == null;
+  }
+}
+
+/** What of a row a confirmation binds itself to: its state, both modification
+ *  times, and which side left its recorded base (a copy that kept its time but
+ *  not its size shows only there). Two equal stamps are the same row. */
+export function rowStamp(entry: SyncEntryStatus | undefined): (string | number | boolean | null)[] {
+  if (!entry) return [null, null, null, null, null];
+  return [entry.state, entry.hostMtime, entry.localMtime, entry.hostDiverged, entry.localDiverged];
+}
+
+/**
+ * The confirmed files, sorted by what a status read after the yes says of them:
+ * `standing` are still the rows the confirmation was asked over (`before`),
+ * `moved` changed on either side since, and `unchecked` are ones whose host copy
+ * that read could not look at, which is no evidence of either. Only `standing`
+ * may be acted on. A row `op` never fitted (taking a host copy that is gone)
+ * stands as long as it is unchanged: the backend says why it does not go.
+ */
+export function splitByStanding(
+  op: DivergedOp,
+  relPaths: string[],
+  before: Record<string, SyncEntryStatus> | undefined,
+  now: Record<string, SyncEntryStatus>,
+): { standing: string[]; moved: string[]; unchecked: string[] } {
+  const split = { standing: [] as string[], moved: [] as string[], unchecked: [] as string[] };
+  for (const rel of relPaths) {
+    const was = before?.[rel];
+    const is = now[rel];
+    const stamp = rowStamp(is);
+    if (was?.hostChecked && is && !is.hostChecked) split.unchecked.push(rel);
+    else if (rowStamp(was).every((v, i) => v === stamp[i]) && (stillStands(op, is) || !stillStands(op, was)))
+      split.standing.push(rel);
+    else split.moved.push(rel);
+  }
+  return split;
+}

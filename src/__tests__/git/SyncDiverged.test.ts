@@ -10,8 +10,9 @@ import { describe, it, expect, vi } from "vitest";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve([])) }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 
-import { mtimeDivergenceCue, splitByDeleteSide, splitByNewerSide, withoutChangedOnBoth } from "../../lib/remote/divergedRows";
+import { mtimeDivergenceCue, splitByDeleteSide, splitByNewerSide, splitByStanding, stillStands, withoutChangedOnBoth } from "../../lib/remote/divergedRows";
 import type { TranslationKey } from "../../lib/i18n";
+import type { SyncEntryStatus } from "../../stores/remote/sync";
 
 // The cue's text is asserted as the raw key — the wording is i18n's business.
 const t = (key: TranslationKey) => key as string;
@@ -133,5 +134,75 @@ describe("splitByDeleteSide", () => {
     const out = splitByDeleteSide(map, [...Object.keys(map), "unknown.txt"]);
     expect(out.host).toEqual(["gone-local.txt"]);
     expect(out.local).toEqual(["gone-host.txt"]);
+  });
+});
+
+describe("what still stands", () => {
+  const entry = (over: Partial<SyncEntryStatus>): SyncEntryStatus => ({
+    state: "amber", selected: true, isDir: false, auto: false, excluded: false,
+    hostMtime: 20, localMtime: 10, hostDiverged: true, localDiverged: false, hostChecked: true, ...over,
+  });
+
+  it.each([
+    ["pull", entry({}), true],
+    ["pull", entry({ hostMtime: null }), false],
+    ["pull", entry({ state: "green" }), false],
+    ["pull", undefined, false],
+    ["push", entry({}), true],
+    ["push", entry({ localMtime: null }), false],
+    ["push", entry({ state: "localnew", hostMtime: null }), true],
+    ["delete_host", entry({ localMtime: null }), true],
+    ["delete_host", entry({}), false],
+    ["delete_local", entry({ hostMtime: null }), true],
+    ["delete_local", entry({ hostMtime: null, hostChecked: false }), false],
+    ["delete_local", entry({}), false],
+    ["forget", entry({ hostMtime: null, localMtime: null }), true],
+    ["forget", entry({}), false],
+  ] as const)("%s over %j is %s", (op, status, expected) => {
+    expect(stillStands(op, status)).toBe(expected);
+  });
+});
+
+describe("splitByStanding", () => {
+  const entry = (over: Partial<SyncEntryStatus>): SyncEntryStatus => ({
+    state: "amber", selected: true, isDir: false, auto: false, excluded: false,
+    hostMtime: 20, localMtime: 10, hostDiverged: true, localDiverged: false, hostChecked: true, ...over,
+  });
+  const before = entry({});
+  const one = (op: Parameters<typeof splitByStanding>[0], was: SyncEntryStatus, now: SyncEntryStatus | undefined) => {
+    const split = splitByStanding(op, ["f"], { f: was }, now ? { f: now } : {});
+    return (["standing", "moved", "unchecked"] as const).filter((k) => split[k].length > 0).join();
+  };
+
+  it.each([
+    ["the same row, read again", entry({}), "standing"],
+    ["a marker that says nothing about the bytes", entry({ auto: true }), "standing"],
+    ["changed on the host", entry({ hostMtime: 21 }), "moved"],
+    ["changed locally", entry({ localMtime: 11 }), "moved"],
+    ["changed locally with its time kept", entry({ localDiverged: true }), "moved"],
+    ["deleted on the host", entry({ hostMtime: null }), "moved"],
+    ["in step by now", entry({ state: "green", hostDiverged: false }), "moved"],
+    ["no longer listed", undefined, "moved"],
+    ["a host nobody could ask", entry({ hostMtime: null, hostChecked: false }), "unchecked"],
+  ])("%s", (_, now, verdict) => {
+    expect(one("pull", before, now)).toBe(verdict);
+    expect(one("push", before, now)).toBe(verdict);
+  });
+
+  it("does not delete the mirror copy on a deletion the host did not confirm this time", () => {
+    const gone = entry({ hostMtime: null });
+    expect(one("delete_local", gone, entry({ hostMtime: null }))).toBe("standing");
+    expect(one("delete_local", gone, entry({ hostMtime: null, hostChecked: false }))).toBe("unchecked");
+  });
+
+  it("passes on an unchanged row the act never fitted, for the backend to name", () => {
+    const gone = entry({ hostMtime: null });
+    expect(one("pull", gone, entry({ hostMtime: null }))).toBe("standing");
+  });
+
+  it("keeps each file's place in the list", () => {
+    const was = { a: before, b: before, c: before };
+    expect(splitByStanding("pull", ["a", "b", "c"], was, { ...was, b: entry({ hostMtime: 21 }) }))
+      .toEqual({ standing: ["a", "c"], moved: ["b"], unchecked: [] });
   });
 });

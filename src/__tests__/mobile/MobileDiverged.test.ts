@@ -20,13 +20,12 @@ import {
   MOBILE_SYNC_PROBE_MS,
   previewFingerprint,
   resetMobileSyncProbes,
-  stillStands,
   type MobileSyncOp,
 } from "../../lib/mobileDiverged";
 import { useProjectsStore } from "../../stores/projects";
 import { useRemoteStatusStore } from "../../stores/remote/remoteStatus";
 import { useSettingsStore } from "../../stores/settings";
-import { useSyncStore, type SyncEntryStatus } from "../../stores/remote/sync";
+import { useSyncStore } from "../../stores/remote/sync";
 
 const row = (rel: string, over: Record<string, unknown> = {}) => ({
   rel_path: rel,
@@ -122,32 +121,6 @@ describe("the list", () => {
     divergedCount("p", 1_000_000 + MOBILE_SYNC_PROBE_MS);
     expect(calls("sync_status")).toHaveLength(2);
     expect(divergedCount(undefined)).toBeUndefined();
-  });
-});
-
-describe("what still stands", () => {
-  const entry = (over: Partial<SyncEntryStatus>): SyncEntryStatus => ({
-    state: "amber", selected: true, isDir: false, auto: false, excluded: false,
-    hostMtime: 20, localMtime: 10, hostDiverged: true, localDiverged: false, hostChecked: true, ...over,
-  });
-
-  it.each([
-    ["pull", entry({}), true],
-    ["pull", entry({ hostMtime: null }), false],
-    ["pull", entry({ state: "green" }), false],
-    ["pull", undefined, false],
-    ["push", entry({}), true],
-    ["push", entry({ localMtime: null }), false],
-    ["push", entry({ state: "localnew", hostMtime: null }), true],
-    ["delete_host", entry({ localMtime: null }), true],
-    ["delete_host", entry({}), false],
-    ["delete_local", entry({ hostMtime: null }), true],
-    ["delete_local", entry({ hostMtime: null, hostChecked: false }), false],
-    ["delete_local", entry({}), false],
-    ["forget", entry({ hostMtime: null, localMtime: null }), true],
-    ["forget", entry({}), false],
-  ] as const)("%s over %j is %s", (op, status, expected) => {
-    expect(stillStands(op, status)).toBe(expected);
   });
 });
 
@@ -266,6 +239,15 @@ describe("the receipt of a preview (gap 97)", () => {
     desktopWith(moved);
     await expect(divergedResolve("p", "delete_host", ["a.txt"], receipt)).resolves.toMatchObject({ status: "sync_resolved", done: 1 });
     expect(calls("sync_apply_delete")).toEqual([{ projectId: "p", relPath: "a.txt", side: "host" }]);
+  });
+
+  it("refuses when a side moved without its time changing", async () => {
+    // A copy that keeps its times (`cp -p`): the host's size left the recorded base.
+    desktopWith([row("a.txt", { host_diverged: false, local_diverged: true })]);
+    const receipt = await fingerprintOf("push", ["a.txt"]);
+    desktopWith([row("a.txt", { host_diverged: true, local_diverged: true })]);
+    await expect(divergedResolve("p", "push", ["a.txt"], receipt)).resolves.toMatchObject({ code: "preview_stale" });
+    expect(calls("sync_push")).toEqual([]);
   });
 
   it("holds a take-a-side to its receipt too, and a forget needs none", async () => {

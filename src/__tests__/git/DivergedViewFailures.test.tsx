@@ -42,6 +42,14 @@ const rows = {
   "new-b.txt": entry({ state: "localnew", hostMtime: null }),
 };
 
+/** `sync_status` answering with the rows the store holds: nothing moved. */
+const nothingMoved = () =>
+  Promise.resolve(Object.entries(useSyncStore.getState().byProject.p).map(([rel_path, e]) => ({
+    rel_path, is_dir: e.isDir, selected: e.selected, state: e.state, auto_sync: e.auto, excluded: e.excluded,
+    host_mtime: e.hostMtime, local_mtime: e.localMtime, host_diverged: e.hostDiverged,
+    local_diverged: e.localDiverged, host_checked: e.hostChecked,
+  })));
+
 /** What each command answers; everything else is an empty list. */
 let answers: Record<string, () => Promise<unknown>>;
 
@@ -182,6 +190,8 @@ describe("Diverged view, bulk actions against a host that moved", () => {
     moved = new Set();
     overwritten = [];
     uploaded = [];
+    // A side that moves after the status read, which only the push itself sees.
+    answers.sync_status = nothingMoved;
     answers.sync_push = () => {
       const { relPath, relPaths, force } = mockInvoke.mock.lastCall![1] as
         { relPath: string; relPaths?: string[]; force: boolean };
@@ -258,6 +268,7 @@ describe("Diverged view, deleting for all files deleted on one side", () => {
   beforeEach(() => {
     useSyncStore.setState({ byProject: { p: { ...goneHere, ...goneThere } } });
     answers.sync_apply_delete = () => Promise.resolve();
+    answers.sync_status = nothingMoved;
   });
 
   it("asks once for both sides, before anything is deleted, then deletes both", async () => {

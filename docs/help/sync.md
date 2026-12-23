@@ -88,6 +88,12 @@ one-sided deletion: a file you deleted locally goes from the host too, and one
 deleted on the host goes from the mirror. It asks once, before anything is
 deleted, and names the files on each side; **Cancel** deletes nothing.
 
+**Files that change while you decide.** After you confirm one of these buttons,
+or **Host** or **Local** for the whole list, the files are checked once more. One
+that changed on either side since the list was read is left as it is and counted
+as skipped; look at its row and decide again. If the host cannot be checked,
+nothing is transferred or deleted, and the list says so.
+
 **Which side is newer.** The merge viewer for a diverged file shows each side's
 modification time (or, for a tracked change, its commit or save time) and marks
 the newer side, saying whether that is because only that side changed since the
