@@ -257,4 +257,28 @@ describe("Mobile bridge — a project request that is still reading", () => {
       expect(made).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe("an answer to an agent's markup question", () => {
+    const answer = { type: "markup_answer", ...at("claude"), ask_id: "ask-1", answers: [{ options: [0] }] };
+    const dismiss = { type: "markup_dismiss", ...at("claude"), ask_id: "ask-1" };
+    beforeEach(() => {
+      answers.markups_list = [];
+      answers.markup_mcp_answer = { prompt: "My answers", scheduleTargetId: "target-claude", receipt: "r1" };
+    });
+
+    it("is not taken, nor the question closed, once the project is off", async () => {
+      expect(await during("markups_list", answer, off)).toMatchObject(REFUSED);
+      expect(called("markup_mcp_answer")).toHaveLength(0);
+      project(true);
+      expect(await during("markups_list", dismiss, off)).toMatchObject(REFUSED);
+      expect(called("markup_mcp_dismiss")).toHaveLength(0);
+    });
+
+    it("is taken, and the question closed, with the project left on", async () => {
+      expect(await during("markups_list", answer, nothing)).toEqual({ status: "seen" });
+      expect(called("markup_mcp_answer")).toHaveLength(1);
+      expect(await during("markups_list", dismiss, nothing)).toEqual({ status: "seen" });
+      expect(called("markup_mcp_dismiss")).toHaveLength(1);
+    });
+  });
 });

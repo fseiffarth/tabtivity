@@ -24,9 +24,12 @@ function markupTarget(projectId: string, tmuxSession: string): { projectId: stri
 /** The refusal of an open ask another tab made, or undefined: a question of a
  * tab the phone cannot list (an agent in a container) is on its markup's list
  * all the same, and naming a tab it can list must not answer or close it. The
- * Mobile host's own `markup_here` refuses an answer the same way. */
+ * Mobile host's own `markup_here` refuses an answer the same way. The list
+ * asks the host too, which can take seconds: the reach is asked again after it. */
 async function notThisTabs(key: { projectId: string; target: string }, askId: string): Promise<DesktopResponse | undefined> {
-  if (!(await askedByAnotherTab(key.projectId, key.target, askId))) return undefined;
+  const another = await askedByAnotherTab(key.projectId, key.target, askId);
+  if (!mobileScope(key.projectId)) return { status: "error", code: "project_ineligible", message: "Project is not enabled for Mobile access" };
+  if (!another) return undefined;
   return { status: "error", code: "gone", message: "The agent's questions are not this tab's" };
 }
 
