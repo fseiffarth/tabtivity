@@ -5,7 +5,7 @@ import { OptionSheet, type SheetOption } from "../../components/OptionSheet";
 import { useEffect, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { ApiError, getAssistantModels, switchAssistantModel, type AssistantModels, type TabRow } from "../../api";
 import { isUntested } from "../../../../src/lib/untested";
-import { UNDO_RELOADS } from "./terminalShared";
+import { useTranscriptReloads } from "./useTranscriptReloads";
 
 export function useAssistantSheet({
   tab, t, bare, commandSentAt, transcriptVersion, setTranscriptReload,
@@ -25,6 +25,7 @@ export function useAssistantSheet({
   const [assistantModels, setAssistantModels] = useState<AssistantModels | null>(null);
   const [assistantSwitching, setAssistantSwitching] = useState("");
   const [assistantNote, setAssistantNote] = useState<TranslationKey | "">("");
+  const readAfresh = useTranscriptReloads(tab.id, transcriptVersion, setTranscriptReload);
   useEffect(() => {
     setAssistantSheet(false);
     setAssistantModels(null);
@@ -66,12 +67,7 @@ export function useAssistantSheet({
         // read its conversation afresh while it comes up, as after a move.
         setAssistantModels((now) => (now ? { ...now, current: model } : now));
         commandSentAt.current = Date.now();
-        for (const delay of [0, ...UNDO_RELOADS]) {
-          window.setTimeout(() => {
-            transcriptVersion.current = undefined;
-            setTranscriptReload((count) => count + 1);
-          }, delay);
-        }
+        readAfresh();
       })
       .catch((error) => {
         const code = error instanceof ApiError ? error.code : "";

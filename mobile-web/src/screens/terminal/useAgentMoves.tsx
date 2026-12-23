@@ -9,7 +9,7 @@ import {
 } from "../../api";
 import { type SessionStatus } from "../../terminal/statusLine";
 import { worktreeChoiceText, worktreeMoveNote } from "../../../../src/lib/agents/agentWorktrees";
-import { UNDO_RELOADS } from "./terminalShared";
+import { useTranscriptReloads } from "./useTranscriptReloads";
 
 /** The ⎇ chip: the branch it names, its sheet, and the move a pick asks for. */
 export function useWorktreeSheet({
@@ -31,6 +31,7 @@ export function useWorktreeSheet({
   const [worktreeChoices, setWorktreeChoices] = useState<TabWorktrees | null>(null);
   const [worktreeMoving, setWorktreeMoving] = useState("");
   const [worktreeNote, setWorktreeNote] = useState<TranslationKey | "">("");
+  const readAfresh = useTranscriptReloads(tab.id, transcriptVersion, setTranscriptReload);
   /** A status line that names no branch (Codex's): the ⎇ chip reads the one
    * the tab's worktree has from the desktop instead of its generic word. */
   const statusBranch = status?.branch;
@@ -75,12 +76,7 @@ export function useWorktreeSheet({
         // The agent restarted elsewhere: read its conversation afresh while
         // it comes up, as after an Undo of a Clear.
         commandSentAt.current = Date.now();
-        for (const delay of [0, ...UNDO_RELOADS]) {
-          window.setTimeout(() => {
-            transcriptVersion.current = undefined;
-            setTranscriptReload((count) => count + 1);
-          }, delay);
-        }
+        readAfresh();
       })
       .catch((error) => {
         const code = error instanceof ApiError ? error.code : "";
@@ -132,6 +128,7 @@ export function useLocationSheet({
   const [locationChoices, setLocationChoices] = useState<TabLocations | null>(null);
   const [locationMoving, setLocationMoving] = useState("");
   const [locationNote, setLocationNote] = useState<TranslationKey | "">("");
+  const readAfresh = useTranscriptReloads(tab.id, transcriptVersion, setTranscriptReload);
   /** The ⌂/☁ chip: the desktop tab badge's locality menu, as a sheet. The
    * list is the sidecar's (`TabLocations`); a pick has the desktop stop the
    * CLI, carry the conversation over where it can and restart it there. The
@@ -159,12 +156,7 @@ export function useLocationSheet({
         setLocationSheet(false);
         // As after a worktree move: the agent restarted elsewhere.
         commandSentAt.current = Date.now();
-        for (const delay of [0, ...UNDO_RELOADS]) {
-          window.setTimeout(() => {
-            transcriptVersion.current = undefined;
-            setTranscriptReload((count) => count + 1);
-          }, delay);
-        }
+        readAfresh();
       })
       .catch((error) => {
         const code = error instanceof ApiError ? error.code : "";
