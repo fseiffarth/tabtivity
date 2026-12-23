@@ -1191,7 +1191,10 @@ async function movableTab(projectId: string, tmuxSession: string): Promise<
   if (!tab) return { status: "error", code: "tab_not_found", message: "Tab not found" };
   const dir = worktreeMoveDir(tab, scope.project, false);
   if (!dir) return { status: "error", code: "not_movable", message: "This agent cannot move to another worktree" };
-  return { scope, tab, choices: await withWorktreeIds(await agentSwitchChoicesIn(dir)) };
+  const choices = await withWorktreeIds(await agentSwitchChoicesIn(dir));
+  // Listing the worktrees runs git: the switch may be off since.
+  if (!mobileScope(scope.id)) return { status: "error", code: "project_ineligible", message: "Project is not enabled for Mobile access" };
+  return { scope, tab, choices };
 }
 
 /** The phone's ⎇ chip opened: where this agent tab can move, which of those

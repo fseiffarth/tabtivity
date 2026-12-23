@@ -189,7 +189,8 @@ A handler that waits on something slow before it writes asks its gate again
 after the wait: a Diverged resolve (its status pass, up to 8 s; the reach gate
 and `project_sync`), a new tab or Tabby chat (a model load, a teleport, the
 agent or launch list), a Tabby model switch (Claude's picker), a
-resume of an earlier chat (the folder's chats), a mail reply (the original's
+resume of an earlier chat (the folder's chats), a move to another worktree
+(git's list), a mail reply (the original's
 fetch) and a VPN connect or restart (the keychain; a terminal
 connect asks `shell_tabs` again too, before and after its command is made).
 Once the write has begun it runs to its end.

@@ -197,4 +197,28 @@ describe("Mobile bridge — a project request that is still reading", () => {
       expect(called("agent_tab_resume_chat")).toHaveLength(1);
     });
   });
+
+  describe("a move to another worktree", () => {
+    const linked = `/work/p/${NAMES.worktreesDir}/feature`;
+    const move = { type: "move_worktree", ...at("claude"), worktree: `worktree-${linked}` };
+    beforeEach(() => {
+      answers.git_worktree_list = [
+        { path: "/work/p", branch: "main", is_main: true, is_bare: false },
+        { path: linked, branch: "feature", is_main: false, is_bare: false },
+      ];
+      // The CLI cannot be stopped here: the move ends at its first act.
+      answers.local_tmux_kill = Promise.reject(new Error("refused"));
+      (answers.local_tmux_kill as Promise<unknown>).catch(nothing);
+    });
+
+    it("stops no agent once the project is off", async () => {
+      expect(await during("git_worktree_list", move, off)).toMatchObject(REFUSED);
+      expect(called("local_tmux_kill")).toHaveLength(0);
+    });
+
+    it("stops the agent with the project left on", async () => {
+      expect(await during("git_worktree_list", move, nothing)).toMatchObject({ status: "error", code: "move_failed" });
+      expect(called("local_tmux_kill")).toHaveLength(1);
+    });
+  });
 });
