@@ -592,9 +592,10 @@ export function DivergedView({ diverged, projectId, project, remoteBlocked }: {
                           relPaths: newLocalFiles,
                         });
                         if (!ok) return;
-                        await useSyncStore
-                          .getState()
-                          .resolveAll(projectId, newLocalFiles, "local");
+                        setOrangeError(null);
+                        noteResolveFailures(
+                          await useSyncStore.getState().resolveAll(projectId, newLocalFiles, "local"),
+                        );
                       })();
                     }}
                   >
@@ -648,7 +649,18 @@ export function DivergedView({ diverged, projectId, project, remoteBlocked }: {
                             isDir: false,
                             label: basename(rel) || rel,
                           });
-                          if (ok) await useSyncStore.getState().push(projectId, rel);
+                          if (!ok) return;
+                          setOrangeError(null);
+                          try {
+                            const result = await useSyncStore.getState().push(projectId, rel);
+                            const why = pushFailure(result);
+                            if (why) setOrangeError(why);
+                            // Unforced: a copy that appeared on the host since blocks it.
+                            else if (result?.conflicts?.length)
+                              setOrangeError(t("projectFilesPane.syncSkipped", { count: result.conflicts.length }));
+                          } catch (e) {
+                            setOrangeError(String(e));
+                          }
                         })();
                       }}
                     >
