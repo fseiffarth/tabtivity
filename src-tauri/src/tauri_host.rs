@@ -142,6 +142,7 @@ pub const CONVERTED_COMMAND_FILES: &[&str] = &[
     "ollama/pulls.rs",
     "ollama/registry.rs",
     "ollama/server.rs",
+    "ollama/service_settings.rs",
     "ollama/updates.rs",
     "openvpn.rs",
     "os_clock.rs",
