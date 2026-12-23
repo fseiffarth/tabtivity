@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use crate::services::remote::RemoteTarget;
 use crate::services::git_hosting::GitAuth;
+use crate::services::git_pointer::{self, Repo};
 
 // Every git invocation goes through the single `run_git` helper, which dispatches
 // on whether the project is local or remote:
@@ -378,94 +379,26 @@ pub(crate) fn is_denylisted_config_key(key: &str) -> bool {
         .any(|d| key.starts_with(d.prefix) && key.ends_with(d.suffix))
 }
 
-/// Strip every [`CONFIG_DENYLIST`]-matching key from `project_dir`'s
-/// `.git/config`, in place, before any LOCAL git call runs against it. A
-/// no-op when there's no repo, no config, or nothing to strip.
+/// Strip every [`CONFIG_DENYLIST`]-matching key from the repo-scope config
+/// files git will read for a command in `project_dir`, in place, before any
+/// LOCAL git call runs against it; the repo those are ([`git_pointer`], found
+/// without running git in it; #158), or `None` when there is none.
 ///
-/// **Best-effort, and deliberately non-blocking on failure**: if listing the
-/// config fails outright, that means `.git/config` is malformed badly enough
-/// that git itself cannot parse it — which the *actual* command this call is
-/// guarding would then also fail on identically (a fatal config parse error
-/// stops git before it invokes anything), so silently skipping sanitization
-/// here creates no new exposure. Each `--unset-all` is likewise independent —
-/// one failing (a key already gone, a race with a concurrent write) must not
-/// leave the rest of a poisoned config standing.
-///
-/// Reads/writes the file directly via `git config --file <path>` rather than
-/// `git -C <project_dir>` — listing or editing a config file this way cannot
-/// itself invoke a filter or hook, so this cannot be the very thing it exists
-/// to prevent.
-fn sanitize_repo_git_config(project_dir: &Path) {
-    for config in repo_config_files(project_dir) {
-        sanitize_git_config_file(&config);
-    }
-}
-
-/// Every repo-scope config file git reads for a command run in `project_dir`,
-/// found the way git's own discovery finds them but **without running git in
-/// the repo** (that would be the very call this guards; #158):
-///
-/// - the nearest `.git` walking up from `project_dir` — a project folder can sit
-///   below its repo's root, and git walks up too;
-/// - a `.git` *file* is a pointer (`gitdir: <path>`, relative to its folder):
-///   linked worktrees, submodules, `--separate-git-dir`, and a hostile
-///   `gitdir: .notgit`. Followed exactly one hop, as git does;
-/// - a git dir reached through a pointer, with a `commondir` (a linked
-///   worktree's), shares the common dir's `config`. A `commondir` inside a
-///   **main** `.git` directory is never git's own (#862) — it is a redirect a
-///   sandboxed agent can create even with `.git/config` and `.git/hooks` bound
-///   read-only — so it is not followed here: [`pin_common_dir`] makes git
-///   ignore it too, and following it would only strip keys from whatever file
-///   the attacker named;
-/// - `config.worktree` beside each: `extensions.worktreeConfig` makes git read
-///   it as a second repo-scope file.
+/// **Fails closed** (gaps 190, 191): `Err` says why git must not run — the
+/// `.git` entry leads to nothing git can open, a config file cannot be listed,
+/// or a denylisted key is still there after the strip ([`config_strip`]). In a
+/// project shared through a hosted server's hub (`shared`; hosted plan §6.5
+/// gate 1, its content arrives from co-members) a [`SHARED_PROGRAM_KEYS`] key
+/// is refused as well.
 ///
 /// A folder that is itself a git dir (bare layout) is not found here — the
-/// `safe.bareRepository=explicit` pin in [`HARDENED_CONFIG`] refuses it instead.
-fn repo_config_files(project_dir: &Path) -> Vec<PathBuf> {
-    let Some(git_dir) = discover_git_dir(project_dir) else {
-        return Vec::new();
-    };
-    let mut dirs = vec![git_dir.path.clone()];
-    if !git_dir.main {
-        // Regular files only: a FIFO here would block before git even ran (#2349).
-        if let Some(common) = crate::services::git_bounded::read_small_regular(&git_dir.path.join("commondir")) {
-            let common = common.trim();
-            if !common.is_empty() {
-                dirs.push(git_dir.path.join(common)); // an absolute path replaces the base
-            }
-        }
+/// `safe.bareRepository=explicit` pin in [`HARDENED_CONFIG`] refuses it.
+fn sanitize_repo_git_config(project_dir: &Path, shared: bool) -> Result<Option<Repo>, String> {
+    let repo = git_pointer::locate(project_dir)?;
+    if let Some(repo) = &repo {
+        config_strip::strip_repo_config(repo, shared)?;
     }
-    dirs.iter()
-        .flat_map(|d| [d.join("config"), d.join("config.worktree")])
-        .collect()
-}
-
-/// The git dir [`discover_git_dir`] found.
-struct GitDir {
-    path: PathBuf,
-    /// A real `.git` directory — not a pointer file, not a symlink. A main
-    /// repo's git dir is its own common dir; only a linked worktree's (always
-    /// reached through a pointer) legitimately names another.
-    main: bool,
-}
-
-/// The git dir for `project_dir`: the nearest ancestor's `.git` directory, or
-/// the target of the nearest `.git` pointer file.
-fn discover_git_dir(project_dir: &Path) -> Option<GitDir> {
-    for dir in project_dir.ancestors() {
-        let dot_git = dir.join(".git");
-        if dot_git.is_dir() {
-            let main = std::fs::symlink_metadata(&dot_git).is_ok_and(|m| m.is_dir());
-            return Some(GitDir { path: dot_git, main });
-        }
-        if dot_git.is_file() {
-            let text = crate::services::git_bounded::read_small_regular(&dot_git)?;
-            let target = text.lines().find_map(|l| l.strip_prefix("gitdir:"))?.trim();
-            return (!target.is_empty()).then(|| GitDir { path: dir.join(target), main: false });
-        }
-    }
-    None
+    Ok(repo)
 }
 
 /// Pin `GIT_COMMON_DIR` to the main `.git` directory git will discover for
@@ -483,59 +416,19 @@ fn discover_git_dir(project_dir: &Path) -> Option<GitDir> {
 /// local-transport children (`local_repo_env`); hooks the trusted verbs run
 /// inherit it, as they already inherit `GIT_INDEX_FILE`.
 pub(crate) fn pin_common_dir(cmd: &mut std::process::Command, project_dir: &Path) {
-    let Some(git_dir) = discover_git_dir(project_dir).filter(|g| g.main) else {
-        return;
-    };
-    // git cannot parse Windows' `\\?\` form, and `absolute` keeps it when the
-    // caller already canonicalized `project_dir` (the dir-size breakdown does).
-    if let Ok(abs) = std::path::absolute(&git_dir.path) {
-        cmd.env("GIT_COMMON_DIR", crate::paths::display_path(&abs));
+    if let Ok(Some(repo)) = git_pointer::locate(project_dir) {
+        pin_common_dir_of(cmd, &repo);
     }
 }
 
-/// [`sanitize_repo_git_config`] that **fails closed** (hosted plan §6.5 gate
-/// 1): for a shared project's repo, whose `.git/config` can be reached by
-/// whatever a co-member's merged content makes run. After the strip every
-/// config file is listed again; a file that cannot be listed, or a
-/// denylisted key that survived, is an error and the git call is refused.
-fn sanitize_repo_git_config_strict(project_dir: &Path) -> Result<(), String> {
-    for config in repo_config_files(project_dir) {
-        sanitize_git_config_file(&config);
-        if let Some(key) = surviving_denylisted_key(&config)? {
-            return Err(format!(
-                "{} sets {key}, which can make git run a program; git is not run in this shared project until it is removed (git config --file {} --unset-all {key})",
-                config.display(),
-                config.display()
-            ));
-        }
+fn pin_common_dir_of(cmd: &mut std::process::Command, repo: &Repo) {
+    if repo.main {
+        cmd.env("GIT_COMMON_DIR", &repo.git_dir);
     }
-    Ok(())
-}
-
-/// The first [`CONFIG_DENYLIST`] or [`SHARED_PROGRAM_KEYS`] key `config_path`
-/// still sets; `Err` when the file is there but cannot be listed.
-fn surviving_denylisted_key(config_path: &Path) -> Result<Option<String>, String> {
-    if !config_path.exists() {
-        return Ok(None);
-    }
-    let path = config_path.to_str().ok_or_else(|| format!("{}: not a UTF-8 path", config_path.display()))?;
-    // Bare on purpose: `config --file` reads one file as plain config, no repo.
-    let listed = crate::paths::command_no_window("git")
-        .args(["config", "--file", path, "--name-only", "--list", "--no-includes"])
-        .output()
-        .map_err(|e| format!("git config: {e}"))?;
-    if !listed.status.success() {
-        return Err(format!("{} cannot be read as git config, so git is not run in this shared project", config_path.display()));
-    }
-    Ok(String::from_utf8_lossy(&listed.stdout)
-        .lines()
-        .map(str::trim)
-        .find(|k| is_denylisted_config_key(k) || is_shared_program_key(k))
-        .map(str::to_string))
 }
 
 /// A command that runs nothing and fails with `message` on stderr — what a
-/// git call becomes when [`sanitize_repo_git_config_strict`] refuses it.
+/// git call becomes when [`sanitize_repo_git_config`] refuses it.
 /// The message is `sh`'s `$1`, so arguments a caller appends to the returned
 /// command (`worktree repair <paths>`) are only more ignored parameters.
 fn refusing_command(message: &str) -> std::process::Command {
@@ -591,47 +484,6 @@ fn sh_beside_git(git: &Path) -> Vec<PathBuf> {
         .take(2)
         .flat_map(|root| [root.join("bin").join("sh.exe"), root.join("usr").join("bin").join("sh.exe")])
         .collect()
-}
-
-fn sanitize_git_config_file(config_path: &Path) {
-    let Some(config_path_str) = config_path.to_str() else {
-        return;
-    };
-    if !config_path.is_file() {
-        return;
-    }
-    // Bare on purpose (both spawns here): `config --file` edits one file as
-    // plain config, no repo — this is the sanitizer the hardened builder runs.
-    let mut list = crate::paths::command_no_window("git");
-    list.args([
-        "config",
-        "--file",
-        config_path_str,
-        "--name-only",
-        "--list",
-        "--no-includes",
-    ]);
-    let read = crate::services::git_bounded::READ_TIMEOUT;
-    let Ok(listed) = crate::services::git_bounded::output_within(list, read) else {
-        return;
-    };
-    if !listed.status.success() {
-        return;
-    }
-    let keys: std::collections::HashSet<String> = String::from_utf8_lossy(&listed.stdout)
-        .lines()
-        .map(str::trim)
-        .filter(|k| !k.is_empty())
-        .map(str::to_string)
-        .collect();
-    for key in keys {
-        if !is_denylisted_config_key(&key) {
-            continue;
-        }
-        let mut unset = crate::paths::command_no_window("git");
-        unset.args(["config", "--file", config_path_str, "--unset-all", &key]);
-        let _ = crate::services::git_bounded::output_within(unset, read);
-    }
 }
 
 /// [`git_command`] with [`sanitize_repo_git_config`] run first, `current_dir
@@ -832,21 +684,23 @@ fn git_command_in<S: AsRef<str>>(project_dir: &Path, args: &[S], hooks: Hooks) -
     // ancestor. The subcommand follows any leading `-c key=value` pairs.
     let initializing = subcommand_of(args).is_some_and(|sub| sub == "init" || sub == "clone");
     // A project shared through a hosted server's hub (plan §6.5 gate 1): its
-    // hooks can arrive by merge, so a hooked verb runs hookless here, and
-    // config sanitizing fails closed.
+    // hooks can arrive by merge, so a hooked verb runs hookless here.
     let shared = !initializing && crate::services::server::share::is_shared_dir(project_dir);
     let hooks = if shared { Hooks::Off } else { hooks };
-    if shared {
-        if let Err(message) = sanitize_repo_git_config_strict(project_dir) {
-            return refusing_command(&message);
+    let repo = match (!initializing).then(|| sanitize_repo_git_config(project_dir, shared)).transpose() {
+        Ok(repo) => repo.flatten(),
+        Err(message) => {
+            crate::services::git_bounded::warn_once(&message);
+            // In the folder, so that a bounded run still names a FIFO itself.
+            let mut cmd = refusing_command(&message);
+            cmd.current_dir(project_dir);
+            return cmd;
         }
-    } else if !initializing {
-        sanitize_repo_git_config(project_dir);
-    }
+    };
     let mut cmd = git_command(args, hooks);
     cmd.current_dir(project_dir);
-    if !initializing {
-        pin_common_dir(&mut cmd, project_dir);
+    if let Some(repo) = &repo {
+        pin_common_dir_of(&mut cmd, repo);
     }
     cmd
 }
@@ -1360,6 +1214,10 @@ pub(crate) fn git_clone_blocking(url: String, dest: String) -> Result<String, St
 }
 
 pub(crate) mod mac_stub;
+mod config_strip;
+
+#[cfg(all(test, unix))]
+mod config_strip_tests;
 
 #[cfg(test)]
 mod stub_probe_tests;

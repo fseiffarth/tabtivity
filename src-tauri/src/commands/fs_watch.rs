@@ -149,17 +149,17 @@ fn named_dir(base: &Path, named: &str) -> Option<PathBuf> {
 /// `gitdir:` file (worktrees, submodules), whose `commondir` names the shared
 /// refs. Read as plain files — no git process, so no repo config runs.
 fn find_git_dirs(start: &Path) -> Option<(PathBuf, PathBuf)> {
+    use crate::services::git_pointer::{commondir_target, gitfile_target};
     let dot_git = start.ancestors().map(|a| a.join(".git")).find(|p| p.exists())?;
     let git_dir = if dot_git.is_dir() {
         dot_git
     } else {
-        let text = read_record(&dot_git)?;
-        let target = text.lines().find_map(|l| l.strip_prefix("gitdir:"))?.trim();
-        named_dir(dot_git.parent()?, target)?
+        let target = gitfile_target(read_record(&dot_git)?.as_bytes())?;
+        named_dir(dot_git.parent()?, target.to_str()?)?
     };
     let git_dir = std::fs::canonicalize(git_dir).ok()?;
     let common = match read_record(&git_dir.join("commondir")) {
-        Some(rel) => std::fs::canonicalize(named_dir(&git_dir, rel.trim())?).ok()?,
+        Some(rel) => std::fs::canonicalize(named_dir(&git_dir, commondir_target(rel.as_bytes())?.to_str()?)?).ok()?,
         None => git_dir.clone(),
     };
     Some((git_dir, common))

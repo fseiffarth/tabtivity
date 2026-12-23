@@ -20,6 +20,8 @@ pub mod git_hosting;
 // unpublished-`master` rename that runs just before a publish.
 pub mod git_init;
 pub mod git_peer;
+// Which repository git opens for a folder, parsed byte for byte as git does.
+pub(crate) mod git_pointer;
 // Pull requests: reads, what a new one or a comment would post, the posting.
 pub mod git_pr;
 pub mod git_release;

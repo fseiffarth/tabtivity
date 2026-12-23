@@ -1983,7 +1983,8 @@ fn the_common_dir_pin_spares_linked_worktrees() {
             .and_then(|(_, v)| v.map(PathBuf::from))
     };
     let tmp = tempfile::tempdir().expect("tempdir");
-    let main = tmp.path().join("main");
+    // Physical, as git and the pin spell it (macOS' temp folder is a link).
+    let main = tmp.path().canonicalize().expect("canonicalize").join("main");
     fs::create_dir(&main).expect("mkdir");
     init_repo(&main);
     fs::write(main.join("f.txt"), "a\n").expect("write");
@@ -2242,8 +2243,7 @@ fn a_fifo_ignore_file_makes_the_status_polls_fail_fast_not_hang() {
 /// project's repo; each site carries the same reason as a comment.
 const BARE_GIT_ALLOWED: &[(&str, &str, &str)] = &[
     ("services/git/git_hardened.rs", "git_command", "the hardened builder itself"),
-    ("services/git/git_hardened.rs", "surviving_denylisted_key", "`config --file` on one file, no repo"),
-    ("services/git/git_hardened.rs", "sanitize_git_config_file", "`config --file` on one file, no repo"),
+    ("services/git/git_hardened/config_strip.rs", "git_config_file", "`config --file` on one file, no repo"),
     ("services/git/git_bounded.rs", "list_path_values", "`config --file` on one file, no repo"),
     ("services/git/git_hardened.rs", "git_available_blocking", "`--version`, no repo"),
     ("services/git/git_hardened.rs", "local_git_version_blocking", "`--version`, no repo"),
