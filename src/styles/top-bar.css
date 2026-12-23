@@ -244,6 +244,19 @@
   background: color-mix(in srgb, var(--text-primary) 6%, var(--tb-chip-bg));
   color: var(--text-primary);
 }
+/* The tab-state marks run under the name, as on a project pill: from the pill's
+   edge they sat on the colour edge and the glyph. 15px padding + 14px glyph +
+   6px gap. This pill is 4px shorter than a project's, so the marks are a size
+   down and sit lower, clear of the name. */
+:root .app-shell .app-header .project-switcher .box-scope-pill .pill-status-bars {
+  left: 35px;
+  right: 3px;
+  bottom: 1px;
+  gap: 2px;
+  height: 5px;
+  --pill-dot-size: 5px;
+  --pill-ring-width: 1px;
+}
 /* The box the strip shows: its own colour, as a tint and an edge — the same
    colour the sliced strip is tinted with, so pill and members read as one
    place. Deliberately NOT the current project pill's lifted surface. */
