@@ -508,6 +508,8 @@ async function createAssistantChat(scope: MobileScope, request: CreateRequest): 
   // Hydrate before the command: a created tab arriving at an unhydrated scope
   // is only picked up by the hydrate (`mountAssistantChat` needs it too).
   await ensureAssistantScopeHydrated();
+  // Reading the launches can take seconds: Tabby may be off for the phone since.
+  if (!mobileScope(scope.id)) return { status: "error", code: "project_ineligible", message: "Project is not enabled for Mobile access" };
   let chat;
   try {
     // The phone's own chat: the backend stamps it with the device the

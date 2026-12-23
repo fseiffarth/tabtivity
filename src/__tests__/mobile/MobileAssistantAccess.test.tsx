@@ -208,6 +208,21 @@ describe("Mobile bridge — the chat assistant", () => {
     expect(made[made.length - 1]).toEqual({ cli: "claude", model: null, device: "phoneAAAAAAAAAAAAAAAAAAAAAA" });
   });
 
+  it("starts no chat once Tabby is switched off for the phone while its launches are read", async () => {
+    await mount(open, []);
+    const answers = vi.mocked(invoke).getMockImplementation()!;
+    let release: () => void = () => {};
+    vi.mocked(invoke).mockImplementation((command: string, args?: unknown) =>
+      command === "assistant_options" ? new Promise((done) => { release = () => done(options); }) : answers(command, args as never));
+    const created = create();
+    await vi.waitFor(() => expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "assistant_options")).toBe(true));
+    useSettingsStore.setState({ settings: { assistant: true, [MOBILE_HOST_KEY]: host(false) } as Settings });
+    release();
+    expect(await created).toMatchObject({ status: "error", code: "project_ineligible" });
+    expect(made).toEqual([]);
+    expect(started()).toEqual([]);
+  });
+
   it("refuses a launch id it did not derive, and a create that names anything else", async () => {
     await mount(open, []);
     for (const handle of ["claude", "assistant-claude_local:qwen3:8b", "assistant-opencode_local:other", "../../x"]) {
