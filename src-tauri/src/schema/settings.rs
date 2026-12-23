@@ -1433,7 +1433,7 @@ fn lenient_autocomplete_delays<'de, D: serde::Deserializer<'de>>(
 ///
 /// There is deliberately no `fullscreen` field. Linux must never enter fullscreen
 /// (a `_NET_WM_STATE_FULLSCREEN` window is unmovable under KWin — see the note in
-/// `lib.rs`'s setup), and macOS is unconditionally fullscreen. Persisting the flag
+/// `desktop/window.rs`), and macOS is unconditionally fullscreen. Persisting the flag
 /// could only ever strand the window.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub struct WindowState {

@@ -2,7 +2,7 @@
 //! rect saved on the last run (`settings.window_state`).
 //!
 //! Pure and `AppHandle`-free so every rule below is unit-tested on any OS; the
-//! Tauri calls that consume the result live in `lib.rs`'s `setup`.
+//! Tauri calls that consume the result live in `desktop/window.rs`.
 //!
 //! The job is *not* "apply the saved rect". It is "apply the saved rect only if a
 //! currently-connected monitor can still host it". A user who saved Tabtivity on an

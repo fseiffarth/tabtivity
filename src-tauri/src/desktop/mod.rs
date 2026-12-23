@@ -4,3 +4,5 @@
 
 pub(super) mod macos_menu;
 pub(super) mod webview_crash;
+#[cfg(feature = "desktop")]
+pub(super) mod window;
