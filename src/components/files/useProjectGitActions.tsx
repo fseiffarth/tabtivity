@@ -260,13 +260,14 @@ export function useProjectGitActions(git: ReturnType<typeof useProjectGitBar>, {
   // said instead of offered.
   const handleRelease = async () => {
     if (!effectiveGitRoot || onNestedRepo) return;
+    const context = gitContextKey;
     setGitBusy(true);
     setGitError(null);
     let preview: GitReleasePreview;
     try {
       preview = await invokeTrusted<GitReleasePreview>("git_release_preview", { projectDir: effectiveGitRoot, ...gitWorktreeArgs(selectedGitWorktree), projectId: projectId ?? null });
     } catch (e) {
-      setGitError(String(e));
+      if (context === gitContextKeyRef.current) setGitError(String(e));
       setGitBusy(false);
       return;
     }
