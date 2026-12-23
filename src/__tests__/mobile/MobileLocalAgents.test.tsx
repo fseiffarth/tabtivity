@@ -149,6 +149,19 @@ describe("Mobile bridge — local-model agents", () => {
     await vi.waitFor(() => expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "load_ollama_model")).toBe(true));
   });
 
+  it("starts nothing once the project's switch is off while the model server comes up", async () => {
+    const answers = vi.mocked(invoke).getMockImplementation()!;
+    let release: () => void = () => {};
+    vi.mocked(invoke).mockImplementation((command: string, args?: unknown) =>
+      command === "ensure_ollama_running" ? new Promise((done) => { release = () => done(undefined); }) : answers(command, args as never));
+    const created = create({ local: "agent-local:claude" });
+    await vi.waitFor(() => expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "ensure_ollama_running")).toBe(true));
+    useProjectsStore.setState({ projects: [{ ...paper, [MOBILE_ACCESS_KEY]: false }] });
+    release();
+    expect(await created).toMatchObject({ status: "error", code: "project_ineligible" });
+    expect(made).not.toHaveBeenCalled();
+  });
+
   it("refuses an unknown local id, and one that names anything else", async () => {
     expect(await create({ local: "agent-local:droid" })).toMatchObject({ status: "error", code: "unknown_agent" });
     expect(await create({ local: "agent-local:claude", agent_id: "agent-claude" })).toMatchObject({ status: "error", code: "invalid_request" });

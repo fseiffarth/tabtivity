@@ -297,6 +297,8 @@ async function create(request: CreateRequest, t: ReturnType<typeof useT>): Promi
   // one by default; saved explicitly so a later default change cannot move it
   // to the host (`headless::create_tab` stamps the same).
   if (projectHostKind(scope.project) === "remote") spec = { ...spec, location: "local" };
+  // A model load or a teleport can take long: the switch may be off since.
+  if (!mobileScope(scope.id)) return { status: "error", code: "project_ineligible", message: "Project is not enabled for Mobile access" };
   let created: TabEntry;
   try {
     // A box the desktop has not entered is read through the box's own restore
