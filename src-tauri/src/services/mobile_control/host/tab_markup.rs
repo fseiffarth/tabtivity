@@ -507,6 +507,14 @@ fn asked_here_by(project_id: &str, ask_id: &str, target: &str) -> bool {
     crate::services::markup_mcp::list_project(project_id).iter().any(|ask| ask.id == ask_id && ask.asker.schedule_target_id == target)
 }
 
+/// Whether the open ask `ask_id` of the project, held in this process, is
+/// another tab's than `target`: neither answered nor dismissed through it.
+async fn asked_here_by_another(project_id: &str, ask_id: &str, target: &str) -> bool {
+    let (project_id, ask_id, target) = (project_id.to_string(), ask_id.to_string(), target.to_string());
+    let asked = move || crate::services::markup_mcp::list_project(&project_id).iter().any(|ask| ask.id == ask_id && ask.asker.schedule_target_id != target);
+    tokio::task::spawn_blocking(asked).await.unwrap_or(false)
+}
+
 /// A markup answer or dismissal taken in this process — a server daemon's,
 /// or a desktop's Mobile host with no window open: it holds the asks its tabs
 /// made (`services::markup_mcp`). The window's bridge steps
@@ -514,7 +522,8 @@ fn asked_here_by(project_id: &str, ask_id: &str, target: &str) -> bool {
 /// `dismissMarkupFromPhone`) over the same `markup_mcp_*` commands; an
 /// answer's prompt is held for the asking tab as a phone prompt is with no
 /// window (`headless::hold_prompt`), and a hold that fails reopens the ask.
-/// An ask another tab made is `gone` here: its prompt is not this tab's.
+/// An ask another tab made is `gone` here, to answer or to dismiss: it is
+/// not this tab's.
 /// (The asks themselves are read by the routes from both processes,
 /// `markup_objects::open_asks`.)
 async fn markup_here(state: &HostState, request: DesktopRequest, tab: &ResolvedTab) -> DesktopResponse {
@@ -528,11 +537,7 @@ async fn markup_here(state: &HostState, request: DesktopRequest, tab: &ResolvedT
     match request {
         DesktopRequest::MarkupAnswer { project_id, ask_id, answers, device_id, .. } => {
             // An open ask another tab made: its prompt is not this tab's.
-            let (p, a, t) = (project_id.clone(), ask_id.clone(), target.clone());
-            let others = tokio::task::spawn_blocking(move || {
-                crate::services::markup_mcp::list_project(&p).iter().any(|ask| ask.id == a && ask.asker.schedule_target_id != t)
-            });
-            if others.await.unwrap_or(false) {
+            if asked_here_by_another(&project_id, &ask_id, &target).await {
                 return error("gone", "The agent's questions did not take this answer");
             }
             let answers: Vec<Answer> = answers
@@ -560,11 +565,16 @@ async fn markup_here(state: &HostState, request: DesktopRequest, tab: &ResolvedT
                 }
             }
         }
-        DesktopRequest::MarkupDismiss { project_id, ask_id, .. } => match commands::dismiss_with(None, project_id, ask_id).await {
-            Ok(()) => DesktopResponse::Seen,
-            Err(code) if ask_codes.contains(&code.as_str()) => error(&code, "The agent's questions are no longer open"),
-            Err(code) => error(&code, "The questions could not be closed"),
-        },
+        DesktopRequest::MarkupDismiss { project_id, ask_id, .. } => {
+            if asked_here_by_another(&project_id, &ask_id, &target).await {
+                return error("gone", "The agent's questions are no longer open");
+            }
+            match commands::dismiss_with(None, project_id, ask_id).await {
+                Ok(()) => DesktopResponse::Seen,
+                Err(code) if ask_codes.contains(&code.as_str()) => error(&code, "The agent's questions are no longer open"),
+                Err(code) => error(&code, "The questions could not be closed"),
+            }
+        }
         _ => error("unknown_request", "Not a markup request"),
     }
 }

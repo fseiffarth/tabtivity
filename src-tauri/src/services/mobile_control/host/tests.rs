@@ -7425,6 +7425,50 @@ async fn a_server_daemon_answers_markup_from_its_own_asks() {
     assert_eq!(refused_code(&none), "tab_not_found");
 }
 
+/// With no window to check it, a server daemon holds a dismissal to the tab
+/// that asked, as it holds an answer: another tab's question (one the phone
+/// may not even list) is `gone` and stays open; its own tab closes it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_server_daemon_dismisses_a_markup_question_through_its_own_tab_only() {
+    let host = Fixture::with_project();
+    let cookie = host.pair_device(&signing_key(75)).await.0;
+    let (_, tab_id) = project_and_tab(&host, &cookie).await;
+    let tab_of = |target: &str| {
+        let mut tab = catalog_unfiltered(&host.state).expect("catalog").tab(&tab_id).expect("the tab").1.clone();
+        tab.schedule_target_id = Some(target.into());
+        tab
+    };
+    let (named, asking) = (tab_of("t-server-named"), tab_of("t-server-asking"));
+    std::fs::write(host.root.join("draft.pdf"), b"%PDF-1.4\n%%EOF\n").unwrap();
+    let questions = json!([{ "question": "Which word?", "options": [{ "label": "lead" }, { "label": "lede" }] }]);
+    let ask = crate::services::markup_mcp::test_open_ask("server-other-tab", RAW_PROJECT, "t-server-asking", &host.state.config.state_dir, &host.root, "draft.pdf", questions);
+    let mut state = host.state.clone();
+    state.web = state.web.behind_gateway(web_client::ServerLink {
+        public_host: "server.example".into(),
+        content_origin: None,
+        auth: state.auth.clone(),
+    });
+    let open = || crate::services::markup_mcp::list_project(RAW_PROJECT).iter().any(|a| a.id == ask);
+    let answer = DesktopRequest::MarkupAnswer {
+        request_id: "r".into(),
+        project_id: RAW_PROJECT.into(),
+        tmux_session: named.tmux_name.clone(),
+        ask_id: ask.clone(),
+        answers: vec![super::super::protocol::MobileMarkupAnswer { options: vec![1], other: None }],
+        device_id: Some("phone-1".into()),
+    };
+    let dismiss = DesktopRequest::MarkupDismiss { request_id: "r".into(), project_id: RAW_PROJECT.into(), tmux_session: named.tmux_name.clone(), ask_id: ask.clone() };
+    for request in [answer, dismiss.clone()] {
+        let refused = markup_call(&state, request, &named).await.expect_err("another tab's question");
+        assert_eq!((refused.0, refused_code(&refused)), (StatusCode::CONFLICT, "gone".to_string()));
+        assert!(open(), "the question stays open for its own tab");
+    }
+    assert!(matches!(markup_call(&state, dismiss.clone(), &asking).await, Ok(DesktopResponse::Seen)));
+    assert!(!open(), "its own tab closed it");
+    assert!(matches!(markup_call(&state, dismiss, &named).await, Ok(DesktopResponse::Seen)), "a closed question is dismissed already");
+}
+
 /// A tab the Mobile host spawned asks of the host (`docs/headless_mcp_plan.md`
 /// phase 1b), so its asks live in this process: they are listed beside the
 /// window's (`markup_objects::open_asks`), and with no window open the
