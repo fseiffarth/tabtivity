@@ -371,7 +371,8 @@ export function createTerminalPaneInput(life: TerminalLife, { id, cmd, zoomable,
   const onDocMouseUp = () => mouseModeGuard?.endDrag();
   // Every pane, not just agent ones: whichever program grabbed the mouse owns
   // the right-click (see `suppressNativeContextMenu`). The element is captured
-  // here so the cleanup detaches both listeners from the node it attached to.
+  // here so the cleanup detaches every listener from the node it attached to:
+  // on unmount the ref is null by then.
   // Capture phase, so the menu of a copying right-click is kept from xterm's
   // own handler (which would re-select the word under the pointer) as well.
   let contextMenuTarget: HTMLDivElement | null = null;
@@ -407,7 +408,7 @@ export function createTerminalPaneInput(life: TerminalLife, { id, cmd, zoomable,
 
     contextMenuTarget?.addEventListener("mousedown", onMouseDownCapture, true);
     if (zoomable) {
-      containerRef.current?.addEventListener("wheel", onWheel, { passive: false, capture: true });
+      contextMenuTarget?.addEventListener("wheel", onWheel, { passive: false, capture: true });
       window.addEventListener(AGENT_ZOOM_EVENT, onZoomEvent);
     }
     document.addEventListener("mouseup", onDocMouseUp);
@@ -424,7 +425,7 @@ export function createTerminalPaneInput(life: TerminalLife, { id, cmd, zoomable,
     contextMenuTarget?.removeEventListener("mousemove", onMouseMoveCapture, true);
     contextMenuTarget?.removeEventListener("mousedown", onMouseDownCapture, true);
     if (zoomable) {
-      containerRef.current?.removeEventListener("wheel", onWheel, true);
+      contextMenuTarget?.removeEventListener("wheel", onWheel, true);
       window.removeEventListener(AGENT_ZOOM_EVENT, onZoomEvent);
     }
     document.removeEventListener("mouseup", onDocMouseUp);

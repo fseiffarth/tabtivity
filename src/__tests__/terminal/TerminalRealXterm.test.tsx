@@ -182,6 +182,28 @@ describe("TerminalView on the real xterm 6", () => {
     expect(term.options.fontSize).toBe(size + 2);
   });
 
+  it("takes the pane's own listeners off its element when the tab closes", async () => {
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<TerminalView id="p:gone" cmd="claude" cwd="/p" visible focused={false} zoomable />);
+    });
+    const pane = view.container.firstElementChild as HTMLElement;
+    // Another agent pane, still open: it follows the shared font size.
+    await act(async () => {
+      render(<TerminalView id="p:open" cmd="claude" cwd="/p" visible focused={false} zoomable />);
+    });
+    const open = terminalFor("p:open")!;
+    const size = open.options.fontSize!;
+    const removed = vi.spyOn(pane, "removeEventListener");
+    view.unmount();
+
+    const wheel = new WheelEvent("wheel", { deltaY: -100, ctrlKey: true, bubbles: true, cancelable: true });
+    act(() => void pane.dispatchEvent(wheel));
+    expect(wheel.defaultPrevented).toBe(false);
+    expect(open.options.fontSize).toBe(size);
+    expect(removed.mock.calls.map(([type]) => type)).toEqual(expect.arrayContaining(["contextmenu", "mousedown", "mousemove", "wheel"]));
+  });
+
   it("keyboard select walks the real buffer and copies what it drew", async () => {
     const { term, press, output } = await mount("p:keysel", "bash");
     await output("alpha beta gamma\r\nsecond row\r\n");
