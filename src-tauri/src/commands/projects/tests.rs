@@ -2481,6 +2481,9 @@ fn the_sync_command_scan_sees_attribute_bodies_and_skips_async() {
     assert!(projects.iter().any(|(n, body)| n == "get_projects" && body.ends_with('}')));
     assert!(!projects.iter().any(|(n, _)| n == "project_folder_exists"), "an async command is not a sync one");
     assert!(command_files().iter().any(|f| f == "ollama.rs"));
+    // A command moved into a part of its module is still read.
+    assert!(command_files().iter().any(|f| f == "agents/tab_sessions.rs"));
+    assert!(sync_commands_in("agents/tab_sessions.rs").iter().any(|(n, _)| n == "agent_transcript_unwatch"));
 }
 
 /// `"local"` (the mirror) is refused as the run host of a remote-only project,
