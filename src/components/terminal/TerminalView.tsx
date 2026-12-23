@@ -12,15 +12,9 @@ import { useExperimental } from "../../lib/experimental";
 import { IS_HOST_WINDOWS } from "../../lib/platform";
 import { isDetachedPtyId, useTabsStore, type TabKind } from "../../stores/tabs";
 import { paintsOnlySnow } from "../../lib/terminal/idleAnimation";
-import { agentDeliveryTurn, isDialogNavigationInput, isInterruptInput, lastPtyOutputAt, noteAgentResting, noteLiveTurn, notePtyResize, notePtySpawn, noteTurnCutOff, noteUserInput, splitPtyId, useActivityStore } from "../../stores/activity";
+import { lastPtyOutputAt, noteAgentResting, noteLiveTurn, notePtyResize, notePtySpawn, noteTurnCutOff, noteUserInput, splitPtyId, useActivityStore } from "../../stores/activity";
 import { useAgentTaskStore } from "../../stores/agents/agentTask";
-import { noteAgentSubmit } from "../../stores/agents/agentModels";
-import { agentLabelOfCmd, dialogOnScreen } from "../../lib/agents/dialogOnScreen";
-import { noteDraftInput, noteInput } from "../../lib/agents/promptCount";
-import { forgetInputFrom, noteInputFrom } from "../../lib/agents/inputFrom";
-import { METRIC, agentPromptLeaf, sub } from "../../lib/usageMetrics";
-import { bumpUsage, markAgentActive } from "../../stores/usage";
-import { ROOT_SCOPE } from "../../lib/terminal/ptyId";
+import { forgetInputFrom } from "../../lib/agents/inputFrom";
 import {
   onTerminalExit,
   onTerminalOutput,
@@ -38,13 +32,9 @@ import { unfencedPlatformRefusal } from "../../lib/agents/agentFence";
 import { remoteOnlyRefusal } from "../../lib/projectTabHost";
 import { isAiOffRefusal, useAiOff, whenAiOn } from "../../lib/aiSwitch";
 import { useUnfencedPlatformStore } from "../../stores/unfencedPlatformPrompt";
-import { SILENT_START_MS, bufferTail, claimInitialInput, decodeOsc52Clipboard, initialInputForPty, isClaudeCommand, isCodexCommand, isTerminalAutoReply, isTerminalIdentityResponse, isTerminalReport, showsAgentTrustDialog, silentStartNotice, stripTerminalQueries, terminalProgramLabel } from "../../lib/terminal/terminalControl";
+import { SILENT_START_MS, bufferTail, claimInitialInput, decodeOsc52Clipboard, initialInputForPty, isClaudeCommand, isTerminalAutoReply, isTerminalIdentityResponse, isTerminalReport, showsAgentTrustDialog, silentStartNotice, stripTerminalQueries, terminalProgramLabel } from "../../lib/terminal/terminalControl";
 import { registerTerminal, unregisterTerminal } from "../../lib/terminal/terminalRegistry";
 import { clearPtyInput, writePtyInput } from "../../lib/terminal/terminalInput";
-import { registerScheduledAgentInput } from "../../lib/agents/scheduledAgentInput";
-import { watchTypedLanding } from "../../lib/agents/typedLanded";
-import { isOpenCodeTab, openCodeDialogCloseKeys } from "../../../mobile-web/src/terminal/openCodeMini";
-import { bufferRows } from "../../../mobile-web/src/terminal/subagentInput";
 import { asleepPty, killAsleepPty, parkPty, takeAsleepPty } from "../../lib/terminal/sleepingPtys";
 import { terminalSpawnKey, terminalViewKind } from "../../lib/terminal/terminalSpawn";
 import type { LoginTarget } from "../../lib/remote/loginTarget";
@@ -59,13 +49,13 @@ import { TerminalKeySelectLegend } from "./TerminalKeySelectLegend";
 import { useTerminalNotices } from "./useTerminalNotices";
 import type { TerminalDisposables, TerminalLife } from "./terminalViewLife";
 import { PTY_ENCODER, createTerminalPaneInput } from "./terminalViewInput";
+import { createKeyboardInput, createScheduledInput, createSubmitCounter } from "./terminalViewPrompts";
 import { createTerminalLinks } from "./terminalViewLinks";
 import { createTerminalRenderer } from "./terminalViewRenderer";
 import type { HostRuntimeSpawn, TerminalViewProps } from "./terminalViewProps";
 import { DEFAULT_FONT_SIZE, readAgentFontSize, sweepXtermElements, terminalTheme } from "./terminalViewLook";
 import { scrollbackRowsFor } from "../../lib/terminal/scrollback";
 import { PaneSleepHoldContext } from "../../lib/sleepWhenHidden";
-import { wakePhoneHolds } from "../../lib/agents/phoneHolds";
 import { confirmFreshSubmit, dropsFreshEnter } from "../../lib/agents/freshSubmit";
 import { usePathLinkContext } from "../../lib/terminal/usePathLinkContext";
 import { PathLinkHint, type PathLinkHover } from "./PathLinkHint";
@@ -77,7 +67,6 @@ import { usePortForwardStore } from "../../stores/remote/portForwards";
 import { TerminalPromptStrip } from "./TerminalPromptStrip";
 import { TerminalReaderView } from "./TerminalReaderView";
 import { changesOffered } from "../../lib/agents/agentReader";
-import { isDetachedWindow } from "../../stores/detachedContext";
 import { TerminalUndoClearCard } from "./TerminalUndoClearCard";
 import { TerminalLocalAutoModeCard } from "./TerminalLocalAutoModeCard";
 import { TerminalDeadPaneCard } from "./TerminalDeadPaneCard";
@@ -88,10 +77,7 @@ import { TerminalContainerCard } from "./TerminalContainerCard";
 import { TerminalAgentsEmptyCard } from "./TerminalAgentsEmptyCard";
 import { TerminalVersionCard } from "./TerminalVersionCard";
 import { UntestedTag } from "../common/UntestedTag";
-import { noteTypedClear, useAgentClearUndoStore } from "../../stores/agents/agentClearUndo";
-import { noteTypedLine, screenAtCursor } from "../../lib/agents/typedClear";
-import { isSessionCommand } from "../../lib/agents/prompt/chart";
-import { notePromptTrailInput } from "../../stores/agents/promptTrail";
+import { useAgentClearUndoStore } from "../../stores/agents/agentClearUndo";
 import "@xterm/xterm/css/xterm.css";
 import { envName } from "../../lib/brand";
 import { noteCheckpointKey } from "../../lib/agents/checkpoints";
@@ -166,17 +152,9 @@ const LOST_CATCH_UP_REPAINT_MS = 300;
 /** Trailing delay before a refit's new size reaches the PTY (see `doFit`). */
 const PTY_RESIZE_DEBOUNCE_MS = 80;
 
-/** How long a tab must have been quiet before a scheduled prompt may be typed
- *  into it. Shared by the local arming and the digest-backed fallback below so
- *  a hidden pane is held to the same cushion as a visible one. */
-const SCHEDULED_SETTLE_MS = 1200;
 /** How long after an agent tab's auto-typed line is submitted the keystrokes
  *  held back meanwhile are replayed — a beat for the TUI to clear its box. */
 const HELD_INPUT_FLUSH_MS = 300;
-/** Longest an agent tab holds the user's keystrokes back waiting to type its
- *  launch line (boot wait is capped at 5 s after ready; this covers a slow
- *  spawn too). Past it the hold lifts and what was held is dropped. */
-const HOLD_INPUT_MAX_MS = 15000;
 
 export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login = null, cwd, localOnly = false, sandbox = false, projectId = null, remoteHostId = null, tmuxSession = null, tmuxAttach = null, hostBoundUid = null, localRuntime = null, userStarted = false, hostRuntime = null, hostSession = false, apiKey = null, assistant = null, visible, focused, attachOnly = false, zoomable = false, persistOnUnmount = false, kind: declaredKind, scheduleTargetId, promptTargetId, relaunchSeq = 0, readerAlways = false, readerHidden = false }: TerminalViewProps) {
   // The id the pane's prompt input is registered under (scheduler, Reader).
@@ -554,7 +532,6 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
     // (a local model driven through `vibe` still has cmd "vibe") — TerminalView
     // is handed cmd/env, not the TabEntry's kind.
     const kind: TabKind = terminalViewKind({ kind: declaredKind, cmd, env });
-    const agentLeaf = agentPromptLeaf({ kind, cmd, env });
     // A shell tab can be RESUMED with no initialInput to type — a tmux reattach on
     // reconnect/relaunch. tmux probes the outer terminal on attach (secondary DA,
     // `ESC[>c`); xterm's reply arrives after tmux has handed the pane to the shell,
@@ -563,98 +540,8 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
     // on the first real keystroke in onData below — so the reattach junk is eaten
     // but a program the user later launches still gets its own identity replies.
     if (kind === "shell") initialInputPending.current = true;
-    const scope = splitPtyId(id)?.scope ?? ROOT_SCOPE;
 
-    /** One thing asked: a prompt to an agent, or a command in a shell. */
-    const countSubmit = () => {
-      if (agentLeaf) {
-        bumpUsage(scope, sub(METRIC.AGENT_PROMPT, agentLeaf));
-        // "Agent tabs you used today" — once per tab per day, however much you
-        // then ask it.
-        markAgentActive(scope, id, sub(METRIC.AGENT_ACTIVE, agentLeaf));
-        noteAgentSubmit(id);
-      } else if (kind === "shell") {
-        bumpUsage(scope, METRIC.SHELL_COMMAND);
-      }
-    };
-
-    // Scheduler input is registered by the PTY-owning main-window view, and by
-    // a popout's view in the popout's own heap — that heap's registry serves
-    // only its Chat composer (the schedule hosts run in the main window), so
-    // it never becomes a second delivery owner. An attach-only mirror in the
-    // main window (root console, overlay column) registers nothing. Readiness
-    // waits for terminal-ready plus real TUI output and a short settle
-    // cushion, matching the initial-input gate below. A woken sleeping pane
-    // keeps the settledness its parked stand-in carried.
-    const takesPrompts = !attachOnly || isDetachedWindow();
-    let settledOnce = waking && !!parked?.settled;
-    // A hook turn begun before this lifecycle is an earlier CLI's (a relaunch
-    // keeps the PTY id and the activity store's turn).
-    const lifecycleAt = Date.now();
-    const settle = () => {
-      if (settledOnce) return;
-      settledOnce = true;
-      wakePhoneHolds();
-    };
-    const armScheduledReady = () => {
-      if (!inputTargetId || !takesPrompts || !terminalReadySeen.current || firstOutputAt.current === null) return;
-      if (scheduledSettleTimer.current) clearTimeout(scheduledSettleTimer.current);
-      scheduledReady.current = false;
-      // Every new output chunk restarts the cushion. This closes the short gap
-      // before the activity store's sustained-output debounce calls an agent
-      // "working": scheduling must still wait until the TUI itself is quiet.
-      scheduledSettleTimer.current = setTimeout(() => {
-        if (cancelled) return;
-        scheduledReady.current = true;
-        settle();
-      }, SCHEDULED_SETTLE_MS);
-    };
-    /**
-     * Whether a scheduled prompt may be typed into this tab right now.
-     *
-     * The local arming above is driven by `terminal-output`, which a HIDDEN pane
-     * never receives at all: the backend streams output only to visible views
-     * and condenses the rest into throttled `terminal-activity-batch` digests.
-     * So a tab that has not been looked at since it was mounted — every agent
-     * tab but the active one after a relaunch — armed nothing, and the scheduler's
-     * `ready()` gate stayed false forever: a prompt aimed at it from the Agents
-     * view sat queued until it read "missed", while the agent sat idle. Delivery
-     * is deliberately not gated on the tab being focused, so readiness must not
-     * be either.
-     *
-     * The fallback reads the same output stamp the digests keep up to date
-     * (`stores/activity`, fed app-wide by `AppShell`), and applies the identical
-     * settle cushion: terminal-ready, output seen, and quiet since. Panes that do
-     * get their own stream keep using the local arming, which is finer-grained
-     * than the throttled digest.
-     */
-    const scheduledInputReady = () => {
-      if (scheduledReady.current) return true;
-      if (!terminalReadySeen.current) return false;
-      const last = lastPtyOutputAt(id);
-      const quiet = last !== undefined && Date.now() - last >= SCHEDULED_SETTLE_MS;
-      // Every quiet reading counts toward `started`, not only one taken by
-      // `started` itself: a hidden pane never runs the arming timer, and the
-      // idle gate asks this, so its first delivery used to leave the pane
-      // "not started" for the whole turn it began.
-      if (quiet) settle();
-      return quiet;
-    };
-    /**
-     * Whether a phone prompt may be typed while the agent works
-     * (`queueableWhileBusy`), so the CLI's own queue decides when the agent
-     * takes it: the CLI has drawn and gone quiet once, or its hooks report a
-     * turn begun in this lifecycle — a CLI mid-turn is up, though a hidden
-     * pane may never have seen it quiet. Not the bare terminal-ready event — a
-     * brand-new tab is ready before its CLI has started, and what is typed
-     * into a CLI still starting is lost (the phone markup's new-tab Submit
-     * held its prompt into exactly that window). Once settled it stays so: a
-     * working agent redraws without pause.
-     */
-    const scheduledInputStarted = () => {
-      if (!settledOnce && ((agentDeliveryTurn(id)?.startedAt ?? 0) >= lifecycleAt || scheduledInputReady())) settle();
-      return settledOnce;
-    };
+    const countSubmit = createSubmitCounter({ id, kind, cmd, env });
     // A Windows host's ssh or container tab still ends in a POSIX shell.
     // A shell tab's default location is "remote", i.e. `remoteHostId`
     // "primary" even in the root console or a local project, where the
@@ -662,122 +549,18 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
     // project that really is remote makes this a POSIX shell.
     const onRemoteHost = () => !localOnly && ((!!remoteHostId && remoteHostId !== "primary") ||
       !!useProjectsStore.getState().projects.find((p) => p.id === projectId)?.remote);
-    const unregisterScheduled = inputTargetId && takesPrompts
-      ? registerScheduledAgentInput(inputTargetId, {
-          ptyId: id,
-          ready: scheduledInputReady,
-          started: scheduledInputStarted,
-          // A pane never shown has no terminal — and parsed no output, so no
-          // mode either: the answer for it is what it always was.
-          bracketedPaste: () => term?.modes.bracketedPasteMode === true,
-          // The family decides whether the markers are used at all: a prompt
-          // pasted into Claude Code arrives as `<pasted_content>` rather than
-          // as the question (`bracketsAgentMessage`).
-          agent: cmd,
-          recordAuthorizedInput: () => {
-            noteUserInput(id);
-            countSubmit();
-          },
-          // A prefix command (`/clear`, `/model …`) stamps input so its output
-          // reads as this tab working, but is deliberately NOT counted: the
-          // usage recap counts prompts asked, and a slash command is not one.
-          noteInput: () => noteUserInput(id),
-          // OpenCode's dialogs (a picker the Reader's model chip left up, say)
-          // take typed words instead of the agent; read off the viewport.
-          dialogCloseKeys: () => (term && isOpenCodeTab(cmd) ? openCodeDialogCloseKeys(bufferRows(term.buffer.active, term.rows)) : []),
-          // Read before a prompt goes in (a dialog would take its words) and
-          // after (whether it went, `submitLanding`); only while shown, since a
-          // hidden pane's xterm is not fed.
-          liveScreen: () => (term && openedRef.current && visibleRef.current
-            ? { buffer: term.buffer.active, rows: term.rows, cols: term.cols, agentLabel: agentLabelOfCmd(cmd) }
-            : null),
-          // A local Windows pane's ConPTY feeds a paste to the CLI a key
-          // event at a time; Codex's submit keys wait until it shows, or it
-          // pastes them into the words and sends nothing. Codex only: its
-          // box is the one whose drawing `typedLanded` reads. The screen is
-          // readable only while this pane parses its output.
-          ...(IS_HOST_WINDOWS && !sandbox && isCodexCommand(cmd) && !onRemoteHost()
-            ? {
-                watchTyped: (message: string) =>
-                  watchTypedLanding(
-                    () => (term && openedRef.current && visibleRef.current ? bufferTail(term.buffer.active, term.rows) : null),
-                    message,
-                  ),
-              }
-            : {}),
-        })
-      : undefined;
+    const { armScheduledReady, stopScheduled, parkScheduled } = createScheduledInput(life, { id, cmd, inputTargetId, attachOnly, sandbox, settled: waking && !!parked?.settled, onRemoteHost, countSubmit, openedRef, visibleRef, scheduledReady, terminalReadySeen, firstOutputAt, scheduledSettleTimer });
 
-    /** A keystroke (or paste) of the user's, on its way to the PTY. */
-    const forwardInput = (data: string) => {
-      // A bare Escape / Ctrl+C is the user cutting the agent off: its hook
-      // verdict of "working" would otherwise stand (an interrupted turn fires
-      // no Stop) — see noteUserInput.
-      //
-      // Only a person's keystrokes are stamped. xterm also answers the TUI's
-      // queries and sends focus / mouse reports through this same callback
-      // (`isTerminalAutoReply`); they reach the PTY like anything else, but
-      // stamped as input they read as a prompt the user just submitted, and
-      // a scheduled prompt aimed at a tab that was merely clicked into then
-      // waited for a Stop that no submission was going to bring.
-      if (!isTerminalAutoReply(data)) {
-        // Read before the keystroke retires the agent's decision verdict.
-        const deciding = useActivityStore.getState().attentionByTab[id] === "decision";
-        // The user types into this pane, so its screen is live: a key that
-        // leaves a dialog up (the next of several questions) keeps the mark.
-        const agentPane = kind === "agent" || kind === "local_agent";
-        noteUserInput(id, isInterruptInput(data), agentPane ? {
-          navigate: isDialogNavigationInput(data),
-          stillAsking: () => dialogOnScreen(id, agentLabelOfCmd(cmd)),
-        } : undefined);
-        noteInputFrom(id, "desktop");
-        if (noteInput(id, data) > 0) countSubmit();
-        // What sits unsent in the input box holds Tabtivity's own deliveries
-        // back (`AgentScheduleHost`), whose line reset would wipe it.
-        if (agentPane && !deciding) noteDraftInput(id, data);
-        // A typed `/clear` (or `/new`) offers "Undo clear" and empties the
-        // Reader — the one way the window learns of it at once (Codex's hook
-        // waits for the next prompt). One picked in the CLI's slash popup is
-        // read off the screen, which the Enter has not reached yet.
-        if ((kind === "agent" || kind === "local_agent") && noteTypedLine(id, data, () => (term ? screenAtCursor(term.buffer.active) : null))) {
-          noteTypedClear(id);
-        }
-        // The prompt strip's own reading of what was asked, CLI-blind: a
-        // one-key answer or a session command is not a prompt.
-        if (kind === "agent" || kind === "local_agent") {
-          notePromptTrailInput(id, data, deciding, (text) => text.length > 1 && !isSessionCommand(text));
-        }
-      }
-      writePtyInput(id, PTY_ENCODER.encode(data)).catch(console.error);
-    };
-
-    // An agent tab's auto-typed line (a flow's opening prompt or slash
-    // command) is typed a second or more after launch, once the TUI has booted.
-    // Anything the user typed in that window landed in the same input box and
-    // the two ran together. So the user's keystrokes are held until that line
-    // has been submitted and then replayed in order; the program's own terminal
-    // replies (DA, cursor position, focus) still pass straight through, since
-    // its boot waits on them. A launch that types nothing after all (trust
-    // dialog, already claimed) DROPS what was held: flushed into Claude's trust
-    // dialog, an Enter would answer `No, exit`. `HOLD_INPUT_MAX_MS` bounds the
-    // hold for a spawn that never reports ready, so the pane can never lock the
-    // keyboard for good.
-    //
     // A browser page that opened a tab another page already runs is attached
     // to the running program (`pty_spawn` answers `attached`, TODO #2347):
     // nothing is typed into it on the launch's behalf.
     let launchAttached = false;
-    let holdingInput = !attachOnly && !waking && !!initialInput && (kind === "agent" || kind === "local_agent");
-    const heldInput: string[] = [];
-    let holdInputTimer: ReturnType<typeof setTimeout> | null = null;
-    const releaseHeldInput = (flush: boolean) => {
-      if (!holdingInput) return;
-      holdingInput = false;
-      if (holdInputTimer) clearTimeout(holdInputTimer);
-      const held = heldInput.splice(0);
-      if (flush && !cancelled) for (const data of held) forwardInput(data);
-    };
-    if (holdingInput) holdInputTimer = setTimeout(() => releaseHeldInput(false), HOLD_INPUT_MAX_MS);
+    // The user's keystrokes, held while an agent tab's launch line is still to
+    // be typed (`createKeyboardInput`).
+    const { forwardInput, releaseHeldInput, stopHold, holdingNow, holdInput } = createKeyboardInput(life, {
+      id, kind, cmd, countSubmit,
+      holding: !attachOnly && !waking && !!initialInput && (kind === "agent" || kind === "local_agent"),
+    });
 
     // Wire keyboard input → PTY write. The input stamp is what licenses this
     // tab's later output to show as "working"/"done" (see noteUserInput).
@@ -803,8 +586,8 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
       if (initialInputPending.current && data && !data.startsWith("\x1b")) {
         initialInputPending.current = false;
       }
-      if (holdingInput && !isTerminalAutoReply(data)) {
-        heldInput.push(data); // replayed once the auto-typed line is in (above)
+      if (holdingNow() && !isTerminalAutoReply(data)) {
+        holdInput(data); // replayed once the auto-typed line is in (above)
         return;
       }
       forwardInput(data);
@@ -1496,9 +1279,8 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
       holdForSpawn(false);
       clearPtyInput(id);
       if (initialEnterTimer.current) clearTimeout(initialEnterTimer.current);
-      if (holdInputTimer) clearTimeout(holdInputTimer);
-      if (scheduledSettleTimer.current) clearTimeout(scheduledSettleTimer.current);
-      unregisterScheduled?.();
+      stopHold();
+      stopScheduled();
       if (openWatchTimer.current) clearTimeout(openWatchTimer.current);
       if (silentStartTimer.current) clearTimeout(silentStartTimer.current);
       // The size a resize burst was still holding back: an attach-only or
@@ -1551,32 +1333,7 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
       // mount) leaves the parked entry as it is.
       if (!attachOnly && asleepPty(id)) {
         if (ownsPty) {
-          const bracketed = term?.modes.bracketedPasteMode === true;
-          const ready = terminalReadySeen.current;
-          const quiet = () => {
-            const last = lastPtyOutputAt(id);
-            return last !== undefined && Date.now() - last >= SCHEDULED_SETTLE_MS;
-          };
-          parkPty(id, {
-            spawnKey,
-            ready,
-            firstOutputAt: firstOutputAt.current,
-            settled: settledOnce,
-            release: inputTargetId
-              ? registerScheduledAgentInput(inputTargetId, {
-                  ptyId: id,
-                  ready: () => ready && quiet(),
-                  started: () => settledOnce || (agentDeliveryTurn(id)?.startedAt ?? 0) >= lifecycleAt || (ready && quiet()),
-                  bracketedPaste: () => bracketed,
-                  agent: cmd,
-                  recordAuthorizedInput: () => {
-                    noteUserInput(id);
-                    countSubmit();
-                  },
-                  noteInput: () => noteUserInput(id),
-                })
-              : null,
-          });
+          parkPty(id, { spawnKey, firstOutputAt: firstOutputAt.current, ...parkScheduled() });
         }
       } else if (!attachOnly && !isDetachedPtyId(id) && !persistOnUnmount) {
         invoke("pty_kill", { id }).catch(() => {});
