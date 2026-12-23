@@ -540,10 +540,15 @@ export function DivergedView({ diverged, projectId, project, remoteBlocked }: {
                         isDir: false,
                         label: basename(rel) || rel,
                       });
-                      if (ok)
+                      if (!ok) return;
+                      setOrangeError(null);
+                      try {
                         await useSyncStore
                           .getState()
                           .applyDelete(projectId, rel, deleteSide);
+                      } catch (e) {
+                        setOrangeError(String(e));
+                      }
                     })();
                   }}
                 >
