@@ -352,6 +352,11 @@ async function vpnMutate(
   return way === "direct" ? vpnConnectDirect(request.config, vpnClosed) : vpnRefusal("connect_unavailable");
 }
 
+/** The VPN shell the bridge itself opened in the root console for one request:
+ * the one place it reads a scope's tabs past the reach gate. */
+const vpnShellOf = (requestHash: string) =>
+  useTabsStore.getState().tabsByScope[ROOT_SCOPE]?.find((tab) => tab.mobileRequestHash === requestHash);
+
 /** A connect that asks for the computer password: a root-console shell tab
  * running the backend's connect script, for the phone to type it in. A resend
  * of the same request finds the tab it made rather than claiming the tunnel a
@@ -368,7 +373,7 @@ async function connectVpnInTerminal(
   if (!cwd) return { status: "error", code: "project_ineligible", message: "Root folder is unavailable" };
   await enterScope(scope);
   const requestHash = await invoke<string>("mobile_opaque_id", { domain: "request", value: idempotencyKey });
-  const made = useTabsStore.getState().tabsByScope[ROOT_SCOPE]?.find((tab) => tab.mobileRequestHash === requestHash);
+  const made = vpnShellOf(requestHash);
   if (made?.tmuxSession) return { status: "created", tmux_session: made.tmuxSession };
   const refused = await vpnConnectRefusal(config);
   // Asked again before the command, which claims the tunnel and writes the
@@ -391,7 +396,7 @@ async function connectVpnInTerminal(
   // The tab of a create that failed goes first: its shell would type, or be
   // running, the command of a connect that is claimed no longer.
   const giveUp = async () => {
-    const tab = useTabsStore.getState().tabsByScope[ROOT_SCOPE]?.find((entry) => entry.mobileRequestHash === requestHash);
+    const tab = vpnShellOf(requestHash);
     if (tab) useTabsStore.getState().removeTabInScope(ROOT_SCOPE, tab.key);
     await connect.discard();
   };
