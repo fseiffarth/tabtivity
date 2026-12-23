@@ -24,7 +24,7 @@ import { readerOffered, readerRequest } from "./agentReader";
  * phone's too, `mobile-web/src/terminal/nextPrompt.ts`) asking the backend's
  * `agent_next_prompt` with the tab's identity — the arguments the Reader's
  * `agent_tab_transcript` read names it by, never a model (the backend picks
- * the Suggestions role itself). The Chat composer (`TerminalReaderView`) and
+ * the Suggestions role itself). The Chat composer (`ReaderComposer`) and
  * steering's prompt box (`SteeringPromptOverlay`) show what it gives in the
  * slot Claude's own suggestion takes, so Tab / → take it unchanged. While a
  * prompt is typed there, `usePromptComplete` asks the same command how it

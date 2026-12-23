@@ -33,9 +33,6 @@ export function useReaderFileList({ filesOffered, linksOffered, shownTranscript,
   readerInbox: ReturnType<typeof useReaderInbox>;
   onFilesKnown?: (has: boolean) => void;
 }) {
-  // The Files tab's list, newest mention first. Scanned once per conversation
-  // or link change, not on every live-screen render (each settled write of
-  // the pane re-renders the Reader).
   // Every shell command the conversation on screen ran (`shellsRun`, oldest
   // first). A cleared conversation still being read keeps only the new chat's.
   const levelShells = useMemo(() => {
@@ -45,6 +42,9 @@ export function useReaderFileList({ filesOffered, linksOffered, shownTranscript,
     const from = sinceClear[0]?.at;
     return from ? ran.filter((shell) => !!shell.at && shell.at >= from) : NO_SHELLS;
   }, [filesOffered, shownTranscript, sinceClear, openStep]);
+  // The Files tab's list, newest mention first. Scanned once per conversation
+  // or link change, not on every live-screen render (each settled write of
+  // the pane re-renders the Reader).
   const readerFiles = useMemo(() => {
     if (!filesOffered) return [];
     const found = new Map<string, FileEntry>();

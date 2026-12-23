@@ -74,7 +74,6 @@
   "src/components/projects/ProjectPill.tsx": 2725,
   "src/components/settings/OllamaPanel.tsx": 1598,
   "src/components/tabs/TabBar.tsx": 2545,
-  "src/components/terminal/TerminalReaderView.tsx": 4332,
   "src/components/terminal/TerminalView.tsx": 3070,
   "src/hooks/useSteering.ts": 2191,
   "src/lib/lessons.ts": 2225,
