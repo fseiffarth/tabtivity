@@ -1,0 +1,1006 @@
+import type { LinkOpenTarget } from "./browser";
+import type { PyMainVerdict } from "../lib/terminal/pythonMainCache";
+import type { AgentCron } from "../lib/agents/agentCron";
+import type { CursorPack } from "../lib/theme/cursorPacks";
+import { MOBILE_HOST_KEY } from "../lib/brand";
+import type { ViewerPref } from "./viewers";
+import type { AssistantSettings, CustomAgent, CustomEndpoint } from "./agents";
+import type { LocalRuntimeSetting } from "./localRuntimes";
+import type { CalendarViewKind } from "./calendar";
+import type { CornerStyle, ThemePreset, UiStyle } from "./appearance";
+
+export interface GlobalAppEntry {
+  exec: string;
+  visible: boolean;
+  [key: string]: unknown;
+}
+
+/**
+ * A serializable keyboard chord (Group L / #62). Mirrors the Rust `ChordDescriptor`
+ * and `src/lib/shortcuts/shortcuts.ts`'s `ChordDescriptor`. `key` is a normalized
+ * `KeyboardEvent.key`; modifier flags default to false when absent.
+ */
+export interface KeyboardChord {
+  key: string;
+  ctrl?: boolean;
+  shift?: boolean;
+  alt?: boolean;
+  meta?: boolean;
+  altGr?: boolean;
+}
+
+/** The views of the shared file viewer's switcher (`ProjectFilesView`), named
+ *  here because the side panel persists its last one in `Settings`. */
+export type FilesPanelView =
+  | "files"
+  | "windows"
+  | "git"
+  | "agents"
+  | "orange"
+  | "sessions"
+  | "archive"
+  | "jobs"
+  | "remarks"
+  | "todo"
+  | "clis";
+
+export interface Settings {
+  /** The file's revision (headless owner plan, H1): every write moves it, and
+   * the whole-document `save_settings` fallback is refused when the file moved
+   * on since this object was loaded. `patch_settings` never needs it. */
+  rev?: number;
+  debug?: boolean;
+  [MOBILE_HOST_KEY]?: {
+    enabled: boolean;
+    display_name?: string;
+    port?: number;
+    serve_origin?: string;
+    /** A paired phone may mark read/unread and star. Unset is off. */
+    mail_actions?: boolean;
+    /** A paired phone may read mail at all. Unset is ON (what pairing always
+     * meant); an explicit false hides accounts, folders and bodies. */
+    mail_read?: boolean;
+    /** A paired phone may send a plain-text reply whose recipient the desktop
+     * derives from the original. Unset is off; independent of `mail_actions`. */
+    mail_reply?: boolean;
+    /** A paired phone may reach the root console's tabs. Unset is off; the
+     * sidecar also holds it closed while root-agent writes are not staged
+     * behind the fence (`docs/context/root_console.md`, "On the phone"). */
+    root_access?: boolean;
+    /** A paired phone may browse and read (never change) its Mobile projects'
+     * files. Unset is off; read by the sidecar per request. */
+    project_files?: boolean;
+    /** A paired phone may add new files to a plain folder of its Mobile
+     * projects ("Upload here"; never overwrites, no dot folders). Unset is off;
+     * only in effect while `project_files` is on too. Read by the sidecar per
+     * request. */
+    project_uploads?: boolean;
+    /** A paired phone may resolve a remote project's diverged files from its
+     * Diverged list (take a side, upload a new file, complete a deletion).
+     * Unset is off; only in effect while `project_files` is on too. Read by
+     * the sidecar per request. */
+    project_sync?: boolean;
+    /** A paired phone's PDF reader may write remarks and highlights into a
+     * project PDF (Annotate; appended, never over a file changed since it was
+     * read). Unset is off; only in effect while `project_files` is on too. Read
+     * by the sidecar per request. */
+    project_remarks?: boolean;
+    /** Quitting Tabtivity leaves the Mobile host running (headless owner). Unset
+     * is off; read by the quit path. */
+    stay_after_quit?: boolean;
+    /** Serve the desktop app to a browser on this machine (hosted plan P2,
+     * Settings → Mobile → Browser access). Unset is off; loopback only; read
+     * by the sidecar at start. */
+    browser_client?: boolean;
+    /** Paired phones may see and open shell tabs at all; each phone's own
+     * switch (its device record's `shell_tabs`) must allow it too. Unset is
+     * off (the phone is agents-only); read by the sidecar per catalog load
+     * and repeated by the desktop bridge. */
+    shell_tabs?: boolean;
+    /** A paired phone may list and attach this desktop's clipboard image and
+     * newest screenshots, downloads and pictures (+ → Desktop). Unset is off;
+     * read by the sidecar per request and repeated by the window's commands. */
+    desktop_images?: boolean;
+    /** A paired phone may list the Ollama models installed here and load or
+     * unload them (never download or delete). Unset is on; an explicit false
+     * closes the routes. Read by the sidecar per request and repeated by the
+     * desktop bridge (`lib/mobileLocalModels`). */
+    local_models?: boolean;
+    /** A paired phone may use the chat assistant. Unset is ON; an explicit
+     * false closes it. Only in effect while the experimental `assistant` flag
+     * is on. Read by the sidecar per catalog load and repeated by the desktop
+     * bridge. Every writer of this block must carry it (a settings patch is
+     * shallow: a block that omits it drops it). */
+    assistant_access?: boolean;
+    /** The paired phones that may use the chat assistant, as a project's or
+     * box's list (device ids). Absent is every phone, also those paired later;
+     * an empty list, none. Narrows `assistant_access`, never opens it. Carried
+     * by every writer of this block, like `assistant_access`. */
+    assistant_devices?: string[];
+    /** The paired phones that may open the root console (device ids). Unlike
+     * every other list this one is opt-in: absent or empty is no phone, so a
+     * phone paired later starts off root. Narrows `root_access`, never opens
+     * it. Carried by every writer of this block, like `assistant_devices`. */
+    root_devices?: string[];
+    /** The other desktops' phone-host origins (same tailnet,
+     * `https://<machine>.<tailnet>.ts.net[:port]`) whose phone app may frame
+     * this desktop's phone UI and be framed by it
+     * (`docs/phone_multi_desktop_plan.md`). The sidecar re-validates every
+     * entry per request and drops a bad one. Carried by every writer of this
+     * block, like `root_devices`. */
+    linked_desktops?: string[];
+  };
+  /** Show Tabtivity Mobile's host-connection control in the desktop header. This
+   * defaults to on when Mobile itself is enabled; an explicit false hides it. */
+  mobile_indicator?: boolean;
+  /** Server mode only (hosted plan §6.7): the features this user switched off
+   * for themselves (`"mail"`, `"calendar"`, `"todo"`). Ignored on the desktop. */
+  disabled_features?: string[];
+  /** Is the header's machine-state cluster (connection, battery, Mobile, VPN,
+   * Machines, CPU/RAM/GPU) expanded into the bar? Unset means collapsed to a
+   * single summary lamp; anything non-nominal shows itself regardless. */
+  header_status_expanded?: boolean;
+  /** Keep the top bar in the layout in the window's fullscreen mode instead of
+   * auto-hiding it at the screen edge. Unset means auto-hide. */
+  header_fullscreen_pinned?: boolean;
+  /** Top-bar placement overrides by item id (`lib/headerPins`): `true` keeps the
+   * item in the bar while the chevron is collapsed, `false` folds it behind the
+   * chevron. An id that is absent follows the built-in default. */
+  header_pins?: Record<string, boolean>;
+  /** The header's Mobile setup guide has been opened once; from then on the
+   * dimmed phone icon folds like any readout (`lib/headerPins`). */
+  mobile_setup_seen?: boolean;
+  /** Top-bar item ids in the order the user dragged them (`lib/headerPins`).
+   * An id that is absent keeps its built-in place after the listed ones. */
+  header_order?: string[];
+  /** Project ids kept off the "All projects" strip (`lib/projects/barHidden`).
+   *  Still open, still in their boxes' slices and in search. */
+  bar_hidden_projects?: string[];
+  /** Box ids whose members are kept off the "All projects" strip. */
+  bar_hidden_boxes?: string[];
+  /** Hide mode: the "All projects" strip shows only the project in scope
+   *  (`lib/projects/barHidden`). Absent = off. */
+  bar_solo?: boolean;
+  /** Default printer per network, keyed by `networkKey()` in
+   *  `lib/window/printerNetworkDefaults`. Joining a keyed network makes that
+   *  printer the user's default. Unset/empty → nothing is ever switched. */
+  printer_network_defaults?: Record<string, { printer: string; label: string }>;
+  /** The default (first) host of Settings → Git Hosting, kept for older
+   *  builds; the list itself is `git_hosts`, edited through `lib/gitHosts`.
+   *  Tokens never reach the renderer. */
+  git_profile_url?: string;
+  git_hosts?: string[];
+  color_scheme?: string;
+  /** UI language for Tabtivity's interface. Unset/unknown falls back to English.
+   *  Applied live via `lib/i18n` (`applyLanguage`); the backend round-trips it. */
+  language?: "en" | "de" | "es" | "fr" | "it";
+  /** App-wide clock: `true` = 24-hour, `false` = 12-hour AM/PM. **Unset is not
+   *  `false`** — it means "not chosen", and the clock then follows the OS's
+   *  12/24-hour setting (`lib/osClock`), or `language` when the OS has no
+   *  opinion. Read through `lib/timeFormat`'s `useUse24h()`, never off
+   *  `settings` directly, or the default is what gets missed. */
+  time_format_24h?: boolean;
+  /** The MAIN window's UI zoom factor (helps on high-DPI/4K monitors). `1` (or
+   *  unset) is 100% — the default look; applied as the webview's native zoom.
+   *  Clamped to [0.5, 3]. Zoom is **per window**: a detached popout persists its
+   *  own zoom on its layout entry (see `DetachedGroup.zoom`), not here. */
+  ui_zoom?: number;
+  /** Custom accent color (`#rrggbb`) overriding the active theme's `--accent`
+   *  across every theme; unset = the theme's own. Applied as inline root CSS
+   *  vars by `stores/settings.applyAccent` — the hover/active/pill tokens all
+   *  derive from `--accent`, so one override recolors them together. */
+  ui_accent?: string;
+  /** Corner style override: `"square"` or `"rounded"`; unset = the active
+   *  theme's own radius tokens. Applied by `stores/settings.applyCorners`. */
+  ui_corners?: CornerStyle;
+  /** The interface (`docs/context/lantern_ui.md`): unset or `"classic"` = the
+   *  Classic UI, `"lantern"` = Lantern. Applied as `data-ui` on `<html>` by
+   *  `stores/settings.applyUiStyle`; read in components through `useUiStyle()`. */
+  ui_style?: UiStyle;
+  /** Lantern's "Calm motion" switch; unset = off. `useLanternCalm()` folds in
+   *  `prefers-reduced-motion` and the CPU paint path as well. */
+  lantern_calm?: boolean;
+  /** Custom mouse-cursor pack (`lib/theme/cursorPacks`); unset = the system cursors.
+   *  Applied by `stores/settings.applyCursor`, which draws the art from the
+   *  LIVE theme — so the pointer follows the theme, the custom accent and the
+   *  Theme Customizer's token overrides rather than being a fixed asset.
+   *  Round-trips through the backend's `extra` catch-all — no Rust field
+   *  needed, like `ui_theme_vars`.
+   *
+   *  `null`, not `undefined`, is how the pack is switched back OFF: a patch
+   *  crosses the IPC as JSON, which drops an `undefined` property outright, so
+   *  the key would simply not be in the patch and the stored pack would stand
+   *  (`ollama_models_path` clears itself the same way). */
+  ui_cursor?: CursorPack | null;
+  /** Per-token color overrides from the Theme Customizer, keyed by CSS custom
+   *  property (`{"--bg-panel": "#101820"}`). Only the `lib/theme/themeTokens` catalog
+   *  names, holding `#rrggbb`/`#rrggbbaa`, are honoured — see
+   *  `stores/settings.normalizeThemeVars`, which is what stands between a
+   *  hand-edited settings.json and an arbitrary inline-CSS write. Cross-theme
+   *  like `ui_accent`, and applied after it, so a hand-picked `--accent-hover`
+   *  beats the one derived from the accent. Round-trips through the backend's
+   *  `extra` catch-all — no Rust field needed. */
+  ui_theme_vars?: Record<string, string>;
+  /** Saved looks from the Theme Customizer: the whole appearance — base theme,
+   *  accent, per-token overrides and corner style — under a name, so a palette
+   *  you built can be put away and brought back instead of being the one thing
+   *  the app can hold at a time. Validated on read the way `ui_theme_vars` is
+   *  (`stores/settings.normalizeThemePresets`), since a stored preset reaches
+   *  the root style the moment it is loaded. Round-trips through the backend's
+   *  `extra` catch-all — no Rust field needed. */
+  ui_theme_presets?: ThemePreset[];
+  /** Calendar: first column of the week — `0` = Sunday, `1` = Monday (default). */
+  calendar_week_start?: 0 | 1;
+  /** Calendar: the view a fresh calendar tab opens on. Default `"month"`. */
+  calendar_default_view?: CalendarViewKind;
+  /** **Retired** — the calendar-only 24-hour switch, superseded by the app-wide
+   *  `time_format_24h`. Nothing writes it; `lib/timeFormat.ts` reads it once as
+   *  a fallback so a user who had set it keeps that clock everywhere. */
+  calendar_time_format_24h?: boolean;
+  /** Calendar: first/last hour the day and week grids scroll to. Default 8/20. */
+  calendar_day_start_hour?: number;
+  calendar_day_end_hour?: number;
+  /** Calendar: minutes-before reminder pre-filled on a new event. `0` = none. */
+  calendar_default_reminder_minutes?: number;
+  /** Calendar: put a 📅 button in the header that opens the calendar overlay,
+   *  badged with the events left today. Default true (absent → shown). The twin of the header's
+   *  mail button, with no experimental gate above it — the calendar is a shipped
+   *  feature and reads nothing off the network. */
+  calendar_global_app?: boolean;
+  /** To-do board: put a ☑ button in the header that opens the global todo board
+   *  overlay, badged with what is due today. Default true (absent → shown).
+   *
+   *  A plain setting rather than an experimental flag, for `calendar_global_app`'s
+   *  reasons: the board reads one already-shipped local file (`calendar.json` —
+   *  its cards *are* the calendar's tasks) and reaches no network. Its one
+   *  network-adjacent half, the urgent-mail rail, is already gated by
+   *  `mail_client`, so a second experimental flag would gate the same thing twice
+   *  — and an experimental flag used to mean "on in debug", which would have put
+   *  a third header button in every developer's window unasked. */
+  todo_board?: boolean;
+  /** Root console: whether Tabtivity serves its own MCP tools to root agents
+   *  (`services::root_mcp`). **Default true** — absent means on. Off hands new
+   *  root agents no endpoint and refuses the ones already holding the token. */
+  root_mcp?: boolean;
+  schedule_mcp?: boolean;
+  /** Agent-requested pushes (`services::git_push_mcp`). Absent means off. */
+  git_push_mcp?: boolean;
+  /** The read-only "Ask Tabtivity" help MCP (`tabtivity-help`) in local agent tabs.
+   *  **Default true** — absent means on. Switched in the intro wizard. */
+  help_mcp?: boolean;
+  /** Self-only cockpit tools for eligible local agent tabs. Absent = on. */
+  cockpit_mcp?: boolean;
+  /** The markup questions MCP (`services::markup_mcp`, `markup_ask`) in local
+   *  project-agent tabs. **Default true** — absent means on. */
+  markup_mcp?: boolean;
+  /** The print requests MCP (`services::print_mcp`, `print_request`) in local
+   *  project-agent tabs; every print waits for the user's Approve.
+   *  **Default true** — absent means on. */
+  print_mcp?: boolean;
+  /** Tab messaging (`services::tabs_mcp`, `tabs_list`/`tabs_send`/`tabs_inbox`)
+   *  between the local agent tabs of one project. **Default true** — absent
+   *  means on. */
+  tabs_mcp?: boolean;
+  root_mcp_review?: "all" | "destructive" | "off";
+  /** Root console: serve the MCP tools to local-model tabs only. Absent means
+   *  off. On, cloud agent CLIs get no endpoint and running ones are refused. */
+  root_mcp_local_only?: boolean;
+  /** Root console: serve the MCP endpoint's mail tools. Absent means **off** —
+   *  switched on separately from `root_mcp`, and above every per-account
+   *  `agent_access`. */
+  root_mcp_mail?: boolean;
+  /** Root console: keep the mail tools to local-model tabs. Absent means off.
+   *  On, cloud agent CLIs are neither listed nor served a mail tool and a
+   *  contained reader is refused; the rest of the tools are untouched. */
+  root_mcp_mail_local_only?: boolean;
+  /** Root console: a local-model tab may read the mails shared with agents —
+   *  marked messages only, and only while Ollama is loopback. Absent means off. */
+  root_mcp_mail_local_read?: boolean;
+  /** Side panel: the **Alerts** group in the file viewer — urgent mail, the
+   *  calendar entries about to start, and the to-do cards whose due date is here
+   *  or past, merged into one time-ordered strip. **Default true.**
+   *
+   *  A plain setting rather than an experimental flag, for `todo_board`'s
+   *  reasons: everything it shows is already on screen somewhere else, it reads
+   *  the two stores that already own that data (`calendar.json`'s events and
+   *  tasks, the local mail priority index) and it opens no socket of its own.
+   *
+   *  **This flag IS the group's visibility**, not a preference sitting above a
+   *  separate shown/hidden state, and that is what makes the default safe to
+   *  invert: the toolbar's 🔔 writes this key, so closing the group persists and
+   *  survives a relaunch instead of coming back at the next remount — and this
+   *  viewer is mounted many times over at once (the side panel, every Files
+   *  tab, every subwindow's docked column, every popout), so a per-surface flag
+   *  would have to be dismissed once per surface. The button is deliberately
+   *  rendered whether or not the group is on: it is the way back, and gating it
+   *  on the same key would make the × a one-way door.
+   *
+   *  Turning it off is therefore a real off — `useAlertsFeed` returns before
+   *  every read, arms no timer and collapses its store selectors to frozen
+   *  empties, so a hidden group costs nothing at all.
+   *
+   *  The mail half is additionally gated by the existing `mail_client`
+   *  experimental flag, checked *before* the read (opening the mail store
+   *  creates the mail database — the rule `TodoMailRail` already follows). With
+   *  mail off the group is not withdrawn: it still shows calendar entries and
+   *  to-dos, which are the two sources that cost nothing but a local file. */
+  files_alerts?: boolean;
+  /** Alerts group: how many days ahead an event/task may be to still show.
+   *  Default 7 (`lib/alerts`' `DEFAULT_LOOKAHEAD_DAYS`). A short window is what
+   *  keeps the strip an alert rather than an agenda. */
+  files_alerts_days?: number;
+  /** Alerts group: per-source opt-outs. **All default on when the group is on** —
+   *  an absent key means "show it", so an existing settings file never has to be
+   *  migrated to see a source, and turning the master switch on gives the
+   *  complete picture rather than an empty strip that has to be configured. */
+  files_alerts_sources?: { mail?: boolean; events?: boolean; tasks?: boolean };
+  /** Alerts group: the `AlertItem.id`s the user muted from a row's 🔕 (newest
+   *  last, bounded by `lib/alerts`' `MAX_MUTED_ALERTS`). Here rather than in the
+   *  component because the file viewer is mounted many times over at once — a
+   *  per-surface mute would have to be repeated once per surface — and because a
+   *  mute that came back at the next launch would be a control that doesn't
+   *  work. It hides a row and nothing else: the mail stays marked, the card
+   *  stays due, and the group's reveal (🔕 N) is how a mute is taken back. */
+  files_alerts_muted?: string[];
+  /** Mail: the experimental gate for the embedded mail client. Read through
+   *  `lib/experimental` — unset is off, but on a profile not yet marked
+   *  `experimental_explicit` it still follows Debug mode.
+   *
+   *  The ONE mail switch. It turns on the header's ✉ button and the overlay
+   *  behind it, which since the mail tab was retired is the whole client; the old
+   *  `mail_global_app` sub-toggle is gone, because a switch that hides the only
+   *  surface while leaving the feature "on" has nothing to mean. */
+  mail_client?: boolean;
+  /** Mail: the account the mail overlay opens on. Falls back to the first. */
+  mail_default_account?: string;
+  /** Mail: minutes between automatic checks. **Unset/0 = never**, which is the
+   *  default and the reason the store's "nothing connects on its own" rule still
+   *  holds: only an explicit opt-in here starts a timer, and only while the
+   *  header's mail button is on (`MailIndicator` owns it). */
+  mail_check_interval_min?: number;
+  /** Mail: load remote images without asking. **Default false, and it should
+   *  stay that way** — loading them tells the sender the message was opened. */
+  mail_show_remote_images?: boolean;
+  /** Mail: raise an OS notification for new inbox mail. Default true. */
+  mail_notify_new?: boolean;
+  /** Browser: the experimental gate for the in-app browser (#61). Read through
+   *  `lib/experimental` — unset is off, but on a profile not yet marked
+   *  `experimental_explicit` it still follows Debug mode. */
+  web_browser?: boolean;
+  /** Browser: where a fresh browser tab opens. **Empty/unset is the built-in
+   *  start page, not a remote request** — a home page that fires on every new
+   *  tab is an outbound request nobody asked for. */
+  browser_home_url?: string;
+  /** Browser: non-URL address-bar text becomes this, with `%s` replaced by the
+   *  percent-encoded text. Clearable — with no template, text that is not a URL
+   *  is refused rather than sent to a third party. */
+  browser_search_template?: string;
+  /** Browser: where clicked links open (#33). Default `"external"`, chosen
+   *  deliberately — the user's real browser has their logins, their extensions
+   *  and their password manager, and an experimental in-app engine should not
+   *  silently start receiving their links. See `lib/linkTarget`. */
+  browser_link_target?: LinkOpenTarget;
+  /** Browser: a restored tab loads its page at launch instead of showing the
+   *  resume card. **Default false** — restoring N tabs would otherwise be N
+   *  automatic outbound requests before the user has looked at the screen. */
+  browser_restore_navigate?: boolean;
+  /** Browser: whether the hardened **live-page window** may be opened at all.
+   *
+   *  **Default false, and off in debug mode too** — deliberately not read through
+   *  `useExperimental`, whose unmarked-profile rule follows Debug mode.
+   *  Reader mode needs no such switch: it runs no JavaScript and its bytes are
+   *  sanitized in Rust. A live page runs the real web page, and two of its holes
+   *  cannot be closed from app code — it can reach a service on this machine via
+   *  any hostname that resolves to loopback, and `ws://` reaches one regardless
+   *  because a WebSocket is not a navigation and has no CORS. The backend refuses
+   *  `browser_open_live` without this, so the hidden control is the courtesy and
+   *  not the boundary. */
+  browser_live_pages?: boolean;
+  /** The agent Tabtivity picks on its own when a feature needs exactly one and the
+   *  user hasn't chosen per-instance — an agent id/cmd from `AGENT_ITEMS`
+   *  (`"claude"`, `"codex"`, …). Set from the 🧠 menu's Agents section; every
+   *  reader falls back to `"claude"` when unset. */
+  default_agent_cmd?: string;
+  /** Desktop PDF viewer Mark up prompts (`docs/done/pdf_markup_rounds_plan.md` §2.8):
+   *  the Submit's instruction and the **Make these changes** follow-up;
+   *  unset/blank = the defaults. */
+  pdf_markup_instruction?: string;
+  pdf_markup_apply?: string;
+  /** How often a Submit lets the agent stop to ask about the marks, 0 (about
+   *  every mark) … 4 (never); unset = the default stop (`DEFAULT_PDF_MARKUP_ASK`). */
+  pdf_markup_ask?: number;
+  /** A marked PDF that changes on disk loads under the marks on its own;
+   *  unset = on, `false` waits for **Reload PDF**. */
+  pdf_markup_auto_reload?: boolean;
+  /** Subagent mode: each Submit asks the tab's agent to hand the round to a
+   *  new subagent (`markupForSubagent`); unset = off. */
+  pdf_markup_subagents?: boolean;
+  /** **Apply marks directly** (`docs/done/pdf_markup_direct_apply_plan.md`): a
+   *  Submit asks for an `apply` round backed by an undo snapshot; unset = on,
+   *  `false` = the agent lists the changes first (**Make these changes**). */
+  pdf_markup_direct?: boolean;
+  /** Built-in agent registry ids shown without searching in the compact Agents
+   *  group of the + tab menu. Set by the 🧠 menu's “+ tab” chips; a CLI installed
+   *  while the app runs joins it (`noteInstalledAgents`). Unset keeps the familiar
+   *  Claude/Codex/Gemini quick picks; an empty array is a deliberate choice to
+   *  show agents only after searching. */
+  compact_tab_agents?: string[];
+  /** Built-in agent registry ids the root console's + menus offer, set by the
+   *  🧠 menu's "Root" chips. Opt-in: unset or empty offers none there (root
+   *  agents get the root MCP tools). */
+  root_agents?: string[];
+  /** Agent CLI binaries given the root MCP tools in the root console, set by
+   *  the 🧠 menu's "MCP" chips (Root = may run there, MCP = runs there with the
+   *  tools). Unset falls back to `root_agents`. Read at spawn by the backend. */
+  root_mcp_agents?: string[];
+  /** Local (Ollama) model names switched OFF for the root console by the 🧠
+   *  menu's "Root" chips. Opt-out: unset means every model is offered there. */
+  root_excluded_models?: string[];
+  /** Local (Ollama) model names given the root MCP tools by the 🧠 menu's
+   *  "MCP" chips. Opt-in: other local-model tabs get no MCP tools. Read at
+   *  spawn by the backend (`services::root_mcp`). */
+  ollama_mcp_models?: string[];
+  /** Prefix chips per agent command for the side panel's agent composer; unset
+   *  falls back to `lib/agents/agentPrefaces`' defaults, `[]` means none. */
+  agent_preface_commands?: Record<string, string[]>;
+  /** Model names per agent command, typed as that CLI's own `/model <name>`. */
+  agent_models?: Record<string, string[]>;
+  /** Native startup choices per CLI binary, applied to new agent sessions. */
+  agent_launch_defaults?: Record<string, { model?: string; effort?: string }>;
+  /** The agent a prompt-chart draft aimed at "New agent tab" launches (the
+   *  bare command, `"claude"`); unset falls back to `default_agent_cmd`. Set
+   *  from the chart's own toolbar. Rides in the backend's `extra` catch-all. */
+  prompt_chart_agent?: string;
+  /** The model that new tab is told to use, typed as the agent's own `/model`
+   *  ahead of the prompt; unset or empty leaves the agent's default. */
+  prompt_chart_model?: string;
+  /** User-defined custom agents offered in the add-tab menu's Agents group,
+   *  added/removed from the "＋ Add agent…" dialog. Round-trips through the
+   *  backend settings `extra` catch-all — no Rust field needed. See CustomAgent. */
+  custom_agents?: CustomAgent[];
+  /** Built-in agent ids (the `cmd` in `AGENT_ITEMS`, e.g. `"codex"`) the user has
+   *  turned off in "Manage Agents" despite being installed — hidden from every
+   *  tab-choice menu (add-tab Agents group, Local Model drivers) without
+   *  uninstalling the CLI. Round-trips through the backend settings `extra`
+   *  catch-all — no Rust field needed. Unset/empty = nothing hidden. */
+  disabled_agents?: string[];
+  /** Agent CLI registry ids that get their provider's stored API key at spawn
+   *  (backend `services::agent_api_keys`), set by Manage CLIs → API keys.
+   *  Opt-in: unset or empty hands no key to any CLI. Never a key itself. */
+  agent_api_key_clis?: string[];
+  /** An older build's monthly limit in US dollars per provider id: kept as
+   *  written and shown as a hint only (#2389). */
+  agent_api_limits?: Record<string, number>;
+  /** Monthly limit in billed tokens per provider id (`anthropic`, `gemini`)
+   *  for the stored API keys (backend `services::api_usage`), enforced by the
+   *  API proxy. Saving a key requires one. */
+  agent_api_token_limits?: Record<string, number>;
+  /** Custom OpenAI-compatible endpoints for OpenCode (`custom-<slot>` in
+   *  `agent_api_token_limits`), written only by the add/remove/refresh
+   *  commands (`agent_api_custom_endpoint_*`): a settings patch cannot change
+   *  them. Never a key. */
+  agent_api_custom_endpoints?: CustomEndpoint[];
+  /** Local-model runtimes besides Ollama (Ollama is implicit, never listed).
+   *  Written by `add_local_runtime`/`remove_local_runtime`; read through
+   *  `list_local_runtimes`, which validates every entry. An entry may be of a
+   *  kind or shape this build does not know: never read it from here. */
+  local_runtimes?: LocalRuntimeSetting[];
+  /** The order of the Agents group's rows, which is the order Ctrl+1–9 number
+   *  them: row keys (a built-in's command, `"claude"`; a custom agent's
+   *  `"custom:<id>"`). Set by Manage CLIs' ↑/↓. Unset = the default agent
+   *  first, then menu order (`agentShortcutSlots`); keys it lacks follow the
+   *  ones it names. Round-trips through the backend settings `extra`. */
+  agent_order?: string[];
+  /** New agent tabs take the name of their first prompt (`lib/agents/autoTabName`).
+   *  Unset = on; only an explicit `false` turns it off. Round-trips through the
+   *  backend settings `extra`. */
+  agent_tab_auto_name?: boolean;
+  /** The scheduled agent warm-up (Manage CLIs → Scheduled warm-up): at each
+   *  configured local time, one short message is sent to that agent (in its
+   *  one-shot print mode), so its usage window starts *then* rather than
+   *  whenever the first real prompt happens to be typed. A global time list with per-agent
+   *  participation and per-agent overrides; read through `lib/agents/agentCron.ts`,
+   *  which is also where the semantics of every field live. Round-trips through
+   *  the backend settings `extra` catch-all — no Rust field needed, since
+   *  nothing in the backend reads it. Unset = nothing scheduled. */
+  agent_cron?: AgentCron;
+  /** The default local (Ollama) model. Used by any task without its own
+   *  per-task assignment in `ollama_roles`, and as the legacy "active model".
+   *  Chosen in the 🧠 menu (click a loaded model's name). Unset = none. */
+  ollama_model?: string;
+  /** Where the Ollama server is, when it is not the default `127.0.0.1:11434` —
+   *  a different port (a container publishing 11435, a second server) or, with
+   *  {@link ollama_allow_remote_host}, another machine. Accepts `host:port`, a
+   *  bare `host`, a bare `:port` or port, and an `http://` prefix; `https://` is
+   *  **refused**, because the backend transport is plaintext HTTP/1.0 over a raw
+   *  socket and downgrading a URL written as TLS would put prompts in the clear.
+   *  There is no UI for it yet — it is edited in `settings.json` (group S #201a,
+   *  which made it do something; it was declared and read by nothing for years).
+   *  Unset = the default. */
+  ollama_host?: string;
+  /** Permit {@link ollama_host} to name a machine that is not this one.
+   *  **Default false**, and separate from the host itself because the two are
+   *  different decisions: another *port* is still local inference, another
+   *  *host* means every prompt and every file an agent reads leaves this
+   *  machine — the opposite of what the local-model feature is for. Judged on
+   *  the literal that was typed, never on what it resolves to. */
+  ollama_allow_remote_host?: boolean;
+  /** The uid of the account that runs the loopback Ollama, when it is not
+   *  this account, root or a system account (those pass already). Set it in
+   *  settings.json; a listener owned by anyone else is refused. Linux only. */
+  ollama_listener_uid?: number;
+  /** Where Ollama saves the models it downloads — its `OLLAMA_MODELS`
+   *  directory. Unset/empty means Ollama's own default (`~/.ollama/models`, or a
+   *  system-service dir when one holds models). It reaches only a server Tabtivity
+   *  starts itself; a systemd-managed one is pointed at the same folder by the
+   *  Settings panel's one-click drop-in (`ollama_models_dir_plan`). */
+  ollama_models_path?: string | null;
+  /** Context window (tokens) for a server Tabtivity starts, as
+   *  `OLLAMA_CONTEXT_LENGTH`; `null` = automatic. Restart Ollama applies it. */
+  ollama_context_length?: number | null;
+  /** How long Ollama keeps a model loaded after its last request, as
+   *  `OLLAMA_KEEP_ALIVE`: `"30m"`, `"1h"` or `"-1"` (until unloaded); `null` =
+   *  Ollama's 5 minutes. A server Tabtivity starts gets it; a systemd service
+   *  through the drop-in `ollama_keep_alive_plan` offers. */
+  ollama_keep_alive?: string | null;
+  /** How Ollama stores context and cached prompts, as `OLLAMA_KV_CACHE_TYPE`
+   *  (with flash attention): `"q8_0"` or `"q4_0"`; `null` = Ollama's f16.
+   *  Applied like `ollama_keep_alive` (`ollama_kv_cache_plan`). */
+  ollama_kv_cache_type?: string | null;
+  /** Per-task local-model assignments (🧠 menu role chips). Maps a task key —
+   *  `"autocomplete"`, `"autocomplete_prose"`, `"tabs"` or `"mail"` —
+   *  to the model name that should serve it (`autocomplete_prose` covers plain
+   *  text, Markdown and TeX, and falls back to `autocomplete`), so several loaded models can run different jobs in parallel.
+   *  A task absent here falls back to `ollama_model`, then to any loaded model.
+   *  `"mail"` is written by the chip and **read by nothing yet**: the mail task it
+   *  names (importance scoring, summaries) is not built. It is offered ahead of
+   *  its consumer because the choice is the user's — which model may see their
+   *  mail — and is the kind of thing to have answered before the feature runs,
+   *  not after; the chip's tooltip says nothing reads it so far. */
+  ollama_roles?: Record<string, string>;
+  /** Whether the Suggestions model also completes a prompt while it is being
+   *  typed (`lib/agents/nextPrompt`, backend `agent_next_prompt` `complete`).
+   *  Unset is on; `false` leaves the turn-end suggestion alone. */
+  prompt_autocomplete?: boolean;
+  /** Missing provider retains Ollama; prose keeps its existing Ollama role. */
+  code_completion_provider?: "ollama" | "copilot";
+  /** The automatic autocomplete trigger's idle delay per provider, in ms; one
+   *  of 100/200/400/600/1200. Missing or another value: the default (200 for
+   *  both). Machine-wide, every tab of that provider. */
+  autocomplete_delay_ms?: { ollama?: number; copilot?: number };
+  /** Experimental entry point; this alone never authorizes cloud context. */
+  copilot_completion?: boolean;
+  /** Keep the Copilot language server's GitHub token in the OS keychain (one
+   *  entry per app account) so a restart signs in by itself. Off by default;
+   *  sign-out or switching it off deletes the entry. */
+  copilot_stay_signed_in?: boolean;
+  /** Tabtivity-owned consent, bound to both project id and canonical directory. */
+  completion_project_policies?: Record<string, {
+    directory: string;
+    /** Backend-owned SSH endpoint/root identity; absent for local consent. */
+    remote?: string;
+    copilot: boolean;
+    local_only: boolean;
+    /** Copilot also serves the project's text files (Markdown, LaTeX, plain text). */
+    copilot_text?: boolean;
+    [key: string]: unknown;
+  }>;
+  /** Hunspell dictionary code (e.g. `en_US`) for the editors' dictionary spell
+   *  check. Unset means the default — an installed English variant when there
+   *  is one. Machine-wide (the language you write in is not per project);
+   *  per-type enablement is `ViewerPref.spell_check`. */
+  spell_language?: string;
+  /** The **Mail AI (local)** global master switch (Group Q, #203–#208) —
+   *  "Allow Mail AI features", **default off**. The per-feature toggles now live
+   *  **per account** (`MailAiPrefs` in `types/mail`); this one global flag gates
+   *  them all. The AI path is loopback-only and stricter than
+   *  {@link ollama_allow_remote_host}: nothing about a message ever leaves this
+   *  machine. Read in the backend sync (it gates per-account autoclassify) and in
+   *  the UI via `lib/mail`'s `mailAiResolvable`. */
+  mail_ai_allow?: boolean;
+  /** Local models to load into memory when Tabtivity starts (🧠 menu "on start"
+   *  chip / Ollama settings). Loading is what makes a model *usable* without a
+   *  manual step, so a feature that wants one waiting — mail-importance scoring,
+   *  autocomplete — finds it warm at launch. Sequential, in list order. Unset or
+   *  empty = nothing is started. Round-trips through the backend's `extra`
+   *  catch-all — no Rust field needed. */
+  ollama_autoload_models?: string[];
+  /** Whether {@link ollama_autoload_models} is honoured while Energy Saver is
+   *  active. **Default false**: a resident model holds GPU/CPU memory and Ollama
+   *  keeps it warm, which is exactly what Energy Saver exists to stop. When it
+   *  suppresses a load the 🧠 menu says so and offers to load it anyway, rather
+   *  than leaving the models silently absent. Round-trips through `extra`. */
+  ollama_autoload_in_energy_saver?: boolean;
+  /** Python Run/Debug arguments (#py), the raw `sys.argv` string typed into the
+   *  Run button's right-click popover, keyed by the file's absolute path. Kept
+   *  per file (not per tab) so every viewer of the same script shares one set of
+   *  args, and here (global settings) so they survive closing the viewer and an
+   *  Tabtivity restart. Round-trips through the backend's `extra` catch-all — no Rust
+   *  field needed. An entry set to "" means "cleared" and is pruned. */
+  python_run_args?: Record<string, string>;
+  /** Cached "is this a runnable script" verdicts for `.py` files (#py), keyed by
+   *  absolute path — what gates the file tree's ▶ Run button. Each entry carries
+   *  the `(size, mtime)` it was computed from, so an edited file is re-read and an
+   *  untouched one never is, across viewer reopens and restarts alike. Persisted
+   *  here precisely because the check needs the file's *content*: on a remote
+   *  listing that is an SFTP round trip per file, which is why it used to be
+   *  skipped there (and ▶ wrongly shown on every `.py`). Bounded and pruned by
+   *  `lib/terminal/pythonMainCache`. Round-trips through the backend's `extra` catch-all —
+   *  no Rust field needed. */
+  python_main_scripts?: Record<string, PyMainVerdict>;
+  run_scripts_in_background?: boolean;
+  /** Show the untested pills throughout the desktop UI. Defaults to off. */
+  show_untested_tags?: boolean;
+  /** Header resource-monitor row toggles. Each defaults ON (undefined → shown).
+   *  Independent of `debug`; the pill is available in every build. */
+  show_cpu_usage?: boolean;
+  show_ram_usage?: boolean;
+  show_gpu_usage?: boolean;
+  /** Header clock: show seconds. Off by default (hh:mm only). */
+  show_clock_seconds?: boolean;
+  /** Settings → Voice (`lib/voice/desktopVoice`): the whisper model to
+   *  dictate with (unset: `small`), the speech language (`auto` / unset: the
+   *  UI language; `detect`: whisper guesses), headset mode (talking over the
+   *  voice interrupts it) and the hands-free pause in ms. Renderer-side only;
+   *  the backend round-trips them through its catch-all. `voice_rate` is the
+   *  read-aloud speed (a multiplier, unset: 1); `voice_read_aloud` and
+   *  `voice_hands_free_on` are the Chat chips' state — read answers aloud,
+   *  and the hands-free loop, which needs the experimental flag below too.
+   *  `voice_gpu`: whether speech may use the GPU (unset: yes);
+   *  `voice_natural`: read aloud with an installed natural (Piper) voice
+   *  rather than the OS voice (unset: yes). */
+  voice_model?: string;
+  voice_lang?: string;
+  /** The candidate languages `detect` picks among: app language codes, 1 to 5
+   *  (unset: the UI language and English). */
+  voice_detect_langs?: string[];
+  voice_gpu?: boolean;
+  voice_headset?: boolean;
+  voice_pause_ms?: number;
+  voice_rate?: number;
+  voice_natural?: boolean;
+  voice_read_aloud?: boolean;
+  voice_hands_free_on?: boolean;
+  /** EXPERIMENTAL: the Chat's hands-free loop (`ReaderVoice`). */
+  voice_hands_free?: boolean;
+  /** EXPERIMENTAL: per-turn checkpoints of an agent tab's folder (`lib/agents/checkpoints`). */
+  turn_checkpoints?: boolean;
+  /** EXPERIMENTAL: Claude's trace spans as a second, separate token source in the
+   *  recap (`services::claude_otel`, `docs/claude_otel_tokens_plan.md`). */
+  claude_otel_tokens?: boolean;
+  /** EXPERIMENTAL: the local-model runtimes besides Ollama (llama.cpp, LM Studio,
+   *  Lemonade, oMLX, OpenAI-compatible, vLLM on a machine). Off hides every way in
+   *  (`lib/agents/otherRuntimes`); saved runtimes and tabs open on one stay. */
+  other_runtimes?: boolean;
+  /** When true (the default), Claude agent tabs are spawned with `--remote-control`
+   *  so the running session can be monitored/steered from the Claude app/web. Only
+   *  Claude supports this flag; other agents ignore the setting. */
+  agent_remote_control?: boolean;
+  /** Round-trip only: the fence used to be switchable. It is the only mode
+   *  now (`services::agent_fence`); the backend never reads this. */
+  agent_fence?: boolean;
+  /** Extra host toolchain/config paths exposed read-only inside the fence.
+   * Unset uses the backend defaults; an explicit empty list exposes none. */
+  agent_fence_paths?: string[];
+  /** Opt-in access to Cargo registry credential files in exposed toolchains. */
+  agent_fence_cargo_credentials?: boolean;
+  /** Accepted once: agents on a platform with no fence (Windows) run with the
+   *  user's full rights. Backend-enforced (`agent_fence::platform_accepted`). */
+  agent_fence_platform_accepted?: boolean;
+  /** The AI switch (edge rail ⏻, `lib/aiSwitch.ts`): `true` stops every new
+   *  AI use machine-wide. Backend-enforced (`services::ai_switch`). */
+  ai_off?: boolean;
+  /** With `ai_off`: the instant (Unix ms) AI is on again by itself; unset or
+   *  `null` means off until switched back on. */
+  ai_off_until?: number | null;
+  /** The privacy curtain (`lib/window/privacyCurtain`): while a PDF or deck is
+   *  presented, cover the other app windows. Unset → on. */
+  privacy_curtain_on_present?: boolean;
+  /** A fenced root-console agent sees every project, box folder and remote
+   *  mirror read-only (default off: a widening). The mail `attach` argument
+   *  needs it; recorded per root tab at spawn. */
+  root_fence_projects_readable?: boolean;
+  /** When true (the default), the usage recap opens by itself on the first launch
+   *  of each day. Turning it off stops the popup, not the counting — the recap
+   *  stays reachable from Settings. */
+  daily_stats_recap?: boolean;
+  /** When true (the default; absent = on), the app looks up the CLIs' and Ollama's
+   *  newest releases once a day by itself. Off: only a click in Manage CLIs or the
+   *  Ollama row asks. Read by the backend at every tick (Manage CLIs). */
+  daily_release_check?: boolean;
+  /** Remote Claude tabs are sent the saved long-lived token too (absent = on);
+   *  the host uses it only without its own login (`services::claude_token`). */
+  claude_token_remote?: boolean;
+  /** UTC date ("YYYY-MM-DD") the recap was last auto-shown, so it opens once a day
+   *  rather than once per window. Written by the recap host. */
+  daily_stats_last_shown?: string;
+  /** EXPERIMENTAL, default OFF. Gives a Python file in the code viewer its Run/Debug
+   *  buttons and the breakpoint gutter (#87). Off by default because Run *executes
+   *  the file* — one click away from an editor — so it is opt-in. Go-to-definition
+   *  is not gated: it reads, it never runs anything. */
+  python_run_debug?: boolean;
+  /** EXPERIMENTAL, default OFF. The native presenter ("deck",
+   *  `docs/deck_presenter_plan.md`): editable object layers over a base PDF, kept
+   *  in a `*.tabdeck.json` sidecar, plus the animate mode and the fullscreen
+   *  presenter. Gated because it is the largest single viewer surface in the app
+   *  and still moving — it registers a viewer, a file type, and a fullscreen mode. */
+  deck_presenter?: boolean;
+  /** EXPERIMENTAL, default OFF. Paint terminals with xterm's WebGL renderer (GPU
+   *  glyph atlas — the tier VS Code ships) instead of its DOM renderer. Opt-in
+   *  because it rides the GPU/driver path the DMABUF re-test failed on for this
+   *  class of machine (flicker, missing content, renderer crash —
+   *  `docs/typing_latency_plan.md` Step 4); a terminal whose WebGL fails, at load
+   *  or via runtime context loss, demotes itself back to the DOM renderer. */
+  terminal_webgl?: boolean;
+  /** EXPERIMENTAL, default OFF, Linux only. Start WebKitGTK with its DMA-BUF
+   *  (GPU) renderer on; read by the backend once at launch, so it applies after
+   *  a restart (`docs/done/gpu_compositing_plan.md`). Like `terminal_webgl`, never
+   *  carried by Debug mode. */
+  gpu_compositing?: boolean;
+  /** When a renderer crash on the GPU path turned `gpu_compositing` off (ISO
+   *  time, written by the backend). `GpuFallbackHost` asks once whether to turn
+   *  it back on; either answer clears it (`null`). */
+  gpu_compositing_fallback?: string | null;
+  /** EXPERIMENTAL, default OFF. The markdown relationship graph: adds a "Graph"
+   *  mode to the markdown viewer that crawls the viewed document's local-file
+   *  links (markdown targets recursively, everything else as a leaf) and renders
+   *  them as a clickable navigation map. Purely a frontend gate — the crawl rides
+   *  the same confined `read_file_text` every viewer read uses. */
+  md_graph?: boolean;
+  /** EXPERIMENTAL, default OFF. Project-wide per-file remarks in REMARKS.md. */
+  project_remarks?: boolean;
+  /** EXPERIMENTAL, default OFF. The chat assistant: chats in a scope of its
+   *  own that can search and read the web and see nothing else
+   *  (`docs/done/assistant_plan.md`). The backend reads the same flag
+   *  (`Settings::assistant_enabled`) and refuses its commands, the spawn and
+   *  the web lane while it is off. */
+  assistant?: boolean;
+  /** The assistant's options. Not `assistant`: that key is the flag's, and
+   *  `EXPERIMENTAL_FLAGS` are the `boolean | undefined` keys of `Settings`. */
+  assistant_settings?: AssistantSettings;
+  /** Marker (tab cost plan step 3): this profile's experimental flags are
+   *  explicit, so an unset one is off whatever `debug` says. Written once by
+   *  `migrateExperimentalOnce` (`lib/experimental`), together with an explicit
+   *  `true` for every flag Debug mode used to carry; absent means the profile
+   *  still follows the old rule (unset → `debug`). */
+  experimental_explicit?: boolean;
+  /** Persistent LOCAL (tmux) sessions (TODO #85): when true (the default on Unix),
+   *  a local project's shell/script tabs run inside a tmux session on the machine,
+   *  so a long run keeps going if Tabtivity crashes and the tab reattaches on restart.
+   *  `undefined`/`true` = on; `false` = off. On Windows it applies only with
+   *  `windows_session_host` on (agent tabs then run in the session host). */
+  persist_local_sessions?: boolean;
+  /** EXPERIMENTAL, default OFF, Windows only. Local agent tabs run in the native
+   *  session host (`docs/windows_session_host_plan.md`) so they outlive the
+   *  window and a phone can attach; needs `persist_local_sessions` on too. Read
+   *  through `lib/terminal/localSessions`. Never carried by Debug mode. */
+  windows_session_host?: boolean;
+  /** When true (the default), remote SSH/OpenVPN connections are made headlessly
+   *  in the background (Tabtivity handles the password transiently). When false, they
+   *  are launched as interactive terminal tabs in the Tabtivity root scope, so the
+   *  password is typed directly into the live terminal and Tabtivity never handles
+   *  it. Default ON (headless) preserves existing behaviour. */
+  connections_headless?: boolean;
+  /** Hosts marked **careful** — "this machine is shared and policed, keep
+   *  Tabtivity's background load off it" — keyed by canonical SSH target
+   *  (`lib/remote/machineSync`'s `targetKey`, i.e. `user@host:port`), because one login
+   *  node is simultaneously a primary `remote`, a worker and a global machine.
+   *  The value is the user's EXPLICIT answer; a target absent from the map is
+   *  **careful** — the default for every remote machine — which is why this is a
+   *  map and not a list: an explicit `false` ("this one is mine") must be
+   *  distinguishable from an unanswered host, or the default would keep
+   *  re-enabling itself. See `lib/remote/carefulHost.ts`. */
+  careful_hosts?: Record<string, boolean>;
+  /** Machines tagged **HPC** — a shared cluster login node — keyed by the same
+   *  SSH target as `careful_hosts`. Ticked on the login form and shown as a badge
+   *  on the machine's row in the Machines menu. Where `careful_hosts` governs how
+   *  much Tabtivity *looks at*, this governs what it *does*: a tagged host is careful
+   *  regardless, and its disk-usage scan, giant-folder census, background sync +
+   *  lockstep loops, silent auto-connect and unannounced login-node compute are
+   *  all gated behind it. See `lib/remote/hpc/hpcHost.ts`. */
+  hpc_hosts?: Record<string, boolean>;
+  /** Path of the stored `.ovpn` config brought up automatically **on launch** —
+   *  armed from the header's VPN menu, with no project behind it. Unset/null = no
+   *  tunnel starts by itself. Only one config can be armed: a tunnel reroutes the
+   *  whole machine, so two would fight over the routing. */
+  vpn_auto_connect?: string | null;
+  /** The `.ovpn` configs the user asked Tabtivity to remember the credentials of.
+   *  No secret here — those live in the OS keychain; this is the *intent*, kept
+   *  because a locked keychain answers every read like an empty one, so the
+   *  toggle and the connect path would otherwise read "nothing saved" over a
+   *  perfectly good saved credential (see `lib/keyring.ts`). */
+  vpn_saved_configs?: string[];
+  /** The `.ovpn` configs with **Keep connected** on (the VPN menu's switch). The
+   *  backend reads it at each connect and starts the tunnel with the options that
+   *  stop OpenVPN from ending itself on an idle, ping or session timer. Off by
+   *  default: it overrides what the VPN's operator asked the client to do. */
+  vpn_keep_connected?: string[];
+  /** When true, the header's OpenVPN indicator is shown. Default ON (unset →
+   *  shown); the first-run `RemoteFeaturesPrompt` or Settings switch it off. */
+  vpn_enabled?: boolean;
+  /** When true, the header's global-machines indicator is shown. Default ON,
+   *  like `vpn_enabled`. */
+  machines_enabled?: boolean;
+  /** True once the first-run "Using VPN or remote machines?" prompt has been
+   *  shown/answered, so it never re-asks automatically. */
+  remote_features_prompted?: boolean;
+  /** True once the launch-time "Keep running when closed?" question
+   *  (`mobile/StayAfterQuitPrompt`) has been shown, so it never re-asks; the
+   *  answer itself is the Mobile host's `stay_after_quit`. */
+  stay_after_quit_prompted?: boolean;
+  /** Energy-saver mode. "off" never throttles; "battery" (the default) throttles
+   *  only while running on battery; "always" throttles regardless of power. When
+   *  active, Tabtivity pauses the blob auto-spin, collapses idle animations, and
+   *  widens always-on UI timers to reduce CPU/battery drain. */
+  energy_saver?: "off" | "battery" | "always";
+  /** Fast mode: drop the display aids that cost a directory walk, a standing
+   *  poll or a per-file read. **Default false.** Read through `lib/agents/fastMode`
+   *  (`useFastMode` / `fastModeActive`), which is also where the exact list of
+   *  what it withdraws lives — never off this key directly, so the list has one
+   *  home and every surface withdraws the same things.
+   *
+   *  A separate switch from `energy_saver` rather than a fourth value of it:
+   *  energy saver widens timers off a *battery reading*, this removes features
+   *  off a *standing preference*, and one merged control could not say "plugged
+   *  in, still want it lean" — which is the case that asks for this. */
+  fast_mode?: boolean;
+  /** Sleeping tabs (performance plan §5.3): minutes a hidden viewer tab (a
+   *  file viewer, a Files (Project) tab) stays loaded before it is unloaded,
+   *  to be reloaded where it was when shown again. Unset → 10; `0` → never.
+   *  Read through `sleepTabsAfterMs` (`lib/sleepWhenHidden`). */
+  sleep_tabs_after_min?: number;
+  /** Stopping idle agent tabs (`docs/done/agent_tab_stop_plan.md`): the most agent
+   *  tabs with a running process before the least recently used are stopped
+   *  (kept, resumed when shown). Unset → 30; `0` → off. Read through
+   *  `stopAgentTabsCap` (`lib/agents/agentTabStop`). */
+  stop_agent_tabs_cap?: number;
+  /** Minutes an agent tab may sit unused before it is stopped. Unset → 120;
+   *  `0` → off. Read through `stopAgentTabsIdleMs`. */
+  stop_agent_tabs_idle_min?: number;
+  /** Free memory (MiB) under which least recently used agent tabs are
+   *  stopped. Unset → 4096; `0` → off. Read through `stopAgentTabsMinFreeBytes`. */
+  stop_agent_tabs_min_free_mb?: number;
+  /** Lines of history a shell terminal keeps (`docs/done/tab_cost_plan.md` step
+   *  2): every `TerminalView` whose kind is not `agent`/`local_agent`. Unset or
+   *  invalid → 2,000; clamped to [100, 50,000]. Agent tabs keep a fixed 5,000.
+   *  Read through `shellScrollbackRows` (`lib/terminal/scrollback`), applied
+   *  live to open terminals. */
+  shell_scrollback_rows?: number;
+  /** Whether the side panel is open, docked beside the workspace (VS Code's
+   *  side bar). Unset → the legacy `side_panel_pinned ?? right_panel_pinned`, so a
+   *  user who had pinned the panel finds it open and a hover user finds it closed.
+   *  Ignored while {@link Settings.side_panel_auto_hide} is on. */
+  side_panel_open?: boolean;
+  /** Opt-in: the pre-IDE-toggle behaviour. The panel is an overlay that opens when
+   *  the pointer rests on the edge rail and closes on mouse-leave, with no reflow.
+   *  Unset → off. */
+  side_panel_auto_hide?: boolean;
+  /** An agent tab's Reader on Diffs or Data draws its chat in the side panel
+   *  (opened over its own view while it does) instead of the one status line
+   *  over the docked composer. The switch is a button in that composer's line
+   *  (`stores/agents/readerSideChat`). Unset → off. Rides in the backend's
+   *  `extra` catch-all. */
+  reader_side_chat?: boolean;
+  /** The session overview beside a wide agent Chat (`ReaderOverview`). Unset →
+   *  on. Rides in the backend's `extra` catch-all. */
+  reader_overview?: boolean;
+  /** @deprecated Read-only fallback for {@link Settings.side_panel_open}; nothing
+   *  writes it any more (it rides in the backend's `extra` catch-all). */
+  side_panel_pinned?: boolean;
+  /** Width of the side (files/git/search/sessions) panel in px. Set by dragging the
+   *  panel's inner border; unset falls back to the default 280px. */
+  side_panel_width?: number;
+  /** Which edge the side panel docks against. Unset falls back to "right". Flipped
+   *  by the ⇄ button in the panel header; round-trips through the settings `extra`
+   *  catch-all, so no backend field is needed. */
+  side_panel_edge?: "left" | "right";
+  /** Which view of the side panel's file viewer (Files / Git / Apps / Agents /
+   *  ± / sessions / jobs / remarks) was last chosen in *any* scope. Restored on
+   *  launch, and used only for a scope `side_panel_view_by_project` has no entry
+   *  for — the panel remounts on both a project switch and a relaunch, and coming
+   *  back to Files every time meant a user living in Git or Agents re-picked it
+   *  after each one. A view the current project has no button for (a remote-only
+   *  or SLURM-only one) falls back to Files for as long as that is true, without
+   *  overwriting what is stored. Rides the settings `extra` catch-all like
+   *  `side_panel_edge`, so no backend field is needed. */
+  side_panel_view?: FilesPanelView;
+  /** The same, but per project — keyed by project id, and by scope name for the
+   *  root and box scopes, which have no project id. This is what the panel reads
+   *  first: living in Git on one project and in Files on another is the normal
+   *  case, and a single global view made every switch re-pick. `side_panel_view`
+   *  stays as the seed for a scope not in this map (the last view chosen
+   *  anywhere), so a fresh project opens where the user was rather than snapping
+   *  back to Files. Rides the settings `extra` catch-all, so no backend field is
+   *  needed. */
+  side_panel_view_by_project?: Record<string, FilesPanelView>;
+  /** Pre-rename spellings of the three keys above, from when the panel was fixed to
+   *  the right edge and named for it. Read-only fallbacks: settings.json written by
+   *  an older build still carries them, and every read below is
+   *  `side_panel_* ?? right_panel_*`. Nothing writes them any more, and they ride in
+   *  the backend's `extra` catch-all, so an untouched install keeps its width, pin
+   *  state and edge across the upgrade. @deprecated use the `side_panel_*` keys. */
+  right_panel_pinned?: boolean;
+  /** @deprecated use {@link Settings.side_panel_width}. */
+  right_panel_width?: number;
+  /** @deprecated use {@link Settings.side_panel_edge}. */
+  right_panel_side?: "left" | "right";
+  /** Minimum subwindow (split pane) width in px a divider drag may shrink to.
+   *  Unset falls back to DEFAULT_MIN_SUBWINDOW_PX. */
+  min_subwindow_width?: number;
+  /** Minimum subwindow (split pane) height in px a divider drag may shrink to.
+   *  Unset falls back to DEFAULT_MIN_SUBWINDOW_PX. */
+  min_subwindow_height?: number;
+  /** When true, closing a subwindow's last tab closes the subwindow too. Default
+   *  OFF: the emptied subwindow stays, ready for a new tab. */
+  close_subwindow_on_last_tab?: boolean;
+  /** When true, in-app editors debounce-save edits automatically (#47). Default OFF. */
+  autosave?: boolean;
+  /** When true (the default), the text/TeX editors tint recently typed runs with a
+   *  sequential new→old colour trail that fades as you keep typing. Default ON;
+   *  only an explicit `false` disables it. */
+  change_tint?: boolean;
+  /** Per-type native-viewer prefs (#48): opt-in local autocomplete (#45). */
+  viewer_prefs?: Record<string, ViewerPref>;
+  global_apps?: Record<string, GlobalAppEntry>;
+  /** User-chosen program per IDE id for "Open in <IDE>" (`IdeMenuItems`);
+   *  an absent id means auto-detect. Written by `set_ide_launcher`. */
+  ide_launchers?: Record<string, string>;
+  /**
+   * User overrides for the rebindable navigation chords (Group L / #62), keyed
+   * by `ShortcutAction` id (see `src/lib/shortcuts/shortcuts.ts`). Any action absent here
+   * falls back to its built-in default; an empty/missing map preserves the
+   * original hard-coded behaviour.
+   */
+  keyboard_shortcuts?: Record<string, KeyboardChord>;
+  /**
+   * User overrides for the keys inside keyboard steering mode, keyed by
+   * `SteeringAction` id (see `src/lib/shortcuts/steeringBindings.ts`): the
+   * action's whole key list, replacing its defaults; `[]` unbinds it.
+   */
+  steering_keys?: Record<string, string[]>;
+  /** Download *source* folders scanned by the side-panel Downloads section
+   *  (fast-copy of freshly downloaded files into a project). Machine-wide,
+   *  read-only. Unset/empty → the frontend falls back to the OS Downloads dir. */
+  download_sources?: string[];
+  /** True once the first-run "How to start" welcome has been shown/dismissed, so
+   *  it never re-opens automatically. Re-openable manually from Settings. */
+  onboarding_seen?: boolean;
+  /** Ids of contextual hints (see `src/lib/shortcuts/hints.ts`) retired for good:
+   *  the user did what the hint points at (or, before Read existed, dismissed it). */
+  hints_seen?: string[];
+  /** How often the user pressed each hint's Read button, by hint id; every read
+   *  halves the hint's chance of showing again (`lib/hintChance.ts`). */
+  hints_read?: Record<string, number>;
+  /** When each hint last came up (ms epoch), by hint id, so hints take turns
+   *  instead of every start opening on the same ones (`pickHint`). */
+  hints_shown?: Record<string, number>;
+  /** Master switch for the contextual hint system; default ON when unset. */
+  hints_enabled?: boolean;
+  /** True once the guided "Take a tour" walkthrough has been completed or
+   *  skipped. Cosmetic only (never auto-launches the tour); the tour is always
+   *  replayable from the gear menu / Settings. */
+  tour_completed?: boolean;
+  /** Where the main window was when Tabtivity last ran, so it reopens on the same
+   *  monitor in the same place. Written by the debounced save in `AppShell`;
+   *  consumed by the backend at startup, never rendered. */
+  window_state?: WindowState;
+  [key: string]: unknown;
+}
+
+/**
+ * The main window's geometry in PHYSICAL desktop px (points on macOS) — the
+ * canonical cross-window space (`src/lib/window/coords.ts`).
+ *
+ * `x`/`y`/`w`/`h` is the *restore* (non-maximized) rect: while the window is
+ * maximized the rect is left alone and only `maximized` flips, so un-maximizing
+ * after a restart lands on a real geometry instead of the full monitor.
+ *
+ * Mirrors `WindowState` in `src-tauri/src/schema/settings.rs`.
+ */
+export interface WindowState {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  maximized: boolean;
+}
