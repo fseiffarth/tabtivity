@@ -612,7 +612,8 @@ fn phone_logfile(config: &str) -> PathBuf {
 /// The script of a phone connect. `launch` is the elevated argv; `secrets` are
 /// the files it removes as soon as that has ended (OpenVPN reads them before it
 /// daemonizes), and on every other way out. Then it shows OpenVPN's own log
-/// until the handshake is over, printing each second the lines that are new: no
+/// until the handshake is over, printing each second the lines that are new and
+/// at the end the rest, a line still without its newline included: no
 /// `tail -f` beside it, since a TERM sent before that child has reset the
 /// handlers it was forked with is lost, and the `wait` for it never returns.
 ///
@@ -644,7 +645,7 @@ fn phone_script(sudo: &Path, launch: &[String], secrets: &[PathBuf], logfile: &P
          sleep 1\n\
          i=$((i+1))\n\
          done\n\
-         show\n\
+         sed -n \"$((n+1)),\\$p\" {log}\n\
          exit 0\n",
         seconds = CONNECT_TIMEOUT.as_secs(),
         ready = shell_quote(READY_MARKER),

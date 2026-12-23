@@ -33,6 +33,22 @@ fn a_phone_connect_script_shows_its_log_and_ends_without_signalling_a_child() {
     }
 }
 
+/// The last line counts when it has no newline yet: the script stops on what
+/// that line says, so it must also show it.
+#[test]
+fn a_phone_connect_script_shows_a_last_line_without_its_newline() {
+    let dir = tempfile::tempdir().unwrap();
+    let (log, script) = (dir.path().join("log"), dir.path().join("connect.sh"));
+    std::fs::write(&log, "").unwrap();
+    let body = "printf 'one\\nInitialization Sequence Completed' > \"$1\"";
+    let launch: Vec<String> = ["/bin/sh", "-c", body, "sh", &log.to_string_lossy()].map(str::to_string).to_vec();
+    std::fs::write(&script, phone_script(Path::new("/bin/true"), &launch, &[], &log)).unwrap();
+    let out = std::process::Command::new("/bin/sh").arg(&script).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    // BSD and busybox `sed` add the newline.
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim_end(), "one\nInitialization Sequence Completed", "{out:?}");
+}
+
 /// A connect that is prepared and then refused leaves nothing: not the script,
 /// the login file or the log, and no claim or management endpoint. A tunnel that
 /// is up by then keeps its claim.
