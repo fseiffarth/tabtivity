@@ -19,7 +19,7 @@ fn loses_local(mirror: &Path, rel: &str, incoming: &[u8]) -> bool {
         Ok(MirrorStat::File(meta)) if meta.len() > incoming.len() as u64 => true,
         Ok(MirrorStat::File(_)) => match remote_sync::read_mirror_file(mirror, rel) {
             Ok(MirrorRead::File { bytes, .. }) => !incoming.starts_with(&bytes),
-            Ok(MirrorRead::Missing) => false,
+            // "Missing" included: the lstat found it, so it could not be opened.
             _ => true,
         },
         _ => false, // no file there → the pull only creates
@@ -161,6 +161,23 @@ mod tests {
                 .to_vec()]
         );
         assert_eq!((log(&dir, "edited.out"), log(&dir, "cut.out")), ("one\ntwo\nthree\n".into(), "one\n".into()));
+    }
+
+    /// A folder the app may write to but not open for reading: the read finds
+    /// nothing in it, the write replaces the log all the same.
+    #[cfg(unix)]
+    #[test]
+    fn a_log_that_cannot_be_compared_is_filed() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, mut pull, filed) = pull_over(&[("a.out", "mine\n")]);
+        let chmod = |mode| std::fs::set_permissions(dir.path().join("logs"), std::fs::Permissions::from_mode(mode)).unwrap();
+        chmod(0o300);
+        pull.take("a.out", b"one\ntwo\n".to_vec());
+        let copied = pull.finish();
+        chmod(0o700);
+        assert_eq!((copied, log(&dir, "a.out")), (1, "one\ntwo\n".to_string()));
+        // Root reads any folder, so there the copies compare, and differ too.
+        assert_eq!(*filed.lock().unwrap(), [[("logs/a.out".to_string(), "mine\n".to_string())]]);
     }
 
     /// The record is the one a sync pull files.
