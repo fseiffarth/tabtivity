@@ -53,13 +53,23 @@ const HOOKLESS_DONE_QUIET_MS = 30_000;
  */
 const AFTER_LINK_IDLE_MS = 5 * 60_000;
 
-function completedTurn(ptyId: string, submittedAt: number, stableMs = COMPLETION_STABLE_MS): boolean {
+/** `command`: the delivery was a slash command. The CLI's own ones (`/compact`,
+ * `/model …`) fire no turn hooks, so no Stop follows them; on a tab nobody
+ * types into, that wait held every later prompt for good. With the agent's last
+ * word still the Stop from before the submission, the bytes decide, as for a
+ * tab without hooks. A command that does begin a turn reports it at once and
+ * waits for its Stop like any prompt. */
+function completedTurn(ptyId: string, submittedAt: number, command: boolean, stableMs = COMPLETION_STABLE_MS): boolean {
   const turn = agentDeliveryTurn(ptyId);
   const activity = useActivityStore.getState();
   const idle = !activity.busyByTab[ptyId] && activity.attentionByTab[ptyId] !== "decision";
   if (!turn) {
     const lastOutput = lastPtyOutputAt(ptyId) ?? 0;
     return lastOutput > submittedAt && Date.now() - lastOutput >= Math.max(HOOKLESS_DONE_QUIET_MS, stableMs) && idle;
+  }
+  if (command && turn.state === "done" && (turn.startedAt ?? 0) < submittedAt) {
+    const quietSince = Math.max(submittedAt, lastPtyOutputAt(ptyId) ?? 0);
+    return Date.now() - quietSince >= Math.max(HOOKLESS_DONE_QUIET_MS, stableMs) && idle;
   }
   return turn.state === "done" && (turn.startedAt ?? 0) >= submittedAt
     && turn.at >= submittedAt && Date.now() - turn.at >= stableMs && idle;
@@ -371,7 +381,7 @@ export function AgentScheduleHost() {
               } catch { continue; }
             }
             const ready = (stableMs?: number) => !disposed && scheduledAgentInput(binding.scheduleTargetId)?.ptyId === waiting.ptyId
-              && completedTurn(waiting.ptyId, waiting.submittedAt, stableMs);
+              && completedTurn(waiting.ptyId, waiting.submittedAt, waiting.schedule.message.trimStart().startsWith("/"), stableMs);
             // No silence fallback and no timeout bypass where the agent has
             // hooks: a long tool or an approval wait must not release the next
             // prompt, even on another tab. The one exception is a tab whose
