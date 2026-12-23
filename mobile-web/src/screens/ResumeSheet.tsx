@@ -16,6 +16,7 @@ const REFUSED: Record<ResumeRefusal, TranslationKey> = {
   gone: "terminal.chats.resumeGone",
   current: "terminal.chats.slashCurrent",
   notReady: "terminal.chats.resumeNotReady",
+  notShared: "mobile.failure.projectNotShared",
   failed: "mobile.resume.failed",
 };
 

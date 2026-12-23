@@ -207,6 +207,19 @@ describe(`${BRAND.display} Mobile Chat's /resume opens the resume sheet, as the 
     expect(dialog.textContent).toContain("stop its turn first");
     expect([...dialog.querySelectorAll(".option-list button")].every((row) => (row as HTMLButtonElement).disabled)).toBe(true);
   });
+
+  it("says the project is no longer shared when the resume is refused for that", async () => {
+    vi.stubGlobal("fetch", sidecar(() => OLD, () => jsonResponse(400, { error: "project_ineligible" })));
+    render(<Terminal tab={TAB} back={() => {}} />);
+    await settle();
+    await send("/resume");
+    fireEvent.click([...sheet()!.querySelectorAll(".option-list button")][1]);
+    await settle();
+    await settle();
+    const note = sheet()!.querySelector(".sheet-note.error")?.textContent ?? "";
+    expect(note).toContain("no longer shared with the phone");
+    expect(note).not.toMatch(/couldn't be read/u);
+  });
 });
 
 describe("resumeChats", () => {
