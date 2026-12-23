@@ -4,7 +4,9 @@ use super::super::protocol::{PromptMutation, ScheduleMutation};
 use crate::schema::agent_prompts::ProjectAgentPromptInput;
 use crate::schema::agent_tasks::{AgentScheduleRule, ScheduledAgentPrompt};
 use crate::schema::calendar::Calendar;
-use crate::services::agent_turn::{TurnState, TURN_SUFFIX};
+#[cfg(unix)]
+use crate::services::agent_turn::TurnState;
+use crate::services::agent_turn::TURN_SUFFIX;
 use crate::services::{agent_prompts, agent_tasks};
 use chrono::Local;
 #[cfg(windows)]
