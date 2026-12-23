@@ -1,5 +1,5 @@
 import { FileImageIcon } from "../../../src/components/common/icons/Icon";
-import { BranchIcon, ChevronLeftIcon, CloseIcon, FolderIcon, ListIcon, MeterIcon, NewChatIcon, UndoIcon } from "../glyphs";
+import { ChevronLeftIcon, CloseIcon, FolderIcon, ListIcon, MeterIcon, NewChatIcon, UndoIcon } from "../glyphs";
 import { useT, type TranslationKey } from "../../../src/lib/i18n";
 import { HintQueue, type HintKey } from "../components/HintMessage";
 import { RunningShells, shownShells } from "../components/RunningShells";
@@ -60,8 +60,7 @@ import { inputFrameStart, sessionStatus } from "../terminal/statusLine";
 import { readPromptSuggestion } from "../terminal/promptSuggestion";
 import { NEXT_PROMPT_CLAUDE_SETTLE_MS, NEXT_PROMPT_SETTLE_MS, useNextPrompt, usePageShown, usePromptCompletion, useWorkEndKey } from "../terminal/nextPrompt";
 import { readLiveQuestion } from "../terminal/liveDialog";
-import { CONTEXT_LOW_PERCENT, contextMeterPercent, shownContextLeft } from "../terminal/contextMeter";
-import { sessionLimits } from "../terminal/sessionUsage";
+import { shownContextLeft } from "../terminal/contextMeter";
 import { installFocusSwipe } from "../terminal/focusSwipe";
 import { cachedWheelData } from "../wheel/wheelCache";
 import { selectionReaches } from "../textSelection";
@@ -69,9 +68,7 @@ import { BackNest } from "../backStack";
 import {
   readCodexHooksPage, readSelectPrompt, pressHintShown, dialogFooterShown, selectKeys,
 } from "../terminal/selectPrompt";
-import { isCopilotTab } from "../terminal/copilotStatus";
 import { isAntigravityTab, readAntigravityFirstRun } from "../terminal/antigravity";
-import { modeOffered } from "../terminal/agentModes";
 import { agentFamily } from "../terminal/composer";
 import { CommitFiles } from "./CommitFiles";
 import { agentWork } from "../terminal/agentBusy";
@@ -91,10 +88,9 @@ import { MAX_PENDING, pendingPrompt, withPending, type PendingPrompt } from "../
 import { markInboxGone } from "../terminal/inboxRefs";
 import { afterClear, type ClearMark } from "../terminal/clearedSession";
 import { readHeld } from "../terminal/heldPrompts";
-import { resetCountdown, resetText, StatusSheet } from "./StatusSheet";
+import { StatusSheet } from "./StatusSheet";
 import { SignInSheet } from "./SignInSheet";
 import { hasSignInTab, overviewSaysSignedIn, readCloudLink, readCloudSession, readHiddenSignIn, readPagedSignIn, readSignedOut, readSignIn, readSignInPage, signInAlternate, signInCommand, signInDone, type SignIn, type SignInPage } from "../terminal/signIn";
-import { resolveResetAt, type LimitMeters } from "../../../shared/usageReport";
 import { isUntested } from "../../../src/lib/untested";
 import { ChatChanges } from "../components/ChatChanges";
 import { TerminalMirror } from "../components/TerminalMirror";
@@ -120,9 +116,7 @@ import { resumeAgentOf } from "../terminal/resumeChats";
 import { useTerminalViewport, useTerminalSocket } from "./terminal/useTerminalSocket";
 import { fitStyle, type ViewportFit } from "../terminal/viewportFit";
 import { useReadableFollow, useEarlierOutput } from "./terminal/useReadableView";
-import {
-  useSessionTranscript, useSessionEntries, useSubagentReader, useReadAloud, useLimitsPoll,
-} from "./terminal/useSessionChat";
+import { useSessionTranscript, useSessionEntries, useSubagentReader, useReadAloud } from "./terminal/useSessionChat";
 import { useOutboxPoll, useOutboxViewers } from "./terminal/useOutbox";
 import { useSignInPageWalk } from "./terminal/useSignInPageWalk";
 import { useLiveQuestion } from "./terminal/useLiveQuestion";
@@ -144,6 +138,7 @@ import { useAssistantSheet } from "./terminal/useAssistantSheet";
 import { useModeSheet } from "./terminal/useModeSheet";
 import { ModelSheet, useModelChip, useModelSheet } from "./terminal/useModelSheet";
 import { useAttachments } from "./terminal/useAttachments";
+import { SessionFacts, useSessionLimits } from "./terminal/SessionFacts";
 import {
   type VoiceNote, TRANSCRIPT_STEP, LINK_WAIT_MS, type InboxUpload, leafOfReference, liftedDraft,
   uploadInFlight, withAttachments,
@@ -590,21 +585,6 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   /** The status chip's sheet: the session's state and the CLI's own usage
    * panel. Opening it asks the desktop, which may run the CLI once. */
   const [statusSheet, setStatusSheet] = useState(false);
-  /** The account's session (5h) and weekly windows, read off the same usage
-   * panel the status sheet shows — the facts row prints them beside the
-   * context figure. Empty until a read answers or for a CLI without one. */
-  const [limits, setLimits] = useState<LimitMeters>({});
-  const [limitBars, setLimitBars] = useState(() => readFlag("limitBars"));
-  const toggleLimitBars = () => {
-    setLimitBars(!limitBars);
-    writeFlag("limitBars", !limitBars);
-  };
-  const [limitsNow, setLimitsNow] = useState(() => Date.now());
-  const [limitsReadAt, setLimitsReadAt] = useState(() => Date.now());
-  const rememberLimits = useCallback((next: LimitMeters, readAt?: number) => {
-    setLimits(next);
-    setLimitsReadAt(readAt ?? Date.now());
-  }, []);
   /** The Commit chip's sheet: commit everything, or split it up. */
   const [commitSheet, setCommitSheet] = useState(false);
   // The key row's Interrupt asks first, in the phone's own sheet.
@@ -938,7 +918,6 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     setCtrl(false);
     setSendFailed(false);
     setStatusSheet(false);
-    setLimits({});
     setUploads(lifted.uploads);
     // Dictation belongs to the tab it was started in. Its recognizer is aborted
     // by the effect beside `startVoice` with the handlers detached first, so no
@@ -1042,7 +1021,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     if (stream && typeof stream.scrollTo === "function") stream.scrollTo({ top: stream.scrollHeight });
   }, [sessionFocus, transcript, pending, chatPosts, namedFiles, atBottom, subToken, subagentEntries]);
   useOutboxPoll({ tab, bare, setOutbox, setGallery, setOutboxOpen, setInboxOpen });
-  useLimitsPoll({ tab, setLimitsNow, rememberLimits });
+  const accountLimits = useSessionLimits(tab);
   /** A file opened from the chat (a post, the overview, a transcript link,
    * the markup banner) stands in a landscape agent chat's pane, not over the
    * chat (`data-overview="file"`); Mark up still takes the whole screen. */
@@ -1118,13 +1097,13 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     () => (tab.kind === "agent" ? sessionStatus(liveScreen, agentLabel) : null),
     [tab.kind, liveScreen, agentLabel],
   );
-  const { worktreeSheet, openWorktreeSheet, shownBranch, worktreeSheetView } = useWorktreeSheet({
+  const worktree = useWorktreeSheet({
     tab, t, agentLabel, status, connected, commandSentAt, transcriptVersion, setTranscriptReload,
   });
-  const { locationSheet, openLocationSheet, locationSheetView } = useLocationSheet({
+  const location = useLocationSheet({
     tab, t, agentLabel, commandSentAt, transcriptVersion, setTranscriptReload,
   });
-  const { modeSheet, modes, activeMode, openModeSheet, modeSheetView } = useModeSheet({
+  const mode = useModeSheet({
     tab, t, status, agentLabel, lang, connected, type, press,
   });
   /** Saved conversation usage fills gaps while an account read is pending or
@@ -1137,36 +1116,11 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const cutPromptMoment = chatMoment(cutPrompt?.at);
   const cutPromptTime = cutPromptMoment ? chatTime(cutPromptMoment) : undefined;
   const contextLeft = shownContextLeft(agentKey, status?.context, storedUsage?.contextLeft);
-  const contextMeter = contextMeterPercent(contextLeft);
-  const limitTime = new Date(limitsNow);
-  const fromPanel = !!(limits.session || limits.week);
-  const selectedLimits = fromPanel ? limits : sessionLimits(storedUsage, limitTime);
-  // A lone Fable row is also the weekly fallback; show it once, as Fable.
-  const shownLimits = selectedLimits.fable && selectedLimits.week === selectedLimits.fable ? { ...selectedLimits, week: undefined } : selectedLimits;
-  const readTime = fromPanel ? new Date(limitsReadAt) : limitTime;
-  const sessionReset = shownLimits.session?.resets ? resetCountdown(shownLimits.session.resets, limitTime, readTime) : "";
-  const weekReset = shownLimits.week?.resets ? resetCountdown(shownLimits.week.resets, limitTime, readTime) : "";
-  const fableReset = shownLimits.fable?.resets ? resetCountdown(shownLimits.fable.resets, limitTime, readTime) : "";
-  // A tap on either limit flips both between the percentage and a bar of
-  // what is left; the phone keeps the choice.
-  const limitFact = (meter: LimitMeters["session"], reset: string, key: "mobile.facts.session" | "mobile.facts.week" | "mobile.facts.fable", label: "mobile.facts.sessionLabel" | "mobile.facts.weekLabel" | "mobile.facts.fableLabel") => {
-    if (!meter) return null;
-    const resetAt = meter.resets ? resolveResetAt(meter.resets, readTime) : null;
-    if (resetAt && resetAt.getTime() <= limitTime.getTime()) return null;
-    const remaining = Math.max(0, Math.min(100, 100 - meter.percent));
-    const percentText = t(key, { percent: Math.round(remaining) });
-    return <button type="button" className={`fact-limit${meter.percent >= 90 ? " high" : ""}`} onClick={toggleLimitBars} aria-pressed={limitBars} aria-label={limitBars ? percentText : undefined} title={[meter.resets ? resetText(meter.resets, limitTime, readTime) : "", fromPanel && limitsReadAt < limitsNow - 180_000 ? t("agents.usage.readAge", { minutes: Math.floor((limitsNow - limitsReadAt) / 60_000) }) : ""].filter(Boolean).join("\n")}>
-      {limitBars ? <>{t(label)}<span className="fact-limit-bar" aria-hidden="true"><span style={{ width: `${remaining}%` }} /></span></> : percentText}
-      {reset && <> · {t("mobile.facts.resetIn", { time: reset })}</>}
-      {fromPanel && limitsReadAt < limitsNow - 180_000 && <small> · {t("agents.usage.readAge", { minutes: Math.floor((limitsNow - limitsReadAt) / 60_000) })}</small>}
-      {fromPanel && /codex/i.test(agentLabel) && isUntested("agents.codex.accountLimits") && <em className="untested">{t("mobile.newTab.untested")}</em>}
-    </button>;
-  };
   const models = useModelSheet({
     tab, pickModel, bare, connected, agentLabel, write, viewportRows, screenNow, liveScreen,
     commandSentAt, settleQueue, clearPending, deliver, sendAgentText,
   });
-  const { openCode, antigravity, modelSheet, selectModel } = models;
+  const { antigravity, modelSheet, selectModel } = models;
   useSignInPageWalk({ signInPage, deliver });
   /** The hidden-link notice's button: the key the CLI hands its link over
    * on, answered by a clipboard copy the terminal above catches. */
@@ -1264,7 +1218,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     addSheet, setAddSheet, desktopSheet, attachToAnswer, dismissUpload, attachInputs, scannerView,
     attachSheetView, desktopSheetView,
   } = useAttachments({ tab, t, bare, composerInput, setDraft, setUploads, desktopImagesOff });
-  const sheetUp = modelSheet || assistantSheet || modeSheet || worktreeSheet || locationSheet || statusSheet || desktopSheet || gallery || queueSheet
+  const sheetUp = modelSheet || assistantSheet || mode.modeSheet || worktree.worktreeSheet || location.locationSheet || statusSheet || desktopSheet || gallery || queueSheet
     || (outboxOpen !== null && markupAway === null) || inboxOpen !== null;
   useLayoutEffect(() => {
     setFrozenLines(sheetUp ? linesRef.current : null);
@@ -2347,49 +2301,9 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       </div>}
       {/* No facts row in a Tabby chat: its head's model dropdown says enough
           (the desktop's Tabby view draws none either). */}
-      {!bare && (tab.kind === "agent" || status?.branch || contextLeft || shownLimits.session || shownLimits.week) && <div className="session-facts">
-        {/* An agent tab's model, mode and status lead the row as tappable facts:
-            the composer keeps the whole bar for the draft and its buttons.
-            Status is its lamp alone and the model chip carries the effort as
-            a gauge plus the level (its list is in the model sheet), so the row
-            fits a phone's width; the full words stay their names. */}
-        {tab.kind === "agent" && <>
-          <button className="fact-action fact-status" onClick={() => setStatusSheet(true)} aria-haspopup="dialog" aria-expanded={statusSheet} title={t("mobile.facts.statusHint")} aria-label={t("terminal.reader.status.button")}><span className={`fact-lamp ${lamp}`} aria-hidden="true" /></button>
-          {/* A local-model tab keeps the model it was launched on: the
-              driver's list would only offer to move it off. */}
-          {tab.local_model
-            ? <span className="fact-model">{modelChip}</span>
-            : !modelPill && <button className="fact-action" disabled={!connected} data-phone-hint="model" onClick={selectModel} aria-haspopup="dialog" aria-expanded={modelSheet} title={t("mobile.facts.modelHint")} aria-label={chipEffort ? `${chipModel} · ${t("terminal.reader.effort", { effort: chipEffort })}` : undefined}><span className="fact-action-label">{chipModel}</span>{chipEffort && <span className="fact-effort" aria-hidden="true"><MeterIcon size="1em" />{chipEffort}</span>}</button>}
-          {modeOffered(agentLabel) && <button className={`fact-action${status?.mode === "plan" ? " fact-action-plan" : ""}`} disabled={!connected} data-phone-hint="mode" onClick={openModeSheet} aria-haspopup={modes.length > 0 ? "dialog" : undefined} aria-expanded={modes.length > 0 ? modeSheet : undefined} title={t(modes.length > 0 ? "mobile.facts.modeHint" : "mobile.facts.modeCycle")}><span className="fact-action-label">{status?.mode ?? activeMode ?? t("terminal.reader.mode")}</span></button>}
-          {status?.mode === "plan" && isUntested("mobile.focus.planModeMark") && <em className="composer-untested">{t("mobile.focus.untested")}</em>}
-          {openCode && altScreen && status && isUntested("mobile.focus.openCodeComposer") && <em className="composer-untested">{t("mobile.focus.untested")}</em>}
-          {tab.kind === "agent" && isCopilotTab(agentLabel) && status && isUntested("mobile.focus.copilotStatus") && <em className="composer-untested">{t("mobile.focus.untested")}</em>}
-          {(isUntested("mobile.design.rounded") || isUntested("mobile.focus.flatAnswers")) && <em className="composer-untested">{t("mobile.focus.untested")}</em>}
-        </>}
-        {tab.worktree && <span className="fact-worktree" title={t("terminal.reader.worktreeHint")}>{t("terminal.reader.worktree", { name: tab.worktree.label })}</span>}
-        {/* As on the desktop Reader: the branch moves the agent to another
-            worktree of the project, where the move applies. */}
-        {tab.worktree_movable
-          ? <button className="fact-action" disabled={!connected || agentOccupied} onClick={openWorktreeSheet} aria-haspopup="dialog" aria-expanded={worktreeSheet} title={t("terminal.reader.worktreeSwitchHint")}><span className="fact-action-label">⎇ {shownBranch ?? t("terminal.reader.worktreeButton")}</span></button>
-          : status?.branch && <span className="fact-branch"><BranchIcon size="1em" /> {status.branch}</span>}
-        {tab.worktree_movable && isUntested("mobile.facts.worktreeSwitch") && <em className="composer-untested">{t("mobile.focus.untested")}</em>}
-        {/* As the desktop tab's ⌂/☁ badge: where a remote project's agent runs. */}
-        {tab.location_movable && <button className="fact-action" disabled={!connected || agentOccupied} onClick={openLocationSheet} aria-haspopup="dialog" aria-expanded={locationSheet} title={t("mobile.location.hint")}><span className="fact-action-label">{tab.on_host && tab.host_label ? t("mobile.location.remoteNamed", { name: tab.host_label }) : t(tab.on_host ? "mobile.location.remote" : "mobile.location.here")}</span></button>}
-        {tab.location_movable && isUntested("mobile.facts.locationSwitch") && <em className="composer-untested">{t("mobile.focus.untested")}</em>}
-        {/* Context left reads as the limits do: its words, or with their
-            bar toggle on a bar of what is left. */}
-        {contextLeft && (contextMeter == null
-          ? <span className="fact-context">{t("terminal.reader.contextLeft", { percent: contextLeft })}</span>
-          : <button type="button" className={`fact-context${contextMeter <= CONTEXT_LOW_PERCENT ? " high" : ""}`} onClick={toggleLimitBars} aria-pressed={limitBars} aria-label={limitBars ? t("terminal.reader.contextLeft", { percent: contextLeft }) : undefined}>
-            {limitBars ? <>{t("terminal.reader.contextLabel")}<span className="fact-limit-bar" aria-hidden="true"><span style={{ width: `${contextMeter}%` }} /></span></> : t("terminal.reader.contextLeft", { percent: contextLeft })}
-          </button>)}
-        {contextLeft && contextMeter != null && isUntested("terminal.reader.contextMeter") && <em className="composer-untested">{t("mobile.focus.untested")}</em>}
-        {limitFact(shownLimits.session, sessionReset, "mobile.facts.session", "mobile.facts.sessionLabel")}
-        {limitFact(shownLimits.week, weekReset, "mobile.facts.week", "mobile.facts.weekLabel")}
-        {limitFact(shownLimits.fable, fableReset, "mobile.facts.fable", "mobile.facts.fableLabel")}
-        {(shownLimits.session || shownLimits.week) && isUntested("mobile.facts.limitBars") && <em className="composer-untested">{t("mobile.focus.untested")}</em>}
-        {(sessionReset || weekReset) && isUntested("mobile.facts.limitResets") && <em className="composer-untested">{t("mobile.focus.untested")}</em>}
-      </div>}
+      {!bare && <SessionFacts tab={tab} agentLabel={agentLabel} connected={connected} agentOccupied={agentOccupied} status={status} storedUsage={storedUsage}
+        contextLeft={contextLeft} accountLimits={accountLimits} lamp={lamp} statusSheet={statusSheet} setStatusSheet={setStatusSheet} altScreen={altScreen}
+        models={models} chip={chip} modelPill={modelPill} mode={mode} worktree={worktree} location={location} />}
       {/* The chat's tips, each its own card, one at a time right over the
           composer (the cards' ⋯ and ＋ have theirs on the tab list). A Tabby
           chat has no files, markup, Commit or status line. */}
@@ -2554,9 +2468,9 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       onClose={() => setCommitSheet(false)}
     ><CommitFiles uncommitted={uncommitted} /></OptionSheet>}
     {desktopSheetView}
-    {modeSheetView}
+    {mode.modeSheetView}
     {assistantSheetView}
-    {worktreeSheetView}
+    {worktree.worktreeSheetView}
     {resumeAsk && <ResumeSheet
       tab={tab}
       agentLabel={agentLabel}
@@ -2567,8 +2481,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       onSendToCli={(line) => sendAgentText(line)}
       onClose={closeResumeSheet}
     />}
-    {locationSheetView}
-    {statusSheet && <StatusSheet tab={tab} live={status && { ...status, context: contextLeft }} onLimits={rememberLimits} onClose={() => setStatusSheet(false)} signIn={signInWay} />}
+    {location.locationSheetView}
+    {statusSheet && <StatusSheet tab={tab} live={status && { ...status, context: contextLeft }} onLimits={accountLimits.rememberLimits} onClose={() => setStatusSheet(false)} signIn={signInWay} />}
     {signInSheet && <SignInSheet
       tabId={tab.id}
       agent={agentLabel}
