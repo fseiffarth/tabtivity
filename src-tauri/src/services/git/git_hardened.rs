@@ -69,6 +69,10 @@ use crate::services::git_pointer::{self, Repo};
 ///   drivers the `.git`-based strip never sees (#158). Tabtivity never runs git in
 ///   a bare repo by discovery. Honoured only from protected config, which
 ///   includes `-c`; an older git ignores the unknown key.
+/// - `submodule.*`, `*.recurseSubmodules`, `diff.submodule`,
+///   `status.submoduleSummary` — git run inside a nested repository reads that
+///   repository's own config; see [`submodules`], which also says why
+///   `diff.ignoreSubmodules` alone is not enough.
 ///
 /// Deliberately **not** here: `diff.external=`. An empty value does not disable an
 /// external differ, it makes git try to exec the empty string and die
@@ -78,6 +82,12 @@ pub(crate) const HARDENED_CONFIG: &[&str] = &[
     "core.fsmonitor=false",
     "protocol.ext.allow=never",
     "safe.bareRepository=explicit",
+    "submodule.recurse=false",
+    "fetch.recurseSubmodules=false",
+    "push.recurseSubmodules=no",
+    "diff.submodule=short",
+    "diff.ignoreSubmodules=dirty",
+    "status.submoduleSummary=false",
 ];
 
 /// The user's own config that changes the shape of output Tabtivity parses,
@@ -188,6 +198,7 @@ fn git_args<S: AsRef<str>>(args: &[S], hooks: Hooks) -> Vec<String> {
             out.push("--no-ext-diff".to_string());
             out.push("--no-textconv".to_string());
         }
+        out.extend(submodules::verb_flags(sub).iter().map(|flag| flag.to_string()));
     }
     out.extend(rest.map(str::to_string));
     out
@@ -625,6 +636,7 @@ pub(crate) fn checkpoint_git_command<S: AsRef<str>>(repo: &CheckpointRepo<'_>, a
         "commit.gpgSign=false",
         "tag.gpgSign=false",
         "maintenance.auto=false",
+        submodules::CHILD_STATUS_FAILS,
     ];
     let mut all: Vec<String> = Vec::new();
     for kv in pins {
@@ -698,7 +710,15 @@ fn git_command_in<S: AsRef<str>>(project_dir: &Path, args: &[S], hooks: Hooks) -
             return cmd;
         }
     };
-    let mut cmd = git_command(args, hooks);
+    let args = match submodules::guard(project_dir, args, hooks) {
+        Ok(args) => args,
+        Err(message) => {
+            let mut refused = refusing_command(&message);
+            refused.current_dir(project_dir); // so `git_bounded` still names a blocking file itself
+            return refused;
+        }
+    };
+    let mut cmd = git_command(&args, hooks);
     cmd.current_dir(project_dir);
     if let Some(repo) = &repo {
         pin_common_dir_of(&mut cmd, repo);
@@ -753,10 +773,16 @@ fn run_git_as(
             crate::services::ssh_exec::run_git_remote(&t.spec, &args)
         }
         // Bounded (#2349): a FIFO ignore/attributes file must not hang git.
-        None => crate::services::git_bounded::output_within(
-            git_command_in(Path::new(project_dir), args, hooks),
-            crate::services::git_bounded::timeout_for(args, hooks == Hooks::Live),
-        ),
+        None => {
+            let out = crate::services::git_bounded::output_within(
+                git_command_in(Path::new(project_dir), args, hooks),
+                crate::services::git_bounded::timeout_for(args, hooks == Hooks::Live),
+            )?;
+            if out.status.success() {
+                submodules::stage_moved(Path::new(project_dir), args)?;
+            }
+            Ok(out)
+        }
     }
 }
 
@@ -1215,7 +1241,10 @@ pub(crate) fn git_clone_blocking(url: String, dest: String) -> Result<String, St
 }
 
 pub(crate) mod mac_stub;
+pub(crate) mod submodules;
 mod lazy_fetch;
+#[cfg(test)]
+mod submodules_tests;
 mod config_strip;
 
 #[cfg(all(test, unix))]

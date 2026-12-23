@@ -2619,7 +2619,7 @@ index 3367afd..3e75765 100644
         let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         let at = args.iter().position(|a| a == "diff").expect("the diff subcommand");
         assert_eq!(&args[at + 1..at + 3], ["--no-ext-diff", "--no-textconv"]);
-        assert_eq!(args[at + 3..], ["--no-index", "--", "old", "new"]);
+        assert_eq!(args[at + 3..], ["--ignore-submodules=dirty", "--no-index", "--", "old", "new"]);
         assert_eq!(cmd.get_current_dir(), Some(cwd.path()));
         let env = |key: &str| cmd.get_envs().find(|(k, _)| *k == key).and_then(|(_, v)| v.map(|v| v.to_owned()));
         assert_eq!(env("GIT_CONFIG_NOSYSTEM").as_deref(), Some(std::ffi::OsStr::new("1")));

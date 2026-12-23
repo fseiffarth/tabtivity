@@ -184,12 +184,13 @@ fn hardened_git_args_pins_config_ahead_of_the_subcommand() {
         ]
     );
     // Then the output-shape pins, each as its own `-c` pair.
-    let output = 6 + OUTPUT_CONFIG.len() * 2;
+    let hardened = HARDENED_CONFIG.len() * 2;
+    let output = hardened + OUTPUT_CONFIG.len() * 2;
     let pairs: Vec<String> = OUTPUT_CONFIG.iter().flat_map(|kv| ["-c".to_string(), kv.to_string()]).collect();
-    assert_eq!(&args[6..output], &pairs[..]);
+    assert_eq!(&args[hardened..output], &pairs[..]);
     // Hooks off by default (#862): a read can fire `post-index-change`.
     assert_eq!(&args[output..output + 2], &["-c", "core.hooksPath="]);
-    assert_eq!(&args[output + 2..], &["status", "--porcelain"]);
+    assert_eq!(&args[output + 2..], &["status", "--ignore-submodules=dirty", "--porcelain"]);
     // A subcommand that takes no diff-driver flags gets none.
     assert!(!args.iter().any(|a| a == "--no-ext-diff"));
 }
@@ -206,7 +207,13 @@ fn hardened_git_args_adds_diff_driver_flags_after_the_subcommand_only() {
         assert_eq!(args[at + 2], "--no-textconv");
         // Everything the caller passed keeps its order behind them — the
         // pathspec separator must not end up before the flags.
-        assert_eq!(&args[at + 3..], &["--", "a file.txt"]);
+        let rest = if *sub == "diff" {
+            assert_eq!(args[at + 3], "--ignore-submodules=dirty");
+            at + 4
+        } else {
+            at + 3
+        };
+        assert_eq!(&args[rest..], &["--", "a file.txt"]);
     }
     // Owned args (the `Vec<String>` call sites) go through the same builder.
     let owned = vec!["log".to_string(), "--numstat".to_string()];
@@ -1270,8 +1277,8 @@ fn a_worktree_verb_pins_hooks_off_and_keeps_its_subcommand() {
     let diff = hardened_git_args(&["-c", "user.name=T", "diff", "HEAD"]);
     assert!(diff.contains(&"--no-ext-diff".to_string()));
     assert_eq!(
-        diff[diff.len() - 4..],
-        ["diff", "--no-ext-diff", "--no-textconv", "HEAD"]
+        diff[diff.len() - 5..],
+        ["diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "HEAD"]
     );
 }
 
@@ -1283,7 +1290,8 @@ fn the_remote_worktree_command_is_quoted_argument_by_argument() {
     use crate::services::ssh_exec::remote_git_command;
     let args = hardened_git_args(&["worktree", "add", concat!("/s/p/.", crate::app_slug!(), "/worktrees/a b"), "feat"]);
     let cmd = remote_git_command("/scratch/proj", &args);
-    let output: String = OUTPUT_CONFIG.iter().map(|kv| format!(" '-c' '{kv}'")).collect();
+    let output: String =
+        HARDENED_CONFIG[3..].iter().chain(OUTPUT_CONFIG).map(|kv| format!(" '-c' '{kv}'")).collect();
     assert_eq!(
         cmd,
         format!(

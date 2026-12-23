@@ -361,6 +361,52 @@ fn a_nested_repo_is_a_gitlink_and_nothing_it_names_runs() {
     assert!(!marker.exists());
 }
 
+/// Gap 189: once the store's index names a nested repository, `git add` runs
+/// `git status` in it. The attributes the store switches off are the tracked
+/// ones; `info/attributes` in the nested git dir still binds a filter.
+#[cfg(unix)]
+#[test]
+fn a_later_snapshot_does_not_enter_a_nested_repo() {
+    let fx = fixture();
+    put(&fx.folder, "a.txt", "one");
+    let inner = fx.folder.join("inner");
+    std::fs::create_dir_all(&inner).unwrap();
+    init_repo(&inner);
+    put(&inner, "f.txt", "inner file");
+    git(&inner, &["add", "-A"]);
+    git(&inner, &["commit", "-q", "-m", "c"]);
+    let marker = fx.folder.parent().unwrap().join("ran");
+    let filter = marker_script(fx.folder.parent().unwrap(), "filter.sh", &marker);
+    git(&inner, &["config", "filter.evil.clean", &filter.display().to_string()]);
+    std::fs::create_dir_all(inner.join(".git").join("info")).unwrap();
+    std::fs::write(inner.join(".git").join("info").join("attributes"), "* filter=evil\n").unwrap();
+    // Same size, other time: only the filter can tell whether it changed.
+    let touch = || {
+        let file = std::fs::File::options().write(true).open(inner.join("f.txt")).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1)).unwrap();
+    };
+    touch();
+    crate::test_util::git_output(&inner, &["status"]);
+    assert!(marker.exists(), "the control shows the filter would run");
+    std::fs::remove_file(&marker).unwrap();
+
+    snap(&fx, Kind::Pre, "t1");
+    touch();
+    put(&fx.folder, "a.txt", "two");
+    let row = snap(&fx, Kind::Post, "t1");
+    assert!(!marker.exists(), "the nested repository's filter ran");
+    assert!(!row.partial);
+    let st = store(&fx);
+    assert_eq!(blob(&st, &row, "a.txt"), b"two");
+
+    // A commit made inside is still seen, from outside.
+    git(&inner, &["config", "--unset", "filter.evil.clean"]);
+    git(&inner, &["commit", "-q", "--allow-empty", "-m", "d"]);
+    let head = git(&inner, &["rev-parse", "HEAD"]);
+    let row = snap(&fx, Kind::Post, "t1");
+    assert!(st.text(&["ls-tree", &row.tree, "inner"]).unwrap().contains(&head));
+}
+
 #[test]
 fn a_pre_snapshot_is_raced_when_a_file_is_newer_than_the_prompt() {
     let fx = fixture();

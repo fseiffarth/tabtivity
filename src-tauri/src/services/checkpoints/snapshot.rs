@@ -36,6 +36,7 @@ use std::time::Duration;
 
 use super::store::{new_id, rel_path, shown, spec_arg, GitPath, Kind, Row, Skipped, Store, REF_PREFIX};
 use crate::services::git_bounded::RunError;
+use crate::services::git_hardened::submodules::{nul_list, populated_gitlinks};
 
 /// A file over this is not captured.
 pub const MAX_FILE_BYTES: u64 = 25 * 1024 * 1024;
@@ -263,6 +264,18 @@ pub fn stage_with(store: &Store, raced_since: Option<u64>, limits: Limits) -> Re
 
     if !drop_from_index.is_empty() {
         force_remove(store, &drop_from_index)?;
+    }
+    if !staged.nested.is_empty() {
+        // `add` runs `git status` in every nested repository the index already
+        // names, under that repository's own config. `update-index` takes the
+        // commit it is at without entering it, and `add` keeps out.
+        let listing = store.run_ok(&["ls-files", "-s", "-z"], None, LIST_CAP)?;
+        let repos = populated_gitlinks(&store.folder, &listing);
+        if !repos.is_empty() {
+            let taken = store.run_ok(&["update-index", "-z", "--stdin"], Some(nul_list(&repos)), SMALL);
+            staged.partial |= taken.is_err();
+            leave_out.extend(repos);
+        }
     }
 
     let mut specs = b".\0".to_vec();
