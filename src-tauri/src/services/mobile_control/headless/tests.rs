@@ -1,4 +1,6 @@
 use super::*;
+use super::calendar::MOBILE_CALENDAR_EVENTS;
+use crate::schema::calendar::Calendar;
 
 /// [`CLOUD_LAUNCHES`] is the desktop's `CLOUD_LAUNCHES` table, entry for
 /// entry and in order: a launch changed on one side only would start a
