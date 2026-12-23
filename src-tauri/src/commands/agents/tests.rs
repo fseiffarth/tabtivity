@@ -156,15 +156,15 @@ fn usage_version_warmup_models_and_doctor_spawns_use_the_probe_fence() {
         let end = src[start..].find("\n}\n").map_or(src.len(), |e| start + e);
         &src[start..end]
     }
-    let this = include_str!("../agents.rs");
+    let usage = include_str!("usage.rs");
     let warmup = include_str!("warmup.rs");
     let registry = include_str!("../../services/agent/agent_registry.rs");
     let catalog = include_str!("../../services/agent/model_catalog.rs");
     let doctor = include_str!("../../services/agent/claude_doctor.rs");
     for (what, text) in [
         ("agent_warmup", body(warmup, "pub async fn agent_warmup(")),
-        ("agent_usage", body(this, "pub async fn agent_usage(")),
-        ("antigravity_login_check", body(this, "async fn antigravity_login_check(")),
+        ("agent_usage", body(usage, "pub async fn agent_usage(")),
+        ("antigravity_login_check", body(usage, "async fn antigravity_login_check(")),
         ("probe_agent_version", body(registry, "pub(crate) async fn probe_agent_version(")),
         ("model_catalog::list", body(catalog, "async fn list(")),
         ("claude_doctor::check", body(doctor, "pub async fn check(")),
@@ -202,7 +202,7 @@ fn antigravity_usage_is_never_asked_without_a_login_or_an_old_enough_cli() {
     assert!(signed_out.raw.is_none());
     assert!(antigravity_usage_refusal(spec, true, true).is_none());
 
-    let this = include_str!("../agents.rs");
+    let this = include_str!("usage.rs");
     let start = this.find("pub async fn agent_usage(").unwrap();
     let body = &this[start..start + this[start..].find("\n}\n").unwrap()];
     let gate = body.find("antigravity_usage_refusal(").expect("agent_usage applies the gate");
@@ -216,7 +216,7 @@ fn antigravity_usage_is_never_asked_without_a_login_or_an_old_enough_cli() {
 /// its words only reach `from_run`, and only a signed-out answer changes a row.
 #[test]
 fn antigravity_login_is_never_asked_without_a_login_a_new_enough_cli_or_the_fence() {
-    let this = include_str!("../agents.rs");
+    let this = include_str!("usage.rs");
     let start = this.find("async fn antigravity_login_check(").unwrap();
     let body = &this[start..start + this[start..].find("\n}\n").unwrap()];
     let order = [
@@ -238,9 +238,10 @@ fn antigravity_login_is_never_asked_without_a_login_a_new_enough_cli_or_the_fenc
     assert!(usage.contains("login::usage_failure(code, error, antigravity_login_check().await)"));
     assert!(body.contains("STATUS_ARGV"));
     // Both views that show a login apply it, after the store's own answer.
-    for (what, head) in [("agent_logins", "pub async fn agent_logins("), ("agent_overview", "pub async fn agent_overview(")] {
-        let at = this.find(head).unwrap();
-        let text = &this[at..at + this[at..].find("\n}\n").unwrap()];
+    let logins = include_str!("../agents.rs");
+    for (what, src, head) in [("agent_logins", logins, "pub async fn agent_logins("), ("agent_overview", this, "pub async fn agent_overview(")] {
+        let at = src.find(head).unwrap();
+        let text = &src[at..at + src[at..].find("\n}\n").unwrap()];
         assert!(text.contains("refine_antigravity_login("), "{what} applies the CLI's own say");
     }
 }
