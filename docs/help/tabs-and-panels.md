@@ -147,6 +147,13 @@ share of the model's whole window; Claude may compact the conversation sooner,
 and a status line of your own can show that nearer mark. Under each answer, the first
 button copies it and **→** continues from it in a new chat.
 
+The coloured marks beside the right scrollbar show where files and links
+appear in the loaded chat. Click a mark to see nearby edits, reads, file
+mentions, attachments, sent files and links. Click a row to jump to its
+message or work card. **Diff** shows a recorded edit. The **→** button opens
+an available file or asks you to confirm a web address. Use **Show earlier
+turns** to bring older events into the strip.
+
 On a wide pane, **In this chat** stands at the right: your prompts in order,
 the one you are reading opened onto the headings of its answer, then its
 **Files** and its subagents. Files come in coloured groups, each file once:

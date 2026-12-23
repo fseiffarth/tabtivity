@@ -70,6 +70,8 @@ import { SIGN_IN_CARD_CLASS } from "./TerminalSignInCard";
 import { ReaderSelectionMenu } from "./ReaderSelectionMenu";
 import { TerminalReaderFacts } from "./TerminalReaderFacts";
 import { ReaderDockStatus } from "./ReaderDockStatus";
+import { ReaderEventRail } from "./ReaderEventRail";
+import { namedFiles, sentPaths } from "./readerEvents";
 import { ReaderOverview, READER_OVERVIEW_MIN_WIDTH } from "./ReaderOverview";
 import { ReaderSubagentDock } from "./ReaderSubagentDock";
 import { FloatingBanners } from "../common/FloatingBanners";
@@ -98,7 +100,7 @@ import { editableTurn, editOffered, useMessageEdit, withoutTakenBack, type Messa
 import { ReaderAnswerAlbum, ReaderAnswerFilesContext, ReaderWorkAlbums, useReaderAnswerFiles } from "./ReaderAnswerFiles";
 import { inboxEntry, ReaderInboxContext, ReaderPromptBody, useDrawsInbox, useReaderInbox } from "./ReaderInbox";
 import { hintPictureOf, PathLinkHint, type PathLinkHover } from "./PathLinkHint";
-import { PATH_LINK_ATTR, findPathCandidates, isLinkable, linkPathsInHtml, openPathLink, resolvePathCandidates, revealInSidePanel, sidePanelRevealOf, unknownPaths } from "../../lib/terminal/pathLinks";
+import { PATH_LINK_ATTR, isLinkable, linkPathsInHtml, openPathLink, resolvePathCandidates, revealInSidePanel, sidePanelRevealOf, unknownPaths } from "../../lib/terminal/pathLinks";
 import { usePathLinkContext } from "../../lib/terminal/usePathLinkContext";
 import { isPathWithin, relativePathWithin, resolvePath } from "../../lib/paths";
 import { NAMES } from "../../lib/brand";
@@ -794,7 +796,7 @@ const Turn = memo(function Turn({ turn, onContinue, onEdit, lead, cutLabel, plan
     const inline = commandArgsInline(turn.command.args);
     const setting = commandSettingKey(turn.command) !== null;
     return <>
-      <div className={`terminal-reader-command ${setting ? "session-setting" : "single-action"}`} role="separator" data-prompt={turn.command.args ? `${turn.command.name} ${turn.command.args}` : turn.command.name}>
+      <div className={`terminal-reader-command ${setting ? "session-setting" : "single-action"}`} role="separator" data-event-turn={turn.key} data-prompt={turn.command.args ? `${turn.command.name} ${turn.command.args}` : turn.command.name}>
         <span className="terminal-reader-command-body">
           <small className="terminal-reader-command-kind" title={t(setting ? "terminal.reader.commandSessionHint" : "terminal.reader.commandOnceHint")}>{t(setting ? "terminal.reader.commandSession" : "terminal.reader.commandOnce")}</small>
           <span className="terminal-reader-command-text">{lead ? `${lead}${COMMAND_SEPARATOR}${readerCommandLabel(turn.command, t)}` : readerCommandLabel(turn.command, t)}</span>
@@ -816,7 +818,7 @@ const Turn = memo(function Turn({ turn, onContinue, onEdit, lead, cutLabel, plan
       </small>
     ) : time;
     return (
-      <div className={withFiles ? "terminal-reader-turn user with-files" : "terminal-reader-turn user"} data-prompt={turn.text}>
+      <div className={withFiles ? "terminal-reader-turn user with-files" : "terminal-reader-turn user"} data-event-turn={turn.key} data-prompt={turn.text}>
         <ReaderPromptBody text={turn.text}>{(words) => <PromptText text={words} />}</ReaderPromptBody>
         {cut}{stamped}{restore}
       </div>
@@ -838,7 +840,7 @@ const Turn = memo(function Turn({ turn, onContinue, onEdit, lead, cutLabel, plan
   if (turn.questions) return <AskedQuestions questions={turn.questions} time={time} asking={turn.asking} busy={asyncBusy} sending={asyncSending}
     pick={pickAsync && ((question, row) => { void pickAsync(turn.key, question, row); })} />;
   return (
-    <div className={turn.plan ? "terminal-reader-turn agent plan" : "terminal-reader-turn agent"}>
+    <div data-event-turn={turn.key} className={turn.plan ? "terminal-reader-turn agent plan" : "terminal-reader-turn agent"}>
       {turn.plan && <small className="terminal-reader-plan-head">{planLabel}</small>}
       <AnswerText text={turn.text} />
       {action}
@@ -2597,6 +2599,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     const known = pathLinksRef.current;
     const ask = new Set(unknownPaths(entries.map((entry) => entry.text), known));
     for (const path of shellFileUses(shells, shellBaseRef.current).keys()) if (!known.has(path)) ask.add(path);
+    for (const path of sentPaths(shells, shellBaseRef.current)) if (!known.has(path)) ask.add(path);
     if (!ask.size) return;
     const ctx = pathContextRef.current;
     const found = ctx.bases.length ? await resolvePathCandidates(ctx.bases, [...ask]) : new Map<string, FileEntry>();
@@ -3621,7 +3624,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     }, 0);
   };
   const onRegionKey = (event: KeyboardEvent) => {
-    if (!browsed || event.key !== "Escape") return;
+    if (event.defaultPrevented || !browsed || event.key !== "Escape") return;
     // Diffs and Data sit inside the Reader: Esc in a note box, the file
     // viewer or the panel itself is theirs, never the earlier chat's Back;
     // so is one in a dialog they portal out (React still bubbles it here).
@@ -3748,11 +3751,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     const outbox = pathContext.projectDir ? resolvePath(pathContext.projectDir, NAMES.outboxDir) : null;
     for (let index = levelEntries.length - 1; index >= 0; index -= 1) {
       const { text, kind } = levelEntries[index];
-      const named: FileEntry[] = [];
-      for (const candidate of findPathCandidates(text)) {
-        const file = pathLinks.get(candidate.path);
-        if (file && !file.is_dir) named.push(file);
-      }
+      const named = namedFiles(text, pathLinks);
       if (kind !== "prompt") for (const entry of named) answered.add(entry.path);
       const use = entryFileUse(levelEntries[index]);
       if (use) for (const entry of named) if (used.get(entry.path) !== "changed") used.set(entry.path, use);
@@ -3877,9 +3876,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       ) : null}
       {overviewShown ? (
         <ReaderOverview
-          listRef={listRef}
-          turns={turns}
-          pending={pending}
+          listRef={listRef} turns={turns} pending={pending}
           agents={dockAgents}
           onAgent={(agent) => pickDocked(agent, false)}
           files={readerFiles}
@@ -3897,8 +3894,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       {/* The stream's place; the stream itself is in `streamHost`, here or in
           the side panel (`sideSlot`). */}
       <div ref={attachAnchor} className="terminal-reader-stream-anchor" />
-      {createPortal(<>
-      <div className="terminal-reader-stream">
+      {createPortal(<div className="terminal-reader-stream">
         <PathLinksContext.Provider value={pathLinks}>
         <ReaderInboxContext.Provider value={readerInbox}>
         <ReaderAnswerFilesContext.Provider value={answerFiles}>
@@ -4171,6 +4167,11 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
         </ReaderAnswerFilesContext.Provider>
         </ReaderInboxContext.Provider>
         </PathLinksContext.Provider>
+        {visible && ((shown && !panelShown) || sideSent) && <ReaderEventRail
+          listRef={listRef} turns={turns} blocks={blocks} links={pathLinks} inbox={readerInbox}
+          projectDir={pathContext.projectDir} tabDir={tabDir} use24h={use24h}
+          onFile={openInboxEntry} onDiff={diffsOffered ? showChangesOf : undefined} onLink={onOpenUrl}
+        />}
         <PathLinkHint hover={visible ? pathHover : null} />
         {artifact && <ReaderArtifactDialog target={artifact.target} request={artifact.request} onClose={() => setArtifact(null)} />}
         {!openStep && pinnedPrompt && (
@@ -4186,8 +4187,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
             <UntestedTag id="terminal.reader.pinnedPrompt" />
           </button>
         )}
-      </div>
-      </>, streamHost)}
+      </div>, streamHost)}
       {/* Diffs or Data in place of the chat, which `.panel-open` hides without
           unmounting it: inside the Reader, so the composer under them is the
           same one. Beside the stream, never in it: none of the chat's
