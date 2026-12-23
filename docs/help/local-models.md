@@ -165,7 +165,20 @@ turn on **Settings → System → Experimental → Other local runtimes**. Turni
 off hides them again, on the phone too; saved runtimes are kept, and a tab
 already open on one keeps running.
 
-With it on, Ollama is not the only server. In the Models view, **Add runtime…** (after the
+With the switch on, a Mac with Apple Silicon and macOS 15, 26 or 27 shows
+**Models → Local models → Managed oMLX**, for testing a separate copy (other
+computers do not show it). Choose **Install oMLX**, then
+**Download** on the test model. The card shows the download size; installing
+needs about 2.6 GB of free space. You can
+cancel and try again. **Start** checks that the server sees the downloaded
+model. Choose **Stop** before updating the program or changing models.
+**Delete** asks first and removes only that managed model; the program itself
+cannot be removed from here yet. The server stops
+when you quit. Turning the switch off hides the card but leaves a server you
+started running until then. This experiment covers setup only: no agent tab
+uses this copy, and Ollama defaults stay unchanged.
+
+With the switch on, Ollama is not the only server. In the Models view, **Add runtime…** (after the
 Ollama tab) saves another server that runs models on this machine: a **llama.cpp
 server**, **LM Studio**, **Lemonade**, on a Mac **oMLX**, or any
 **OpenAI-compatible server**. Pick
@@ -203,7 +216,7 @@ page also offers **Install** cards for the three that Tabtivity can install.
   first) or the server next started from here (llama.cpp: **Stop**, then
   **Start**). An LM Studio model with a small maximum context gets fewer. For many
   people on one GPU machine, use a shared vLLM server (below).
-- **oMLX** (Macs with Apple Silicon) is only connected to: install it, start it
+- **External oMLX** (Macs with Apple Silicon). Install it, start it
   and download or delete its models in its own app, then add it here (it usually
   listens on port 8000). oMLX's app has you set an API key when you first open
   it. Create a **sub key** in its security settings and save that one in the

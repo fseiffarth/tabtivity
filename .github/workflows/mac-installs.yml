@@ -29,6 +29,10 @@ on:
         description: Also install Ollama (the app; Homebrew's formula on arm64)
         type: boolean
         default: true
+      omlx:
+        description: Test managed oMLX and download a test model on Apple Silicon
+        type: boolean
+        default: false
       dmg:
         description: Also build a .dmg to download and try
         type: boolean
@@ -90,6 +94,18 @@ jobs:
       - name: Build the harness
         timeout-minutes: 90
         run: cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --lib --no-run
+
+      - name: Install oMLX, verify model discovery and stop the managed server
+        if: ${{ inputs.omlx && runner.arch == 'ARM64' }}
+        timeout-minutes: 30
+        env:
+          LIVE_OMLX_INSTALL: "1"
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --lib -- \
+            --ignored --exact --nocapture services::local_runtime::install::omlx::tests::stage_omlx_on_mac \
+            | tee "$RUNNER_TEMP/omlx.log"
+          # A name that matches no test passes too.
+          grep -q '^test result: ok\. 1 passed' "$RUNNER_TEMP/omlx.log"
 
       - name: Agent CLIs
         id: clis

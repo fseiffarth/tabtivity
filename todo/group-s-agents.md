@@ -4370,8 +4370,20 @@ unchanged; the new agents are additive.
 - [ ] macOS: a key read while the login keychain is locked may raise the unlock
   dialog from a passive listing (`remote_credentials::get_os` checks the lock
   first on Linux only; connected-machine keys share it). Check on a Mac.
-- [ ] Download, delete and a fenced install: the first two need oMLX's admin
-  API (main key), the last a `.dmg` unpacked inside `sandbox-exec`.
+- [ ] Run the [managed setup diagnostic](../docs/context/local_runtimes.md#managed-omlx)
+  on Apple Silicon. The experimental step 2 installer, process controls and
+  model store still need a Mac result. Qualify tools, context and memory
+  before recommending a model or continuing the [default plan](../docs/omlx_macos_plan.md).
+- [ ] 🖐️ Manual test — managed oMLX (Apple Silicon, macOS 15, 26 or 27): with
+  Settings → Experimental → Other local runtimes on, Models → Local models →
+  Managed oMLX. Install oMLX, Cancel, Install again: each phase shows, and the
+  card ends on Not running. Download the test model with a bar, Start: Running
+  within a minute; Install, Download and Delete are off until Stop. Quit while
+  it runs, and once during a download: neither `python3` nor `curl` is left.
+  An external oMLX and Ollama behave as before.
+  - [ ] ✅ Works on macOS
+  - [ ] ❌ Doesn't work on macOS
+- [ ] Managed oMLX: a way to remove the installed program (almost 2 GB).
 - [ ] 🖐️ Manual test — oMLX: with oMLX running and a model in it, Models view →
   Add runtime… → Kind: oMLX suggests `http://127.0.0.1:8000`; Add. The tab says
   the server asks for an API key. Save a sub key from oMLX's security settings:

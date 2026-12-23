@@ -43,6 +43,9 @@ use super::{Answer, RuntimeKind};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
+/// Managed oMLX staging is separate from the install offers for saved servers.
+pub mod omlx;
+
 /// The kind has nothing to install (a generic server is whatever the user runs;
 /// oMLX is its own app, or a Homebrew formula no fence can confine).
 pub const WHY_NO_INSTALL: &str = "no_install";
@@ -372,19 +375,52 @@ pub(crate) fn update_in(kind: RuntimeKind, platform: Platform, state_dir: &Path,
 /// and the last lines when it ran and failed. The one spawn of an install or
 /// an update. Blocking.
 fn run_fenced(kind: RuntimeKind, plan: &InstallPlan, state_dir: &Path, emit: &dyn Fn(&str)) -> Result<Answer<()>, String> {
+    let result = run_script(kind, plan, state_dir, emit)?;
+    if result != Answer::Known(()) {
+        return Ok(result);
+    }
+    if super::process::find_binary_in(kind, state_dir).is_none() {
+        return Err(format!("{INSTALL_FAILED}: the installer ran but the program is not where it should be ({})", plan.dir.display()));
+    }
+    emit("Done.");
+    Ok(result)
+}
+
+/// Run a fixed install script. The caller verifies the resulting files before
+/// accepting them. A staged oMLX bundle must never enter generic binary lookup.
+fn run_script(kind: RuntimeKind, plan: &InstallPlan, state_dir: &Path, emit: &dyn Fn(&str)) -> Result<Answer<()>, String> {
+    run_script_cancelable(kind, plan, state_dir, emit, &std::sync::atomic::AtomicBool::new(false))
+}
+
+fn run_script_cancelable(
+    kind: RuntimeKind,
+    plan: &InstallPlan,
+    state_dir: &Path,
+    emit: &dyn Fn(&str),
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Answer<()>, String> {
     use crate::services::install_fence;
-    use std::io::{BufRead, BufReader};
-    let root = install_root_of(state_dir);
+    use std::sync::atomic::Ordering;
+    if cancel.load(Ordering::Acquire) {
+        return Err(INSTALL_FAILED.to_string());
+    }
+    // Managed oMLX only needs its fresh candidate. Older generations and
+    // the activation marker stay outside this installer's writable tree.
+    let root = if kind == RuntimeKind::Omlx { plan.dir.clone() } else { install_root_of(state_dir) };
     let label = kind.as_str();
     let _lock = crate::services::agent_install::begin_install(&format!("runtime-{label}"), label)
         .map_err(|e| format!("{}: {e}", super::process::BUSY))?;
     std::fs::create_dir_all(&root).map_err(|e| format!("{INSTALL_FAILED}: create {}: {e}", root.display()))?;
     let tmp = install_fence::RunTmp::create(&root)?;
-    let mut cmd = crate::paths::command_no_window("sh");
+    let mut cmd = crate::paths::command_no_window(if kind == RuntimeKind::Omlx { "/bin/sh" } else { "sh" });
     cmd.arg("-c").arg(format!("{} 2>&1", plan.script));
     // The host's own search path: nothing of the install root leads it.
     let path = crate::paths::effective_path().unwrap_or_default();
-    let run = fence_run(state_dir, &crate::paths::home_dir(), &tmp, path);
+    let run = if kind == RuntimeKind::Omlx {
+        install_fence::InstallRun::at(root, state_dir, &crate::paths::home_dir(), &tmp, "/usr/bin:/bin:/usr/sbin:/sbin".into())
+    } else {
+        fence_run(state_dir, &crate::paths::home_dir(), &tmp, path)
+    };
     let mut fenced = match install_fence::wrap(cmd, &run) {
         Ok(fenced) => fenced,
         Err(e) if e.starts_with(install_fence::INSTALL_FENCE_UNAVAILABLE) => {
@@ -392,7 +428,34 @@ fn run_fenced(kind: RuntimeKind, plan: &InstallPlan, state_dir: &Path, emit: &dy
         }
         Err(e) => return Err(format!("{INSTALL_FAILED}: {}", install_fence::defang(&e))),
     };
-    emit(&format!("Installing into {}", plan.dir.display()));
+    if kind != RuntimeKind::Omlx {
+        emit(&format!("Installing into {}", plan.dir.display()));
+        return run_child(&mut fenced, emit);
+    }
+    // Let the shell stop its download and detach its image normally. Killing
+    // the outer shell could orphan curl or leave an attached volume behind.
+    std::thread::scope(|scope| {
+        let (done, receiver) = std::sync::mpsc::channel::<()>();
+        let marker = tmp.path().join(".cancel");
+        scope.spawn(move || {
+            while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+                receiver.recv_timeout(std::time::Duration::from_millis(150))
+            {
+                if cancel.load(Ordering::Acquire) {
+                    let _ = std::fs::File::create_new(marker);
+                    break;
+                }
+            }
+        });
+        let result = run_child(&mut fenced, emit);
+        drop(done);
+        result
+    })
+}
+
+fn run_child(fenced: &mut std::process::Command, emit: &dyn Fn(&str)) -> Result<Answer<()>, String> {
+    use crate::services::install_fence;
+    use std::io::{BufRead, BufReader};
     let mut child = fenced
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -420,10 +483,6 @@ fn run_fenced(kind: RuntimeKind, plan: &InstallPlan, state_dir: &Path, emit: &dy
         let tail: Vec<&str> = last.iter().rev().take(8).map(String::as_str).collect::<Vec<_>>().into_iter().rev().collect();
         return Err(format!("{INSTALL_FAILED}: {}", tail.join(" / ")));
     }
-    if super::process::find_binary_in(kind, state_dir).is_none() {
-        return Err(format!("{INSTALL_FAILED}: the installer ran but the program is not where it should be ({})", plan.dir.display()));
-    }
-    emit("Done.");
     Ok(Answer::Known(()))
 }
 

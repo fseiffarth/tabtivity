@@ -2081,6 +2081,8 @@ pub fn run() {
             commands::model_speed::local_model_speeds,
             commands::local_runtime::local_runtime_process,
             commands::local_runtime::local_runtime_install_offer,
+            commands::local_runtime::managed_omlx_status,
+            commands::local_runtime::manage_omlx,
             commands::local_runtime::start_local_runtime,
             commands::local_runtime::set_local_runtime_parallel,
             commands::local_runtime::stop_local_runtime,
@@ -2513,6 +2515,7 @@ pub fn run() {
                 // if this run brought it up, its daemon). One this app only used
                 // is not in the list and is left alone.
                 services::local_runtime::process::shutdown_all();
+                commands::local_runtime::managed::shutdown();
                 // A spreadsheet viewer's parse child (`services::sheet_reader`):
                 // bounded by its own wall clock, ended here so none outlives
                 // the quit.

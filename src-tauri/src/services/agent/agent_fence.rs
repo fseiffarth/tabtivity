@@ -2506,7 +2506,7 @@ pub fn home_env_for(
 
 /// Quote a path for the Seatbelt profile language: a Scheme string literal.
 #[cfg(any(target_os = "macos", test))]
-fn sbpl_string(path: &str) -> String {
+pub(crate) fn sbpl_string(path: &str) -> String {
     let mut out = String::with_capacity(path.len() + 2);
     out.push('"');
     for c in path.chars() {

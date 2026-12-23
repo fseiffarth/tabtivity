@@ -656,6 +656,8 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("unload_runtime_model", Admin),
     ("update_local_runtime", Admin),
     ("local_runtime_update_offer", Core),
+    ("managed_omlx_status", Off(OffReason::DaemonLoopback)),
+    ("manage_omlx", Off(OffReason::DaemonLoopback)),
     // commands/model_speed.rs — a test may load a model into the shared
     // memory and holds the GPU while it runs; the kept results are a read.
     ("test_local_model_speed", Admin),
