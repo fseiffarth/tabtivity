@@ -979,6 +979,8 @@ const TMUX_RETRY: Duration = Duration::from_secs(5);
 pub struct CatalogCache {
     last_valid: Option<Catalog>,
     loaded_at: Option<Instant>,
+    /// A caller knows `last_valid` is behind (`invalidate`).
+    stale: bool,
     /// The access files `last_valid` was built from; `None`: build anew.
     stamp: Option<stamp::AccessStamp>,
     /// What tmux last *answered*. Carried forward while it cannot be asked
@@ -1017,14 +1019,12 @@ impl CatalogCache {
     }
 
     /// Serves a snapshot up to `CATALOG_TTL` old, while the access files read
-    /// as they did when it was built.
+    /// as they did when it was built, or cannot be read ([`stamp`]).
     pub fn load(&mut self, state_dir: &Path, host_key: &[u8]) -> Result<Catalog, String> {
-        if let (Some(catalog), Some(at), Some(stamp)) = (self.last_valid.as_ref(), self.loaded_at, self.stamp.as_ref()) {
-            if at.elapsed() < CATALOG_TTL && stamp.holds(state_dir) {
-                return Ok(catalog.clone());
-            }
+        match self.snapshot(state_dir, false) {
+            Some(catalog) => Ok(catalog),
+            None => self.load_fresh(state_dir, host_key),
         }
-        self.load_fresh(state_dir, host_key)
     }
 
     /// Bypasses the TTL, for the one caller that is waiting on a change it knows
@@ -1086,22 +1086,25 @@ impl CatalogCache {
             .unwrap_or_default();
         let live = self.live(ask_tmux)?;
         // Before the build reads the same files (`AccessStamp::read`).
-        let stamp = stamp::AccessStamp::read(state_dir);
-        // A registry that cannot be read opens nothing: the snapshot before it
-        // may name a scope or a phone that has been switched off since.
-        let next = Catalog::load_with(state_dir, host_key, &RootEnv::live(), &live, &hosts, host_tabs_here())?;
-        (self.last_valid, self.loaded_at, self.stamp) = (Some(next.clone()), Some(Instant::now()), stamp);
+        let built = stamp::AccessStamp::read(state_dir).and_then(|stamp| {
+            Catalog::load_with(state_dir, host_key, &RootEnv::live(), &live, &hosts, host_tabs_here()).map(|next| (next, stamp))
+        });
+        let (next, stamp) = match built {
+            Ok(built) => built,
+            Err(error) => return self.snapshot(state_dir, false).ok_or(error),
+        };
+        (self.last_valid, self.loaded_at, self.stamp) = (Some(next.clone()), Some(Instant::now()), stamp.kept(state_dir));
+        self.stale = false;
         Ok(next)
     }
 
-    /// Forget how old the snapshot is, so the next read goes to disk. For the
+    /// Take the snapshot for an old one, so the next read goes to disk. For the
     /// caller that has just changed what the snapshot describes and knows the
     /// change is already written: a tab closed from the phone is out of the
     /// session file by the time the desktop answers, and serving the rest of
-    /// the TTL from the pre-close snapshot puts the row back under the reader's
-    /// thumb.
+    /// the TTL from the pre-close snapshot puts the row back under a thumb.
     pub fn invalidate(&mut self) {
-        self.loaded_at = None;
+        self.stale = true;
     }
 }
 
@@ -1968,8 +1971,7 @@ fn scope_sources(state_dir: &Path, root: &RootEnv) -> Result<Vec<ScopeSource>, S
     let projects: Vec<ProjectRecord> =
         serde_json::from_slice(&bytes).map_err(|e| format!("parse projects: {e}"))?;
     // Boxes are optional: no file, or one this build cannot read, costs the
-    // boxes and never the projects — a corrupt `boxes.json` must not take
-    // the whole catalog with it (see the session-file rule below).
+    // boxes only. (The cache builds nothing from a torn one: `stamp`.)
     let boxes: Vec<BoxRecord> = fs::read(state_dir.join("boxes.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())

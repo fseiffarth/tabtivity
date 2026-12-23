@@ -176,13 +176,30 @@ contents they had when the snapshot was built and reads them again on every
 use: any difference builds a new one, so a switch turned off or a phone taken
 off a list counts at the phone's next request, with or without a window and on
 a server daemon alike. Contents, not time and length: a change within one tick
-of the file's clock leaves those as they were. A missing file is unlike any
-that is there. While `projects.json` is missing or unreadable a route answers
-`503 catalog_unavailable` (an open terminal closes with the same, and the phone
-retries), never the snapshot from before; an unreadable `boxes.json` or
-`settings.json` opens no box, or no root, assistant or shell. The 3 s remain for
-the rest of a snapshot: a tab opened or closed in the window, what is live, a
-folder that appears, bubblewrap going missing (root's gate). The phone's own
+of the file's clock leaves those as they were. A `boxes.json` or
+`settings.json` that is gone is a change like any other.
+
+**An access file that cannot be read** (`projects.json` missing or not a project
+list, any of the three not whole JSON, an I/O error: a hand edit in mid-save, a
+rename on Windows) says neither yes nor no. The last good snapshot then stands
+in until it is 3 s old, counted from its build: failed reads and `invalidate` do
+not extend it, a later request does not restart it. After that every catalog
+route answers `503 catalog_unavailable` until the file reads again, which counts
+at once; that holds for `boxes.json` and `settings.json` too, whose loss would
+otherwise read as every box, or root, assistant and shells, switched off. With no
+good snapshot it is an error at once, and nothing is built or kept from a failed
+read. If another of the three does read and has changed, the snapshot is known to
+be wrong and is not used. In those 3 s a phone may still act on the old snapshot:
+every route that asks the catalog alone, the no-window arms (`still_reached`)
+and an open terminal (typing stops within 250 ms of the end, the terminal closes
+at the next one-second tick and the phone retries). Checks that read a file
+themselves refuse from the start: `open_scopes` (the window, markup questions),
+the claim of a phone's prompt, and the switches read per request (shells,
+pictures, files).
+
+Otherwise the 3 s remain for the rest of a snapshot: a tab opened or closed in
+the window, what is live, a folder that appears, bubblewrap going missing (root's
+gate). The phone's own
 facts (paired, its shell switch) are not in the snapshot; the host looks them up
 per request. An open terminal asks every second, and before input (typed bytes,
 Send now) unless it asked within the last 250 ms (`pty_bridge/reach.rs`): it

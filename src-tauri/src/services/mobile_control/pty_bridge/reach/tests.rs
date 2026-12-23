@@ -117,6 +117,7 @@ struct Attached {
     _dir: tempfile::TempDir,
     state: PathBuf,
     auth: Arc<Mutex<AuthStore>>,
+    catalog: Arc<Mutex<CatalogCache>>,
     pane: fake_pty::FakeChild,
     pressed: Arc<Mutex<usize>>,
     to_bridge: UnboundedSender<Message>,
@@ -145,7 +146,7 @@ async fn attached() -> Attached {
     let catalog = cache.load(&state, auth.host_key()).unwrap();
     let tab_id = catalog.projects[0].tabs[0].public.id.clone();
     assert!(catalog.grants(&tab_id, TMUX), "the tab is live");
-    let auth = Arc::new(Mutex::new(auth));
+    let (auth, catalog) = (Arc::new(Mutex::new(auth)), Arc::new(Mutex::new(cache)));
 
     let (to_bridge, from_phone) = unbounded_channel::<Message>();
     let (to_phone, phone) = unbounded_channel::<Message>();
@@ -165,14 +166,14 @@ async fn attached() -> Attached {
         "tok".into(),
         state.clone(),
         tab_id,
-        Arc::new(Mutex::new(cache)),
+        catalog.clone(),
         false,
         false,
         |_| {},
         || {},
     ));
     fake_pty::eventually(|| spawned.count() == 1).await;
-    let mut attached = Attached { _dir: dir, state, auth, pane: spawned.last(), pressed, to_bridge, phone, bridge };
+    let mut attached = Attached { _dir: dir, state, auth, catalog, pane: spawned.last(), pressed, to_bridge, phone, bridge };
     attached.types("a").await;
     attached
 }
@@ -232,6 +233,28 @@ async fn input_after_a_switch_off_is_not_forwarded_and_the_terminal_closes() {
         a.send("rm -rf x\r");
         assert_eq!(a.closed(what).await, reason, "{what}");
         assert_eq!(a.pane.input(), b"ab", "{what}: nothing more reached the pane");
+    }
+}
+
+/// A registry torn for a moment is not noticed in an open terminal; one that
+/// stays so ends it once the snapshot is as old as the catalog lets it get, by
+/// the next input or, with nothing typed, the next tick.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_registry_that_stays_unreadable_ends_the_terminal_once_the_snapshot_is_old() {
+    for typed in [true, false] {
+        let mut a = attached().await;
+        std::fs::write(a.state.join("projects.json"), "[").unwrap();
+        tokio::time::sleep(INPUT_LOOK + Duration::from_millis(50)).await;
+        a.types("b").await;
+        a.catalog.lock().unwrap().age(Duration::from_secs(3));
+        let old = Instant::now();
+        if typed {
+            tokio::time::sleep(INPUT_LOOK + Duration::from_millis(50)).await;
+            a.send("c");
+        }
+        assert_eq!(a.closed("torn").await, "catalog_unavailable");
+        assert!(old.elapsed() < Duration::from_secs(2), "{:?}", old.elapsed());
+        assert_eq!(a.pane.input(), b"ab");
     }
 }
 

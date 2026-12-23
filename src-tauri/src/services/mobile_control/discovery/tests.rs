@@ -2695,22 +2695,128 @@ fn with_no_tmux_answer_yet_the_load_fails_rather_than_listing_every_session_as_g
 }
 
 #[test]
-fn a_registry_that_cannot_be_read_is_an_error_not_the_snapshot_before_it() {
+fn cache_retains_last_valid_snapshot_during_partial_write() {
     let dir = tempfile::tempdir().expect("state dir");
-    let registry = dir.path().join("projects.json");
+    fs::write(dir.path().join("projects.json"), b"[]").expect("projects");
     let mut cache = CatalogCache::default();
-    for broken in [Some(b"["), None] {
-        fs::write(&registry, b"[]").expect("projects");
-        assert!(cache.load(dir.path(), &[7; 32]).is_ok());
-        match broken {
-            Some(bytes) => fs::write(&registry, bytes).expect("partial projects"),
-            None => fs::remove_file(&registry).expect("remove"),
-        }
-        assert!(cache.load(dir.path(), &[7; 32]).is_err(), "{broken:?}");
-        assert!(cache.load_fresh(dir.path(), &[7; 32]).is_err(), "{broken:?}");
+    assert!(cache.load(dir.path(), &[7; 32]).is_ok());
+    fs::write(dir.path().join("projects.json"), b"[").expect("partial projects");
+    assert!(cache.load(dir.path(), &[7; 32]).is_ok());
+    assert!(cache.load_fresh(dir.path(), &[7; 32]).is_ok());
+    assert!(cache.load_reach(dir.path(), &[7; 32]).is_ok());
+    cache.age(CATALOG_TTL);
+    assert!(cache.load(dir.path(), &[7; 32]).is_err(), "no longer than the TTL");
+}
+
+#[test]
+fn repeat_loads_inside_the_ttl_do_not_build_anew() {
+    let dir = tempfile::tempdir().expect("state dir");
+    let state = dir.path();
+    open_scopes_fixture(state);
+    let mut cache = CatalogCache::default();
+    let built = cache.load(state, &[7; 32]).expect("first load").projects.len();
+    // Neither the tab that is new since nor the registry that is gone since is
+    // looked for: a build would list the one and fail on the other.
+    label_shell_tab(state, "Renamed");
+    let label = |catalog: &Catalog| catalog.projects.iter().find(|p| p.raw_id == "p-1").expect("p-1").tabs[0].public.label.clone();
+    assert_eq!(label(&cache.load(state, &[7; 32]).expect("unchanged")), "Shell");
+    fs::remove_file(state.join("projects.json")).expect("remove");
+    let kept = cache.load(state, &[7; 32]).expect("the TTL absorbs it");
+    assert_eq!((label(&kept).as_str(), kept.projects.len()), ("Shell", built));
+}
+
+/// Every way an access file cannot be read, by file.
+fn unreadable() -> [(&'static str, Option<&'static str>); 6] {
+    [("projects.json", None), ("projects.json", Some("[")), ("projects.json", Some("")), ("projects.json", Some("{}")), ("boxes.json", Some("[")), ("settings.json", Some("{"))]
+}
+
+fn spoil(state: &Path, file: &str, with: Option<&str>) {
+    match with {
+        Some(text) => fs::write(state.join(file), text).expect("tear"),
+        None => fs::remove_file(state.join(file)).expect("remove"),
     }
-    fs::write(&registry, b"[]").expect("projects");
-    assert!(cache.load(dir.path(), &[7; 32]).is_ok(), "readable again");
+}
+
+/// The three ways a phone's request or terminal asks the cache.
+type Ask = fn(&mut CatalogCache, &Path) -> Result<Catalog, String>;
+const ASKS: [(&str, Ask); 3] = [
+    ("load", |cache, state| cache.load(state, &[7; 32])),
+    ("fresh", |cache, state| cache.load_fresh(state, &[7; 32])),
+    ("reach", |cache, state| cache.load_reach(state, &[7; 32])),
+];
+
+/// The snapshot from before it stands in until it is `CATALOG_TTL` old, counted
+/// from its build: asking meanwhile, or a phone's own change (`invalidate`),
+/// does not make it last longer. A file that reads again counts at once.
+#[test]
+fn a_registry_that_cannot_be_read_is_an_error_once_the_snapshot_before_it_is_old() {
+    let dir = tempfile::tempdir().expect("state dir");
+    let state = dir.path();
+    let ids = |catalog: Catalog| catalog.projects.into_iter().map(|project| project.raw_id).collect::<Vec<_>>();
+    for (file, with) in unreadable() {
+        open_scopes_fixture(state);
+        let mut cache = CatalogCache::default();
+        let before = ids(cache.load(state, &[7; 32]).expect("built"));
+        assert_eq!(before.len(), 4);
+        let good = fs::read_to_string(state.join(file)).expect("read");
+        spoil(state, file, with);
+        for step in 0..2 {
+            for (how, ask) in ASKS {
+                assert_eq!(ask(&mut cache, state).map(ids), Ok(before.clone()), "{file} {with:?}, {how}: young ({step})");
+            }
+            cache.invalidate();
+            cache.age(CATALOG_TTL / 3);
+        }
+        cache.age(CATALOG_TTL / 3);
+        for _ in 0..2 {
+            for (how, ask) in ASKS {
+                assert!(ask(&mut cache, state).is_err(), "{file} {with:?}, {how}: old");
+            }
+        }
+        let closed = good.replace("\"d1\"", "\"d2\"");
+        fs::write(state.join(file), closed).expect("whole again");
+        let left = ids(cache.load(state, &[7; 32]).expect("readable again").for_device("d1", true));
+        assert!(left.len() < before.len(), "{file}: what it says now, {left:?}");
+    }
+}
+
+/// A file that does read, and says something else, is known to have changed:
+/// the snapshot does not stand in for the one that cannot be read then.
+#[test]
+fn a_change_that_can_be_read_is_not_hidden_by_a_file_that_cannot() {
+    let dir = tempfile::tempdir().expect("state dir");
+    let state = dir.path();
+    open_scopes_fixture(state);
+    let mut cache = CatalogCache::default();
+    assert!(cache.load(state, &[7; 32]).is_ok());
+    let registry = state.join("projects.json");
+    let text = fs::read_to_string(&registry).expect("read").replace("\"d1\"", "\"d2\"");
+    fs::write(&registry, text).expect("off the list");
+    spoil(state, "settings.json", Some("{"));
+    for (how, ask) in ASKS {
+        assert!(ask(&mut cache, state).is_err(), "{how}");
+    }
+}
+
+/// With nothing good before it, a registry that cannot be read is an error at
+/// once, and what failed is not kept: it is an error again, and the build after
+/// it is the first snapshot.
+#[test]
+fn a_first_load_that_cannot_read_the_registry_is_an_error_and_is_not_kept() {
+    let dir = tempfile::tempdir().expect("state dir");
+    let state = dir.path();
+    for (file, with) in unreadable() {
+        open_scopes_fixture(state);
+        let good = fs::read_to_string(state.join(file)).expect("read");
+        spoil(state, file, with);
+        let mut cache = CatalogCache::default();
+        for (how, ask) in ASKS.into_iter().chain(ASKS) {
+            assert!(ask(&mut cache, state).is_err(), "{file} {with:?}, {how}");
+        }
+        assert!(cache.last_valid.is_none() && cache.stamp.is_none(), "{file} {with:?}: nothing kept");
+        fs::write(state.join(file), good).expect("whole again");
+        assert_eq!(reached_by_d1(&mut cache, state).len(), 4, "{file}: first build");
+    }
 }
 
 /// A state dir with one open project, one open box, root and the assistant,
@@ -2790,9 +2896,9 @@ fn a_change_in_any_access_file_is_seen_inside_the_ttl() {
     fs::write(state.join("settings.json"), settings.replace("\"shell_tabs\":true", "\"shell_tabs\":false")).expect("write");
     assert_eq!(shells(&mut cache), 0);
 
-    // A file that is gone, or cannot be read, closes what it opened.
+    // A file that is gone closes what it opened (both are optional).
     fs::remove_file(state.join("boxes.json")).expect("remove");
-    fs::write(state.join("settings.json"), "{").expect("tear");
+    fs::remove_file(state.join("settings.json")).expect("remove");
     assert_eq!(reached_by_d1(&mut cache, state), ["p-1"]);
 }
 

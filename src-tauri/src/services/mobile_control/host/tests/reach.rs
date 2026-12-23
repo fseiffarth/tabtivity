@@ -134,10 +134,12 @@ async fn a_phone_taken_off_the_list_is_out_at_its_next_request_and_the_other_sta
     }
 }
 
-/// Neither a torn registry nor a missing one is answered from the snapshot
-/// taken before it: which phones it names is not known then.
+/// A torn registry, or a missing one, is answered from the snapshot taken
+/// before it for as long as that is younger than the catalog's TTL, and then
+/// opens nothing: which phones it names is not known. The checks that read the
+/// registry themselves refuse from the start.
 #[tokio::test]
-async fn a_registry_that_cannot_be_read_opens_nothing() {
+async fn a_registry_that_cannot_be_read_opens_nothing_once_the_snapshot_is_old() {
     let host = Fixture::with_project();
     bind_schedule_target(&host);
     let registry = host.state.config.state_dir.join("projects.json");
@@ -151,7 +153,14 @@ async fn a_registry_that_cannot_be_read_opens_nothing() {
             Some(bytes) => std::fs::write(&registry, bytes).expect("tear"),
             None => std::fs::remove_file(&registry).expect("remove"),
         }
-        assert_eq!(asks(&host, &cookie, &tab).await, unknown(), "{what}");
+        assert_eq!(asks(&host, &cookie, &tab).await, reached(), "{what}: a moment");
+        assert_eq!(waiting(&host), held + 1, "{what}: a moment");
+        assert!(markup_objects::still_open(&host.state, RAW_PROJECT).await.is_err(), "{what}: a check of its own");
+        let held = waiting(&host);
+        host.state.catalog.lock().unwrap().age(Duration::from_secs(3));
+        for _ in 0..2 {
+            assert_eq!(asks(&host, &cookie, &tab).await, unknown(), "{what}");
+        }
         assert_eq!(waiting(&host), held, "{what}: nothing more is held");
     }
     open_to(&host, true, None);
