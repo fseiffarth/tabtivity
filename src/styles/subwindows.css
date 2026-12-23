@@ -2883,7 +2883,7 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
 }
 .reader-event-rail button:is(:hover, :focus-visible, [aria-expanded="true"]) {
   background: var(--pill-active-bg);
-  outline: 1px solid var(--accent);
+  outline: 1px solid var(--focus-ring);
   outline-offset: -1px;
 }
 [data-event-kind="created"] { --event-color: var(--chat-file-created); }
