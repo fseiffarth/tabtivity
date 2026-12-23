@@ -1226,6 +1226,77 @@ async fn an_undo_relaunch_the_launch_assembly_refuses_leaves_the_session_running
     assert_eq!(*log.0.lock().unwrap(), [format!("check {tmux}"), format!("end {tmux}"), format!("start {tmux}")]);
 }
 
+/// A running Codex tab of `local1` in the session file, and what the host
+/// resolved it to.
+fn running_codex(state: &Path, uid: &str) -> (ResolvedProject, ResolvedTab) {
+    write_projects(state);
+    let root = state.join("local1");
+    let mut record = stored("agent", None, &root);
+    record.cmd = "codex".into();
+    record.session_id = Some(uid.into());
+    let created = crate::services::workspace::create_tab_in(&session_file(state, "local1"), "local1", record, Some("h")).expect("create");
+    let mut resolved = tab("codex", record_session(&created.tab));
+    resolved.tmux_name = crate::services::workspace::tmux_of(&created.tab).unwrap().to_string();
+    (scope_of(ProjectHost::Local, "local1", &root, CreateVerdict::All), resolved)
+}
+
+/// The whole way over the process's own state dir, in a child process that has
+/// one of its own: the plan points the tab's live record at the other
+/// conversation, the launch assembly refuses (AI is switched off), and the
+/// session that goes on keeps the record that names it.
+#[test]
+fn a_refused_relaunch_leaves_the_running_session_and_its_live_record() {
+    let marker = crate::brand::env_name("TEST_REFUSED_RELAUNCH");
+    if std::env::var_os(&marker).is_none() {
+        let dir = state_dir();
+        let state = dir.path().join("state");
+        std::fs::create_dir(&state).unwrap();
+        let name = "services::mobile_control::headless::tests::a_refused_relaunch_leaves_the_running_session_and_its_live_record";
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture"])
+            .env(marker, "1")
+            .env(crate::brand::env_name("STATE_DIR"), &state)
+            .env(crate::brand::env_name("HOME"), dir.path().join("app-home"))
+            .output()
+            .unwrap();
+        let (out, err) = (String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        assert!(output.status.success() && out.contains("1 passed"), "{out}\n{err}");
+        return;
+    }
+    let state = storage::state_dir();
+    let (uid, live, other) =
+        ("11111111-2222-4333-8444-555555555555", "aaaaaaaa-1111-4111-8111-111111111111", "dddddddd-4444-4444-8444-444444444444");
+    let (project, resolved) = running_codex(&state, uid);
+    std::fs::write(state.join("settings.json"), r#"{"ai_off":true}"#).unwrap();
+    let records = agent_session::project_live_sessions_dir("local1");
+    agent_session::write_live_session_in(&records, uid, live).unwrap();
+    std::fs::write(records.join(format!("{uid}.src")), "clear").unwrap();
+
+    let runner = Arc::new(CountingRunner(std::sync::atomic::AtomicUsize::new(0)));
+    let (launcher, seen) = recording_launcher();
+    let plan = agent_session::resume_chat_plan("codex", Some("local1"), uid, other);
+    assert_eq!(plan, Some(agent_session::UndoClearPlan::Relaunch));
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let refused = runtime.block_on(apply_undo_plan(&state, &project, &resolved, plan, runner.clone(), &launcher));
+    assert_eq!(refused, Err(crate::services::ai_switch::AI_OFF.to_string()));
+    assert_eq!(runner.0.load(std::sync::atomic::Ordering::SeqCst), 0, "the running session is left alone");
+    assert!(seen.lock().unwrap().is_empty());
+    assert_eq!(agent_session::read_live_session_in(&records, uid).as_deref(), Some(live));
+    assert_eq!(agent_session::read_live_source_in(&records, uid).as_deref(), Some("clear"));
+
+    // One that goes through leaves the record on the conversation it resumes,
+    // also when the start after the old session's end fails.
+    for started in [Ok(()), Err("no pty".to_string())] {
+        agent_session::write_live_session_in(&records, uid, live).unwrap();
+        let log = RelaunchLog::default();
+        let plan = agent_session::resume_chat_plan("codex", Some("local1"), uid, other);
+        let (check, launch) = (log.step("check", Ok(())), log.step("start", started.clone()));
+        let undone = runtime.block_on(apply_undo_plan_with(&state, &project, &resolved, plan, Arc::new(log.clone()), &check, &launch));
+        assert_eq!(undone, started.map(|()| UndoOutcome::Undone));
+        assert_eq!(agent_session::read_live_session_in(&records, uid).as_deref(), Some(other));
+    }
+}
+
 fn record_session(tab: &TabEntry) -> Option<&str> {
     tab.session_id.as_deref()
 }

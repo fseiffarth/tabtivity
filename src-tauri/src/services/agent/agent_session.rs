@@ -25,6 +25,9 @@ use crate::services::hook_shell::{live_slice_sh, requote_groups, requote_toml, v
 use crate::storage;
 use crate::terminal::PtyOptions;
 
+pub(crate) mod repointed;
+use repointed::restore_cleared_in;
+
 // The hook body is platform-specific: a POSIX `#!/bin/sh` script that the agents'
 // shell (`/bin/sh`) runs directly on unix, and a PowerShell script on Windows
 // (there is no `/bin/sh`; the agents run the hook `command` through `cmd.exe`).
@@ -1986,13 +1989,6 @@ pub fn undo_clear_plan(agent: &str, project_id: Option<&str>, uid: &str) -> Opti
     }
 }
 
-/// Point `uid`'s record back at `cleared` and call its start a resume, so the
-/// relaunch resumes that conversation and no second undo is offered for it.
-fn restore_cleared_in(dir: &std::path::Path, uid: &str, cleared: &str) -> std::io::Result<()> {
-    write_live_record(dir, &format!("{uid}{LIVE_SOURCE_SUFFIX}"), "resume")?;
-    write_live_session_in(dir, uid, cleared)
-}
-
 /// How the window takes the tab keyed `uid` onto `chat`, an earlier
 /// conversation of its folder picked in the Reader's Resume menu
 /// (`services::agent_chats`, which has checked that `chat` is one): the undo's
@@ -2012,10 +2008,12 @@ pub fn resume_chat_plan(agent: &str, project_id: Option<&str>, uid: &str, chat: 
         return None;
     }
     let record_dir = || {
-        live_record_dir(project_id, uid).unwrap_or_else(|| match project_id {
+        let dir = live_record_dir(project_id, uid).unwrap_or_else(|| match project_id {
             Some(pid) => project_live_sessions_dir(pid),
             None => live_sessions_dir(),
-        })
+        });
+        repointed::keep(&dir, uid, chat);
+        dir
     };
     match agent {
         "opencode" if crate::services::opencode_session::is_session_id(chat) => {

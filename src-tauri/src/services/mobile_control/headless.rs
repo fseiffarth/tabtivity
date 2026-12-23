@@ -611,7 +611,7 @@ pub enum UndoOutcome {
 /// on its resume args, which its record now resolves to the cleared
 /// conversation. Blocking on the runner; the caller runs it off-thread. An
 /// `Err` of a relaunch that is refused ([`relaunch_check`]) left the session
-/// running.
+/// running, with its live-session record as it was before the plan.
 pub async fn apply_undo_plan(
     state_dir: &Path,
     project: &ResolvedProject,
@@ -621,6 +621,27 @@ pub async fn apply_undo_plan(
     launch: &HeadlessLaunch,
 ) -> Result<UndoOutcome, String> {
     apply_undo_plan_with(state_dir, project, tab, plan, runner, &relaunch_check(state_dir), launch).await
+}
+
+/// The live-session record the plan pointed elsewhere, until the session it
+/// belonged to has ended: dropped before that (a refusal, or a request the phone
+/// gave up on), the record names the session that still runs again.
+struct PlannedRecord(Option<String>);
+
+impl PlannedRecord {
+    fn settle(mut self) {
+        if let Some(uid) = self.0.take() {
+            agent_session::repointed::settle(&uid);
+        }
+    }
+}
+
+impl Drop for PlannedRecord {
+    fn drop(&mut self) {
+        if let Some(uid) = self.0.take() {
+            agent_session::repointed::put_back(&uid);
+        }
+    }
 }
 
 /// [`apply_undo_plan`] with the question a relaunch is put to before the old
@@ -651,6 +672,7 @@ async fn apply_undo_plan_with(
             Ok(if typed { UndoOutcome::Undone } else { UndoOutcome::TabNotReady })
         }
         agent_session::UndoClearPlan::Relaunch => {
+            let planned = PlannedRecord(tab.session_id.clone());
             let path = session_file(state_dir, &project.raw_id);
             // project-tree-read: ok — the state-dir session file, keyed by scope id.
             let session: crate::schema::session::TerminalSession =
@@ -669,6 +691,7 @@ async fn apply_undo_plan_with(
             check(options.clone()).await?;
             let ended = tokio::task::spawn_blocking(move || runner.kill(&tmux)).await.map_err(|e| e.to_string())?;
             ended?;
+            planned.settle();
             launch(options).await?;
             Ok(UndoOutcome::Undone)
         }
