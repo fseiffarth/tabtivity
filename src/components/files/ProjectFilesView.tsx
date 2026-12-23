@@ -18,6 +18,7 @@ import { ProjectMenu } from "./ProjectMenu";
 import { SidePanelDockContext } from "./SidePanelViewTitle";
 import { ProjectFilesSettingsDialog, useProjectFileFilters } from "./ProjectFilesSettings";
 import { useImportDrop } from "./importDrop";
+import { AppsView } from "./ProjectFilesApps";
 import { logoutRemote, useProjectsStore } from "../../stores/projects";
 import { usePillMenuRequestStore } from "../../stores/pillMenuRequest";
 import { GIT_STATE_COLOR, dotFlagColor } from "../../lib/theme/gitColors";
@@ -40,8 +41,7 @@ import {
 import { confirmSyncTransfer } from "../../stores/remote/syncConfirm";
 import { openLinkedFile, viewerForPath } from "../embed/fileViewer/openLinked";
 import { useWindowsStore } from "../../stores/windows";
-import { rowStaysVisible, useWorkspaceCaps } from "../../lib/workspaceCaps";
-import { IS_LINUX } from "../../lib/platform";
+import { useWorkspaceCaps } from "../../lib/workspaceCaps";
 import { useGitDirtyStore, gitDirtyState, GIT_WATCH_COALESCE_MS } from "../../stores/gitDirty";
 import { coalescedRun, type CoalescedRun } from "../../lib/coalescedRun";
 import { usePoll, type PollRun } from "../../lib/usePoll";
@@ -122,8 +122,8 @@ import { SideViewKey } from "./SideViewKey";
 import { sidePanelBadgeOf, withBadgeWord } from "./SidePanelViewBadge";
 import { useSidePanelCountsStore } from "../../stores/sidePanelCounts";
 import { useActivityStore } from "../../stores/activity";
-import { ArrowDownIcon, ArrowsHorizontalIcon, ArrowUpIcon, CheckIcon, CloseIcon, DotIcon, GearIcon, HexagonIcon, RefreshIcon, RingIcon, SearchIcon, TagIcon, TrashIcon, WindowIcon } from "../common/icons/Icon";
-import { ArrowLeftIcon, EyeIcon, MinusIcon, PlusIcon } from "../common/icons/Icon";
+import { ArrowDownIcon, ArrowsHorizontalIcon, ArrowUpIcon, CheckIcon, CloseIcon, DotIcon, GearIcon, HexagonIcon, RefreshIcon, RingIcon, SearchIcon, TagIcon, TrashIcon } from "../common/icons/Icon";
+import { ArrowLeftIcon, EyeIcon, PlusIcon } from "../common/icons/Icon";
 import { ErrorNote } from "../common/ErrorNote";
 import { MOBILE_ACCESS_KEY, MOBILE_DEVICES_KEY, MOBILE_HOST_KEY } from "../../lib/brand";
 import { MobileAccessPicker, HOST_REACH_KEY, phoneReachHost, phoneReachLabel } from "../mobile/MobileAccessPicker";
@@ -212,7 +212,6 @@ interface SessionTooltip {
   hostId: string;
   name: string;
 }
-
 
 type View = FilesPanelView;
 
@@ -3426,91 +3425,9 @@ function ProjectFilesViewBody({
 
       {view === "clis" && <CliOverviewView active={active} />}
 
-      {view === "windows" && (() => {
-        // One app row: its window icon and name, then Close app (a live
-        // process) or Remove from list (a row whose process is gone).
-        const appRow = (w: (typeof scopedWindows)[number]) => (
-          <div key={w.id} className="sp-row sp-row--plain apps-row">
-            <span className="sp-row-main" title={w.exec}>
-              <span className="apps-row-avatar" aria-hidden="true">
-                {(basename(w.exec) || w.exec).charAt(0).toUpperCase() || <WindowIcon />}
-              </span>
-              <span className="sp-row-name apps-row-name">
-                {basename(w.exec) || w.exec}
-                {w.file && <span className="apps-row-file"> {basename(w.file)}</span>}
-              </span>
-            </span>
-            <span className="sp-row-meta">
-              <button
-                type="button"
-                className="btn-quiet apps-row-btn"
-                onClick={() => closeApp(w.id)}
-                title={t(w.pid > 0 ? "projectFilesView.closeAppTitle" : "projectFilesView.untrackTitle")}
-                aria-label={t(w.pid > 0 ? "projectFilesView.closeAppTitle" : "projectFilesView.untrackTitle")}
-              >
-                {w.pid > 0 ? <CloseIcon /> : <MinusIcon />}
-              </button>
-            </span>
-          </div>
-        );
-        // A desktop that parks splits the list by what a project switch does
-        // to each row (`rowStaysVisible`); one that parks nothing, or gives no
-        // usable answer, keeps the single list.
-        const parks = workspaceCaps?.canPark === true;
-        const staying = parks ? scopedWindows.filter((w) => rowStaysVisible(workspaceCaps, w.window_id) === "wayland") : [];
-        const hidden = parks ? scopedWindows.filter((w) => rowStaysVisible(workspaceCaps, w.window_id) !== "wayland") : [];
-        return (
-          <div className="side-panel-scroll sp-list-view apps-view" style={{ flex: 1, overflowY: "auto" }}>
-            <div className="sp-toolbar">
-              <SidePanelViewTitle view="windows" />
-              {scopedWindows.length > 0 && (
-                <span className="sp-toolbar-meta">{t("projectFilesView.appsOpenMeta", { count: scopedWindows.length })}</span>
-              )}
-              <UntestedTag id="projectFilesView.7" />
-            </div>
-            {/* A desktop that parks nothing is said once for the list; a
-                parking desktop under Wayland says once, under the section of
-                the rows it still can't hide (no window id = not an XWayland
-                window), why they stay. Linux only: the Windows/macOS backends
-                always park, and an older backend or the browser client gives
-                no usable answer (null → silence). */}
-            {scopedWindows.length > 0 && workspaceCaps?.canPark === false && IS_LINUX && (
-              <p className="sp-note">
-                {t("projectFilesView.noParkingNote")} <UntestedTag id="projectFilesView.noParkingNote" />
-              </p>
-            )}
-            {scopedWindows.length === 0 ? (
-              <p className="sp-note">{t("projectFilesView.noOpenedWindows")}</p>
-            ) : parks ? (
-              <>
-                {hidden.length > 0 && (
-                  <section className="apps-section" data-section="hidden">
-                    <div className="sp-head">
-                      <span>{t("projectFilesView.appsHiddenOnSwitch")}</span>
-                      <span className="sp-head-end">{hidden.length}</span>
-                    </div>
-                    {hidden.map(appRow)}
-                  </section>
-                )}
-                {staying.length > 0 && (
-                  <section className="apps-section" data-section="staying">
-                    <div className="sp-head">
-                      <span>{t("projectFilesView.appsStayOnScreen")}</span>
-                      <span className="sp-head-end">{staying.length}</span>
-                    </div>
-                    <p className="sp-note">
-                      {t("projectFilesView.waylandXwaylandOnly")} <UntestedTag id="projectFilesView.waylandStaysVisible" />
-                    </p>
-                    {staying.map(appRow)}
-                  </section>
-                )}
-              </>
-            ) : (
-              scopedWindows.map(appRow)
-            )}
-          </div>
-        );
-      })()}
+      {view === "windows" && (
+        <AppsView scopedWindows={scopedWindows} workspaceCaps={workspaceCaps} closeApp={closeApp} />
+      )}
       {view !== "files" && <>{hidden}{footer}</>}
       {showSettings && project && localFile && (
         <ProjectFilesSettingsDialog
