@@ -30,7 +30,6 @@
   "src-tauri/src/services/markup_rounds.rs": 2365,
   "src-tauri/src/services/mcp/git_push_mcp.rs": 3340,
   "src-tauri/src/services/mobile_control/discovery.rs": 2719,
-  "src-tauri/src/services/mobile_control/headless.rs": 3159,
   "src-tauri/src/services/mobile_control/markup.rs": 2453,
   "src-tauri/src/services/mobile_control/markup_pdf.rs": 2244,
   "src-tauri/src/services/mobile_control/protocol.rs": 3095,

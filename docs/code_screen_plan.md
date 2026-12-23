@@ -237,7 +237,7 @@ new subsystem.
   `git_push_mcp.rs:267`, `help_mcp.rs:438`, `mail_contacts.rs:53`,
   `root_mcp_mail.rs:519`, `sheet_reader.rs:558`, `web_lane.rs:314,326`,
   `voice/ssip.rs:40`, `server/share.rs:809`, `mobile_control/git_overview.rs:109`,
-  `mobile_control/headless.rs:63`) → `str::floor_char_boundary`.
+  `mobile_control/headless/calendar.rs` `bounded`) → `str::floor_char_boundary`.
 - Time: `storage.rs:700` vs `lib.rs:119` `iso_now` (`+00:00` vs `Z` — pick the
   one persisted files already carry, check round-trip), hand calendar maths
   (`storage.rs:707`, `commands/screenshot.rs:297`, `services/mail_ai.rs:518`,

@@ -453,8 +453,9 @@ A later change to the script alone selects no vitest in gates.sh
 > `commands/<module>/*.rs`, so a command file can be split into a folder;
 > a component cut into hooks needs an old-against-new run, not only a
 > line comparison. `agent/agent_transcript.rs` followed the same day
-> (3,624 → 771), and `commands/ollama.rs` (5,046 → 1,017). Left of
-> S7b: `mobile_control/headless.rs`, and `DeckView.tsx` and the phone's
+> (3,624 → 771), `commands/ollama.rs` (5,046 → 1,017) and
+> `mobile_control/headless.rs` (3,159 → 728): fourteen files that day,
+> baseline 76 files. Left of S7b: `DeckView.tsx` and the phone's
 > `MarkupView.tsx`, which wait for the deck and markup work in flight
 > on them (the user's decision, 2026-12-23).
 
