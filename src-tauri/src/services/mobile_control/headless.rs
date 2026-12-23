@@ -689,10 +689,16 @@ async fn apply_undo_plan_with(
             // launch, or whose launch would be refused, keeps running.
             let options = launch_options(state_dir, &project.raw_id, &record).map_err(|e| e.to_string())?;
             check(options.clone()).await?;
-            let ended = tokio::task::spawn_blocking(move || runner.kill(&tmux)).await.map_err(|e| e.to_string())?;
-            ended?;
-            planned.settle();
-            launch(options).await?;
+            // In a task of its own: a phone that gives up on its request drops
+            // the handler, and with it a launch still owed to the ended session.
+            let launch = launch.clone();
+            tokio::spawn(async move {
+                tokio::task::spawn_blocking(move || runner.kill(&tmux)).await.map_err(|e| e.to_string())??;
+                planned.settle();
+                launch(options).await
+            })
+            .await
+            .map_err(|e| e.to_string())??;
             Ok(UndoOutcome::Undone)
         }
     }

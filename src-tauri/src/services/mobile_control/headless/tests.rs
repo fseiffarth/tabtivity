@@ -1297,6 +1297,51 @@ fn a_refused_relaunch_leaves_the_running_session_and_its_live_record() {
     }
 }
 
+/// Ends a session when it is told to, and says that it has begun.
+struct SlowEnd {
+    begun: tokio::sync::Notify,
+    go: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl super::super::scheduler::Runner for SlowEnd {
+    fn probe(&self, _tmux: &str) -> Option<super::super::scheduler::SessionProbe> {
+        None
+    }
+    fn deliver(&self, _tmux: &str, _submissions: &[super::super::scheduler::Submission]) -> Result<(), String> {
+        Ok(())
+    }
+    fn kill(&self, _tmux: &str) -> Result<(), String> {
+        self.begun.notify_one();
+        self.go.lock().unwrap().recv_timeout(crate::test_util::PATIENCE).map_err(|e| e.to_string())
+    }
+}
+
+/// The phone gives up on a request after some seconds, which drops its handler
+/// wherever it waits. Once the old session is being ended the new one starts
+/// all the same.
+#[tokio::test]
+async fn a_relaunch_the_phone_gave_up_on_still_starts_the_tab() {
+    let state = state_dir();
+    let (project, resolved) = running_codex(state.path(), "11111111-2222-4333-8444-666666666666");
+    let (go, ended) = std::sync::mpsc::channel();
+    let runner = Arc::new(SlowEnd { begun: tokio::sync::Notify::new(), go: std::sync::Mutex::new(ended) });
+    let started = Arc::new(tokio::sync::Notify::new());
+    let launcher: HeadlessLaunch = {
+        let started = started.clone();
+        Arc::new(move |_| {
+            started.notify_one();
+            Box::pin(async { Ok(()) })
+        })
+    };
+    let plan = Some(agent_session::UndoClearPlan::Relaunch);
+    tokio::select! {
+        done = apply_undo_plan(state.path(), &project, &resolved, plan, runner.clone(), &launcher) => panic!("it waits for the session's end: {done:?}"),
+        () = runner.begun.notified() => {}
+    }
+    go.send(()).unwrap();
+    tokio::time::timeout(crate::test_util::PATIENCE, started.notified()).await.expect("the tab starts again");
+}
+
 fn record_session(tab: &TabEntry) -> Option<&str> {
     tab.session_id.as_deref()
 }
