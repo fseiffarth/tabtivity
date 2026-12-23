@@ -14,6 +14,40 @@ fn the_vpn_gate_only_bites_a_gated_account_with_no_tunnel() {
 
 use super::*;
 
+/// The state dir every test's [`runtime_dir`] sits in: a temporary folder, one
+/// for the whole test process like the tunnel registries, and gone when it ends.
+/// The tests used the user's own, so each run that failed (or had no clean-up)
+/// left claims, scripts and login files beside those of real tunnels.
+pub(super) fn state_dir() -> PathBuf {
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    #[cfg(unix)]
+    extern "C" fn remove() {
+        if let Some(dir) = DIR.get() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+    DIR.get_or_init(|| {
+        // SAFETY: registers a plain function; it runs once, at `exit`.
+        #[cfg(unix)]
+        unsafe {
+            libc::atexit(remove);
+        }
+        tempfile::tempdir().unwrap().keep()
+    })
+    .clone()
+}
+
+/// Every path the tests write a tunnel's files to is in that folder.
+#[test]
+fn no_test_writes_beside_the_users_tunnels() {
+    let real = runtime_dir_in(&storage::state_dir());
+    assert_ne!(runtime_dir(), real);
+    let cfg = "/store/test-where.ovpn";
+    for path in [interactive_pidfile(cfg), phone_logfile(cfg), configs_dir()] {
+        assert!(path.starts_with(state_dir()) && !path.starts_with(&real), "{}", path.display());
+    }
+}
+
 #[test]
 fn shell_quote_wraps_and_escapes() {
     assert_eq!(shell_quote("/home/u/a.ovpn"), "'/home/u/a.ovpn'");
@@ -39,9 +73,7 @@ fn unconnected_config_is_never_reported_up() {
 /// through `disconnect_interactive` — which would try to `kill` the pid, and in
 /// these tests that pid is *our own process*.
 ///
-/// Also clears the management endpoint `arm_interactive` now writes, so the suite
-/// leaves nothing behind in the user's real runtime dir (these tests run against
-/// it, not a temp dir).
+/// Also clears the management endpoint `arm_interactive` now writes.
 #[cfg(unix)]
 fn forget_interactive(config: &str) {
     if let Some(pidfile) = interactive_registry().lock().unwrap().remove(config) {

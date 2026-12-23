@@ -323,8 +323,13 @@ fn kill_root_pid(pid: i32) {
 fn kill_root_pid(_pid: i32) {}
 
 /// Directory holding OpenVPN runtime files (askpass + pidfiles), created 0700.
+/// A unit test gets a temporary one ([`tests::state_dir`]), never the user's.
 fn runtime_dir() -> PathBuf {
-    runtime_dir_in(&storage::state_dir())
+    #[cfg(not(test))]
+    let state_dir = storage::state_dir();
+    #[cfg(test)]
+    let state_dir = tests::state_dir();
+    runtime_dir_in(&state_dir)
 }
 
 /// [`runtime_dir`] under a given state dir, for a process that is handed its

@@ -2,7 +2,7 @@
 //! the mirror's own copy, with the copies that takes for good filed in
 //! `services::local_loss` first.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::services::local_loss;
 use crate::services::remote_sync::{self, MirrorRead, MirrorStat, MAX_SYNC_FILE_BYTES};
@@ -14,7 +14,7 @@ use crate::services::remote_sync::{self, MirrorRead, MirrorStat, MAX_SYNC_FILE_B
 /// without being read, so at most `incoming`'s size (itself capped at
 /// [`MAX_SYNC_FILE_BYTES`]) is; one that cannot be read is not proven equal.
 /// Only a regular file counts, by lstat, as for a sync pull.
-fn loses_local(mirror: &std::path::Path, rel: &str, incoming: &[u8]) -> bool {
+fn loses_local(mirror: &Path, rel: &str, incoming: &[u8]) -> bool {
     match remote_sync::mirror_lstat(mirror, rel) {
         Ok(MirrorStat::File(meta)) if meta.len() > incoming.len() as u64 => true,
         Ok(MirrorStat::File(_)) => match remote_sync::read_mirror_file(mirror, rel) {
@@ -39,7 +39,7 @@ pub(super) struct LogPull {
 impl LogPull {
     pub(super) fn new(project_id: &str) -> Self {
         let project = project_id.to_string();
-        Self::over(remote_sync::mirror_dir(project_id), move |paths| file_loss(&project, paths))
+        Self::over(remote_sync::mirror_dir(project_id), move |paths| file_loss(&crate::storage::state_dir(), &project, paths))
     }
 
     fn over(mirror: PathBuf, file_loss: impl FnMut(Vec<String>) + Send + 'static) -> Self {
@@ -88,8 +88,9 @@ impl LogPull {
 
 /// As a sync pull files what it overwrites (`commands::sync`): the content was
 /// only in the mirror, so there is nowhere to get it back from.
-fn file_loss(project_id: &str, paths: Vec<String>) {
-    local_loss::record_paths(
+fn file_loss(state_dir: &Path, project_id: &str, paths: Vec<String>) {
+    local_loss::record_paths_in(
+        state_dir,
         project_id,
         local_loss::LossSource::Sync,
         local_loss::LossKind::Overwritten,
@@ -165,12 +166,9 @@ mod tests {
     /// The record is the one a sync pull files.
     #[test]
     fn a_replaced_log_is_filed_as_an_overwritten_local_copy() {
-        let project_id = format!("log-pull-{}", std::process::id());
-        file_loss(&project_id, vec!["logs/a.out".to_string()]);
-        let filed = local_loss::load(&project_id);
-        if let Some(parent) = local_loss::log_path(&project_id).parent() {
-            let _ = std::fs::remove_dir_all(parent);
-        }
+        let state = tempfile::tempdir().unwrap();
+        file_loss(state.path(), "log-pull", vec!["logs/a.out".to_string()]);
+        let filed = local_loss::load_in(state.path(), "log-pull");
         assert_eq!(filed.len(), 1);
         assert_eq!((filed[0].source, filed[0].kind), (local_loss::LossSource::Sync, local_loss::LossKind::Overwritten));
         assert_eq!((filed[0].paths.as_slice(), filed[0].recovery.as_deref()), (&["logs/a.out".to_string()][..], None));

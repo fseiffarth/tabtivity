@@ -34,7 +34,7 @@
 //! on the host, and a confirmed initial pairing that seeds the host from the
 //! mirror (`LossKind::OverwrittenOnHost`).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use app_core::sync::LockExt;
 
 use serde::{Deserialize, Serialize};
@@ -111,34 +111,40 @@ pub fn log_path(project_id: &str) -> PathBuf {
 /// [`log_path`] under an explicit state dir, so a reader that already has one
 /// (`services::root_mcp`, whose tests drive a tempdir) does not restate where
 /// the log lives.
-pub fn log_path_in(state_dir: &std::path::Path, project_id: &str) -> PathBuf {
+pub fn log_path_in(state_dir: &Path, project_id: &str) -> PathBuf {
     crate::storage::remote_project_dir_in(state_dir, project_id).join("local_loss.json")
 }
 
 /// Every recorded loss for a project, newest first. Empty for a project that has never
 /// lost anything (the overwhelmingly common case, and the reason this never errors).
-fn load_unlocked(project_id: &str) -> Vec<LocalLoss> {
-    crate::storage::read_json(&log_path(project_id)).unwrap_or_default()
+fn load_unlocked(log: &Path) -> Vec<LocalLoss> {
+    crate::storage::read_json(log).unwrap_or_default()
 }
 
 pub fn load(project_id: &str) -> Vec<LocalLoss> {
-    let _guard = LOG_WRITE_LOCK.lock_ok();
-    load_unlocked(project_id)
+    load_in(&crate::storage::state_dir(), project_id)
 }
 
-fn save(project_id: &str, entries: &[LocalLoss]) {
-    let _ = crate::storage::write_json_atomic(&log_path(project_id), &entries);
+/// [`load`] under an explicit state dir.
+pub fn load_in(state_dir: &Path, project_id: &str) -> Vec<LocalLoss> {
+    let _guard = LOG_WRITE_LOCK.lock_ok();
+    load_unlocked(&log_path_in(state_dir, project_id))
+}
+
+fn save(log: &Path, entries: &[LocalLoss]) {
+    let _ = crate::storage::write_json_atomic(log, &entries);
 }
 
 /// Append a loss and persist. Best-effort throughout: this is the *warning* about a
 /// destructive write, and failing to file it must never turn into a second failure on
 /// top of the first — the callers are all `let _ =`-style recovery paths themselves.
-pub fn record(project_id: &str, loss: LocalLoss) {
+pub fn record_in(state_dir: &Path, project_id: &str, loss: LocalLoss) {
+    let log = log_path_in(state_dir, project_id);
     let _guard = LOG_WRITE_LOCK.lock_ok();
-    let mut entries = load_unlocked(project_id);
+    let mut entries = load_unlocked(&log);
     entries.insert(0, loss);
     entries.truncate(MAX_ENTRIES);
-    save(project_id, &entries);
+    save(&log, &entries);
 }
 
 /// Record the loss of `paths`, or do nothing at all when it is empty — which is what
@@ -146,6 +152,19 @@ pub fn record(project_id: &str, loss: LocalLoss) {
 /// ones that usually destroy nothing. Truncates the path list to [`MAX_PATHS`], keeping
 /// the true count in `total`.
 pub fn record_paths(
+    project_id: &str,
+    source: LossSource,
+    kind: LossKind,
+    op: &str,
+    paths: Vec<String>,
+    recovery: Option<String>,
+) {
+    record_paths_in(&crate::storage::state_dir(), project_id, source, kind, op, paths, recovery);
+}
+
+/// [`record_paths`] under an explicit state dir.
+pub fn record_paths_in(
+    state_dir: &Path,
     project_id: &str,
     source: LossSource,
     kind: LossKind,
@@ -159,7 +178,8 @@ pub fn record_paths(
     let total = paths.len();
     paths.sort();
     paths.truncate(MAX_PATHS);
-    record(
+    record_in(
+        state_dir,
         project_id,
         LocalLoss {
             ts: now_secs(),
@@ -178,15 +198,16 @@ pub fn record_paths(
 /// of the log is that it outlives the warning, so a user who dismissed a deletion at 3am
 /// can still read it to find out which files it took.
 pub fn ack_all(project_id: &str) {
+    let log = log_path(project_id);
     let _guard = LOG_WRITE_LOCK.lock_ok();
-    let mut entries = load_unlocked(project_id);
+    let mut entries = load_unlocked(&log);
     if entries.iter().all(|e| e.acked) {
         return;
     }
     for e in &mut entries {
         e.acked = true;
     }
-    save(project_id, &entries);
+    save(&log, &entries);
 }
 
 #[cfg(test)]
