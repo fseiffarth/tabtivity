@@ -12,7 +12,7 @@
   "src-tauri/src/commands/project_transfer.rs": 4027,
   "src-tauri/src/commands/projects.rs": 5855,
   "src-tauri/src/commands/subwindow.rs": 3744,
-  "src-tauri/src/commands/sync.rs": 2651,
+  "src-tauri/src/commands/sync.rs": 2613,
   "src-tauri/src/commands/tex.rs": 2509,
   "src-tauri/src/schema/settings.rs": 2646,
   "src-tauri/src/services/agent/agent_api_keys.rs": 2792,
