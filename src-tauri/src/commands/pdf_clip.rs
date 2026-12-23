@@ -36,7 +36,7 @@ const MAX_CLIP_BYTES: usize = 64 * 1024 * 1024;
 /// another drag started meanwhile, but small enough to bound memory.
 const MAX_ENTRIES: usize = 4;
 
-/// The page-transfer buffer as the core state holds it (`lib.rs` `Singletons`).
+/// The page-transfer buffer as the core state holds it (`core_state::Singletons`).
 pub type PdfClipboardState = Arc<PdfClipboard>;
 
 /// The page-transfer buffer: one per process, so on a server one per user.

@@ -11,7 +11,7 @@
 //! mail subsystem's reach stays "what the user picked a moment ago", exactly
 //! what the dialog gave it; the frontend's word alone opens nothing.
 //!
-//! Managed by every host (`lib.rs::Singletons`); only a server transport ever
+//! Managed by every host (`core_state::Singletons`); only a server transport ever
 //! mints, so in the desktop window the table stays empty.
 
 use std::collections::HashMap;

@@ -24,6 +24,7 @@ pub use app_core::{
 };
 pub mod clock;
 pub mod commands;
+mod core_state;
 pub mod crash_log;
 pub mod digest;
 pub mod duscan;
@@ -42,12 +43,14 @@ pub(crate) mod test_util;
 
 pub(crate) use crash_log::crash_log_append;
 use crash_log::{install_crash_logger, BUILD_COMMIT, QUIT_STARTED};
-use commands::apps::{WindowRegistry, WindowRegistryState};
+use commands::apps::WindowRegistryState;
 use app_core::sync::LockExt;
 use commands::terminal::RegistryState;
 use commands::workspace::{WorkspaceState, WorkspaceStateArc};
-use std::sync::{Arc, Mutex};
-use terminal::PtyRegistry;
+pub use core_state::standalone_core_state;
+#[cfg(feature = "desktop")]
+use core_state::Singletons;
+use std::sync::Arc;
 
 /// The app origins this build's own pages load from (`services::nav_gate`):
 /// the dev server's too, but only in a build that serves from it.
@@ -701,163 +704,6 @@ fn restore_main_window(app: &tauri::App) {
     }
 
     let _ = win.show();
-}
-
-
-/// The managed singletons as the core sees them (`app_core::CoreState`,
-/// hosted plan §3.2). Every value is a clone of the `Arc` Tauri manages too,
-/// so a converted command (`tauri_host::Ctx`) and an unconverted one
-/// (`State<'_, T>`) share one instance. Keyed by type: two singletons of one
-/// type cannot both be managed, and `manage` panics at startup if they are —
-/// `core_state_types_are_distinct` holds the list to that.
-#[allow(clippy::too_many_arguments)]
-fn core_state(
-    pty_registry: &RegistryState,
-    win_registry: &WindowRegistryState,
-    workspace: &WorkspaceStateArc,
-    fs_watch: &commands::fs_watch::FsWatchState,
-    remote_pool: &services::remote::RemotePoolState,
-    sync_manifest: &services::remote_sync::SyncManifestState,
-    auto_sync: &services::sync_auto::AutoSyncState,
-    git_peer: &services::git_peer::GitPeerRegistry,
-    worker_sync: &services::worker_sync::WorkerSyncState,
-    disk_scans: &commands::disk_usage::DuScanState,
-    mail_state: &commands::mail::MailState,
-    caldav_state: &commands::caldav::CalDavState,
-    usage_watch: &services::usage_stats::UsageWatchState,
-    mobile_desktop: &commands::mobile_control::MobileDesktopState,
-    pick_grants: &services::pick_grants::PickGrantsState,
-    pdf_clipboard: &commands::pdf_clip::PdfClipboardState,
-) -> app_core::CoreState {
-    app_core::CoreState::new()
-        .manage(pty_registry.clone())
-        .manage(win_registry.clone())
-        .manage(workspace.clone())
-        .manage(fs_watch.clone())
-        .manage(remote_pool.clone())
-        .manage(sync_manifest.clone())
-        .manage(auto_sync.clone())
-        .manage(git_peer.clone())
-        .manage(worker_sync.clone())
-        .manage(disk_scans.clone())
-        .manage(mail_state.clone())
-        .manage(caldav_state.clone())
-        .manage(usage_watch.clone())
-        .manage(mobile_desktop.clone())
-        .manage(pick_grants.clone())
-        .manage(pdf_clipboard.clone())
-}
-
-/// The process-wide singletons every host manages (`core_state`), built in
-/// one place so the desktop window and a server host (`standalone_core_state`)
-/// start from the same list.
-struct Singletons {
-    pty_registry: RegistryState,
-    win_registry: WindowRegistryState,
-    workspace: WorkspaceStateArc,
-    fs_watch: commands::fs_watch::FsWatchState,
-    /// Pooled SSH/SFTP connections, one per active remote project (Phase 0 of
-    /// the mount-free remote model). Opened on activation, torn down at exit.
-    remote_pool: services::remote::RemotePoolState,
-    /// Single-writer cache of per-project sync manifests (SSH-sync Phase 1).
-    /// Guards every `sync.json` mutation so concurrent syncs/saves can't
-    /// clobber it (G7).
-    sync_manifest: services::remote_sync::SyncManifestState,
-    /// Registry of per-project auto-sync tasks (started on remote_connect,
-    /// stopped on remote_disconnect / app exit). See `services::sync_auto`.
-    auto_sync: services::sync_auto::AutoSyncState,
-    /// Registry of per-project git lockstep tasks (.git watcher + host poll;
-    /// started on remote_connect when enabled, stopped on disconnect / exit).
-    /// See `services::git_peer` (TODO #28n).
-    git_peer: services::git_peer::GitPeerRegistry,
-    /// Registry of per-(project,worker) code-sync fan-outs (multi-host remote,
-    /// `docs/multi_host_remote_plan.md`). Kicked on a worker connect / commit /
-    /// manual "Push code to machines". See `services::worker_sync`.
-    worker_sync: services::worker_sync::WorkerSyncState,
-    /// Cancel flags for in-flight disk-usage scans, one per scanning pane. See
-    /// `commands::disk_usage`.
-    disk_scans: commands::disk_usage::DuScanState,
-    /// The mail client's session state: the lazily-opened local store, the
-    /// in-memory-only passwords for accounts the user chose not to persist, and
-    /// the per-account sync cancel flags. See `commands::mail`.
-    mail_state: commands::mail::MailState,
-    /// CalDAV: session-only passwords for accounts the user chose not to
-    /// persist (docs/caldav_plan.md). Nothing here is ever serialized.
-    caldav_state: commands::caldav::CalDavState,
-    /// Recursive file-churn watcher on the active project + the counters it
-    /// has seen since the last flush (see `services::usage_stats`).
-    usage_watch: services::usage_stats::UsageWatchState,
-    mobile_desktop: commands::mobile_control::MobileDesktopState,
-    /// Picked server files as single-use grants for the browser client's mail
-    /// file commands (`services::pick_grants`); empty in the window.
-    pick_grants: services::pick_grants::PickGrantsState,
-    /// PDF pages in transit between viewers (`commands::pdf_clip`).
-    pdf_clipboard: commands::pdf_clip::PdfClipboardState,
-}
-
-impl Singletons {
-    /// `workspace` is the caller's: only the desktop window detects the
-    /// desktop's backend (which may take over its workspace settings).
-    fn new(workspace: WorkspaceState) -> Self {
-        Self {
-            pty_registry: Arc::new(Mutex::new(PtyRegistry::default())),
-            win_registry: Arc::new(Mutex::new(WindowRegistry::default())),
-            workspace: Arc::new(Mutex::new(workspace)),
-            fs_watch: commands::fs_watch::new_state(),
-            remote_pool: services::remote::new_pool(),
-            sync_manifest: services::remote_sync::new_manifest_state(),
-            auto_sync: services::sync_auto::new_state(),
-            git_peer: services::git_peer::new_registry(),
-            worker_sync: services::worker_sync::new_state(),
-            disk_scans: commands::disk_usage::new_state(),
-            mail_state: commands::mail::new_state(),
-            caldav_state: Default::default(),
-            usage_watch: services::usage_stats::new_state(),
-            mobile_desktop: commands::mobile_control::MobileDesktopState::default(),
-            pick_grants: services::pick_grants::new_state(),
-            pdf_clipboard: Default::default(),
-        }
-    }
-
-    /// The core's view of these singletons: clones of the same `Arc`s.
-    fn core_state(&self) -> app_core::CoreState {
-        core_state(
-            &self.pty_registry,
-            &self.win_registry,
-            &self.workspace,
-            &self.fs_watch,
-            &self.remote_pool,
-            &self.sync_manifest,
-            &self.auto_sync,
-            &self.git_peer,
-            &self.worker_sync,
-            &self.disk_scans,
-            &self.mail_state,
-            &self.caldav_state,
-            &self.usage_watch,
-            &self.mobile_desktop,
-            &self.pick_grants,
-            &self.pdf_clipboard,
-        )
-    }
-}
-
-/// The managed singletons for a host that is not the desktop window — the
-/// Mobile sidecar serving a browser (hosted plan §10 P2), later the per-user
-/// daemon. Fresh instances: a second process never shares the window's. Every
-/// type `lib.rs` manages for Tauri is here too, so a converted command's
-/// `ctx.get::<T>()` finds what it would in the window (`CoreState::get`
-/// panics for an unmanaged type).
-///
-/// Its workspace backend is `null`: the window's process parks the windows,
-/// and a second `x11` backend here (the sidecar runs on the same desktop)
-/// would take the workspace GSettings over again, record the window's values
-/// as the user's and race the window's restore.
-pub fn standalone_core_state() -> app_core::CoreState {
-    Singletons::new(WorkspaceState {
-        backend: std::sync::Arc::new(platform::null::NullBackend),
-    })
-    .core_state()
 }
 
 #[cfg(feature = "desktop")]

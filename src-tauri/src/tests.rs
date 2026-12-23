@@ -1,33 +1,5 @@
 use super::*;
 
-/// `core_state` keys the singletons by type. Two aliases over one
-/// underlying type (`Arc<Mutex<HashMap<String, …>>>` twice, say) would
-/// make `manage` panic at startup — which this build cannot observe, so
-/// hold the list here. Keep it in step with `core_state`'s parameters.
-#[test]
-fn core_state_types_are_distinct() {
-    use std::any::TypeId;
-    let ids = [
-        TypeId::of::<RegistryState>(),
-        TypeId::of::<WindowRegistryState>(),
-        TypeId::of::<WorkspaceStateArc>(),
-        TypeId::of::<commands::fs_watch::FsWatchState>(),
-        TypeId::of::<services::remote::RemotePoolState>(),
-        TypeId::of::<services::remote_sync::SyncManifestState>(),
-        TypeId::of::<services::sync_auto::AutoSyncState>(),
-        TypeId::of::<services::git_peer::GitPeerRegistry>(),
-        TypeId::of::<services::worker_sync::WorkerSyncState>(),
-        TypeId::of::<commands::disk_usage::DuScanState>(),
-        TypeId::of::<commands::mail::MailState>(),
-        TypeId::of::<commands::caldav::CalDavState>(),
-        TypeId::of::<services::usage_stats::UsageWatchState>(),
-        TypeId::of::<commands::mobile_control::MobileDesktopState>(),
-        TypeId::of::<services::pick_grants::PickGrantsState>(),
-    ];
-    let distinct: std::collections::HashSet<_> = ids.iter().collect();
-    assert_eq!(distinct.len(), ids.len(), "two managed singletons share a type");
-}
-
 /// tauri-utils merges `tauri.macos.conf.json` over the base config with RFC
 /// 7396 merge-patch, which REPLACES arrays: a `windows` array there drops
 /// every key of the base window it does not repeat. `visible: false` is the

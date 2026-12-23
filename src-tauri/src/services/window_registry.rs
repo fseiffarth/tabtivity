@@ -169,7 +169,7 @@ pub type WindowRegistryState = Arc<Mutex<WindowRegistry>>;
 ///
 /// Renamed from `right_file_tree` along with the panel, which no value on disk
 /// depends on: the registry is `WindowRegistry::default()`ed at every startup
-/// (`lib.rs`) and the one persisted window record, [`schema::project::OpenApp`],
+/// (`core_state.rs`) and the one persisted window record, [`schema::project::OpenApp`],
 /// carries no origin — so the token only ever travels in memory and over IPC
 /// between the two halves of one build. The one skew that exists is the ordinary
 /// `src/` hot-reload one: a frontend sending the new spelling to a backend that
