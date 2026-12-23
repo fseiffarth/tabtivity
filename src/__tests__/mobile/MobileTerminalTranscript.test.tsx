@@ -1182,6 +1182,58 @@ describe(`${BRAND.display} Mobile Focus reads the stored session`, () => {
     expect(undoTimers()).toEqual([]);
   });
 
+  it("still tries the Undo once more when the chat was left before the desktop had recorded the clear", async () => {
+    localStorage.setItem(storageKey("mobile.view.claude"), "focus");
+    const sidecar = sidecarFetch(() => STORED);
+    const undoCalls: string[] = [];
+    let answerUndo = () => {};
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url.endsWith("/undo-clear")) {
+        undoCalls.push(url);
+        // The first tap beats the hook; the second finds the clear recorded.
+        const first = undoCalls.length === 1;
+        return new Promise((resolve) => {
+          answerUndo = () => resolve(first
+            ? jsonResponse(409, { error: "nothing_to_undo" })
+            : jsonResponse(200, { undone: true }));
+        });
+      }
+      return sidecar(url);
+    }));
+    const tapUndo = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Start a new conversation" }));
+      await settle();
+      fireEvent.click(screen.getByRole("button", { name: "Bring back the conversation you just cleared" }));
+      await settle();
+    };
+    const afterRetryDelay = () => act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 1_300)); });
+
+    // Left while the second try waits its moment.
+    const waiting = render(<Terminal tab={TAB} back={() => {}} />);
+    await settle();
+    await tapUndo();
+    answerUndo();
+    await settle();
+    waiting.unmount();
+    await afterRetryDelay();
+    expect(undoCalls.length).toBe(2);
+    answerUndo();
+    await settle();
+
+    // Left before the first answer came.
+    undoCalls.length = 0;
+    const asking = render(<Terminal tab={TAB} back={() => {}} />);
+    await settle();
+    await tapUndo();
+    asking.unmount();
+    answerUndo();
+    await settle();
+    await afterRetryDelay();
+    expect(undoCalls.length).toBe(2);
+    answerUndo();
+    await settle();
+  });
+
   it("clears the draft with the composer's ✕", async () => {
     vi.stubGlobal("fetch", sidecarFetch(() => STORED));
     render(<Terminal tab={TAB} back={() => {}} />);

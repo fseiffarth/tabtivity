@@ -979,7 +979,7 @@ export function useComposerSend({
     clearShown();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fires on the turn's end, with the transcript as it stands then
   }, [clearQueued, agentAtWork]);
-  /** The timers an Undo sets: its reads, its settling, its second try. */
+  /** The timers an Undo sets for its screen: its reads and its settling. */
   const undoTimers = useRef<number[]>([]);
   const clearUndoTimers = () => {
     undoTimers.current.forEach(window.clearTimeout);
@@ -1026,12 +1026,15 @@ export function useComposerSend({
           }
         })
         .catch((error) => {
-          if (undoRun.current !== run) return;
           const code = error instanceof ApiError ? error.code : "";
+          // The second try is the Undo the user asked for, not a read for this
+          // screen: it goes out even when the chat was left meanwhile (its
+          // answer is then dropped above), so it is not one of `undoTimers`.
           if (code === "nothing_to_undo" && retry) {
-            undoTimers.current.push(window.setTimeout(() => attempt(false), UNDO_CLEAR_RETRY));
+            window.setTimeout(() => attempt(false), UNDO_CLEAR_RETRY);
             return;
           }
+          if (undoRun.current !== run) return;
           setUndoing(false);
           setUndoNote(code === "nothing_to_undo" ? "mobile.composer.undoGone"
             : code === "remote_tab" ? "mobile.composer.undoRemote"
