@@ -57,6 +57,8 @@ import { asleepPty, killAsleepPty, parkPty, takeAsleepPty } from "../../lib/term
 import { terminalSpawnKey, terminalViewKind } from "../../lib/terminal/terminalSpawn";
 import type { LoginTarget } from "../../lib/remote/loginTarget";
 import { useTerminalLinkRouting } from "./useTerminalLinkRouting";
+import { createSignInScan, useTerminalSignIn } from "./useTerminalSignIn";
+import { TerminalViewSignInCard } from "./TerminalViewSignInCard";
 import { useTerminalNotices } from "./useTerminalNotices";
 import type { HostRuntimeSpawn, TerminalViewProps } from "./terminalViewProps";
 import { AGENT_FONT_KEY, AGENT_ZOOM_EVENT, DEFAULT_FONT_SIZE, clampFontSize, readAgentFontSize, sweepXtermElements, terminalTheme } from "./terminalViewLook";
@@ -68,17 +70,16 @@ import { terminalYieldsChord } from "../../lib/shortcuts/terminalTabChord";
 import { terminalChordFor, zoomFor, type ShortcutMap } from "../../lib/shortcuts/shortcuts";
 import { copyableSelection, installMouseModeGuard, joinedSelectionText } from "../../lib/terminal/terminalSelection";
 import { keySelectHighlight, keySelectRange, keySelectStep, scrollToShow, startKeySelect, type KeySelectState } from "../../lib/terminal/keyboardSelect";
-import { findSignInDone, findSignInRequest, findWrappedUrls, type SignInRequest } from "../../lib/terminal/terminalUrls";
+import { findWrappedUrls } from "../../lib/terminal/terminalUrls";
 import { openPathLink, revealInSidePanel, sidePanelRevealOf } from "../../lib/terminal/pathLinks";
 import { registerPathLinkProvider } from "../../lib/terminal/pathLinkProvider";
 import { usePathLinkContext } from "../../lib/terminal/usePathLinkContext";
 import { relativePathWithin } from "../../lib/paths";
 import { hintPictureOf, PathLinkHint, type PathLinkHover } from "./PathLinkHint";
-import { SIGN_IN_CARD_CLASS, TerminalSignInCard, TerminalSignInDoneCard } from "./TerminalSignInCard";
+import { SIGN_IN_CARD_CLASS, TerminalSignInDoneCard } from "./TerminalSignInCard";
 import { SERVER_CHIPS_CLASS, TerminalServerChips } from "./TerminalServerChips";
 import { DEFAULT_PHONE_PORT, localPageUrl, forwardedUrl, withoutOwnServers, type ServerUrl } from "../../lib/terminal/serverUrls";
 import { watchServers } from "../../lib/terminal/serverWatch";
-import { routeLink } from "../../lib/terminal/linkRoute";
 import { projectForwardRows } from "../../lib/remote/portForward";
 import { usePortForwardStore } from "../../stores/remote/portForwards";
 import { TerminalPromptStrip } from "./TerminalPromptStrip";
@@ -112,7 +113,6 @@ import { MOBILE_HOST_KEY, envName } from "../../lib/brand";
 import { noteCheckpointKey } from "../../lib/agents/checkpoints";
 import { useCheckpointsStore } from "../../stores/agents/checkpoints";
 import type { AssistantLaunch } from "../../lib/assistant";
-import { openShownUrl } from "../../lib/externalLinks";
 
 // Hoisted to module scope: keystroke input fires this on every key, so we reuse
 // one encoder rather than allocating a `new TextEncoder()` per keystroke. The
@@ -121,9 +121,6 @@ import { openShownUrl } from "../../lib/externalLinks";
 const PTY_ENCODER = new TextEncoder();
 const PTY_DECODER = new TextDecoder();
 
-/** Rows above the live screen still searched for a sign-in link: a flow that
- *  printed a few lines after the link must not lose its card. */
-const SIGN_IN_SCROLLBACK_ROWS = 20;
 /** How far above a hovered row a hard-wrapped URL may have started. */
 const WRAPPED_URL_LOOKBACK_ROWS = 40;
 /** How long a click on a link waits before opening it: a second click in that
@@ -295,13 +292,9 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
   // The phone server's port: on this machine it is Tabtivity, never a server chip.
   const phonePort = useSettingsStore((s) => s.settings?.[MOBILE_HOST_KEY]?.port ?? DEFAULT_PHONE_PORT);
 
-  // The sign-in link the program on screen is waiting on (see
-  // `TerminalSignInCard`), and the links the user already closed the card for.
-  const [signIn, setSignIn] = useState<SignInRequest | null>(null);
-  // The program said that sign-in went through (`TerminalSignInDoneCard`);
-  // looked for only once a sign-in link was up in this pane.
-  const [signInDone, setSignInDone] = useState<{ pressEnter: boolean } | null>(null);
-  const signInWatched = useRef(false);
+  // The sign-in cards: the link the program on screen is waiting on, and the
+  // word that it went through.
+  const { signIn, setSignIn, signInDone, setSignInDone, signInWatched, dismissedSignIns, dismissSignIn } = useTerminalSignIn();
   // The session in this pane was just cleared: offer to take it back.
   const undoClearOffered = useAgentClearUndoStore((state) => !!state.cleared[id]);
   // The project's AGENTS.md still holds no guidance: offer the one-time fill card.
@@ -309,9 +302,6 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
   const agentsEmptyProbed = useRef<string | null>(null);
   // Over the Reader, only once it has let go of the cleared chat (its mark).
   const readerCleared = useAgentClearUndoStore((state) => state.marks[id] !== undefined);
-  const dismissedSignIns = useRef(new Set<string>());
-  const signInCopiedRef = useRef(t("terminal.signIn.copied"));
-  signInCopiedRef.current = t("terminal.signIn.copied");
   // Keyboard select (Ctrl+Shift+X) is on: shows its key legend over the pane.
   const [keySelecting, setKeySelecting] = useState(false);
 
@@ -543,49 +533,9 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
       term.loadAddon(links);
     });
 
-    // Watch the screen for a sign-in link (`findSignInRequest`) and show the
-    // card while one is up. Only parsed output triggers a look — a hidden pane
-    // parses nothing (see `writeTerm`) and catches up when shown — and the look
-    // is coalesced so a streaming agent costs one scan per 300 ms at most. The
-    // card goes away with the link: a login that succeeded redraws the screen,
-    // and the program's "signed in" brings the success card in its place.
-    setSignIn(null);
-    setSignInDone(null);
-    signInWatched.current = false;
-    let signInScanTimer: ReturnType<typeof setTimeout> | null = null;
-    onBuild.push((term) => {
-      const scanForSignIn = () => {
-        signInScanTimer = null;
-        const buf = term.buffer.active;
-        const found = findSignInRequest(
-          (n) => buf.getLine(n),
-          term.cols,
-          buf.baseY - SIGN_IN_SCROLLBACK_ROWS,
-          buf.baseY + term.rows - 1,
-        );
-        const next = found && !dismissedSignIns.current.has(found.url) ? found : null;
-        setSignIn((prev) =>
-          prev?.url === next?.url && prev?.wantsCode === next?.wantsCode ? prev : next,
-        );
-        // A link counts even once its card was closed: sending the code closes it.
-        if (found) {
-          signInWatched.current = true;
-          setSignInDone(null);
-          return;
-        }
-        const done = findSignInDone((n) => buf.getLine(n), buf.baseY, buf.baseY + term.rows - 1);
-        if (done && signInWatched.current) {
-          signInWatched.current = false;
-          setSignInDone(done);
-        } else if (!done) {
-          // Enter was pressed in the terminal and the program moved on.
-          setSignInDone((prev) => (prev?.pressEnter ? null : prev));
-        }
-      };
-      termDisposables.push(term.onWriteParsed(() => {
-        signInScanTimer ??= setTimeout(scanForSignIn, 300);
-      }));
-    });
+    // The sign-in cards follow what the program prints (`createSignInScan`).
+    const signInScan = createSignInScan({ setSignIn, setSignInDone, signInWatched, dismissedSignIns });
+    onBuild.push((term) => signInScan.watch(term, termDisposables));
 
     // Local servers the program printed (JupyterLab, Vite, TensorBoard, …): a
     // chip per server, from the same coalesced parse tick as the sign-in scan.
@@ -2150,7 +2100,7 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
       }
       setPathHover(null);
       cancelLinkOpen();
-      if (signInScanTimer) clearTimeout(signInScanTimer);
+      signInScan.stop();
       window.removeEventListener("resize", doFit);
       contextMenuTarget?.removeEventListener("contextmenu", onContextMenu, true);
       contextMenuTarget?.removeEventListener("mousemove", onMouseMoveCapture, true);
@@ -2448,11 +2398,6 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
     if (focused && !readerOn && openedRef.current && termRef.current) termRef.current.focus();
   }, [focused, readerOn]);
 
-  const dismissSignIn = (url: string) => {
-    dismissedSignIns.current.add(url);
-    setSignIn(null);
-  };
-
   // ── Server chips ───────────────────────────────────────────────────────────
   // The Ports list is read when a remote tab shows (a forward may have ended
   // with its host) and whenever the set of servers on screen changes.
@@ -2684,37 +2629,15 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
       />
     )}
     {signIn && host && (
-      <TerminalSignInCard
+      <TerminalViewSignInCard
         key={signIn.url}
+        id={id}
         host={host}
-        request={signIn}
-        onOpen={() => {
-          // A sign-in link on the tab's own loopback (a dev server's login) is
-          // routed like any link: a remote tab's is forwarded, never this machine's port.
-          if (routeLink(signIn.url, localityRef.current) !== "external") {
-            void openLinkRef.current(signIn.url).catch(() => {});
-          } else {
-            // The card shows this exact address; its Open button is the ask.
-            void openShownUrl(signIn.url).catch(() => {});
-          }
-        }}
-        onCopy={() => {
-          invoke("copy_text_to_clipboard", { text: signIn.url })
-            .then(() => useProjectsStore.setState({ switchToast: signInCopiedRef.current }))
-            .catch(() => {});
-        }}
-        onSendCode={(code) => {
-          const term = termRef.current;
-          if (!term) return;
-          // Pasted, not typed: a bracketed paste reaches the prompt as one
-          // piece. Enter follows once the program has taken it, as with the
-          // initial input.
-          term.paste(code);
-          setTimeout(() => void writePtyInput(id, new Uint8Array([0x0d])).catch(console.error), 200);
-          dismissSignIn(signIn.url);
-          term.focus();
-        }}
-        onDismiss={() => dismissSignIn(signIn.url)}
+        signIn={signIn}
+        termRef={termRef}
+        localityRef={localityRef}
+        openLinkRef={openLinkRef}
+        dismissSignIn={dismissSignIn}
       />
     )}
     {/* No server chips in an agent tab: an agent prints addresses in its prose,
