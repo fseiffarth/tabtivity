@@ -219,6 +219,7 @@ fn git_command<S: AsRef<str>>(args: &[S], hooks: Hooks) -> std::process::Command
     // read command is unchanged, and the mutating commands (add, commit, …) take
     // their mandatory locks regardless.
     cmd.env("GIT_OPTIONAL_LOCKS", "0");
+    lazy_fetch::forbid(&mut cmd, args, hooks);
     cmd
 }
 
@@ -1214,6 +1215,7 @@ pub(crate) fn git_clone_blocking(url: String, dest: String) -> Result<String, St
 }
 
 pub(crate) mod mac_stub;
+mod lazy_fetch;
 mod config_strip;
 
 #[cfg(all(test, unix))]
