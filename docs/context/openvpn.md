@@ -135,7 +135,11 @@ Referenced from `AGENTS.md`.
     `sudo` ends, and start and quit sweep leftovers. The claim, pidfile and
     management socket are a login terminal's. The script prints the log's new
     lines itself once a second; it has no `tail -f` child, whose stop signal could
-    be lost and hang the script.
+    be lost and hang the script. A connect prepared and then not run (the
+    phone's access went off while the keychain was read, or its tab could not be
+    saved) is taken back at once: script, login file, log and claim
+    (`discard_phone_connect`, through `openvpn_phone_connect_command`'s `unused`),
+    after its tab if one was made.
   - *Connect, Windows*: the interactive service needs no password, so it connects
     directly, and only with the login saved.
   - *Restart*: `signal SIGUSR1` over the management socket, **only while `state` says

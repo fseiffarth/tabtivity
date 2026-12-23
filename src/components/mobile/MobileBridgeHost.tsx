@@ -51,8 +51,8 @@ import { useAlertsFeed, type AlertsFeed } from "../files/useAlertsFeed";
 import { agentTurnEdges } from "../../lib/mobileAgentTurns";
 import { freshGitDot, gitDotRows, type MobileGitDot } from "../../lib/mobileGitDots";
 import { MOBILE_HOST_KEY, NAMES } from "../../lib/brand";
-import { vpnConnectDirect, vpnConnectRefusal, vpnConnectWay, vpnList, vpnRefusal, vpnRestart, type MobileVpnAction, type VpnClosed } from "../../lib/mobileVpn";
-import { fileOf, pollVpnUp, vpnUsernameFor } from "../../lib/remote/vpn/vpnAutoConnect";
+import { vpnConnectDirect, vpnConnectRefusal, vpnConnectWay, vpnList, vpnPrepareTerminal, vpnRefusal, vpnRestart, type MobileVpnAction, type VpnClosed } from "../../lib/mobileVpn";
+import { fileOf, pollVpnUp } from "../../lib/remote/vpn/vpnAutoConnect";
 import { useVpnStatusStore } from "../../stores/remote/vpn/vpnStatus";
 import { localModelMutate, localModelsList } from "../../lib/mobileLocalModels";
 import { publicGroup, readRuntimeGroups } from "./localRuntimeChoices";
@@ -376,15 +376,25 @@ async function connectVpnInTerminal(
   const off = vpnTerminalClosed();
   if (off) return off;
   if (refused) return vpnRefusal(refused);
-  let command: string;
+  let connect: Awaited<ReturnType<typeof vpnPrepareTerminal>>;
   try {
-    command = await invoke<string>("openvpn_phone_connect_command", { config, username: vpnUsernameFor(config) ?? null });
+    connect = await vpnPrepareTerminal(config);
   } catch (error) {
     console.warn("VPN connect from the phone could not be prepared", error);
     return vpnRefusal("connect_unavailable");
   }
   const late = vpnTerminalClosed();
-  if (late) return late;
+  if (late) {
+    await connect.discard();
+    return late;
+  }
+  // The tab of a create that failed goes first: its shell would type, or be
+  // running, the command of a connect that is claimed no longer.
+  const giveUp = async () => {
+    const tab = useTabsStore.getState().tabsByScope[ROOT_SCOPE]?.find((entry) => entry.mobileRequestHash === requestHash);
+    if (tab) useTabsStore.getState().removeTabInScope(ROOT_SCOPE, tab.key);
+    await connect.discard();
+  };
   const name = fileOf(config);
   let created: TabEntry;
   try {
@@ -393,12 +403,14 @@ async function connectVpnInTerminal(
       cwd,
       localFile: scope.localFile,
       requestHash,
-      spec: { ...buildStaticTabSpec(SHELL_ITEMS[0], cwd, t), label: "OpenVPN", initialInput: command },
+      spec: { ...buildStaticTabSpec(SHELL_ITEMS[0], cwd, t), label: "OpenVPN", initialInput: connect.command },
     });
   } catch (error) {
+    await giveUp();
     return { status: "error", code: "persist_failed", message: String(error) };
   }
   if (!created.tmuxSession) {
+    await giveUp();
     return { status: "error", code: "launch_failed", message: "Persistent terminal session was not created" };
   }
   useTabsStore.getState().revealTabInScope(ROOT_SCOPE, created.key);

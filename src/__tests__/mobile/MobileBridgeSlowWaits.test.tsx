@@ -111,11 +111,36 @@ describe("Mobile bridge — a VPN request whose checks are still running", () =>
     expect(made).not.toHaveBeenCalled();
   });
 
-  it("opens no terminal once either goes off while the keychain is read", async () => {
+  /** The prepared connects taken back: their script, login file and claim. */
+  const discarded = () => called("openvpn_phone_connect_command").filter(([, args]) => (args as { unused?: boolean }).unused);
+
+  it("opens no terminal once either goes off while the keychain is read, and takes the prepared connect back", async () => {
     expect(await during("openvpn_phone_connect_command", vpn("connect"), rootOff)).toMatchObject(REFUSED);
+    expect(discarded()).toEqual([["openvpn_phone_connect_command", { config: WORK, unused: true }]]);
     hostSettings();
     expect(await during("openvpn_phone_connect_command", vpn("connect"), shellsOff)).toMatchObject({ status: "error", code: "shells_off" });
+    expect(discarded()).toHaveLength(1);
     expect(made).not.toHaveBeenCalled();
+    expect(useVpnStatusStore.getState().byConfig).toEqual({});
+  });
+
+  it("takes the prepared connect back, tab first, when the tab could not be saved", async () => {
+    const order: string[] = [];
+    const answer = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation((command: string, args?: unknown) => {
+      if ((args as { unused?: boolean } | undefined)?.unused) order.push("discard");
+      return answer(command, args as never);
+    });
+    useTabsStore.setState({
+      hydrateThenCreateInScope: (options: { requestHash: string; spec: Omit<TabEntry, "key"> }) => {
+        // As the store does it: the tab is there when its save fails.
+        useTabsStore.setState({ tabsByScope: { root: [{ ...options.spec, key: "new", mobileRequestHash: options.requestHash } as TabEntry] } });
+        return Promise.reject(new Error("disk full"));
+      },
+      removeTabInScope: (scope: string, key: string) => { order.push(`close ${scope}:${key}`); },
+    } as never);
+    expect(await during("openvpn_phone_connect_command", vpn("connect"), nothing)).toMatchObject({ status: "error", code: "persist_failed" });
+    expect(order).toEqual(["close root:new", "discard"]);
     expect(useVpnStatusStore.getState().byConfig).toEqual({});
   });
 
@@ -137,6 +162,7 @@ describe("Mobile bridge — a VPN request whose checks are still running", () =>
 
   it("goes through with the switches left on, a direct one without shells", async () => {
     expect(await during("openvpn_phone_connect_command", vpn("connect"), nothing)).toMatchObject({ status: "created" });
+    expect(discarded()).toHaveLength(0);
     expect(made).toHaveBeenCalledTimes(1);
     useVpnStatusStore.setState({ byConfig: {} });
     answers.openvpn_unattended_way = "direct";

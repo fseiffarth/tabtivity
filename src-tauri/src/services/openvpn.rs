@@ -649,7 +649,8 @@ fn phone_script(sudo: &Path, launch: &[String], secrets: &[PathBuf], logfile: &P
 /// Claim `config`'s tunnel and write the script a phone's terminal connects it
 /// with; returns the command line to type. Whatever secret is `None` OpenVPN
 /// asks for on that terminal itself. The script and the secrets are owner-only
-/// and gone once `sudo` has ended (or at the next start, [`sweep_phone_files`]).
+/// and gone once `sudo` has ended (or at the next start, [`sweep_phone_files`]);
+/// a caller that will not run it calls [`discard_phone_connect`].
 #[cfg(unix)]
 pub fn phone_connect_command(
     config: &str,
@@ -666,10 +667,22 @@ pub fn phone_connect_command(
     let arm = arm_interactive(config)?;
     let result = write_phone_connect(&arm, &sudo, &exe, username, password, key_passphrase);
     if result.is_err() {
-        remove_phone_files(config);
-        release_interactive_claim(config);
+        discard_phone_connect(config);
     }
     result
+}
+
+/// Take back a [`phone_connect_command`] nobody will run: its script, the login
+/// it wrote for OpenVPN, the log it began and the claim. A tunnel that is up
+/// keeps its claim and its log.
+#[cfg(unix)]
+pub fn discard_phone_connect(config: &str) {
+    let config = config.trim();
+    remove_phone_files(config);
+    release_interactive_claim(config);
+    if !tunnel_up(config) {
+        let _ = std::fs::remove_file(phone_logfile(config));
+    }
 }
 
 #[cfg(unix)]
@@ -722,6 +735,9 @@ pub fn phone_connect_command(
 ) -> Result<String, String> {
     Err("no terminal connect on this platform".to_string())
 }
+
+#[cfg(not(unix))]
+pub fn discard_phone_connect(_config: &str) {}
 
 /// Remove a phone connect's script and secrets (not its log).
 #[cfg(unix)]

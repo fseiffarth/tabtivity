@@ -109,6 +109,25 @@ function startDirect(config: string, before: Promise<unknown>): void {
     });
 }
 
+/** The newest terminal connect prepared per config: only that one's files and
+ *  claim are on disk, so an older one that failed takes nothing back. */
+const prepared = new Map<string, symbol>();
+
+/** Prepare a `terminal` connect: its command line, and `discard` for a caller
+ *  that will not run it. Preparing claims the tunnel and writes the saved login
+ *  to a file, which only the script itself, or `discard`, removes again. */
+export async function vpnPrepareTerminal(config: string): Promise<{ command: string; discard: () => Promise<void> }> {
+  const mine = Symbol();
+  prepared.set(config, mine);
+  const command = await invoke<string>("openvpn_phone_connect_command", { config, username: vpnUsernameFor(config) ?? null });
+  const discard = async () => {
+    if (prepared.get(config) !== mine) return;
+    await invoke("openvpn_phone_connect_command", { config, unused: true })
+      .catch((error: unknown) => console.warn("An unused VPN connect could not be taken back", error));
+  };
+  return { command, discard };
+}
+
 /** A `direct` connect (Windows): only with every credential saved. */
 export async function vpnConnectDirect(config: string, closed: VpnClosed): Promise<MobileVpnResponse> {
   const silent = await canConnectVpnSilently(config, vpnUsernameFor(config));

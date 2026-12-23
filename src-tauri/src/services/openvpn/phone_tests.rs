@@ -32,3 +32,41 @@ fn a_phone_connect_script_shows_its_log_and_ends_without_signalling_a_child() {
         assert_eq!(String::from_utf8_lossy(&out.stdout), "one\ntwo\nInitialization Sequence Completed\n", "{name}: {out:?}");
     }
 }
+
+/// A connect that is prepared and then refused leaves nothing: not the script,
+/// the login file or the log, and no claim or management endpoint. A tunnel that
+/// is up by then keeps its claim.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_prepared_connect_nobody_runs_is_taken_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("refused.ovpn");
+    std::fs::write(&file, "client\nauth-user-pass\n").unwrap();
+    let cfg = file.to_string_lossy().into_owned();
+    let prepare = || {
+        let arm = arm_interactive(&cfg).unwrap();
+        write_phone_connect(&arm, Path::new("/usr/bin/sudo"), Path::new("/usr/sbin/openvpn"), Some("u"), Some("pw"), None).unwrap();
+    };
+    let made = |ext: &str| runtime_dir().join(format!("{}.{ext}", phone_stem(&cfg)));
+    let files = [made("sh"), made("auth"), made("log"), management_portfile(&cfg), management_pwfile(&cfg)];
+
+    prepare();
+    assert!(files.iter().all(|f| f.exists()), "{files:?}");
+    assert!(has_interactive_claim(&cfg));
+    // On the config as a caller may spell it, and a second time for nothing.
+    for spelled in [format!(" {cfg} "), cfg.clone()] {
+        discard_phone_connect(&spelled);
+        assert!(files.iter().all(|f| !f.exists()), "{files:?}");
+        assert!(!has_interactive_claim(&cfg));
+    }
+
+    prepare();
+    std::fs::write(interactive_pidfile(&cfg), format!("{}\n", std::process::id())).unwrap();
+    discard_phone_connect(&cfg);
+    assert!(!made("auth").exists() && !made("sh").exists());
+    assert!(has_interactive_claim(&cfg) && made("log").exists(), "a live tunnel stays killable");
+    interactive_registry().lock_ok().remove(&cfg);
+    for left in [interactive_pidfile(&cfg), made("log"), management_portfile(&cfg), management_pwfile(&cfg)] {
+        let _ = std::fs::remove_file(left);
+    }
+}
