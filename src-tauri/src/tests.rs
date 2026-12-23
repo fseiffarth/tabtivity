@@ -61,25 +61,3 @@ fn macos_menu_never_offers_close_window_and_keeps_edit() {
     assert!(plan[2].1.contains(&MacMenuItem::Minimize));
     assert!(plan[2].1.contains(&MacMenuItem::Fullscreen));
 }
-
-#[test]
-fn renderer_reload_budget_allows_five() {
-    assert!((0..MAX_RENDERER_RELOADS).all(renderer_reload_allowed));
-    assert!(!renderer_reload_allowed(MAX_RENDERER_RELOADS));
-    assert!(!renderer_reload_allowed(u32::MAX));
-}
-
-#[test]
-fn renderer_reload_budgets_are_per_window() {
-    let mut counts = std::collections::BTreeMap::new();
-    // A popout crash-looping spends only its own budget …
-    for _ in 0..MAX_RENDERER_RELOADS {
-        assert!(bump_renderer_reloads(&mut counts, "detached-p-g1"));
-    }
-    assert!(!bump_renderer_reloads(&mut counts, "detached-p-g1"));
-    // … and the main window still gets all of its reloads.
-    for _ in 0..MAX_RENDERER_RELOADS {
-        assert!(bump_renderer_reloads(&mut counts, "main"));
-    }
-    assert!(!bump_renderer_reloads(&mut counts, "main"));
-}

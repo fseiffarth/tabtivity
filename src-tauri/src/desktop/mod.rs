@@ -1,0 +1,5 @@
+//! The desktop window's host code: what `run()` in `lib.rs` puts around the
+//! command list. The parts compiled without the `desktop` feature are pure
+//! decisions their tests hold on every build.
+
+pub(super) mod webview_crash;
