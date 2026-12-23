@@ -5,7 +5,7 @@ import { useModalFocus } from "../../hooks/useModalFocus";
 import { useT } from "../../lib/i18n";
 import { fmtSize } from "../../lib/viewers/fileUtils";
 import { useProjectsStore } from "../../stores/projects";
-import { useSyncConfirmStore, type SyncTransferPreview } from "../../stores/remote/syncConfirm";
+import { replacedFiles, useSyncConfirmStore, type SyncTransferPreview } from "../../stores/remote/syncConfirm";
 import { UntestedTag } from "./UntestedTag";
 
 /**
@@ -144,7 +144,10 @@ export function SyncConfirmDialog() {
   // a first push, a folder the host doesn't have — "will be written over the
   // host's copy" names a loss that cannot happen, and a warning that cries wolf
   // on the safe case is how the same warning stops being read on the lossy one.
-  const replaces = !preview || !preview.exact || preview.overwrites > 0;
+  // A file the host blocks is left alone, so it replaces nothing either.
+  const replaces = !preview || !preview.exact || replacedFiles(preview, pending.newFiles).most > 0;
+  // Every file is blocked: nothing is copied, and the counts below say why.
+  const allBlocked = !!preview && preview.conflicts > 0 && preview.conflicts >= preview.files;
 
   // Propagating a one-sided deletion: no transfer preview applies — the question
   // is one named copy, and the load-bearing sentence is that it is the file's
@@ -306,7 +309,7 @@ export function SyncConfirmDialog() {
         </h2>
         {/* A settled "nothing moves" has no headline to give: "will be copied to
             the host" above "No loose files will transfer" contradicts itself. */}
-        {!empty && (
+        {!empty && !allBlocked && (
           <p>
             {t(BODY_KEYS[pull ? "pull" : "push"][replaces ? "over" : "new"][scope], {
               name: label,
@@ -323,7 +326,7 @@ export function SyncConfirmDialog() {
 
         {loading && <p className="sync-confirm-note">{t("syncConfirm.checking")}</p>}
         {error && <p className="sync-confirm-note">{t("syncConfirm.previewFailed", { error })}</p>}
-        {preview && <PreviewFacts preview={preview} pull={pull} />}
+        {preview && <PreviewFacts preview={preview} pull={pull} asksPerFile={pending.asksPerFile} />}
         {force && <p className="sync-confirm-note">{t("syncConfirm.forceNote")}</p>}
         {gitError && (
           <p className="sync-confirm-note">{gitError}</p>
@@ -369,8 +372,13 @@ export function SyncConfirmDialog() {
 
 /** What one priced direction would do: how much moves, how much lands on top of
  *  something, and by name the files whose content it ends. */
-function PreviewFacts({ preview, pull }: { preview: SyncTransferPreview; pull: boolean }) {
+function PreviewFacts({ preview, pull, asksPerFile }: {
+  preview: SyncTransferPreview;
+  pull: boolean;
+  asksPerFile?: boolean;
+}) {
   const t = useT();
+  const replaced = replacedFiles(preview).sure;
   const empty = preview.files === 0;
   return (
     <>
@@ -390,17 +398,17 @@ function PreviewFacts({ preview, pull }: { preview: SyncTransferPreview; pull: b
       {!preview.exact && !empty && (
         <p className="sync-confirm-note">{t("syncConfirm.notInspected")}</p>
       )}
-      {preview.exact && preview.overwrites > 0 && (
+      {preview.exact && replaced > 0 && (
         <p className="sync-confirm-note">
           {t(
             pull ? "syncConfirm.overwritesLocal" : "syncConfirm.overwritesHost",
-            { count: preview.overwrites.toLocaleString() },
+            { count: replaced.toLocaleString() },
           )}
         </p>
       )}
       {preview.conflicts > 0 && (
         <p className="sync-confirm-note">
-          {t("syncConfirm.blockedConflicts", {
+          {t(asksPerFile ? "syncConfirm.blockedConflicts" : "syncConfirm.blockedSkipped", {
             count: preview.conflicts.toLocaleString(),
           })}
         </p>

@@ -10,7 +10,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: mockInvoke }));
 
 import { SyncConfirmDialog } from "../../components/common/SyncConfirmDialog";
 import { useProjectsStore } from "../../stores/projects";
-import { confirmSyncTransfer, useSyncConfirmStore } from "../../stores/remote/syncConfirm";
+import { confirmSyncTransfer, useSyncConfirmStore, type SyncTransferRequest } from "../../stores/remote/syncConfirm";
 
 const PREVIEW = {
   files: 1,
@@ -127,6 +127,42 @@ describe("SyncConfirmDialog", () => {
     });
     expect(await screen.findByText(/not in step: fast-forward refused\./)).toBeTruthy();
     expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+
+  describe("an upload's counts", () => {
+    const pushAsk = async (preview: Partial<typeof PREVIEW>, ask: Partial<SyncTransferRequest> = {}) => {
+      mockInvoke.mockResolvedValue({ ...PREVIEW, ...preview });
+      render(<SyncConfirmDialog />);
+      act(() => {
+        void confirmSyncTransfer({ projectId: "p1", direction: "push", relPath: "src", isDir: true, label: "src", ...ask });
+      });
+      await screen.findByText(/^\d+ file\(s\), /);
+      return screen.getByRole("dialog").textContent ?? "";
+    };
+
+    it("counts every overwritten file of a forced upload, and names the lost ones", async () => {
+      const text = await pushAsk({ files: 2, overwrites: 2, destructive: ["a.txt"] as never, destructiveTotal: 1 }, { force: true });
+      expect(text).toContain("2 of them already exist on the host and will be replaced.");
+      expect(text).toContain("1 host file(s) changed since the last sync.");
+      expect(text).toContain("This overwrites the other side even where it has changed.");
+      expect(text).not.toContain("left alone");
+      expect(screen.getByRole("button", { name: "Overwrite host" }).className).toBe("danger");
+    });
+
+    it("does not say a file will be copied when it is the one left alone", async () => {
+      const text = await pushAsk({ files: 1, overwrites: 1, conflicts: 1 }, { relPath: "new.txt", isDir: false, label: "new.txt", newFiles: true });
+      expect(text).toContain("1 file(s) changed on the host will be left alone.");
+      expect(text).not.toMatch(/will be (copied|written|replaced)/);
+    });
+
+    it("keeps the overwrite warning when a blocked file may be one deleted on the host", async () => {
+      // One host copy moved out of its base by being deleted: blocked, and not
+      // among the overwrites, so the other file's copy is the one replaced.
+      const text = await pushAsk({ files: 2, overwrites: 1, conflicts: 1 }, { asksPerFile: true });
+      expect(text).toContain("will be written over the host's copies.");
+      expect(text).not.toContain("Nothing on the host is replaced");
+      expect(screen.getByRole("button", { name: "Overwrite host" })).toBeTruthy();
+    });
   });
 
   it("withdraws an open ask when the project switches", async () => {

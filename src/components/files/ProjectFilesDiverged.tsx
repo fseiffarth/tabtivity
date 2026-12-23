@@ -649,6 +649,7 @@ export function DivergedView({ diverged, projectId, project, remoteBlocked }: {
                           isDir: true,
                           label: project?.name ?? projectId,
                           relPaths: newLocalFiles,
+                          newFiles: true,
                         });
                         if (!ok) return;
                         setOrangeError(null);
@@ -709,6 +710,7 @@ export function DivergedView({ diverged, projectId, project, remoteBlocked }: {
                             relPath: rel,
                             isDir: false,
                             label: basename(rel) || rel,
+                            newFiles: true,
                           });
                           if (!ok) return;
                           setOrangeError(null);

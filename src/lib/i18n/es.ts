@@ -9602,6 +9602,7 @@ export const dict: Dict = {
   "syncConfirm.overwritesLocal": "{count} de ellos ya existen en local y serán reemplazados.",
   "syncConfirm.overwritesHost": "{count} de ellos ya existen en el host y serán reemplazados.",
   "syncConfirm.blockedConflicts": "{count} archivo(s) modificados en el host no se tocarán: se te preguntará por cada uno.",
+  "syncConfirm.blockedSkipped": "{count} archivo(s) modificados en el host no se tocarán.",
   "syncConfirm.lossLocalTitle": "{count} archivo(s) locales contienen cambios que no existen en ningún otro sitio. Esto los perderá:",
   "syncConfirm.lossHostTitle": "{count} archivo(s) del host cambiaron desde la última sincronización. Esto perderá esos cambios:",
   "syncConfirm.andMore": "…y {count} más.",

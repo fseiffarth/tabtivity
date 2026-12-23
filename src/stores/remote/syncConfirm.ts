@@ -52,6 +52,12 @@ interface SyncConfirmBase {
    *  view's take-this-side actions). That turns what would have been a blocked
    *  conflict into a destroyed file, which is exactly what the dialog must say. */
   force?: boolean;
+  /** An unforced push whose caller asks about each blocked file once it is back
+   *  (the file tree). Without it they are skipped and reported. */
+  asksPerFile?: boolean;
+  /** A push of files never synced: the host blocks one only for a copy it holds,
+   *  so every conflict of the preview is among its overwrites. */
+  newFiles?: boolean;
 }
 
 /** An ordinary transfer (pull or push). */
@@ -120,17 +126,31 @@ export interface SyncDoomedMeta {
 export interface SyncTransferPreview {
   files: number;
   bytes: number;
+  /** Files that exist on the receiving side, the `conflicts` it still holds among
+   *  them (`replacedFiles` tells them apart). */
   overwrites: number;
   /** Receiving-side paths whose content would be lost (capped list). */
   destructive: string[];
   destructiveTotal: number;
-  /** Push only, non-forced: files that would be blocked as stale instead. */
+  /** Push only, non-forced: files that would be blocked as stale instead: the
+   *  host's copy changed, appeared, or was deleted since the last sync. */
   conflicts: number;
   /** Git-tracked files omitted from byte-sync because lockstep owns them. */
   tracked: number;
   /** False when the receiving side was too large to inspect up front — the
    *  overwrite/destructive counts are then *unknown*, not zero. */
   exact: boolean;
+}
+
+/**
+ * How many receiving-side files a transfer replaces, as far as its preview tells:
+ * a blocked file is left alone, so it is not one of them. `sure` is what the
+ * counts prove. A blocked file whose host copy was deleted is no overwrite, so up
+ * to `most` can be meant, unless the files are new (`newFiles`).
+ */
+export function replacedFiles(preview: SyncTransferPreview, newFiles = false): { sure: number; most: number } {
+  const sure = Math.max(0, preview.overwrites - preview.conflicts);
+  return { sure, most: newFiles ? sure : Math.min(preview.overwrites, preview.files - preview.conflicts) };
 }
 
 type Pending = SyncConfirmRequest & {

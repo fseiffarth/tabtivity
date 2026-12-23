@@ -1912,7 +1912,7 @@ export function FileTree({
     if (!projectId) return;
     const ok = await confirmSyncTransfer({
       projectId,
-      direction: "push",
+      direction: "push", asksPerFile: true,
       relPath: rel,
       isDir,
       label,
