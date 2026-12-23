@@ -80,7 +80,6 @@ import type { AssistantLaunch } from "../../lib/assistant";
 
 const PTY_DECODER = new TextDecoder();
 
-
 interface PtyScrollback {
   data: string;
   startOffset: number;
@@ -132,7 +131,6 @@ const LOST_CATCH_UP_REPAINT_MS = 300;
 
 /** Trailing delay before a refit's new size reaches the PTY (see `doFit`). */
 const PTY_RESIZE_DEBOUNCE_MS = 80;
-
 
 export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login = null, cwd, localOnly = false, sandbox = false, projectId = null, remoteHostId = null, tmuxSession = null, tmuxAttach = null, hostBoundUid = null, localRuntime = null, userStarted = false, hostRuntime = null, hostSession = false, apiKey = null, assistant = null, visible, focused, attachOnly = false, zoomable = false, persistOnUnmount = false, kind: declaredKind, scheduleTargetId, promptTargetId, relaunchSeq = 0, readerAlways = false, readerHidden = false }: TerminalViewProps) {
   // The id the pane's prompt input is registered under (scheduler, Reader).
@@ -1041,6 +1039,7 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
       aiWait.abort();
       holdForSpawn(false);
       clearPtyInput(id);
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- a timer's ref, not a node's: the latest one is the one to end
       if (initialEnterTimer.current) clearTimeout(initialEnterTimer.current);
       stopHold();
       stopScheduled();
