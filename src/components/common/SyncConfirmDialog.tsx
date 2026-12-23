@@ -146,8 +146,9 @@ export function SyncConfirmDialog() {
   // on the safe case is how the same warning stops being read on the lossy one.
   // A file the host blocks is left alone, so it replaces nothing either.
   const replaces = !preview || !preview.exact || replacedFiles(preview, pending.newFiles).most > 0;
-  // Every file is blocked: nothing is copied, and the counts below say why.
-  const allBlocked = !!preview && preview.conflicts > 0 && preview.conflicts >= preview.files;
+  // Every file is blocked: nothing is copied, and the counts below say why. Only an
+  // exact preview knows it: a host stat that failed counts as a conflict too.
+  const allBlocked = !!preview && preview.exact && preview.conflicts > 0 && preview.conflicts >= preview.files;
 
   // Propagating a one-sided deletion: no transfer preview applies — the question
   // is one named copy, and the load-bearing sentence is that it is the file's
@@ -406,7 +407,7 @@ function PreviewFacts({ preview, pull, asksPerFile }: {
           )}
         </p>
       )}
-      {preview.conflicts > 0 && (
+      {preview.exact && preview.conflicts > 0 && (
         <p className="sync-confirm-note">
           {t(asksPerFile ? "syncConfirm.blockedConflicts" : "syncConfirm.blockedSkipped", {
             count: preview.conflicts.toLocaleString(),

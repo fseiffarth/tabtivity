@@ -163,6 +163,16 @@ describe("SyncConfirmDialog", () => {
       expect(text).not.toContain("Nothing on the host is replaced");
       expect(screen.getByRole("button", { name: "Overwrite host" })).toBeTruthy();
     });
+
+    it("does not call a file left alone that the check could not look at", async () => {
+      // The backend counts a synced file whose host stat failed as a conflict; the
+      // push looks again, and writes over the host's copy if it answers this time.
+      const text = await pushAsk({ files: 1, overwrites: 0, conflicts: 1, exact: false }, { relPath: "a.txt", isDir: false, label: "a.txt" });
+      expect(text).toContain("Your local copy of a.txt will be written over the host's copy.");
+      expect(text).toContain("what would be replaced is unknown");
+      expect(text).not.toContain("left alone");
+      expect(screen.getByRole("button", { name: "Overwrite host" })).toBeTruthy();
+    });
   });
 
   it("withdraws an open ask when the project switches", async () => {
