@@ -7,7 +7,7 @@
  */
 import { beforeEach, describe, expect, it } from "vitest";
 // @ts-expect-error node:fs has no type declarations in this project (no @types/node)
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { effectiveTabLocation, type TabKind, type TabLocation } from "../../stores/tabs";
 import { shouldPersistLocalTab } from "../../lib/terminal/tmuxSession";
 import type { ProjectEntry } from "../../types";
@@ -38,6 +38,13 @@ const vmProject: ProjectEntry = { ...base, remote, vm: { enabled: true } as Proj
 const remoteOnlyProject: ProjectEntry = { ...base, remote: { ...remote, remote_only: true } as ProjectEntry["remote"] };
 const containerProject: ProjectEntry = { ...base, sandbox: { enabled: true } };
 const agentsContainer: ProjectEntry = { ...base, sandbox: { enabled: true, scope: "agents" } };
+
+/** The bridge host and every module of `bridge/`, where its answers live. */
+const BRIDGE_DIR = "src/components/mobile/bridge";
+const BRIDGE_FILES = [
+  "src/components/mobile/MobileBridgeHost.tsx",
+  ...(readdirSync(BRIDGE_DIR) as string[]).sort().map((name) => `${BRIDGE_DIR}/${name}`),
+];
 
 const tab = (kind: string, location: string | null) => ({
   kind: kind as TabKind,
@@ -108,7 +115,7 @@ describe("remote-host tabs", () => {
   });
 
   it("feed the bridge's per-tab handlers, while create and reopen stay on reach", () => {
-    const src = readFileSync("src/components/mobile/MobileBridgeHost.tsx", "utf8") as string;
+    const src = BRIDGE_FILES.map((file) => readFileSync(file, "utf8") as string).join("\n");
     expect(src).toContain(".filter((tab) => phoneListsTab(project, tab, scopeId));");
     expect(src).toContain(".filter((closed) => phoneReachesTab(scope.project, closed.tab, scope.id));");
     expect(src).toContain("if (wanted && !phoneReachesTab(scope.project, wanted.tab, scope.id)) return notAttachable;");
