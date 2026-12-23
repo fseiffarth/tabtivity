@@ -42,11 +42,8 @@ import { agentWork } from "../terminal/agentBusy";
 import { useTapOutside } from "../tapOutside";
 import { chatMoment, chatTime } from "../terminal/chatTimes";
 import { pinnedPromptText, transcriptTurns } from "../terminal/transcriptTurns";
-import { isPermissionDialog, permissionSubject, permissionSubjectLabel } from "../terminal/permissionSubject";
-import {
-  compactTokens, openSubagentRunning, siblingPosition, splitByWork, workingElapsed,
-  workingModelName, type SubagentStep,
-} from "../terminal/subagents";
+import { isPermissionDialog, permissionSubject } from "../terminal/permissionSubject";
+import { splitByWork, workingModelName, type SubagentStep } from "../terminal/subagents";
 import { MAX_PENDING, pendingPrompt, withPending, type PendingPrompt } from "../terminal/pendingPrompts";
 import { afterClear, type ClearMark } from "../terminal/clearedSession";
 import { readHeld } from "../terminal/heldPrompts";
@@ -83,10 +80,8 @@ import { useVoiceNav } from "./terminal/useVoiceNav";
 import { useVoiceLanding } from "./terminal/useVoiceLanding";
 import { type SendGuard } from "../../../shared/handsFree";
 import { queueFamily, queuedHintShown } from "../terminal/queuePull";
-import { QuestionList } from "./terminal/QuestionCards";
-import { ReadableTurns } from "./terminal/ReadableTurns";
 import { TranscriptTurns } from "./terminal/TranscriptTurns";
-import { initialView, noSessionReason, viewAgentOf } from "./terminal/terminalViews";
+import { initialView, viewAgentOf } from "./terminal/terminalViews";
 import { useLocationSheet, useWorktreeSheet } from "./terminal/useAgentMoves";
 import { useAssistantSheet } from "./terminal/useAssistantSheet";
 import { useModeSheet } from "./terminal/useModeSheet";
@@ -106,6 +101,9 @@ import { HeaderPills, HeaderTitle, ViewSwitch } from "./terminal/TerminalHeader"
 import { useHeaderLamp } from "./terminal/useHeaderLamp";
 import { useQueueMoves } from "./terminal/useQueueMoves";
 import { useSpeechPrefs } from "./terminal/useSpeechPrefs";
+import { EmptyChat, LiveQuestionCard, QueuedTurns, ScreenReading, UnreadQuestion, WorkingRow } from "./terminal/SessionChat";
+import { SubagentChat } from "./terminal/SubagentChat";
+import { PinnedPrompt, usePinnedPrompt } from "./terminal/usePinnedPrompt";
 import {
   type VoiceNote, TRANSCRIPT_STEP, type InboxUpload, leafOfReference, liftedDraft, uploadInFlight,
   withAttachments,
@@ -115,11 +113,6 @@ import {
  * opened with is dropped: past the repaint gap between two busy rows. */
 const OPENED_STATUS_SETTLE = 1_500;
 const NO_ENTRIES: TranscriptEntry[] = [];
-
-/** The pinned prompt's gap below the top of the chat (px), and its height
- * before it was first drawn: two lines of `.readable-pinned-prompt`. */
-const PINNED_PROMPT_GAP = 6;
-const PINNED_PROMPT_HEIGHT = 56;
 
 /** An agent chat's tips, in the order they come (`HintQueue`). */
 const CHAT_TIPS: readonly HintKey[] = ["statusModel", "composerAttach", "composerKeys", "composerPlanGoal", "composerClear", "composerCommit", "composerMic", "statusLamp", "statusMode", "statusWorktree", "sendHold", "chatMenu", "sentFiles", "fileHold", "markup", "pdfBlackOut", "codeCopy", "resumeChat", "handsFree", "voiceNavigate", "chatSwipe"];
@@ -371,57 +364,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     atBottomRef.current = value;
     setAtBottom(value);
   };
-  /** The prompt the answer at the top of Focus belongs to — the last one
-   * that starts above the scroll position — while its bubble is scrolled off
-   * the top, pinned there so that answer is read against the question that
-   * asked for it; empty while any prompt bubble is in view, that one or a
-   * newer one further down (the reader already shows a prompt, and a pinned
-   * older one would read as the question to the answer below it). Read off
-   * the chat as drawn (`data-prompt`), so the stored session and the screen
-   * reading pin alike, with the bubble's own time (`.transcript-time`). A
-   * prompt the read left behind "Show earlier turns" rides on that button,
-   * so the turn that opens on its answers pins it too. The subagent index sticks over the top of the chat:
-   * a bubble behind it is out of sight too, and the pin sits under it
-   * (`pinnedTop`, px below the view's top) — drawn over it, it was hidden.
-   * A question card (`.transcript-screen`: the live dialog, an asked or an
-   * unread one) in the strip the pin covers takes it down: drawn over the
-   * card, it hid the question being asked. */
-  const [pinnedPrompt, setPinnedPrompt] = useState("");
-  const [pinnedTime, setPinnedTime] = useState("");
-  const [pinnedTop, setPinnedTop] = useState(0);
-  const pinnedPromptEl = useRef<HTMLElement | null>(null);
-  /** The pin as drawn, and its last height (two lines until it was drawn):
-   * the strip a question card must stay out of. */
-  const pinnedButton = useRef<HTMLButtonElement | null>(null);
-  const pinnedHeight = useRef(PINNED_PROMPT_HEIGHT);
-  const checkPinnedPrompt = useCallback(() => {
-    const stream = readableHost.current;
-    const prompts = stream?.querySelectorAll<HTMLElement>("[data-prompt]") ?? [];
-    const view = stream?.getBoundingClientRect();
-    const index = stream?.querySelector<HTMLElement>(":scope > .chat-index");
-    const top = Math.max(view?.top ?? 0, index?.getBoundingClientRect().bottom ?? 0);
-    const bottom = view?.bottom ?? 0;
-    setPinnedTop(top - (view?.top ?? 0));
-    let owner: HTMLElement | null = null;
-    for (let i = prompts.length - 1; i >= 0; i--) {
-      const box = prompts[i].getBoundingClientRect();
-      // A bubble with no height is one not laid out (a hidden page), not one
-      // scrolled away; one wholly below the view is not read yet.
-      if (box.height === 0 || box.top >= bottom) continue;
-      owner = box.bottom <= top ? prompts[i] : null;
-      break;
-    }
-    const drawn = pinnedButton.current?.offsetHeight;
-    if (drawn) pinnedHeight.current = drawn;
-    const strip = top + PINNED_PROMPT_GAP + pinnedHeight.current;
-    if (owner && [...(stream?.querySelectorAll<HTMLElement>(".transcript-screen") ?? [])].some((card) => {
-      const box = card.getBoundingClientRect();
-      return box.height > 0 && box.top < strip && box.bottom > top;
-    })) owner = null;
-    pinnedPromptEl.current = owner;
-    setPinnedPrompt((owner?.dataset.prompt ?? "").trim());
-    setPinnedTime(owner?.dataset.promptTime ?? owner?.querySelector(":scope > .transcript-time")?.textContent ?? "");
-  }, []);
+  const pin = usePinnedPrompt(readableHost);
+  const { checkPinnedPrompt } = pin;
   /** Whether Terminal view is panned to the newest rows. Kept from the box's
    * own scroll events rather than measured when it is wanted: a resize is the
    * moment the answer is needed and the moment it is already gone, because
@@ -927,13 +871,10 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     tab, project, outbox, namedFiles, openAskedRow, openSentFile: viewers.openSentFile,
     removeOutbox: viewers.removeOutbox, setInboxOpen, chatInbox,
   });
-  const {
-    questionAsk, questionContext, questionTabs, questionTabFocus, questionTabSubmit,
-    questionContextShown, questionSignature, questionHeld, questionSent, sentSignature, answerQuestion,
-    stepQuestion, answerQuestionText,
-  } = useLiveQuestion({
+  const question = useLiveQuestion({
     clearPending, deliver, agentLabel, liveTail, liveQuestion, askedCard,
   });
+  const { questionAsk, questionContext, questionTabs, questionSignature, questionHeld, answerQuestion } = question;
   /** The call a permission dialog on the live screen waits on: the stored
    * session's call without a result — its command, path or URL as the desktop
    * masked it for this phone. The dialog on screen is the sign that the agent
@@ -1074,85 +1015,9 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const subagentUntested = isUntested("mobile.focus.subagents") ? t("mobile.focus.untested") : "";
   const shellsUntested = isUntested("mobile.focus.shells") ? t("mobile.focus.untested") : "";
   const planUntested = isUntested("mobile.focus.planBubble") ? t("mobile.focus.untested") : "";
-  /** Where the open subagent stands among its siblings, and the conversation
-   * the bar goes back up to. */
-  const subagentPosition = openStep ? siblingPosition(openStep) : { index: -1, count: 0 };
-  /** The open subagent at work: it has not reported back, and the session is
-   * at work or it runs in the background. Its row names the subagent's own
-   * model, not the session's. */
-  const subagentWorking = openSubagentRunning(subagentPath, sessionEntries, sessionBusy);
-  /** The working row's Stop, as the desktop Chat's: Esc stops the agent's
-   * current turn. */
   const stopButton = <button type="button" className="transcript-working-stop" disabled={!connected} onClick={stopTurn} title={t("terminal.reader.stopHint")}>
     {t("terminal.reader.stop")}{isUntested("mobile.focus.stop") && <em> · {t("mobile.focus.untested")}</em>}
   </button>;
-  const subagentModel = workingModelName(subTranscript?.model);
-  /** What the subagent's working row says beside the dots, as the session's
-   * does: how long since it was spawned (its entry's stamp, else its own
-   * first record's) and the tokens its newest request carried. */
-  const subagentStart = openStep?.at ?? (subTranscript && !subTranscript.truncated ? subTranscript.entries[0]?.at : undefined);
-  const subagentTimed = subagentWorking && !!subagentStart;
-  const [subagentNow, setSubagentNow] = useState(() => Date.now());
-  // The elapsed time counts on by the second while the row is up.
-  useEffect(() => {
-    if (!subagentTimed) return;
-    setSubagentNow(Date.now());
-    const timer = window.setInterval(() => setSubagentNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [subagentTimed]);
-  const subagentTokens = compactTokens(subTranscript?.tokens);
-  const subagentFacts = [
-    workingElapsed(subagentStart, subagentNow),
-    subagentTokens ? t("mobile.focus.workingTokens", { count: subagentTokens }) : undefined,
-  ].filter((fact): fact is string => !!fact);
-  const subagentRowUntested = isUntested("mobile.subagent.working") || isUntested("mobile.subagent.workingFacts");
-  const subagentParent = subagentPath.length > 1 ? subagentPath[subagentPath.length - 2].task : t("mobile.subagent.main");
-  /** A subagent's conversation in the Reader: under a bar that goes back up
-   * to the conversation it was opened from and steps through the subagents
-   * beside it, laid out as the session is. Its first prompt is the task it
-   * was given; the cards in it open its own subagents. */
-  const subagentView = openStep && <>
-    <nav className="subagent-bar" aria-label={t("mobile.subagent.region")}>
-      <button className="subagent-up" onClick={subagentUp} aria-label={t("mobile.subagent.back", { name: subagentParent })}>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg>
-      </button>
-      <div className="subagent-title">
-        <small>{openStep.role ?? t("mobile.subagent.region")}{subagentUntested && <em> · {subagentUntested}</em>}</small>
-        <strong>{openStep.task || openStep.role}</strong>
-      </div>
-      {subagentPosition.count > 1 && <div className="subagent-steps">
-        <button disabled={subagentPosition.index <= 0} onClick={() => subagentSibling(-1)} aria-label={t("mobile.subagent.previous")}>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg>
-        </button>
-        <span>{t("mobile.subagent.position", { index: subagentPosition.index + 1, count: subagentPosition.count })}</span>
-        <button disabled={subagentPosition.index >= subagentPosition.count - 1} onClick={() => subagentSibling(1)} aria-label={t("mobile.subagent.next")}>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
-        </button>
-      </div>}
-    </nav>
-    {!subTranscript
-      ? <div className="readable-empty"><strong>{t("mobile.subagent.loading")}</strong></div>
-      : !subTranscript.available
-      ? <div className="readable-empty"><strong>{t("mobile.subagent.missing")}</strong><span>{t("mobile.subagent.missingHint")}</span><button onClick={subagentUp}>{t("mobile.subagent.back", { name: subagentParent })}</button></div>
-      : subagentEntries.length === 0
-      ? <div className="readable-empty"><strong>{t("mobile.subagent.empty")}</strong></div>
-      : <div className="readable-lines chat transcript" data-testid="subagent-transcript">
-          {subTranscript.truncated && <button className="readable-earlier" onClick={() => setSubLimit((limit) => limit + TRANSCRIPT_STEP)}>{t("mobile.transcript.earlier")}</button>}
-          <TranscriptTurns entries={subagentEntries} cutLabel={t("mobile.transcript.cut")} promptLabel={t("mobile.transcript.prompt")} taskLabel={!subTranscript.truncated && subTranscript.entries[0]?.kind === "prompt" ? t("mobile.subagent.task") : undefined} planLabel={t("mobile.transcript.plan")} planUntested={planUntested} agentLabel={t("mobile.subagent.region")} agentUntested={subagentUntested} busy={subagentWorking} onOpenAgent={openSubagentTurn} />
-          {subagentWorking && <div className="transcript-working" role="status" data-testid="subagent-working">
-            <span className="transcript-working-dots" aria-hidden="true"><i /><i /><i /></span>
-            {subagentModel ? t("mobile.focus.workingModel", { model: subagentModel }) : t("mobile.focus.working")}
-            {(subagentFacts.length > 0 || subagentRowUntested) && <small className="transcript-working-facts">
-              {subagentFacts.join(" · ")}
-              {subagentRowUntested && <em>{subagentFacts.length > 0 && " · "}{t("mobile.focus.untested")}</em>}
-            </small>}
-            {/* Esc stops the session's turn: nothing to stop while only a
-                background subagent works on. */}
-            {sessionBusy && stopButton}
-          </div>}
-          <RunningShells shells={shownShells(subTranscript.shells)} untested={shellsUntested} onShowTerminal={() => setView("terminal")} />
-        </div>}
-  </>;
   /** A tablet's header pills open what the phone keeps lower down: the model
    * chip's sheet (`selectModel`) and the queued bubbles' two moves
    * (`sendQueuedNow`, `pullQueued`), under the same conditions. */
@@ -1273,102 +1138,34 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
             {chatShells.length > 0 && <ChatShellsIndex shells={chatShells} open={openChatIndex === "shells"} onToggle={() => toggleChatIndex("shells")} />}
           </div>}
           {sessionFocus && openStep
-            ? subagentView
+            ? <SubagentChat openStep={openStep} subagentPath={subagentPath} sessionEntries={sessionEntries} sessionBusy={sessionBusy} subTranscript={subTranscript} subagentEntries={subagentEntries}
+                subagentUp={subagentUp} subagentSibling={subagentSibling} setSubLimit={setSubLimit} openSubagentTurn={openSubagentTurn} stopButton={stopButton}
+                planUntested={planUntested} subagentUntested={subagentUntested} shellsUntested={shellsUntested} setView={setView} />
             : sessionFocus
             ? (sessionEntries.length === 0 && !liveQuestion && !unreadQuestion && !sessionBusy
-              ? (undoing
-                ? <div className="readable-empty" role="status" aria-busy="true"><span className="transcript-working-dots" aria-hidden="true"><i /><i /><i /></span><strong>{t("mobile.transcript.undoing")}</strong></div>
-                // A fresh tab while its CLI starts: the banner it draws is not
-                // a conversation. The screen stays one tap away in Terminal —
-                // shown, not remembered as the reader's choice.
-                : sessionWaiting && (!cliReady || !transcript)
-                ? <div className="readable-empty" role="status" aria-busy="true" data-testid="session-starting">
-                    <span className="transcript-working-dots" aria-hidden="true"><i /><i /><i /></span>
-                    <strong>{cliReady ? t("mobile.focus.sessionLoading") : t("mobile.focus.starting", { agent: agentLabel })}{(isUntested("mobile.focus.starting") || (transcript?.reason === "no_session" && isUntested("mobile.focus.noSessionYet"))) && <em> · {t("mobile.focus.untested")}</em>}</strong>
-                    <button onClick={() => setView("terminal")}>{t("mobile.transcript.toTerminal")}</button>
-                  </div>
-                // No session to wait for: a cloud tab (its page is the
-                // conversation), or a read the desktop could not answer.
-                : transcript && !transcript.available && !sessionWaiting
-                ? <div className="readable-empty" data-testid="session-unavailable">
-                    {cloudChat || <strong>{t(noSessionReason(transcript))}</strong>}
-                    <button onClick={() => setView("terminal")}>{t("mobile.transcript.toTerminal")}</button>
-                  </div>
-                // Still no session to read once the CLI is up: what it printed
-                // stays one tap away, for a session that never records one.
-                : <div className="readable-empty"><strong>{t("mobile.transcript.empty")}</strong><span>{t("mobile.transcript.emptyHint")}</span>{transcript?.available === false && <button onClick={() => setView("terminal")}>{t("mobile.transcript.toTerminal")}</button>}</div>)
+              ? <EmptyChat undoing={!!undoing} sessionWaiting={sessionWaiting} cliReady={cliReady} transcript={transcript} agentLabel={agentLabel} cloudChat={cloudChat} setView={setView} />
               : <div className="readable-lines chat transcript" data-testid="session-transcript">
                   {cloudChat}
                   {transcript?.truncated && !sinceClear && <button className="readable-earlier" onClick={() => setTranscriptLimit((limit) => limit + TRANSCRIPT_STEP)} data-prompt={cutPrompt ? pinnedPromptText(cutPrompt.text) : undefined} data-prompt-time={cutPromptTime}>{t("mobile.transcript.earlier")}</button>}
                   <SentFileHold.Provider value={fileMenu.hold}><TranscriptTurns entries={sessionEntries} part="settled" cutLabel={t("mobile.transcript.cut")} promptLabel={t("mobile.transcript.prompt")} planLabel={t("mobile.transcript.plan")} planUntested={planUntested} agentLabel={t("mobile.subagent.region")} agentUntested={subagentUntested} busy={sessionBusy} onOpenAgent={openSubagentTurn} onResend={resendPrompt} onEdit={startEdit} onEditSent={connected && !bare && !openStep && editOffered(agentKey, !!tab.on_host) ? editSent : undefined} asyncAsk={connected ? asyncAsk : undefined} posts={chatPosts} renderPost={renderPost} inbox={chatInbox} answerFiles={answerFiles} onOpenArtifact={setArtifactTarget} /></SentFileHold.Provider>
-                  {liveQuestion && <div className="transcript-screen" role="group" aria-label={t("mobile.transcript.question")} data-live-question="">
-                    <small>{t("mobile.transcript.question")}{(isUntested("mobile.focus.onScreen") || isUntested("mobile.question.links") || (handsFree && isUntested("mobile.voice.handsFreeQuestion"))) && <> · {t("mobile.focus.untested")}</>}</small>
-                    {/* The screen the dialog was drawn onto, as the screen drew
-                        it — in Claude Code's permission dialog the file and the
-                        diff it is asking about. Bounded by `readSelectPrompt`
-                        to what the rows answer: the turn above it is already in
-                        the conversation, and an unprompted session's banner is
-                        not a question. The rows themselves are replaced by the
-                        list below — a highlight walked with arrow keys is not
-                        something a phone can do — and the question above them
-                        is that list's heading. */}
-                    {questionContextShown && <ReadableTurns lines={questionContext} chat={chat} agent={agentLabel} promptLabel={t("mobile.transcript.prompt")} columns={paneColumns.current} />}
-                    {permission && <p className="question-subject">
-                      <small>{t(permissionSubjectLabel(permission.kind), { tool: permission.tool })}{isUntested("mobile.question.permissionSubject") && <em> · {t("mobile.focus.untested")}</em>}</small>
-                      {/* The call as the desktop masked it: plain text, never markup. */}
-                      {permission.subject && <code>{permission.subject}</code>}
-                    </p>}
-                    {liveQuestion.stash && <p className="transcript-screen-note">{t("mobile.transcript.questionStash")}{isUntested("mobile.transcript.questionStash") && <em> · {t("mobile.focus.untested")}</em>}</p>}
-                    <QuestionList prompt={liveQuestion} tabs={questionTabs} tabFocus={questionTabFocus} tabSubmit={questionTabSubmit} question={questionAsk} links={questionLinks} sent={sentSignature === questionSignature ? questionSent?.number : undefined} sendingLabel={t("mobile.transcript.answering")} onPick={answerQuestion} onType={answerQuestionText} onStep={stepQuestion} attach={tab.on_host ? undefined : attachToAnswer} />
-                  </div>}
-                  {unreadQuestion && <div className="transcript-screen" role="group" aria-label={t("mobile.transcript.question")} data-testid="question-unread" data-live-question="">
-                    <small>{t("mobile.transcript.question")}{isUntested("mobile.focus.questionUnread") && <> · {t("mobile.focus.untested")}</>}</small>
-                    <p className="transcript-screen-note">{t("mobile.transcript.questionUnread")}</p>
-                    <button type="button" className="transcript-screen-action" onClick={() => chooseView("terminal")}>{t("mobile.transcript.toTerminal")}</button>
-                  </div>}
-                  {sessionBusy && <div className="transcript-working" role="status">
-                    <span className="transcript-working-dots" aria-hidden="true"><i /><i /><i /></span>
-                    {workingModel ? t("mobile.focus.workingModel", { model: workingModel }) : t("mobile.focus.working")}
-                    {workFacts.length > 0 && <small className="transcript-working-facts">
-                      {workFacts.join(" · ")}
-                      {isUntested("mobile.focus.workingFacts") && <em> · {t("mobile.focus.untested")}</em>}
-                    </small>}
-                    {stopButton}
-                  </div>}
+                  {liveQuestion && <LiveQuestionCard tab={tab} agentLabel={agentLabel} chat={chat} liveQuestion={liveQuestion} question={question} permission={permission}
+                    paneColumns={paneColumns} handsFree={handsFree} questionLinks={questionLinks} attachToAnswer={attachToAnswer} />}
+                  {unreadQuestion && <UnreadQuestion chooseView={chooseView} />}
+                  {sessionBusy && <WorkingRow workingModel={workingModel} workFacts={workFacts} stopButton={stopButton} />}
                   <RunningShells shells={shownShells(transcript?.shells)} untested={shellsUntested} onShowTerminal={() => setView("terminal")} />
                   {/* A prompt sent while the agent worked waits below its work
                       until the desktop types it in: not taken yet. */}
                   {/* Both act on the CLI's whole queue, so every queued bubble
                       carries the same pair. */}
-                  {queuedShown && <SentFileHold.Provider value={fileMenu.hold}><TranscriptTurns entries={sessionEntries} part="queued" cutLabel={t("mobile.transcript.cut")} promptLabel={t("mobile.transcript.prompt")} onResend={resendPrompt} onEdit={startEdit} inbox={chatInbox}
-                    queuedActions={agentAtWork && !editing && queueReadable && <div className="transcript-queued-actions">
-                      {sendNowOffered && <button type="button" disabled={!connected || sendNowHeld} onClick={sendQueuedNow}>{t("terminal.reader.sendNow")}</button>}
-                      {sendNowHeld && <em role="status">{t("mobile.chat.sendNowWaiting")}</em>}
-                      <button type="button" disabled={!connected || queuePulling} onClick={pullQueued}>{t("terminal.reader.cancelEdit")}</button>
-                      {isUntested("mobile.chat.queuedActions") && <em>{t("mobile.focus.untested")}</em>}
-                      {queueCli !== "claude" && isUntested("mobile.chat.queuedActionsOther") && <em>{t("mobile.focus.untested")}</em>}
-                    </div>} /></SentFileHold.Provider>}
+                  {queuedShown && <QueuedTurns sessionEntries={sessionEntries} fileMenu={fileMenu} resendPrompt={resendPrompt} startEdit={startEdit} chatInbox={chatInbox} agentAtWork={agentAtWork}
+                    editing={editing} queueReadable={queueReadable} sendNowOffered={sendNowOffered} sendNowHeld={sendNowHeld} sendQueuedNow={sendQueuedNow} queuePulling={queuePulling}
+                    pullQueued={pullQueued} queueCli={queueCli} connected={connected} />}
                 </div>)
-            : painted.length === 0 && visibleChunks.length === 0 && earlier.open.length === 0
-            ? <div className="readable-empty"><strong>{t("mobile.focus.waitingOutput")}</strong><span>{t("mobile.focus.waitingOutputHint")}</span></div>
-            // A shell's Focus: its screen, flat, the history in memoized chunks.
-            : <div className="readable-lines">
-                {clipped && <div className="readable-notice">{t("mobile.focus.truncated")}</div>}
-                {hiddenLines > 0 && <button className="readable-earlier" onClick={showEarlier}>{t("mobile.focus.earlierOutput", { count: hiddenLines.toLocaleString() })}</button>}
-                {hiddenLines === 0 && earlier.dropped && <div className="readable-notice">{t("mobile.focus.truncated")}</div>}
-                {visibleChunks.map((chunk) => <ReadableTurns key={chunk.id} lines={chunk.lines} chat={false} promptLabel={t("mobile.transcript.prompt")} />)}
-                <ReadableTurns lines={earlier.open} chat={false} promptLabel={t("mobile.transcript.prompt")} />
-                <ReadableTurns lines={painted} chat={false} promptLabel={t("mobile.transcript.prompt")} />
-              </div>}
+            : <ScreenReading painted={painted} visibleChunks={visibleChunks} earlier={earlier} clipped={clipped} hiddenLines={hiddenLines} showEarlier={showEarlier} />}
         </section>
         {indexLinkSheet}
         {artifactTarget && <ArtifactSheet tabId={tab.id} target={artifactTarget} onClose={() => setArtifactTarget(null)} />}
-        {!openStep && pinnedPrompt && <button ref={pinnedButton} className="readable-pinned-prompt" style={pinnedTop ? { top: pinnedTop + PINNED_PROMPT_GAP } : undefined} aria-label={t("mobile.focus.lastPrompt")}
-          onClick={() => pinnedPromptEl.current?.scrollIntoView({ block: "start", behavior: "smooth" })}>
-          <span className="readable-pinned-prompt-text">{pinnedPrompt}</span>
-          {pinnedTime && <small className="transcript-time">{pinnedTime}</small>}
-          {isUntested("mobile.focus.pinnedPrompt") && <em>{t("mobile.focus.untested")}</em>}
-        </button>}
+        {!openStep && <PinnedPrompt pin={pin} />}
         {/* A chat copies message by message, so nothing floats over its
             newest lines. */}
         {!chat && lines.length > 0 && <div className="readable-tools">
