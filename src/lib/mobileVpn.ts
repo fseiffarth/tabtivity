@@ -118,8 +118,14 @@ const prepared = new Map<string, symbol>();
  *  to a file, which only the script itself, or `discard`, removes again. */
 export async function vpnPrepareTerminal(config: string): Promise<{ command: string; discard: () => Promise<void> }> {
   const mine = Symbol();
+  const before = prepared.get(config);
   prepared.set(config, mine);
-  const command = await invoke<string>("openvpn_phone_connect_command", { config, username: vpnUsernameFor(config) ?? null });
+  const command = await invoke<string>("openvpn_phone_connect_command", { config, username: vpnUsernameFor(config) ?? null })
+    .catch((error: unknown) => {
+      // Nothing was prepared: what is on disk is still the one before's to take back.
+      if (before && prepared.get(config) === mine) prepared.set(config, before);
+      throw error;
+    });
   const discard = async () => {
     if (prepared.get(config) !== mine) return;
     await invoke("openvpn_phone_connect_command", { config, unused: true })
