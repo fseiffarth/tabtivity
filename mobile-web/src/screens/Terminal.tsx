@@ -45,11 +45,9 @@ import "@xterm/xterm/css/xterm.css";
 import {
   ANY_FILE_ACCEPT, ApiError, attachDesktopImage, closeTab, inboxFileUrl, listDesktopImages,
   MAX_INBOX_FILE, openSignInTab, openTeleportTab, pickPhoneFiles, refreshProjectFile, sentName,
-  getProjectDetail, PROJECT_DETAIL_POLL, getTabWorktrees, moveTabWorktree, getTabLocations,
-  moveTabLocation, getAssistantModels, switchAssistantModel, uploadToInbox, type DesktopImage,
-  type OutboxFile, type PhoneMarkupFile, type ViewerScope, type SessionTranscript,
-  type TranscriptEntry, type TabRow, type TabWorktrees, type TabLocations, type AssistantModels,
-  deleteInboxFile, completePrompt, getNextPrompt, getCliOverview,
+  getProjectDetail, PROJECT_DETAIL_POLL, uploadToInbox, type DesktopImage, type OutboxFile,
+  type PhoneMarkupFile, type ViewerScope, type SessionTranscript, type TranscriptEntry,
+  type TabRow, deleteInboxFile, completePrompt, getNextPrompt, getCliOverview,
 } from "../api";
 import { describeFailure } from "../connection";
 import { readDraft } from "../drafts";
@@ -61,13 +59,12 @@ import { readableText, type ReadableLine } from "../terminal/readableScreen";
 import { type HistoryChunk } from "../terminal/readableHistory";
 import { liveModelPick } from "../terminal/modelRows";
 import { type TerminalControl } from "../terminal/protocol";
-import { inputFrameStart, sessionStatus, statusModelTag, type SessionStatus } from "../terminal/statusLine";
+import { inputFrameStart, sessionStatus, statusModelTag } from "../terminal/statusLine";
 import { readPromptSuggestion } from "../terminal/promptSuggestion";
 import { NEXT_PROMPT_CLAUDE_SETTLE_MS, NEXT_PROMPT_SETTLE_MS, useNextPrompt, usePageShown, usePromptCompletion, useWorkEndKey } from "../terminal/nextPrompt";
 import { readLiveQuestion } from "../terminal/liveDialog";
 import { transcriptModelTag } from "../../../src/lib/agents/agentModel";
 import { CONTEXT_LOW_PERCENT, contextMeterPercent, shownContextLeft } from "../terminal/contextMeter";
-import { worktreeChoiceText, worktreeMoveNote } from "../../../src/lib/agents/agentWorktrees";
 import { sessionLimits } from "../terminal/sessionUsage";
 import { installFocusSwipe } from "../terminal/focusSwipe";
 import { cachedWheelData } from "../wheel/wheelCache";
@@ -82,7 +79,7 @@ import { isOpenCodeTab } from "../terminal/openCodeMini";
 import { groupOpenCodeModels, isOpenCodeModelList, openCodeModelGroupTitle } from "../terminal/openCodeModelGroups";
 import { isAntigravityTab, readAntigravityFirstRun } from "../terminal/antigravity";
 import { isCursorTab } from "../terminal/cursorAgent";
-import { modeChoices, modeFixed, modeOffered, shiftTabKey, shownMode, walkToMode } from "../terminal/agentModes";
+import { modeOffered } from "../terminal/agentModes";
 import { agentFamily } from "../terminal/composer";
 import { CLAUDE_EFFORTS } from "../../../shared/claudeEfforts";
 import { CommitFiles } from "./CommitFiles";
@@ -155,9 +152,12 @@ import { QuestionList } from "./terminal/QuestionCards";
 import { ReadableTurns } from "./terminal/ReadableTurns";
 import { TranscriptTurns } from "./terminal/TranscriptTurns";
 import { initialView, noSessionReason, viewAgentOf } from "./terminal/terminalViews";
+import { useLocationSheet, useWorktreeSheet } from "./terminal/useAgentMoves";
+import { useAssistantSheet } from "./terminal/useAssistantSheet";
+import { useModeSheet } from "./terminal/useModeSheet";
 import {
-  type VoiceNote, TRANSCRIPT_STEP, UNDO_RELOADS, LINK_WAIT_MS, type InboxUpload, leafOfReference,
-  liftedDraft, uploadInFlight, withAttachments,
+  type VoiceNote, TRANSCRIPT_STEP, LINK_WAIT_MS, type InboxUpload, leafOfReference, liftedDraft,
+  uploadInFlight, withAttachments,
 } from "./terminal/terminalShared";
 
 /** `hiddenSignIn`'s value once the reader hid the hidden-link notice. */
@@ -674,29 +674,10 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const [effortFor, setEffortFor] = useState<{ number: number; label: string } | null>(null);
   /** The model the sheet is asking the effort for, once the walk has landed. */
   const [effortStep, setEffortStep] = useState<string | null>(null);
-  const [modeSheet, setModeSheet] = useState(false);
   /** Claude's effort (`/effort <level>`), a row of levels in the model sheet:
    * the level just sent stands until the session's own status or spinner
    * names one. */
   const [effortPicked, setEffortPicked] = useState("");
-  /** The ⎇ chip's sheet: where the agent can move (`null` while asked), the
-   * id a move is under way to, and what the last ask or move ran into. */
-  const [worktreeSheet, setWorktreeSheet] = useState(false);
-  const [worktreeChoices, setWorktreeChoices] = useState<TabWorktrees | null>(null);
-  const [worktreeMoving, setWorktreeMoving] = useState("");
-  const [worktreeNote, setWorktreeNote] = useState<TranslationKey | "">("");
-  /** The ⌂/☁ chip's sheet, the desktop tab badge's machine menu: the same
-   * four as the ⎇ chip's. */
-  const [locationSheet, setLocationSheet] = useState(false);
-  const [locationChoices, setLocationChoices] = useState<TabLocations | null>(null);
-  const [locationMoving, setLocationMoving] = useState("");
-  const [locationNote, setLocationNote] = useState<TranslationKey | "">("");
-  /** A Tabby chat's model chip: its `/model` is off, so the sheet lists what
-   * the desktop's own chip lists and a pick restarts the chat on it. */
-  const [assistantSheet, setAssistantSheet] = useState(false);
-  const [assistantModels, setAssistantModels] = useState<AssistantModels | null>(null);
-  const [assistantSwitching, setAssistantSwitching] = useState("");
-  const [assistantNote, setAssistantNote] = useState<TranslationKey | "">("");
   /** The status chip's sheet: the session's state and the CLI's own usage
    * panel. Opening it asks the desktop, which may run the CLI once. */
   const [statusSheet, setStatusSheet] = useState(false);
@@ -1022,17 +1003,9 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
    * at the phone's width. Carried in a ref: it changes with the pane, not with
    * the frame, and every reader of it re-runs on `lines` anyway. */
   const paneColumns = useRef(0);
-  /** The mode a Shift+Tab walk is currently trying to reach. */
-  const [switching, setSwitching] = useState("");
-  /** A mode the walk went a full cycle without reaching. */
-  const [switchFailed, setSwitchFailed] = useState("");
   /** Whether the picker was ever on screen while the model sheet was open —
    * only then does its disappearance mean the dialog is done. */
   const sawPicker = useRef(false);
-  /** Cancels an in-flight mode walk when the tab changes or the user picks
-   * again; the walk reads the status line between presses. */
-  const modeWalk = useRef(0);
-  const statusRef = useRef<SessionStatus | null>(null);
 
   useEffect(() => {
     setView(subagentTab.current === tab.id ? "focus" : initialView(tab));
@@ -1077,9 +1050,6 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     setCtrl(false);
     setSendFailed(false);
     setModelSheet(false);
-    setAssistantSheet(false);
-    setAssistantModels(null);
-    setModeSheet(false);
     setEffortPicked("");
     setStatusSheet(false);
     setLimits({});
@@ -1087,8 +1057,6 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     setDesktopSheet(false);
     setUploads(lifted.uploads);
     uploadRun.current += 1;
-    setSwitching("");
-    setSwitchFailed("");
     setAnswered(null);
     setKnownStep(null);
     setRememberedStep(null);
@@ -1110,21 +1078,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       sendTimers.current = [];
       settleQueue.current = [];
       commandSentAt.current = 0;
-      // Abandons a mode walk still waiting between two Shift+Tabs.
-      modeWalk.current += 1;
     };
   }, [tab.id, closeChatIndex, closeIndexLink]);
-
-  // A Tabby chat's head names its model: read the rows once per chat, quietly
-  // (the sheet asks again when it opens, and says what went wrong).
-  useEffect(() => {
-    if (!bare) return;
-    let live = true;
-    getAssistantModels(tab.id).then((models) => {
-      if (live) setAssistantModels((now) => now ?? models);
-    }, () => undefined);
-    return () => { live = false; };
-  }, [bare, tab.id]);
 
   useTerminalViewport({ setViewportFit });
 
@@ -1151,6 +1106,9 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   } = useSessionTranscript({
     tab, bare, composerInput, view, setView, setTranscript, transcript, pending,
     setTranscriptReload, transcriptReload, transcriptLimit, screenTick,
+  });
+  const { assistantSheet, assistantModels, openAssistantSheet, assistantSheetView } = useAssistantSheet({
+    tab, t, bare, commandSentAt, transcriptVersion, setTranscriptReload,
   });
   const {
     cliReady, sessionWaiting, sinceClear, storedEntries, sessionEntries, sessionAgents,
@@ -1287,24 +1245,15 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     () => (tab.kind === "agent" ? sessionStatus(liveScreen, agentLabel) : null),
     [tab.kind, liveScreen, agentLabel],
   );
-  /** A status line that names no branch (Codex's): the ⎇ chip reads the one
-   * the tab's worktree has from the desktop instead of its generic word. */
-  const statusBranch = status?.branch;
-  const [cwdBranch, setCwdBranch] = useState<string | undefined>();
-  const movable = tab.worktree_movable === true;
-  const linkedBranch = tab.worktree?.branch;
-  const linkedLabel = tab.worktree?.label;
-  useEffect(() => {
-    setCwdBranch(undefined);
-    if (!movable || statusBranch || linkedBranch || !connected) return;
-    let live = true;
-    getTabWorktrees(tab.id).then((choices) => {
-      if (live) setCwdBranch(choices.worktrees.find((row) => row.id === choices.current)?.branch);
-    }, () => {});
-    return () => { live = false; };
-  }, [tab.id, movable, statusBranch, linkedBranch, linkedLabel, connected]);
-  // The mode walk reads the status between two presses, outside React's render.
-  useEffect(() => { statusRef.current = status; }, [status]);
+  const { worktreeSheet, openWorktreeSheet, shownBranch, worktreeSheetView } = useWorktreeSheet({
+    tab, t, agentLabel, status, connected, commandSentAt, transcriptVersion, setTranscriptReload,
+  });
+  const { locationSheet, openLocationSheet, locationSheetView } = useLocationSheet({
+    tab, t, agentLabel, commandSentAt, transcriptVersion, setTranscriptReload,
+  });
+  const { modeSheet, modes, activeMode, openModeSheet, modeSheetView } = useModeSheet({
+    tab, t, status, agentLabel, lang, connected, type, press,
+  });
   /** Saved conversation usage fills gaps while an account read is pending or
    * unavailable. Context remains specific to this conversation. */
   // The cleared conversation's figures are not the new chat's.
@@ -1455,9 +1404,6 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     setEffortStep(null);
     setHeldPick(null);
   };
-  /** Shift+Tab — the mode cycle Claude Code, Codex and Qwen Code all bind,
-   * encoded the way this family's TUI reads it (`shiftTabKey`). The chip label
-   * follows the status line the TUI redraws, so the feedback is real. */
   /** The chip's lamp comes from the row this screen was opened with, until the
    * live screen has outlived it (`outlivedRow`); the row itself is frozen for
    * the whole session (it even survives a restart, via `lastPlace`). A `done` on it is by definition already read — the tab is on
@@ -1466,107 +1412,6 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
    * strip leaves it off the viewed tab. The desktop retires the flag for real when the
    * attach reports the tab seen. */
   const lamp = openedStatus === "done" || openedStatus === "interrupted" ? "idle" : openedStatus ?? "idle";
-  const shiftTab = shiftTabKey(agentLabel);
-  const cycleMode = () => press(shiftTab);
-  /** The modes this session has, decided by the mode it is showing with the
-   * tab's agent label as the tie-break (and, for a family whose default mode
-   * draws no text at all, as the way in). Empty for a session no family
-   * claims — the chip then keeps cycling, as before. */
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- `lang` re-words the rows
-  const modes = useMemo(() => modeChoices(status?.mode, agentLabel), [status?.mode, agentLabel, lang]);
-  const activeMode = shownMode(modes, status);
-  /** A family whose mode no key here can change (OpenCode's mini interface).
-   * The sheet lists its modes as a readout: nothing is pressed, and the chip
-   * never cycles into a session that ignores the key. */
-  const fixedMode = modeFixed(agentLabel);
-  /** The ⎇ chip: the desktop Reader's worktree move, as a sheet. The list
-   * is the desktop's (`TabWorktrees`); a pick has the desktop stop the CLI,
-   * take the conversation along where it can and restart it there. */
-  const openWorktreeSheet = () => {
-    setWorktreeNote("");
-    setWorktreeChoices(null);
-    setWorktreeSheet(true);
-    getTabWorktrees(tab.id).then(setWorktreeChoices, (error) => {
-      const code = error instanceof ApiError ? error.code : "";
-      setWorktreeChoices({ worktrees: [], carries: false });
-      setWorktreeNote(code === "desktop_unavailable" ? "mobile.worktree.offline" : "mobile.worktree.unreadable");
-    });
-  };
-  const chooseWorktree = (id: string) => {
-    if (worktreeMoving) return;
-    if (id === worktreeChoices?.current) {
-      setWorktreeSheet(false);
-      return;
-    }
-    setWorktreeNote("");
-    setWorktreeMoving(id);
-    moveTabWorktree(tab.id, id)
-      .then(() => {
-        setWorktreeMoving("");
-        setWorktreeSheet(false);
-        // The agent restarted elsewhere: read its conversation afresh while
-        // it comes up, as after an Undo of a Clear.
-        commandSentAt.current = Date.now();
-        for (const delay of [0, ...UNDO_RELOADS]) {
-          window.setTimeout(() => {
-            transcriptVersion.current = undefined;
-            setTranscriptReload((count) => count + 1);
-          }, delay);
-        }
-      })
-      .catch((error) => {
-        const code = error instanceof ApiError ? error.code : "";
-        setWorktreeMoving("");
-        setWorktreeNote(code === "move_failed" ? "terminal.reader.worktreeFailed"
-          : code === "tab_busy" ? "mobile.worktree.busy"
-          : code === "desktop_unavailable" ? "mobile.worktree.offline"
-          : "mobile.worktree.unreadable");
-      });
-  };
-  /** The ⌂/☁ chip: the desktop tab badge's locality menu, as a sheet. The
-   * list is the sidecar's (`TabLocations`); a pick has the desktop stop the
-   * CLI, carry the conversation over where it can and restart it there. The
-   * tab keeps its id, so this view stays on it. */
-  const openLocationSheet = () => {
-    setLocationNote("");
-    setLocationChoices(null);
-    setLocationSheet(true);
-    getTabLocations(tab.id).then(setLocationChoices, () => {
-      setLocationChoices({ locations: [], carries: false });
-      setLocationNote("mobile.location.unreadable");
-    });
-  };
-  const chooseLocation = (id: string) => {
-    if (locationMoving) return;
-    if (id === locationChoices?.current) {
-      setLocationSheet(false);
-      return;
-    }
-    setLocationNote("");
-    setLocationMoving(id);
-    moveTabLocation(tab.id, id)
-      .then(() => {
-        setLocationMoving("");
-        setLocationSheet(false);
-        // As after a worktree move: the agent restarted elsewhere.
-        commandSentAt.current = Date.now();
-        for (const delay of [0, ...UNDO_RELOADS]) {
-          window.setTimeout(() => {
-            transcriptVersion.current = undefined;
-            setTranscriptReload((count) => count + 1);
-          }, delay);
-        }
-      })
-      .catch((error) => {
-        const code = error instanceof ApiError ? error.code : "";
-        setLocationMoving("");
-        setLocationNote(code === "move_failed" ? "mobile.location.failed"
-          : code === "tab_busy" ? "mobile.worktree.busy"
-          : code === "host_offline" ? "mobile.location.hostOffline"
-          : code === "desktop_unavailable" ? "mobile.location.offline"
-          : "mobile.location.unreadable");
-      });
-  };
   /** Claude takes the level as `/effort <level>`; the other CLIs set it on
    * their `/model` picker's next step, which the model sheet already walks.
    * The sheet closes first, and with it the session's `/model` dialog: the
@@ -1576,75 +1421,6 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     if (!connected) return;
     closeModelSheet();
     if (sendAgentText(`/effort ${level}`)) setEffortPicked(level);
-  };
-  const openModeSheet = () => {
-    if (!modeOffered(agentLabel)) return;
-    if (modes.length === 0 && !fixedMode) {
-      cycleMode();
-      return;
-    }
-    setSwitchFailed("");
-    setModeSheet(true);
-  };
-  /** Walks the Shift+Tab cycle to the tapped mode (`walkToMode`). */
-  const applyMode = async (value: string) => {
-    if (switching || !connected || fixedMode) return;
-    const walk = modeWalk.current + 1;
-    modeWalk.current = walk;
-    setSwitchFailed("");
-    setSwitching(value);
-    const outcome = await walkToMode({
-      choices: modes,
-      value,
-      read: () => statusRef.current,
-      press: () => type(shiftTab),
-      live: () => modeWalk.current === walk,
-    });
-    if (outcome === "stopped" || modeWalk.current !== walk) return;
-    setSwitching("");
-    if (outcome === "reached") setModeSheet(false);
-    else setSwitchFailed(value);
-  };
-  const openAssistantSheet = () => {
-    setAssistantNote("");
-    setAssistantModels(null);
-    setAssistantSheet(true);
-    getAssistantModels(tab.id).then(setAssistantModels, (error) => {
-      const code = error instanceof ApiError ? error.code : "";
-      setAssistantModels({ models: [] });
-      setAssistantNote(code === "desktop_unavailable" ? "mobile.assistantModel.offline" : "terminal.reader.assistantModelFailed");
-    });
-  };
-  const chooseAssistantModel = (model: string) => {
-    if (assistantSwitching) return;
-    if (model === assistantModels?.current) {
-      setAssistantSheet(false);
-      return;
-    }
-    setAssistantNote("");
-    setAssistantSwitching(model);
-    switchAssistantModel(tab.id, model)
-      .then(() => {
-        setAssistantSwitching("");
-        setAssistantSheet(false);
-        // The chat restarted on the new model: show it on the chip at once and
-        // read its conversation afresh while it comes up, as after a move.
-        setAssistantModels((now) => (now ? { ...now, current: model } : now));
-        commandSentAt.current = Date.now();
-        for (const delay of [0, ...UNDO_RELOADS]) {
-          window.setTimeout(() => {
-            transcriptVersion.current = undefined;
-            setTranscriptReload((count) => count + 1);
-          }, delay);
-        }
-      })
-      .catch((error) => {
-        const code = error instanceof ApiError ? error.code : "";
-        setAssistantSwitching("");
-        setAssistantNote(code === "tab_busy" ? "mobile.assistantModel.busy"
-          : code === "desktop_unavailable" ? "mobile.assistantModel.offline"
-          : "terminal.reader.assistantModelFailed");
-      });
   };
   const sheetUp = modelSheet || assistantSheet || modeSheet || worktreeSheet || locationSheet || statusSheet || desktopSheet || gallery || queueSheet
     || (outboxOpen !== null && markupAway === null) || inboxOpen !== null;
@@ -2376,34 +2152,6 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       >{stop.label}</button>)}</div>
       <p className="sheet-note">{antigravityStops.stops[antigravityStops.current]?.description ?? t("mobile.model.effortHint")}</p>
     </section>;
-  const modeOptions: SheetOption[] = modes.map((choice) => ({
-    key: choice.value,
-    label: choice.label,
-    description: choice.description,
-    current: choice.value === activeMode,
-    pending: choice.value === switching,
-  }));
-  const failedMode = modes.find((choice) => choice.value === switchFailed);
-  const assistantOptionRows: SheetOption[] = (assistantModels?.models ?? []).map((model) => ({
-    key: model.id,
-    label: model.label,
-    description: model.description,
-    current: model.id === assistantModels?.current,
-    pending: model.id === assistantSwitching,
-  }));
-  const locationOptions: SheetOption[] = (locationChoices?.locations ?? []).map((row) => ({
-    key: row.id,
-    label: row.here ? t("mobile.newTab.thisComputer") : row.primary ? t("mobile.newTab.machinePrimary", { host: row.label }) : row.label,
-    ...(row.connected ? {} : { description: t("mobile.newTab.machineOffline") }),
-    current: row.id === locationChoices?.current,
-    pending: row.id === locationMoving,
-  }));
-  const worktreeOptions: SheetOption[] = (worktreeChoices?.worktrees ?? []).map((row) => ({
-    key: row.id,
-    ...worktreeChoiceText({ branch: row.branch, name: row.label, main: row.main }, t),
-    current: row.id === worktreeChoices?.current,
-    pending: row.id === worktreeMoving,
-  }));
   /** The composer's ＋ sheet. The camera, gallery, scan, phone and desktop
    * tiles put a file in the mirror's inbox, which a tab on the remote host
    * cannot read (`tab_on_host`): such a tab keeps only the project reference.
@@ -2514,7 +2262,6 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
           <RunningShells shells={shownShells(subTranscript.shells)} untested={shellsUntested} onShowTerminal={() => setView("terminal")} />
         </div>}
   </>;
-  const shownBranch = statusBranch ?? linkedBranch ?? cwdBranch;
   /** A tablet's header pills open what the phone keeps lower down: the model
    * chip's sheet (`selectModel`) and the queued bubbles' two moves
    * (`sendQueuedNow`, `pullQueued`), under the same conditions. */
@@ -3260,43 +3007,9 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       onPick={attachFromDesktop}
       onClose={() => setDesktopSheet(false)}
     />}
-    {modeSheet && <OptionSheet
-      title={t("terminal.reader.modeTitle")}
-      note={failedMode
-        ? { text: t("mobile.mode.failed", { mode: failedMode.label }), error: true }
-        : fixedMode ? { text: t("mobile.focus.modeFixed") } : undefined}
-      options={modeOptions}
-      waiting={t(fixedMode ? "mobile.focus.modeFixed" : "mobile.mode.none")}
-      busy={switching !== "" || fixedMode}
-      onPick={(key) => void applyMode(key)}
-      onClose={() => { if (!switching) setModeSheet(false); }}
-    />}
-    {assistantSheet && <OptionSheet
-      title={t("terminal.reader.modelTitle")}
-      note={assistantNote
-        ? { text: t(assistantNote), error: true }
-        : assistantModels && assistantModels.models.length > 0
-          ? { text: t("terminal.reader.assistantModelNote") + (isUntested("mobile.facts.assistantModel") ? ` · ${t("mobile.focus.untested")}` : "") }
-          : undefined}
-      options={assistantOptionRows}
-      waiting={t(assistantModels === null ? "terminal.reader.assistantModelLoading" : "terminal.reader.assistantModelNone")}
-      busy={assistantSwitching !== ""}
-      onPick={chooseAssistantModel}
-      onClose={() => { if (!assistantSwitching) setAssistantSheet(false); }}
-    />}
-    {worktreeSheet && <OptionSheet
-      title={t("terminal.reader.worktreeTitle")}
-      note={worktreeNote
-        ? { text: t(worktreeNote), error: true }
-        : worktreeChoices && worktreeChoices.worktrees.length > 0
-          ? { text: worktreeMoveNote(worktreeChoices.carries, agentLabel, t) }
-          : undefined}
-      options={worktreeOptions}
-      waiting={t(worktreeChoices === null ? "terminal.reader.worktreeLoading" : worktreeNote ? "mobile.worktree.retry" : "terminal.reader.worktreeNone")}
-      busy={worktreeMoving !== ""}
-      onPick={chooseWorktree}
-      onClose={() => { if (!worktreeMoving) setWorktreeSheet(false); }}
-    />}
+    {modeSheetView}
+    {assistantSheetView}
+    {worktreeSheetView}
     {resumeAsk && <ResumeSheet
       tab={tab}
       agentLabel={agentLabel}
@@ -3307,19 +3020,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       onSendToCli={(line) => sendAgentText(line)}
       onClose={closeResumeSheet}
     />}
-    {locationSheet && <OptionSheet
-      title={t("mobile.location.title")}
-      note={locationNote
-        ? { text: t(locationNote), error: true }
-        : locationChoices && locationChoices.locations.length > 1
-          ? { text: t(locationChoices.carries ? "mobile.location.carries" : "mobile.location.fresh", { agent: agentLabel }) }
-          : undefined}
-      options={locationOptions}
-      waiting={t(locationChoices === null ? "mobile.location.loading" : locationNote ? "mobile.location.retry" : "mobile.location.none")}
-      busy={locationMoving !== ""}
-      onPick={chooseLocation}
-      onClose={() => { if (!locationMoving) setLocationSheet(false); }}
-    />}
+    {locationSheetView}
     {statusSheet && <StatusSheet tab={tab} live={status && { ...status, context: contextLeft }} onLimits={rememberLimits} onClose={() => setStatusSheet(false)} signIn={signInWay} />}
     {signInSheet && <SignInSheet
       tabId={tab.id}
