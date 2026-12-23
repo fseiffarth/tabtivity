@@ -272,11 +272,16 @@ touches nothing in that half and is reported.
 A **file only the host holds** (*Find remote-only files*, `sync_scan_host_new`)
 has no status row, so its download and delete are held to the scan instead: after
 the yes the same scan runs again (the HPC question included) and only a file it
-finds with the size and time the list had is touched (`splitHostOnlyByStanding`).
-One it does not find is gone, tracked or in the mirror by now, so a download never
-lands on a local copy that appeared meanwhile. A scan that fails, is declined, or
-is out for ten minutes touches nothing; a file beyond a scan cut short is reported
-as not checked. The new scan replaces the list.
+finds is touched (`splitHostOnlyByStanding`). One it does not find is gone,
+tracked or in the mirror by now, so a download never lands on a local copy that
+appeared before the scan. A delete also needs the size and time the list had; a
+download does not, since it writes over nothing, so a log still being written can
+be downloaded but not deleted. Times are whole seconds: a file replaced within the
+same second by one of the same size reads as unchanged. A scan that fails, is
+declined, or is out for ten minutes touches nothing; a file beyond a scan cut short
+is reported as not checked. The list holds 2,000 files at most, without saying so:
+one pushed past that by new files is left alone and counted as changed. The new
+scan replaces the list.
 
 **Take the newer copy automatically** (checkbox at the top of the diverged
 list; `sync_take_newer_get` / `sync_set_take_newer`, stored per project in

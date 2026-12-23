@@ -146,6 +146,17 @@ describe("SyncHostOnlyFiles, files that changed after the scan", () => {
     expect(moves()).toEqual([["sync_pull", ["b.log", "c.log"]]]);
   });
 
+  it("downloads a log that is still being written, but does not delete it", async () => {
+    await list();
+    const grown = () => { scan = found(file("a.log", 9, 9), file("b.log"), file("c.log")); };
+    await confirm(inRow("a.log", "Download"), grown);
+    await waitFor(() => expect(moves()).toEqual([["sync_pull", ["a.log"]]]));
+    expect(screen.queryByRole("alert")).toBeNull();
+    await confirm(inRow("a.log", "Delete on the host"), () => { scan = found(file("a.log", 12, 12)); });
+    expect(await alertText()).toBe(CHANGED(1));
+    expect(moves()).toHaveLength(1);
+  });
+
   it.each([BIN, DOWNLOAD])("touches nothing when the second scan fails: %s", async (name) => {
     await list();
     await confirm(button(name), () => { scan = () => Promise.reject("the session dropped"); });

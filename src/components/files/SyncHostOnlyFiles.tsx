@@ -89,6 +89,7 @@ export function SyncHostOnlyFiles({
    * becomes the list, so asking again is about the files as they are now.
    */
   const runConfirmed = async (
+    op: "pull" | "delete_host",
     shown: HostNewFile[],
     act: (relPaths: string[]) => Promise<SyncResolveOutcome & { failedPaths?: string[] }>,
   ) => {
@@ -107,7 +108,7 @@ export function SyncHostOnlyFiles({
         notChecked(shown.length, hpcGuardRefusal(e) ? undefined : String(e));
       }
       if (!now) return;
-      const { standing, moved, unchecked } = splitHostOnlyByStanding(shown, now);
+      const { standing, moved, unchecked } = splitHostOnlyByStanding(op, shown, now);
       if (moved.length > 0) outcomes.push({ failed: 0, firstError: null, moved: moved.length });
       if (unchecked.length > 0) notChecked(unchecked.length);
       patch({ scan: now, busy: "moving" });
@@ -138,12 +139,12 @@ export function SyncHostOnlyFiles({
 
   const pull = async (shown: HostNewFile[]) => {
     if (!(await confirmSyncTransfer({ ...about(shown), direction: "pull" }))) return;
-    await runConfirmed(shown, (rels) => useSyncStore.getState().resolveAll(projectId, rels, "host"));
+    await runConfirmed("pull", shown, (rels) => useSyncStore.getState().resolveAll(projectId, rels, "host"));
   };
 
   const remove = async (shown: HostNewFile[]) => {
     if (!(await confirmSyncTransfer({ ...about(shown), deleteSide: "host", hostOnly: true }))) return;
-    await runConfirmed(shown, (rels) => useSyncStore.getState().applyDeleteAll(projectId, rels, "host"));
+    await runConfirmed("delete_host", shown, (rels) => useSyncStore.getState().applyDeleteAll(projectId, rels, "host"));
   };
 
   return (

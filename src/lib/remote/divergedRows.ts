@@ -220,10 +220,13 @@ export function splitByStanding(
 /**
  * `splitByStanding` for files only the host holds, which have no status row: what
  * a host scan after the yes says of the files as the list had them (`shown`). It
- * must find each again, with the same size and time; one it does not list is gone,
- * in the mirror or tracked by now, unless the scan stopped short of the whole tree.
+ * must find each again; one it does not list is gone, in the mirror or tracked by
+ * now, unless the scan stopped short of the whole tree. A deletion ends the host's
+ * copy, so that must also have kept its size and time. A download writes over
+ * nothing while the scan still lists the file, so it takes a grown log as it is.
  */
 export function splitHostOnlyByStanding(
+  op: "pull" | "delete_host",
   shown: HostNewFile[],
   now: HostNewScan,
 ): { standing: string[]; moved: string[]; unchecked: string[] } {
@@ -231,7 +234,7 @@ export function splitHostOnlyByStanding(
   const found = new Map(now.files.map((f) => [f.relPath, f]));
   for (const was of shown) {
     const is = found.get(was.relPath);
-    if (is && is.size === was.size && is.mtime === was.mtime) split.standing.push(was.relPath);
+    if (is && (op === "pull" || (is.size === was.size && is.mtime === was.mtime))) split.standing.push(was.relPath);
     else if (!is && now.truncated) split.unchecked.push(was.relPath);
     else split.moved.push(was.relPath);
   }
