@@ -39,7 +39,9 @@ export function ProjectFilesActions({
     invoke("open_in_file_manager", { path }).catch((e) => console.error("open_in_file_manager", e));
   };
 
-  const plusMenuHasRows = importDrop.canImport || (!!projectDir && !hostPinned) || (!activeBox && !!projectDir);
+  // The browser client has no file manager of the server's to open.
+  const canOpenInOsBrowser = !!projectDir && !hostPinned && !isServerClient();
+  const plusMenuHasRows = importDrop.canImport || canOpenInOsBrowser || (!activeBox && !!projectDir);
   return (
     <>
       <button
@@ -106,7 +108,7 @@ export function ProjectFilesActions({
               </button>
             </>
           )}
-          {projectDir && !hostPinned && !isServerClient() && (
+          {canOpenInOsBrowser && (
             <button
               onClick={() => {
                 setImportMenu(null);
