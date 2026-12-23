@@ -1,5 +1,4 @@
 {
-  "mobile-web/src/api.ts": 2815,
   "mobile-web/src/components/FilesLibrary.tsx": 1636,
   "mobile-web/src/components/MarkupView.tsx": 3822,
   "mobile-web/src/markup/layer.ts": 2112,
@@ -84,6 +83,5 @@
   "src/stores/activity.ts": 1768,
   "src/stores/detached.ts": 1698,
   "src/stores/projects.ts": 2405,
-  "src/stores/tabs.ts": 4724,
-  "src/types/index.ts": 2672
+  "src/stores/tabs.ts": 4724
 }

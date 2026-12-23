@@ -11,7 +11,7 @@
       or `dark` — the "fancy" ones add gradients/token overrides).
    2. Rename the selector: [data-theme="my_theme"] { ... }
    3. Register it so the Settings → Theme picker shows it, in
-      src/types/index.ts: add to the `Theme` union AND the `THEMES` array.
+      src/types/appearance.ts: add to the `Theme` union AND the `THEMES` array.
    No other file needs changing — settings just stores the id string and
    App.tsx puts it on <html data-theme="...">.
 
