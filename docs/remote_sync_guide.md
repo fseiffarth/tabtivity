@@ -202,7 +202,8 @@ is counted as left alone, never as replaced, and where the preview cannot tell a
 blocked file from one deleted on the host the dialog says "up to" how many are
 replaced; only the tree's push says it will ask about each, since *Push all* and
 the diverged list's uploads skip and report
-(`asksPerFile`, `newFiles`, `replacedFiles` in `stores/remote/syncConfirm.ts`).
+(`asksPerFile`, `newFiles` in `stores/remote/syncConfirm.ts`; `replacedFiles` in
+`lib/remote/divergedRows.ts`, which the phone's question uses too).
 
 **Pull** (`sync_pull`, *Sync all* in the Remote tree): host bytes over the
 mirror's. For a folder, rsync is used when both ends run rsync 3.0 or later

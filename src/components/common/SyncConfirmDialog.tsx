@@ -3,9 +3,10 @@ import { Fragment, useEffect, useRef, useState } from "react";
 
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { useT } from "../../lib/i18n";
+import { replacedFiles } from "../../lib/remote/divergedRows";
 import { fmtSize } from "../../lib/viewers/fileUtils";
 import { useProjectsStore } from "../../stores/projects";
-import { replacedFiles, useSyncConfirmStore, type SyncTransferPreview } from "../../stores/remote/syncConfirm";
+import { useSyncConfirmStore, type SyncTransferPreview } from "../../stores/remote/syncConfirm";
 import { UntestedTag } from "./UntestedTag";
 
 /**

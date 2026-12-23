@@ -1,6 +1,7 @@
 import type { TranslationKey } from "../i18n";
 import { fmtModified } from "../viewers/fileUtils";
 import type { SyncEntryStatus } from "../../stores/remote/sync";
+import type { SyncTransferPreview } from "../../stores/remote/syncConfirm";
 import { newerFileSide } from "../viewers/syncSideTimes";
 
 /**
@@ -214,4 +215,15 @@ export function splitByStanding(
     else split.moved.push(rel);
   }
   return split;
+}
+
+/**
+ * How many receiving-side files a transfer replaces, as far as its preview tells:
+ * a blocked file is left alone, so it is not one of them. `sure` is what the
+ * counts prove. A blocked file whose host copy was deleted is no overwrite, so up
+ * to `most` can be meant, unless the files are new (`newFiles`).
+ */
+export function replacedFiles(preview: Pick<SyncTransferPreview, "files" | "overwrites" | "conflicts">, newFiles = false): { sure: number; most: number } {
+  const sure = Math.max(0, preview.overwrites - preview.conflicts);
+  return { sure, most: newFiles ? sure : Math.min(preview.overwrites, preview.files - preview.conflicts) };
 }

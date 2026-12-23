@@ -127,7 +127,7 @@ export interface SyncTransferPreview {
   files: number;
   bytes: number;
   /** Files that exist on the receiving side, the `conflicts` it still holds among
-   *  them (`replacedFiles` tells them apart). */
+   *  them (`replacedFiles` in `lib/remote/divergedRows` tells them apart). */
   overwrites: number;
   /** Receiving-side paths whose content would be lost (capped list). */
   destructive: string[];
@@ -140,17 +140,6 @@ export interface SyncTransferPreview {
   /** False when the receiving side was too large to inspect up front — the
    *  overwrite/destructive counts are then *unknown*, not zero. */
   exact: boolean;
-}
-
-/**
- * How many receiving-side files a transfer replaces, as far as its preview tells:
- * a blocked file is left alone, so it is not one of them. `sure` is what the
- * counts prove. A blocked file whose host copy was deleted is no overwrite, so up
- * to `most` can be meant, unless the files are new (`newFiles`).
- */
-export function replacedFiles(preview: SyncTransferPreview, newFiles = false): { sure: number; most: number } {
-  const sure = Math.max(0, preview.overwrites - preview.conflicts);
-  return { sure, most: newFiles ? sure : Math.min(preview.overwrites, preview.files - preview.conflicts) };
 }
 
 type Pending = SyncConfirmRequest & {
