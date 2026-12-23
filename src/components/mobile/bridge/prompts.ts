@@ -12,15 +12,15 @@ import { desktopTimeZone, nextScheduleOccurrence, type ScheduledAgentPrompt } fr
 import type { ScheduleMutation, PromptMutation, DesktopResponse } from "./protocol";
 import { mobileScope, scheduleTargetTab } from "./scope";
 
-function scheduleTarget(projectId: string, tmuxSession: string): string | null {
-  return scheduleTargetTab(projectId, tmuxSession)?.scheduleTargetId ?? null;
-}
-
 export async function schedulesFor(projectId: string, tmuxSession: string): Promise<DesktopResponse> {
-  const target = scheduleTarget(projectId, tmuxSession);
+  const scope = mobileScope(projectId);
+  if (!scope) {
+    return { status: "error", code: "project_ineligible", message: "Project is not enabled for Mobile access" };
+  }
+  const target = scheduleTargetTab(scope.id, tmuxSession)?.scheduleTargetId;
   if (!target) return { status: "error", code: "tab_not_found", message: "Agent tab is unavailable" };
   const schedules = await invoke<ScheduledAgentPrompt[]>("agent_schedules_list", {
-    projectId,
+    projectId: scope.id,
     scheduleTargetId: target,
   });
   const now = new Date();
@@ -37,11 +37,15 @@ export async function mutateSchedule(
   action: ScheduleMutation,
   phoneDevice?: string,
 ): Promise<DesktopResponse> {
-  const target = scheduleTarget(projectId, tmuxSession);
+  const scope = mobileScope(projectId);
+  if (!scope) {
+    return { status: "error", code: "project_ineligible", message: "Project is not enabled for Mobile access" };
+  }
+  const target = scheduleTargetTab(scope.id, tmuxSession)?.scheduleTargetId;
   if (!target) return { status: "error", code: "tab_not_found", message: "Agent tab is unavailable" };
   if (action.type === "delete") {
     await invoke("agent_schedule_delete", {
-      projectId,
+      projectId: scope.id,
       scheduleTargetId: target,
       scheduleId: action.schedule_id,
     });
@@ -51,7 +55,7 @@ export async function mutateSchedule(
     // desktop editor may still deliberately clear them by writing [].
     const existing = action.type === "update"
       ? (await invoke<ScheduledAgentPrompt[]>("agent_schedules_list", {
-        projectId,
+        projectId: scope.id,
         scheduleTargetId: target,
       })).find((schedule) => schedule.id === action.schedule_id)
       : undefined;
@@ -59,7 +63,7 @@ export async function mutateSchedule(
       return { status: "error", code: "schedule_not_found", message: "Schedule is unavailable" };
     }
     await invoke("agent_schedule_upsert", {
-      projectId,
+      projectId: scope.id,
       scheduleTargetId: target,
       schedule: {
         id: action.type === "create" ? crypto.randomUUID() : action.schedule_id,
@@ -71,9 +75,9 @@ export async function mutateSchedule(
         ...(phoneDevice ? { phone_device: phoneDevice } : {}),
       },
     });
-    void persistScopeLayout(projectId);
+    void persistScopeLayout(scope.id);
   }
-  return schedulesFor(projectId, tmuxSession);
+  return schedulesFor(scope.id, tmuxSession);
 }
 
 // ── Project prompt collection ────────────────────────────────────────────────
@@ -83,18 +87,26 @@ export async function mutateSchedule(
 // reasons about the desktop clock and delivery keeps the scheduler's idle gate.
 
 export async function promptsFor(projectId: string): Promise<DesktopResponse> {
-  const prompts = await useAgentPromptsStore.getState().load(projectId);
+  const scope = mobileScope(projectId);
+  if (!scope) {
+    return { status: "error", code: "project_ineligible", message: "Project is not enabled for Mobile access" };
+  }
+  const prompts = await useAgentPromptsStore.getState().load(scope.id);
   return { status: "prompts", prompts };
 }
 
 export async function mutatePrompt(projectId: string, action: PromptMutation, phoneDevice?: string): Promise<DesktopResponse> {
+  const scope = mobileScope(projectId);
+  if (!scope) {
+    return { status: "error", code: "project_ineligible", message: "Project is not enabled for Mobile access" };
+  }
   const store = useAgentPromptsStore.getState();
   if (action.type === "delete") {
-    await store.remove(projectId, action.prompt_id);
+    await store.remove(scope.id, action.prompt_id);
   } else if (action.type === "send") {
-    const prompt = (await store.load(projectId)).find((item) => item.id === action.prompt_id);
+    const prompt = (await store.load(scope.id)).find((item) => item.id === action.prompt_id);
     if (!prompt) return { status: "error", code: "prompt_not_found", message: "Prompt no longer exists" };
-    const tab = scheduleTargetTab(projectId, action.tmux_session);
+    const tab = scheduleTargetTab(scope.id, action.tmux_session);
     if (!tab?.scheduleTargetId) {
       return { status: "error", code: "tab_not_found", message: "Agent tab is unavailable" };
     }
@@ -102,7 +114,7 @@ export async function mutatePrompt(projectId: string, action: PromptMutation, ph
     // desktop's does — one collected prompt, one send, one record of where it
     // went, whichever surface aimed it.
     await sendCollectedPrompt(
-      projectId,
+      scope.id,
       {
         scheduleTargetId: tab.scheduleTargetId,
         label: tab.label,
@@ -113,9 +125,9 @@ export async function mutatePrompt(projectId: string, action: PromptMutation, ph
       undefined,
       { phoneDevice },
     );
-    void persistScopeLayout(projectId);
+    void persistScopeLayout(scope.id);
   } else {
-    await store.upsert(projectId, {
+    await store.upsert(scope.id, {
       id: action.type === "create" ? crypto.randomUUID() : action.prompt_id,
       message: action.prompt.message,
       // The phone writing it takes the prompt over (#2348): a later send from
@@ -123,7 +135,7 @@ export async function mutatePrompt(projectId: string, action: PromptMutation, ph
       phoneDevice,
     });
   }
-  return promptsFor(projectId);
+  return promptsFor(scope.id);
 }
 
 /** The phone's composer sent `message` to this agent tab: recorded in the

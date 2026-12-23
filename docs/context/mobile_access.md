@@ -174,6 +174,12 @@ rule in `agent_tasks.json` (`ScheduleMutate`, `PromptMutate` send,
 `HoldPrompt`, `MarkupAnswer`) carries the asking phone's `device_id`, and the
 rule records it as `phone_device` (see *What a phone leaves behind*).
 
+`mobileScope` is the second line, for what the catalog cannot catch: a snapshot
+up to 3 s old (or older, while `projects.json` cannot be read) and a write
+still queued in the window when a switch goes off. Every bridge handler that
+takes a scope or a tab asks it before anything else; `MobileTabReach.test.ts`
+reads the source for that. `refresh`, the host's own poke, is the one without.
+
 ## Writing the list
 
 - `set_project_mobile_access` / `set_box_mobile_access` take

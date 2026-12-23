@@ -50,7 +50,6 @@ import { finishAlert } from "../../lib/alertDone";
 import { useAlertsFeed, type AlertsFeed } from "../files/useAlertsFeed";
 import { agentTurnEdges } from "../../lib/mobileAgentTurns";
 import { freshGitDot, gitDotRows, type MobileGitDot } from "../../lib/mobileGitDots";
-import { divergedCount, divergedDiff, divergedList, divergedPreview, divergedResolve } from "../../lib/mobileDiverged";
 import { MOBILE_HOST_KEY, NAMES } from "../../lib/brand";
 import { vpnConnectDirect, vpnConnectRefusal, vpnConnectWay, vpnList, vpnRefusal, vpnRestart, type MobileVpnAction } from "../../lib/mobileVpn";
 import { fileOf, pollVpnUp, vpnUsernameFor } from "../../lib/remote/vpn/vpnAutoConnect";
@@ -66,6 +65,7 @@ import { markupQuestionsFor, answerMarkupFromPhone, dismissMarkupFromPhone } fro
 import { refreshSlices } from "./bridge/refresh";
 import { agentStatusFor, tabAssistantModels, switchTabAssistantModel, agentNextPromptFor, agentTranscriptFor } from "./bridge/agentChat";
 import { boundedText, mailReadAllowed, MAIL_READ_DISABLED, mailOverview, mailFolderPage, mailMessage, mailMark, mailReply, mailCompleteFor } from "./bridge/mail";
+import { divergedCountFor, divergedListFor, divergedPreviewFor, divergedResolveFor, divergedDiffFor } from "./bridge/diverged";
 import { presentStateFor, presentStep } from "./bridge/present";
 import { desktopImagesFor, attachDesktopImage } from "./bridge/desktopImages";
 import { teleportWorktree, agentLoginRows, runtimeTabSpec } from "./bridge/launchSpecs";
@@ -1241,7 +1241,7 @@ async function handleRequest(
       timings: agentTimings(request.project_id),
       closed: closedAgentTabRows(request.project_id),
       git: await projectGitDot(request.project_id),
-      diverged: divergedCount(request.project_id),
+      diverged: divergedCountFor(request.project_id),
     };
     case "activity": return { status: "activity", statuses: allAgentStatuses(), prompts: allAgentPrompts() };
     case "git_states": return { status: "git_states", states: gitDotRows(allMobileScopes().flatMap((scope) => scope.project ?? [])) };
@@ -1302,14 +1302,15 @@ async function handleRequest(
     case "vpn": return vpnFor();
     case "vpn_mutate": return vpnMutate(request, t);
     // The phone's Diverged list. The sidecar has checked its switches and
-    // sealed the preview token; the preview and the resolve repeat
+    // sealed the preview token; each repeats the project's own switch
+    // (`bridge/diverged`), the preview and the resolve repeat
     // `project_sync`, refuse a delete on an HPC host, and a resolve
     // moves nothing unless the preview's fingerprint still holds
     // (`lib/mobileDiverged`).
-    case "sync_diverged": return divergedList(request.project_id);
-    case "sync_preview": return divergedPreview(request.project_id, request.op, request.paths);
-    case "sync_resolve": return divergedResolve(request.project_id, request.op, request.paths, request.expect);
-    case "sync_diff": return divergedDiff(request.project_id, request.path);
+    case "sync_diverged": return divergedListFor(request.project_id);
+    case "sync_preview": return divergedPreviewFor(request.project_id, request.op, request.paths);
+    case "sync_resolve": return divergedResolveFor(request.project_id, request.op, request.paths, request.expect);
+    case "sync_diff": return divergedDiffFor(request.project_id, request.path);
     // The side panel's CLIs view's reading; the sidecar cuts it for the phone
     // (no account, no path-naming panel line).
     case "cli_overview": return {
