@@ -2184,7 +2184,7 @@ fn device_listed(devices: Option<&[String]>, device_id: &str) -> bool {
 /// is checked against before it is typed (`phone_origin`), so an access a
 /// phone lost also stops what it left behind.
 pub struct ScopeAccess {
-    scopes: HashMap<String, Option<Vec<String>>>,
+    pub(super) scopes: HashMap<String, Option<Vec<String>>>,
     /// `boxes.json` / `settings.json` is there but cannot be read. The
     /// catalog lists no box (no root) then, which is right for what it
     /// shows; for a rule that answer would *remove*, it is unknown instead.

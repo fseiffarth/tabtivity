@@ -181,8 +181,9 @@ takes a scope or a tab asks it before anything else and never uses the raw id
 again; `MobileTabReach.test.ts` reads the source for that, and
 `MobileBridgeReach.test.tsx` runs every kind against closed scopes. Two kinds
 go without: `refresh`, the host's own poke, and `markup_asks`, which the
-window's Rust side answers (`commands::mobile_control`) before the webview, on
-the sidecar's check alone.
+window's Rust side answers (`commands::mobile_control`) before the webview;
+`markup_mcp::own_asks` drops the scopes whose switch is off there, read fresh
+(`phone_origin::open_scopes`).
 
 A handler that waits on something slow before it writes asks its gate again
 after the wait: a Diverged resolve (its status pass, up to 8 s; the reach gate

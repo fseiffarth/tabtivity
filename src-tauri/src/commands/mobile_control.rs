@@ -1599,7 +1599,7 @@ where
     // The markup asks this process holds are answered here, in Rust: they
     // live in its memory (`services::markup_mcp`), not in the webview's.
     if let DesktopRequest::MarkupAsks { project_ids, markup_id, .. } = request {
-        let response = app_core::rt::spawn_blocking(move || crate::commands::markup_mcp::own_asks(&project_ids, markup_id.as_deref()))
+        let response = app_core::rt::spawn_blocking(move || crate::commands::markup_mcp::own_asks(&storage::state_dir(), &project_ids, markup_id.as_deref()))
             .await
             .unwrap_or(DesktopResponse::Error { code: "desktop_unavailable".into(), message: "The markup asks could not be read".into() });
         let _ = admin::write_desktop_response(&mut stream, &response, false).await;
