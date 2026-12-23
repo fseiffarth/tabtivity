@@ -49,27 +49,23 @@ import { ReaderSelectionMenu } from "./ReaderSelectionMenu";
 import { TerminalReaderFacts } from "./TerminalReaderFacts";
 import { ReaderDockStatus } from "./ReaderDockStatus";
 import { ReaderEventRail } from "./ReaderEventRail";
-import { namedFiles } from "./readerEvents";
 import { ReaderOverview, READER_OVERVIEW_MIN_WIDTH } from "./ReaderOverview";
 import { ReaderSubagentDock } from "./ReaderSubagentDock";
 import type { DockAgent } from "../../lib/agents/subagentDock";
 import type { ReaderPanel } from "./TerminalReaderStatus";
 import { TerminalReaderChanges } from "./TerminalReaderChanges";
 import { useReaderCheckpoints } from "./ReaderCheckpoints";
-import { TerminalReaderFiles, entryFileUse, shellFileUses, type ReaderFile, type ReaderFileUse } from "./TerminalReaderFiles";
+import { TerminalReaderFiles } from "./TerminalReaderFiles";
 import { MarkupHostTabContext } from "../embed/pdf/markupHostTab";
-import { inboxLeaves } from "../../../mobile-web/src/terminal/inboxRefs";
 import { stopKey, stopWouldRewind } from "../../../mobile-web/src/terminal/agentBusy";
 import { chatWhen, resumeChatWithToast } from "./TerminalReaderChats";
 import { chatPosition, RESUME_REREAD_MS, stepChat, useReaderChatsStore } from "../../lib/agents/agentChats";
 import { UntestedTag } from "../common/UntestedTag";
 import { editOffered, useMessageEdit, withoutTakenBack } from "../../../mobile-web/src/terminal/rewind/edit";
 import { ReaderAnswerFilesContext, ReaderWorkAlbums, useReaderAnswerFiles } from "./ReaderAnswerFiles";
-import { inboxEntry, ReaderInboxContext, useReaderInbox } from "./ReaderInbox";
+import { ReaderInboxContext, useReaderInbox } from "./ReaderInbox";
 import { PathLinkHint } from "./PathLinkHint";
-import { isPathWithin, relativePathWithin, resolvePath } from "../../lib/paths";
-import { NAMES } from "../../lib/brand";
-import type { FileEntry } from "../../lib/viewers/fileUtils";
+import { resolvePath } from "../../lib/paths";
 import { TabStatusMark } from "../tabs/TabLocalityBadges";
 import { ReaderArtifactDialog } from "./ReaderArtifactDialog";
 import { chatDayLabel, chatMoment, chatTime, dayOpeners } from "../../../mobile-web/src/terminal/chatTimes";
@@ -79,7 +75,6 @@ import { useReaderAsyncAsk } from "./useReaderAsyncAsk";
 import { useSettingsStore } from "../../stores/settings";
 import { insertIntoReader } from "../../lib/terminal/terminalDrop";
 import { inWorkflow, openSubagent, siblingPosition, stepSibling, subagentAtWork, type SubagentStep } from "../../../mobile-web/src/terminal/subagents";
-import { chatLinksOf, type ChatLink } from "../../../mobile-web/src/terminal/chatLinks";
 import { commandRuns, pinnedPromptText, slashCommand, transcriptTurns, type TranscriptTurn } from "../../../mobile-web/src/terminal/transcriptTurns";
 import { blockIndex, blockLive, editedFiles, toolActions, workBlocks } from "../../../mobile-web/src/terminal/workSteps";
 import { WorkBlockCard } from "../../../mobile-web/src/components/WorkBlockCard";
@@ -92,13 +87,14 @@ import { projectIdOfScope } from "../../lib/terminal/ptyId";
 import { focusQuestionOption, LiveQuestion, OPTION_BUTTONS_ROOT } from "./ReaderQuestions";
 import { PathLinksContext, phoneNameOf, PromptText, readerCommandLabel, Turn, workSubject, workText, type SubagentPick } from "./ReaderTurn";
 import { ReaderComposer } from "./ReaderComposer";
-import { NO_SHELLS, useReaderPathLinks } from "./useReaderPathLinks";
+import { useReaderPathLinks } from "./useReaderPathLinks";
 import { useReaderVoiceLoop } from "./useReaderVoiceLoop";
 import { useReaderDockEngage, useReaderSideChat } from "./useReaderSideChat";
 import { useReaderAnswers, useReaderLive, useReaderModel } from "./useReaderLive";
 import { useContinueOnToken, useReaderSignIn } from "./useReaderSignIn";
 import { useReaderSubagentFacts, useReaderSubagentStop } from "./useReaderSubagents";
 import { ReaderAgentMenus } from "./ReaderAgentMenus";
+import { useReaderFileList } from "./useReaderFileList";
 
 /** How long the screen must show something the Reader cannot read
  * (`ReaderLive.stray`) before the chat points at the terminal: a CLI starting
@@ -142,7 +138,6 @@ function RunningShellLine({ shell }: { shell: RunningShell }) {
   );
 }
 
-const NO_LINKS: readonly ChatLink[] = [];
 
 /** Waits for a read's path lookup `learnt`, except on a conversation's first
  * read (no `version` yet): that one is drawn without waiting. */
@@ -1142,77 +1137,10 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     else chatBack();
   };
 
-  // The Files tab's list, newest mention first. Scanned once per conversation
-  // or link change, not on every live-screen render (each settled write of
-  // the pane re-renders the Reader).
-  const filesOffered = !!onShowFiles;
-  // Every shell command the conversation on screen ran (`shellsRun`, oldest
-  // first). A cleared conversation still being read keeps only the new chat's.
-  const levelShells = useMemo(() => {
-    if (!filesOffered || !shownTranscript?.available) return NO_SHELLS;
-    const ran = shownTranscript.shellsRun ?? NO_SHELLS;
-    if (!sinceClear || openStep) return ran;
-    const from = sinceClear[0]?.at;
-    return from ? ran.filter((shell) => !!shell.at && shell.at >= from) : NO_SHELLS;
-  }, [filesOffered, shownTranscript, sinceClear, openStep]);
-  const readerFiles = useMemo(() => {
-    if (!filesOffered) return [];
-    const found = new Map<string, FileEntry>();
-    // Where each file came from (`ReaderFileFrom`): an outbox file is the
-    // agent's send, an inbox one your attachment; any other path is the
-    // answers' when one names it, else your prompt's.
-    const attached = new Set<string>();
-    const answered = new Set<string>();
-    // The most the conversation did with each file (`ReaderFileUse`): a
-    // finished edit step changed it, a finished read step read it.
-    const used = new Map<string, ReaderFileUse>();
-    const outbox = pathContext.projectDir ? resolvePath(pathContext.projectDir, NAMES.outboxDir) : null;
-    for (let index = levelEntries.length - 1; index >= 0; index -= 1) {
-      const { text, kind } = levelEntries[index];
-      const named = namedFiles(text, pathLinks);
-      if (kind !== "prompt") for (const entry of named) answered.add(entry.path);
-      const use = entryFileUse(levelEntries[index]);
-      if (use) for (const entry of named) if (used.get(entry.path) !== "changed") used.set(entry.path, use);
-      if (readerInbox) for (const leaf of inboxLeaves(text)) {
-        const file = readerInbox.files.get(leaf);
-        if (!file) continue;
-        const entry = inboxEntry(pathContext.projectDir, file);
-        attached.add(entry.path);
-        named.push(entry);
-      }
-      // Within one message, first mention first.
-      for (const entry of named) if (!found.has(entry.path)) found.set(entry.path, entry);
-    }
-    // A file a shell command wrote is changed, one it printed read, as an
-    // edit or read step's is; one no message names is listed as the agent's.
-    for (const [path, use] of shellFileUses(levelShells, tabDir || pathContext.projectDir)) {
-      const entry = pathLinks.get(path);
-      if (!entry || entry.is_dir) continue;
-      if (use === "changed" || !used.has(entry.path)) used.set(entry.path, use);
-      if (!found.has(entry.path)) {
-        found.set(entry.path, entry);
-        answered.add(entry.path);
-      }
-    }
-    return [...found.values()].map((entry): ReaderFile => ({
-      entry,
-      label: relativePathWithin(tabDir, entry.path) || entry.path,
-      from: outbox && isPathWithin(entry.path, outbox) ? "agent"
-        : attached.has(entry.path) ? "you"
-          : answered.has(entry.path) ? "named" : "you",
-      use: used.get(entry.path) ?? "mentioned",
-    }));
-  }, [filesOffered, levelEntries, levelShells, pathLinks, tabDir, readerInbox, pathContext.projectDir]);
-  const onFilesKnownRef = useRef(onFilesKnown);
-  onFilesKnownRef.current = onFilesKnown;
-  // The web links the Chat makes clickable, listed under the files; they open
-  // through `onOpenUrl` (the Chat's own ask-then-open), so no handler, no list.
-  const linksOffered = !!onOpenUrl;
-  const readerLinks = useMemo(() => (linksOffered ? chatLinksOf(turns) : NO_LINKS), [turns, linksOffered]);
-  // The shell commands, listed under the links newest first.
-  const readerShells = useMemo(() => (levelShells.length ? [...levelShells].reverse() : NO_SHELLS), [levelShells]);
-  const hasItems = readerFiles.length > 0 || readerLinks.length > 0 || readerShells.length > 0;
-  useEffect(() => { onFilesKnownRef.current?.(hasItems); }, [hasItems]);
+  const { readerFiles, readerLinks, readerShells } = useReaderFileList({
+    filesOffered: !!onShowFiles, linksOffered: !!onOpenUrl, shownTranscript, sinceClear, openStep, levelEntries, turns,
+    pathLinks, pathContext, tabDir, readerInbox, onFilesKnown,
+  });
   const shownFile = filePicked ?? readerFiles[0]?.entry ?? null;
 
   const dockStatus = (panelShown || dockSide) && !browsed && (questionOpen ? (
