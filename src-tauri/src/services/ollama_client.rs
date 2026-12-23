@@ -77,7 +77,7 @@ pub(crate) fn configured_context_length() -> Option<u32> {
 // unattended callers — prompt suggestions and autocomplete
 // (`agent::next_prompt`), mail autocomplete (`mail::mail_complete`) and the
 // editor's automatic completions — skip it instead of loading it straight
-// back. A Load (`commands::ollama::run_load`) releases it; so does a restart,
+// back. A Load (`run_load` in `commands/ollama/loads.rs`) releases it; so does a restart,
 // the hold being this process's memory only. What the user starts by hand (an
 // agent tab, a mail summary, a manual completion) is not held back.
 

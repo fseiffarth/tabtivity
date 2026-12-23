@@ -64,7 +64,7 @@ export interface LocalDriverInfo {
  * Claude Code … Launch anyway?" prompt in the tab. That prompt is deliberately
  * left to the user (it is a real PTY, and suppressing it means a blanket `-y`
  * that would also auto-accept an agent-CLI upgrade); see `list_local_drivers`
- * in `commands/ollama.rs` for why the list is not mirrored here.
+ * in `commands/ollama/local_agents.rs` for why the list is not mirrored here.
  *
  * `model` may be null — the backend then skips the filter rather than guessing,
  * and so does a build whose Ollama is down or too old to report capabilities.
