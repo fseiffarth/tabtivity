@@ -201,3 +201,121 @@ fn assistant_launch_options(tab: &TabEntry) -> PtyOptions {
         mcp_mark: None,
     }
 }
+
+/// Why a relaunch of `options` would be refused, asked while the session it
+/// replaces still runs. `launch_options` knows only where the tab would run;
+/// the rest (the AI switch, Local models only, a scope or folder that is gone,
+/// an unusable agent sandbox) is `launch_prep::prepare`'s to refuse, so that
+/// runs here in full, on [`rehearsal`]'s options, and its launch is dropped:
+/// nothing is spawned, and what it was granted ends with the drop as for any
+/// spawn that failed.
+///
+/// `prepare` judges by this process's own state dir. A host kept in another
+/// one (a test's, whose spawn seam is a stand-in too) has nothing to ask it.
+pub(super) fn relaunch_check(state_dir: &Path) -> super::HeadlessLaunch {
+    let own = crate::storage::state_dir() == state_dir;
+    std::sync::Arc::new(move |options| {
+        Box::pin(async move {
+            if own {
+                rehearse(&options).await?;
+            }
+            Ok(())
+        })
+    })
+}
+
+async fn rehearse(options: &PtyOptions) -> Result<(), String> {
+    let trial = rehearsal(options);
+    let chat = trial.assistant.as_ref().and_then(|_| trial.env.get(crate::app_env!("TAB_UID")).cloned());
+    let prepared = crate::services::launch_prep::prepare(trial, None).await;
+    // A chat's gate made the trial's own, empty folder.
+    if let Some(dir) = chat.and_then(|uid| crate::services::assistant::chat_dir(&crate::storage::state_dir(), &uid).ok()) {
+        let _ = std::fs::remove_dir(dir);
+    }
+    let prepared = prepared?;
+    // The Windows session host starts only what `prepare` marked for it.
+    if crate::services::session_mux::mux().kind() == crate::services::session_mux::MuxKind::WinHost && !prepared.opts.mux_wrapped {
+        return Err("the session host does not take this launch".to_string());
+    }
+    // What a long command line's wrap wrote for the session that never starts.
+    if let Some(session) = prepared.opts.tmux_session.as_deref() {
+        crate::services::tmux_local::remove_launcher(session);
+        crate::services::api_proxy::on_tmux_session_gone(session);
+    }
+    Ok(())
+}
+
+/// `options` under an identity of its own: everything `prepare` keeps per tab
+/// (tokens, the Local models only record, the turn binding) is keyed by the PTY
+/// id, the tab's uid and the session name, and the running tab's must stay as
+/// they are. With a name no session has, it is judged as the new session it
+/// will be, not as a reattach of the one still running.
+fn rehearsal(options: &PtyOptions) -> PtyOptions {
+    let mut trial = options.clone();
+    trial.id = format!("{}-check", options.id);
+    trial.tmux_session = options.tmux_session.as_ref().map(|session| format!("{session}-check"));
+    let uid = crate::app_env!("TAB_UID").to_string();
+    trial.env.remove(&uid);
+    // A chat is refused without one (and names its session by it).
+    if trial.assistant.is_some() {
+        trial.env.insert(uid, crate::storage::uuid_v4());
+    }
+    trial
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::assistant::{AssistantCli, AssistantLaunch};
+
+    fn uid_of(options: &PtyOptions) -> Option<&str> {
+        options.env.get(crate::app_env!("TAB_UID")).map(String::as_str)
+    }
+
+    fn codex_tab(session: &str) -> TabEntry {
+        serde_json::from_value(serde_json::json!({
+            "label": "Codex", "cmd": "codex", "cwd": "/", "sessionId": "11111111-2222-4333-8444-555555555555",
+            "kind": "agent", "tmuxSession": session, "scheduleTargetId": "target",
+            "env": { crate::app_env!("TAB_UID"): "11111111-2222-4333-8444-555555555555", "OTHER": "kept" },
+        }))
+        .expect("tab record")
+    }
+
+    /// The trial shares no key with the running tab's state, and nothing else
+    /// of the launch differs.
+    #[test]
+    fn a_rehearsal_has_an_identity_of_its_own() {
+        let state = tempfile::tempdir().unwrap();
+        let session = format!("{}p1--agent-1", crate::brand::TMUX_PREFIX);
+        let options = launch_options(state.path(), "p1", &codex_tab(&session)).expect("launchable");
+        let trial = rehearsal(&options);
+        assert_ne!(trial.id, options.id);
+        assert_ne!(trial.tmux_session, options.tmux_session);
+        assert!(crate::services::tmux_local::is_app_local_tmux_session(trial.tmux_session.as_deref().unwrap()));
+        assert_eq!((uid_of(&trial), trial.env.get("OTHER").map(String::as_str)), (None, Some("kept")));
+        assert_eq!(
+            (&trial.cmd, &trial.args, &trial.cwd, &trial.project_id, trial.agent, trial.local_only, trial.local_model),
+            (&options.cmd, &options.args, &options.cwd, &options.project_id, options.agent, options.local_only, options.local_model),
+        );
+
+        // A chat keeps a uid, its own: the gate refuses one without.
+        let chat = PtyOptions { assistant: Some(AssistantLaunch { cli: AssistantCli::Codex, model: None }), ..options };
+        let uid = uid_of(&rehearsal(&chat)).map(str::to_string).expect("a uid");
+        assert!(crate::services::agent_session::is_uuid_shaped(&uid));
+        assert_ne!(Some(uid.as_str()), uid_of(&chat));
+    }
+
+    /// The check is `launch_prep::prepare`'s own answer (here its first refusal
+    /// that needs no project: a plain agent in the assistant's scope), and a
+    /// host over another state dir is not judged by this process's.
+    #[tokio::test]
+    async fn a_relaunch_is_checked_by_the_launch_assembly() {
+        let state = tempfile::tempdir().unwrap();
+        let session = format!("{}p1--agent-1", crate::brand::TMUX_PREFIX);
+        let mut options = launch_options(state.path(), "p1", &codex_tab(&session)).expect("launchable");
+        options.project_id = Some(crate::storage::ASSISTANT_SCOPE.to_string());
+        let refused = relaunch_check(&crate::storage::state_dir())(options.clone()).await.unwrap_err();
+        assert!(refused.contains("needs its launch"), "{refused}");
+        assert_eq!(relaunch_check(state.path())(options).await, Ok(()));
+    }
+}

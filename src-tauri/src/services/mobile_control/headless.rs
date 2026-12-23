@@ -9,10 +9,10 @@
 //! again through this module sees the same ids. `host.rs` reaches for these
 //! only once the desktop's control socket reported the window closed.
 //!
-//! Read-only but for one write (H1b): a create goes through the workspace
-//! service's owner-side primitive (`workspace::create_tab_in`, under the
-//! session file's lock), and nothing here touches `calendar.json` or
-//! `agent_tasks.json`.
+//! It writes a scope's tabs through the workspace service's owner-side
+//! primitives (`workspace::create_tab_in` and its neighbours, under the session
+//! file's lock), schedules and held prompts into `agent_tasks.json`, and a
+//! project's status into `projects.json`. `calendar.json` is only read here.
 //!
 //! Here: the agents offered, and starting, reopening and undoing a tab over
 //! the scope's session file. In `headless/`: `calendar` (the board and the
@@ -39,6 +39,7 @@ mod calendar;
 pub use calendar::{calendar_month, todo_board};
 pub(super) use calendar::project_names;
 mod launch;
+use launch::relaunch_check;
 pub(super) use launch::{launch_options, restart_options, NotAttachable, LAUNCH_ID_PREFIX};
 mod readings;
 pub use readings::{
@@ -608,13 +609,29 @@ pub enum UndoOutcome {
 /// the tmux runner (the composer reset, the paste, Enter — one submission,
 /// never bracketed); a relaunch ends the session and starts the tab again
 /// on its resume args, which its record now resolves to the cleared
-/// conversation. Blocking on the runner; the caller runs it off-thread.
+/// conversation. Blocking on the runner; the caller runs it off-thread. An
+/// `Err` of a relaunch that is refused ([`relaunch_check`]) left the session
+/// running.
 pub async fn apply_undo_plan(
     state_dir: &Path,
     project: &ResolvedProject,
     tab: &ResolvedTab,
     plan: Option<agent_session::UndoClearPlan>,
     runner: Arc<dyn super::scheduler::Runner>,
+    launch: &HeadlessLaunch,
+) -> Result<UndoOutcome, String> {
+    apply_undo_plan_with(state_dir, project, tab, plan, runner, &relaunch_check(state_dir), launch).await
+}
+
+/// [`apply_undo_plan`] with the question a relaunch is put to before the old
+/// session ends, `check`, given: the same options `launch` then gets.
+async fn apply_undo_plan_with(
+    state_dir: &Path,
+    project: &ResolvedProject,
+    tab: &ResolvedTab,
+    plan: Option<agent_session::UndoClearPlan>,
+    runner: Arc<dyn super::scheduler::Runner>,
+    check: &HeadlessLaunch,
     launch: &HeadlessLaunch,
 ) -> Result<UndoOutcome, String> {
     let Some(plan) = plan else {
@@ -646,9 +663,10 @@ pub async fn apply_undo_plan(
             if let Some(uid) = record.session_id.as_deref().filter(|id| !id.is_empty()) {
                 record.extra.insert("args".into(), json!(resume_args(&record.cmd, uid)));
             }
-            // Before the old session is ended: a tab the phone may not launch
-            // keeps running.
+            // Both before the old session is ended: a tab the phone may not
+            // launch, or whose launch would be refused, keeps running.
             let options = launch_options(state_dir, &project.raw_id, &record).map_err(|e| e.to_string())?;
+            check(options.clone()).await?;
             let ended = tokio::task::spawn_blocking(move || runner.kill(&tmux)).await.map_err(|e| e.to_string())?;
             ended?;
             launch(options).await?;

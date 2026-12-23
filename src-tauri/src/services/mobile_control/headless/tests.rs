@@ -1158,6 +1158,74 @@ async fn an_undo_relaunch_of_a_host_side_tab_kills_nothing() {
     assert_eq!(Path::new(&seen[0].cwd), mirror);
 }
 
+/// What a relaunch did, in order: the check before it, the old session's end,
+/// the new one's start.
+#[derive(Clone, Default)]
+struct RelaunchLog(Arc<std::sync::Mutex<Vec<String>>>);
+
+impl RelaunchLog {
+    fn note(&self, what: String) {
+        self.0.lock().unwrap().push(what);
+    }
+    fn step(&self, name: &'static str, answer: Result<(), String>) -> HeadlessLaunch {
+        let log = self.clone();
+        Arc::new(move |opts: PtyOptions| {
+            log.note(format!("{name} {}", opts.tmux_session.unwrap_or_default()));
+            let answer = answer.clone();
+            Box::pin(async move { answer })
+        })
+    }
+}
+
+impl super::super::scheduler::Runner for RelaunchLog {
+    fn probe(&self, _tmux: &str) -> Option<super::super::scheduler::SessionProbe> {
+        None
+    }
+    fn deliver(&self, _tmux: &str, _submissions: &[super::super::scheduler::Submission]) -> Result<(), String> {
+        Ok(())
+    }
+    fn kill(&self, tmux: &str) -> Result<(), String> {
+        self.note(format!("end {tmux}"));
+        Ok(())
+    }
+}
+
+/// A relaunch the launch assembly refuses (the agent sandbox cannot be used,
+/// Local models only, the AI switch) is refused before the running session is
+/// ended: it keeps running, its record stays as it was, nothing starts. One
+/// it takes ends the old session, then starts the new one.
+#[tokio::test]
+async fn an_undo_relaunch_the_launch_assembly_refuses_leaves_the_session_running() {
+    let state = state_dir();
+    write_projects(state.path());
+    let root = state.path().join("local1");
+    let project = scope_of(ProjectHost::Local, "local1", &root, CreateVerdict::All);
+    let path = session_file(state.path(), "local1");
+    let mut record = stored("agent", None, &root);
+    record.session_id = Some("11111111-2222-4333-8444-555555555555".into());
+    let created = crate::services::workspace::create_tab_in(&path, "local1", record, Some("h")).expect("create");
+    let tmux = crate::services::workspace::tmux_of(&created.tab).unwrap().to_string();
+    let mut resolved = tab("codex", record_session(&created.tab));
+    resolved.tmux_name = tmux.clone();
+    let before = std::fs::read(&path).unwrap();
+
+    let log = RelaunchLog::default();
+    let refusal = crate::services::agent_fence::fence_unavailable_message();
+    let plan = Some(agent_session::UndoClearPlan::Relaunch);
+    let (check, launch) = (log.step("check", Err(refusal.clone())), log.step("start", Err(refusal.clone())));
+    let refused = apply_undo_plan_with(state.path(), &project, &resolved, plan, Arc::new(log.clone()), &check, &launch).await;
+    assert_eq!(refused, Err(refusal));
+    assert_eq!(*log.0.lock().unwrap(), [format!("check {tmux}")]);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    let log = RelaunchLog::default();
+    let plan = Some(agent_session::UndoClearPlan::Relaunch);
+    let (check, launch) = (log.step("check", Ok(())), log.step("start", Ok(())));
+    let undone = apply_undo_plan_with(state.path(), &project, &resolved, plan, Arc::new(log.clone()), &check, &launch).await;
+    assert_eq!(undone, Ok(UndoOutcome::Undone));
+    assert_eq!(*log.0.lock().unwrap(), [format!("check {tmux}"), format!("end {tmux}"), format!("start {tmux}")]);
+}
+
 fn record_session(tab: &TabEntry) -> Option<&str> {
     tab.session_id.as_deref()
 }
