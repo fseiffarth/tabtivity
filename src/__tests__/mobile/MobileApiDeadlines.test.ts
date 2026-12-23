@@ -6,7 +6,7 @@
  * waits for the desktop and then for the catalog to list the new row — and at
  * the default the phone gave up first and said "Your desktop didn't answer"
  * about an action that then completed. Each such route has a named deadline
- * in `api.ts`; this reads the Rust budgets and holds the deadlines above them,
+ * in `api/`; this reads the Rust budgets and holds the deadlines above them,
  * so changing one side without the other fails here.
  */
 // @ts-expect-error node:fs has no type declarations in this project (no @types/node)
@@ -203,7 +203,7 @@ describe(`${BRAND.display} Mobile request deadlines`, () => {
   });
 
   it("answers the assistant's launch options inside the phone's default deadline", () => {
-    const api = read("mobile-web/src/api.ts");
+    const api = read("mobile-web/src/api/core.ts");
     const phone = /const REQUEST_TIMEOUT = (\d+)_?(\d*);/.exec(api);
     const host = /const ASSISTANT_OPTIONS_DEADLINE: std::time::Duration = std::time::Duration::from_secs\((\d+)\);/.exec(HOST);
     expect(phone).not.toBeNull();
