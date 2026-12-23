@@ -141,7 +141,7 @@ describe("Mobile project — Diverged list", () => {
     const posted = desktop({ listing: list([row("t1", "gone-here.txt", { local_mtime: undefined }), row("t2", "gone-there.txt", { host_mtime: undefined }), row("t3", "both.txt")]) });
     const sheet = await open();
     fireEvent.click(await within(sheet).findByRole("button", { name: "Delete for all files deleted on one side" }));
-    const ask = await screen.findByRole("dialog", { name: "Delete on the host too?" });
+    const ask = await screen.findByRole("dialog", { name: "Delete the remaining copies too?" });
     expect(posted.filter((post) => post.url.endsWith("/preview")).map((post) => post.body)).toEqual([
       { op: "delete_host", files: ["t1"] },
       { op: "delete_local", files: ["t2"] },
@@ -153,6 +153,16 @@ describe("Mobile project — Diverged list", () => {
       { op: "delete_host", files: ["t1"], token: "receipt:delete_host:t1" },
       { op: "delete_local", files: ["t2"], token: "receipt:delete_local:t2" },
     ]);
+  });
+
+  it.each([
+    ["Delete on the host too?", { local_mtime: undefined }],
+    ["Delete the local copy too?", { host_mtime: undefined }],
+  ])("names the one side a bulk deletion is about: %s", async (title, gone) => {
+    desktop({ listing: list([row("t1", "a.txt", gone), row("t2", "b.txt", gone)]) });
+    const sheet = await open();
+    fireEvent.click(await within(sheet).findByRole("button", { name: "Delete for all files deleted on one side" }));
+    expect(await screen.findByRole("dialog", { name: title })).toBeTruthy();
   });
 
   it("says what a refused act means when the receipt went stale", async () => {

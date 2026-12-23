@@ -264,7 +264,7 @@ export function DivergedSheet({ projectId, label, onClose, onChanged }: { projec
     }
     setWorking(false);
     setAsk({
-      title: t(present[0]?.[0] === "host" ? "syncConfirm.deleteHostTitle" : "syncConfirm.deleteLocalTitle"),
+      title: t(present.length > 1 ? "syncConfirm.deleteBothTitle" : present[0]?.[0] === "host" ? "syncConfirm.deleteHostTitle" : "syncConfirm.deleteLocalTitle"),
       lines: only ? [t(only[0] === "host" ? "syncConfirm.deleteHostBody" : "syncConfirm.deleteLocalBody", { name: only[1][0] })] : [],
       lists: only ? [] : present.map(([side, paths]) => ({
         heading: t(side === "host" ? "syncConfirm.deleteHostSelectedBody" : "syncConfirm.deleteLocalSelectedBody", { count: paths.length }),
