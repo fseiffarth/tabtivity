@@ -14,23 +14,34 @@ export function useTerminalAgentsEmpty({ agentPane, projectId, visible, termRef 
 }) {
   // The project's AGENTS.md still holds no guidance: offer the one-time fill card.
   const [agentsEmpty, setAgentsEmpty] = useState(false);
-  const agentsEmptyProbed = useRef<string | null>(null);
+  // Per project: its probe is out, or was answered and acted on. A project not
+  // in here may be asked (an answer nobody took, a failed probe).
+  const probes = useRef(new Map<string, "asking" | "answered">());
+  // The project an answer is taken for now: null while the pane is hidden.
+  const wanted = useRef<string | null>(null);
   // One-time empty-AGENTS.md card: only agent panes of a real project probe,
   // only while visible (hidden panes catch up on show), at most once per
   // project, and never after the user dismissed it.
   useEffect(() => {
     if (!agentPane || !projectId || !visible) return;
-    if (agentsEmptyProbed.current === projectId) return;
     if (agentsEmptyDismissed(projectId)) return;
-    agentsEmptyProbed.current = projectId;
-    let cancelled = false;
-    invoke<boolean>("project_agents_empty", { projectId })
-      .then((empty) => {
-        if (!cancelled && empty) setAgentsEmpty(true);
-      })
-      .catch(() => {});
+    wanted.current = projectId;
+    if (!probes.current.has(projectId)) {
+      probes.current.set(projectId, "asking");
+      invoke<boolean>("project_agents_empty", { projectId })
+        .then((empty) => {
+          if (wanted.current !== projectId) {
+            probes.current.delete(projectId);
+            return;
+          }
+          probes.current.set(projectId, "answered");
+          // Dismissed in another pane of the project meanwhile: not again here.
+          if (empty && !agentsEmptyDismissed(projectId)) setAgentsEmpty(true);
+        })
+        .catch(() => probes.current.delete(projectId));
+    }
     return () => {
-      cancelled = true;
+      wanted.current = null;
     };
   }, [agentPane, projectId, visible]);
 
