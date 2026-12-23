@@ -1,11 +1,12 @@
 /**
- * The Diverged view's bulk actions act on what their confirmation described: the
- * status is read again after the yes, before each half, and a file that moved on
+ * The Diverged view's actions, one row's as well as the bulk ones, act on what
+ * their confirmation described: the status is read again after the yes, before
+ * each half, and a file that moved on
  * either side meanwhile is left alone and counted. A read that fails, does not
  * reach the host or never answers moves nothing and says so.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 const { mockInvoke } = vi.hoisted(() => ({ mockInvoke: vi.fn() }));
@@ -82,9 +83,9 @@ async function mountWith(...rows: ReturnType<typeof row>[]) {
   });
 }
 
-/** Click a bulk action, let `meanwhile` happen with its confirmation open, say yes. */
-async function confirm(name: string, meanwhile: () => void = () => {}) {
-  await userEvent.click(button(name));
+/** Click an action, let `meanwhile` happen with its confirmation open, say yes. */
+async function confirm(name: string | HTMLElement, meanwhile: () => void = () => {}) {
+  await userEvent.click(typeof name === "string" ? button(name) : name);
   await waitFor(() => expect(useSyncConfirmStore.getState().pending).not.toBeNull());
   meanwhile();
   await act(async () => useSyncConfirmStore.getState().proceed());
@@ -211,5 +212,74 @@ describe("Diverged view, a status read that does not say how the files stand", (
     expect(button(HOST).disabled).toBe(false);
     await act(async () => answer());
     expect(moves()).toEqual([]);
+  });
+});
+
+describe("Diverged view, one row's action", () => {
+  const TAKE = "Take the remote copy";
+  const KEEP = "Keep the local copy";
+  const DEL_HOST = "Delete the remote copy too";
+  const DEL_LOCAL = "Delete the local copy too";
+  const rowButton = (rel: string, name: string) =>
+    within(screen.getByText(rel).closest(".sp-row") as HTMLElement).getByRole("button", { name }) as HTMLButtonElement;
+  const goneHere = { local_mtime: null, local_diverged: true, host_diverged: false };
+  const goneThere = { host_mtime: null, host_diverged: true };
+
+  it.each([
+    [TAKE, {}, { local_mtime: 150, local_diverged: true }],
+    [KEEP, {}, { host_mtime: 250 }],
+    // The last copy anywhere, edited while its question was open.
+    [DEL_HOST, goneHere, { host_mtime: 250, host_diverged: true }],
+    [DEL_LOCAL, goneThere, { local_mtime: 150, local_diverged: true }],
+  ])("%s leaves a file alone that changed while the question was open", async (name, listed, change) => {
+    await mountWith(row("a.txt", listed), row("b.txt"));
+    await confirm(rowButton("a.txt", name), () => touch("a.txt", change));
+    expect(await alertText()).toBe(CHANGED(1));
+    expect(moves()).toEqual([]);
+  });
+
+  it.each([
+    [TAKE, {}, ["sync_pull", ["a.txt"], undefined]],
+    [KEEP, {}, ["sync_push", ["a.txt"], true]],
+    [DEL_HOST, goneHere, ["sync_apply_delete", "a.txt", "host"]],
+    [DEL_LOCAL, goneThere, ["sync_apply_delete", "a.txt", "local"]],
+  ])("%s goes through on an unchanged file, and on no other", async (name, listed, expected) => {
+    await mountWith(row("a.txt", listed), row("b.txt", listed));
+    await confirm(rowButton("a.txt", name), () => touch("b.txt", { local_mtime: 5 }));
+    await waitFor(() => expect(moves()).toEqual([expected]));
+    await settled();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([[TAKE, {}], [KEEP, {}], [DEL_HOST, goneHere], [DEL_LOCAL, goneThere]])("%s does nothing when the status cannot be read", async (name, listed) => {
+    await mountWith(row("a.txt", listed));
+    await confirm(rowButton("a.txt", name), () => { status = () => Promise.reject("the session dropped"); });
+    expect(await alertText()).toBe("1 file(s) did not transfer: the session dropped");
+    expect(moves()).toEqual([]);
+  });
+
+  it("holds its own row and the bulk actions until it is through, and leaves the other rows usable", async () => {
+    await mountWith(row("a.txt"), row("b.txt"));
+    const answers: (() => void)[] = [];
+    mockInvoke.mockImplementation((cmd: string, args: { relPaths?: string[] }) => {
+      if (cmd === "sync_status") return status();
+      if (cmd === "sync_pull") return new Promise((resolve) => answers.push(() => resolve({ pulled: args.relPaths!.length })));
+      return Promise.resolve([]);
+    });
+    await confirm(rowButton("a.txt", TAKE));
+    await waitFor(() => expect(answers).toHaveLength(1));
+    expect(rowButton("a.txt", TAKE).disabled).toBe(true);
+    expect(rowButton("a.txt", KEEP).disabled).toBe(true);
+    expect(button(HOST).disabled).toBe(true);
+    await confirm(rowButton("b.txt", TAKE));
+    await waitFor(() => expect(answers).toHaveLength(2));
+    // The first to end does not free what the other still holds.
+    await act(async () => answers[0]());
+    await waitFor(() => expect(rowButton("a.txt", TAKE).disabled).toBe(false));
+    expect(rowButton("b.txt", TAKE).disabled).toBe(true);
+    expect(button(HOST).disabled).toBe(true);
+    await act(async () => answers[1]());
+    await settled();
+    expect(button(HOST).disabled).toBe(false);
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   useSyncStore,
   amberPaths,
@@ -62,19 +62,25 @@ export function useProjectDiverged({ t, projectId, project, projectDir, active, 
     if (parts.length > 0) setOrangeError(parts.join(" · "));
   };
 
-  // Where a confirmed bulk action is, per project like its error: reading the
-  // status again, or moving files. Its buttons stay off until it is through.
-  const [bulkPhases, setBulkPhases] = useState<Record<string, "checking" | "moving" | null>>({});
-  const bulkPhase = bulkPhases[errorKey] ?? null;
+  // The confirmed actions still out, each with its files and where it is: reading
+  // the status again, or moving files. While this project has one the bulk buttons
+  // are off, and so are the rows it holds; other rows' actions may run beside it.
+  const [runs, setRuns] = useState<{ id: number; projectId: string; relPaths: string[]; phase: "checking" | "moving" }[]>([]);
+  const lastRun = useRef(0);
+  const ownRuns = runs.filter((run) => run.projectId === projectId);
+  const runPhase = ownRuns.length === 0 ? null : ownRuns.some((run) => run.phase === "moving") ? "moving" : "checking";
+  const inHand = new Set(ownRuns.flatMap((run) => run.relPaths));
   /**
-   * Run a confirmed bulk action, one half after the other. The yes was about the
+   * Run a confirmed action, one half after the other. The yes was about the
    * files as `syncMap` had them, so before each half the status is read again and
    * only the files that still stand are touched (`splitByStanding`); the others
    * are counted. No answer about the host is no licence: that half moves nothing.
    */
   const runConfirmed = async (halves: { op: Exclude<DivergedOp, "forget">; relPaths: string[] }[]) => {
     if (!projectId) return;
-    const phase = (now: "checking" | "moving" | null) => setBulkPhases((all) => ({ ...all, [projectId]: now }));
+    const id = ++lastRun.current;
+    setRuns((all) => [...all, { id, projectId, relPaths: halves.flatMap((half) => half.relPaths), phase: "checking" }]);
+    const phase = (now: "checking" | "moving") => setRuns((all) => all.map((run) => (run.id === id ? { ...run, phase: now } : run)));
     const store = useSyncStore.getState();
     setOrangeError(null);
     const outcomes: SyncResolveOutcome[] = [];
@@ -107,7 +113,7 @@ export function useProjectDiverged({ t, projectId, project, projectDir, active, 
         );
       }
     } finally {
-      phase(null);
+      setRuns((all) => all.filter((run) => run.id !== id));
     }
     noteResolveFailures(...outcomes);
   };
@@ -151,7 +157,7 @@ export function useProjectDiverged({ t, projectId, project, projectDir, active, 
   return {
     syncMap, orangeFiles, excludeBothChanged, setExcludeBothChanged, bulkFiles, newerSplit, takeNewer, anyAutoSync,
     deleteSplit, conflictFiles, newLocalFiles, mirrorRoot, orangeError, setOrangeError, noteResolveFailures,
-    bulkPhase, runConfirmed,
+    runPhase, inHand, runConfirmed,
   };
 }
 
@@ -167,10 +173,10 @@ export function DivergedView({ diverged, projectId, project, remoteBlocked }: {
   const {
     syncMap, orangeFiles, excludeBothChanged, setExcludeBothChanged, bulkFiles, newerSplit, takeNewer, anyAutoSync,
     deleteSplit, conflictFiles, newLocalFiles, mirrorRoot, orangeError, setOrangeError, noteResolveFailures,
-    bulkPhase, runConfirmed,
+    runPhase, inHand, runConfirmed,
   } = diverged;
   return (
-    <div className="side-panel-scroll sp-list-view diverged-view" aria-busy={!!bulkPhase} style={{ flex: 1, overflowY: "auto" }}>
+    <div className="side-panel-scroll sp-list-view diverged-view" aria-busy={!!runPhase} style={{ flex: 1, overflowY: "auto" }}>
       {/* The title row: the view, how many files diverged, and the bulk
           "take the newer copy" (it was an icon in the group head). */}
       <div className="sp-toolbar">
@@ -185,7 +191,7 @@ export function DivergedView({ diverged, projectId, project, remoteBlocked }: {
               className="toolbar-btn toolbar-btn--sm orange-take-newer-all"
               aria-label={t("projectFilesView.takeNewerAllAria")}
               title={t("projectFilesView.takeNewerAllTitle")}
-              disabled={remoteBlocked || !!bulkPhase || newerSplit.host.length + newerSplit.local.length === 0}
+              disabled={remoteBlocked || !!runPhase || newerSplit.host.length + newerSplit.local.length === 0}
               onClick={() => {
                 if (!projectId) return;
                 void (async () => {
@@ -239,9 +245,9 @@ export function DivergedView({ diverged, projectId, project, remoteBlocked }: {
       {takeNewer && !anyAutoSync && (
         <p className="sp-note">{t("projectFilesView.takeNewerAutoNoAuto")}</p>
       )}
-      {bulkPhase && (
+      {runPhase && (
         <p className="sp-note" role="status">
-          {t(bulkPhase === "checking" ? "syncConfirm.checking" : "projectFilesPane.syncAllBusy")}
+          {t(runPhase === "checking" ? "syncConfirm.checking" : "projectFilesPane.syncAllBusy")}
         </p>
       )}
       {orangeError && (
@@ -279,7 +285,7 @@ export function DivergedView({ diverged, projectId, project, remoteBlocked }: {
                 className="orange-file-act orange-file-act--icon orange-file-act--remote"
                 aria-label={t("projectFilesView.takeRemoteAllAria")}
                 title={t("projectFilesView.takeRemoteAllTitle")}
-                disabled={remoteBlocked || !!bulkPhase || bulkFiles.length === 0}
+                disabled={remoteBlocked || !!runPhase || bulkFiles.length === 0}
                 onClick={() => {
                   if (!projectId) return;
                   void (async () => {
@@ -303,7 +309,7 @@ export function DivergedView({ diverged, projectId, project, remoteBlocked }: {
                 className="orange-file-act orange-file-act--icon orange-file-act--local"
                 aria-label={t("projectFilesView.keepLocalAllAria")}
                 title={t("projectFilesView.keepLocalAllTitle")}
-                disabled={remoteBlocked || !!bulkPhase || bulkFiles.length === 0}
+                disabled={remoteBlocked || !!runPhase || bulkFiles.length === 0}
                 onClick={() => {
                   if (!projectId) return;
                   void (async () => {
@@ -346,7 +352,7 @@ export function DivergedView({ diverged, projectId, project, remoteBlocked }: {
                 className="orange-file-act orange-file-act--icon orange-file-act--delete"
                 aria-label={t("projectFilesView.deleteAllAria")}
                 title={t("projectFilesView.deleteAllTitle")}
-                disabled={remoteBlocked || !!bulkPhase || deleteSplit.host.length + deleteSplit.local.length === 0}
+                disabled={remoteBlocked || !!runPhase || deleteSplit.host.length + deleteSplit.local.length === 0}
                 // Every row's 🗑 at once: each file deleted on one side loses
                 // its surviving copy too. ONE confirmation for both sides, naming
                 // the files whose last copy goes on each, like take-newer above:
@@ -513,7 +519,7 @@ export function DivergedView({ diverged, projectId, project, remoteBlocked }: {
                 className="orange-file-act orange-file-act--icon orange-file-act--remote"
                 aria-label={t("projectFilesView.takeRemoteAria")}
                 title={t(noHostFile ? "projectFilesView.noRemoteCopyTitle" : "projectFilesView.takeRemoteTitle")}
-                disabled={remoteBlocked || noHostFile}
+                disabled={remoteBlocked || inHand.has(rel) || noHostFile}
                 // Per-row take-a-side: the other side's copy of this file is
                 // gone the moment it runs, and this row exists precisely
                 // because both sides hold something. Ask, naming the file.
@@ -528,13 +534,7 @@ export function DivergedView({ diverged, projectId, project, remoteBlocked }: {
                       label: basename(rel) || rel,
                       force: true,
                     });
-                    if (!ok) return;
-                    setOrangeError(null);
-                    try {
-                      await useSyncStore.getState().pull(projectId, rel);
-                    } catch (e) {
-                      setOrangeError(String(e));
-                    }
+                    if (ok) await runConfirmed([{ op: "pull", relPaths: [rel] }]);
                   })();
                 }}
               >
@@ -545,7 +545,7 @@ export function DivergedView({ diverged, projectId, project, remoteBlocked }: {
                 className="orange-file-act orange-file-act--icon orange-file-act--local"
                 aria-label={t("projectFilesView.keepLocalAria")}
                 title={t(noLocalFile ? "projectFilesView.noLocalCopyTitle" : "projectFilesView.keepLocalTitle")}
-                disabled={remoteBlocked || noLocalFile}
+                disabled={remoteBlocked || inHand.has(rel) || noLocalFile}
                 onClick={() => {
                   if (!projectId) return;
                   void (async () => {
@@ -557,14 +557,7 @@ export function DivergedView({ diverged, projectId, project, remoteBlocked }: {
                       label: basename(rel) || rel,
                       force: true,
                     });
-                    if (!ok) return;
-                    setOrangeError(null);
-                    try {
-                      const why = pushFailure(await useSyncStore.getState().push(projectId, rel, true));
-                      if (why) setOrangeError(why);
-                    } catch (e) {
-                      setOrangeError(String(e));
-                    }
+                    if (ok) await runConfirmed([{ op: "push", relPaths: [rel] }]);
                   })();
                 }}
               >
@@ -584,7 +577,7 @@ export function DivergedView({ diverged, projectId, project, remoteBlocked }: {
                       ? "projectFilesView.deleteHostTitle"
                       : "projectFilesView.deleteLocalTitle",
                   )}
-                  disabled={remoteBlocked}
+                  disabled={remoteBlocked || inHand.has(rel)}
                   // Complete the deletion instead of undoing it: delete the
                   // surviving copy on the other side. Destroys the file's
                   // LAST copy anywhere, so it goes through the shared sync
@@ -599,15 +592,7 @@ export function DivergedView({ diverged, projectId, project, remoteBlocked }: {
                         isDir: false,
                         label: basename(rel) || rel,
                       });
-                      if (!ok) return;
-                      setOrangeError(null);
-                      try {
-                        await useSyncStore
-                          .getState()
-                          .applyDelete(projectId, rel, deleteSide);
-                      } catch (e) {
-                        setOrangeError(String(e));
-                      }
+                      if (ok) await runConfirmed([{ op: deleteSide === "host" ? "delete_host" : "delete_local", relPaths: [rel] }]);
                     })();
                   }}
                 >

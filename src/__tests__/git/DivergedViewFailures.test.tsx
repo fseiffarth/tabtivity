@@ -95,6 +95,8 @@ async function clickAndConfirm(button: HTMLElement) {
 const row = (name: string) => within(screen.getByText(name).closest(".sp-row") as HTMLElement);
 
 describe("Diverged view, a row's deletion", () => {
+  beforeEach(() => { answers.sync_status = nothingMoved; });
+
   it("says why the backend refused it", async () => {
     answers.sync_apply_delete = () => Promise.reject("the host copy changed");
     await mountOrange();

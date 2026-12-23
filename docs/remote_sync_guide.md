@@ -253,14 +253,14 @@ From the *± diverged* list or the row's context menu:
   asks once, up front, naming the files on each side; then the host copies go,
   then the mirror's, and a failure on one side does not stop the other.
 
-Every "for all" action above but the upload (which never forces) is held to what
-its confirmation described: after the yes, and again before the second half of a
-two-sided one, the status is read anew (`readStatus`) and only rows with the same
-state, times and per-side verdicts are touched (`splitByStanding` in
-`lib/remote/divergedRows.ts`, the rule the phone's preview receipt uses too). A
-row that moved is skipped and counted; a read that fails, does not reach the host
-or is out for two minutes touches nothing in that half and is reported. The
-single-row buttons act on their confirmation without this second read.
+Every take-a-side and delete above, one row's as well as "for all", is held to
+what its confirmation described (an upload never forces, so it needs no second
+look): after the yes, and again before the second half of a two-sided one, the
+status is read anew (`readStatus`) and only rows with the same state, times and
+per-side verdicts are touched (`splitByStanding` in `lib/remote/divergedRows.ts`,
+the rule the phone's preview receipt uses too). A row that moved is skipped and
+counted; a read that fails, does not reach the host or is out for two minutes
+touches nothing in that half and is reported.
 
 **Take the newer copy automatically** (checkbox at the top of the diverged
 list; `sync_take_newer_get` / `sync_set_take_newer`, stored per project in
