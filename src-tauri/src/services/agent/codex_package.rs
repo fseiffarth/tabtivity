@@ -100,7 +100,7 @@ fn megabytes(bytes: u64) -> u64 {
 
 fn client() -> Result<reqwest::Client, String> {
     // `reqwest` is built with `rustls-no-provider`; see `app_update::client`.
-    crate::services::mail_engine::install_crypto_provider();
+    crate::services::crypto_provider::install_crypto_provider();
     reqwest::Client::builder()
         .user_agent(crate::app_name!())
         .connect_timeout(CONNECT_TIMEOUT)

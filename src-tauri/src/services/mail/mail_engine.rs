@@ -41,6 +41,7 @@ use crate::schema::mail::{
     MailAccount, MailAddress, MailAttachmentMeta, MailAuthResults, MailFolderKind, MailProbe,
     MailSecurity, MailServer,
 };
+pub(crate) use crate::services::crypto_provider::install_crypto_provider;
 use crate::services::mail_sanitize::sanitize_attachment_name;
 
 /// Execute MOVE without losing the COPYUID code that uid_mv discards.
@@ -136,29 +137,6 @@ fn validate_move_uids(uids: &[u32], pairs: &[(u32, u32)]) -> Result<(), MailErro
         return Err(MailError::Protocol("invalid IMAP MOVE UID mapping".into()));
     }
     Ok(())
-}
-
-// ── Crypto provider ─────────────────────────────────────────────────────────
-
-/// Install the process-wide rustls `CryptoProvider`.
-///
-/// rustls 0.23 **panics at first use** with *"no process-level CryptoProvider
-/// available"* when more than one provider is compiled into the binary and none
-/// has been installed. More than one is exactly what a dependency tree gives you
-/// sooner or later (any crate pulling `aws-lc-rs` alongside our `ring`), and the
-/// failure lands at the first TLS handshake — i.e. at runtime, on a user's
-/// machine, in the middle of connecting. So it is installed explicitly, once,
-/// before anything can reach TLS, and an already-installed provider is ignored
-/// rather than fought over.
-///
-/// rustls 0.23.48 deprecates `ring` (no post-quantum key exchange) but keeps it;
-/// moving to `aws-lc-rs`, a C library in every OS's build, is its own decision.
-pub fn install_crypto_provider() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        #[allow(deprecated)]
-        let _ = rustls::crypto::ring::default_provider().install_default();
-    });
 }
 
 /// The one TLS configuration, shared by IMAP and SMTP.

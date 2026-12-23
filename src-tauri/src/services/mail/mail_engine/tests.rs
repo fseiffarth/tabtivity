@@ -138,23 +138,7 @@ fn search_quoting_cannot_break_command_framing() {
     assert_eq!(server_search_criterion("a\"b", true).matches('"').count(), 6);
 }
 
-// ── The crypto provider ─────────────────────────────────────────────────
-
-/// rustls refuses to guess between two compiled-in providers and panics at
-/// the *first handshake* if none is installed — a failure that would only
-/// ever show up on a user's machine, mid-connect.
-#[test]
-fn provider_is_installed() {
-    install_crypto_provider();
-    assert!(rustls::crypto::CryptoProvider::get_default().is_some());
-}
-
-#[test]
-fn installing_twice_is_harmless() {
-    install_crypto_provider();
-    install_crypto_provider();
-    assert!(rustls::crypto::CryptoProvider::get_default().is_some());
-}
+// ── The TLS configuration ───────────────────────────────────────────────
 
 /// A platform verifier that cannot be built (an unreadable OS trust
 /// store) is an error every connect answers with, not a panic — the
@@ -191,8 +175,9 @@ fn a_password_never_prints_itself() {
 /// than a code-review argument.
 #[test]
 fn no_certificate_verification_escape_hatch() {
-    let sources: [(&str, &str); 4] = [
+    let sources: [(&str, &str); 5] = [
         ("mail_engine.rs", include_str!("../mail_engine.rs")),
+        ("crypto_provider.rs", include_str!("../../crypto_provider.rs")),
         ("mail_sanitize.rs", include_str!("../mail_sanitize.rs")),
         ("mail_store.rs", include_str!("../mail_store.rs")),
         ("commands/mail.rs", include_str!("../../../commands/mail.rs")),
@@ -221,8 +206,9 @@ fn no_certificate_verification_escape_hatch() {
 /// must not appear as defaults anywhere in the mail sources.
 #[test]
 fn no_cleartext_default_ports() {
-    let sources: [(&str, &str); 2] = [
+    let sources: [(&str, &str); 3] = [
         ("mail_engine.rs", include_str!("../mail_engine.rs")),
+        ("crypto_provider.rs", include_str!("../../crypto_provider.rs")),
         ("commands/mail.rs", include_str!("../../../commands/mail.rs")),
     ];
     for (name, src) in sources {

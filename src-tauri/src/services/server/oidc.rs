@@ -190,7 +190,7 @@ async fn get_json(client: &reqwest::Client, url: &str) -> Result<serde_json::Val
 /// The issuer's published keys, from its discovery document's `jwks_uri`
 /// (HTTPS only, the same issuer named inside).
 async fn fetch_jwks(issuer: &str) -> Result<Jwks, String> {
-    crate::services::mail_engine::install_crypto_provider();
+    crate::services::crypto_provider::install_crypto_provider();
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(20))

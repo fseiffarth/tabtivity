@@ -546,7 +546,7 @@ pub(super) async fn handle(state: &ProxyState, parts: Parts, body: Body, busy: O
 /// proxy's connect and read bounds.
 #[cfg(unix)]
 fn socket_client(socket: &std::path::Path) -> Result<reqwest::Client, reqwest::Error> {
-    crate::services::mail_engine::install_crypto_provider();
+    crate::services::crypto_provider::install_crypto_provider();
     reqwest::Client::builder()
         .unix_socket(socket.to_path_buf())
         .redirect(reqwest::redirect::Policy::none())

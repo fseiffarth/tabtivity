@@ -27,6 +27,8 @@ pub use mail::{
 };
 pub mod mcp;
 pub use mcp::{cockpit_mcp, git_push_mcp, help_mcp, markup_mcp, print_mcp, project_lanes, schedule_mcp, tab_helpers, tabs_mcp, web_lane};
+// The process-wide rustls provider every TLS client in the app relies on.
+pub mod crypto_provider;
 // One shared, at-most-a-second-old reading of the process table for the
 // background loops that each walked `/proc` on their own timer.
 pub mod proc_table;

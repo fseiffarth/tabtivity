@@ -241,7 +241,7 @@ pub(crate) fn inject_env(cmd: &str, env: &mut HashMap<String, String>) {
 
 fn client() -> Result<reqwest::Client, String> {
     // `reqwest` is built with `rustls-no-provider`; see `app_update::client`.
-    crate::services::mail_engine::install_crypto_provider();
+    crate::services::crypto_provider::install_crypto_provider();
     reqwest::Client::builder()
         .user_agent(crate::brand::user_agent())
         .timeout(Duration::from_secs(10))

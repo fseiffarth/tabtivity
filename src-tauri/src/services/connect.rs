@@ -82,7 +82,7 @@ pub fn validate_origin(raw: &str) -> Result<String, String> {
 }
 
 fn client() -> Result<reqwest::Client, String> {
-    crate::services::mail_engine::install_crypto_provider();
+    crate::services::crypto_provider::install_crypto_provider();
     reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(10))
         .timeout(std::time::Duration::from_secs(20))

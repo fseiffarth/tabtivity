@@ -198,7 +198,7 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     /// `reqwest` is built with `rustls-no-provider`: the HOST installs the
-    /// process-wide crypto provider at startup (`mail_engine::
+    /// process-wide crypto provider at startup (`crypto_provider::
     /// install_crypto_provider`), and a client built before that panics.
     /// These tests are the host here, so install one (idempotent) first.
     fn client() -> Result<reqwest::Client, String> {

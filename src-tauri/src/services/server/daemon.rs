@@ -449,7 +449,7 @@ fn cli_admin_context(verb: &str) -> Result<(tokio::runtime::Runtime, crate::taur
     std::env::set_var("TMPDIR", &tmp);
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(|e| e.to_string())?;
     app_core::rt::install(runtime.handle().clone());
-    crate::services::mail_engine::install_crypto_provider();
+    crate::services::crypto_provider::install_crypto_provider();
     let ctx = crate::tauri_host::Ctx(app_core::CoreCtx::system(std::sync::Arc::new(crate::standalone_core_state()), std::sync::Arc::new(StderrEvents)));
     Ok((runtime, ctx))
 }

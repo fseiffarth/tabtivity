@@ -619,7 +619,7 @@ pub fn parse_release_for(
 fn client() -> Result<reqwest::Client, String> {
     // `reqwest` is built with `rustls-no-provider`, and rustls 0.23 *panics*
     // when no process default is installed — see `browser_engine::reader_client`.
-    crate::services::mail_engine::install_crypto_provider();
+    crate::services::crypto_provider::install_crypto_provider();
     reqwest::Client::builder()
         .user_agent(user_agent())
         .timeout(CHECK_TIMEOUT)

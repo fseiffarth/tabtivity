@@ -943,7 +943,7 @@ pub fn run() {
     // rustls refuses to guess — it panics at the *first handshake* instead, i.e.
     // at runtime, mid-connect, on a user's machine. Install ours explicitly
     // before anything can reach TLS, and ignore an already-installed one.
-    services::mail_engine::install_crypto_provider();
+    services::crypto_provider::install_crypto_provider();
 
     // Anything left in the browser's download quarantine is by definition
     // abandoned: the user either saved it (so a copy exists where they chose)

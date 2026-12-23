@@ -362,7 +362,7 @@ vt100 = "0.18.1"
 # `default-features = false` drops native-tls (no OpenSSL anywhere in the bundle,
 # same as mail). `rustls-no-provider` is the load-bearing spelling: it takes the
 # crypto provider from the process default that
-# `mail_engine::install_crypto_provider()` already installs, so this crate never
+# `crypto_provider::install_crypto_provider()` already installs, so this crate never
 # compiles a second `CryptoProvider` in — rustls 0.23 PANICS at first use when two
 # are present and none is installed. Roots come from `rustls-native-certs`, i.e.
 # the OS trust store, so a private CA is added by the system administrator rather

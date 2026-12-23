@@ -2384,7 +2384,7 @@ fn bench_request(prefix: &str, model: &str, insert: bool, references: &[ContextF
 #[ignore]
 async fn completion_bench() {
     use crate::services::text_completion;
-    crate::services::mail_engine::install_crypto_provider();
+    crate::services::crypto_provider::install_crypto_provider();
     let var = crate::app_env!("COMPLETION_BENCH_MODEL");
     let model = std::env::var(var).unwrap_or_else(|_| panic!("set {var}=<model> to a resident Ollama model"));
     let addr = resolve_ollama_addr(None, false).unwrap();

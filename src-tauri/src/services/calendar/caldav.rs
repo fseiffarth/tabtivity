@@ -531,7 +531,7 @@ fn method(name: &str) -> Method {
 /// (reqwest would turn a `PROPFIND` into a `GET` on a 302, which answers a
 /// question nobody asked).
 fn client() -> Result<Dav, String> {
-    crate::services::mail_engine::install_crypto_provider();
+    crate::services::crypto_provider::install_crypto_provider();
     let client = reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .redirect(reqwest::redirect::Policy::none())

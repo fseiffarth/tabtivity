@@ -1714,7 +1714,7 @@ async fn registry_response(
     headers: &[(&str, &str)],
     max_bytes: usize,
 ) -> Result<Option<(reqwest::header::HeaderMap, Vec<u8>)>, String> {
-    crate::services::mail_engine::install_crypto_provider();
+    crate::services::crypto_provider::install_crypto_provider();
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .timeout(REGISTRY_TIMEOUT)
