@@ -52,22 +52,6 @@ fn uuid_v4_is_a_real_v4_uuid() {
 /// git writes a worktree's `gitdir` with `/` on every OS; the folder paths
 /// come from `projects.json` in the OS's own form (`\` on Windows). The
 /// worktree under the renamed folder is still found.
-#[test]
-fn moved_linked_worktrees_matches_gits_slashes() {
-    let tmp = tempfile::tempdir().unwrap();
-    let old = tmp.path().join("before");
-    let new = tmp.path().join("after");
-    let (old_s, new_s) = (old.to_string_lossy().to_string(), new.to_string_lossy().to_string());
-    let meta = new.join(".git").join("worktrees").join("feature");
-    std::fs::create_dir_all(&meta).unwrap();
-    let gitdir = format!("{}/wt/feature/.git\n", old_s.replace('\\', "/"));
-    std::fs::write(meta.join("gitdir"), gitdir).unwrap();
-
-    let moved = moved_linked_worktrees(&new, &old_s, &new_s);
-    assert_eq!(moved.len(), 1, "{moved:?}");
-    assert_eq!(moved[0], new.join("wt").join("feature"));
-}
-
 /// A folder rename re-points the linked worktree that moved inside it, so
 /// it still works from both ends.
 #[test]
@@ -87,7 +71,7 @@ fn a_renamed_folder_repairs_the_worktree_inside_it() {
 
     let new = root.join("after");
     std::fs::rename(&old, &new).unwrap();
-    repair_moved_worktrees(&new, &old.to_string_lossy(), &new.to_string_lossy()).unwrap();
+    assert_eq!(repair_moved_worktrees(&new, &old.to_string_lossy()), Vec::<String>::new());
 
     let worktree = new.join(&inside);
     assert_eq!(git(&worktree, &["rev-parse", "--abbrev-ref", "HEAD"]), "feature");

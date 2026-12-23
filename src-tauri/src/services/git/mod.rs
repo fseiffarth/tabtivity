@@ -27,3 +27,5 @@ pub mod git_pr;
 pub mod git_release;
 // `git worktree list --porcelain` parsed into `Worktree` rows.
 pub mod git_worktrees;
+// Linked worktrees re-pointed after a folder moved, never by `worktree repair`.
+pub mod worktree_links;

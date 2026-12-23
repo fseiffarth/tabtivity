@@ -17,7 +17,7 @@ pub use api::{api_meter, api_prices, api_proxy, api_proxy_port, api_usage};
 pub mod calendar;
 pub use calendar::{caldav, calendar_alarms, calendar_recurrence, calendar_store, todo_board};
 pub mod git;
-pub use git::{ci_watch, git_bounded, git_ci, git_credentials, git_guard, git_hardened, git_hosting, git_init, git_peer, git_pr, git_release, git_worktrees, github_api};
+pub use git::{ci_watch, git_bounded, git_ci, git_credentials, git_guard, git_hardened, git_hosting, git_init, git_peer, git_pr, git_release, git_worktrees, github_api, worktree_links};
 pub(crate) use git::git_pointer;
 pub mod mail;
 pub use mail::{
