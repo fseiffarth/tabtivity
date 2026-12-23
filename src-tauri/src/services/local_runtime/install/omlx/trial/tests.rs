@@ -25,7 +25,15 @@ fn managed_omlx_trial_reserves_the_port_and_reaps_its_child() {
     assert!(!child.exited());
     child.stop().unwrap();
     assert!(child.0.is_none());
-    assert!(TcpListener::bind(addr).is_ok());
+    // Not at once: a program another test starts holds a copy of the socket
+    // until it execs, and a parallel test can be handed the freed port. Both
+    // pass within milliseconds; a server left behind keeps it.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while let Err(error) = TcpListener::bind(addr) {
+        assert_eq!(error.kind(), ErrorKind::AddrInUse);
+        assert!(Instant::now() < deadline, "the port is still held");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// Read one request's headers. TCP can split them across reads.
