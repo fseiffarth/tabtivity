@@ -226,6 +226,31 @@ describe("SyncHostOnlyFiles, files that changed after the scan", () => {
     expect(await alertText()).toBe(CHANGED(2));
   });
 
+  it("keeps two projects' work apart while both are out", async () => {
+    const shown = await list();
+    let answerP!: () => void;
+    await confirm(button(BIN), () => {
+      scan = () => new Promise((resolve) => { answerP = () => resolve({ files: [file("a.log")], truncated: false }); });
+    });
+    const at = (projectId: string) => <SyncHostOnlyFiles projectId={projectId} label={projectId} remoteBlocked={false} syncMap={undefined} />;
+    shown.rerender(at("q"));
+    let failQ!: () => void;
+    scan = () => new Promise((_, reject) => { failQ = () => reject("q is out"); });
+    await userEvent.click(button("Find remote-only files"));
+    // Back on the first one: still at work, its buttons still off.
+    shown.rerender(at("p"));
+    expect(button("Find remote-only files").disabled).toBe(true);
+    await act(async () => failQ());
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(button("Find remote-only files").disabled).toBe(true);
+    await act(async () => answerP());
+    expect(await alertText()).toBe(CHANGED(2));
+    expect(button("Find remote-only files").disabled).toBe(false);
+    shown.rerender(at("q"));
+    expect(await alertText()).toBe("q is out");
+    expect(button("Find remote-only files").disabled).toBe(false);
+  });
+
   it("scans once more for a yes, and not for a no", async () => {
     await list();
     await userEvent.click(button(BIN));
