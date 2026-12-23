@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { MOBILE_HOST_KEY } from "./brand";
 import { primaryTargetOf } from "./remote/carefulHost";
-import { rowStamp, stillStands, type DivergedOp } from "./remote/divergedRows";
+import { hostUnread, rowStamp, stillStands, type DivergedOp } from "./remote/divergedRows";
 import { isHpcHost } from "./remote/hpc/hpcHost";
 import { sha256Hex } from "./sha256";
 import { useProjectsStore } from "../stores/projects";
@@ -33,10 +33,11 @@ export type MobileSyncOp = DivergedOp;
 export type MobilePreviewOp = Exclude<MobileSyncOp, "forget">;
 
 /** A refusal the window repeats from the sidecar, by code (the sidecar maps
- *  each to its own answer): `sync_off`, `hpc_host`, `preview_stale`. */
+ *  each to its own answer): `sync_off`, `hpc_host`, `preview_stale`, and
+ *  `sync_failed` for a status it could not read. */
 export interface MobileSyncRefusal {
   status: "error";
-  code: "sync_off" | "hpc_host" | "preview_stale";
+  code: "sync_off" | "hpc_host" | "preview_stale" | "sync_failed";
   message: string;
 }
 
@@ -59,6 +60,10 @@ export interface MobileSyncPreview {
  *  known rows; the pass still lands in the store for the next. Under the
  *  sidecar's `SyncDiverged` deadline. */
 const STATUS_WAIT_MS = 8_000;
+/** How long a preview or an act waits on it. Longer than a list, since past this
+ *  it is refused, not answered from the last known rows; under the window's
+ *  `SyncPreview` deadline, with room left to price the transfer. */
+const ACT_STATUS_WAIT_MS = 15_000;
 /** The project screen's count refreshes at most this often. */
 export const MOBILE_SYNC_PROBE_MS = 30_000;
 /** A diff's longest answer, in characters: more than a phone reads. */
@@ -70,13 +75,28 @@ function statusOf(projectId: string): Record<string, SyncEntryStatus> | undefine
   return useSyncStore.getState().byProject[projectId];
 }
 
-/** The status pass, bounded. */
+/** The status pass for a list, bounded: the last known rows when it is late or
+ *  failed. Never for an act (`checkedStatus`). */
 async function freshStatus(projectId: string): Promise<Record<string, SyncEntryStatus>> {
   lastProbe.set(projectId, Date.now());
   const pass = useSyncStore.getState().refreshStatus(projectId);
   await Promise.race([pass, new Promise((resolve) => setTimeout(resolve, STATUS_WAIT_MS))]);
   return statusOf(projectId) ?? {};
 }
+
+/** The status an act may rest on: read from now on, or null when the read failed
+ *  or is late. The last known rows are no substitute: a preview's fingerprint of
+ *  those very rows would match them, and the act would run unchecked. */
+async function checkedStatus(projectId: string): Promise<Record<string, SyncEntryStatus> | null> {
+  lastProbe.set(projectId, Date.now());
+  const read = useSyncStore.getState().readStatus(projectId).catch((error: unknown) => {
+    console.error(`mobile sync: status not read: ${String(error)}`);
+    return null;
+  });
+  return Promise.race([read, new Promise<null>((resolve) => setTimeout(() => resolve(null), ACT_STATUS_WAIT_MS))]);
+}
+
+const UNREAD = refusal("sync_failed", "The files could not be checked against the host");
 
 /** The project screen's count: what the last pass found, no wait. A project
  *  the desktop has no status for gets one for the next answer. */
@@ -177,7 +197,8 @@ export function previewFingerprint(op: MobileSyncOp, paths: string[], status: Re
 export async function divergedPreview(projectId: string, op: MobilePreviewOp, paths: string[]) {
   const refused = blocked(projectId, op);
   if (refused) return refused;
-  const status = await freshStatus(projectId);
+  const status = await checkedStatus(projectId);
+  if (!status) return UNREAD;
   const fingerprint = previewFingerprint(op, paths, status);
   if (op === "delete_host" || op === "delete_local") {
     // A deletion has no transfer to price: it removes the files that still
@@ -207,19 +228,24 @@ export async function divergedPreview(projectId: string, op: MobilePreviewOp, pa
 export async function divergedResolve<Refusal>(projectId: string, op: MobileSyncOp, paths: string[], expect: string | null | undefined, closed: () => Refusal | undefined) {
   const refused = blocked(projectId, op);
   if (refused) return refused;
-  const status = await freshStatus(projectId);
+  const status = await checkedStatus(projectId);
   const since = closed() ?? blocked(projectId, op);
   if (since) return since;
+  if (!status) return UNREAD;
   // Everything but forgetting acts only on the rows the phone confirmed: the
   // sidecar has checked its token, and the rows it vouched for must still be
   // the ones on this side now.
   if (op !== "forget" && (!expect || previewFingerprint(op, paths, status) !== expect)) {
     return refusal("preview_stale", "The files changed since the preview");
   }
-  const standing = paths.filter((rel) => stillStands(op, status[rel]));
+  // A row the pass could not look at on the host is no evidence that its copy
+  // there is as confirmed: it is not touched, and counts as failed.
+  const offered = paths.filter((rel) => stillStands(op, status[rel]));
+  const standing = op === "forget" ? offered : offered.filter((rel) => !hostUnread(status[rel]));
   const store = useSyncStore.getState();
   const outcomes: SyncResolveOutcome[] = [];
   const failure = (error: unknown): SyncResolveOutcome => ({ failed: standing.length, firstError: String(error) });
+  if (offered.length > standing.length) outcomes.push({ failed: offered.length - standing.length, firstError: "the host could not be checked" });
   if (standing.length > 0) {
     if (op === "pull") {
       outcomes.push(await store.resolveAll(projectId, standing, "host"));
@@ -242,9 +268,9 @@ export async function divergedResolve<Refusal>(projectId: string, op: MobileSync
   }
   return {
     status: "sync_resolved" as const,
-    done: standing.length - failed,
+    done: offered.length - failed,
     failed,
-    skipped: paths.length - standing.length,
+    skipped: paths.length - offered.length,
   };
 }
 

@@ -196,7 +196,7 @@ therefore not "no question open": a write that ends an empty markup asks
 the markup's questions with it.
 
 A handler that waits on something slow before it writes asks its gate again
-after the wait: a Diverged resolve (its status pass, up to 8 s; the reach gate
+after the wait: a Diverged resolve (its status pass, up to 15 s; the reach gate
 and `project_sync`), a new tab or Tabby chat (a model load, a teleport, the
 agent or launch list), a Tabby model switch (Claude's picker), a resume of an
 earlier chat (the folder's chats), a move to another worktree (git's list), the
@@ -295,8 +295,10 @@ browser token never names a transfer. Hidden names (`files::hidden`) are only
 counted. A failure crosses as a count, because the backend's sentences can name
 full paths. Three rules keep a stale phone from losing data:
 - **The window re-reads status before every act** and skips, and reports, any
-  file that no longer stands as the row offered it (`stillStands`). A deletion
-  also meets `sync_apply_delete`'s own live premise.
+  file that no longer stands as the row offered it (`stillStands`). A read that
+  fails or is out after 15 s refuses the act, and the preview before it, as
+  `sync_failed`: only the list falls back to the last known rows. A deletion also
+  meets `sync_apply_delete`'s own live premise.
 - **A new file is pushed unforced**, so one that appeared on the host in the
   meantime is a failure, not an overwrite.
 - **A resolve is never retried.** Past its 120 s deadline the window may still be

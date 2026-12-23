@@ -25,7 +25,7 @@ import {
 import { useProjectsStore } from "../../stores/projects";
 import { useRemoteStatusStore } from "../../stores/remote/remoteStatus";
 import { useSettingsStore } from "../../stores/settings";
-import { useSyncStore } from "../../stores/remote/sync";
+import { resetSyncStatusPasses, useSyncStore } from "../../stores/remote/sync";
 
 const row = (rel: string, over: Record<string, unknown> = {}) => ({
   rel_path: rel,
@@ -71,6 +71,7 @@ function configure(host: Record<string, unknown> = {}, settings: Record<string, 
 beforeEach(() => {
   invoke.mockReset();
   resetMobileSyncProbes();
+  resetSyncStatusPasses();
   useSyncStore.setState({ byProject: {} });
   useRemoteStatusStore.setState({ byProject: {} });
   configure();
@@ -256,6 +257,64 @@ describe("the receipt of a preview (gap 97)", () => {
     await expect(divergedResolve("p", "push", ["a.txt"])).resolves.toMatchObject({ code: "preview_stale" });
     expect(calls("sync_pull")).toEqual([]);
     await expect(divergedResolve("p", "forget", ["gone.txt"])).resolves.toMatchObject({ status: "sync_resolved", done: 1 });
+  });
+
+  describe("a status read that does not say how the files stand", () => {
+    const rowsFor: Record<MobileSyncOp, Record<string, unknown>> = {
+      pull: {}, push: {}, delete_host: { local_mtime: null }, delete_local: { host_mtime: null }, forget: { host_mtime: null, local_mtime: null },
+    };
+    const OPS = Object.keys(rowsFor) as MobileSyncOp[];
+    const acts = () => invoke.mock.calls.map(([name]) => name).filter((name) => name !== "sync_status");
+    /** The rows of the last pass are still in the store, so the receipt matches them. */
+    async function receiptThen(op: MobileSyncOp, read: () => Promise<unknown>) {
+      desktopWith([row("a.txt", rowsFor[op])]);
+      const receipt = await fingerprintOf(op, ["a.txt"]);
+      invoke.mockImplementation(async (command: string) => (command === "sync_status" ? read() : pushed));
+      return receipt;
+    }
+
+    it.each(OPS)("moves and deletes nothing when the read fails: %s", async (op) => {
+      const receipt = await receiptThen(op, () => Promise.reject(new Error("the session dropped at /home/me")));
+      const answer = await divergedResolve("p", op, ["a.txt"], receipt);
+      expect(answer).toMatchObject({ status: "error", code: "sync_failed" });
+      expect(JSON.stringify(answer)).not.toContain("/home/me");
+      expect(acts()).toEqual([]);
+      if (op !== "forget") await expect(divergedPreview("p", op, ["a.txt"])).resolves.toMatchObject({ status: "error", code: "sync_failed" });
+      expect(acts()).toEqual([]);
+    });
+
+    it.each(OPS)("moves and deletes nothing when the read is still out, then or once it answers: %s", async (op) => {
+      let answer!: (rows: unknown) => void;
+      const receipt = await receiptThen(op, () => new Promise((resolve) => { answer = resolve; }));
+      vi.useFakeTimers();
+      try {
+        const asked = divergedResolve("p", op, ["a.txt"], receipt);
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(acts()).toEqual([]);
+        await expect(asked).resolves.toMatchObject({ status: "error", code: "sync_failed" });
+        answer([row("a.txt", rowsFor[op])]);
+        await vi.advanceTimersByTimeAsync(1_000);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(acts()).toEqual([]);
+    });
+
+    it("still says that the phone lost its reach while the failed read ran", async () => {
+      const receipt = await receiptThen("pull", () => Promise.reject(new Error("gone")));
+      await expect(divergedResolveBehind("p", "pull", ["a.txt"], receipt, () => "closed")).resolves.toBe("closed");
+    });
+
+    it("counts a file whose host copy could not be looked at as failed, and moves the others", async () => {
+      desktopWith([row("a.txt", { host_mtime: null, host_checked: false }), row("b.txt")]);
+      await expect(resolve("push", ["a.txt", "b.txt"])).resolves.toEqual({ status: "sync_resolved", done: 1, failed: 1, skipped: 0 });
+      expect(calls("sync_push")).toEqual([{ projectId: "p", relPath: "", force: true, relPaths: ["b.txt"] }]);
+    });
+
+    it("still lists the last known rows", async () => {
+      await receiptThen("pull", () => Promise.reject(new Error("gone")));
+      expect((await divergedList("p")).files.map((file) => file.rel)).toEqual(["a.txt"]);
+    });
   });
 
   it("repeats the project_sync switch, with the browser switch under it", async () => {
