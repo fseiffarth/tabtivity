@@ -963,7 +963,7 @@ pub fn is_subagent_token(token: &str) -> bool {
 /// The transcript file behind a Claude or Codex tab, resolved the way every
 /// other read of it is ([`agent_session::read_agent_transcript_from`]), never
 /// the launch id's once a live id is recorded.
-fn session_file(cmd: &str, project_id: Option<&str>, launch_id: &str) -> Option<PathBuf> {
+pub(crate) fn session_file(cmd: &str, project_id: Option<&str>, launch_id: &str) -> Option<PathBuf> {
     agent_session::read_agent_transcript_from(
         cmd,
         project_id,

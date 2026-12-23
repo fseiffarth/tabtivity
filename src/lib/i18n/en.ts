@@ -2093,7 +2093,7 @@ export const enSource = {
   "settings.sleepTabsMinutes": "{n} min",
   "settings.stopAgentTabsCap": "Stop agent tabs beyond",
   "settings.stopAgentTabsCapCount": "{n} running",
-  "settings.stopAgentTabsCapHelp": "With more agent tabs running than this, the least recently used are stopped: the tab stays, its agent process ends, and the conversation resumes when you show the tab again. After a restart only this many come back running, the most recently used first. Tabs at work, asking a question or on screen are never stopped.",
+  "settings.stopAgentTabsCapHelp": "With more agent tabs running than this, the least recently used are stopped: the tab stays, its agent process ends, and the conversation resumes when you show the tab again. After a restart only this many come back running, the most recently used first. Tabs at work, asking a question, on screen or with a timer of the agent’s own pending are never stopped.",
   "settings.stopAgentTabsIdle": "Stop agent tabs unused for",
   "settings.stopAgentTabsIdleHelp": "Stops an agent tab nobody has looked at, typed into or heard from for this long. It resumes its conversation when you show it, or when a scheduled prompt is due.",
   "settings.stopAgentTabsHours": "{n} h",

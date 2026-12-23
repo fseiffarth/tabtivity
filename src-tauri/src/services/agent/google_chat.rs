@@ -963,6 +963,36 @@ pub fn recorded_conversation(project_id: Option<&str>, uid: &str) -> Option<(Str
     Some((id, i64::try_from(at.as_millis()).ok()?))
 }
 
+/// The `schedule` calls of conversation `id` as when each went (epoch ms) and
+/// its arguments (`agent_pending_timers`). Empty with no such conversation.
+pub(crate) fn antigravity_schedule_calls(home: &Path, id: &str) -> std::io::Result<Vec<(i64, Value)>> {
+    let failed = || std::io::Error::other("unreadable conversation store");
+    // Resolved once, as in [`agy_store`].
+    #[cfg(unix)]
+    let home = &std::fs::canonicalize(home)?;
+    let Some(conversations) = HomeDir::open_existing(home, ".gemini/antigravity-cli/conversations") else { return Ok(Vec::new()) };
+    let Some(file) = conversations.file(&format!("{id}.db")).filter(|file| file.exists()) else { return Ok(Vec::new()) };
+    let written = file.open_read().and_then(|f| f.metadata().ok()?.modified().ok()).ok_or_else(failed)?;
+    let written = written.duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_millis() as i64);
+    let conn = open_read(&file, Limits::STORE, &["steps"]).ok_or_else(failed)?;
+    let mut query = conn
+        .prepare("SELECT step_payload FROM steps WHERE step_type = 15 AND length(step_payload) <= ?1 ORDER BY idx DESC LIMIT 4000")
+        .map_err(|_| failed())?;
+    let rows = query.query_map([MAX_STEP_BYTES as i64], |row| row.get::<_, Vec<u8>>(0)).map_err(|_| failed())?;
+    let mut calls = Vec::new();
+    for row in rows {
+        let payload = row.map_err(|_| failed())?;
+        let Some(response) = proto_bytes(&payload, 20) else { continue };
+        for call in proto_all(response, 7) {
+            if proto_str(call, 2) == Some("schedule") {
+                let args = proto_str(call, 3).and_then(|raw| serde_json::from_str(raw).ok()).unwrap_or(Value::Null);
+                calls.push((step_time(&payload).unwrap_or(written), args));
+            }
+        }
+    }
+    Ok(calls)
+}
+
 /// The conversation the tab `uid` in `directory` is in by its record (see
 /// [`tab_choice`]), for the Resume menu's This chat mark.
 pub fn recorded_tab_conversation(home: &Path, directory: &str, project_id: Option<&str>, uid: &str) -> Option<String> {

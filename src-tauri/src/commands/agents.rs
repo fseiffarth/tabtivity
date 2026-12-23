@@ -2110,6 +2110,22 @@ pub async fn agent_tab_resume_pinned(agent: String, project_id: Option<String>, 
     .unwrap_or(false)
 }
 
+/// Whether the local agent tab launched as `agent` with key `session_id` holds
+/// a timer of its CLI's own that has yet to fire
+/// (`services::agent_pending_timers`): the window's stop sweep then leaves it
+/// running. No answer is `true`.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn agent_tab_pending_timer(agent: String, project_id: Option<String>, session_id: String) -> bool {
+    app_core::rt::spawn_blocking(move || {
+        crate::services::agent_sqlite::bounded(std::time::Duration::from_secs(3), move || {
+            crate::services::agent_pending_timers::pending_timer(&agent, project_id.as_deref(), &session_id)
+        })
+        .unwrap_or(true)
+    })
+    .await
+    .unwrap_or(true)
+}
+
 /// The earlier conversations of the folder the tab launched as `agent` with
 /// launch id `session_id` runs in (`services::agent_chats`): the Reader's
 /// Resume menu, a page from the `offset`-th stored session on, newest first.

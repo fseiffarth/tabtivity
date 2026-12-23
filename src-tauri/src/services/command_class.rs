@@ -281,6 +281,7 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("agent_transcript_unwatch", Core),
     ("agent_tab_undo_clear", Core),
     ("agent_tab_resume_pinned", Core),
+    ("agent_tab_pending_timer", Core),
     ("agent_tab_chats", Core),
     ("agent_tab_resume_chat", Core),
     ("agent_tab_move_session", Core),

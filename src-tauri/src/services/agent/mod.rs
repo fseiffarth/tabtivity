@@ -60,6 +60,9 @@ pub mod agent_relocate;
 // Whether a respawn would resume an agent tab's own conversation: the stop
 // sweep's check before it ends an idle tab (docs/done/agent_tab_stop_plan.md).
 pub mod agent_resume_pinned;
+// Whether an agent tab's CLI holds a timer of its own that has yet to fire:
+// the stop sweep leaves such a tab running.
+pub mod agent_pending_timers;
 pub mod agent_session;
 pub mod agent_shim;
 pub mod agent_sqlite;

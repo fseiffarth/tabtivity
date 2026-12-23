@@ -635,6 +635,15 @@ pub fn folder_chats(home: &Path, directory: &str, offset: usize, limit: usize, s
     Some((chats, (at < found.len()).then_some(at)))
 }
 
+/// The log and the 1.4 `cron.db` of the session the tab `uid` recorded, in
+/// whichever folder it began (`agent_pending_timers`).
+pub(crate) fn tab_files(home: &Path, project_id: Option<&str>, uid: &str) -> Option<(Option<HomeFile>, Option<HomeFile>)> {
+    let record = recorded(project_id, uid)?;
+    let session = sessions(home).into_iter().find(|s| s.id == record.id)?;
+    let there = |name: &str| session.dir.file(name).filter(|file| file.exists());
+    Some((there("session.jsonl"), there("cron.db")))
+}
+
 /// The session the tab `uid` in `directory` is in by its record: see
 /// [`tab_session`].
 pub fn recorded_tab_session(home: &Path, directory: &str, project_id: Option<&str>, uid: &str) -> Option<String> {

@@ -2347,7 +2347,7 @@ export const dict: Dict = {
   "settings.sleepTabsMinutes": "{n} min",
   "settings.stopAgentTabsCap": "Arrêter les onglets d’agent au-delà de",
   "settings.stopAgentTabsCapCount": "{n} en cours",
-  "settings.stopAgentTabsCapHelp": "Au-delà de ce nombre d’onglets d’agent en cours, les moins récemment utilisés sont arrêtés : l’onglet reste, son processus d’agent se termine et la conversation reprend quand vous réaffichez l’onglet. Après un redémarrage, seuls ceux-ci reviennent en cours, les plus récemment utilisés d’abord. Un onglet au travail, qui pose une question ou à l’écran n’est jamais arrêté.",
+  "settings.stopAgentTabsCapHelp": "Au-delà de ce nombre d’onglets d’agent en cours, les moins récemment utilisés sont arrêtés : l’onglet reste, son processus d’agent se termine et la conversation reprend quand vous réaffichez l’onglet. Après un redémarrage, seuls ceux-ci reviennent en cours, les plus récemment utilisés d’abord. Un onglet au travail, qui pose une question, à l’écran ou avec un minuteur propre à l’agent en attente n’est jamais arrêté.",
   "settings.stopAgentTabsIdle": "Arrêter les onglets d’agent inutilisés depuis",
   "settings.stopAgentTabsIdleHelp": "Arrête un onglet d’agent que personne n’a regardé, dans lequel personne n’a tapé et dont rien n’est venu depuis ce délai. Il reprend sa conversation quand vous l’affichez ou quand un prompt planifié arrive à échéance.",
   "settings.stopAgentTabsHours": "{n} h",

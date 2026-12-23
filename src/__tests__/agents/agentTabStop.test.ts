@@ -114,6 +114,7 @@ describe("stopBlockers", () => {
     ["recent", tab(), quiet({ lastUsedAt: NOW - RECENT_USE_GRACE_MS + 1000 })],
     ["subagents", tab(), quiet({ runningSubagents: 2 })],
     ["markup", tab(), quiet({ markupAsk: true })],
+    ["timer", tab(), quiet({ pendingTimer: true })],
     ["no_conversation", tab(), quiet({ resumePinned: false })],
     ["auto_continue", tab({ autoContinue: true }), quiet({ continueNeedsScreen: true })],
   ] as const)("the moment: %s", (blocker, t, s) => {

@@ -66,8 +66,9 @@ see `lantern`) and **Classic**, the look from before Lantern.
   limit acts only while the system also reports memory pressure. Its label
   dims with a pause mark; showing it resumes its conversation, and so does a
   scheduled prompt or opening it on the phone.
-  Tabs at work, asking a question or on screen are never stopped, nor tabs of
-  CLIs that cannot resume their own conversation. After a restart only the
+  Tabs at work, asking a question or on screen are never stopped, nor tabs
+  with a timer of the agent's own pending, nor tabs of CLIs that cannot
+  resume their own conversation. After a restart only the
   most recently used come back running, up to the first limit. Set any of the
   three to Off.
 - **Shell scrollback** sets how many lines each shell keeps (agent tabs keep a

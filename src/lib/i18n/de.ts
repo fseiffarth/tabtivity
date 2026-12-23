@@ -2347,7 +2347,7 @@ export const dict: Dict = {
   "settings.sleepTabsMinutes": "{n} Min.",
   "settings.stopAgentTabsCap": "Agenten-Tabs stoppen ab",
   "settings.stopAgentTabsCapCount": "{n} laufenden",
-  "settings.stopAgentTabsCapHelp": "Laufen mehr Agenten-Tabs als hier angegeben, werden die am längsten nicht genutzten gestoppt: Der Tab bleibt, sein Agentenprozess endet, und die Unterhaltung wird fortgesetzt, sobald du den Tab wieder anzeigst. Nach einem Neustart kommen nur so viele laufend zurück, die zuletzt genutzten zuerst. Arbeitende, fragende oder sichtbare Tabs werden nie gestoppt.",
+  "settings.stopAgentTabsCapHelp": "Laufen mehr Agenten-Tabs als hier angegeben, werden die am längsten nicht genutzten gestoppt: Der Tab bleibt, sein Agentenprozess endet, und die Unterhaltung wird fortgesetzt, sobald du den Tab wieder anzeigst. Nach einem Neustart kommen nur so viele laufend zurück, die zuletzt genutzten zuerst. Arbeitende, fragende oder sichtbare Tabs und solche mit einem ausstehenden eigenen Timer des Agenten werden nie gestoppt.",
   "settings.stopAgentTabsIdle": "Agenten-Tabs stoppen nach Nichtnutzung von",
   "settings.stopAgentTabsIdleHelp": "Stoppt einen Agenten-Tab, den so lange niemand angesehen, beschrieben oder von dem niemand etwas gehört hat. Er setzt seine Unterhaltung fort, sobald du ihn anzeigst oder ein geplanter Prompt fällig ist.",
   "settings.stopAgentTabsHours": "{n} Std.",

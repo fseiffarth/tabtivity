@@ -4323,6 +4323,31 @@ unchanged; the new agents are additive.
   - [ ] ❌ Doesn't work on Windows
   - [ ] ✅ Works on macOS
   - [ ] ❌ Doesn't work on macOS
+- [ ] 🖐️ Manual test — a Claude timer outlives the idle sweep: set Settings →
+  Stop agent tabs unused for to 30 minutes, ask a Claude tab to remind
+  you with its own timer (CronCreate or ScheduleWakeup) later than that, and
+  switch to another tab. The tab stays running (no pause mark) past the limit
+  and the timer fires. After it has fired, the tab may be stopped again.
+  - [ ] ✅ Works on Linux (X11)
+  - [ ] ❌ Doesn't work on Linux (X11)
+  - [ ] ✅ Works on Linux (Wayland)
+  - [ ] ❌ Doesn't work on Linux (Wayland)
+  - [ ] ✅ Works on Windows
+  - [ ] ❌ Doesn't work on Windows
+  - [ ] ✅ Works on macOS
+  - [ ] ❌ Doesn't work on macOS
+- [ ] 🖐️ Manual test — a Vibe `/loop` outlives the idle sweep: with Stop agent
+  tabs unused for at 30 minutes, start a `/loop` in a Vibe tab with an interval
+  longer than that and switch to another tab. The tab stays running (no pause
+  mark) past the limit and the loop fires.
+  - [ ] ✅ Works on Linux (X11)
+  - [ ] ❌ Doesn't work on Linux (X11)
+  - [ ] ✅ Works on Linux (Wayland)
+  - [ ] ❌ Doesn't work on Linux (Wayland)
+  - [ ] ✅ Works on Windows
+  - [ ] ❌ Doesn't work on Windows
+  - [ ] ✅ Works on macOS
+  - [ ] ❌ Doesn't work on macOS
 - [ ] 🖐️ Manual test — header Models dropdown, runtime on another machine
   (`.hostBlock`): with its tunnel down the runtime's block reads "Not
   connected" (or why: the machine is not connected, another account listens)

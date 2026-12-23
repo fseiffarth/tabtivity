@@ -36,6 +36,7 @@ const GiB = 1024 ** 3;
 let pinned: (sessionId: string) => boolean;
 let freeBytes: number;
 let alive: string[];
+let timer: (sessionId: string) => Promise<boolean>;
 
 function agent(n: number, over: Partial<TabEntry> = {}): TabEntry {
   return {
@@ -79,12 +80,15 @@ beforeEach(() => {
   pinned = () => true;
   freeBytes = 32 * GiB;
   alive = [];
+  timer = () => Promise.resolve(false);
   vi.mocked(invoke).mockReset();
   vi.mocked(invoke).mockImplementation((command: string, args?: unknown) => {
     const a = (args ?? {}) as Record<string, string>;
     switch (command) {
       case "agent_tab_resume_pinned":
         return Promise.resolve(pinned(a.sessionId));
+      case "agent_tab_pending_timer":
+        return timer(a.sessionId);
       case "agent_tab_transcript":
         return Promise.resolve({ available: true, runningAgents: 0, entries: [] });
       case "markups_list":
@@ -153,6 +157,48 @@ describe("the sweep", () => {
     render(<AgentTabStopHost />);
     await run(65_000);
     expect(stoppedKeys()).toEqual(["agent-2"]);
+  });
+
+  it.each([
+    ["idle time", { stop_agent_tabs_cap: 0, stop_agent_tabs_idle_min: 120, stop_agent_tabs_min_free_mb: 0 }],
+    ["cap", { stop_agent_tabs_cap: 1, stop_agent_tabs_idle_min: 0, stop_agent_tabs_min_free_mb: 0 }],
+    ["low memory", { stop_agent_tabs_cap: 0, stop_agent_tabs_idle_min: 0, stop_agent_tabs_min_free_mb: 4096 }],
+  ])("keeps a tab with a pending timer running: %s", async (_name, triggers) => {
+    settings(triggers);
+    freeBytes = 1 * GiB;
+    setTabs([agent(1, { lastUsedAt: NOW - 5 * HOUR }), agent(2, { lastUsedAt: NOW - 3 * HOUR })]);
+    timer = (id) => Promise.resolve(id.endsWith("1"));
+    render(<AgentTabStopHost />);
+    await run(65_000);
+    expect(stoppedKeys()).toEqual(["agent-2"]);
+    expect(invoke).toHaveBeenCalledWith("agent_tab_pending_timer", {
+      agent: "claude",
+      projectId: SCOPE,
+      sessionId: "00000000-0000-4000-8000-000000000001",
+    });
+  });
+
+  it("keeps a tab whose timer question fails", async () => {
+    settings({ stop_agent_tabs_cap: 0, stop_agent_tabs_idle_min: 120, stop_agent_tabs_min_free_mb: 0 });
+    setTabs([agent(1, { lastUsedAt: NOW - 5 * HOUR })]);
+    timer = () => Promise.reject(new Error("unknown command"));
+    render(<AgentTabStopHost />);
+    await run(65_000);
+    expect(stoppedKeys()).toEqual([]);
+  });
+
+  it.each(["codex", "vibe", "muse"])("asks about %s's own timers too", async (cmd) => {
+    settings({ stop_agent_tabs_cap: 0, stop_agent_tabs_idle_min: 120, stop_agent_tabs_min_free_mb: 0 });
+    setTabs([1, 2].map((n) => agent(n, { cmd, lastUsedAt: NOW - 5 * HOUR })));
+    timer = (id) => Promise.resolve(id.endsWith("1"));
+    render(<AgentTabStopHost />);
+    await run(65_000);
+    expect(stoppedKeys()).toEqual(["agent-2"]);
+    expect(invoke).toHaveBeenCalledWith("agent_tab_pending_timer", {
+      agent: cmd,
+      projectId: SCOPE,
+      sessionId: "00000000-0000-4000-8000-000000000001",
+    });
   });
 
   it("leaves a Gemini tab and a tab with a decision open", async () => {

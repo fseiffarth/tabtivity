@@ -105,7 +105,18 @@ async function finalChecks(a: Agent): Promise<FinalStopChecks> {
       () => true,
     );
   }
-  return { resumePinned, runningSubagents, markupAsk };
+  // A CLI's own timers live only in its process (the backend answers `false`
+  // for one without any). Not asked when the stop is already ruled out; a
+  // failed call is not known to be timer-free.
+  let pendingTimer = false;
+  if (runningSubagents === 0 && !markupAsk) {
+    pendingTimer = await invoke<boolean>("agent_tab_pending_timer", {
+      agent: a.tab.cmd,
+      projectId,
+      sessionId: a.tab.sessionId ?? "",
+    }).catch(() => true);
+  }
+  return { resumePinned, runningSubagents, markupAsk, pendingTimer };
 }
 
 /**

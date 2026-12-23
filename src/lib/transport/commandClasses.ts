@@ -115,6 +115,7 @@ export const COMMAND_CLASS_ROWS: readonly (readonly [string, CommandClass])[] = 
   ["agent_transcript_unwatch", "core"],
   ["agent_tab_undo_clear", "core"],
   ["agent_tab_resume_pinned", "core"],
+  ["agent_tab_pending_timer", "core"],
   ["agent_tab_chats", "core"],
   ["agent_tab_resume_chat", "core"],
   ["agent_tab_move_session", "core"],

@@ -2346,7 +2346,7 @@ export const dict: Dict = {
   "settings.sleepTabsMinutes": "{n} min",
   "settings.stopAgentTabsCap": "Ferma le schede agente oltre",
   "settings.stopAgentTabsCapCount": "{n} in esecuzione",
-  "settings.stopAgentTabsCapHelp": "Con più schede agente in esecuzione di così, vengono fermate quelle usate meno di recente: la scheda resta, il suo processo agente termina e la conversazione riprende quando mostri di nuovo la scheda. Dopo un riavvio tornano in esecuzione solo queste, prima le più usate di recente. Le schede al lavoro, che fanno una domanda o sullo schermo non vengono mai fermate.",
+  "settings.stopAgentTabsCapHelp": "Con più schede agente in esecuzione di così, vengono fermate quelle usate meno di recente: la scheda resta, il suo processo agente termina e la conversazione riprende quando mostri di nuovo la scheda. Dopo un riavvio tornano in esecuzione solo queste, prima le più usate di recente. Le schede al lavoro, che fanno una domanda, sullo schermo o con un timer proprio dell’agente in sospeso non vengono mai fermate.",
   "settings.stopAgentTabsIdle": "Ferma le schede agente inutilizzate per",
   "settings.stopAgentTabsIdleHelp": "Ferma una scheda agente che nessuno ha guardato, in cui nessuno ha scritto e da cui non è arrivato nulla per questo tempo. Riprende la conversazione quando la mostri o quando scade un prompt pianificato.",
   "settings.stopAgentTabsHours": "{n} h",

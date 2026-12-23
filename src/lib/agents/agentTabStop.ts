@@ -112,6 +112,7 @@ export type StopBlocker =
   // final-candidate checks (one IPC each)
   | "subagents"
   | "markup"
+  | "timer"
   | "no_conversation";
 
 /** The tab fields the guards read. */
@@ -207,6 +208,9 @@ export interface StopSignals {
   runningSubagents?: number;
   /** A markup question of the tab is open. */
   markupAsk?: boolean;
+  /** The backend: the CLI has a timer of its own pending, or it could not
+   *  tell. A stop would cancel it. */
+  pendingTimer?: boolean;
   /** The backend: a respawn resumes the tab's own recorded conversation. */
   resumePinned?: boolean;
   /** The tab's auto-continue needs its live screen now: armed off a notice
@@ -232,6 +236,7 @@ export function stopBlockers(tab: StopTab, place: StopPlace, signals: StopSignal
   if (signals.lastUsedAt !== undefined && now - signals.lastUsedAt < RECENT_USE_GRACE_MS) out.push("recent");
   if ((signals.runningSubagents ?? 0) > 0) out.push("subagents");
   if (signals.markupAsk) out.push("markup");
+  if (signals.pendingTimer) out.push("timer");
   if (signals.resumePinned === false) out.push("no_conversation");
   if (signals.continueNeedsScreen && !out.includes("auto_continue")) out.push("auto_continue");
   return out;

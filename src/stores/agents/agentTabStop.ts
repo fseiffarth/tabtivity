@@ -151,7 +151,7 @@ export function continueNeedsScreen(status: ContinueStatus | undefined, now: num
 }
 
 /** The answers the sweep asked the backend for, one IPC each. */
-export type FinalStopChecks = Pick<StopSignals, "runningSubagents" | "markupAsk" | "resumePinned">;
+export type FinalStopChecks = Pick<StopSignals, "runningSubagents" | "markupAsk" | "pendingTimer" | "resumePinned">;
 
 /**
  * Stop the tab when no guard holds, read again now. Returns the blockers

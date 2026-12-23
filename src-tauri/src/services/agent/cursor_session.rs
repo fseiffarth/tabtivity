@@ -772,6 +772,39 @@ pub fn folder_chats(home: &Path, directory: &str, offset: usize, limit: usize, s
     Some((chats, (at < found.len()).then_some(at)))
 }
 
+/// Whether a message of the chat the tab `uid` recorded satisfies `holds`,
+/// read only while `fresh` takes the store's last write
+/// (`agent_pending_timers`). `false` with no chat or no store yet.
+pub(crate) fn tab_message_holds(
+    home: &Path,
+    project_id: Option<&str>,
+    uid: &str,
+    fresh: impl Fn(std::time::SystemTime) -> bool,
+    holds: impl Fn(&Value) -> bool,
+) -> std::io::Result<bool> {
+    let Some(record) = recorded(project_id, uid).filter(|record| is_uuid_shaped(&record.id)) else { return Ok(false) };
+    let Some(root_dir) = HomeDir::open_existing(home, STORE) else { return Ok(false) };
+    let found = root_dir.names_capped(MAX_FOLDER_ENTRIES).into_iter().find_map(|key| {
+        let dir = root_dir.open_subdir(&key)?.open_subdir(&record.id)?;
+        dir.file(STORE_DB).filter(|file| file.exists())?;
+        Some(dir)
+    });
+    let Some(dir) = found else { return Ok(false) };
+    let path = dir.path().join(STORE_DB);
+    let mut wal = path.clone().into_os_string();
+    wal.push("-wal");
+    let written = [path, wal.into()].iter().filter_map(|file| std::fs::metadata(file).ok()?.modified().ok()).max();
+    if !written.is_some_and(fresh) {
+        return Ok(false);
+    }
+    let chat = Chat { id: record.id, dir, created: 0, updated: 0, conversation: true };
+    let failed = || std::io::Error::other("unreadable chat store");
+    let mut store = Store::open(&chat).ok_or_else(failed)?;
+    // A chat before its first message has no root.
+    let Some(root) = root(&mut store) else { return Ok(false) };
+    Ok(root.messages.iter().any(|id| store.json(id, Take::NoTools).is_some_and(|message| holds(&message))))
+}
+
 /// The chat the tab `uid` in `directory` is in by its record: see [`tab_chat`].
 pub fn recorded_tab_session(home: &Path, directory: &str, project_id: Option<&str>, uid: &str) -> Option<String> {
     let record = recorded(project_id, uid)?;

@@ -2346,7 +2346,7 @@ export const dict: Dict = {
   "settings.sleepTabsMinutes": "{n} min",
   "settings.stopAgentTabsCap": "Detener pestañas de agente a partir de",
   "settings.stopAgentTabsCapCount": "{n} en marcha",
-  "settings.stopAgentTabsCapHelp": "Con más pestañas de agente en marcha que esto, se detienen las usadas hace más tiempo: la pestaña se queda, su proceso de agente termina y la conversación se reanuda al volver a mostrarla. Tras un reinicio solo vuelven en marcha estas, primero las usadas más recientemente. Nunca se detienen pestañas trabajando, preguntando o en pantalla.",
+  "settings.stopAgentTabsCapHelp": "Con más pestañas de agente en marcha que esto, se detienen las usadas hace más tiempo: la pestaña se queda, su proceso de agente termina y la conversación se reanuda al volver a mostrarla. Tras un reinicio solo vuelven en marcha estas, primero las usadas más recientemente. Nunca se detienen pestañas trabajando, preguntando, en pantalla o con un temporizador propio del agente pendiente.",
   "settings.stopAgentTabsIdle": "Detener pestañas de agente sin uso durante",
   "settings.stopAgentTabsIdleHelp": "Detiene una pestaña de agente que nadie ha mirado, en la que nadie ha escrito ni de la que se ha sabido nada durante este tiempo. Reanuda su conversación al mostrarla o cuando vence un prompt programado.",
   "settings.stopAgentTabsHours": "{n} h",
