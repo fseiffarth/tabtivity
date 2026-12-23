@@ -61,7 +61,6 @@
   "src/components/files/GitHistory.tsx": 2022,
   "src/components/files/ProjectFilesView.tsx": 3525,
   "src/components/header/MachinesIndicator.tsx": 3133,
-  "src/components/layout/AppShell.tsx": 1705,
   "src/components/layout/CenterPanel.tsx": 1846,
   "src/components/layout/DetachedCenterPanel.tsx": 2289,
   "src/components/layout/SettingsPanel.tsx": 2553,

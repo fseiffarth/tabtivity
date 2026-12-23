@@ -157,7 +157,7 @@ const ACTIVITY_EVENTS = ["pointerdown", "keydown", "input", "touchstart", "touch
 
 /**
  * The launch curtain, and the same one the desktop app draws while its settings
- * and project reads are in flight (`AppShell`'s `StartupSplash`): the Tabtivity
+ * and project reads are in flight (the desktop's `StartupSplash`): the Tabtivity
  * mark inside two counter-rotating orbit rings. It stood in as a `✦` glyph,
  * which is the one screen a phone reliably sees on every cold open — every cold
  * open asks for the PIN or fingerprint first, and re-authenticates from scratch

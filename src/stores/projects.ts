@@ -607,7 +607,7 @@ async function autoConnectWorker(projectId: string, host: ComputeHost): Promise<
 }
 
 /**
- * Silently retry a background pooled connection the AppShell reconciler found
+ * Silently retry a background pooled connection the `useRemoteStatusReconcile` poll found
  * dead (`remote_connected_targets` no longer lists it — the ssh child exited on
  * its own: a keepalive kill after a dropped VPN/network, a laptop sleep, or an
  * HPC job's long queue wait past `ControlPersist`). Without this, a project the

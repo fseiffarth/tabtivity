@@ -981,7 +981,7 @@ export interface Settings {
    *  replayable from the gear menu / Settings. */
   tour_completed?: boolean;
   /** Where the main window was when Tabtivity last ran, so it reopens on the same
-   *  monitor in the same place. Written by the debounced save in `AppShell`;
+   *  monitor in the same place. Written by the debounced save in `useMainWindowEvents`;
    *  consumed by the backend at startup, never rendered. */
   window_state?: WindowState;
   [key: string]: unknown;
