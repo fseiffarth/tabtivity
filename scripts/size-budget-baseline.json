@@ -59,7 +59,6 @@
   "src/components/embed/pdf/usePdfMarkup.ts": 2268,
   "src/components/files/FileTree.tsx": 4302,
   "src/components/files/GitHistory.tsx": 2022,
-  "src/components/files/ProjectFilesView.tsx": 3525,
   "src/components/header/MachinesIndicator.tsx": 3133,
   "src/components/layout/CenterPanel.tsx": 1846,
   "src/components/layout/DetachedCenterPanel.tsx": 2289,
