@@ -5,7 +5,8 @@
 //! `reset --hard` deletes the tracked files the incoming commit dropped; the `git clean`
 //! that un-blocks a refused fast-forward removes untracked files outright; a confirmed
 //! initial pairing overwrites the colliding mirror files it warned about; and a manual
-//! byte-sync pull overwrites a mirror file that had unsynced local edits.
+//! byte-sync pull overwrites a mirror file that had unsynced local edits, or one never
+//! synced that differs from the host's.
 //!
 //! Each of those is deliberate, and all but the last are recoverable — but none of them
 //! *said* anything, so from the user's chair a local file simply vanished, usually

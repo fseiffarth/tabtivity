@@ -31,6 +31,9 @@ use crate::services::sftp;
 use crate::tauri_host::Ctx;
 use app_core::CoreCtx;
 
+mod local_edits;
+use local_edits::unsynced_local_edits;
+
 /// The mirror copy's metadata when it is a regular file, by lstat: a link (at
 /// the file or a folder above it), a special file, a missing file and an error
 /// are all `None`, so a planted link never reads as the file it replaced.
@@ -1322,7 +1325,8 @@ pub struct SyncTransferPreview {
     /// replaced rather than created).
     pub overwrites: usize,
     /// Receiving-side paths whose current content would be **lost**: for a pull,
-    /// mirror files edited since the last sync; for a forced push, host files that
+    /// mirror files edited since the last sync, or never synced and not the
+    /// host's bytes; for a forced push, host files that
     /// moved since the last sync. Capped at [`PREVIEW_NAME_CAP`] entries.
     pub destructive: Vec<String>,
     /// The full count behind `destructive` (which is only the shown prefix).
@@ -1595,10 +1599,9 @@ async fn preview_pull(
         .iter()
         .filter(|f| mirror_local_path(project_id, &f.rel).is_file())
         .count();
-    let rels: Vec<String> = files.iter().map(|f| f.rel.clone()).collect();
     // The same rule `pull_subtree` files a local-loss warning for, asked *before*
     // the transfer instead of reported after it.
-    let doomed = unsynced_local_edits(project_id, manifest, &rels).await;
+    let doomed = unsynced_local_edits(sftp, root, project_id, manifest, &files).await;
     Ok(SyncTransferPreview {
         files: files.len(),
         bytes,
@@ -1986,49 +1989,6 @@ pub async fn sync_diff(
 
 // ── Internals ──────────────────────────────────────────────────────────────
 
-/// The paths, among `rels`, whose mirror copy holds edits that exist **nowhere else**,
-/// and which the pull about to run will therefore overwrite and lose (#28q).
-///
-/// A pull is the one byte-sync operation that destroys something: it writes the host's
-/// bytes over the mirror's, including the per-file and whole-project pull actions that
-/// resolve amber by choosing the host. Which reads as bringing things
-/// in step, and is also, silently, choosing the host and discarding the local edit. The
-/// auto-sync engine never does this (it skips an amber file rather than pick a winner);
-/// only the manual commands do, and only because the user asked. So: not blocked, but
-/// no longer silent.
-///
-/// A path qualifies only when we can be sure there was something to lose: it has a
-/// recorded base (byte-sync has synced it before — so the base is a real "as of" mark,
-/// not a zeroed default), its mirror file is still there (a pull that *creates* a file
-/// destroys nothing), and its current size/mtime differ from that base. That is the same
-/// local-divergence rule the file tree already paints amber, so the warning names
-/// exactly the files the user was already being shown as locally changed.
-async fn unsynced_local_edits(
-    project_id: &str,
-    manifest: &SyncManifestState,
-    rels: &[String],
-) -> Vec<String> {
-    let mirror = remote_sync::mirror_dir(project_id);
-    let mut guard = manifest.lock().await;
-    let m = ensure_loaded(&mut guard, project_id);
-    rels.iter()
-        .filter(|rel| {
-            let Some(entry) = m.get(rel.as_str()) else {
-                return false; // never synced → no base to have diverged from
-            };
-            if !entry.ever_synced() {
-                return false;
-            }
-            let Some(meta) = mirror_file_meta(&mirror, rel) else {
-                return false; // no mirror file → the pull only creates
-            };
-            let (_, local_changed) = remote_sync::divergence(entry, None, Some(local_meta(&meta)));
-            local_changed
-        })
-        .cloned()
-        .collect()
-}
-
 /// File the warning for the local edits a pull just overwrote. Called with the list
 /// captured *before* the transfer — afterwards the evidence is, by definition, gone.
 fn warn_overwritten(project_id: &str, op: &str, paths: Vec<String>) {
@@ -2127,8 +2087,8 @@ async fn pull_subtree(
     // mirror's. Name the local edits that destroys before either of them runs — after the
     // transfer the evidence is gone (rsync's fast path in particular leaves nothing to
     // compare a base against).
-    let rels: Vec<String> = files.iter().map(|f| f.rel.clone()).collect();
-    let doomed = unsynced_local_edits(project_id, manifest, &rels).await;
+    let root = target.spec.remote_path.as_str();
+    let doomed = unsynced_local_edits(sftp, root, project_id, manifest, &files).await;
     warn_overwritten(project_id, "Pull from the host", doomed);
 
     // rsync fast-path for a directory pull: transfer the bytes in one shot, then
@@ -2159,7 +2119,7 @@ async fn pull_subtree(
     };
     // The remote half of each file runs a few at a time (`sync_pool`); the
     // recording below takes the outcomes one by one, in file order.
-    let (files, root, mirror) = (&files, target.spec.remote_path.as_str(), &mirror_root);
+    let (files, mirror) = (&files, &mirror_root);
     let (transfers, mut landed) = sync_pool::run_ordered(
         files.len(),
         sync_pool::Limits::TRANSFERS,
@@ -2489,8 +2449,10 @@ mod tests {
 
         let pull = body("async fn pull_subtree(");
         let warned = pull.find("warn_overwritten(project_id, \"Pull from the host\", doomed)").expect("a pull files the edits it overwrites");
-        let doomed = pull.find("unsynced_local_edits(project_id, manifest, &rels)").expect("the edits are collected first");
+        let collect = "unsynced_local_edits(sftp, root, project_id, manifest, &files)";
+        let doomed = pull.find(collect).expect("the edits are collected first");
         assert!(doomed < warned, "collected before the write");
+        assert!(body("async fn preview_pull(").contains(collect), "the preview names what the pull files");
         for write in ["try_rsync_pull(", "pull_file("] {
             if let Some(at) = pull.find(write) {
                 assert!(warned < at, "{write} runs after the record, not before");

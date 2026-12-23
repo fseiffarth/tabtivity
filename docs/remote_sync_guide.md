@@ -31,7 +31,7 @@ Two independent engines keep them in step. They **split the tree by git**:
 | Reads `.gitignore`? | yes (it is git) | **no** |
 | Trigger | mirror `.git` watcher (800 ms debounce) + a 12 s host poll | mirror watcher (1.5 s debounce) + a 25 s host re-stat, for auto-marked paths only |
 | Conflict policy | fast-forward only; a real divergence is reported, never auto-resolved | safe direction only; a file changed on both sides is skipped and painted orange |
-| Deletes locally? | yes — a fast-forward/checkout/reset drops the tracked files the incoming commit no longer has; each is logged (`local_loss.json`) and raised by the *Files changed on your local copy* dialog | never in the background; a manual pull over a locally edited file is confirmed first and then logged |
+| Deletes locally? | yes — a fast-forward/checkout/reset drops the tracked files the incoming commit no longer has; each is logged (`local_loss.json`) and raised by the *Files changed on your local copy* dialog | never in the background; a manual pull over a locally edited or never-synced file is confirmed first and then logged |
 
 The one rule that makes the two safe together: `sync_auto::drop_tracked` and
 `commands::sync::drop_lockstep_tracked` subtract the tracked set from every
@@ -191,7 +191,12 @@ sits orange until you finish the deletion from the diverged list (its
 Every manual pull or push is priced first (`sync_transfer_preview`) and asks
 (`SyncConfirmDialog`) with direction, scope, file count, size, how many files
 land on an existing one, and **by name** the receiving-side files whose content
-exists nowhere else. "Not now" is always available.
+exists nowhere else. For a pull those are the mirror files edited since their
+base, and the ones never synced that differ from the host's copy (the mirror
+gained a file of the same name on its own). With no base to judge by, a
+never-synced file is compared as the status pass compares (2.2): the same size
+and at most 1 MiB is read on both sides, and identical bytes are not listed; a
+larger file of the same size is listed unread. "Not now" is always available.
 
 **Pull** (`sync_pull`, *Sync all* in the Remote tree): host bytes over the
 mirror's. For a folder, rsync is used when both ends run rsync 3.0 or later
@@ -207,8 +212,8 @@ or foreign rsync refusing a flag included) falls back to SFTP. The SFTP path
 gives each mirror copy the host file's permission bits through the umask (what
 rsync gives a new file), so a host `0755` script stays executable; with no host
 mode it keeps the mirror copy's own. Never a setuid/setgid/sticky bit, from
-either side. Locally edited
-files it overwrites are logged. A manual pull takes files of any size: SFTP
+either side. The local
+files the preview names as lost are logged. A manual pull takes files of any size: SFTP
 reads one within the 64 MiB RAM cap whole and streams a larger one in 256 KiB
 chunks into the staged mirror file (`remote_sync::pull_file_any_size`), refused
 if it grows past its listed size or the host sends nothing for 120 s. They used

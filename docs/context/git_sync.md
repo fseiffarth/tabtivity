@@ -22,7 +22,8 @@ the *why*.
   because it happens during background passes nobody triggered. Each site now files a
   warning that `LocalLossDialog` raises. The exception that is **not** recoverable, and is
   labelled as such: a confirmed manual pull overwriting a mirror file that held
-  unsynced local edits (resolving amber by choosing the host). The one opt-in break with
+  unsynced local edits (resolving amber by choosing the host), or one never synced
+  that differs from the host's copy. The one opt-in break with
   "never picks a winner" is the orange view's **take the newer copy** switch
   (`services::sync_take_newer`): it lets the engine resolve a both-sides-changed file on
   an auto path by mtime, the one place byte-sync trusts the two clocks, so it is off by
