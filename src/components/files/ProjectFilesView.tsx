@@ -1,5 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ProjectFilesPane,
   useBoxRoots,
@@ -18,8 +17,9 @@ import { GitView } from "./ProjectFilesGit";
 import { useProjectGitActions } from "./useProjectGitActions";
 import { useProjectGitBar, useProjectGitFollow } from "./useProjectGitBar";
 import { ProjectFilesHeader, useProjectHeader, useProjectMobileAccess } from "./ProjectFilesHeader";
+import { ProjectFilesViewStrip } from "./ProjectFilesViewStrip";
+import { ProjectFilesActions } from "./ProjectFilesActions";
 import { logoutRemote, useProjectsStore } from "../../stores/projects";
-import { ContextMenuPortal } from "../common/ContextMenuPortal";
 import { useWindowsStore } from "../../stores/windows";
 import { useWorkspaceCaps } from "../../lib/workspaceCaps";
 import type { FilesPanelView, ProjectEntry } from "../../types";
@@ -40,18 +40,14 @@ import { useProjectRemarksStore } from "../../stores/projectRemarks";
 import { RemarksPane } from "./RemarksPane";
 import { DevTodoView, useDevTodoAvailable } from "./DevTodoView";
 import { availableSidePanelViews, sidePanelViewAvailable, type SidePanelViewGates } from "./sidePanelViews";
-import { SideViewKey } from "./SideViewKey";
-import { sidePanelBadgeOf, withBadgeWord } from "./SidePanelViewBadge";
 import { useSidePanelCountsStore } from "../../stores/sidePanelCounts";
 import { useActivityStore } from "../../stores/activity";
-import { CheckIcon, GearIcon, RefreshIcon, SearchIcon } from "../common/icons/Icon";
-import { PlusIcon } from "../common/icons/Icon";
+import { GearIcon } from "../common/icons/Icon";
 import { isHostPinned } from "../../lib/projectTabHost";
 import { setBarSolo, useBarHidden } from "../../lib/projects/barHidden";
 import { useBoxSliceStore } from "../../stores/boxSlice";
 import { useTabArchive } from "../../stores/tabArchive";
 import { TabArchiveList } from "../tabs/TabArchiveList";
-import { isServerClient } from "../../lib/transport/linkState";
 
 type View = FilesPanelView;
 
@@ -373,13 +369,6 @@ function ProjectFilesViewBody({
   const sliceBoxId = useBoxSliceStore((s) => s.sliceBoxId);
   const soloAvailable = !activeBox && !!project && !sliceBoxId;
 
-  const openInOsBrowser = () => {
-    if (!projectDir) return;
-    const sub = folder.replace(/^\/+|\/+$/g, "");
-    const path = sub ? `${projectDir.replace(/\/+$/, "")}/${sub}` : projectDir;
-    invoke("open_in_file_manager", { path }).catch((e) => console.error("open_in_file_manager", e));
-  };
-
   // OS file drop → copy into the project, prompting on collisions. Confined to a
   // single project (a box scope has no single destination root). The whole
   // container is the drop zone, so a drop outside the files view lands at the
@@ -468,107 +457,21 @@ function ProjectFilesViewBody({
     />
   ) : null;
 
-  // The Files view's actions, at the right end of its one toolbar row (the
-  // tree draws the row: breadcrumb and folder total on its left), in the dock
-  // as in the Files tab. The search fold and ↻ act on the tree, which is only
-  // mounted in this view; the + menu (import, open in the file manager, the
-  // Downloads section) acts on the browsed folder. Same chrome as every other
-  // toolbar button — see `toolbar-btn`.
-  const plusMenuHasRows = importDrop.canImport || (!!projectDir && !hostPinned) || (!activeBox && !!projectDir);
   const filesActions = (
-    <>
-      <button
-        type="button"
-        className={`toolbar-btn toolbar-btn--sm toolbar-btn--icon${searchOpen ? " active" : ""}`}
-        aria-pressed={searchOpen}
-        aria-expanded={searchOpen}
-        data-steering-search-toggle
-        onClick={() => setSearchOpen((v) => !v)}
-        title={searchOpen ? t("fileTree.hideSearch") : t("fileTree.showSearch")}
-        aria-label={searchOpen ? t("fileTree.hideSearch") : t("fileTree.showSearch")}
-      >
-        <SearchIcon />
-      </button>
-      <button
-        type="button"
-        className="toolbar-btn toolbar-btn--sm toolbar-btn--icon"
-        onClick={() => setRefreshNonce((n) => n + 1)}
-        title={t("fileTree.refreshTitle")}
-        aria-label={t("common.refresh")}
-      >
-        <RefreshIcon />
-      </button>
-      {plusMenuHasRows && (
-        <button
-          type="button"
-          className="toolbar-btn toolbar-btn--sm toolbar-btn--icon"
-          aria-haspopup="menu"
-          aria-expanded={importMenu !== null}
-          onClick={(e) => {
-            const r = e.currentTarget.getBoundingClientRect();
-            setImportMenu(importMenu ? null : { x: r.left, y: r.bottom + 2 });
-          }}
-          title={t("projectFilesView.plusTitle")}
-          aria-label={t("projectFilesView.plusTitle")}
-        >
-          <PlusIcon />
-        </button>
-      )}
-      {importMenu && (
-        <ContextMenuPortal
-          x={importMenu.x}
-          y={importMenu.y}
-          onClose={() => setImportMenu(null)}
-          keepBelow
-        >
-          {importDrop.canImport && (
-            <>
-              <button
-                onClick={() => {
-                  setImportMenu(null);
-                  void importDrop.importViaDialog();
-                }}
-              >
-                {t("projectFilesView.importFiles")}
-              </button>
-              <button
-                onClick={() => {
-                  setImportMenu(null);
-                  void importDrop.importFolderViaDialog();
-                }}
-              >
-                {t("projectFilesView.importFolder")}
-              </button>
-            </>
-          )}
-          {projectDir && !hostPinned && !isServerClient() && (
-            <button
-              onClick={() => {
-                setImportMenu(null);
-                openInOsBrowser();
-              }}
-            >
-              {t("projectFilesView.openInFileManagerTitle")}
-            </button>
-          )}
-          {!activeBox && projectDir && (
-            <button
-              role="menuitemcheckbox"
-              aria-checked={showDownloads}
-              className="project-menu-check"
-              title={t("projectFilesView.showDownloadsTitle")}
-              onClick={() => {
-                setImportMenu(null);
-                setShowDownloads(!showDownloads);
-              }}
-            >
-              <span className="project-menu-check-slot">{showDownloads && <CheckIcon />}</span>
-              {t("projectFilesView.showDownloads")}
-            </button>
-          )}
-        </ContextMenuPortal>
-      )}
-    </>
+    <ProjectFilesActions
+      projectDir={projectDir}
+      folder={folder}
+      activeBox={activeBox}
+      hostPinned={hostPinned}
+      importDrop={importDrop}
+      searchOpen={searchOpen}
+      setSearchOpen={setSearchOpen}
+      setRefreshNonce={setRefreshNonce}
+      importMenu={importMenu}
+      setImportMenu={setImportMenu}
+      showDownloads={showDownloads}
+      setShowDownloads={setShowDownloads}
+    />
   );
 
   const viewButtons = availableSidePanelViews(viewGates);
@@ -656,60 +559,19 @@ function ProjectFilesViewBody({
           its label. A view's actions are not here: each view has at most one
           toolbar row of its own (the Files view's is the tree's breadcrumb
           row, `filesActions` at its end). */}
-      {!railViewSwitcher && <div className="side-panel-toolbars">
-      <div className="side-panel-toolbar side-panel-views">
-        {viewButtons.map(({ view: v, labelKey, group, Icon }, i) => {
-          const count = viewCount(v);
-          const badge = sidePanelBadgeOf(v, {
-            counts: { diverged: count, sessions: count, jobs: count },
-            gitFlag: gitPendingColor,
-            agentsDecision,
-          });
-          const baseTitle =
-            v === "orange"
-              ? t("projectFilesView.divergedFilesTitle", { count })
-              : v === "sessions"
-                ? t("projectFilesView.persistentSessionsTitle", { count })
-                : v === "archive"
-                  ? t("tabArchive.viewTitle", { count: archivedTabs.length })
-                  : v === "jobs"
-                    ? t("projectFilesView.slurmJobsTitle", { count })
-                    : t(labelKey);
-          const title = v === "git" || v === "agents" ? withBadgeWord(baseTitle, badge, t) : baseTitle;
-          return (
-            <Fragment key={v}>
-              {i > 0 && viewButtons[i - 1].group !== group && (
-                <span className="sp-strip-gap" role="separator" aria-orientation="vertical" />
-              )}
-              <button
-                className={`toolbar-btn toolbar-btn--sm toolbar-btn--tab${view === v ? " active" : ""}${badge?.kind === "dot" ? " toolbar-btn--flagged" : ""}`}
-                aria-pressed={view === v}
-                data-view={v}
-                data-view-group={group}
-                onClick={() => setView(v)}
-                title={title}
-                aria-label={title}
-              >
-                <Icon />
-                <span className="toolbar-btn-label">{t(labelKey)}</span>
-                <SideViewKey n={i} />
-                {badge?.kind === "count" && <span className="side-panel-orange-count">{badge.value}</span>}
-                {badge?.kind === "dot" && (
-                  <span
-                    className="toolbar-btn-flag"
-                    style={{ backgroundColor: badge.color }}
-                    aria-hidden="true"
-                  />
-                )}
-              </button>
-            </Fragment>
-          );
-        })}
-        {/* The compact (docked) viewer has no header row: the project's
-            settings ride at the end of the view strip there instead. */}
-        {compact && settingsButton}
-      </div>
-      </div>}
+      {!railViewSwitcher && (
+        <ProjectFilesViewStrip
+          viewButtons={viewButtons}
+          viewCount={viewCount}
+          view={view}
+          setView={setView}
+          archivedCount={archivedTabs.length}
+          gitPendingColor={gitPendingColor}
+          agentsDecision={agentsDecision}
+          compact={compact}
+          settingsButton={settingsButton}
+        />
+      )}
 
       {/* The workspace clock. A workspace expiry does not merely delete "some
           data" — for a project whose root lives in one it deletes the host tree,
