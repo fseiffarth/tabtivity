@@ -844,15 +844,16 @@ fn write_script_replaces_a_changed_script_and_never_the_file_being_read() {
 fn write_script_leaves_an_unchanged_script_alone() {
     let dir = tempfile::tempdir().unwrap();
     let script = dir.path().join("shim");
+    let writes = || super::durability::steps_under(dir.path()).len();
     super::write_script(&script, b"same").unwrap();
-    let before = file_identity(&script);
+    let before = writes();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o644)).unwrap();
     }
     super::write_script(&script, b"same").unwrap();
-    assert_eq!(file_identity(&script), before);
+    assert_eq!(writes(), before);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
