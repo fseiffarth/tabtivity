@@ -242,9 +242,10 @@ export async function undoTabClear(projectId: string, tmuxSession: string): Prom
   }
   const tab = scheduleTargetTab(scope.id, tmuxSession);
   if (!tab) return { status: "error", code: "tab_not_found", message: "Tab not found" };
-  const result = await undoAgentClear(scope.id, tab);
+  const result = await undoAgentClear(scope.id, tab, () => !mobileScope(scope.id));
   switch (result) {
     case "undone": return { status: "seen" };
+    case "closed": return { status: "error", code: "project_ineligible", message: "Project is not enabled for Mobile access" };
     case "nothing_to_undo": return { status: "error", code: "nothing_to_undo", message: "There is no cleared conversation to bring back" };
     case "remote_tab": return { status: "error", code: "remote_tab", message: "The tab runs on a remote host" };
     default: return { status: "error", code: "tab_not_ready", message: "The tab is not ready for input on the desktop" };

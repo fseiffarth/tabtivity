@@ -14,6 +14,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(), emit: vi.fn() }));
 
 import { MobileBridgeHost } from "../../components/mobile/MobileBridgeHost";
+import { registerScheduledAgentInput } from "../../lib/agents/scheduledAgentInput";
 import { useProjectsStore } from "../../stores/projects";
 import { useVpnStatusStore } from "../../stores/remote/vpn/vpnStatus";
 import { useSettingsStore } from "../../stores/settings";
@@ -219,6 +220,41 @@ describe("Mobile bridge — a project request that is still reading", () => {
     it("stops the agent with the project left on", async () => {
       expect(await during("git_worktree_list", move, nothing)).toMatchObject({ status: "error", code: "move_failed" });
       expect(called("local_tmux_kill")).toHaveLength(1);
+    });
+  });
+
+  describe("the undo of a clear", () => {
+    const typed: string[] = [];
+    let unregister = nothing;
+    const undo = (key: string) => ({ type: "undo_clear", ...at(key) });
+    beforeEach(() => {
+      typed.length = 0;
+      answers.agent_tab_undo_clear = { kind: "type", command: "/resume c-old" };
+      const write = vi.mocked(invoke).getMockImplementation()!;
+      vi.mocked(invoke).mockImplementation((command: string, args?: unknown) => {
+        if (command === "pty_write") typed.push(new TextDecoder().decode((args as { data: Uint8Array }).data));
+        return write(command, args as never);
+      });
+      unregister = registerScheduledAgentInput("target-claude", {
+        ptyId: "p:claude", ready: () => true, bracketedPaste: () => false, agent: "claude", recordAuthorizedInput: vi.fn(), noteInput: vi.fn(),
+      });
+    });
+    afterEach(() => unregister());
+
+    it("types nothing once the project is off", async () => {
+      expect(await during("agent_tab_undo_clear", undo("claude"), off)).toMatchObject(REFUSED);
+      expect(typed).toEqual([]);
+    });
+
+    it("types the resume with the project left on", async () => {
+      expect(await during("agent_tab_undo_clear", undo("claude"), nothing)).toEqual({ status: "seen" });
+      expect(typed.join("")).toContain("/resume c-old");
+    });
+
+    it("finishes for Codex, whose saved record the plan has already moved", async () => {
+      answers.agent_tab_undo_clear = { kind: "relaunch" };
+      expect(await during("agent_tab_undo_clear", undo("codex"), off)).toEqual({ status: "seen" });
+      expect(made).toHaveBeenCalledTimes(1);
     });
   });
 });
