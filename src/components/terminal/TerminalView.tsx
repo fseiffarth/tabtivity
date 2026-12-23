@@ -56,6 +56,7 @@ import { bufferRows } from "../../../mobile-web/src/terminal/subagentInput";
 import { asleepPty, killAsleepPty, parkPty, takeAsleepPty } from "../../lib/terminal/sleepingPtys";
 import { terminalSpawnKey, terminalViewKind } from "../../lib/terminal/terminalSpawn";
 import type { LoginTarget } from "../../lib/remote/loginTarget";
+import { useTerminalLinkRouting } from "./useTerminalLinkRouting";
 import { useTerminalNotices } from "./useTerminalNotices";
 import type { HostRuntimeSpawn, TerminalViewProps } from "./terminalViewProps";
 import { AGENT_FONT_KEY, AGENT_ZOOM_EVENT, DEFAULT_FONT_SIZE, clampFontSize, readAgentFontSize, sweepXtermElements, terminalTheme } from "./terminalViewLook";
@@ -68,8 +69,6 @@ import { terminalChordFor, zoomFor, type ShortcutMap } from "../../lib/shortcuts
 import { copyableSelection, installMouseModeGuard, joinedSelectionText } from "../../lib/terminal/terminalSelection";
 import { keySelectHighlight, keySelectRange, keySelectStep, scrollToShow, startKeySelect, type KeySelectState } from "../../lib/terminal/keyboardSelect";
 import { findSignInDone, findSignInRequest, findWrappedUrls, type SignInRequest } from "../../lib/terminal/terminalUrls";
-import { isAppLink, parseAppLink } from "../../lib/navigation/appLinks";
-import { openAppLink } from "../layout/openAppLink";
 import { openPathLink, revealInSidePanel, sidePanelRevealOf } from "../../lib/terminal/pathLinks";
 import { registerPathLinkProvider } from "../../lib/terminal/pathLinkProvider";
 import { usePathLinkContext } from "../../lib/terminal/usePathLinkContext";
@@ -77,10 +76,10 @@ import { relativePathWithin } from "../../lib/paths";
 import { hintPictureOf, PathLinkHint, type PathLinkHover } from "./PathLinkHint";
 import { SIGN_IN_CARD_CLASS, TerminalSignInCard, TerminalSignInDoneCard } from "./TerminalSignInCard";
 import { SERVER_CHIPS_CLASS, TerminalServerChips } from "./TerminalServerChips";
-import { DEFAULT_PHONE_PORT, isLoopbackServerHost, localPageUrl, forwardedUrl, withoutOwnServers, type ServerUrl } from "../../lib/terminal/serverUrls";
+import { DEFAULT_PHONE_PORT, localPageUrl, forwardedUrl, withoutOwnServers, type ServerUrl } from "../../lib/terminal/serverUrls";
 import { watchServers } from "../../lib/terminal/serverWatch";
-import { routeLink, tabLocality, type LinkRoute } from "../../lib/terminal/linkRoute";
-import { forwardAndOpen, hostLabelOf, projectForwardRows } from "../../lib/remote/portForward";
+import { routeLink } from "../../lib/terminal/linkRoute";
+import { projectForwardRows } from "../../lib/remote/portForward";
 import { usePortForwardStore } from "../../stores/remote/portForwards";
 import { TerminalPromptStrip } from "./TerminalPromptStrip";
 import { TerminalReaderView } from "./TerminalReaderView";
@@ -104,7 +103,6 @@ import { TerminalAgentsEmptyCard, agentsEmptyDismissed, dismissAgentsEmpty } fro
 import { buildScaffoldFillPrompt } from "../../lib/projects/scaffold";
 import { TerminalVersionCard } from "./TerminalVersionCard";
 import { UntestedTag } from "../common/UntestedTag";
-import { useDialogs } from "../common/PromptDialogs";
 import { noteTypedClear, useAgentClearUndoStore } from "../../stores/agents/agentClearUndo";
 import { noteTypedLine, screenAtCursor } from "../../lib/agents/typedClear";
 import { isSessionCommand } from "../../lib/agents/prompt/chart";
@@ -114,7 +112,7 @@ import { MOBILE_HOST_KEY, envName } from "../../lib/brand";
 import { noteCheckpointKey } from "../../lib/agents/checkpoints";
 import { useCheckpointsStore } from "../../stores/agents/checkpoints";
 import type { AssistantLaunch } from "../../lib/assistant";
-import { openExternalUrl, openShownUrl } from "../../lib/externalLinks";
+import { openShownUrl } from "../../lib/externalLinks";
 
 // Hoisted to module scope: keystroke input fires this on every key, so we reuse
 // one encoder rather than allocating a `new TextEncoder()` per keystroke. The
@@ -286,106 +284,8 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
   // The AI switch: an agent pane says, the whole time AI is off, that what is
   // typed does not reach it (the backend drops it, `pty_write`).
   const aiOff = useAiOff();
-  // A clicked link never opens straight away: the user confirms the exact URL
-  // first (`openExternalUrl`, the app-wide ask), since anything a program
-  // prints can be a link.
-  const { dialogs, confirmAction } = useDialogs();
-
-  // Where this tab's program runs, from its explicit props and its project —
-  // never from the cwd. A loopback link or server chip means the tab's own
-  // loopback: forwarded for a remote host, refused for a container, opened as
-  // is for a local tab (`lib/terminal/linkRoute`).
-  // The two facts locality needs, as scalars. Selecting the whole entry
-  // re-rendered every terminal of a project — hidden ones included — whenever
-  // an unrelated field of it moved, and each project switch flips `status` on
-  // two entries. `null` = no such project; the worker ids ride as one string.
-  const projectRemote = useProjectsStore((s) => {
-    const entry = projectId ? s.projects.find((p) => p.id === projectId) : undefined;
-    return entry ? !!entry.remote : null;
-  });
-  const projectWorkerIds = useProjectsStore((s) => {
-    const entry = projectId ? s.projects.find((p) => p.id === projectId) : undefined;
-    return (entry?.compute_hosts ?? []).map((h) => h.id).join("\n");
-  });
-  const locality = tabLocality({
-    projectId,
-    localOnly,
-    sandbox,
-    remoteHostId,
-    login: !!login,
-    hostSession,
-    project:
-      projectRemote === null
-        ? null
-        : { remote: projectRemote, workerIds: projectWorkerIds ? projectWorkerIds.split("\n") : [] },
-  });
-  const localityRef = useRef(locality);
-  localityRef.current = locality;
-  const toast = (text: string) => useProjectsStore.setState({ switchToast: text });
-  // Forward a remote server (confirmed once per session, naming both ends) and
-  // open it in the system browser. Read through a ref by the link handlers.
-  const forwardServerRef = useRef<(forward: Extract<LinkRoute, { forward: unknown }>["forward"], open: boolean, viaLink?: boolean) => Promise<number | null>>(
-    () => Promise.resolve(null),
-  );
-  forwardServerRef.current = (forward, open, viaLink = false) => {
-    const projectEntry = projectId
-      ? useProjectsStore.getState().projects.find((p) => p.id === projectId)
-      : undefined;
-    const hostLabel = hostLabelOf(projectEntry, forward.hostId);
-    const loopback = isLoopbackServerHost(forward.remoteHost);
-    return forwardAndOpen({
-      target: { projectId: forward.projectId, hostId: forward.hostId, remoteHost: forward.remoteHost, remotePort: forward.remotePort },
-      page: forward,
-      tabUid: id,
-      open,
-      notify: toast,
-      onForwarded: () => void usePortForwardStore.getState().refresh(),
-      confirm: () =>
-        confirmAction({
-          title: (
-            <>
-              {t("portForward.confirm.title")}
-              <UntestedTag id="remote.portForward" />
-              {viaLink && <UntestedTag id="terminal.remoteLoopbackLink" />}
-            </>
-          ),
-          body: (
-            <>
-              {loopback
-                ? t("portForward.confirm.bodyLoopback", { port: forward.remotePort, host: hostLabel })
-                : t("portForward.confirm.bodyNamed", { port: forward.remotePort, remoteHost: forward.remoteHost, host: hostLabel })}
-              <span style={{ display: "block", marginTop: 8 }}>{t("portForward.confirm.note")}</span>
-            </>
-          ),
-          confirmLabel: t("portForward.confirm.confirm"),
-        }),
-    });
-  };
-  // One entry for every clicked link: the OAuth-style confirmation for an
-  // ordinary page, the forward for a remote tab's own server, a message where
-  // a container's loopback cannot be reached yet.
-  const openLinkRef = useRef<(url: string) => Promise<void>>(() => Promise.resolve());
-  openLinkRef.current = async (url) => {
-    if (isAppLink(url)) {
-      const target = parseAppLink(url);
-      try {
-        if (!target || !await openAppLink(target)) toast(t("appLink.unavailable"));
-      } catch {
-        toast(t("appLink.unavailable"));
-      }
-      return;
-    }
-    const route = routeLink(url, localityRef.current);
-    if (route === "unsupported") {
-      toast(t("terminal.remoteLoopback.unsupported"));
-      return;
-    }
-    if (route !== "external") {
-      await forwardServerRef.current(route.forward, true, true);
-      return;
-    }
-    await openExternalUrl(url, t("terminal.openLink.body"));
-  };
+  // `dialogs` holds the questions a link asks (forward this port?).
+  const { dialogs, locality, localityRef, toast, forwardServerRef, openLinkRef } = useTerminalLinkRouting({ id, t, projectId, localOnly, sandbox, remoteHostId, login, hostSession });
 
   // The local servers the program printed (`watchServers`), and the ones whose
   // chip the user closed.
