@@ -272,15 +272,23 @@ async fn create_headless(
     project_id: &str,
     request: &CreateTabRequest,
 ) -> (StatusCode, Json<serde_json::Value>) {
+    let state_dir = &state.config.state_dir;
+    let agents = headless::agents(state_dir, &host_key(state), &*state.spawner.installed);
+    let assistant = if request.assistant.is_some() { assistant_choices(state).await } else { Vec::new() };
+    // What the phone may start is asked after the waits (the window's, the
+    // assistant's options), so a switch turned off during them counts.
+    if matches!(request.kind, CreateTabKind::Shell) && !phone_shells(state, phone) {
+        return api_error(StatusCode::FORBIDDEN, "shells_off");
+    }
+    if let Err(error) = still_reached(state, phone, &request.project_id, None) {
+        return error;
+    }
     let Ok(snapshot) = catalog(state, phone) else {
         return api_error(StatusCode::SERVICE_UNAVAILABLE, "catalog_unavailable");
     };
     let Some(project) = snapshot.project(project_id) else {
         return api_error(StatusCode::NOT_FOUND, "project_not_found");
     };
-    let state_dir = &state.config.state_dir;
-    let agents = headless::agents(state_dir, &host_key(state), &*state.spawner.installed);
-    let assistant = if request.assistant.is_some() { assistant_choices(state).await } else { Vec::new() };
     let created = headless::create_tab(state_dir, &host_key(state), project, request, &agents, &assistant, &state.spawner.launch).await;
     match created {
         Ok(created) => {
@@ -531,6 +539,9 @@ pub(super) async fn reopen_tab(
     )
     .await;
     if desktop_down(&response) {
+        if let Err(error) = still_reached(&state, &phone, &project.raw_id, None) {
+            return error;
+        }
         // No window: the owner reopens what it closed (headless owner plan,
         // H3) and starts it detached, as its create does.
         let reopened = headless::reopen_tab(&state.config.state_dir, project, request.closed_id.as_deref(), &state.spawner.launch).await;

@@ -230,6 +230,17 @@ or restart (the keychain; a terminal connect asks `shell_tabs` again too,
 before and after its command is made). Once the write has begun it runs to its
 end.
 
+The window is such a wait: one that took a request and hangs is waited for up to
+10 s and more (`DesktopRequest::response_timeout`), and the host then acts in
+its place. Every such no-window arm that writes or reads a scope calls
+`host::still_reached` first: the phone is still paired and still reaches the
+scope (and the tab), else the refusal a request arriving now would get (`404
+tab_not_found` / `project_not_found`, `401`, `503`). The board and the calendar
+ask `section_guard` again, desktop pictures their switch too, a create
+`shells_off`. A new no-window arm does the same. An answered markup question asks
+the scope's switch (`markup_scope_open`); the phone's place on the list is then
+checked when the prompt it made is claimed (`phone_origin::reaches`).
+
 ## Writing the list
 
 - `set_project_mobile_access` / `set_box_mobile_access` take

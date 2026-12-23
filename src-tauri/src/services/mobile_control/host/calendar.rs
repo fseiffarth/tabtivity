@@ -138,6 +138,9 @@ pub(super) async fn calendar_mutate(
     )
     .await;
     if desktop_down(&response) {
+        if let Err(error) = section_guard(&headers, &state, "calendar") {
+            return error;
+        }
         // No window: the write is one CAS transaction on `calendar.json`
         // (headless owner plan, H3); a CalDAV-backed calendar still needs
         // the window, which pushes from the write.

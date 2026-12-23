@@ -550,6 +550,31 @@ fn catalog(state: &HostState, phone: &Phone) -> Result<Catalog, (StatusCode, Jso
     catalog_unfiltered(state).map(|catalog| catalog.for_device(phone.device_id(), shells))
 }
 
+/// Asked again once the window was waited for and did not answer (up to
+/// `DesktopRequest::response_timeout`), right before the host acts or reads in
+/// its place: `phone` is still paired and still reaches the scope `raw_id`,
+/// and in it the tab on `tmux_session` when the route names one. `Err` is what
+/// the route answers a request that arrives now.
+fn still_reached(
+    state: &HostState,
+    phone: &Phone,
+    raw_id: &str,
+    tmux_session: Option<&str>,
+) -> Result<(), (StatusCode, Json<serde_json::Value>)> {
+    if !state.auth.lock_ok().devices().iter().any(|device| device.id == phone.device_id()) {
+        return Err(api_error(StatusCode::UNAUTHORIZED, "authentication_required"));
+    }
+    let catalog = catalog(state, phone)?;
+    let project = catalog.projects.iter().find(|project| project.raw_id == raw_id);
+    match tmux_session {
+        None if project.is_none() => Err(api_error(StatusCode::NOT_FOUND, "project_not_found")),
+        Some(name) if !project.is_some_and(|project| project.tabs.iter().any(|tab| tab.tmux_name == name)) => {
+            Err(api_error(StatusCode::NOT_FOUND, "tab_not_found"))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Whether `phone` may have shell tabs: the host-wide switch
 /// (`discovery::shells_open`) and its own (`auth::Device::shell_tabs`).
 fn phone_shells(state: &HostState, phone: &Phone) -> bool {

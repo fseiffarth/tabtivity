@@ -81,6 +81,10 @@ async fn undo_clear_headless(state: &HostState, phone: &Phone, tab_id: &str) -> 
         .await
         .ok()
         .flatten();
+    // Making the plan may take a second.
+    if let Err(error) = still_reached(state, phone, &project.raw_id, Some(&tab.tmux_name)) {
+        return error;
+    }
     match headless::apply_undo_plan(&state.config.state_dir, project, tab, plan, state.runner.clone(), &state.spawner.launch).await {
         Ok(headless::UndoOutcome::Undone) => (StatusCode::OK, Json(json!({ "undone": true, "desktop_available": state.web.on_server() }))),
         Ok(headless::UndoOutcome::NothingToUndo) => api_error(StatusCode::CONFLICT, "nothing_to_undo"),

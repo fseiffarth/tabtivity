@@ -393,6 +393,9 @@ pub(super) async fn project(
         // No window: the same rows off the state dir (headless owner plan,
         // H1b); the closed row is what the owner closed (H3).
         response if desktop_down(&response) => {
+            if let Err(error) = still_reached(&state, &phone, &project.raw_id, None) {
+                return error;
+            }
             let state_dir = &state.config.state_dir;
             let agents = headless::agents(state_dir, &host_key(&state), &*state.spawner.installed)
                 .into_iter()
@@ -721,6 +724,9 @@ pub(super) async fn activate_project(
     )
     .await;
     if desktop_down(&response) {
+        if let Err(error) = still_reached(&state, &phone, &project.raw_id, tmux_session.as_deref()) {
+            return error;
+        }
         // No window: the registry entry is marked active under the file's
         // lock, and the next window restores it open (headless owner plan,
         // H3). A box or the root console has no such status.

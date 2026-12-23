@@ -131,6 +131,9 @@ pub(super) async fn agent_transcript(
     )
     .await;
     if desktop_down(&response) {
+        if let Err(error) = still_reached(&state, &phone, &project_id, Some(&tab.tmux_name)) {
+            return error;
+        }
         // No window: the CLI's own transcript is read here, off the tab record.
         let transcript = tokio::task::spawn_blocking(move || {
             // A local model's reasoning too, as the window's bridge reads it.
@@ -297,6 +300,9 @@ async fn next_prompt_for(
             Ok(DesktopResponse::Error { code, .. }) if code == "tab_not_found" => api_error(StatusCode::NOT_FOUND, &code),
             _ => answer(NextPrompt::status(Status::Unavailable)),
         };
+    }
+    if let Err(error) = still_reached(state, phone, &project_id, Some(&tab.tmux_name)) {
+        return error;
     }
     // No window: the CLI's own transcript, read here off the tab record, and
     // the loopback Ollama run in this process.

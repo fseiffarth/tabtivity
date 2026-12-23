@@ -279,13 +279,19 @@ pub(super) async fn desktop_images(
         &desktop_socket,
         &DesktopRequest::DesktopImages {
             request_id,
-            project_id,
+            project_id: project_id.clone(),
         },
     )
     .await;
     if desktop_down(&response) {
         // No window: the folders are listed here, without the clipboard
         // (headless owner plan, H3).
+        if !desktop_images_open(&state.config.state_dir) {
+            return desktop_image_error("desktop_images_off");
+        }
+        if let Err(error) = still_reached(&state, &phone, &project_id, None) {
+            return error;
+        }
         let state_dir = state.config.state_dir.clone();
         let images = tokio::task::spawn_blocking(move || headless::desktop_images(&state_dir)).await.unwrap_or_default();
         return (StatusCode::OK, Json(json!({ "images": images, "desktop_available": state.web.on_server() })));
@@ -340,7 +346,7 @@ pub(super) async fn attach_desktop_image(
         &desktop_socket,
         &DesktopRequest::AttachDesktopImage {
             request_id,
-            project_id,
+            project_id: project_id.clone(),
             chat,
             member,
             image_id: request.image_id.clone(),
@@ -349,6 +355,12 @@ pub(super) async fn attach_desktop_image(
     .await;
     if desktop_down(&response) {
         // No window: the file is copied into the tab's drop box here.
+        if !desktop_images_open(&state.config.state_dir) {
+            return desktop_image_error("desktop_images_off");
+        }
+        if let Err(error) = still_reached(&state, &phone, &project_id, None) {
+            return error;
+        }
         let Ok(snapshot) = catalog(&state, &phone) else {
             return api_error(StatusCode::SERVICE_UNAVAILABLE, "catalog_unavailable");
         };

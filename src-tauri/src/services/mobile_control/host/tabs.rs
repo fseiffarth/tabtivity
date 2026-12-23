@@ -131,6 +131,9 @@ pub(super) async fn rename_tab(
     )
     .await;
     if desktop_down(&response) {
+        if let Err(error) = still_reached(&state, &phone, &project_id, Some(&tmux_session)) {
+            return error;
+        }
         // No window: the rename lands in the session file through the
         // workspace service, and the desktop's next sync keeps it.
         let edited = crate::services::workspace::rename_tab_in(&scope_session_file(&state, &project_id), &project_id, &tmux_session, &label);
@@ -214,6 +217,9 @@ pub(super) async fn color_tab(
     )
     .await;
     if desktop_down(&response) {
+        if let Err(error) = still_reached(&state, &phone, &project_id, Some(&tmux_session)) {
+            return error;
+        }
         let edited = crate::services::workspace::color_tab_in(&scope_session_file(&state, &project_id), &project_id, &tmux_session, color.as_deref());
         return headless_tab_edit(&state, &phone, &project_id, &tab_id, &tmux_session, edited, json!({ "color": color }));
     }
@@ -357,12 +363,18 @@ fn valid_held_id(id: &str) -> bool {
 /// phone hold for its own scheduler and pokes a window that may be opening.
 async fn held_call(
     state: &HostState,
+    phone: &Phone,
     request: DesktopRequest,
     fallback: impl FnOnce() -> Result<String, String>,
 ) -> (StatusCode, Json<serde_json::Value>) {
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
     let response = server_bridge::desktop_call(state, &desktop_socket, &request).await;
     let code = if desktop_down(&response) {
+        if let DesktopRequest::HoldPrompt { project_id, tmux_session, .. } | DesktopRequest::EditHeldPrompt { project_id, tmux_session, .. } = &request {
+            if let Err(error) = still_reached(state, phone, project_id, Some(tmux_session)) {
+                return error;
+            }
+        }
         match fallback() {
             Ok(held_id) => {
                 state.holds.hold(&held_id);
@@ -429,6 +441,7 @@ pub(super) async fn hold_prompt(
     let state_dir = state.config.state_dir.clone();
     let (status, body) = held_call(
         &state,
+        &phone,
         DesktopRequest::HoldPrompt {
             request_id,
             project_id: project_id.clone(),
@@ -481,6 +494,7 @@ pub(super) async fn edit_held_prompt(
     let state_dir = state.config.state_dir.clone();
     held_call(
         &state,
+        &phone,
         DesktopRequest::EditHeldPrompt {
             request_id,
             project_id: project_id.clone(),
@@ -752,6 +766,9 @@ pub(super) async fn order_tab(
     )
     .await;
     if desktop_down(&response) {
+        if let Err(error) = still_reached(&state, &phone, &project_id, Some(&tmux_session)) {
+            return error;
+        }
         // No window: the move lands in the session file's order, which is
         // the order the catalog publishes and the phone reconciles against.
         let edited = crate::services::workspace::reorder_tab_in(&scope_session_file(&state, &project_id), &project_id, &tmux_session, &anchor_tmux, after);
@@ -832,6 +849,9 @@ pub(super) async fn close_tab(
     )
     .await;
     if desktop_down(&response) {
+        if let Err(error) = still_reached(&state, &phone, &project_id, Some(&tmux_session)) {
+            return error;
+        }
         // No window: the tab leaves the set in the session file (an agent tab
         // is remembered for a reopen), then its session ends the way the
         // desktop's × ends a local session the tab minted — the subtree

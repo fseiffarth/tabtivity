@@ -42,6 +42,9 @@ pub(super) async fn schedules(
     )
     .await;
     if desktop_down(&response) {
+        if let Err(error) = still_reached(&state, &phone, &project_id, Some(&tab.tmux_name)) {
+            return error;
+        }
         // No window: the rows come off `agent_tasks.json`, read-only. A tab
         // the desktop never bound to a schedule target has no rows yet.
         let listed = match tab.schedule_target_id.as_deref() {
@@ -95,6 +98,9 @@ async fn schedule_mutation(
     )
     .await;
     if desktop_down(&response) {
+        if let Err(error) = still_reached(state, phone, &project_id, Some(&tab.tmux_name)) {
+            return error;
+        }
         // No window: the rule lands in `agent_tasks.json` under its lock
         // (headless owner plan, H3); the sidecar's own scheduler fires it —
         // into local tmux only, so not for a host tab.
@@ -263,6 +269,9 @@ pub(super) async fn prompts(
     )
     .await;
     if desktop_down(&response) {
+        if let Err(error) = still_reached(&state, &phone, &project_id, None) {
+            return error;
+        }
         // No window: the rows come off `agent_prompts.json`, read-only.
         return match headless::prompts(&state.config.state_dir, &project_id) {
             Ok(prompts) => (
@@ -301,6 +310,9 @@ async fn prompt_mutation(
     )
     .await;
     if desktop_down(&response) {
+        if let Err(error) = still_reached(state, phone, &project_id, None) {
+            return error;
+        }
         // No window: the prompt lands in `agent_prompts.json` under its lock;
         // a send is queued as a one-time rule the sidecar's scheduler fires
         // (headless owner plan, H3).

@@ -84,6 +84,9 @@ pub(super) async fn todo_mutate(
     )
     .await;
     if desktop_down(&response) {
+        if let Err(error) = section_guard(&headers, &state, "todo") {
+            return error;
+        }
         // No window: the board write is one CAS transaction on
         // `calendar.json` under the desktop's own rules (headless owner
         // plan, H3), answered with the board as stored.
