@@ -132,6 +132,10 @@ export interface SyncTransferPreview {
   /** Receiving-side paths whose content would be lost (capped list). */
   destructive: string[];
   destructiveTotal: number;
+  /** Pull only: those of `destructive` that were too large to compare with the
+   *  host's copy, so they may be identical to it, and how many there are in all. */
+  notCompared?: string[];
+  notComparedTotal?: number;
   /** Push only, non-forced: files that would be blocked as stale instead: the
    *  host's copy changed, appeared, or was deleted since the last sync. */
   conflicts: number;

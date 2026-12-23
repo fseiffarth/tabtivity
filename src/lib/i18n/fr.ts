@@ -9608,6 +9608,7 @@ export const dict: Dict = {
   "syncConfirm.blockedConflicts": "{count} fichier(s) modifiés sur l'hôte ne seront pas touchés — chacun vous sera soumis.",
   "syncConfirm.blockedSkipped": "{count} fichier(s) modifiés sur l'hôte ne seront pas touchés.",
   "syncConfirm.lossLocalTitle": "{count} fichier(s) locaux contiennent des modifications qui n'existent nulle part ailleurs. Elles seront perdues :",
+  "syncConfirm.lossNotCompared": "{count} fichier(s) locaux n'ont pas pu être comparés à la copie de l'hôte (trop volumineux). Ils peuvent être identiques ou contenir des modifications qui n'existent nulle part ailleurs :",
   "syncConfirm.lossHostTitle": "{count} fichier(s) de l'hôte ont changé depuis la dernière synchronisation. Ces modifications seront perdues :",
   "syncConfirm.andMore": "…et {count} de plus.",
   "syncConfirm.forceNote": "Ceci écrase l'autre côté même là où il a changé.",

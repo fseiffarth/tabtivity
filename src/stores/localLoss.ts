@@ -30,6 +30,11 @@ export interface LocalLoss {
   /** Project-relative paths (truncated; `total` carries the real count). */
   paths: string[];
   total: number;
+  /** Those of `paths` that were too large to compare with the host's copy before
+   *  a pull replaced them, so they may have been identical to it, and how many
+   *  there were in all. Absent when none was, and in an older log. */
+  notCompared?: string[];
+  notComparedTotal?: number;
   /** How to get the content back, or null when it cannot be got back. */
   recovery: string | null;
   acked: boolean;

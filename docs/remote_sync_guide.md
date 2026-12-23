@@ -196,7 +196,9 @@ base, and the ones never synced that differ from the host's copy (the mirror
 gained a file of the same name on its own). With no base to judge by, a
 never-synced file is compared as the status pass compares (2.2): the same size
 and at most 1 MiB is read on both sides, and identical bytes are not listed; a
-larger file of the same size is listed unread. "Not now" is always available.
+larger file of the same size is listed unread, apart from the others, as one that
+could not be compared (`notCompared`, in the preview and in the `local_loss`
+record): it may be identical. "Not now" is always available.
 A file an unforced push would leave alone (the host's copy changed or appeared)
 is counted as left alone, never as replaced, and where the preview cannot tell a
 blocked file from one deleted on the host the dialog says "up to" how many are

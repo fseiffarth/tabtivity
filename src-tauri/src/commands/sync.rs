@@ -1325,12 +1325,15 @@ pub struct SyncTransferPreview {
     /// replaced rather than created).
     pub overwrites: usize,
     /// Receiving-side paths whose current content would be **lost**: for a pull,
-    /// mirror files edited since the last sync, or never synced and not the
-    /// host's bytes; for a forced push, host files that
-    /// moved since the last sync. Capped at [`PREVIEW_NAME_CAP`] entries.
+    /// mirror files edited since the last sync, or never synced and not proven the
+    /// host's bytes; for a forced push, host files that moved since the last sync.
+    /// Capped at [`PREVIEW_NAME_CAP`] entries.
     pub destructive: Vec<String>,
     /// The full count behind `destructive` (which is only the shown prefix).
     pub destructive_total: usize,
+    /// Pull only: those of them that were too large to compare.
+    #[serde(flatten)]
+    pub not_compared: local_loss::NotCompared,
     /// Push only, non-forced: files that would be BLOCKED as stale and queued for
     /// per-file resolution instead of written.
     pub conflicts: usize,
@@ -1602,16 +1605,9 @@ async fn preview_pull(
     // The same rule `pull_subtree` files a local-loss warning for, asked *before*
     // the transfer instead of reported after it.
     let doomed = unsynced_local_edits(sftp, root, project_id, manifest, &files).await;
-    Ok(SyncTransferPreview {
-        files: files.len(),
-        bytes,
-        overwrites,
-        destructive_total: doomed.len(),
-        destructive: doomed.into_iter().take(PREVIEW_NAME_CAP).collect(),
-        conflicts: 0,
-        tracked,
-        exact: true,
-    })
+    let (destructive, destructive_total, not_compared) = doomed.named(PREVIEW_NAME_CAP);
+    let (files, conflicts, exact) = (files.len(), 0, true);
+    Ok(SyncTransferPreview { files, bytes, overwrites, destructive, destructive_total, not_compared, conflicts, tracked, exact })
 }
 
 /// The push half of [`sync_transfer_preview`]: walk the mirror, then re-stat the
@@ -1698,6 +1694,7 @@ async fn preview_push(
         overwrites,
         destructive_total: doomed.len(),
         destructive: doomed.into_iter().take(PREVIEW_NAME_CAP).collect(),
+        not_compared: Default::default(),
         conflicts,
         tracked,
         exact: unchecked == 0,
@@ -1991,13 +1988,13 @@ pub async fn sync_diff(
 
 /// File the warning for the local edits a pull just overwrote. Called with the list
 /// captured *before* the transfer — afterwards the evidence is, by definition, gone.
-fn warn_overwritten(project_id: &str, op: &str, paths: Vec<String>) {
+fn warn_overwritten(project_id: &str, op: &str, lost: local_loss::Lost) {
     local_loss::record_paths(
         project_id,
         local_loss::LossSource::Sync,
         local_loss::LossKind::Overwritten,
         op,
-        paths,
+        lost,
         None, // the edits were only ever in the mirror — there is nowhere to get them back from
     );
 }

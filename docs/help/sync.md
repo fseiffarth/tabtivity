@@ -66,7 +66,9 @@ Right-click a file or folder in the remote tree:
 The view header has **Auto-sync all** and **Large folders…** (a census that
 lets you exclude big trees). Auto-syncing a folder that would pull more than
 200 files or 100 MB asks first. Every manual transfer shows a confirmation with
-direction, file count, size and which files would be overwritten. A push says
+direction, file count, size and which files would be overwritten. On a pull, a
+local file never synced before that is over 1 MB and as big as the host's is
+listed as not compared: it may be identical or not. A push says
 how many files changed on the host and will be left alone: pushing from the file
 tree then asks about each one, the other buttons skip them and say how many.
 When you answer **Keep local** or **Take host**, the copy about to be replaced is

@@ -188,6 +188,24 @@ describe("SyncConfirmDialog", () => {
     });
   });
 
+  it.each([
+    ["names a file too large to compare apart from the ones that differ", { notCompared: ["big.bin"], notComparedTotal: 2 }, [
+      "1 local file(s) hold changes that are nowhere else. This will lose them:notes.txt",
+      "2 local file(s) could not be compared with the host's copy (too large). They may be identical to it, or hold changes that are nowhere else:big.bin…and 1 more.",
+    ]],
+    ["names every file as changed when none was too large", { destructiveTotal: 2 }, [
+      "2 local file(s) hold changes that are nowhere else. This will lose them:big.binnotes.txt",
+    ]],
+  ])("a pull %s", async (_, facts, boxes) => {
+    mockInvoke.mockResolvedValue({ ...PREVIEW, files: 3, overwrites: 3, destructive: ["big.bin", "notes.txt"], destructiveTotal: 3, ...facts });
+    render(<SyncConfirmDialog />);
+    act(() => {
+      void confirmSyncTransfer({ projectId: "p1", direction: "pull", relPath: "", isDir: true, label: "proj" });
+    });
+    await screen.findByText(/^\d+ file\(s\), /);
+    expect(Array.from(document.querySelectorAll(".sync-confirm-loss"), (box) => box.textContent)).toEqual(boxes);
+  });
+
   it("withdraws an open ask when the project switches", async () => {
     render(<SyncConfirmDialog />);
     let answer: Promise<boolean> = Promise.resolve(true);

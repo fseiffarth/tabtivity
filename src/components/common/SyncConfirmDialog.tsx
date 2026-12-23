@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Fragment, useEffect, useRef, useState } from "react";
 
 import { useModalFocus } from "../../hooks/useModalFocus";
-import { useT } from "../../lib/i18n";
+import { useT, type TranslationKey } from "../../lib/i18n";
 import { replacedFiles } from "../../lib/remote/divergedRows";
 import { fmtSize } from "../../lib/viewers/fileUtils";
 import { useProjectsStore } from "../../stores/projects";
@@ -427,32 +427,41 @@ function PreviewFacts({ preview, pull, asksPerFile, newFiles }: {
           })}
         </p>
       )}
-      {preview.destructiveTotal > 0 && (
-        // The load-bearing part: these files hold changes that exist on no
-        // other side, and this transfer is what ends them.
-        <div className="sync-confirm-loss">
-          <strong>
-            {t(
-              pull ? "syncConfirm.lossLocalTitle" : "syncConfirm.lossHostTitle",
-              { count: preview.destructiveTotal.toLocaleString() },
-            )}
-          </strong>
-          <ul>
-            {preview.destructive.map((rel) => (
-              <li key={rel}>{rel}</li>
-            ))}
-          </ul>
-          {preview.destructiveTotal > preview.destructive.length && (
-            <span className="sync-confirm-note">
-              {t("syncConfirm.andMore", {
-                count: (
-                  preview.destructiveTotal - preview.destructive.length
-                ).toLocaleString(),
-              })}
-            </span>
-          )}
-        </div>
-      )}
+      {/* The load-bearing part: these files hold changes that exist on no other
+          side, and this transfer is what ends them. One too large to compare is
+          named apart: it may be the host's own copy. */}
+      <LossFacts
+        title={pull ? "syncConfirm.lossLocalTitle" : "syncConfirm.lossHostTitle"}
+        names={preview.destructive.filter((rel) => !preview.notCompared?.includes(rel))}
+        total={preview.destructiveTotal - (preview.notComparedTotal ?? 0)}
+      />
+      <LossFacts
+        title="syncConfirm.lossNotCompared"
+        names={preview.notCompared ?? []}
+        total={preview.notComparedTotal ?? 0}
+      />
     </>
+  );
+}
+
+/** The files of one kind a transfer replaces for good: how many, and the first
+ *  of them by name. Nothing when there are none. */
+function LossFacts({ title, names, total }: { title: TranslationKey; names: string[]; total: number }) {
+  const t = useT();
+  if (total <= 0) return null;
+  return (
+    <div className="sync-confirm-loss">
+      <strong>{t(title, { count: total.toLocaleString() })}</strong>
+      <ul>
+        {names.map((rel) => (
+          <li key={rel}>{rel}</li>
+        ))}
+      </ul>
+      {total > names.length && (
+        <span className="sync-confirm-note">
+          {t("syncConfirm.andMore", { count: (total - names.length).toLocaleString() })}
+        </span>
+      )}
+    </div>
   );
 }

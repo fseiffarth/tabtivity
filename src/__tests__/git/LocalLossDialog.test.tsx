@@ -99,6 +99,38 @@ describe("#28q local-loss warning", () => {
     expect(screen.getByText(/cannot be recovered/i)).toBeTruthy();
   });
 
+  it("does not call a file lost that was too large to compare", async () => {
+    setLog([{ ...OVERWRITTEN, paths: ["big.bin", "notes/draft.txt"], total: 3, notCompared: ["big.bin"], notComparedTotal: 1 }]);
+    await renderFor("proj1");
+
+    // All three were overwritten; only the other two are said to be gone.
+    expect(screen.getByText(/3 files overwritten locally/i)).toBeTruthy();
+    const heading = screen.getByText(/1 local file\(s\) could not be compared with the host's copy \(too large\)/);
+    const [changed, unread] = Array.from(document.querySelectorAll(".local-loss-paths"));
+    expect(Array.from(changed.children, (li) => li.textContent)).toEqual(["notes/draft.txt", "…and 1 more"]);
+    expect(Array.from(unread.children, (li) => li.textContent)).toEqual(["big.bin"]);
+    expect(heading.compareDocumentPosition(unread) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText(/cannot be recovered/i)).toBeTruthy();
+  });
+
+  it("says nothing of unrecoverable content when no file was found to differ", async () => {
+    setLog([{ ...OVERWRITTEN, paths: ["big.bin"], total: 1, notCompared: ["big.bin"], notComparedTotal: 1 }]);
+    await renderFor("proj1");
+
+    expect(screen.getByText(/could not be compared/)).toBeTruthy();
+    expect(screen.getByText("big.bin")).toBeTruthy();
+    expect(screen.queryByText(/cannot be recovered/i)).toBeNull();
+  });
+
+  it("shows a record of an older build as before", async () => {
+    setLog([OVERWRITTEN]);
+    await renderFor("proj1");
+
+    expect(screen.getByText("notes/draft.txt")).toBeTruthy();
+    expect(screen.getByText(/cannot be recovered/i)).toBeTruthy();
+    expect(screen.queryByText(/could not be compared/)).toBeNull();
+  });
+
   it("acknowledges through the backend, so a dismissal survives a relaunch", async () => {
     setLog([DELETED, OVERWRITTEN]);
     await renderFor("proj1");

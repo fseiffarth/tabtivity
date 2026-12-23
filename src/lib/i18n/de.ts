@@ -9612,6 +9612,7 @@ export const dict: Dict = {
   "syncConfirm.blockedConflicts": "{count} auf dem Host geänderte Datei(en) bleiben unangetastet – du wirst zu jeder einzeln gefragt.",
   "syncConfirm.blockedSkipped": "{count} auf dem Host geänderte Datei(en) bleiben unangetastet.",
   "syncConfirm.lossLocalTitle": "{count} lokale Datei(en) enthalten Änderungen, die es sonst nirgends gibt. Sie gehen dabei verloren:",
+  "syncConfirm.lossNotCompared": "{count} lokale Datei(en) konnten nicht mit der Kopie auf dem Host verglichen werden (zu groß). Sie können identisch sein oder Änderungen enthalten, die es sonst nirgends gibt:",
   "syncConfirm.lossHostTitle": "{count} Datei(en) auf dem Host haben sich seit der letzten Synchronisierung geändert. Diese Änderungen gehen verloren:",
   "syncConfirm.andMore": "…und {count} weitere.",
   "syncConfirm.forceNote": "Dies überschreibt die andere Seite auch dort, wo sie sich geändert hat.",

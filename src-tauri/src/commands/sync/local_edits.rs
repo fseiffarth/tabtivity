@@ -4,7 +4,8 @@
 use futures_util::{stream, StreamExt};
 use openssh_sftp_client::Sftp;
 
-use super::{mirror_file_meta, verify_amber_identical, STAT_CONCURRENCY};
+use super::{mirror_file_meta, verify_amber_identical, CONTENT_VERIFY_MAX_BYTES, STAT_CONCURRENCY};
+use crate::services::local_loss::Lost;
 use crate::services::remote_sync::{self, ensure_loaded, local_meta, Stat, SyncEntry, SyncManifestState};
 
 /// The paths, among `files` (what the pull would write, as the host lists them),
@@ -26,14 +27,15 @@ use crate::services::remote_sync::{self, ensure_loaded, local_meta, Stat, SyncEn
 /// - with none (the mirror gained the file on its own, or it only carries a marker),
 ///   there is nothing to have diverged from, so it is compared with the host's copy as
 ///   the status pass does before it calls a pair in step ([`verify_amber_identical`]):
-///   same size, small enough to read, same bytes. Anything not proven equal counts.
+///   same size, small enough to read, same bytes. Anything not proven equal counts;
+///   one of the same size but too large to read is marked `not_compared`.
 pub(super) async fn unsynced_local_edits(
     sftp: &Sftp,
     remote_root: &str,
     project_id: &str,
     manifest: &SyncManifestState,
     files: &[remote_sync::HostFile],
-) -> Vec<String> {
+) -> Lost {
     let bases: Vec<SyncEntry> = {
         let mut guard = manifest.lock().await;
         let m = ensure_loaded(&mut guard, project_id);
@@ -58,7 +60,7 @@ async fn lost_to_a_pull<Fut: std::future::Future<Output = bool>>(
     files: &[remote_sync::HostFile],
     bases: &[SyncEntry],
     identical: impl Fn(&remote_sync::HostFile, Stat) -> Fut,
-) -> Vec<String> {
+) -> Lost {
     let mut standing = Vec::new();
     for (file, base) in files.iter().zip(bases) {
         let Some(meta) = mirror_file_meta(mirror, &file.rel) else {
@@ -73,15 +75,20 @@ async fn lost_to_a_pull<Fut: std::future::Future<Output = bool>>(
         } else {
             continue;
         };
+        // The same size says nothing; another size alone says they differ.
+        let too_large = compared.is_some() && file.size == local.0 && file.size > CONTENT_VERIFY_MAX_BYTES;
         standing.push(async move {
             let same = match compared {
                 Some(compared) => compared.await,
                 None => false,
             };
-            (!same).then(|| file.rel.clone())
+            (!same).then(|| (file.rel.clone(), too_large))
         });
     }
-    stream::iter(standing).buffered(STAT_CONCURRENCY).filter_map(std::future::ready).collect().await
+    let found: Vec<(String, bool)> =
+        stream::iter(standing).buffered(STAT_CONCURRENCY).filter_map(std::future::ready).collect().await;
+    let not_compared = found.iter().filter(|(_, too_large)| *too_large).map(|(rel, _)| rel.clone()).collect();
+    Lost { paths: found.into_iter().map(|(rel, _)| rel).collect(), not_compared }
 }
 
 #[cfg(test)]
@@ -126,7 +133,33 @@ mod tests {
         let marker = SyncEntry { selected: true, auto_sync: true, ..Default::default() };
         let bases = [SyncEntry::default(), marker, SyncEntry::default()];
         let lost = lost_to_a_pull(dir.path(), &files, &bases, |_, _| async { false }).await;
-        assert_eq!(lost, ["notes.txt", "marked.txt", "longer.txt"]);
+        assert_eq!(lost.paths, ["notes.txt", "marked.txt", "longer.txt"]);
+        assert!(lost.not_compared.is_empty(), "compared, or of another size: {lost:?}");
+    }
+
+    /// Past the read limit two files of one size are never read, so the list may
+    /// not say they differ. Another size does say so, and so does a base the
+    /// mirror copy left.
+    #[tokio::test]
+    async fn only_a_large_never_synced_file_of_the_hosts_size_is_not_compared() {
+        let dir = mirror(&[("small.txt", "mine\n")]);
+        let large = CONTENT_VERIFY_MAX_BYTES + 1;
+        for (rel, size) in [("same-size.bin", large), ("other-size.bin", large + 1), ("edited.bin", large), ("at-limit.bin", large - 1)] {
+            std::fs::File::create(dir.path().join(rel)).unwrap().set_len(size).unwrap();
+        }
+        let sized = |rel: &str, size| HostFile { size, ..on_host(rel, "") };
+        let files = [
+            on_host("small.txt", "host\n"),
+            sized("same-size.bin", large),
+            sized("other-size.bin", large),
+            sized("edited.bin", large),
+            sized("at-limit.bin", large - 1),
+        ];
+        let left = SyncEntry { local_size: 3, ..synced(&dir, "edited.bin") };
+        let bases = [SyncEntry::default(), SyncEntry::default(), SyncEntry::default(), left, SyncEntry::default()];
+        let lost = lost_to_a_pull(dir.path(), &files, &bases, |_, _| async { false }).await;
+        assert_eq!(lost.paths, ["small.txt", "same-size.bin", "other-size.bin", "edited.bin", "at-limit.bin"]);
+        assert_eq!(lost.not_compared, ["same-size.bin"]);
     }
 
     /// The pull files it in the local-loss log as it files any other unsynced
@@ -167,7 +200,7 @@ mod tests {
             }
         })
         .await;
-        assert!(lost.is_empty(), "{lost:?}");
+        assert_eq!(lost, Lost::default());
     }
 
     /// A synced file is still judged against its base alone, with no read from
@@ -181,6 +214,6 @@ mod tests {
         std::fs::remove_file(dir.path().join("deleted.txt")).unwrap();
         let files = [on_host("edited.txt", "old\n"), on_host("clean.txt", "old\n"), on_host("deleted.txt", "old\n")];
         let lost = lost_to_a_pull(dir.path(), &files, &bases, |file, _| no_read(file.rel.clone())).await;
-        assert_eq!(lost, ["edited.txt"]);
+        assert_eq!(lost, Lost::from(vec!["edited.txt".to_string()]));
     }
 }

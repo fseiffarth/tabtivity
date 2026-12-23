@@ -10026,6 +10026,7 @@ export const enSource = {
   "syncConfirm.blockedConflicts": "{count} file(s) changed on the host will be left alone — you'll be asked about each one.",
   "syncConfirm.blockedSkipped": "{count} file(s) changed on the host will be left alone.",
   "syncConfirm.lossLocalTitle": "{count} local file(s) hold changes that are nowhere else. This will lose them:",
+  "syncConfirm.lossNotCompared": "{count} local file(s) could not be compared with the host's copy (too large). They may be identical to it, or hold changes that are nowhere else:",
   "syncConfirm.lossHostTitle": "{count} host file(s) changed since the last sync. This will lose those changes:",
   "syncConfirm.andMore": "…and {count} more.",
   "syncConfirm.forceNote": "This overwrites the other side even where it has changed.",
