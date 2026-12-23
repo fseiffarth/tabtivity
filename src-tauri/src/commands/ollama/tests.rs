@@ -612,7 +612,7 @@ fn every_local_driver_needs_tools() {
 /// refusal names the agent, the model and the fix.
 #[test]
 fn a_model_without_tools_is_refused_before_a_vibe_home_is_written() {
-    let source = include_str!("../ollama.rs");
+    let source = include_str!("local_agents.rs");
     let body = &source[source.find("fn prepare_local_agent_blocking").unwrap()..];
     let refusal = body.find("no_tools_refusal(\"Mistral\"").expect("the refusal");
     assert!(body.find("model_supports_tools(&model) == Some(false)").unwrap() < refusal);

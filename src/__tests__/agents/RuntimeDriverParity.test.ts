@@ -71,7 +71,7 @@ describe("driver ids", () => {
 
   it("the backend lists the agents the frontend names, and Mistral is the vibe row", () => {
     expect(ids).toEqual(["opencode", "pi", "claude", "codex", "droid", "openclaw", "cline", "copilot"]);
-    expect((readFileSync("src-tauri/src/commands/ollama.rs", "utf8") as string)).toContain(`row("${VIBE_DRIVER_ID}", "Mistral (vibe)"`);
+    expect((readFileSync("src-tauri/src/commands/ollama/local_agents.rs", "utf8") as string)).toContain(`row("${VIBE_DRIVER_ID}", "Mistral (vibe)"`);
     for (const id of [...CUT_ONLY_DRIVERS, ...CUT_VERIFIED_DRIVERS]) expect([...ids, VIBE_DRIVER_ID]).toContain(id);
   });
 
