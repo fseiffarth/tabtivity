@@ -188,3 +188,12 @@ the *why*.
   a fast-forward, or a forced reset writes the dest's ref; a dest-ahead branch
   under a plain reconcile is the *other* leg's fast-forward, and blocking it
   reported a red "left alone" for every worktree that was merely ahead.
+
+## Files git tracks nowhere (threat gap 194)
+
+- `merge` and `checkout` treat an *ignored* file as expendable and replace
+  it with exit 0. Lockstep runs both with `--no-overwrite-ignore`
+  (`git_peer/overwrite_guard.rs`), so an ignored file in the way blocks like
+  an untracked one and takes the same path: identical content is adopted,
+  anything else is named and offered for Back up and replace. `reset --hard`
+  has no such flag; the check before it looks for the files itself.

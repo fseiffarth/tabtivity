@@ -3,7 +3,7 @@ use super::*;
 use crate::test_util::git_output;
 
 /// Returns true when `git` is on PATH; probe tests skip gracefully otherwise.
-fn git_available() -> bool {
+pub(super) fn git_available() -> bool {
     crate::paths::command_no_window("git")
         .arg("--version")
         .output()
@@ -756,7 +756,7 @@ fn deleted_between_names_only_what_a_move_removes() {
 
 /// The blocked `merge --ff-only` and its stderr, against a real git.
 fn try_ff(peer: &Peer, sha: &str) -> (bool, String) {
-    let o = peer.run(&["merge", "--ff-only", sha]).expect("merge");
+    let o = fast_forward(peer, sha).expect("merge");
     (
         o.status.success(),
         String::from_utf8_lossy(&o.stderr).to_string(),

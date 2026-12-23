@@ -27,7 +27,9 @@
 //!
 //! 1. `git merge --ff-only <sha>` **refuses** to overwrite an untracked working-tree
 //!    file — *even when its bytes are identical* to the incoming blob (D1/D2).
-//! 2. `git reset --hard <sha>` **silently clobbers** that same file (D3).
+//! 2. `git reset --hard <sha>` **silently clobbers** that same file (D3) — and so do
+//!    `merge` and `checkout` when it is *ignored*, unless told otherwise: every such
+//!    move goes through [`overwrite_guard`].
 //!
 //! (1) is why a file byte-synced ahead of its commit wedges the fast-forward that
 //! would have delivered it — recovered by [`retry_ff_clearing_identical`], which only
@@ -54,7 +56,7 @@ use std::time::Duration;
 
 use notify::{RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
-use app_core::CoreCtx;
+use app_core::{sync::LockExt, CoreCtx};
 use tokio::sync::{mpsc, Notify};
 use tokio::time::MissedTickBehavior;
 
@@ -66,6 +68,9 @@ use crate::services::remote_sync::{self, mirror_dir, mirror_local_path, SyncMani
 use crate::services::sftp;
 use crate::services::ssh_exec;
 use crate::services::sync_auto::AutoSyncState;
+
+mod overwrite_guard;
+use overwrite_guard::*;
 
 /// Host re-probe cadence while connected (the local side is caught near-instantly by
 /// the `.git` watcher). A remote CLI checkout is picked up within this window.
@@ -727,15 +732,6 @@ fn overwrite_list(stderr: &str, marker: &str) -> Vec<String> {
         out.push(unquote_git_path(trimmed.trim_end()));
     }
     out
-}
-
-/// The paths git names in
-/// `error: The following untracked working tree files would be overwritten by merge:`
-/// — the real cause of most blocked fast-forwards (#28p D1/D2), and the input to the
-/// identical-content retry. The list is TAB-indented and terminated by git's
-/// "Please move or remove them…" line. Pure.
-pub fn parse_untracked_overwrite_paths(stderr: &str) -> Vec<String> {
-    overwrite_list(stderr, "untracked working tree files would be overwritten")
 }
 
 /// The paths git names in
@@ -1959,7 +1955,7 @@ async fn transfer_and_apply(
             RefAction::FastForwardDest => {
                 if is_head {
                     // Checked-out branch: move ref + working tree, refusing on a dirty tree.
-                    match dst_peer.run(&["merge", "--ff-only", &src_ref.sha]) {
+                    match fast_forward(&dst_peer, &src_ref.sha) {
                         Ok(o) if o.status.success() => result.applied += 1,
                         Ok(o) => {
                             // Usually NOT "uncommitted changes": git also refuses when an
@@ -1984,30 +1980,9 @@ async fn transfer_and_apply(
                                     // #28q: the identical files came back byte-for-byte (the ff
                                     // wrote the same blob), so only the residue ones lost
                                     // anything — their older byte-synced copy, replaced by the
-                                    // committed content. Report those, and only when the mirror
-                                    // is the side that was cleaned.
-                                    if !to_remote {
-                                        let replaced: Vec<String> = cleared
-                                            .iter()
-                                            .filter(|p| residue.contains(*p))
-                                            .cloned()
-                                            .collect();
-                                        local_loss::record_paths(
-                                            project_id,
-                                            local_loss::LossSource::Git,
-                                            local_loss::LossKind::Overwritten,
-                                            "fast-forward from the host (replaced a stale \
-                                             byte-synced copy)",
-                                            replaced,
-                                            Some(
-                                                "The file now holds the host's committed content. \
-                                                 The copy that was replaced was an older \
-                                                 byte-synced version of the same file and was \
-                                                 never committed anywhere."
-                                                    .to_string(),
-                                            ),
-                                        );
-                                    }
+                                    // committed content. Report those, on either side.
+                                    let replaced = cleared.into_iter().filter(|p| residue.contains(p)).collect();
+                                    record_replaced_residue(project_id, to_remote, replaced);
                                     forget_synced_paths(manifest, project_id, &colliding).await;
                                     // #28r: tracked edits byte-identical to the incoming
                                     // commit were staged and absorbed. Nothing was lost
@@ -2016,25 +1991,10 @@ async fn transfer_and_apply(
                                     result.applied += 1;
                                 }
                                 FfRetry::ClearedButFailed(cleared) => {
-                                    // The files were removed to clear the way and the ff then
-                                    // failed anyway: the mirror is now short every one of them,
-                                    // with nothing having rewritten them. Loudest case we have.
-                                    if !to_remote {
-                                        local_loss::record_paths(
-                                            project_id,
-                                            local_loss::LossSource::Git,
-                                            local_loss::LossKind::Deleted,
-                                            "fast-forward from the host (cleared blocking \
-                                             untracked files, then failed)",
-                                            cleared,
-                                            Some(format!(
-                                                "The content is in git on the mirror — restore a \
-                                                 file with:  git -C {} show {}:<path> > <path>",
-                                                mirror_dir(project_id).display(),
-                                                &src_ref.sha[..src_ref.sha.len().min(12)]
-                                            )),
-                                        );
-                                    }
+                                    // Loudest case we have: files removed, and nothing rewrote them.
+                                    let mirror = mirror_dir(project_id).to_string_lossy().to_string();
+                                    let root = if to_remote { spec.remote_path.as_str() } else { mirror.as_str() };
+                                    record_cleared_for_nothing(project_id, to_remote, root, &src_ref.sha, cleared);
                                     result.blocked = Some(blocked_detail(&src_ref.name, &stderr));
                                 }
                                 FfRetry::Refused => {
@@ -2282,7 +2242,7 @@ fn retry_ff_clearing_identical(
         // itself and can never widen into a pathspec that removes more than it names.
         let _ = dst_peer.run(&["clean", "-f", "-x", "--", &format!(":(literal){p}")]);
     }
-    match dst_peer.run(&["merge", "--ff-only", src_sha]) {
+    match fast_forward(dst_peer, src_sha) {
         Ok(o) if o.status.success() => FfRetry::Cleared(paths),
         other => {
             // Nothing the tracked pass staged is wanted without the fast-forward: put
@@ -2542,7 +2502,7 @@ fn stage_identical(peer: &Peer, target_sha: &str, paths: &[String]) -> Result<()
     if paths.is_empty() {
         return Ok(());
     }
-    if git_over_paths(peer, &["add"], paths, true).is_none() {
+    if git_over_paths(peer, &["add", "-f"], paths, true).is_none() {
         unstage(peer, paths);
         return Err(paths.to_vec());
     }
@@ -2654,64 +2614,12 @@ fn literal_pathspecs(paths: &[String]) -> Vec<String> {
     paths.iter().map(|p| format!(":(literal){p}")).collect()
 }
 
-/// Move the untracked files `paths` on `peer` aside into a `git stash` entry (they are
-/// then a git object there: `git show <stash>^3:<path>` brings one back), so the
-/// fast-forward they block can write the committed version. Only paths git still
-/// lists as untracked and not ignored are touched (an ignored file never blocks a
-/// merge, and a stash pathspec matching nothing fails). `Ok(None)`: none is left.
-/// `Ok(Some((stash_sha, stashed)))` on success; `Err` names what git said, and then
-/// nothing was moved — `stash push` removes the files only after it has saved them.
-fn stash_untracked_blockers(
-    peer: &Peer,
-    branch: &str,
-    paths: &[String],
-) -> Result<Option<(String, Vec<String>)>, String> {
-    if paths.is_empty() {
-        return Ok(None);
-    }
-    let specs = literal_pathspecs(paths);
-    let mut ls: Vec<&str> = vec!["ls-files", "--others", "--exclude-standard", "-z", "--"];
-    ls.extend(specs.iter().map(String::as_str));
-    let listed = peer
-        .stdout(&ls)
-        .ok_or("git could not list the untracked files there. Nothing was moved; retry.")?;
-    let wanted: HashSet<&str> = paths.iter().map(String::as_str).collect();
-    let mut still: Vec<String> = nul_paths(&listed).filter(|p| wanted.contains(p.as_str())).collect();
-    if still.is_empty() {
-        return Ok(None);
-    }
-    still.sort();
-    still.dedup();
-
-    let before = peer.answer(&["rev-parse", "-q", "--verify", "refs/stash"]);
-    let message = format!(
-        "{}: untracked files moved aside so '{branch}' could fast-forward",
-        crate::app_name!()
-    );
-    let still_specs = literal_pathspecs(&still);
-    let mut push: Vec<&str> = vec!["stash", "push", "--include-untracked", "-m", &message, "--"];
-    push.extend(still_specs.iter().map(String::as_str));
-    let out = peer.run(&push).map_err(|e| format!("git stash failed: {e}"))?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        let first = stderr
-            .lines()
-            .map(str::trim)
-            .find(|l| !l.is_empty())
-            .unwrap_or("no message");
-        return Err(format!("git stash refused, nothing was moved: {first}"));
-    }
-    match peer.answer(&["rev-parse", "-q", "--verify", "refs/stash"]) {
-        Some(after) if Some(&after) != before.as_ref() => Ok(Some((after, still))),
-        _ => Err("git stash reported success but made no stash entry; check the files by hand.".to_string()),
-    }
-}
-
 /// **Back up and replace**: stash the untracked files the state's [`UntrackedBlock`]
 /// names on the side that holds them ([`stash_untracked_blockers`]), then run a forced
-/// pass so the blocked fast-forward lands. Only reachable from that state, whose files
-/// the UI has named; the stash keeps every byte, and the move is filed in
-/// `local_loss` with the command that restores a file. `Err` when nothing was moved.
+/// pass so the blocked fast-forward lands (or the blocked checkout again). Only
+/// reachable from that state, whose files the UI has named; the stash keeps every byte,
+/// and the move is filed in `local_loss` with the command that restores a file. `Err`
+/// when nothing was moved.
 pub async fn replace_untracked(
     op: crate::services::sync_op::SyncOp,
     pool: &RemotePoolState,
@@ -2726,7 +2634,8 @@ pub async fn replace_untracked(
         if !connected(&pool, &id).await {
             return Err("Not connected to the remote host".to_string());
         }
-        let Some(block) = load_state(&id).untracked_block else {
+        let state = load_state(&id);
+        let Some(block) = state.untracked_block else {
             return Err("No untracked files are blocking git sync any more.".to_string());
         };
         let _paused = crate::services::sync_auto::pause(&auto, &id).await;
@@ -2736,25 +2645,15 @@ pub async fn replace_untracked(
             Peer::Local(mirror_dir(&id))
         };
         if let Some((stash, moved)) = stash_untracked_blockers(&peer, &block.branch, &block.paths)? {
-            let short = &stash[..stash.len().min(12)];
-            let (kind, where_) = if block.on_host {
-                (local_loss::LossKind::OverwrittenOnHost, "on the host")
-            } else {
-                (local_loss::LossKind::Overwritten, "in the local copy")
-            };
-            local_loss::record_paths(
-                &id,
-                local_loss::LossSource::Git,
-                kind,
-                "Back up and replace (untracked files blocking git sync)",
-                moved.clone(),
-                Some(format!(
-                    "Nothing was deleted: the old files are in git stash {short} {where_}. \
-                     Get one back with:  git show {short}^3:<path>"
-                )),
-            );
+            record_moved_aside(&id, block.on_host, &stash, moved.clone());
             // Tracked from here on: byte-sync no longer owns them (`drop_tracked`).
             forget_synced_paths(&manifest, &id, &moved).await;
+        }
+        // The files blocked a replayed checkout, not a fast-forward: no pass repeats
+        // that by itself (`head_mismatch` only reports), so it is run again here.
+        let (here, there) = (probe(&Peer::Local(mirror_dir(&id))), probe(&Peer::Remote(spec.clone())));
+        if let Some(side) = pending_checkout(&block, state.local_authoritative, &here, &there) {
+            return checkout_lockstep_inner(&pool, &manifest, &id, &spec, &block.branch, side, true).await;
         }
         Ok(reconcile_with(
             &pool,
@@ -3101,7 +3000,7 @@ async fn init_pairing(
         Some(HeadRef::Detached { sha }) => {
             checked(
                 "checking out the detached HEAD",
-                dest_peer.run(&["checkout", sha])?,
+                guarded_checkout(&dest_peer, sha)?,
             )?;
         }
         // Unborn/None source → nothing committed yet; leave the empty repo unborn too.
@@ -3237,8 +3136,24 @@ where
 {
     use crate::services::remote::sync_pool;
     let wanted = parent_dirs(source.keys());
-    let skip = |dir: &str| !wanted.contains(dir);
-    let (files, _) = sync_pool::walk_listed(list, "", &skip, usize::MAX, sync_pool::LIST_CONCURRENCY).await?;
+    // Host folders standing where the source has a file: the reset would remove them whole.
+    let folders = std::sync::Mutex::new(Vec::new());
+    let skip = |dir: &str| {
+        if source.contains_key(dir) {
+            folders.lock_ok().push(dir.to_string());
+        }
+        !wanted.contains(dir)
+    };
+    let (files, _) = sync_pool::walk_listed(&list, "", &skip, usize::MAX, sync_pool::LIST_CONCURRENCY).await?;
+    if let Some(f) = files.iter().find(|f| wanted.contains(f.rel.as_str())) {
+        return Err(file_in_the_way(&f.rel));
+    }
+    let folders = std::mem::take(&mut *folders.lock_ok());
+    for dir in folders {
+        if !list(dir.clone()).await?.is_empty() {
+            return Err(folder_in_the_way(&dir));
+        }
+    }
     Ok(files
         .into_iter()
         .filter(|f| source.contains_key(&f.rel))
@@ -3251,11 +3166,19 @@ fn mirror_pairing_dest(
     source: &HashMap<String, Fingerprint>,
     mirror: &Path,
 ) -> Result<HashMap<String, Fingerprint>, String> {
+    refuse_files_as_folders(source, mirror)?;
     let mut dest = HashMap::new();
     for rel in source.keys() {
-        match std::fs::symlink_metadata(mirror.join(remote_sync::lexically_confined_rel(rel))) {
+        let path = mirror.join(remote_sync::lexically_confined_rel(rel));
+        match std::fs::symlink_metadata(&path) {
             Ok(m) if m.is_file() => {
                 dest.insert(rel.clone(), Fingerprint { size: m.len(), hash: None });
+            }
+            Ok(m) if m.is_dir() => {
+                let mut held = std::fs::read_dir(&path).map_err(|e| format!("'{rel}': {e}"))?;
+                if held.next().is_some() {
+                    return Err(folder_in_the_way(rel));
+                }
             }
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -3323,50 +3246,6 @@ fn hash_objects_with(peer: &Peer, paths: &[String], raw: bool) -> HashMap<String
         }
     }
     out
-}
-
-// ── Force-reset collisions (#28p D9) ────────────────────────────────────────
-
-/// The untracked files on `dest_peer` a force-reset of its checked-out branch to
-/// `target_sha` would silently clobber: paths `target_sha`'s tree holds that also
-/// exist, untracked, on `dest_peer` and differ in content.
-///
-/// This is the same `reset --hard` clobber behaviour (see the module doc comment)
-/// `init_pairing` was hardened against for a not-yet-a-repo dest (D3) — but
-/// `resolve`'s and `restore_backup`'s force-reset of an *existing* repo's checked-out
-/// branch had no equivalent guard. A path git never tracked is invisible to the
-/// `refs/tabtivity/backup/*` safety net (that only saves refs), so without this check it
-/// is destroyed with no way back. Conservative like `pairing_collisions`: an
-/// unprovable hash counts as a difference. Reuses `hash_objects`, so it costs no new
-/// primitive. `Err`: git could not list one of the two, so nothing is known to be safe.
-fn reset_collisions(source_peer: &Peer, dest_peer: &Peer, target_sha: &str) -> Result<Vec<String>, String> {
-    let unlisted = "Refusing: git could not list which untracked files the reset would overwrite. Nothing was changed; retry.";
-    let target = source_peer
-        .stdout(&["ls-tree", "-r", "-l", "-z", target_sha])
-        .map(|out| parse_ls_tree_long(&out))
-        .ok_or(unlisted)?;
-    if target.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let listed = dest_peer.stdout(&["ls-files", "--others", "-z"]).ok_or(unlisted)?;
-    let candidates: Vec<String> = nul_paths(&listed).filter(|p| target.contains_key(p)).collect();
-    if candidates.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let hashes = hash_objects(dest_peer, &candidates);
-    let mut out: Vec<String> = candidates
-        .into_iter()
-        .filter(
-            |p| match (target[p].hash.as_deref(), hashes.get(p).map(String::as_str)) {
-                (Some(a), Some(b)) => a != b,
-                _ => true, // unprovable → treat as a difference, the safe direction
-            },
-        )
-        .collect();
-    out.sort();
-    Ok(out)
 }
 
 // ── Off the async workers ───────────────────────────────────────────────────
@@ -3726,6 +3605,9 @@ async fn reconcile_probed(
     let green = status == SyncStatus::Synchronized;
     let local_sig = green.then(|| refs_signature(&final_local));
     let remote_sig = green.then(|| refs_signature(&final_remote));
+    if !opts.mid_checkout {
+        untracked_block = kept_block(untracked_block, &prior, &final_local, &final_remote);
+    }
     persist(
         project_id,
         GitPeerState {
@@ -4050,7 +3932,7 @@ async fn checkout_lockstep_inner(
     if !already_checked_out {
         let initiating_local = initiating_side != "remote";
         let init_peer = if initiating_local { &local } else { &remote };
-        let out = init_peer.run(&["checkout", target])?;
+        let out = guarded_checkout(init_peer, target)?;
         if !out.status.success() {
             return Ok(desync_state(
                 project_id,
@@ -4093,7 +3975,7 @@ async fn checkout_lockstep_inner(
     let peer = if peer_is_local { &local } else { &remote };
     let peer_name = if peer_is_local { "local" } else { "remote" };
     let pre_peer_checkout = peer_is_local.then(|| local_head_sha(project_id)).flatten();
-    let out = peer.run(&["checkout", target])?;
+    let out = guarded_checkout(peer, target)?;
     if let Some(before) = &pre_peer_checkout {
         audit_local_head_move(
             project_id,
@@ -4102,14 +3984,10 @@ async fn checkout_lockstep_inner(
         );
     }
     if !out.status.success() {
-        state = desync_state(
-            project_id,
-            spec,
-            &format!(
-                "Peer ({peer_name}) checkout blocked (uncommitted changes?): {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            ),
-        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        state = desync_state(project_id, spec, &checkout_refusal(peer_name, target, &stderr));
+        // Persisted by `refresh_heads` below.
+        state.untracked_block = checkout_block(!peer_is_local, target, &stderr);
     }
 
     // 4. Re-stamp file-sync bases for what the checkout rewrote in the mirror
