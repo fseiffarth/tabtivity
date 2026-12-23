@@ -7536,6 +7536,236 @@ async fn the_tab_routes_take_that_tabs_own_markup_questions_only() {
     desktop.abort();
 }
 
+/// Turn the fixture project's Mobile switch in `projects.json`, and nothing
+/// else: the catalog snapshot stays as it is.
+fn mobile_switch(host: &Fixture, on: bool) {
+    let path = host.state.config.state_dir.join("projects.json");
+    let mut projects: Value = serde_json::from_slice(&std::fs::read(&path).expect("read")).expect("json");
+    projects[0][crate::brand::MOBILE_ACCESS_KEY] = json!(on);
+    std::fs::write(&path, serde_json::to_vec(&projects).expect("bytes")).expect("write");
+}
+
+/// The project's switch went off a moment ago: the file says so, and the
+/// catalog the next request reads was taken just before.
+fn switched_off_since_the_snapshot(host: &Fixture) {
+    mobile_switch(host, true);
+    catalog_stale(&host.state);
+    assert!(catalog_unfiltered(&host.state).expect("catalog").projects.iter().any(|project| project.raw_id == RAW_PROJECT));
+    mobile_switch(host, false);
+}
+
+/// The questions this process holds close to the phone with the project's
+/// switch, not with the catalog snapshot: they are neither listed nor counted,
+/// and an answer or a dismissal is `project_ineligible` on the tab's routes and
+/// the markup's, on a desktop with no window as on a server daemon. The
+/// question stays open and nothing is held for its tab. With the switch on
+/// again, both work.
+#[tokio::test]
+async fn a_switched_off_project_closes_the_hosts_own_markup_questions_at_once() {
+    use crate::services::markup_mcp::{list_project, test_open_ask};
+    let host = Fixture::with_project();
+    let target = "tgt-switched-off";
+    bind_schedule_target_as(&host, target);
+    let cookie = host.pair_device(&signing_key(77)).await.0;
+    let (project_id, tab_id) = project_and_tab(&host, &cookie).await;
+    let state_dir = host.state.config.state_dir.clone();
+    std::fs::write(host.root.join("draft.pdf"), b"%PDF-1.4\n%%EOF\n").unwrap();
+    let new_ask = || test_open_ask("switched-off", RAW_PROJECT, target, &state_dir, &host.root, "draft.pdf", json!([{ "question": "Which word?", "options": [{ "label": "lead" }, { "label": "lede" }] }]));
+    let markup_of = |ask: &str| list_project(RAW_PROJECT).into_iter().find(|a| a.id == ask).map(|a| a.markup);
+    let body_of = |verb: &str, ask: &str| if verb == "answer" { json!({ "ask_id": ask, "answers": [{ "options": [1] }] }) } else { json!({ "ask_id": ask }) };
+    let held = || crate::services::agent_tasks::list_at(&state_dir, RAW_PROJECT, target).expect("the tab's rules").len();
+    let ask = new_ask();
+    let markup = markup_of(&ask).expect("open");
+    let of_tab = format!("/api/v1/tabs/{tab_id}/markup");
+    let of_markup = format!("/api/v1/projects/{project_id}/markups/{markup}");
+
+    for uri in [format!("{of_tab}/questions"), format!("{of_markup}/questions")] {
+        let (status, _, body) = host.send(get_as(&uri, &cookie)).await;
+        assert_eq!((status, json(&body)["asks"][0]["id"].clone()), (StatusCode::OK, json!(ask)), "{uri}: {body}");
+    }
+    let (_, _, body) = host.send(get_as("/api/v1/markups/attention", &cookie)).await;
+    assert_eq!(json(&body)["projects"][project_id.as_str()]["asks"], 1, "{body}");
+
+    for uri in [format!("{of_tab}/questions"), format!("{of_markup}/questions")] {
+        switched_off_since_the_snapshot(&host);
+        let (status, _, body) = host.send(get_as(&uri, &cookie)).await;
+        assert_eq!((status, json(&body)["asks"].clone()), (StatusCode::OK, json!([])), "{uri}: {body}");
+    }
+    switched_off_since_the_snapshot(&host);
+    let (_, _, body) = host.send(get_as("/api/v1/markups/attention", &cookie)).await;
+    assert!(json(&body)["projects"].get(project_id.as_str()).is_none(), "{body}");
+    for base in [&of_tab, &of_markup] {
+        for verb in ["answer", "dismiss"] {
+            switched_off_since_the_snapshot(&host);
+            let (status, _, body) = host.send(request_as("POST", &format!("{base}/{verb}"), &cookie, Some(body_of(verb, &ask)))).await;
+            assert_eq!((status, json(&body)["error"].clone()), (StatusCode::BAD_REQUEST, json!("project_ineligible")), "{base}/{verb}: {body}");
+            assert!(markup_of(&ask).is_some(), "{base}/{verb}: the question stays open");
+            assert_eq!(held(), 0, "{base}/{verb}: nothing is held for the tab");
+        }
+    }
+
+    // A server daemon holds every question itself.
+    let mut server = host.state.clone();
+    server.web = server.web.behind_gateway(web_client::ServerLink {
+        public_host: "server.example".into(),
+        content_origin: None,
+        auth: server.auth.clone(),
+    });
+    let tab = catalog_unfiltered(&host.state).expect("catalog").tab(&tab_id).expect("the tab").1.clone();
+    let answer = DesktopRequest::MarkupAnswer {
+        request_id: "r".into(),
+        project_id: RAW_PROJECT.into(),
+        tmux_session: tab.tmux_name.clone(),
+        ask_id: ask.clone(),
+        answers: vec![super::super::protocol::MobileMarkupAnswer { options: vec![1], other: None }],
+        device_id: Some("phone-1".into()),
+    };
+    let dismiss = DesktopRequest::MarkupDismiss { request_id: "r".into(), project_id: RAW_PROJECT.into(), tmux_session: tab.tmux_name.clone(), ask_id: ask.clone() };
+    assert!(super::markup_objects::open_asks(&server, &[RAW_PROJECT.to_string()], None).await.is_empty());
+    for request in [answer, dismiss] {
+        let (status, body) = markup_call(&server, request, &tab).await.expect_err("switched off");
+        assert_eq!((status, body["error"].as_str()), (StatusCode::BAD_REQUEST, Some("project_ineligible")));
+        assert!(markup_of(&ask).is_some());
+    }
+    assert_eq!(held(), 0);
+
+    // On again: a dismissal closes one, an answer is held for its tab.
+    mobile_switch(&host, true);
+    catalog_stale(&host.state);
+    for (verb, said) in [("dismiss", "dismissed"), ("answer", "answered")] {
+        let open = if verb == "dismiss" { ask.clone() } else { new_ask() };
+        let (status, _, body) = host.send(request_as("POST", &format!("{of_tab}/{verb}"), &cookie, Some(body_of(verb, &open)))).await;
+        assert_eq!((status, json(&body)[said].clone()), (StatusCode::OK, json!(true)), "{verb}: {body}");
+        assert!(markup_of(&open).is_none(), "{verb} closed it");
+    }
+    assert_eq!(held(), 1, "the answer's prompt");
+}
+
+/// With a window open, a question of a project switched off since the snapshot
+/// is not sent on to it: the host refuses first. One switched off while the
+/// window was being asked, which then does not know the tab, is not answered
+/// from this process either.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_switched_off_projects_markup_answer_reaches_neither_the_window_nor_the_host() {
+    let host = Fixture::with_project();
+    let target = "tgt-switched-off-window";
+    bind_schedule_target_as(&host, target);
+    let cookie = host.pair_device(&signing_key(78)).await.0;
+    let (_, tab_id) = project_and_tab(&host, &cookie).await;
+    let state_dir = host.state.config.state_dir.clone();
+    std::fs::write(host.root.join("draft.pdf"), b"%PDF-1.4\n%%EOF\n").unwrap();
+    let questions = json!([{ "question": "Which word?", "options": [{ "label": "lead" }, { "label": "lede" }] }]);
+    let ask = crate::services::markup_mcp::test_open_ask("switched-off-window", RAW_PROJECT, target, &state_dir, &host.root, "draft.pdf", questions);
+    let still_open = || crate::services::markup_mcp::list_project(RAW_PROJECT).iter().any(|a| a.id == ask);
+    let post = |verb: &str| {
+        let body = if verb == "answer" { json!({ "ask_id": ask, "answers": [{ "options": [1] }] }) } else { json!({ "ask_id": ask }) };
+        request_as("POST", &format!("/api/v1/tabs/{tab_id}/markup/{verb}"), &cookie, Some(body))
+    };
+
+    // The window: counts what it is sent, and switches the project off before
+    // it says it does not know the tab.
+    let listener = tokio::net::UnixListener::bind(host.state.config.control_dir.join("desktop-control.sock")).expect("bind");
+    let seen: Arc<Mutex<Vec<&'static str>>> = Arc::default();
+    let log = seen.clone();
+    let projects = state_dir.join("projects.json");
+    let desktop = tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let Ok(request) = admin::read_frame::<DesktopRequest>(&mut stream).await else { continue };
+            let response = match request {
+                DesktopRequest::MarkupAsks { .. } => {
+                    log.lock().unwrap().push("asks");
+                    serde_json::from_value(json!({ "status": "markup_asks", "projects": {} })).expect("asks")
+                }
+                DesktopRequest::MarkupAnswer { .. } | DesktopRequest::MarkupDismiss { .. } => {
+                    log.lock().unwrap().push("act");
+                    std::fs::write(&projects, "[]").expect("switched off");
+                    DesktopResponse::Error { code: "tab_not_found".into(), message: "unknown".into() }
+                }
+                other => panic!("unexpected request {other:?}"),
+            };
+            admin::write_frame(&mut stream, &response).await.expect("answer");
+        }
+    });
+    let on = std::fs::read(state_dir.join("projects.json")).expect("read");
+    for verb in ["answer", "dismiss"] {
+        switched_off_since_the_snapshot(&host);
+        let (status, _, body) = host.send(post(verb)).await;
+        assert_eq!((status, json(&body)["error"].clone()), (StatusCode::BAD_REQUEST, json!("project_ineligible")), "{verb}: {body}");
+    }
+    assert!(seen.lock().unwrap().is_empty(), "the window was asked nothing");
+    for verb in ["answer", "dismiss"] {
+        std::fs::write(state_dir.join("projects.json"), &on).expect("on again");
+        catalog_stale(&host.state);
+        let (status, _, body) = host.send(post(verb)).await;
+        assert_eq!((status, json(&body)["error"].clone()), (StatusCode::BAD_REQUEST, json!("project_ineligible")), "during the wait, {verb}: {body}");
+        assert!(still_open(), "{verb}");
+    }
+    assert_eq!(seen.lock().unwrap().as_slice(), ["asks", "act", "asks", "act"]);
+    assert!(crate::services::agent_tasks::list_at(&state_dir, RAW_PROJECT, target).expect("the tab's rules").is_empty());
+    desktop.abort();
+}
+
+/// No question listed for a project switched off a moment ago is not "no
+/// question open": a save that empties its markup, or a round's end, does not
+/// end the markup the question is on, and Finish, which would close the
+/// question too, is refused before the markup ends. With the switch on, Finish
+/// closes both.
+#[tokio::test]
+async fn a_switched_off_projects_markup_does_not_end_under_its_open_question() {
+    use crate::services::markup_mcp::{list_project, test_open_ask};
+    use crate::services::markups;
+    let host = Fixture::with_project();
+    let target = "tgt-switched-off-end";
+    bind_schedule_target_as(&host, target);
+    std::fs::write(
+        host.state.config.state_dir.join("settings.json"),
+        json!({ crate::brand::MOBILE_HOST_KEY: { "enabled": true, "project_files": true } }).to_string(),
+    )
+    .unwrap();
+    let cookie = host.pair_device(&signing_key(79)).await.0;
+    let (project_id, _) = project_and_tab(&host, &cookie).await;
+    let state_dir = host.state.config.state_dir.clone();
+    std::fs::write(host.root.join("draft.pdf"), b"%PDF-1.4\n%%EOF\n").unwrap();
+    let questions = json!([{ "question": "Which word?", "options": [{ "label": "lead" }, { "label": "lede" }] }]);
+    let ask = test_open_ask("switched-off-end", RAW_PROJECT, target, &state_dir, &host.root, "draft.pdf", questions);
+    let markup = list_project(RAW_PROJECT).into_iter().find(|a| a.id == ask).expect("open").markup;
+    let still_there = || markups::list(&state_dir, RAW_PROJECT).expect("the markups").iter().any(|o| o.id == markup);
+    let still_open = || list_project(RAW_PROJECT).iter().any(|a| a.id == ask);
+    let key = host.state.auth.lock().unwrap().host_key().to_vec();
+    let token = files::seal(&key, RAW_PROJECT, "draft.pdf").expect("a token");
+    let base = format!("/api/v1/projects/{project_id}/markups");
+
+    let round = markups::Round {
+        id: "k3x9a0b1".into(), at: "2026-12-16T10:00:00+01:00".into(), target: Some(target.into()), origin: markups::Origin::Phone,
+        mode: markup::Mode::List, undo: None, no_undo: None, marked: None, listing: String::new(), state: markups::RoundState::Out, owner: None,
+    };
+    let recorded = markups::record_legacy_submit(&state_dir, RAW_PROJECT, &markups::FileRef::Files("draft.pdf".into()), &[], round).expect("the round");
+    assert_eq!(recorded.id, markup, "the question's own markup");
+    switched_off_since_the_snapshot(&host);
+    let (status, _, body) = host.send(request_as("POST", &format!("{base}/{markup}/rounds/k3x9a0b1"), &cookie, Some(json!({ "state": "undone" })))).await;
+    assert_eq!((status, json(&body)["ended"].clone()), (StatusCode::OK, json!(false)), "{body}");
+    assert!(still_there(), "the round's end left it to its question");
+
+    let rev = markups::get(&state_dir, RAW_PROJECT, &markup).expect("read").expect("the markup").rev;
+    switched_off_since_the_snapshot(&host);
+    let (status, _, body) = host.send(request_as("PUT", &format!("{base}/at?source=files:{token}"), &cookie, Some(json!({ "base": rev, "change": { "pages": {} } })))).await;
+    assert_eq!((status, json(&body)["ended"].clone()), (StatusCode::OK, json!(false)), "{body}");
+    assert!(still_there(), "the empty save left it to its question");
+
+    switched_off_since_the_snapshot(&host);
+    let (status, _, body) = host.send(request_as("POST", &format!("{base}/{markup}/finish"), &cookie, Some(json!({})))).await;
+    assert_eq!((status, json(&body)["error"].clone()), (StatusCode::BAD_REQUEST, json!("project_ineligible")), "{body}");
+    assert!(still_there() && still_open(), "neither ended nor closed");
+
+    mobile_switch(&host, true);
+    catalog_stale(&host.state);
+    let (status, _, body) = host.send(request_as("POST", &format!("{base}/{markup}/finish"), &cookie, Some(json!({})))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!still_there() && !still_open(), "Finish ends the markup and closes its question");
+}
+
 /// A tab the Mobile host spawned asks of the host (`docs/headless_mcp_plan.md`
 /// phase 1b), so its asks live in this process: they are listed beside the
 /// window's (`markup_objects::open_asks`), and with no window open the

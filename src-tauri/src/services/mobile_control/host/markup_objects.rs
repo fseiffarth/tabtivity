@@ -140,16 +140,38 @@ fn code(error: markups::MarkupsError) -> String {
 
 // ── The open asks ───────────────────────────────────────────────────────────
 
+/// Of the scopes `raw_ids`, those whose Mobile switch is on right now
+/// (`phone_origin::open_scopes`), whatever the catalog snapshot still says.
+async fn open_now(state: &HostState, raw_ids: &[String]) -> Vec<String> {
+    let (dir, ids) = (state.config.state_dir.clone(), raw_ids.to_vec());
+    tokio::task::spawn_blocking(move || super::super::phone_origin::open_scopes(&dir, &ids)).await.unwrap_or_default()
+}
+
+/// `400 project_ineligible` when the scope is not the phone's any more: asked
+/// again right before an act on a markup's questions.
+pub(super) async fn still_open(state: &HostState, raw_id: &str) -> Result<(), ApiRefusal> {
+    if open_now(state, &[raw_id.to_string()]).await.is_empty() {
+        return Err(api_error(StatusCode::BAD_REQUEST, "project_ineligible"));
+    }
+    Ok(())
+}
+
 /// The open asks on the projects' markups (only the markup `markup`, when
 /// given), keyed by raw project id: this process's, and on a desktop the
 /// window's (`DesktopRequest::MarkupAsks`), merged as the window merges its
 /// peer's (`markup_mcp::merge_asks`). A window that is not there, or does
-/// not know the request, holds none. Only well-formed asks are kept.
+/// not know the request, holds none. Only well-formed asks are kept. A scope
+/// that is no longer the phone's ([`open_now`]) lists none, which does not
+/// say that it has none: a write that ends a markup asks [`held_open`].
 pub(super) async fn open_asks(state: &HostState, raw_ids: &[String], markup: Option<&str>) -> BTreeMap<String, Vec<AskView>> {
     if raw_ids.is_empty() {
         return BTreeMap::new();
     }
-    let ids = raw_ids.to_vec();
+    let raw_ids = open_now(state, raw_ids).await;
+    if raw_ids.is_empty() {
+        return BTreeMap::new();
+    }
+    let ids = raw_ids.clone();
     let only = markup.map(str::to_string);
     let own: BTreeMap<String, Vec<AskView>> = tokio::task::spawn_blocking(move || {
         ids.into_iter()
@@ -178,7 +200,7 @@ pub(super) async fn open_asks(state: &HostState, raw_ids: &[String], markup: Opt
         }
     };
     let mut out = BTreeMap::new();
-    for id in raw_ids {
+    for id in &raw_ids {
         let merged: Vec<AskView> = asks::merge_asks(own.get(id).cloned().unwrap_or_default(), window.get(id).cloned().unwrap_or_default())
             .into_iter()
             .filter(|ask| valid_ask_id(&ask.id) && markups::valid_handle(&ask.markup) && markup.is_none_or(|m| ask.markup == m))
@@ -188,6 +210,13 @@ pub(super) async fn open_asks(state: &HostState, raw_ids: &[String], markup: Opt
         }
     }
     out
+}
+
+/// Whether an open ask may hold the markup `id` open, so that a write leaving
+/// it empty must not end it. A scope switched off meanwhile lists no asks: its
+/// markup counts as held.
+async fn held_open(state: &HostState, raw_id: &str, id: &str) -> bool {
+    !open_asks(state, &[raw_id.to_string()], Some(id)).await.is_empty() || still_open(state, raw_id).await.is_err()
 }
 
 /// How many open asks each markup has.
@@ -507,7 +536,7 @@ pub(super) async fn markup_at_save(
         Ok(saved) => saved,
         Err(error) => return error,
     };
-    if saved.empty && !saved.id.is_empty() && open_asks(&state, std::slice::from_ref(&raw), Some(&saved.id)).await.is_empty() {
+    if saved.empty && !saved.id.is_empty() && !held_open(&state, &raw, &saved.id).await {
         let (dir, id) = (state.config.state_dir.clone(), saved.id.clone());
         saved.ended = blocking(move || markups::end_if_empty(&dir, &raw, &id, false).map_err(code)).await.unwrap_or(false);
     }
@@ -525,7 +554,8 @@ fn handle(id: &str) -> Result<(), ApiRefusal> {
 
 /// `POST /api/v1/projects/{project_id}/markups/{id}/finish` → `{}`: the
 /// user's **Finish** — the markup ends with whatever it holds, and its open
-/// asks close with it, in whichever process holds them.
+/// asks close with it, in whichever process holds them. Refused for a scope
+/// switched off meanwhile, whose asks could not be closed with it.
 pub(super) async fn markup_finish(State(state): State<HostState>, headers: HeaderMap, Path((project_id, id)): Path<(String, String)>) -> impl IntoResponse {
     let phone = match authenticate(&headers, &state) {
         Ok(phone) => phone,
@@ -539,6 +569,9 @@ pub(super) async fn markup_finish(State(state): State<HostState>, headers: Heade
         Err(error) => return error,
     };
     if let Err(error) = handle(&id) {
+        return error;
+    }
+    if let Err(error) = still_open(&state, &scope.raw_id).await {
         return error;
     }
     let (dir, raw, markup) = (state.config.state_dir.clone(), scope.raw_id.clone(), id.clone());
@@ -595,7 +628,7 @@ pub(super) async fn markup_round(
     if !markup::valid_round(&round) {
         return api_error(StatusCode::NOT_FOUND, "markup_not_found");
     }
-    let asked = !open_asks(&state, std::slice::from_ref(&scope.raw_id), Some(&id)).await.is_empty();
+    let asked = held_open(&state, &scope.raw_id, &id).await;
     let dir = state.config.state_dir.clone();
     let set = blocking(move || crate::commands::markups::round_state_in(&dir, &scope.raw_id, &id, &round, request.state, asked)).await;
     match set {
@@ -626,11 +659,13 @@ pub(super) async fn markup_questions_of(State(state): State<HostState>, headers:
 }
 
 /// The open ask `ask_id` on markup `id` and the tab that asked, which takes
-/// the answer: `409 gone` when it is not open on that markup, `404
+/// the answer: `409 gone` when it is not open on that markup (`400
+/// project_ineligible` when that is because the scope was switched off), `404
 /// tab_not_found` when its tab is not one this phone sees.
 async fn asking_tab(state: &HostState, scope: &Scope, id: &str, ask_id: &str) -> Result<ResolvedTab, ApiRefusal> {
     let asked = open_asks(state, std::slice::from_ref(&scope.raw_id), Some(id)).await.remove(&scope.raw_id).unwrap_or_default();
     let Some(ask) = asked.into_iter().find(|ask| ask.id == ask_id) else {
+        still_open(state, &scope.raw_id).await?;
         return Err(api_error(StatusCode::CONFLICT, "gone"));
     };
     scope.tab_record(&ask.asker.schedule_target_id).cloned().ok_or_else(|| api_error(StatusCode::NOT_FOUND, "tab_not_found"))

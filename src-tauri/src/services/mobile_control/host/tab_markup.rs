@@ -462,8 +462,11 @@ fn markup_desktop_error(code: &str) -> ApiRefusal {
 /// `desktop_unavailable`, which the phone reads as "no card". Never an error
 /// the phone would show. A server daemon has no window and serves the markup
 /// lane itself (`Runtime::serves_markup`), so it always answers from its own
-/// asks.
+/// asks. A scope switched off since the catalog snapshot is refused before
+/// anything is forwarded, and again after the wait for the window
+/// ([`markup_scope_open`]).
 pub(super) async fn markup_call(state: &HostState, request: DesktopRequest, tab: &ResolvedTab) -> Result<DesktopResponse, ApiRefusal> {
+    markup_scope_open(state, &request).await?;
     let response = if state.web.on_server() {
         Ok(markup_here(state, request, tab).await)
     } else {
@@ -473,6 +476,7 @@ pub(super) async fn markup_call(state: &HostState, request: DesktopRequest, tab:
         // spawned): what this process holds for the tab is the answer.
         let lacks_tab = matches!(&asked, Ok(DesktopResponse::Error { code, .. }) if code == "tab_not_found");
         if (desktop_down(&asked) || lacks_tab) && markup_held_here(&request, tab).await {
+            markup_scope_open(state, &request).await?;
             Ok(markup_here(state, request, tab).await)
         } else {
             asked
@@ -485,6 +489,15 @@ pub(super) async fn markup_call(state: &HostState, request: DesktopRequest, tab:
         Ok(DesktopResponse::Error { code, .. }) => Err(markup_desktop_error(&code)),
         Ok(answer) => Ok(answer),
         Err(_) => Err(api_error(StatusCode::SERVICE_UNAVAILABLE, "desktop_unavailable")),
+    }
+}
+
+/// `project_ineligible` when the Mobile switch of the scope an answer or a
+/// dismissal names is off by now, read fresh.
+async fn markup_scope_open(state: &HostState, request: &DesktopRequest) -> Result<(), ApiRefusal> {
+    match request {
+        DesktopRequest::MarkupAnswer { project_id, .. } | DesktopRequest::MarkupDismiss { project_id, .. } => markup_objects::still_open(state, project_id).await,
+        _ => Ok(()),
     }
 }
 

@@ -185,6 +185,16 @@ window's Rust side answers (`commands::mobile_control`) before the webview;
 `markup_mcp::own_asks` drops the scopes whose switch is off there, read fresh
 (`phone_origin::open_scopes`).
 
+The questions the host process holds itself (a tab it spawned; every tab on a
+server daemon) have no window behind them, so the host looks again
+(`markup_objects::still_open`, the same `open_scopes`): `open_asks` lists none
+of a scope switched off since the snapshot, and `markup_call` refuses an answer
+or a dismissal as `project_ineligible` before the window is asked, and again
+after it, before the host acts in its place. An empty list from `open_asks` is
+therefore not "no question open": a write that ends an empty markup asks
+`held_open`, and Finish is refused for a closed scope, since it could not close
+the markup's questions with it.
+
 A handler that waits on something slow before it writes asks its gate again
 after the wait: a Diverged resolve (its status pass, up to 8 s; the reach gate
 and `project_sync`), a new tab or Tabby chat (a model load, a teleport, the
