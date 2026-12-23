@@ -187,6 +187,8 @@ fn the_seatbelt_profile_writes_the_probe_home_and_work_and_shows_the_install_roo
     assert!(profile.contains(&format!("(allow file-read* (subpath \"{user}/.nvm\"))")), "{profile}");
     // Gap 175: the probe writes the shared `/tmp`, never the ssh folder in it.
     crate::services::agent_fence::seatbelt_tests::assert_ssh_masters_are_out_of_reach(&inputs);
+    // Gap 196: nor the default tmux server's folder.
+    crate::services::agent_fence::seatbelt_tests::assert_tmux_sockets_are_out_of_reach(&inputs);
 }
 
 // ── reaping a fenced probe (Unix) ───────────────────────────────────────

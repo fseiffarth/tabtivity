@@ -286,7 +286,7 @@ fn wrap_macos(cmd: &Command, run: &ProbeRun) -> Result<Command, String> {
     // The user's `$TMPDIR` is hidden: the probe's is a folder of its home.
     let tmp = run.home.join(".tmp");
     std::fs::create_dir_all(&tmp).map_err(|e| format!("create {}: {e}", tmp.display()))?;
-    command.env("TMPDIR", tmp);
+    command.envs(fence::seatbelt_temp_env(&tmp));
     if let Some(shim) = run.keychain_shim() {
         command.env("PATH", crate::services::agent::keychain_shim::in_front_of(&shim, &path_of(cmd)));
     }

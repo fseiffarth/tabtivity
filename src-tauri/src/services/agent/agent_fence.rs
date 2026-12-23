@@ -2435,8 +2435,8 @@ fn ensure_private_tmp(dir: &Path) -> Result<(), String> {
 }
 
 /// The argv `sandbox-exec -f <profile>` runs (2442n): a `/bin/sh` step inside
-/// the sandbox drops `SSH_AUTH_SOCK` and sets `TMPDIR` to the scope's private
-/// temp dir, then execs the CLI. Inside the profile, so it holds whatever env a
+/// the sandbox drops `SSH_AUTH_SOCK` and sets `TMPDIR` and `TMUX_TMPDIR` to the
+/// scope's private temp dir, then execs the CLI. Inside the profile, so it holds whatever env a
 /// tmux server adds to the pane (`update-environment` carries
 /// `SSH_AUTH_SOCK`); `"$@"` keeps a path with `=` or spaces one word.
 /// Tested where there is a `/bin/sh` to run the step, so not built for a
@@ -2457,9 +2457,10 @@ pub(crate) fn seatbelt_argv(profile: &str, private_tmp: &str, cmd: &str, args: &
     argv
 }
 
-/// The shell step of [`seatbelt_argv`]: `$1` is the private temp dir.
+/// The shell step of [`seatbelt_argv`]: `$1` is the private temp dir. Its
+/// variables are [`seatbelt_hidden::seatbelt_temp_env`]'s, which says why.
 #[cfg(any(target_os = "macos", all(test, unix)))]
-const SEATBELT_ENV_STEP: &str = "unset SSH_AUTH_SOCK SSH_AGENT_PID; TMPDIR=$1; export TMPDIR; shift; exec \"$@\"";
+const SEATBELT_ENV_STEP: &str = "unset SSH_AUTH_SOCK SSH_AGENT_PID; TMPDIR=$1; TMUX_TMPDIR=$1; export TMPDIR TMUX_TMPDIR; shift; exec \"$@\"";
 
 /// `HOME` and the pass-throughs a fence that cannot redirect a path sets
 /// (macOS Seatbelt, Windows): the agent's home is the scope home, while git's
@@ -2589,8 +2590,10 @@ pub(crate) fn sandbox_exec_profile(inputs: &SeatbeltInputs) -> String {
     inputs.push_rules(&mut p, "allow file-read* file-write*", "subpath", inputs.own_home.iter());
     inputs.push_rules(&mut p, "allow file-read*", "subpath", inputs.restored_ro.iter());
     inputs.push_rules(&mut p, "allow file-read* file-write*", "subpath", inputs.restored_rw.iter());
-    // Last, so no allow above reopens it: the ssh control folder (gap 175).
+    // Last, so no allow above reopens them: the ssh control folder (gap 175)
+    // and the tmux socket folder (gap 196).
     seatbelt_hidden::deny_ssh_masters(&mut p);
+    seatbelt_hidden::deny_tmux_sockets(&mut p, inputs);
     p
 }
 
@@ -2609,7 +2612,8 @@ fn in_shared_temp(path: &str) -> bool {
 /// the read-only and writable support paths outside the shared temps), then
 /// the hidden paths again, then the scope's private temp dir and own home.
 /// Making a socket in a shared temp tree is denied too, so an agent cannot
-/// stand in for a server a user process will look for there (tmux's default).
+/// stand in for a server a user process will look for there (tmux's default;
+/// moving a socket in or out of its folder: [`seatbelt_hidden`]).
 /// Local sockets the system needs (`/var/run/mDNSResponder` for DNS, syslog)
 /// are outside all of these and stay reachable.
 #[cfg(any(target_os = "macos", test))]
@@ -3380,7 +3384,7 @@ pub fn one_shot_command(scope_id: &str, cmd: &str, args: &[String], cwd: &Path) 
     command.arg("-f").arg(&profile_path).arg(cmd).args(args).current_dir(cwd);
     command.env(crate::app_env!("AGENT_FENCE"), "1");
     // No ssh-agent and the scope's own temp dir, as in a tab (2442n).
-    command.env_remove("SSH_AUTH_SOCK").env_remove("SSH_AGENT_PID").env("TMPDIR", &private_tmp);
+    command.env_remove("SSH_AUTH_SOCK").env_remove("SSH_AGENT_PID").envs(seatbelt_temp_env(&private_tmp));
     Ok(command)
 }
 
@@ -3648,7 +3652,7 @@ pub(crate) use seatbelt_escape::SEATBELT_ESCAPE_DENIALS;
 #[cfg(any(target_os = "macos", test))]
 mod seatbelt_hidden;
 #[cfg(any(target_os = "macos", test))]
-pub(crate) use seatbelt_hidden::seatbelt_user_tmp_hidden;
+pub(crate) use seatbelt_hidden::{seatbelt_temp_env, seatbelt_user_tmp_hidden};
 
 #[cfg(test)]
 mod tests;

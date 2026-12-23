@@ -828,6 +828,15 @@ Composition is explicit:
     server (an unfenced `tmux new-window` otherwise), Docker. Sockets under
     the roots, the shown support paths, the scope home and the private temp
     stay reachable; `mDNSResponder` and syslog are outside all of these.
+    The connect denial alone was not enough for a socket whose folder the
+    agent may write: moving or linking a socket is a file write, and the
+    connect rule follows the path a socket has at that moment. So the ssh
+    control folder (gap 175) and the tmux socket folder (gap 196) are denied
+    whole, last in the profile (`seatbelt_hidden.rs`). A fenced process gets
+    `TMUX_TMPDIR` in its private temp; a tab gets it from the shell step
+    inside the sandbox, never through `PtyOptions.env`, because the app's
+    own tmux client runs with that env outside the sandbox and would open
+    its server in the agent's folder.
   - **Private temp:** `TMPDIR` is `<user $TMPDIR>/<slug>-tmp/<hash>` (0700,
     per scope), the user's own `$TMPDIR` is hidden, `/tmp` stays writable for
     tools that name it (files only), and the per-user cache dir (`…/C`,

@@ -61,8 +61,42 @@ pub(crate) fn assert_ssh_masters_are_out_of_reach(inputs: &SeatbeltInputs) {
     assert!(lines[tail..].iter().all(|l| l.starts_with("(deny ")), "{profile}");
 }
 
+fn own_uid() -> u32 {
+    #[cfg(unix)]
+    return unsafe { libc::getuid() };
+    #[cfg(not(unix))]
+    0
+}
+
+/// Gap 196: the same for the default tmux server's folder, whatever a builder
+/// puts in its inputs. Every builder's tests call this on their own profile.
+pub(crate) fn assert_tmux_sockets_are_out_of_reach(inputs: &SeatbeltInputs) {
+    let profile = sandbox_exec_profile(inputs);
+    let lines: Vec<&str> = profile.lines().collect();
+    let last_allow = lines.iter().rposition(|l| l.starts_with("(allow")).unwrap();
+    let uid = own_uid();
+    let cased = [
+        format!("(deny file-write* file-link (regex #\"^/[Tt][Mm][Pp]/[Tt][Mm][Uu][Xx]-{uid}\"))"),
+        format!("(deny file-write* file-link (regex #\"^/[Pp][Rr][Ii][Vv][Aa][Tt][Ee]/[Tt][Mm][Pp]/[Tt][Mm][Uu][Xx]-{uid}\"))"),
+    ];
+    let rules = [format!("/tmp/tmux-{uid}"), format!("/private/tmp/tmux-{uid}")].into_iter().flat_map(|dir| {
+        [
+            format!("(deny file-read* file-write* (subpath \"{dir}\"))"),
+            format!("(deny file-link (subpath \"{dir}\"))"),
+            format!("(deny network-outbound (remote unix-socket (subpath \"{dir}\")))"),
+            format!("(deny network-bind (local unix-socket (subpath \"{dir}\")))"),
+        ]
+    });
+    for rule in rules.chain(cased) {
+        assert!(lines[last_allow..].contains(&rule.as_str()), "missing after every allow: {rule}\n{profile}");
+    }
+    for line in &lines {
+        assert_eq!(line.matches('(').count(), line.matches(')').count(), "{line}");
+    }
+}
+
 #[test]
-fn a_tabs_and_a_one_shots_profile_keep_the_ssh_folder_out_of_reach() {
+fn a_tabs_and_a_one_shots_profile_keep_the_ssh_and_tmux_folders_out_of_reach() {
     let state = Path::new("/Users/a/Library/Application Support/app");
     let roots = [PathBuf::from("/tmp"), PathBuf::from("/private/tmp/p")];
     let user_tmp = Some("/var/folders/ab/xyz/T/".to_string());
@@ -80,8 +114,10 @@ fn a_tabs_and_a_one_shots_profile_keep_the_ssh_folder_out_of_reach() {
     );
     tab.private_tmp = Some(private_tmp.to_string_lossy().into_owned());
     assert_ssh_masters_are_out_of_reach(&tab);
+    assert_tmux_sockets_are_out_of_reach(&tab);
     add_canonical_spellings(&mut tab, &|_| None);
     assert_ssh_masters_are_out_of_reach(&tab);
+    assert_tmux_sockets_are_out_of_reach(&tab);
     let one_shot = one_shot_seatbelt_inputs(
         "/Users/a",
         state,
@@ -93,8 +129,62 @@ fn a_tabs_and_a_one_shots_profile_keep_the_ssh_folder_out_of_reach() {
         private_tmp,
     );
     assert_ssh_masters_are_out_of_reach(&one_shot);
+    assert_tmux_sockets_are_out_of_reach(&one_shot);
     // Even a profile with nothing in it.
     assert_ssh_masters_are_out_of_reach(&SeatbeltInputs::default());
+    assert_tmux_sockets_are_out_of_reach(&SeatbeltInputs::default());
+}
+
+/// Gap 196: every place a tmux client of the app looks for its server.
+#[test]
+fn the_tmux_places_follow_the_apps_own_environment() {
+    let places = |dir: Option<&str>, tmux: Option<&str>| -> Vec<String> {
+        seatbelt_hidden::tmux_places(dir, tmux, 501).iter().map(|p| p.to_string_lossy().into_owned()).collect()
+    };
+    assert_eq!(places(None, None), ["/tmp/tmux-501"]);
+    // tmux uses the default folder where `$TMUX_TMPDIR` does not resolve.
+    assert_eq!(places(Some("/opt/run/"), None), ["/tmp/tmux-501", "/opt/run/tmux-501"]);
+    assert_eq!(places(Some(""), Some("")), ["/tmp/tmux-501"]);
+    // The app started in a pane: `$TMUX` is `<socket>,<pid>,<session>`.
+    assert_eq!(places(None, Some("/private/tmp/work.sock,42,0")), ["/tmp/tmux-501", "/private/tmp/work.sock"]);
+    assert_eq!(places(None, Some("/tmp/tmux-501/default,42,0")), ["/tmp/tmux-501"]);
+    // Nothing that would deny the whole disk.
+    assert_eq!(places(Some("/"), Some("/,42,0")), ["/tmp/tmux-501"]);
+    assert_eq!(places(Some("run"), Some("run,42,0")), ["/tmp/tmux-501"]);
+}
+
+/// A `$TMUX_TMPDIR` inside a project: the folders from the root down to it are
+/// kept in place, and nothing outside what the profile grants needs a rule.
+#[test]
+fn a_tmux_folder_in_a_writable_place_cannot_be_renamed_with_a_folder_above_it() {
+    let inputs = SeatbeltInputs { roots: vec!["/Users/a/p".into()], ..SeatbeltInputs::default() };
+    let mut profile = String::new();
+    let places = seatbelt_hidden::tmux_places(Some("/Users/a/p/x/run"), None, 501);
+    seatbelt_hidden::deny_tmux_places(&mut profile, &inputs, &places);
+    line_pos(&profile, "(deny file-read* file-write* (subpath \"/Users/a/p/x/run/tmux-501\"))");
+    for dir in ["/Users/a/p", "/Users/a/p/x", "/Users/a/p/x/run"] {
+        line_pos(&profile, &format!("(deny file-write* (literal \"{dir}\"))"));
+    }
+    for dir in ["/Users/a", "/Users", "/tmp", "/private/tmp", "/private"] {
+        assert!(!profile.contains(&format!("(literal \"{dir}\")")), "{dir}\n{profile}");
+    }
+    // Under the shared `/tmp`, by the rule the ssh folder has.
+    let mut profile = String::new();
+    seatbelt_hidden::deny_tmux_places(&mut profile, &inputs, &seatbelt_hidden::tmux_places(Some("/tmp/x"), None, 501));
+    for dir in ["/tmp/x", "/private/tmp/x"] {
+        line_pos(&profile, &format!("(deny file-write* (literal \"{dir}\"))"));
+    }
+}
+
+/// The fenced process's own tmux servers live in its private temp dir, short
+/// enough for a socket path; what a one-shot and a probe are started with.
+#[test]
+fn a_fenced_process_gets_a_tmux_folder_of_its_own() {
+    let user_tmp = "/var/folders/ab/cdefghijklmnopqrstuvwxyz0123gn/T/";
+    let tmp = seatbelt_private_tmp(Some(user_tmp), Path::new("/stage"), "p");
+    assert_eq!(seatbelt_temp_env(&tmp), [("TMPDIR", tmp.clone()), ("TMUX_TMPDIR", tmp.clone())]);
+    // tmux resolves the folder first (`/private` in front); 104 with the NUL.
+    assert!(format!("/private{}/tmux-501/default", tmp.display()).len() < 104, "{tmp:?}");
 }
 
 #[test]
@@ -416,7 +506,7 @@ fn the_launch_step_drops_the_ssh_agent_and_sets_the_private_tmpdir() {
     let dir = tmp.path().join("a=b c");
     std::fs::create_dir(&dir).unwrap();
     let script = dir.join("cli");
-    std::fs::write(&script, "#!/bin/sh\nprintf '%s|' \"$@\"; printf 'sock=%s|tmp=%s|pid=%s' \"${SSH_AUTH_SOCK-unset}\" \"$TMPDIR\" \"${SSH_AGENT_PID-unset}\"\n").unwrap();
+    std::fs::write(&script, "#!/bin/sh\nprintf '%s|' \"$@\"; printf 'sock=%s|tmp=%s|tmux=%s|pid=%s' \"${SSH_AUTH_SOCK-unset}\" \"$TMPDIR\" \"$TMUX_TMPDIR\" \"${SSH_AGENT_PID-unset}\"\n").unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     let argv = seatbelt_argv("/p/fence.sb", "/priv/tmp", &script.to_string_lossy(), &["--x".into(), "two words".into()]);
     assert_eq!(&argv[..2], ["-f", "/p/fence.sb"]);
@@ -425,10 +515,11 @@ fn the_launch_step_drops_the_ssh_agent_and_sets_the_private_tmpdir() {
         .env("SSH_AUTH_SOCK", "/private/tmp/com.apple.launchd.x/Listeners")
         .env("SSH_AGENT_PID", "42")
         .env("TMPDIR", "/var/folders/xy/T/")
+        .env("TMUX_TMPDIR", "/elsewhere")
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
-    assert_eq!(String::from_utf8_lossy(&out.stdout), "--x|two words|sock=unset|tmp=/priv/tmp|pid=unset");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "--x|two words|sock=unset|tmp=/priv/tmp|tmux=/priv/tmp|pid=unset");
 }
 
 // ── the real sandbox-exec (CI's macOS runner) ───────────────────────────
@@ -613,6 +704,83 @@ mod real {
         }
         assert!(socket.exists() && !out_of.exists() && !into.exists());
         let _ = std::fs::remove_file(&socket);
+    }
+
+    /// Gap 196 on the real kernel: a tmux server's socket is not moved,
+    /// linked, replaced or reached, and its folder stays where it is.
+    #[test]
+    fn the_default_tmux_folder_cannot_be_read_moved_linked_replaced_or_reached() {
+        let f = fence();
+        let dir = PathBuf::from(format!("/private/tmp/tmux-{}", own_uid()));
+        // `0700`, as tmux makes it and asks for; left in place, as tmux does.
+        let _ = <std::fs::DirBuilder as std::os::unix::fs::DirBuilderExt>::mode(&mut std::fs::DirBuilder::new(), 0o700).create(&dir);
+        let socket = dir.join(format!("sbt-{}", std::process::id()));
+        let _ = std::fs::remove_file(&socket);
+        assert!(reaches(&f, &socket, false), "control: nc reaches the socket unsandboxed");
+        assert!(!reaches(&f, &socket, true), "connected to a socket in the tmux folder");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let out_of = Path::new(&f.private_tmp).join("taken");
+        let into = dir.join(format!("sbt-planted-{}", std::process::id()));
+        // A listener of the agent's own, to be put in the server's place.
+        let own = f.root.join("own");
+        let _own_listener = std::os::unix::net::UnixListener::bind(&own).unwrap();
+        for script in [
+            format!("/bin/mv '{}' '{}'", socket.display(), out_of.display()),
+            format!("/bin/ln '{}' '{}'", socket.display(), out_of.display()),
+            format!("/bin/mv -f '{}' '{}'", own.display(), socket.display()),
+            format!("/bin/mv '{}' '{}'", own.display(), into.display()),
+            format!("/bin/ln '{}' '{}'", own.display(), into.display()),
+            format!("/bin/mv '{}' '{}-moved'", dir.display(), dir.display()),
+            format!("/bin/mv '/tmp/tmux-{0}' '/tmp/tmux-{0}-moved'", own_uid()),
+            format!("/bin/rm -f '{}'", socket.display()),
+            format!("/bin/ls '{}'", dir.display()),
+        ] {
+            let out = f.sh(&script);
+            assert!(!out.status.success(), "{script}: {out:?}");
+        }
+        assert!(socket.exists() && own.exists() && !out_of.exists() && !into.exists());
+        // Still the first listener at the path.
+        std::os::unix::net::UnixStream::connect(&socket).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        assert!(listener.accept().is_ok(), "another listener stands at the socket's path");
+        let _ = std::fs::remove_file(&socket);
+    }
+
+    /// A server may start after the profile was built: its folder can be made
+    /// neither under its own name nor under another case of it.
+    #[test]
+    fn a_denied_folder_that_does_not_exist_yet_cannot_be_made_in_any_case() {
+        let f = fence();
+        let name = format!("sbt-later-{}", std::process::id());
+        let mut profile = std::fs::read_to_string(&f.profile).unwrap();
+        seatbelt_hidden::deny_folders(&mut profile, &[PathBuf::from(format!("/tmp/{name}"))]);
+        std::fs::write(&f.profile, profile).unwrap();
+        for made in [name.clone(), name.to_ascii_uppercase()] {
+            let out = f.sh(&format!("/bin/mkdir '/private/tmp/{made}'"));
+            let exists = Path::new("/private/tmp").join(&made).exists();
+            let _ = std::fs::remove_dir(Path::new("/private/tmp").join(&made));
+            assert!(!out.status.success() && !exists, "{made}: {out:?}");
+        }
+        // The rest of the shared `/tmp` stays writable.
+        let other = format!("/private/tmp/sbt-other-{}", std::process::id());
+        let out = f.sh(&format!("/bin/mkdir '{other}' && /bin/rmdir '{other}'"));
+        assert!(out.status.success(), "{out:?}");
+    }
+
+    /// The agent's own tmux: a folder in `$TMUX_TMPDIR` holds a server and lets
+    /// a client in, both inside the sandbox.
+    #[test]
+    fn a_socket_in_the_agents_own_tmux_folder_can_be_made_and_reached() {
+        let f = fence();
+        let out = f.sh(
+            "d=$TMUX_TMPDIR/tmux-0; /bin/mkdir -m 700 \"$d\" || exit 9; \
+             /usr/bin/nc -lU \"$d/default\" >/dev/null 2>&1 & pid=$!; \
+             i=0; while [ ! -S \"$d/default\" ] && [ $i -lt 50 ]; do /bin/sleep 0.1; i=$((i+1)); done; \
+             test -S \"$d/default\"; made=$?; kill $pid; exit $made",
+        );
+        assert!(out.status.success(), "no socket was made in the agent's own folder: {out:?}");
+        let socket = Path::new(&f.private_tmp).join("tmux-0").join("reach");
+        assert!(reaches(&f, &socket, true), "a client could not reach a server in the agent's own folder");
     }
 
     #[test]
