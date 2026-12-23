@@ -9,22 +9,14 @@ import { phoneAlertDetail } from "../../lib/mobileAlertDetail";
 import { localChoiceRows } from "./localChoiceRows";
 import { BOX_SCOPE_PREFIX, boxMembersOfScope, hydrateBoxScopeFromDisk, useBoxesStore } from "../../stores/boxes";
 import { RESUMABLE_AGENTS } from "../../lib/agents/agentClis";
-import { ROOT_SCOPE, isResumableAgentTab, refreshWorkspaceScope, useTabsStore, type TabEntry, type TabLocation } from "../../stores/tabs";
+import { ROOT_SCOPE, isResumableAgentTab, useTabsStore, type TabEntry, type TabLocation } from "../../stores/tabs";
 import { hostTabId, workerRunnable } from "../../stores/tabs/tabLocation";
 import { ASSISTANT_SCOPE, type AssistantLaunch, type AssistantModelRow, assistantCurrentModel, assistantErrorCode, assistantModelRows, assistantNewChat, assistantOptions } from "../../lib/assistant";
 import { ensureAssistantScopeHydrated, mountAssistantChat, switchAssistantModel } from "../../stores/assistantScope";
 import { useSettingsStore } from "../../stores/settings";
 import { calendarColor, useCalendarStore, visibleCalendarIds } from "../../stores/calendar/calendar";
 import { agentTabState, useActivityStore } from "../../stores/activity";
-import { persistScopeLayout, useAgentSchedulesStore } from "../../stores/agents/agentSchedules";
-import { holdPhonePrompt } from "../../lib/agents/phoneHolds";
-import { noteInputFrom } from "../../lib/agents/inputFrom";
-import { answerMarkupAsk, dismissMarkupAsk, listTabMarkupAsks, listTabMarkupTicks, MARKUP_MCP_CHANGED, reopenMarkupAsk, type MarkupAnswer, type MarkupAnsweredTo, type MarkupTick } from "../../lib/viewers/markupQuestions";
-import { MARKUPS_CHANGED } from "../../lib/viewers/markups";
-import { markupErrorCode } from "../../lib/viewers/pdfMarkup";
-import { queuePromptForTab, sendCollectedPrompt, useAgentPromptsStore } from "../../stores/agents/agentPrompts";
-import { isSessionCommand } from "../../lib/agents/prompt/chart";
-import { runsLocally, undoAgentClear } from "../../stores/agents/agentClearUndo";
+import { runsLocally } from "../../stores/agents/agentClearUndo";
 import { chatsOffered, findResumeTarget, listChats, resumeAgentChat, type StoredChat } from "../../lib/agents/agentChats";
 import { chatOfToken, phoneChatRows } from "../../lib/mobileChats";
 import { mobileUsageText, type AgentUsageReport } from "../../lib/agents/agentUsage";
@@ -83,7 +75,6 @@ import { useAlertsFeed, type AlertsFeed } from "../files/useAlertsFeed";
 import { agentTurnEdges } from "../../lib/mobileAgentTurns";
 import { freshGitDot, gitDotRows, type MobileGitDot } from "../../lib/mobileGitDots";
 import { divergedCount, divergedDiff, divergedList, divergedPreview, divergedResolve } from "../../lib/mobileDiverged";
-import { desktopTimeZone, nextScheduleOccurrence, type ScheduledAgentPrompt } from "../../lib/agents/agentSchedule";
 import { BRAND, MOBILE_HOST_KEY, NAMES } from "../../lib/brand";
 import { vpnConnectDirect, vpnConnectRefusal, vpnConnectWay, vpnList, vpnRefusal, vpnRestart, type MobileVpnAction } from "../../lib/mobileVpn";
 import { fileOf, pollVpnUp, vpnUsernameFor } from "../../lib/remote/vpn/vpnAutoConnect";
@@ -93,13 +84,17 @@ import { publicGroup, readRuntimeGroup, readRuntimeGroups, runtimeTarget, savedR
 import { kindLabelKey } from "../../lib/agents/localRuntimes";
 import { VIBE_DRIVER_ID } from "../../lib/agents/runtimeOpen";
 import { isLocalModelsOnly, runtimeModelsOffered } from "../../lib/projects/localModelsOnly";
-import type { AgentInfo, CatalogAgent, CreateRequest, MobileSignInOption, MobileApiKeyLaunch, MobileLocalAgent, AgentLoginRow, TodoTaskInput, TodoBoard, MobileAlerts, MobileCalendar, MobileCalendarEventInput, CalendarAction, MobileMailFolder, MobileMailAccount, MobileMailHeader, MailMarkAction, TodoAction, MobileAgentTally, MobileAgentStatus, MobileAgentTranscript, ScheduleMutation, PromptMutation, DesktopRequest, DesktopResponse, PresentRemoteAction, MobilePresentTalk, DesktopImage, InboxAttachment, MobileMarkupAnswer } from "./bridge/protocol";
+import type { AgentInfo, CatalogAgent, CreateRequest, MobileSignInOption, MobileApiKeyLaunch, MobileLocalAgent, AgentLoginRow, TodoTaskInput, TodoBoard, MobileAlerts, MobileCalendar, MobileCalendarEventInput, CalendarAction, MobileMailFolder, MobileMailAccount, MobileMailHeader, MailMarkAction, TodoAction, MobileAgentTally, MobileAgentStatus, MobileAgentTranscript, DesktopRequest, DesktopResponse, PresentRemoteAction, MobilePresentTalk, DesktopImage, InboxAttachment } from "./bridge/protocol";
 import { phoneTabs, type MobileScope, refreshRootFacts, mobileScope, allMobileScopes, phoneMayCreate, enterScope, scheduleTargetTab } from "./bridge/scope";
 import { agentStatuses, mobileAgentState, agentTurnSnapshot, AGENT_TURN_SETTLE_MS, agentTimings, allAgentStatuses, reportAgentTurn, agentPrompts, allAgentPrompts, agentScheduleSummaries } from "./bridge/agentFacts";
 import { activate, renameAgentTab, closeMobileTab, closedAgentTabRows, reopenMobileTab, archiveMobileTab, restoreMobileArchivedTab, colorMobileTab, reorderMobileTab, markTabSeen, moveTabLocation, markTabInput } from "./bridge/tabs";
+import { schedulesFor, mutateSchedule, promptsFor, mutatePrompt, recordTabPrompt, holdTabPrompt, editHeldTabPrompt, undoTabClear } from "./bridge/prompts";
+import { markupQuestionsFor, answerMarkupFromPhone, dismissMarkupFromPhone } from "./bridge/markup";
+import { refreshSlices } from "./bridge/refresh";
 
 export type { PresentRemoteAction, MobilePresentTalk } from "./bridge/protocol";
 export { reportAgentTurn } from "./bridge/agentFacts";
+export { emitSchedulesChanged, emitMarkupChanged } from "./bridge/refresh";
 
 /* Every `mobile_opaque_id` call of the bridge stays in this file, in the function
  * that needs it: `every_domain_the_bridge_mints_is_allowed` (discovery/tests.rs)
@@ -760,120 +755,6 @@ async function signInOptions(byId: Map<string, AgentLoginRow>): Promise<MobileSi
         ...(keyed && login?.api_budget_reached ? { api_budget_reached: true } : {}),
       };
     });
-}
-
-function scheduleTarget(projectId: string, tmuxSession: string): string | null {
-  return scheduleTargetTab(projectId, tmuxSession)?.scheduleTargetId ?? null;
-}
-
-async function schedulesFor(projectId: string, tmuxSession: string): Promise<DesktopResponse> {
-  const target = scheduleTarget(projectId, tmuxSession);
-  if (!target) return { status: "error", code: "tab_not_found", message: "Agent tab is unavailable" };
-  const schedules = await invoke<ScheduledAgentPrompt[]>("agent_schedules_list", {
-    projectId,
-    scheduleTargetId: target,
-  });
-  const now = new Date();
-  const next_runs = Object.fromEntries(schedules.flatMap((schedule) => {
-    const next = nextScheduleOccurrence(schedule, now);
-    return next ? [[schedule.id, next.key]] : [];
-  }));
-  return { status: "schedules", schedules, time_zone: desktopTimeZone(), next_runs };
-}
-
-async function mutateSchedule(
-  projectId: string,
-  tmuxSession: string,
-  action: ScheduleMutation,
-  phoneDevice?: string,
-): Promise<DesktopResponse> {
-  const target = scheduleTarget(projectId, tmuxSession);
-  if (!target) return { status: "error", code: "tab_not_found", message: "Agent tab is unavailable" };
-  if (action.type === "delete") {
-    await invoke("agent_schedule_delete", {
-      projectId,
-      scheduleTargetId: target,
-      scheduleId: action.schedule_id,
-    });
-  } else {
-    // The phone edits only these three fields and never shows prefix commands.
-    // Keep commands the desktop composer attached to an existing rule; the
-    // desktop editor may still deliberately clear them by writing [].
-    const existing = action.type === "update"
-      ? (await invoke<ScheduledAgentPrompt[]>("agent_schedules_list", {
-        projectId,
-        scheduleTargetId: target,
-      })).find((schedule) => schedule.id === action.schedule_id)
-      : undefined;
-    if (action.type === "update" && !existing) {
-      return { status: "error", code: "schedule_not_found", message: "Schedule is unavailable" };
-    }
-    await invoke("agent_schedule_upsert", {
-      projectId,
-      scheduleTargetId: target,
-      schedule: {
-        id: action.type === "create" ? crypto.randomUUID() : action.schedule_id,
-        ...action.schedule,
-        ...(existing ? { preface: existing.preface ?? [] } : {}),
-        // The phone a rule came from, so revoking it or narrowing its access
-        // cancels the rule (#2348). A phone's update takes a desktop or agent
-        // rule over; with no phone named the backend keeps the stored one.
-        ...(phoneDevice ? { phone_device: phoneDevice } : {}),
-      },
-    });
-    void persistScopeLayout(projectId);
-  }
-  return schedulesFor(projectId, tmuxSession);
-}
-
-// ── Project prompt collection ────────────────────────────────────────────────
-// The phone edits the same `agent_prompts.json` rows the Agents view shows;
-// ids and timestamps are minted here. `send` is the desktop's send-now — a
-// one-time schedule at *this* machine's current minute — so the phone never
-// reasons about the desktop clock and delivery keeps the scheduler's idle gate.
-
-async function promptsFor(projectId: string): Promise<DesktopResponse> {
-  const prompts = await useAgentPromptsStore.getState().load(projectId);
-  return { status: "prompts", prompts };
-}
-
-async function mutatePrompt(projectId: string, action: PromptMutation, phoneDevice?: string): Promise<DesktopResponse> {
-  const store = useAgentPromptsStore.getState();
-  if (action.type === "delete") {
-    await store.remove(projectId, action.prompt_id);
-  } else if (action.type === "send") {
-    const prompt = (await store.load(projectId)).find((item) => item.id === action.prompt_id);
-    if (!prompt) return { status: "error", code: "prompt_not_found", message: "Prompt no longer exists" };
-    const tab = scheduleTargetTab(projectId, action.tmux_session);
-    if (!tab?.scheduleTargetId) {
-      return { status: "error", code: "tab_not_found", message: "Agent tab is unavailable" };
-    }
-    // The phone's send retires the prompt to the history exactly as the
-    // desktop's does — one collected prompt, one send, one record of where it
-    // went, whichever surface aimed it.
-    await sendCollectedPrompt(
-      projectId,
-      {
-        scheduleTargetId: tab.scheduleTargetId,
-        label: tab.label,
-        sessionId: tab.sessionId,
-        agent: tab.cmd,
-      },
-      prompt,
-      undefined,
-      { phoneDevice },
-    );
-    void persistScopeLayout(projectId);
-  } else {
-    await store.upsert(projectId, {
-      id: action.type === "create" ? crypto.randomUUID() : action.prompt_id,
-      message: action.prompt.message,
-      // The phone writing it takes the prompt over (#2348): a later send from
-      // either surface names it on the rule.
-      phoneDevice,
-    });
-  }
-  return promptsFor(projectId);
 }
 
 /** Today's UTC day key — the same bucket the desktop recap calls "today", so
@@ -1681,209 +1562,6 @@ async function mailCompleteFor(folderId: string, messageId: string, offset: numb
   return answer(result.status, result.text, result.model);
 }
 
-/** The phone's composer sent `message` to this agent tab: recorded in the
- * prompt history as delivered, the way the desktop composer records its own
- * sends — the words never pass through this window, so this is the only way
- * they reach the history. A session command (`/clear`, `/model`) is the CLI's,
- * not a prompt, and is not recorded. A Claude or Codex prompt recorded here is
- * not recorded again when its transcript is adopted (same words, near in time:
- * `lib/agents/prompt/adopt`). */
-async function recordTabPrompt(projectId: string, tmuxSession: string, message: string, phoneDevice?: string): Promise<DesktopResponse> {
-  const scope = mobileScope(projectId);
-  if (!scope) {
-    return { status: "error", code: "project_ineligible", message: "Project is not enabled for Mobile access" };
-  }
-  const tab = scheduleTargetTab(scope.id, tmuxSession);
-  if (!tab) return { status: "error", code: "tab_not_found", message: "Tab not found" };
-  const text = message.trim();
-  // The chat assistant keeps no prompt history: the chat lives in the CLI's
-  // transcript (`agent_prompts` records nothing for the scope either).
-  if (!text || isSessionCommand(text) || scope.id === ASSISTANT_SCOPE) return { status: "seen" };
-  await useAgentPromptsStore.getState().record(scope.id, {
-    id: crypto.randomUUID(),
-    message: text,
-    sent: { tabLabel: tab.label, sessionId: tab.sessionId, tabId: tab.scheduleTargetId, agent: tab.cmd, result: "delivered", phoneDevice },
-  }).catch(() => []);
-  return { status: "seen" };
-}
-
-/** The phone sent a prompt while the agent was at work: it goes in as a
- * send-now schedule (`queuePromptForTab`) that the scheduler types into the
- * CLI's own queue at once (`phoneHolds.ts`), with the scheduler's claim as the
- * at-most-once check and its guard against answering a question. Only while
- * the pane can't take it does it wait, and the phone can still rewrite it
- * (`editHeldTabPrompt`). The delivery records the prompt in the history, so
- * nothing is recorded here. */
-async function holdTabPrompt(projectId: string, tmuxSession: string, message: string, phoneDevice?: string): Promise<DesktopResponse> {
-  const scope = mobileScope(projectId);
-  if (!scope) {
-    return { status: "error", code: "project_ineligible", message: "Project is not enabled for Mobile access" };
-  }
-  const tab = scheduleTargetTab(scope.id, tmuxSession);
-  if (!tab?.scheduleTargetId) return { status: "error", code: "tab_not_found", message: "Agent tab is unavailable" };
-  const text = message.trim();
-  // A command is the CLI's own and never waits: the phone types those.
-  if (!text || isSessionCommand(text)) return { status: "error", code: "invalid_prompt", message: "Only prompts are held" };
-  const { id } = await queuePromptForTab(scope.id, tab.scheduleTargetId, text, { phoneDevice });
-  holdPhonePrompt(id);
-  noteInputFrom(`${scope.id}:${tab.key}`, "phone");
-  return { status: "held", held_id: id };
-}
-
-/** The ask codes `markup_mcp_answer` / `_dismiss` refuse with, passed to the
- * phone as they are; anything else is the window's own failure. */
-const MARKUP_ASK_CODES = new Set(["superseded", "answered", "gone", "invalid_answer"]);
-
-/** The tab a markup question request names, as `markup_mcp`'s key: the
- * project and the tab's stable schedule target. A box or the root console
- * has no project folder for an ask to be bound under, so none is wired. */
-function markupTarget(projectId: string, tmuxSession: string): { projectId: string; target: string } | DesktopResponse {
-  const scope = mobileScope(projectId);
-  if (!scope) return { status: "error", code: "project_ineligible", message: "Project is not enabled for Mobile access" };
-  const tab = scheduleTargetTab(scope.id, tmuxSession);
-  if (!tab?.scheduleTargetId) return { status: "error", code: "tab_not_found", message: "Agent tab is unavailable" };
-  return { projectId: scope.id, target: tab.scheduleTargetId };
-}
-
-/** The agent tab's open markup question for the phone's markup card (`path`:
- * the project-relative file its view shows, resolved by the sidecar) or, with
- * no path, for its Focus banner. The file goes as its leaf name; for the
- * banner also as its path, which only the sidecar reads (it hands the phone a
- * sealed files row instead). Beside them the marks the agent ticked off with
- * `markup_done` for the same file. Both are read off the project's markup
- * objects (`docs/markup_objects_plan.md` §2.4): the asks and ticks whose tab
- * is this one — none when this backend cannot list them. */
-async function markupQuestionsFor(projectId: string, tmuxSession: string, path: string | undefined): Promise<DesktopResponse> {
-  const key = markupTarget(projectId, tmuxSession);
-  if ("status" in key) return key;
-  if (!mobileScope(projectId)?.project) return { status: "markup_questions", asks: [], ticks: [] };
-  const [asks, ticks] = await Promise.all([
-    listTabMarkupAsks(key.projectId, key.target, path),
-    listTabMarkupTicks(key.projectId, key.target, path).catch((): MarkupTick[] => []),
-  ]);
-  return {
-    status: "markup_questions",
-    ticks,
-    asks: asks.map((ask) => ({
-      id: ask.id,
-      ...(ask.fileName ? { file_name: ask.fileName } : {}),
-      ...(path === undefined && ask.file ? { path: ask.file } : {}),
-      questions: ask.questions.map((question) => ({
-        question: question.question,
-        ...(question.header ? { header: question.header } : {}),
-        options: question.options.map((option) => (option.description ? { label: option.label, description: option.description } : { label: option.label })),
-        multi_select: question.multiSelect,
-        ...(question.page !== undefined ? { page: question.page } : {}),
-        ...(question.quote ? { quote: question.quote } : {}),
-      })),
-    })),
-  };
-}
-
-/** The phone answered an agent's markup question: the desktop takes the
- * answer (`markup_mcp_answer` builds the prompt; the phone never does) and
- * delivers it as `holdTabPrompt` delivers a phone prompt — a send-now rule the
- * scheduler types into the CLI's queue at once. Should that fail, the ask is
- * reopened with the answer's receipt, exactly as the desktop card does, so
- * the phone's card stays and a retry is not refused as `answered`. */
-async function answerMarkupFromPhone(projectId: string, tmuxSession: string, askId: string, answers: MobileMarkupAnswer[], phoneDevice?: string): Promise<DesktopResponse> {
-  const key = markupTarget(projectId, tmuxSession);
-  if ("status" in key) return key;
-  const shaped: MarkupAnswer[] = answers.map((answer) => (typeof answer.other === "string"
-    ? { options: answer.options ?? [], other: answer.other }
-    : { options: answer.options ?? [] }));
-  let taken: MarkupAnsweredTo;
-  try {
-    taken = await answerMarkupAsk(key.projectId, askId, shaped);
-  } catch (cause) {
-    const code = markupErrorCode(cause);
-    if (MARKUP_ASK_CODES.has(code)) return { status: "error", code, message: "The agent's questions did not take this answer" };
-    throw cause;
-  }
-  try {
-    // The tab that asked takes the prompt (the answer names it).
-    const { id } = await queuePromptForTab(key.projectId, taken.scheduleTargetId || key.target, taken.prompt, { phoneDevice });
-    holdPhonePrompt(id);
-  } catch {
-    try {
-      await reopenMarkupAsk(key.projectId, askId, taken.receipt);
-      return { status: "error", code: "delivery_failed", message: "The answer could not be queued; the questions are open again" };
-    } catch {
-      return { status: "error", code: "not_delivered", message: "The answer could not be queued, and the questions have closed" };
-    }
-  }
-  return { status: "seen" };
-}
-
-/** **Answer in chat instead** on the phone: the ask closes everywhere. */
-async function dismissMarkupFromPhone(projectId: string, tmuxSession: string, askId: string): Promise<DesktopResponse> {
-  const key = markupTarget(projectId, tmuxSession);
-  if ("status" in key) return key;
-  try {
-    await dismissMarkupAsk(key.projectId, askId);
-  } catch (cause) {
-    const code = markupErrorCode(cause);
-    if (MARKUP_ASK_CODES.has(code)) return { status: "error", code, message: "The agent's questions are no longer open" };
-    throw cause;
-  }
-  return { status: "seen" };
-}
-
-/** New words for a prompt `holdTabPrompt` holds, kept only while the rule is
- * still waiting: `expectExistingOn` makes the backend refuse a rule already
- * delivered (`schedule_gone`) or being typed (`schedule_busy`) instead of
- * creating it afresh, which would send the prompt a second time. */
-async function editHeldTabPrompt(projectId: string, tmuxSession: string, heldId: string, message: string, phoneDevice?: string): Promise<DesktopResponse> {
-  const scope = mobileScope(projectId);
-  if (!scope) {
-    return { status: "error", code: "project_ineligible", message: "Project is not enabled for Mobile access" };
-  }
-  const tab = scheduleTargetTab(scope.id, tmuxSession);
-  const target = tab?.scheduleTargetId;
-  if (!target) return { status: "error", code: "tab_not_found", message: "Agent tab is unavailable" };
-  const text = message.trim();
-  if (!text || isSessionCommand(text)) return { status: "error", code: "invalid_prompt", message: "Only prompts are held" };
-  const gone: DesktopResponse = { status: "error", code: "held_gone", message: "The agent already has this prompt" };
-  const held = (await invoke<ScheduledAgentPrompt[]>("agent_schedules_list", { projectId: scope.id, scheduleTargetId: target }))
-    .find((schedule) => schedule.id === heldId);
-  // Only a waiting send-now rule is a held prompt; a recurring rule the phone
-  // happens to name is not one to rewrite from the chat.
-  if (!held || held.rule.type !== "once" || held.last) return gone;
-  try {
-    // The editing phone takes the rule over (#2348), as when it held it.
-    const rule = phoneDevice ? { ...held, message: text, phone_device: phoneDevice } : { ...held, message: text };
-    await useAgentSchedulesStore.getState().upsert(scope.id, target, rule, { expectExistingOn: target });
-  } catch (cause) {
-    const code = String(cause);
-    if (code.includes("schedule_busy")) return { status: "error", code: "held_busy", message: "The prompt is being delivered" };
-    if (code.includes("schedule_gone")) return gone;
-    throw cause;
-  }
-  // Still a phone prompt: it goes in as soon as the pane takes it.
-  holdPhonePrompt(heldId);
-  return { status: "held", held_id: heldId };
-}
-
-/** The phone's Undo after a Clear: this window brings back the conversation
- * the tab's last `/clear` ended (`undoAgentClear` — in-session for Claude, a
- * relaunch onto it for the other resumable agents), so the session id stays
- * here. */
-async function undoTabClear(projectId: string, tmuxSession: string): Promise<DesktopResponse> {
-  const scope = mobileScope(projectId);
-  if (!scope) {
-    return { status: "error", code: "project_ineligible", message: "Project is not enabled for Mobile access" };
-  }
-  const tab = scheduleTargetTab(scope.id, tmuxSession);
-  if (!tab) return { status: "error", code: "tab_not_found", message: "Tab not found" };
-  const result = await undoAgentClear(scope.id, tab);
-  switch (result) {
-    case "undone": return { status: "seen" };
-    case "nothing_to_undo": return { status: "error", code: "nothing_to_undo", message: "There is no cleared conversation to bring back" };
-    case "remote_tab": return { status: "error", code: "remote_tab", message: "The tab runs on a remote host" };
-    default: return { status: "error", code: "tab_not_ready", message: "The tab is not ready for input on the desktop" };
-  }
-}
-
 /** The phone's opaque id of an earlier chat (`lib/mobileChats`). */
 const mintChatId = (value: string) => invoke<string>("mobile_opaque_id", { domain: "chat", value });
 
@@ -2165,56 +1843,6 @@ async function attachDesktopImage(projectId: string, imageId: string, chat?: str
     const code = typeof error === "string" && /^[a-z_]+$/.test(error) ? error : "write_failed";
     return { status: "error", code, message: "The image could not be copied into the project inbox" };
   }
-}
-
-/** The Mobile host wrote a slice with no window answering and found this
- * window open after all (headless owner plan, H3: a window wedged past the
- * sidecar's deadline and back): re-read what moved so the stores follow the
- * file. `workspace` re-fetches the scope's shared tab set (`refreshWorkspaceScope`,
- * which also adds a tab created elsewhere); `projects` the registry;
- * `calendar` the board and month; `schedules` and `prompts` every loaded
- * project's rows; `markup` rings the markup views (the host's own tabs'
- * asks and ticks changed). Best-effort — a slice that fails to load is the
- * next poll's problem. */
-/** Broadcast `agent-schedules-changed` to every window of this app; where the
- * event cannot be sent, at least re-read this window's rows. */
-export async function emitSchedulesChanged(): Promise<void> {
-  try {
-    await emit("agent-schedules-changed");
-  } catch {
-    await useAgentSchedulesStore.getState().refreshLoaded();
-  }
-}
-
-/** A tab the Mobile host spawned asked or ticked (`markup_ask` /
- * `markup_done` in the host's own memory, `docs/headless_mcp_plan.md` phase
- * 1b), or the host wrote a markup object (a phone's write, Submit or Finish):
- * ring the events the markup views already re-read on, as the window's own
- * listeners do for its tabs — `markup-mcp-changed` for the asks and
- * `markups-changed` for the objects (no `projectId`: the host's poke names
- * none, so every project's views re-read). Best-effort. */
-export async function emitMarkupChanged(): Promise<void> {
-  // Each on its own: one that cannot be sent leaves the other standing. No
-  // IPC to ring over: the views re-read on their next trigger.
-  await Promise.allSettled([emit(MARKUP_MCP_CHANGED), emit(MARKUPS_CHANGED, {})]);
-}
-
-async function refreshSlices(projectId: string | null | undefined, slices: string[]): Promise<DesktopResponse> {
-  const jobs: Promise<unknown>[] = [];
-  for (const slice of new Set(slices)) {
-    if (slice === "workspace" && projectId) jobs.push(refreshWorkspaceScope(projectId));
-    else if (slice === "projects") jobs.push(useProjectsStore.getState().load());
-    else if (slice === "calendar") jobs.push(useCalendarStore.getState().loaded ? useCalendarStore.getState().reload() : Promise.resolve());
-    // The window's own `agent-schedules-changed` event, not just a store
-    // re-read: `AgentScheduleHost` also persists the layout and ticks (a new
-    // proposal raises its badge), and popout windows refresh too
-    // (`docs/headless_mcp_plan.md`, the Mobile host's schedule notices).
-    else if (slice === "schedules") jobs.push(emitSchedulesChanged());
-    else if (slice === "prompts") jobs.push(useAgentPromptsStore.getState().refreshLoaded());
-    else if (slice === "markup") jobs.push(emitMarkupChanged());
-  }
-  await Promise.all(jobs.map((job) => job.catch(() => undefined)));
-  return { status: "seen" };
 }
 
 /**
