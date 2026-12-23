@@ -31,6 +31,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 import { LocalLossDialog } from "../../components/common/LocalLossDialog";
 import { localLossEventConcerns, useLocalLossStore } from "../../stores/localLoss";
 import { useProjectsStore } from "../../stores/projects";
+import { pullLogs } from "../../lib/remote/hpc/hpcWorkspace";
 
 const DELETED = {
   ts: 1_752_000_000,
@@ -173,5 +174,16 @@ describe("#28q local-loss warning", () => {
     expect(localLossEventConcerns("git-peer-status", { state: {} }, "p")).toBe(true);
     expect(localLossEventConcerns("sync-progress", { project_id: "p", phase: "file" }, "p")).toBe(false);
     expect(localLossEventConcerns("sync-progress", { project_id: "q", phase: "done" }, "p")).toBe(false);
+  });
+
+  it("shows what a \"Pull logs\" replaced, which no event reports", async () => {
+    setLog([]);
+    await renderFor("proj1");
+    setLog([OVERWRITTEN]);
+    await act(async () => { await pullLogs("proj1", "/home/alice/demo/logs"); });
+    expect(screen.getByText("notes/draft.txt")).toBeTruthy();
+    // Another project's pull never replaces the log on screen.
+    await act(async () => { await pullLogs("proj2", "/home/alice/other/logs"); });
+    expect(useLocalLossStore.getState().projectId).toBe("proj1");
   });
 });

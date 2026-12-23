@@ -6,7 +6,8 @@
 //! that un-blocks a refused fast-forward removes untracked files outright; a confirmed
 //! initial pairing overwrites the colliding mirror files it warned about; and a manual
 //! byte-sync pull overwrites a mirror file that had unsynced local edits, or one never
-//! synced that differs from the host's.
+//! synced that differs from the host's. So does "Pull logs" (`commands::hpc_ws`) with a
+//! job log the host's copy does not continue.
 //!
 //! Each of those is deliberate, and all but the last are recoverable — but none of them
 //! *said* anything, so from the user's chair a local file simply vanished, usually

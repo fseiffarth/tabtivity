@@ -26,6 +26,7 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
+import { useLocalLossStore } from "../../../stores/localLoss";
 import type { HpcInfo, ProjectEntry } from "../../../types";
 import type { TranslationKey } from "../../i18n";
 import { BRAND } from "../../brand";
@@ -195,9 +196,16 @@ export function setProjectHpc(projectId: string, hpc: HpcInfo | null): Promise<v
   return invoke("set_project_hpc", { projectId, hpc });
 }
 
-/** Copy the anchor's `logs/` into the local mirror's `logs/`. Returns the count. */
-export function pullLogs(projectId: string, logsDir: string): Promise<number> {
-  return invoke<number>("hpc_ws_pull_logs", { projectId, logsDir });
+/** Copy the anchor's `logs/` into the local mirror's `logs/`. Returns the count.
+ *  A local log that held something the host's does not is filed as a loss, and no
+ *  event says so: the dialog's log is read again while it is this project's. */
+export async function pullLogs(projectId: string, logsDir: string): Promise<number> {
+  try {
+    return await invoke<number>("hpc_ws_pull_logs", { projectId, logsDir });
+  } finally {
+    const losses = useLocalLossStore.getState();
+    if (losses.projectId === projectId) void losses.refresh(projectId);
+  }
 }
 
 /** Re-point the project's primary remote root (the expiry escape hatch). The

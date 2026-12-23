@@ -227,6 +227,13 @@ if it grows past its listed size or the host sends nothing for 120 s. They used
 to stay on the host, so a 9 GB folder of checkpoints landed as 4 GB. Auto-sync
 keeps the cap (its per-file timeout is sized for it), as does every push.
 
+**Pull logs** (`hpc_ws_pull_logs`, the Jobs view of a project with an HPC
+anchor) is not byte-sync: it copies the host's job logs over `<mirror>/logs/`
+unasked, up to 64 MiB a file and 256 MiB a pull. A local log the host's one
+starts with (it grew, or is the same) is replaced silently. Any other (edited
+here, rotated or cut short on the host) is logged in `local_loss` as a pull's
+overwrite before it is replaced.
+
 **Push** (`sync_push`, *Push all* in the Local tree): for each file the host is
 re-stat'd; a host that moved since the base **blocks** that file and returns it
 as a conflict. A file whose transfer stalls for 120 s fails, and no further file
