@@ -183,7 +183,7 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
   const rendererVisibilityRef = useRef<((visible: boolean) => void) | null>(null);
   const visibleRef = useRef(visible);
   const t = useT();
-  const { clipboardNoticeRef, copiedNoticeRef, silentStartTextRef, unfencedDeclinedTextRef, aiOffWaitingTextRef, linkCopiedRef, copyFailedRef, tRef } = useTerminalNotices(t);
+  const { clipboardNoticeRef, copiedNoticeRef, silentStartTextRef, unfencedDeclinedTextRef, aiOffWaitingTextRef, processExitedRef, spawnErrorTextRef, hpcDeclinedTextRef, linkCopiedRef, copyFailedRef, tRef } = useTerminalNotices(t);
   // The AI switch: an agent pane says, the whole time AI is off, that what is
   // typed does not reach it (the backend drops it, `pty_write`).
   const aiOff = useAiOff();
@@ -696,7 +696,7 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
 
     unlistenExit.current = onTerminalExit(id, () => {
       exited = true;
-      writeTerm("\r\n\x1b[33m[process exited]\x1b[0m\r\n");
+      writeTerm(`\r\n\x1b[33m[${processExitedRef.current}]\x1b[0m\r\n`);
     });
 
     const setupAndSpawn = async () => {
@@ -751,7 +751,7 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
             // exit: say so where the live pane would have.
             if (waking && snapshot.exited && !exited) {
               exited = true;
-              tail += "\r\n\x1b[33m[process exited]\x1b[0m\r\n";
+              tail += `\r\n\x1b[33m[${processExitedRef.current}]\x1b[0m\r\n`;
             }
           }
         } catch {
@@ -890,7 +890,7 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
         // silent-start notice would only talk over it.
         spawnState = "failed";
         if (cancelled) return;
-        await answerSpawnRefusal(life, e, { id, sandbox, projectId, remoteHostId, spawn, onSpawned, writeTerm, aiSignal: aiWait.signal, aiOffWaitingTextRef, unfencedDeclinedTextRef });
+        await answerSpawnRefusal(life, e, { id, sandbox, projectId, remoteHostId, spawn, onSpawned, writeTerm, aiSignal: aiWait.signal, aiOffWaitingTextRef, unfencedDeclinedTextRef, spawnErrorTextRef, hpcDeclinedTextRef });
       }
     };
 

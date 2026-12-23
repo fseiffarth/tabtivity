@@ -34,6 +34,15 @@ export function useTerminalNotices(t: ReturnType<typeof useT>) {
   // What an agent tab refused while AI is off waits with.
   const aiOffWaitingTextRef = useRef<() => string>(() => "");
   aiOffWaitingTextRef.current = () => t("terminal.aiOff.waiting");
+  // The program ended; its launch failed; the user declined to connect a
+  // machine tagged as a cluster login node (its two lines, ended as a terminal
+  // wants them).
+  const processExitedRef = useRef(t("terminal.processExited"));
+  processExitedRef.current = t("terminal.processExited");
+  const spawnErrorTextRef = useRef<(err: unknown) => string>(() => "");
+  spawnErrorTextRef.current = (err) => t("terminal.spawnError", { error: String(err) });
+  const hpcDeclinedTextRef = useRef<(target: string) => string>(() => "");
+  hpcDeclinedTextRef.current = (target) => t("terminal.hpcDeclined", { target }).replace(/\n/g, "\r\n");
   const linkCopiedRef = useRef(t("terminal.linkCopied"));
   linkCopiedRef.current = t("terminal.linkCopied");
   // What a copy the clipboard refused says — a copy must never fail silently,
@@ -42,5 +51,5 @@ export function useTerminalNotices(t: ReturnType<typeof useT>) {
   copyFailedRef.current = t("terminal.copyFailed");
   const tRef = useRef(t);
   tRef.current = t;
-  return { clipboardNoticeRef, copiedNoticeRef, silentStartTextRef, unfencedDeclinedTextRef, aiOffWaitingTextRef, linkCopiedRef, copyFailedRef, tRef };
+  return { clipboardNoticeRef, copiedNoticeRef, silentStartTextRef, unfencedDeclinedTextRef, aiOffWaitingTextRef, processExitedRef, spawnErrorTextRef, hpcDeclinedTextRef, linkCopiedRef, copyFailedRef, tRef };
 }

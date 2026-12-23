@@ -101,6 +101,8 @@ vi.mock("../../stores/settings", () => ({
   resolveTheme: (s: string) => s,
 }));
 
+import "../../lib/i18n/all";
+import { useI18nStore } from "../../lib/i18n";
 import { TerminalView } from "../../components/terminal/TerminalView";
 import {
   _clearAsleepPtysForTest,
@@ -260,6 +262,24 @@ describe("TerminalView — sleeping terminal panes (§5.3)", () => {
       render(agentPane({ visible: true, focused: true }));
     });
     expect(terminals[terminals.length - 1]?.writes.join("")).toContain("[process exited]");
+  });
+
+  it("says it in the user's language", async () => {
+    await mountAndSleep();
+    invoke.mockImplementation((cmd: unknown) =>
+      Promise.resolve(
+        cmd === "pty_scrollback" ? { data: "done\r\n", startOffset: 0, endOffset: 6, exited: true } : undefined,
+      ),
+    );
+    useI18nStore.getState().setLangLocal("de");
+    try {
+      await act(async () => {
+        render(agentPane({ visible: true, focused: true }));
+      });
+      expect(terminals[terminals.length - 1]?.writes.join("")).toContain("[Prozess beendet]");
+    } finally {
+      useI18nStore.getState().setLangLocal("en");
+    }
   });
 
   it("waking with changed spawn props (a relaunch while asleep) kills the parked PTY and spawns", async () => {

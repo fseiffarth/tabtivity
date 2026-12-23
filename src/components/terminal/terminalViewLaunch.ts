@@ -26,15 +26,15 @@ const HELD_INPUT_FLUSH_MS = 300;
 
 /** A failed spawn's line in the pane: for a project that lives only on its
  *  host, the translated refusal (`remoteOnlyRefusal`, never the backend's raw
- *  text), else the error as it came, in red. */
-function spawnErrorNote(err: unknown): string {
+ *  text), else the error as it came, in red (`spawnError` words it). */
+function spawnErrorNote(err: unknown, spawnError: (err: unknown) => string): string {
   const hostOnly = remoteOnlyRefusal(err);
   if (hostOnly) return `\r\n\x1b[33m[${hostOnly}]\x1b[0m\r\n`;
   // A model tab's refusal (`local_runtime_*`, e.g. a tab on its machine's own
   // server whose runtime is gone or whose machine runs Windows), worded.
   const runtime = runtimeErrorCode(err).startsWith("local_runtime_") ? errorKey(err) : null;
   if (runtime) return `\r\n\x1b[33m[${translateNow(runtime)}]\x1b[0m\r\n`;
-  return `\r\n\x1b[31m[spawn error: ${err}]\x1b[0m\r\n`;
+  return `\r\n\x1b[31m[${spawnError(err)}]\x1b[0m\r\n`;
 }
 
 /** Whether a launch line may be typed into this tab: a Claude about to ask
@@ -194,7 +194,7 @@ export function typeInitialInput(life: TerminalLife, { id, cmd, kind, initialInp
 /** `pty_spawn` refused the launch: wait, ask or say why, by what it refused,
  *  and spawn again where that is the answer. `onSpawned` runs after a spawn
  *  that went through. */
-export async function answerSpawnRefusal(life: TerminalLife, e: unknown, { id, sandbox, projectId, remoteHostId, spawn, onSpawned, writeTerm, aiSignal, aiOffWaitingTextRef, unfencedDeclinedTextRef }: {
+export async function answerSpawnRefusal(life: TerminalLife, e: unknown, { id, sandbox, projectId, remoteHostId, spawn, onSpawned, writeTerm, aiSignal, aiOffWaitingTextRef, unfencedDeclinedTextRef, spawnErrorTextRef, hpcDeclinedTextRef }: {
   id: string;
   sandbox: boolean;
   projectId: string | null;
@@ -206,6 +206,8 @@ export async function answerSpawnRefusal(life: TerminalLife, e: unknown, { id, s
   aiSignal: AbortSignal;
   aiOffWaitingTextRef: MutableRefObject<() => string>;
   unfencedDeclinedTextRef: MutableRefObject<() => string>;
+  spawnErrorTextRef: MutableRefObject<(err: unknown) => string>;
+  hpcDeclinedTextRef: MutableRefObject<(target: string) => string>;
 }): Promise<void> {
   // **The AI switch's refusal, made a wait** (`lib/aiSwitch.ts`). An
   // agent tab opened or restored while AI is off says so and starts the
@@ -225,7 +227,7 @@ export async function answerSpawnRefusal(life: TerminalLife, e: unknown, { id, s
       } catch (retryErr) {
         if (life.cancelled()) return;
         if (!isAiOffRefusal(retryErr)) {
-          writeTerm(spawnErrorNote(retryErr));
+          writeTerm(spawnErrorNote(retryErr, spawnErrorTextRef.current));
           reportSessionHostSpawnError(id, retryErr);
           if (sandbox && projectId) reportContainerSpawnError(id, projectId);
           return;
@@ -266,7 +268,7 @@ export async function answerSpawnRefusal(life: TerminalLife, e: unknown, { id, s
       onSpawned();
     } catch (retryErr) {
       if (!life.cancelled()) {
-        writeTerm(spawnErrorNote(retryErr));
+        writeTerm(spawnErrorNote(retryErr, spawnErrorTextRef.current));
         reportSessionHostSpawnError(id, retryErr);
         if (sandbox && projectId) reportContainerSpawnError(id, projectId);
       }
@@ -275,7 +277,7 @@ export async function answerSpawnRefusal(life: TerminalLife, e: unknown, { id, s
   }
   const refusal = hpcGuardRefusal(e);
   if (!refusal) {
-    writeTerm(spawnErrorNote(e));
+    writeTerm(spawnErrorNote(e, spawnErrorTextRef.current));
     reportSessionHostSpawnError(id, e);
     if (sandbox && projectId) reportContainerSpawnError(id, projectId);
     return;
@@ -285,10 +287,7 @@ export async function answerSpawnRefusal(life: TerminalLife, e: unknown, { id, s
   if (!ok) {
     // Backing out is an answer, not a failure — say what did not happen and
     // how to get it, rather than leaving a blank pane.
-    writeTerm(
-      `\r\n\x1b[33m[${refusal.target} is tagged as a cluster login node, so this tab did not connect.\r\n` +
-        `Connect the project from its pill to open tabs on it.]\x1b[0m\r\n`,
-    );
+    writeTerm(`\r\n\x1b[33m[${hpcDeclinedTextRef.current(refusal.target)}]\x1b[0m\r\n`);
     return;
   }
   try {
@@ -304,7 +303,7 @@ export async function answerSpawnRefusal(life: TerminalLife, e: unknown, { id, s
     onSpawned();
   } catch (retryErr) {
     if (!life.cancelled()) {
-      writeTerm(spawnErrorNote(retryErr));
+      writeTerm(spawnErrorNote(retryErr, spawnErrorTextRef.current));
       reportSessionHostSpawnError(id, retryErr);
       if (sandbox && projectId) reportContainerSpawnError(id, projectId);
     }
