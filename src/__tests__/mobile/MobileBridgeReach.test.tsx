@@ -17,7 +17,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(), emit: vi.fn() }));
 
 import { MobileBridgeHost } from "../../components/mobile/MobileBridgeHost";
-import { resetMobileSyncProbes } from "../../lib/mobileDiverged";
+import { previewFingerprint, resetMobileSyncProbes } from "../../lib/mobileDiverged";
 import { useBoxesStore } from "../../stores/boxes";
 import { useProjectsStore } from "../../stores/projects";
 import { useSettingsStore } from "../../stores/settings";
@@ -335,6 +335,57 @@ describe("Mobile bridge — a scope the phone may not reach", () => {
     expect(await ask({ ...diverged[0], project_id: "rem-on" })).toMatchObject({ status: "diverged", files: [{ rel: "a.txt" }] });
     expect(await ask({ ...diverged[2], project_id: "rem-on" })).toMatchObject({ status: "sync_resolved" });
     expect(await ask({ ...diverged[3], project_id: "rem-on" })).toMatchObject({ status: "sync_diff", diff: "- secret line" });
+  });
+
+  describe.each(["pull", "push", "delete_host", "delete_local", "forget"] as const)("a %s whose status pass is still running", (op) => {
+    // The row the op still stands for, so only a switch can stop it.
+    const row = {
+      rel_path: "a.txt", is_dir: false, selected: true, state: "amber", auto_sync: false, excluded: false,
+      host_mtime: op === "delete_local" || op === "forget" ? null : 20,
+      local_mtime: op === "delete_host" || op === "forget" ? null : 10,
+      host_diverged: true, local_diverged: false, host_checked: true,
+    };
+
+    /** The resolve's answer, and the commands it ran, with `meanwhile` done during its status pass. */
+    async function resolveWhile(meanwhile: () => void) {
+      const answers = vi.mocked(invoke).getMockImplementation()!;
+      let held: Promise<unknown> | undefined;
+      vi.mocked(invoke).mockImplementation((command: string, args?: unknown) => (command === "sync_status" ? held ?? Promise.resolve([row]) : answers(command, args as never)));
+      await useSyncStore.getState().refreshStatus("rem-on");
+      const expected = previewFingerprint(op, ["a.txt"], useSyncStore.getState().byProject["rem-on"]);
+      let release: (rows: unknown) => void = () => {};
+      held = new Promise((done) => { release = done; });
+      vi.mocked(invoke).mockClear();
+      send({ request_id: "slow", type: "sync_resolve", project_id: "rem-on", op, paths: ["a.txt"], expect: expected });
+      await vi.waitFor(() => expect(touched()).toEqual(["sync_status"]));
+      held = undefined;
+      meanwhile();
+      release([row]);
+      const answer = await answerTo("slow");
+      return { answer, acted: touched().filter((command) => command !== "sync_status") };
+    }
+
+    it("moves and deletes nothing once the project's switch is off", async () => {
+      const { answer, acted } = await resolveWhile(() => {
+        useProjectsStore.setState((state) => ({ projects: state.projects.map((entry) => (entry.id === "rem-on" ? { ...entry, [MOBILE_ACCESS_KEY]: false } : entry)) }));
+      });
+      expect(acted).toEqual([]);
+      expect(answer).toMatchObject(REFUSED);
+    });
+
+    it("moves and deletes nothing once resolving from the phone is off", async () => {
+      const { answer, acted } = await resolveWhile(() => {
+        useSettingsStore.setState({ settings: { [MOBILE_HOST_KEY]: { enabled: true, project_files: true, project_sync: false } } as Settings });
+      });
+      expect(acted).toEqual([]);
+      expect(answer).toMatchObject({ status: "error", code: "sync_off" });
+    });
+
+    it("goes through with both left on", async () => {
+      const { answer, acted } = await resolveWhile(() => {});
+      expect(acted).toHaveLength(1);
+      expect(answer).toMatchObject({ status: "sync_resolved", done: 1 });
+    });
   });
 
   it("neither counts nor probes the diverged files of a project whose switch is off", async () => {

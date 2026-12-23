@@ -221,10 +221,15 @@ export function stillStands(op: MobileSyncOp, entry: SyncEntryStatus | undefined
   }
 }
 
-export async function divergedResolve(projectId: string, op: MobileSyncOp, paths: string[], expect?: string | null) {
+/** Take a side, delete or forget. `closed` is the bridge's reach gate, asked
+ *  once more after the status pass: a switch turned off while it ran must stop
+ *  the act before its first file, as it stops one that had not started. */
+export async function divergedResolve<Refusal>(projectId: string, op: MobileSyncOp, paths: string[], expect: string | null | undefined, closed: () => Refusal | undefined) {
   const refused = blocked(projectId, op);
   if (refused) return refused;
   const status = await freshStatus(projectId);
+  const since = closed() ?? blocked(projectId, op);
+  if (since) return since;
   // Everything but forgetting acts only on the rows the phone confirmed: the
   // sidecar has checked its token, and the rows it vouched for must still be
   // the ones on this side now.

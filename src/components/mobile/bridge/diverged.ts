@@ -23,7 +23,8 @@ export async function divergedPreviewFor(projectId: string, op: MobilePreviewOp,
 
 export async function divergedResolveFor(projectId: string, op: MobileSyncOp, paths: string[], expect?: string | null): Promise<DesktopResponse> {
   const project = mobileScope(projectId)?.project;
-  return project ? divergedResolve(project.id, op, paths, expect) : INELIGIBLE;
+  const closed = () => (mobileScope(projectId)?.project ? undefined : INELIGIBLE);
+  return project ? divergedResolve(project.id, op, paths, expect, closed) : INELIGIBLE;
 }
 
 export async function divergedDiffFor(projectId: string, path: string): Promise<DesktopResponse> {

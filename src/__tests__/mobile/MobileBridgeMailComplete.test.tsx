@@ -123,3 +123,40 @@ describe("Mobile bridge — mail_complete", () => {
     expect(mutationDomain("mail_reply")).toBe("mail");
   });
 });
+
+describe("Mobile bridge — mail_reply", () => {
+  beforeEach(() => {
+    vi.mocked(listen).mockResolvedValue(() => {});
+    useSettingsStore.setState({ settings: settings({ mail_reply: true }), loaded: true });
+    render(<MobileBridgeHost />);
+  });
+  afterEach(() => cleanup());
+
+  /** A reply whose original takes its time to arrive from the server. */
+  async function replyWhile(meanwhile: () => void) {
+    let release: (body: unknown) => void = () => {};
+    backend({
+      mail_body: () => new Promise((done) => { release = done; }),
+      mail_draft_save: () => Promise.resolve({ id: "d1", staged: [] }),
+      mail_draft_send: () => Promise.resolve({ error: null }),
+    });
+    const answered = ask({ type: "mail_reply", request_id: "m2", folder_id: FOLDER_ID, message_id: MESSAGE_ID, offset: 0, body: "Yes." });
+    await vi.waitFor(() => expect(asked("mail_body")).toHaveLength(1));
+    meanwhile();
+    release({ text: "Are we on?", attachments: [] });
+    return answered;
+  }
+
+  it("sends nothing once replies or mail reading are switched off while the original loads", async () => {
+    for (const [off, code] of [[{ mail_reply: false }, "mail_reply_disabled"], [{ mail_reply: true, mail_read: false }, "mail_read_disabled"]] as const) {
+      useSettingsStore.setState({ settings: settings({ mail_reply: true }) });
+      expect(await replyWhile(() => useSettingsStore.setState({ settings: settings(off) }))).toMatchObject({ status: "error", code });
+      expect([...asked("mail_draft_save"), ...asked("mail_draft_send")], code).toEqual([]);
+    }
+  });
+
+  it("sends with both left on", async () => {
+    expect(await replyWhile(() => {})).toMatchObject({ status: "mail" });
+    expect(asked("mail_draft_send")).toHaveLength(1);
+  });
+});

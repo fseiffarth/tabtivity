@@ -182,8 +182,12 @@ again; `MobileTabReach.test.ts` reads the source for that, and
 `MobileBridgeReach.test.tsx` runs every kind against closed scopes. Two kinds
 go without: `refresh`, the host's own poke, and `markup_asks`, which the
 window's Rust side answers (`commands::mobile_control`) before the webview, on
-the sidecar's check alone. A request already running when a switch goes off
-runs to its end.
+the sidecar's check alone.
+
+A handler that waits on something slow before it writes asks its gate again
+after the wait: a Diverged resolve (its status pass, up to 8 s; the reach gate
+and `project_sync`), a Tabby model switch (Claude's picker) and a mail reply
+(the original's fetch). Once the write has begun it runs to its end.
 
 ## Writing the list
 

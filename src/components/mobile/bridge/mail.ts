@@ -243,6 +243,12 @@ export async function mailMark(folderId: string, messageId: string, offset: numb
   return mailFolderPage(folderId, offset);
 }
 
+const MAIL_REPLY_DISABLED: DesktopResponse = {
+  status: "error",
+  code: "mail_reply_disabled",
+  message: `Replies from the phone are switched off in ${BRAND.display}`,
+};
+
 /** A plain-text reply typed on the phone. The phone supplied the text and
  * nothing else: the recipient is the original's `From`, the subject its
  * subject behind the reply prefix, and `In-Reply-To` its RFC `Message-ID` —
@@ -257,9 +263,7 @@ export async function mailReply(
   text: string,
   t: ReturnType<typeof useT>,
 ): Promise<DesktopResponse> {
-  if (!mailWriteGates().reply) {
-    return { status: "error", code: "mail_reply_disabled", message: `Replies from the phone are switched off in ${BRAND.display}` };
-  }
+  if (!mailWriteGates().reply) return MAIL_REPLY_DISABLED;
   if (!text.trim()) return { status: "error", code: "empty_reply", message: "The reply is empty" };
   const resolved = await resolveMailMessage(folderId, messageId, offset);
   if ("status" in resolved) return resolved;
@@ -271,6 +275,10 @@ export async function mailReply(
   const subject = (subjectBase.toLowerCase().startsWith("re:") ? subjectBase : `${t("mail.replyPrefix")}${subjectBase}`)
     .replace(/[\r\n]/g, " ");
   const original = await mailBody(header.id, false).catch(() => null);
+  // The original may have come from the server: asked again before anything is
+  // written, for a switch turned off meanwhile.
+  if (!mailReadAllowed()) return MAIL_READ_DISABLED;
+  if (!mailWriteGates().reply) return MAIL_REPLY_DISABLED;
   const quoted = (original?.text ?? "").split("\n").map((line) => `> ${line}`).join("\n");
   const lang = useI18nStore.getState().lang;
   const use24h = readUse24h();

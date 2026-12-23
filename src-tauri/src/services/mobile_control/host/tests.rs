@@ -6309,6 +6309,9 @@ async fn a_destructive_resolve_needs_the_receipt_of_a_preview_of_exactly_that() 
     assert_eq!(code(answer(host.send(post("resolve", json!({ "op": "delete_host", "files": [a], "token": delete_a_token }))).await)), (StatusCode::CONFLICT, json!("preview_stale")));
     *forced.lock().unwrap() = window_says("sync_off");
     assert_eq!(code(answer(host.send(post("resolve", json!({ "op": "forget", "files": [a] }))).await)), (StatusCode::FORBIDDEN, json!("sync_off")));
+    // Switched off for the phone since this host's last look at the projects.
+    *forced.lock().unwrap() = window_says("project_ineligible");
+    assert_eq!(code(answer(host.send(post("resolve", json!({ "op": "forget", "files": [a] }))).await)), (StatusCode::BAD_REQUEST, json!("project_ineligible")));
     *forced.lock().unwrap() = window_says("something with /srv/aurora in it");
     let (status, other) = answer(host.send(post("resolve", json!({ "op": "forget", "files": [a] }))).await);
     assert_eq!((status, other["error"].clone()), (StatusCode::CONFLICT, json!("sync_failed")));

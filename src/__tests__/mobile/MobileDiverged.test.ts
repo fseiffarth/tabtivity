@@ -15,7 +15,7 @@ import {
   divergedDiff,
   divergedList,
   divergedPreview,
-  divergedResolve,
+  divergedResolve as divergedResolveBehind,
   MOBILE_DIFF_CAP,
   MOBILE_SYNC_PROBE_MS,
   previewFingerprint,
@@ -83,6 +83,10 @@ async function fingerprintOf(op: MobileSyncOp, paths: string[]) {
   await useSyncStore.getState().refreshStatus("p");
   return previewFingerprint(op, paths, useSyncStore.getState().byProject.p);
 }
+
+/** A resolve whose project stays open to the phone. */
+const divergedResolve = (projectId: string, op: MobileSyncOp, paths: string[], expect?: string | null) =>
+  divergedResolveBehind(projectId, op, paths, expect, () => undefined);
 
 /** A resolve the phone confirmed: its preview's fingerprint echoed. */
 async function resolve(op: MobileSyncOp, paths: string[]) {

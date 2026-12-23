@@ -149,6 +149,9 @@ export async function switchTabAssistantModel(projectId: string, tmuxSession: st
   if (agentTabState(`${found.scope.id}:${found.tab.key}`) !== "idle") {
     return { status: "error", code: "tab_busy", message: "The chat is at work or waiting for an answer" };
   }
+  // Reading the models can take Claude's picker seconds: Tabby may have been
+  // switched off for the phone since.
+  if (!mobileScope(projectId)) return { status: "error", code: "project_ineligible", message: "Project is not enabled for Mobile access" };
   if (!(await switchAssistantModel(found.tab.key, model))) {
     return { status: "error", code: "switch_failed", message: "The chat could not be switched" };
   }

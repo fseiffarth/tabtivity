@@ -176,14 +176,17 @@ fn diverged_scope(state: &HostState, phone: &Phone, project_id: &str) -> Result<
 }
 
 /// What the window said to a Diverged request that is not its answer. The
-/// window repeats the sidecar's checks (`project_sync`, the HPC hosts, the
-/// preview's fingerprint), and each refusal keeps its name; any
+/// window repeats the sidecar's checks (the reach, `project_sync`, the HPC
+/// hosts, the preview's fingerprint), and each refusal keeps its name; any
 /// other error is the transfer's, and its words stay on that side.
 fn diverged_desktop_error(response: Result<DesktopResponse, String>) -> (StatusCode, Json<serde_json::Value>) {
     match response {
         Ok(DesktopResponse::Error { code, .. }) if code == "sync_off" || code == "hpc_host" => {
             api_error(StatusCode::FORBIDDEN, if code == "sync_off" { "sync_off" } else { "hpc_host" })
         }
+        // Its Mobile switch went off since this side's look, or during the
+        // window's status pass: refused as the other routes refuse it.
+        Ok(DesktopResponse::Error { code, .. }) if code == "project_ineligible" => api_error(StatusCode::BAD_REQUEST, "project_ineligible"),
         Ok(DesktopResponse::Error { code, .. }) if code == "preview_stale" => api_error(StatusCode::CONFLICT, "preview_stale"),
         Ok(DesktopResponse::Error { code, .. }) if code != "desktop_unavailable" => {
             eprintln!("mobile: the window refused a Diverged request: {code}");

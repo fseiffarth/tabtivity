@@ -294,6 +294,22 @@ describe("Mobile bridge — the chat assistant", () => {
       // The same model again changes nothing.
       expect(await pick("opus")).toEqual({ status: "seen" });
     });
+
+    it("leaves the chat running once Tabby is switched off for the phone while the models are read", async () => {
+      await mount(open);
+      useActivityStore.setState({ busyByTab: {} });
+      const answers = vi.mocked(invoke).getMockImplementation()!;
+      let release: (screens: unknown) => void = () => {};
+      vi.mocked(invoke).mockImplementation((command: string, args?: unknown) =>
+        command === "assistant_claude_models" ? new Promise((done) => { release = done; }) : answers(command, args as never));
+      const picked = pick("opus");
+      await vi.waitFor(() => expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "assistant_claude_models")).toBe(true));
+      useSettingsStore.setState({ settings: { assistant: true, [MOBILE_HOST_KEY]: host(false) } as Settings });
+      release([]);
+      expect(await picked).toMatchObject({ status: "error", code: "project_ineligible" });
+      expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "local_tmux_kill")).toBe(false);
+      expect(useTabsStore.getState().tabsByScope[ASSISTANT_SCOPE]).toEqual([CHAT]);
+    });
   });
 
   it("closes the chat from the phone like any tab", async () => {
