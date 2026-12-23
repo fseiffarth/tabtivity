@@ -177,8 +177,13 @@ fn the_seccomp_launcher_hands_bwrap_the_filter_on_fd_9() {
     let argv = vec!["--ro-bind".to_string(), "/a b".to_string(), "--".to_string(), "it's".to_string()];
     let (cmd, args) = seccomp_launcher(&fake.to_string_lossy(), None, &filter, argv.clone());
     assert_eq!(cmd, "/bin/sh");
-    let status = std::process::Command::new(cmd).args(args).env("OUT", dir.path()).status().unwrap();
-    assert!(status.success());
+    let run = |cmd: String, args: Vec<String>| {
+        let mut command = std::process::Command::new(cmd);
+        command.args(args).env("OUT", dir.path());
+        crate::test_util::output_retrying_busy(|| command.output()).unwrap()
+    };
+    let out = run(cmd, args);
+    assert!(out.status.success(), "{out:?}");
     assert_eq!(std::fs::read(dir.path().join("fd9")).unwrap(), b"program bytes");
     assert_eq!(
         std::fs::read_to_string(dir.path().join("args")).unwrap(),
@@ -189,8 +194,8 @@ fn the_seccomp_launcher_hands_bwrap_the_filter_on_fd_9() {
         std::fs::remove_file(dir.path().join("fd9")).unwrap();
         let fake = fake.to_string_lossy();
         let (cmd, args) = seccomp_launcher("/usr/bin/bwrap", Some((&fake, mode)), &filter, argv.clone());
-        let status = std::process::Command::new(cmd).args(args).env("OUT", dir.path()).status().unwrap();
-        assert!(status.success());
+        let out = run(cmd, args);
+        assert!(out.status.success(), "{out:?}");
         assert_eq!(std::fs::read(dir.path().join("fd9")).unwrap(), b"program bytes");
         assert_eq!(
             std::fs::read_to_string(dir.path().join("args")).unwrap(),

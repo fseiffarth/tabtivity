@@ -135,17 +135,19 @@ mod tests {
     }
 
     fn run(shim: &Path, home: &Path, args: &[&str], stdin: &str) -> Output {
-        let mut child = Command::new(shim)
-            .args(args)
-            .env("HOME", home)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        // The shim may answer without reading its stdin.
-        let _ = child.stdin.take().unwrap().write_all(stdin.as_bytes());
-        child.wait_with_output().unwrap()
+        crate::test_util::output_retrying_busy(|| {
+            let mut child = Command::new(shim)
+                .args(args)
+                .env("HOME", home)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()?;
+            // The shim may answer without reading its stdin.
+            let _ = child.stdin.take().unwrap().write_all(stdin.as_bytes());
+            child.wait_with_output()
+        })
+        .unwrap()
     }
 
     const LOGIN: &str = "Claude Code-credentials";

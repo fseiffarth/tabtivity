@@ -510,14 +510,13 @@ fn the_launch_step_drops_the_ssh_agent_and_sets_the_private_tmpdir() {
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     let argv = seatbelt_argv("/p/fence.sb", "/priv/tmp", &script.to_string_lossy(), &["--x".into(), "two words".into()]);
     assert_eq!(&argv[..2], ["-f", "/p/fence.sb"]);
-    let out = std::process::Command::new(&argv[2])
-        .args(&argv[3..])
+    let mut cmd = std::process::Command::new(&argv[2]);
+    cmd.args(&argv[3..])
         .env("SSH_AUTH_SOCK", "/private/tmp/com.apple.launchd.x/Listeners")
         .env("SSH_AGENT_PID", "42")
         .env("TMPDIR", "/var/folders/xy/T/")
-        .env("TMUX_TMPDIR", "/elsewhere")
-        .output()
-        .unwrap();
+        .env("TMUX_TMPDIR", "/elsewhere");
+    let out = crate::test_util::output_retrying_busy(|| cmd.output()).unwrap();
     assert!(out.status.success(), "{out:?}");
     assert_eq!(String::from_utf8_lossy(&out.stdout), "--x|two words|sock=unset|tmp=/priv/tmp|tmux=/priv/tmp|pid=unset");
 }

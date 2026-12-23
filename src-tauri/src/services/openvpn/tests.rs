@@ -1443,15 +1443,19 @@ fn a_phone_connect_script_drops_the_sudo_ticket_on_every_way_out() {
         ("refused", "exit 1", 1),
         ("terminated", "kill -TERM $PPID", 130),
     ] {
-        let _ = std::fs::remove_file(&record);
         let log = dir.path().join(format!("{name}.log"));
         let script = dir.path().join(format!("{name}.sh"));
         std::fs::write(&log, "").unwrap();
         let launch: Vec<String> = [&*sudo.to_string_lossy(), "--", "/bin/sh", "-c", body, "sh", &log.to_string_lossy()]
             .map(str::to_string)
             .to_vec();
-        std::fs::write(&script, phone_script(&sudo, &launch, std::slice::from_ref(&script), &log)).unwrap();
-        let out = std::process::Command::new("/bin/sh").arg(&script).output().unwrap();
+        // The script removes itself, so a try over a busy `sudo` starts afresh.
+        let out = crate::test_util::output_retrying_busy(|| {
+            let _ = std::fs::remove_file(&record);
+            std::fs::write(&script, phone_script(&sudo, &launch, std::slice::from_ref(&script), &log))?;
+            std::process::Command::new("/bin/sh").arg(&script).output()
+        })
+        .unwrap();
         assert_eq!(out.status.code(), Some(code), "{name}: {out:?}");
         let calls = std::fs::read_to_string(&record).unwrap();
         let calls: Vec<&str> = calls.lines().collect();
