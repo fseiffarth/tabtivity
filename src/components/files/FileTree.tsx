@@ -78,6 +78,7 @@ import { beginNativeFileDrag, startEntryPointerDrag } from "./fileTreeDrag";
 import { useFileTreeFsWatch, useFileTreeListingState, useFileTreeMountLoad } from "./useFileTreeListing";
 import { useFileTreeEmbedCaps, useFileTreeMountProbes, useFileTreeSearch, useFileTreeTooltip } from "./useFileTreeChrome";
 import { useFileTreePythonMain, useFileTreeRunState } from "./useFileTreeRun";
+import { useFileTreePushConflicts } from "./useFileTreePushConflicts";
 import { useFileTreeRemote, useFileTreeSyncStatus } from "./useFileTreeRemote";
 import { ROW_CAP_STEP, type TreeSortKey, useFileTreeRowActions, useFileTreeRows } from "./useFileTreeRows";
 import { useAgentMemory, useDocsGroupOpen, useProjectDocsStatus } from "./useProjectDocs";
@@ -862,11 +863,11 @@ export function FileTree({
   // The panel's other questions — New File/Folder/Presentation — in the same
   // chrome the rename above wears, rather than in the browser's native boxes.
   const { promptText, confirmAction, showMessage, dialogs } = useDialogs();
-  // SSH-sync Phase 2: project-relative paths whose push was blocked by a stale
-  // host base, awaiting the user's keep-local / take-host / skip choice. The
-  // first is shown in the conflict modal; resolving advances the queue.
-  const [pushConflicts, setPushConflicts] = useState<string[]>([]);
-  const [pushBusy, setPushBusy] = useState(false);
+  // SSH-sync Phase 2: files whose push was blocked by a stale host base, awaiting
+  // the user's keep-local / take-host / skip choice.
+  const { pushConflicts, pushPhase, askPushConflicts, skipAllPushConflicts, resolvePushConflict } =
+    useFileTreePushConflicts({ t, projectId, reload: () => load(relPath), setError });
+  const pushBusy = !!pushPhase;
   // What the last transfer started from this tree did. It exists for the
   // successful case: a failure had `error`, a conflict had its own modal, and a
   // push that simply worked said nothing whatsoever — the same blank as a button
@@ -1921,7 +1922,7 @@ export function FileTree({
     setSyncNotice(null);
     try {
       const r = await syncPush(projectId, rel, false);
-      if (r.conflicts.length > 0) setPushConflicts(r.conflicts);
+      if (r.conflicts.length > 0) askPushConflicts(r.conflicts);
       else if (r.failed_total > 0)
         setError(r.first_error ?? t("fileTree.pushFailedCount", { count: r.failed_total }));
       else if (r.pushed === 0) setError(t("fileTree.pushedNothing"));
@@ -1947,39 +1948,6 @@ export function FileTree({
   // Push the whole local mirror up to the host (root context menu, local source).
   async function pushAllToHost() {
     await pushRelToHost("", basename(projectDir) || t("fileTree.projectRootFolder"), true);
-  }
-
-  // Drop the whole remaining conflict queue in one click. A push over a folder or
-  // a whole project can come back with hundreds of both-sides-changed files, and
-  // answering "keep local or take host?" once per file is not a decision anyone
-  // can make at that size — the honest answer is "not now". It is the safe
-  // direction and it loses nothing: skipping touches neither side, so every file
-  // left here stays diverged and stays listed in the file view's orange
-  // (diverged) list, where they can be worked through one at a time with the
-  // merge viewer.
-  function skipAllPushConflicts() {
-    if (pushBusy) return;
-    setPushConflicts([]);
-    void load(relPath);
-  }
-
-  // Resolve the first queued push conflict: keep-local force-pushes, take-host
-  // pulls the host copy back, skip drops it. Each advances the queue.
-  async function resolvePushConflict(action: "keep" | "host" | "skip") {
-    const rel = pushConflicts[0];
-    if (!rel || !projectId) return;
-    setPushBusy(true);
-    try {
-      if (action === "keep") await syncPush(projectId, rel, true);
-      else if (action === "host") await syncPull(projectId, rel);
-      // "skip" leaves both sides as-is.
-    } catch (err) {
-      setError(String(err));
-    } finally {
-      setPushBusy(false);
-      setPushConflicts((q) => q.slice(1));
-      await load(relPath);
-    }
   }
 
   async function updateGitignore(entry: FileEntry, action: "ignore" | "unignore") {
@@ -4125,6 +4093,11 @@ export function FileTree({
                   {t("fileTree.skipAllWhere")}
                 </p>
               </>
+            )}
+            {pushPhase && (
+              <p role="status" style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                {t(pushPhase === "checking" ? "syncConfirm.checking" : "projectFilesPane.syncAllBusy")}
+              </p>
             )}
             <div className="file-delete-actions">
               {pushConflicts.length > 1 && (

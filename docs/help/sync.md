@@ -69,6 +69,9 @@ lets you exclude big trees). Auto-syncing a folder that would pull more than
 direction, file count, size and which files would be overwritten. A push says
 how many files changed on the host and will be left alone: pushing from the file
 tree then asks about each one, the other buttons skip them and say how many.
+When you answer **Keep local** or **Take host**, both copies are looked at once
+more; a file that changed on either side since the push is left as it is and
+counted as skipped, and one that cannot be checked is not touched.
 Transfers run a few files at a time, so a big folder moves faster than one file
 after another; progress and results still list the files in order.
 
