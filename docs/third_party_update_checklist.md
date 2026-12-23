@@ -143,6 +143,10 @@ refuse, never pick the choice that reverts files.
 
 ### 1.1 Claude Code (deepest coupling)
 
+- `/snow` (2.1.356, 2026-12-22): an idle new session repaints falling flakes
+  every 160 ms (braille dots, `*`, `✻`). `paintsOnlySnow` drops those frames, or
+  the pane never goes quiet and Chat prompts are held; new flake glyphs need
+  adding there. The command exists only on a login that has it, not offline.
 - Mobile send hint (2026-09-14): installed CLI is 2.1.270. The official
   [hooks reference](https://code.claude.com/docs/en/hooks#sessionstart) specifies
   SessionStart stdout as model context. Tabtivity prints `tabtivity-send <file>` only

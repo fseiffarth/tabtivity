@@ -14,6 +14,7 @@ import { useExperimental } from "../../lib/experimental";
 import { IS_HOST_WINDOWS, IS_MAC } from "../../lib/platform";
 import { reportFrontendIssue } from "../../crashReporter";
 import { isDetachedPtyId, useTabsStore, type TabKind } from "../../stores/tabs";
+import { paintsOnlySnow } from "../../lib/terminal/idleAnimation";
 import { agentDeliveryTurn, isDialogNavigationInput, isInterruptInput, lastPtyOutputAt, noteAgentResting, noteLiveTurn, notePtyResize, notePtySpawn, noteTurnCutOff, noteUserInput, splitPtyId, useActivityStore } from "../../stores/activity";
 import { useAgentTaskStore } from "../../stores/agents/agentTask";
 import { noteAgentSubmit } from "../../stores/agents/agentModels";
@@ -1671,7 +1672,8 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
       // when an agent TUI has actually started so we don't type the
       // initialInput before it can accept keystrokes (see below).
       if (firstOutputAt.current === null) firstOutputAt.current = Date.now();
-      armScheduledReady();
+      // Claude's falling snow never stops: it must not restart the cushion.
+      if (!paintsOnlySnow(data)) armScheduledReady();
       if (range) seenEnd = range.endOffset;
       if (historyPending) historyOutput.push({ data, range });
       else writeTerm(data);

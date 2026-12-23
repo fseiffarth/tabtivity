@@ -83,6 +83,7 @@ vi.mock("../../stores/settings", () => ({
   resolveTheme: (s: string) => s,
 }));
 
+import snowFrames from "../fixtures/claude-snow-frames.json";
 import { TerminalView } from "../../components/terminal/TerminalView";
 import { _clearScheduledAgentInputsForTest, scheduledAgentInput } from "../../lib/agents/scheduledAgentInput";
 import { _clearPhoneHoldsForTest, holdPhonePrompt, onPhoneHoldDue } from "../../lib/agents/phoneHolds";
@@ -135,6 +136,25 @@ describe("an agent tab's scheduled input · started", () => {
     // A working agent redraws without pause: it stays started.
     await act(async () => { bus.output.get(id)?.("✻ Working…"); });
     expect(input().started?.()).toBe(true);
+    expect(input().ready()).toBe(false);
+  });
+
+  it("settles under Claude's falling snow, which never stops repainting", async () => {
+    const id = "p1:t1";
+    await act(async () => {
+      render(<TerminalView id={id} cmd="claude" cwd="/p" kind="agent" scheduleTargetId="target-1" visible focused />);
+    });
+    const say = (data: string) => { bus.output.get(id)?.(data); notePtyOutput(id, data); };
+    await act(async () => { bus.ready.get(id)?.(); say("Claude Code"); });
+    const input = () => scheduledAgentInput("target-1")!;
+    for (const frame of snowFrames) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(160); say(frame); });
+    }
+    expect(input().ready()).toBe(true);
+    expect(input().started?.()).toBe(true);
+
+    // Words among the flakes are the agent's: the cushion starts over.
+    await act(async () => { say(`${snowFrames[0]}\x1b[4;1HThinking`); });
     expect(input().ready()).toBe(false);
   });
 
