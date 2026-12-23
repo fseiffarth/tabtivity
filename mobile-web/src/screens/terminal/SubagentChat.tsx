@@ -44,8 +44,6 @@ export function SubagentChat({
    * at work or it runs in the background. Its row names the subagent's own
    * model, not the session's. */
   const subagentWorking = openSubagentRunning(subagentPath, sessionEntries, sessionBusy);
-  /** The working row's Stop, as the desktop Chat's: Esc stops the agent's
-   * current turn. */
   const subagentModel = workingModelName(subTranscript?.model);
   /** What the subagent's working row says beside the dots, as the session's
    * does: how long since it was spawned (its entry's stamp, else its own

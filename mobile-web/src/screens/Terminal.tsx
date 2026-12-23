@@ -1,4 +1,4 @@
-import { ChevronLeftIcon, CloseIcon, NewChatIcon, UndoIcon } from "../glyphs";
+import { ChevronLeftIcon, CloseIcon } from "../glyphs";
 import { useT, type TranslationKey } from "../../../src/lib/i18n";
 import { HintQueue, type HintKey } from "../components/HintMessage";
 import { RunningShells, shownShells } from "../components/RunningShells";
@@ -15,7 +15,6 @@ import { type MarkupBack } from "../components/OutboxViewer";
 import { SentFileHold, SentFilesIndex } from "../components/SentFilesIndex";
 import { useScopeKind } from "../scopeKind";
 import { LampButton, TabRowGlyph } from "../components/lantern/LampButton";
-import { ComposerThumb } from "../components/InboxPreview";
 import { ChatTabsRail } from "../components/ChatTabsRail";
 import { ChatOverview } from "../components/ChatOverview";
 import { SubagentIndexGroups } from "../components/SubagentIndexGroups";
@@ -25,7 +24,7 @@ import {
   useState,
 } from "react";
 import "@xterm/xterm/css/xterm.css";
-import { inboxFileUrl, type OutboxFile, type SessionTranscript, type TranscriptEntry, type TabRow } from "../api";
+import { type OutboxFile, type SessionTranscript, type TranscriptEntry, type TabRow } from "../api";
 import { readDraft } from "../drafts";
 import { writeTerminalView, type TerminalViewChoice } from "../prefs";
 import { readableText, type ReadableLine } from "../terminal/readableScreen";
@@ -54,12 +53,11 @@ import { TerminalMirror } from "../components/TerminalMirror";
 import { EMPTY_MIRROR, type MirrorView } from "../terminal/terminalMirror";
 import { readSlashCommands, slashCli } from "../slashCommands";
 import {
-  speechRecognitionSupported, DICTATION_START, draftFromField, fieldWithProvisional,
-  type DictationProgress,
+  speechRecognitionSupported, DICTATION_START, fieldWithProvisional, type DictationProgress,
 } from "../voiceInput";
 import { type DictationSession } from "../voiceSession";
 import { usePenWriting } from "../penWriting";
-import { speechOutputSupported, stopSpeaking, unlockSpeech } from "../speechOutput";
+import { speechOutputSupported } from "../speechOutput";
 import { useComposerUploads, useComposerSend, useComposerTools, type ComposerEdit } from "./terminal/useComposer";
 import { useResumeSheet } from "./terminal/useResumeSheet";
 import { ResumeSheet } from "./ResumeSheet";
@@ -104,9 +102,10 @@ import { useSpeechPrefs } from "./terminal/useSpeechPrefs";
 import { EmptyChat, LiveQuestionCard, QueuedTurns, ScreenReading, UnreadQuestion, WorkingRow } from "./terminal/SessionChat";
 import { SubagentChat } from "./terminal/SubagentChat";
 import { PinnedPrompt, usePinnedPrompt } from "./terminal/usePinnedPrompt";
+import { ComposerAttachments, ComposerNotes, VoiceNotes } from "./terminal/ComposerNotes";
+import { AgentTools, DictateButton, DraftField, KeyRow, SecretField, SendButton, SlashMenu } from "./terminal/ComposerParts";
 import {
-  type VoiceNote, TRANSCRIPT_STEP, type InboxUpload, leafOfReference, liftedDraft, uploadInFlight,
-  withAttachments,
+  type VoiceNote, TRANSCRIPT_STEP, type InboxUpload, liftedDraft, withAttachments,
 } from "./terminal/terminalShared";
 
 /** How long the screen must show an idle input box before the status a tab was
@@ -757,13 +756,12 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     if (!connected || !secret) return;
     if (type(`${secret}\r`)) setSecret("");
   };
-  const {
-    commitOptions, pickCommit, lang, slashMenu, pickSlash, prefixCommands, activePrefix,
-    togglePrefix, forgetSlash, clearDraft,
-  } = useComposerTools({
+  const secretEntry = { secret, setSecret, secretSend };
+  const tools = useComposerTools({
     tab, t, composerInput, connected, draft, setDraft, savedDraft, slashCliKey, usedSlash,
     setUsedSlash, setCommitSheet, uploads, forgetDictation, submitDraft, resumeOffered,
   });
+  const { commitOptions, pickCommit, lang, slashMenu, prefixCommands } = tools;
   /** The tab's own name for its agent, which is what every family rule is
    * scoped by: the mode tables, the prompt echo Kimi Code draws, and the whole
    * of OpenCode's mini interface, whose frame has no marker to be found by. */
@@ -812,10 +810,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
    * strip leaves it off the viewed tab. The desktop retires the flag for real when the
    * attach reports the tab seen. */
   const lamp = openedStatus === "done" || openedStatus === "interrupted" ? "idle" : openedStatus ?? "idle";
-  const {
-    addSheet, setAddSheet, desktopSheet, attachToAnswer, dismissUpload, attachInputs, scannerView,
-    attachSheetView, desktopSheetView,
-  } = useAttachments({ tab, t, bare, composerInput, setDraft, setUploads, desktopImagesOff });
+  const attachments = useAttachments({ tab, t, bare, composerInput, setDraft, setUploads, desktopImagesOff });
+  const { desktopSheet, attachToAnswer, dismissUpload, scannerView, attachSheetView, desktopSheetView } = attachments;
   const sheetUp = modelSheet || assistant.assistantSheet || mode.modeSheet || worktree.worktreeSheet || location.locationSheet || statusSheet || desktopSheet || gallery || queueSheet
     || (outboxOpen !== null && markupAway === null) || inboxOpen !== null;
   useLayoutEffect(() => {
@@ -857,11 +853,12 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const { liveTail, askedCard, liveQuestion, unreadQuestion } = useScreenQuestion({
     tab, liveScreen, painted, altScreen, sessionFocus, sessionEntries, agentLabel, paneColumns, messageEdit,
   });
-  const { suggested, suggestedLocal, suggestedBy, localSuggestion, completion, completionShown } = usePromptSuggestions({
+  const suggestions = usePromptSuggestions({
     tab, cloudTab, agentLabel, agentKey, connected, cliReady, liveBusy, liveQuestion, liveScreen,
     transcript, pending, subagentTarget, editing, listening, slashMenu, draft, setDraft, draftRef,
     suggestionRef, composerInput,
   });
+  const { completion, completionShown } = suggestions;
   const markup = useChatMarkup({
     tab, bare, project, openTab, view, outbox, outboxOpen, inboxOpen, gallery, filesOpen, filesShown,
     liveQuestion, liveBusy, sendMarkup, refreshOutboxFile, asked,
@@ -989,32 +986,11 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     tab, connected, handsFree, micOpen: () => recognition.current !== undefined || preparingVoice, transcript,
     sessionFocus, startVoiceRef, hasDraft: () => draftRef.current.trim() !== "",
   });
-  const navLine = voiceFailure ? null : nav.line ?? landingLine;
-  /** A line's own register row ("Tabby help"), else navigation's. */
-  const navUntested = navLine?.untested ? isUntested(navLine.untested) : isUntested("mobile.voice.navigate");
-  const dictateLabel = t(listening ? "mobile.voice.stop" : preparingVoice ? "mobile.voice.preparing" : "mobile.voice.dictate");
-  const sayVoice = (note: VoiceNote) => t(note.key, note.language || note.params ? { ...note.params, ...(note.language ? { language: note.language } : {}) } : undefined);
-  /** A browser without Web Speech says so from the start: no action clears
-   * that, so it is derived rather than stored beside the failures that do. */
-  const voiceProblem: VoiceNote | null = voiceFailure ?? (voiceAvailable ? null : { key: "mobile.voice.unavailable" });
-  /** The Tabby gate's line: the cue after a spoken send, or the wait for a
-   * prompt after the start word alone. */
-  const tabbyLine = handsFree && listening && tabbyGate.line
-    ? t(tabbyGate.line === "cue" ? "voice.gate.cue" : "voice.gate.listening")
-    : "";
-  const voiceLine = voiceProblem ? sayVoice(voiceProblem)
-    : voicePreview ? t("mobile.voice.heard", { text: voicePreview })
-    : tabbyLine ? tabbyLine
-    : voiceStatus ? sayVoice(voiceStatus) : "";
-  const handsFreeLine = handsFreeLineFor(voiceProblem !== null);
-  /** A voice line over the composer: a button when a tap acts on it, else a
-   * status line; each with its untested mark when that is on. */
-  const voiceStrip = (line: { text: string; run?: () => void }, buttonUntested: boolean, statusUntested: boolean) => line.run
-    ? <button type="button" className="voice-feedback hands-free" aria-live="polite" onClick={line.run}>{line.text}{buttonUntested && <em>{t("mobile.focus.untested")}</em>}</button>
-    : <div className="voice-feedback hands-free" role="status" aria-live="polite">{line.text}{statusUntested && <em>{t("mobile.focus.untested")}</em>}</div>;
   const subagentUntested = isUntested("mobile.focus.subagents") ? t("mobile.focus.untested") : "";
   const shellsUntested = isUntested("mobile.focus.shells") ? t("mobile.focus.untested") : "";
   const planUntested = isUntested("mobile.focus.planBubble") ? t("mobile.focus.untested") : "";
+  /** The working row's Stop, as the desktop Chat's: Esc stops the agent's
+   * current turn. */
   const stopButton = <button type="button" className="transcript-working-stop" disabled={!connected} onClick={stopTurn} title={t("terminal.reader.stopHint")}>
     {t("terminal.reader.stop")}{isUntested("mobile.focus.stop") && <em> · {t("mobile.focus.untested")}</em>}
   </button>;
@@ -1197,41 +1173,12 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       </div>
     </div>
     <div className="terminal-controls">
-      {tab.kind === "agent" && navLine && voiceStrip(navLine, navUntested, navUntested)}
-      {/* The hands-free status line carries no untested mark; its button does. */}
-      {tab.kind === "agent" && !navLine && handsFreeLine && voiceStrip(handsFreeLine, isUntested("mobile.voice.handsFree"), false)}
-      {tab.kind === "agent" && !navLine && !handsFreeLine && voiceLine && <div className={voiceProblem ? "voice-feedback error" : "voice-feedback"} role={voiceProblem ? "alert" : "status"} aria-live="polite">{voiceLine}{listening && !voiceProblem && !voicePreview && (isUntested("mobile.voice.keepListening") || isUntested("mobile.voice.spokenSend") || isUntested("mobile.voice.draftEdits") || (tabbyLine !== "" && isUntested("mobile.voice.tabbyStart"))) && <em>{t("mobile.focus.untested")}</em>}</div>}
-      {undoNote && <div className="voice-feedback" role="status">{t(undoNote)}</div>}
-      {(subagentNote || (subagentTarget && subagentSending)) && <div className={subagentNote ? "voice-feedback error" : "voice-feedback"} role={subagentNote ? "alert" : "status"}>{t(subagentNote || "mobile.subagent.sending")}{isUntested("mobile.subagent.input") && <em> · {t("mobile.focus.untested")}</em>}</div>}
-      {queueNote && <div className="voice-feedback error" role="alert">{t(queueNote)}</div>}
-      {editNote && !editing && <div className={editNote === "mobile.composer.heldEditFailed" ? "voice-feedback error" : "voice-feedback"} role="status">{t(editNote)}{editNote === "mobile.composer.heldNote" && <> {t("mobile.composer.holdToInterrupt")}{isUntested("mobile.composer.sendHold") && <> · <em>{t("mobile.focus.untested")}</em></>}</>}{isUntested("mobile.chat.editHeld") && <> · <em>{t("mobile.focus.untested")}</em></>}</div>}
-      {editing && <div className="sign-in-notice" role="status">
-        <span>{t(editNote === "mobile.composer.heldEditFailed" ? "mobile.composer.heldEditFailed" : !editing.sent ? "mobile.composer.editingHeld" : messageEdit.rewinding ? "terminal.reader.edit.rewinding" : editNote || "terminal.reader.edit.bar")}{(editing.sent ? isUntested("mobile.chat.editSent") : isUntested("mobile.chat.editHeld")) && <> · <em>{t("mobile.focus.untested")}</em></>}</span>
-        <button onPointerDown={(event) => event.preventDefault()} disabled={messageEdit.rewinding} onClick={cancelEdit}>{t("mobile.composer.editCancel")}</button>
-      </div>}
-      {clearQueued && <div className="voice-feedback" role="status">{t("mobile.composer.clearQueued")}{isUntested("mobile.composer.clearQueued") && <> · <em>{t("mobile.focus.untested")}</em></>}</div>}
-      {clearRefused && liveBusy && <div className="voice-feedback" role="status">{t("mobile.composer.clearBusy")}{isUntested("mobile.composer.clearBusy") && <> · <em>{t("mobile.focus.untested")}</em></>}</div>}
-      {passwordPrompt && <div className="voice-feedback" role="status">{t("mobile.composer.passwordHint")}{isUntested("mobile.composer.passwordField") && <> · <em>{t("mobile.focus.untested")}</em></>}</div>}
-      {lastSent && !sessionFocus && <div className="last-sent"><span>{t("mobile.composer.lastSent")}</span><p>{lastSent}</p></div>}
-      {/* What goes with the next message, as pictures beside the draft —
-          never as `@` text in it (`withAttachments` adds the references on
-          Send). */}
-      {uploads.some((upload) => !upload.failure) && <div className="composer-attachments" role="group" aria-label={t("mobile.inbox.attached")}>
-        {uploads.map((upload) => {
-          if (upload.failure) return null;
-          const leaf = upload.reference === undefined ? undefined : leafOfReference(upload.reference);
-          const known = leaf === undefined ? undefined : inboxFiles.get(leaf);
-          const picture = upload.preview ?? (known && known.kind.startsWith("image/") ? inboxFileUrl(tab.id, known.name) : undefined);
-          return <ComposerThumb key={upload.id} name={upload.name} picture={picture} kind={known?.kind} sending={leaf === undefined}
-            onRemove={leaf === undefined ? undefined : () => dismissUpload(upload.id)} removeLabel={t("mobile.inbox.detach", { name: upload.name })}
-            onView={known ? () => chatInbox.onOpen(known) : undefined} viewLabel={t("mobile.inbox.holdToView", { name: upload.name })} />;
-        })}
-        <small className="composer-attachments-note" role="status">
-          {t(!uploading ? "mobile.inbox.attached" : uploads.some((upload) => uploadInFlight(upload) && upload.source === "desktop") ? "mobile.inbox.copyingNote" : "mobile.inbox.sendingNote")}
-          {!uploading && <> · {t("mobile.inbox.holdToViewHint")}</>}
-          {(isUntested("mobile.composer.attachHeld") || isUntested("mobile.composer.thumbnails") || isUntested("mobile.composer.holdToView")) && <> · <em>{t("mobile.focus.untested")}</em></>}
-        </small>
-      </div>}
+      <VoiceNotes tab={tab} nav={nav} landingLine={landingLine} voiceFailure={voiceFailure} voiceAvailable={voiceAvailable} voiceStatus={voiceStatus} voicePreview={voicePreview}
+        handsFree={handsFree} handsFreeLineFor={handsFreeLineFor} listening={listening} tabbyGate={tabbyGate} />
+      <ComposerNotes undoNote={undoNote} subagentNote={subagentNote} subagentTarget={subagentTarget} subagentSending={subagentSending} queueNote={queueNote} editNote={editNote}
+        editing={editing} messageEdit={messageEdit} cancelEdit={cancelEdit} clearQueued={clearQueued} clearRefused={clearRefused} liveBusy={liveBusy}
+        passwordPrompt={passwordPrompt} lastSent={lastSent} sessionFocus={sessionFocus} />
+      <ComposerAttachments tab={tab} uploads={uploads} uploading={uploading} inboxFiles={inboxFiles} chatInbox={chatInbox} dismissUpload={dismissUpload} />
       {/* No facts row in a Tabby chat: its head's model dropdown says enough
           (the desktop's Tabby view draws none either). */}
       {!bare && <SessionFacts tab={tab} agentLabel={agentLabel} connected={connected} agentOccupied={agentOccupied} status={status} storedUsage={storedUsage}
@@ -1242,122 +1189,32 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
           chat has no files, markup, Commit or status line. */}
       {tab.kind === "agent" && <HintQueue hints={bare ? TABBY_TIPS : resumeOffered ? CHAT_TIPS : CHAT_TIPS.filter((hint) => hint !== "resumeChat")} />}
       <div className={`prompt-composer${penWriting ? " pen-writing" : ""}`}>
-        {slashMenu.length > 0 && <div className="slash-menu" role="group" aria-label={t("mobile.slash.title")}>
-          <div className="slash-menu-head">{t("mobile.slash.title")} {isUntested("mobile.composer.slash") && <em>{t("mobile.focus.untested")}</em>}</div>
-          {/* Pointer-down is held back so a tap does not take the focus off
-              the field: the keyboard stays up for the argument. */}
-          {slashMenu.map((suggestion) => <div key={suggestion.line} className={`slash-row${suggestion.used ? " used" : ""}`}>
-            <button className="slash-pick" onPointerDown={(event) => event.preventDefault()} onClick={() => pickSlash(suggestion)}>
-              <strong>{suggestion.line}</strong>
-              {suggestion.used ? <small>{t("mobile.slash.recent")}{suggestion.description ? ` · ${suggestion.description}` : ""}</small> : suggestion.description && <small>{suggestion.description}</small>}
-            </button>
-            {suggestion.used && <button className="slash-forget" onPointerDown={(event) => event.preventDefault()} onClick={() => forgetSlash(suggestion.line)} aria-label={t("mobile.slash.forget", { command: suggestion.line })} title={t("mobile.slash.forget", { command: suggestion.line })}><CloseIcon size="1em" /></button>}
-          </div>)}
-        </div>}
+        <SlashMenu tools={tools} />
         {/* An untouched suggestion reads greyed in the field itself, as the
             CLI dims it; the first edit makes it the reader's own text. */}
         <div className="composer-field">
-          {passwordPrompt ? <input type="password" className="composer-secret" value={secret} disabled={!connected}
-            autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} enterKeyHint="send"
-            aria-label={t("mobile.composer.password")} placeholder={connected ? t("mobile.composer.password") : t("mobile.indReconnecting")}
-            onChange={(event) => setSecret(event.target.value)} onKeyDown={(event) => {
-              if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
-              event.preventDefault();
-              secretSend();
-            }} /> : <>
-          <textarea ref={composerInput} className={suggested ? "suggested" : undefined} aria-description={suggested ? t(suggestedLocal ? "terminal.reader.localSuggestion" : "terminal.reader.suggestion") : undefined} value={fieldDraft} disabled={!connected || chatInputBlocked} rows={1} aria-label={t(tab.kind === "agent" ? "mobile.composer.messageAgent" : "mobile.composer.shellCommand")} placeholder={connected ? (tab.kind === "agent" ? (subagentTarget ? t("mobile.subagent.placeholder") : t("mobile.composer.placeholderAgent")) : t("mobile.composer.placeholderShell")) : t("mobile.indReconnecting")} onChange={(event) => {
-            tabbyGate.clear();
-            // The guess after the draft is the recognizer's, not the reader's.
-            setDraft(draftFromField(event.target.value, draft, voiceHeard.interim));
-            setVoiceInterim("");
-          }} onFocus={(event) => { setComposerTyping(true); if (draft && draft === suggestionRef.current.filled) event.currentTarget.select(); }} onBlur={typingStopped} onKeyDown={(event) => {
-            if (event.key !== "Enter" || event.shiftKey) return;
-            // Enter confirms a candidate inside an IME composition (CJK keyboards,
-            // and 229 is what Android keyboards report mid-composition); that
-            // one belongs to the keyboard, not to the send.
-            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-            event.preventDefault();
-            submitDraft();
-          }} />
-          {penWriting && isUntested("mobile.composer.penWriting") && <em className="composer-untested">{t("mobile.focus.untested")}</em>}
-          {(draft.includes("\n") || draft.length > 60) && isUntested("mobile.composer.autoGrow") && <em className="composer-untested">{t("mobile.focus.untested")}</em>}
-          {suggestedBy && <span className="composer-suggested-by" title={suggestedLocal && localSuggestion.model ? t("terminal.reader.suggestionByModel", { model: localSuggestion.model }) : t(suggestedLocal ? "terminal.reader.localSuggestion" : "terminal.reader.suggestion")}>
-            {suggestedBy}{isUntested("agents.nextPromptSource") && <em>{t("mobile.focus.untested")}</em>}
-          </span>}
-          {suggested && !suggestedLocal && isUntested("mobile.composer.promptSuggestion") && <em className="composer-suggested-untested">{t("mobile.focus.untested")}</em>}
-          {suggestedLocal && isUntested("agents.localNextPrompt") && <em className="composer-suggested-untested">{t("mobile.focus.untested")}</em>}
-          {fieldDraft && <button className="composer-clear" onClick={clearDraft} aria-label={t("mobile.composer.clear")} title={t("mobile.composer.clear")}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg></button>}
-          {tab.kind === "agent" && <button className={`composer-dictate${listening ? " listening" : ""}`} disabled={!connected || !voiceAvailable} title={t(voiceAvailable ? "mobile.voice.hint" : "mobile.voice.hintUnavailable")} aria-label={dictateLabel} aria-pressed={listening} ref={dictateButton} onClick={() => {
-            // A tap ends spoken navigation, whatever else it does. A stop reads the
-            // mode its in-flight words were said in, so it comes first.
-            if (listening) {
-              stopVoice();
-              nav.end();
-              return;
-            }
-            const navWasOpen = nav.end();
-            if (preparingVoice) cancelVoicePrep();
-            // A navigation line has the mic closed while it speaks: the tap stops
-            // the voice and goes on to open the mic, as a tap on a quiet screen does.
-            else if (handsFree && speaking && !navWasOpen) stopSpeaking();
-            else {
-              if (navWasOpen) stopSpeaking();
-              // The tap is the gesture a browser wants before the page may speak
-              // (navigation and the landing speak without one).
-              unlockSpeech();
-              void startVoice({ gate: false });
-            }
-          }}>{listening ? <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1" /></svg> : <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11" rx="3" /><path d="M5.5 10.5v1a6.5 6.5 0 0 0 13 0v-1M12 18v3.5" /></svg>}</button>}
-          </>}
+          {passwordPrompt ? <SecretField connected={connected} entry={secretEntry} />
+            : <DraftField tab={tab} connected={connected} composerInput={composerInput} suggestions={suggestions} suggestionRef={suggestionRef} draft={draft} setDraft={setDraft}
+              fieldDraft={fieldDraft} voiceHeard={voiceHeard} setVoiceInterim={setVoiceInterim} tabbyGate={tabbyGate} setComposerTyping={setComposerTyping}
+              typingStopped={typingStopped} submitDraft={submitDraft} clearDraft={tools.clearDraft} chatInputBlocked={chatInputBlocked} subagentTarget={subagentTarget} penWriting={penWriting}>
+              {tab.kind === "agent" && <DictateButton connected={connected} voiceAvailable={voiceAvailable} listening={listening} preparingVoice={preparingVoice} dictateButton={dictateButton}
+                handsFree={handsFree} speaking={speaking} nav={nav} stopVoice={stopVoice} cancelVoicePrep={cancelVoicePrep} startVoice={startVoice} />}
+            </DraftField>}
         </div>
         <div className="composer-bar">
-          {tab.kind === "agent" && <>
-            {attachInputs}
-            <button className={`composer-add${addSheet ? " open" : ""}`} disabled={!connected} onClick={() => setAddSheet(true)} aria-label={t("mobile.add.title")} aria-haspopup="dialog" aria-expanded={addSheet} title={t("mobile.add.hint")}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg></button>
-            {/* Plan | Goal, one segment: lead the draft with `/plan` or `/goal`. */}
-            <div className="composer-segment" role="group" aria-label={t("mobile.composer.prefixGroup")}>
-            {prefixCommands.map((command) => {
-              const plan = command === "/plan";
-              return <button key={command} className={`composer-prefix${activePrefix === command ? " active" : ""}`} disabled={!connected} aria-pressed={activePrefix === command} onPointerDown={(event) => event.preventDefault()} onClick={() => togglePrefix(command)} title={t(plan ? "mobile.composer.planHint" : "mobile.composer.goalHint")}>{t(plan ? "mobile.composer.plan" : "mobile.composer.goal")}</button>;
-            })}
-            </div>
-            {/* Clear sends /clear at once, draft or not; the draft stays. Right
-                after one it reads Undo, until the new chat gets a prompt. An
-                icon each, the word kept for a screen reader's own text. */}
-            {undoing
-              ? <button className="composer-tool composer-undoing" disabled aria-busy="true" onPointerDown={(event) => event.preventDefault()} aria-label={t("mobile.composer.undoing")} title={t("mobile.composer.undoing")}><span className="transcript-working-dots" aria-hidden="true"><i /><i /><i /></span><span className="visually-hidden">{t("mobile.composer.undoing")}</span></button>
-              : undoable
-              ? <button className="composer-tool" disabled={!connected} onPointerDown={(event) => event.preventDefault()} onClick={undoClearConversation} aria-label={t("mobile.composer.undoClearHint")} title={t("mobile.composer.undoClearHint")}><UndoIcon /><span className="visually-hidden">{t("mobile.composer.undoClear")}</span></button>
-              : <button className="composer-tool" disabled={!connected} onPointerDown={(event) => event.preventDefault()} onClick={clearConversation} aria-label={t("mobile.composer.clearChat")} title={t("mobile.composer.clearChat")}><NewChatIcon /><span className="visually-hidden">{t("mobile.composer.clearChip")}</span></button>}
-            {((undoable && isUntested("mobile.composer.undoClear")) || (undoing && isUntested("mobile.composer.undoing"))) && <em className="composer-untested">{t("mobile.focus.untested")}</em>}
-            {/* Commit opens its sheet: one commit, or split into several. */}
-            {!bare && <button className="composer-tool composer-commit" disabled={!connected} onPointerDown={(event) => event.preventDefault()} onClick={() => { setCommitSheet(true); setCommitRefresh((count) => count + 1); }} aria-label={uncommittedCount > 0 ? t("mobile.commit.openCount", { count: uncommittedCount }) : t("mobile.commit.open")} aria-haspopup="dialog" aria-expanded={commitSheet} title={uncommittedCount > 0 ? t("mobile.commit.openCount", { count: uncommittedCount }) : t("mobile.commit.open")}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.5" /><path d="M2 12h6.5M15.5 12H22" /></svg>{uncommittedCount > 0 && <span className="composer-commit-count" aria-hidden="true">{uncommittedCount > 99 ? "99+" : uncommittedCount}</span>}</button>}
-            {isUntested("mobile.composer.bar") && <em className="composer-untested">{t("mobile.focus.untested")}</em>}
-            <span className="composer-spacer" />
-            {/* Folds the key row below in and out, right of the spacer; it starts folded. */}
-            <button className={`composer-keys${keysShown ? " open" : ""}`} onPointerDown={(event) => event.preventDefault()} onClick={toggleKeys} aria-label={t(keysShown ? "mobile.composer.keysHide" : "mobile.composer.keysShow")} aria-expanded={keysShown} aria-controls="terminal-keys" title={t(keysShown ? "mobile.composer.keysHide" : "mobile.composer.keysShow")}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2" /><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8" /></svg></button>
-          </>}
+          {tab.kind === "agent" && <AgentTools bare={bare} connected={connected} attachments={attachments} tools={tools} undoing={!!undoing} undoable={undoable}
+            undoClearConversation={undoClearConversation} clearConversation={clearConversation} commitSheet={commitSheet} setCommitSheet={setCommitSheet}
+            setCommitRefresh={setCommitRefresh} uncommittedCount={uncommittedCount} keysShown={keysShown} toggleKeys={toggleKeys} />}
           {tab.kind !== "agent" && <>
             <button className={`composer-keys${keysShown ? " open" : ""}`} onPointerDown={(event) => event.preventDefault()} onClick={toggleKeys} aria-label={t(keysShown ? "mobile.composer.keysHide" : "mobile.composer.keysShow")} aria-expanded={keysShown} aria-controls="terminal-keys" title={t(keysShown ? "mobile.composer.keysHide" : "mobile.composer.keysShow")}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2" /><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8" /></svg></button>
             <span className="composer-spacer" />
           </>}
-          <button className="send-icon" disabled={passwordPrompt ? !secret || !connected : !connected || chatInputBlocked || (!fieldDraft.trim() && !attached) || uploading || editSending} {...(tab.kind === "agent" && !editing && !passwordPrompt ? sendHoldHandlers : {})} onClick={() => {
-            if (passwordPrompt) {
-              secretSend();
-              return;
-            }
-            if (sendHold.current.fired) {
-              sendHold.current.fired = false;
-              return;
-            }
-            submitDraft();
-          }} aria-label={t(editing && !editing.sent ? "mobile.composer.editSave" : "mobile.question.typeSend")}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 4 16 8-16 8 3-8-3-8Z" /><path d="M7 12h13" /></svg></button>
+          <SendButton tab={tab} connected={connected} passwordPrompt={passwordPrompt} entry={secretEntry} chatInputBlocked={chatInputBlocked}
+            fieldDraft={fieldDraft} attached={attached} uploading={uploading} editing={editing} editSending={editSending} sendHold={sendHold}
+            sendHoldHandlers={sendHoldHandlers} submitDraft={submitDraft} />
         </div>
       </div>
-      {keysShown && <div className="keys" id="terminal-keys">
-      {isUntested("mobile.composer.keysToggle") && <em className="composer-untested keys-untested">{t("mobile.focus.untested")}</em>}
-      <button className={ctrl ? "selected" : ""} aria-pressed={ctrl} disabled={!connected} onClick={() => setCtrl((on) => !on)}>Ctrl</button><button disabled={!connected} onClick={() => press("\u001b")}>Esc</button><button disabled={!connected} onClick={() => press("\t")}>Tab</button><button disabled={!connected} onClick={() => press("\u001b[D")}>←</button><button disabled={!connected} onClick={() => press("\u001b[A")}>↑</button><button disabled={!connected} onClick={() => press("\u001b[B")}>↓</button><button disabled={!connected} onClick={() => press("\u001b[C")}>→</button><button disabled={!connected} onClick={() => press("\r")}>Enter</button><button disabled={!connected} onClick={() => press("\u007f")}>⌫</button><button className="danger" disabled={!connected} onClick={() => setInterruptSheet(true)}>{t("mobile.keys.interrupt")}</button>
-      </div>}
+      {keysShown && <KeyRow ctrl={ctrl} setCtrl={setCtrl} connected={connected} press={press} setInterruptSheet={setInterruptSheet} />}
     </div>
     {queueSheetView}
     {/* Lifted over a markup view, whose model chip opens it too. */}
