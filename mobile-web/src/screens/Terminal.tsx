@@ -12,24 +12,15 @@ import { chatLinksOf } from "../terminal/chatLinks";
 import { OptionSheet, type SheetOption } from "../components/OptionSheet";
 import { ConfirmSheet } from "../components/ConfirmSheet";
 import { SpeechLangSheet, speechLangSummary } from "../components/SpeechLangPicker";
-import { OutboxGallery } from "../components/OutboxGallery";
-import { OutboxViewer, type MarkupBack, type MarkupNewTab, type MarkupTarget } from "../components/OutboxViewer";
-import { dialogLine, type AgentSignal } from "../markup/submitState";
-import { useMarkupAsks } from "../markup/questions";
-import { SentFileHold, SentFilesIndex, useSentFileMenu, type SentFile } from "../components/SentFilesIndex";
+import { type MarkupBack } from "../components/OutboxViewer";
+import { SentFileHold, SentFilesIndex } from "../components/SentFilesIndex";
 import { useScopeKind } from "../scopeKind";
 import { TabbyHead } from "../components/TabbyHead";
 import { usePhoneLantern, tabLook } from "../components/lantern/phoneLantern";
 import { LampButton, lampLabel, TabRowGlyph } from "../components/lantern/LampButton";
 import { LanternBloom } from "../components/lantern/LanternBloom";
 import { bloomActions, type BloomAction } from "../components/lantern/bloom";
-import { ComposerThumb, viewableFile } from "../components/InboxPreview";
-import { ProjectFiles } from "../components/ProjectFiles";
-import { MarkupsSheet, factText } from "../components/MarkupsSheet";
-import { useProjectMarkups } from "../markup/projectMarkups";
-import { markupAttention } from "../markup/object";
-import { markupFacts, markupsOfTab, needsYouCount, tabStateOf } from "../markup/markupRows";
-import { markupOpenOf, withOutboxRow, type MarkupOpen } from "../markup/openTarget";
+import { ComposerThumb } from "../components/InboxPreview";
 import { ChatTabsRail } from "../components/ChatTabsRail";
 import { ChatOverview } from "../components/ChatOverview";
 import { SubagentIndexGroups } from "../components/SubagentIndexGroups";
@@ -39,10 +30,7 @@ import {
   useState,
 } from "react";
 import "@xterm/xterm/css/xterm.css";
-import {
-  inboxFileUrl, refreshProjectFile, sentName, type OutboxFile, type PhoneMarkupFile,
-  type ViewerScope, type SessionTranscript, type TranscriptEntry, type TabRow, deleteInboxFile,
-} from "../api";
+import { inboxFileUrl, type OutboxFile, type SessionTranscript, type TranscriptEntry, type TabRow } from "../api";
 import { readDraft } from "../drafts";
 import { readFlag, writeFlag, writeTerminalView, type TerminalViewChoice } from "../prefs";
 import { readSpeechLang, speechTag, type SpeechLang } from "../speechLang";
@@ -53,13 +41,11 @@ import { inputFrameStart, sessionStatus } from "../terminal/statusLine";
 import { shownContextLeft } from "../terminal/contextMeter";
 import { installFocusSwipe } from "../terminal/focusSwipe";
 import { selectionReaches } from "../textSelection";
-import { BackNest } from "../backStack";
 import { pressHintShown } from "../terminal/selectPrompt";
 import { agentFamily } from "../terminal/composer";
 import { CommitFiles } from "./CommitFiles";
 import { agentWork } from "../terminal/agentBusy";
 import { useTapOutside } from "../tapOutside";
-import { fileKey, useViewableNamed } from "../terminal/chatFiles";
 import { chatMoment, chatTime } from "../terminal/chatTimes";
 import { pinnedPromptText, transcriptTurns } from "../terminal/transcriptTurns";
 import { isPermissionDialog, permissionSubject, permissionSubjectLabel } from "../terminal/permissionSubject";
@@ -68,7 +54,6 @@ import {
   workingModelName, type SubagentStep,
 } from "../terminal/subagents";
 import { MAX_PENDING, pendingPrompt, withPending, type PendingPrompt } from "../terminal/pendingPrompts";
-import { markInboxGone } from "../terminal/inboxRefs";
 import { afterClear, type ClearMark } from "../terminal/clearedSession";
 import { readHeld } from "../terminal/heldPrompts";
 import { StatusSheet } from "./StatusSheet";
@@ -76,7 +61,6 @@ import { isUntested } from "../../../src/lib/untested";
 import { ChatChanges } from "../components/ChatChanges";
 import { TerminalMirror } from "../components/TerminalMirror";
 import { EMPTY_MIRROR, type MirrorView } from "../terminal/terminalMirror";
-import { type AnswerFiles } from "../components/AnswerFiles";
 import { readSlashCommands, slashCli } from "../slashCommands";
 import {
   onDeviceSpeechAsked,
@@ -124,6 +108,10 @@ import { SignInFailure, SignInNotices, SignInPanel, useSignInActions, useSignInS
 import { usePromptSuggestions } from "./terminal/usePromptSuggestions";
 import { useScreenQuestion } from "./terminal/useScreenQuestion";
 import { usePaneLayout, useProjectDetail, useProjectPane } from "./terminal/useProjectPane";
+import { ChatViewers, ProjectFilesLayer } from "./terminal/ChatViewers";
+import { MarkupNotices } from "./terminal/MarkupNotices";
+import { useChatFiles } from "./terminal/useChatFiles";
+import { useAskedMarkup, useChatMarkup, useMarkupFor } from "./terminal/useChatMarkup";
 import {
   type VoiceNote, TRANSCRIPT_STEP, type InboxUpload, leafOfReference, liftedDraft, uploadInFlight,
   withAttachments,
@@ -132,11 +120,6 @@ import {
 /** How long the screen must show an idle input box before the status a tab was
  * opened with is dropped: past the repaint gap between two busy rows. */
 const OPENED_STATUS_SETTLE = 1_500;
-/** Per tab, the markup view tucked away behind its chat (`markupAway`): the
- * chat's way back to the file outlives the tab being left, and the tab opens
- * again with the view tucked away under the same bar. For as long as the
- * app runs. */
-const awayMarkups = new Map<string, MarkupBack>();
 const NO_ENTRIES: TranscriptEntry[] = [];
 
 /** The pinned prompt's gap below the top of the chat (px), and its height
@@ -516,25 +499,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const [outboxOpen, setOutboxOpen] = useState<OutboxFile | null>(null);
   /** A file the reader sent, opened from its prompt's bubble. */
   const [inboxOpen, setInboxOpen] = useState<OutboxFile | null>(null);
-  /** A project file the agent's markup question is about, opened from the
-   * Focus banner: its row, its folder trail (the layer's key) and its
-   * folder's token (Reload lists it again). */
-  /** The markup view this tab opens with tucked away: the one whose Open tab
-   * showed it, else the one tucked away here when the tab was last left. */
-  const [markupReturn] = useState(() => markupBack ?? awayMarkups.get(tab.id));
-  const [askedFile, setAskedFile] = useState<{ file: OutboxFile; place?: string; folder?: string; scope?: ViewerScope; marking?: boolean } | null>(
-    () => (markupReturn ? { ...markupReturn, marking: true } : null),
-  );
-  /** The markup view tucked away behind the chat (its **Chat** button, while a
-   * round is with this tab): still mounted — layer, round pill, scroll — and
-   * brought back by the bar over the composer. Holds the file's name. */
-  const [markupAway, setMarkupAway] = useState<string | null>(() => (markupReturn ? sentName(markupReturn.file) : null));
-  // Brought back, closed or swapped for another file: the tab no longer
-  // reopens with it.
-  useEffect(() => {
-    if (markupAway === null) awayMarkups.delete(tab.id);
-    else if (markupReturn && !awayMarkups.has(tab.id)) awayMarkups.set(tab.id, markupReturn);
-  }, [markupAway, markupReturn, tab.id]);
+  const asked = useAskedMarkup({ tab, markupBack });
+  const { askedFile, setAskedFile, markupAway, setMarkupAway } = asked;
   /** The stored session behind an agent tab (`getTranscript`): `null` until
    * the first read answers, unless the tab was open earlier on this page
    * (`screenCache.ts`). Focus reads from it whenever it is available and
@@ -632,8 +598,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const [diffsOpen, setDiffsOpen] = useState(false);
   const pane = useProjectPane({ tab, project, bare, openTab });
   const {
-    filesLabel, filesSides, desktopImagesOff, tablet, splitTier, phoneLandscape, projectName, headProject,
-    overviewPane, paneOpen, filesOpen, setFilesOpen, closeFiles, togglePane, openFiles, railTabs, tabLabel,
+    filesLabel, desktopImagesOff, tablet, splitTier, phoneLandscape, projectName, headProject,
+    overviewPane, paneOpen, filesOpen, setFilesOpen, togglePane, openFiles, railTabs, tabLabel,
     railFoldPref, toggleRailFold, railShown, openRailTab,
   } = pane;
   /** The queue's sheet (a tablet's header pill): the moves the queued bubbles carry. */
@@ -830,13 +796,12 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
    * the markup banner) stands in a landscape agent chat's pane, not over the
    * chat (`data-overview="file"`); Mark up still takes the whole screen. */
   const filePaned = splitTier && overviewPane && markupAway === null && (outboxOpen !== null || inboxOpen !== null || askedFile !== null);
-  const {
-    openOutbox, renderPost, chatInbox, inboxScope, openSentFile, removeOutbox, removeAllOutbox,
-  } = useOutboxViewers({
+  const viewers = useOutboxViewers({
     tab, readableHost, atBottomRef, setOutbox, outboxScope, gallery, setGallery, outboxOpen,
     setOutboxOpen, inboxOpen, setInboxOpen, askedFile, markupAway, setMarkupAway, filesOpen,
     inboxFiles, tabOutbox, paned: filePaned,
   });
+  const { openOutbox, renderPost, chatInbox } = viewers;
   const { visibleChunks, hiddenLines, showEarlier } = useEarlierOutput({
     readableHost, earlier, revealed, setRevealed, revealAnchor,
   });
@@ -953,16 +918,6 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const {
     filesSwipe, filesShown, filesDocked, overviewOffered, paneButton, paneAt, paneBack, railFolded, railAt,
   } = usePaneLayout({ pane, project, view, filePaned, markupAway, setOutboxOpen, setInboxOpen, setAskedFile });
-  /** The project's markup list over the chat (`MarkupsSheet`): all of them
-   * (the drawer's row) or the ones this tab works on (the chat's bar). */
-  const [markupsSheet, setMarkupsSheet] = useState<"all" | "tab" | null>(null);
-  const outboxRows = useRef(outbox);
-  outboxRows.current = outbox;
-  /** A markup's file in Mark up, as an asked-about file opens. */
-  const openMarkup = useCallback((open: MarkupOpen) => {
-    const shown = withOutboxRow(open, outboxRows.current);
-    setAskedFile({ file: shown.file, place: shown.place, folder: shown.folder, scope: shown.scope, marking: true });
-  }, []);
   /** Where the output is up for a swipe to read; `readableHost` is mounted
    * with it. */
   const readableShown = view === "focus" && (!altScreen || sessionFocus);
@@ -993,98 +948,15 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     transcript, pending, subagentTarget, editing, listening, slashMenu, draft, setDraft, draftRef,
     suggestionRef, composerInput,
   });
-  /** The agent as the markup view's round pill reads it: the live screen
-   * only — `tab.agent_status` is the snapshot taken when this tab was
-   * opened, and would read "working" forever for a tab opened mid-turn. */
-  const markupAgent: AgentSignal = liveQuestion !== null ? "question" : liveBusy ? "working" : "idle";
-  /** An agent tab's viewers offer **Mark up**; a shell has no chat to send to,
-   * and a tab on the remote host cannot read the marked pages Submit puts in
-   * the mirror's inbox (`tab_on_host`).
-   * The agent's state is in the deps, so the viewers re-render on its edges. */
-  const markupTarget = useMemo<MarkupTarget | undefined>(
-    () => (tab.kind === "agent" && !bare && !tab.on_host
-      ? { tabId: tab.id, projectId: project ?? `tab:${tab.id}`, onSend: sendMarkup, agent: markupAgent, refresh: refreshOutboxFile }
-      : undefined),
-    [tab.kind, tab.id, tab.on_host, bare, project, sendMarkup, markupAgent, refreshOutboxFile],
-  );
-  /** The agent's open markup question (`markup_ask`), for the banner over the
-   * composer: read on the markup views' own poll, only while the Focus chat
-   * is on screen (no viewer over it) and on each agent edge. */
-  const { asks: markupAsks } = useMarkupAsks(tab.kind === "agent" && !bare ? tab.id : undefined, undefined,
-    view === "focus" && !outboxOpen && !inboxOpen && !filesOpen && !gallery && !askedFile, markupAgent);
-  const markupAsk = markupAsks.find((ask) => ask.questions.length > 0);
-  /** The project's open markups (`projectMarkups.ts`): the drawer's ✎ Markups
-   * row, and the bar over the composer while this tab has rounds out on some
-   * or questions on them — read while the drawer or the chat is on screen. */
-  const chatOn = view === "focus" && !outboxOpen && !inboxOpen && !filesOpen && !gallery && !askedFile && tab.kind === "agent" && !bare;
-  const projectMarkupsOn = !!project && (chatOn || filesShown);
-  const drawerMarkups = useProjectMarkups(projectMarkupsOn ? project : "", projectMarkupsOn, markupAgent);
-  const tabMarkups = useMemo(() => markupsOfTab(drawerMarkups.markups ?? [], tab.id), [drawerMarkups.markups, tab.id]);
-  /** The banner's question by its markup, when neither the outbox nor the
-   * ask's own row has the file: a markup started on the desktop opens too. */
-  const markupAskOpen = useMemo(() => {
-    if (!markupAsk?.file_name || !project) return null;
-    const rows = drawerMarkups.markups ?? [];
-    const row = rows.find((one) => one.asks > 0 && one.fileName === markupAsk.file_name && one.rounds.some((round) => round.tab === tab.id))
-      ?? rows.find((one) => one.asks > 0 && one.fileName === markupAsk.file_name);
-    return row ? markupOpenOf(project, row) : null;
-  }, [markupAsk, project, drawerMarkups.markups, tab.id]);
-  /** The file it is about, if this tab's outbox has it — the newest copy. */
-  const markupAskFile = markupAsk?.file_name ? outbox.find((file) => sentName(file) === markupAsk.file_name) : undefined;
-  /** Else the project file it is about, as the files drawer rows it (the
-   * sidecar seals it; only while the drawer is switched on). */
-  const markupAskRow = !markupAskFile && project ? markupAsk?.file_row : undefined;
-  const askedScope = useMemo<ViewerScope | undefined>(() => (project ? { files: project } : undefined), [project]);
-  /** Mark up's Reload for that file: its folder listed again, for a fresh row. */
-  const askedFolder = askedFile?.folder;
-  const askedInFiles = !askedFile?.scope || "files" in askedFile.scope;
-  const refreshAskedFile = useMemo(
-    () => (project && askedInFiles ? refreshProjectFile(project, askedFolder) : undefined),
-    [project, askedFolder, askedInFiles],
-  );
-  const openAskedRow = useCallback((row: PhoneMarkupFile) => setAskedFile({
-    file: { name: row.name, kind: row.kind, size: row.size, modified: row.modified, ref: row.token },
-    place: row.place,
-    folder: row.folder,
-  }), []);
-  /** A project file the chat changed or named opens as the 📁 library does. */
-  const openProjectFile = useCallback((file: OutboxFile) => {
-    if (file.file_row) openAskedRow(file.file_row);
-  }, [openAskedRow]);
-  /** A row of the chat's file list, in the viewer of its side. */
-  const openChatFile = useCallback((row: SentFile) => {
-    if (row.from === "changed" || row.from === "named") openProjectFile(row.file);
-    else openSentFile(row);
-  }, [openProjectFile, openSentFile]);
-  /** A hold's Delete, on a card in the chat or in its Files list: a file the
-   * agent sent goes as the gallery's 🗑 takes it; one the phone sent leaves
-   * the project inbox, and its card says it is gone. */
-  const removeChatFile = useCallback(async ({ file, from }: SentFile) => {
-    if (from === "agent") return removeOutbox(file);
-    if (from !== "phone") return;
-    await deleteInboxFile(tab.id, file.name);
-    markInboxGone(tab.id, file.name);
-    setInboxOpen((open) => open?.name === file.name ? null : open);
-  }, [removeOutbox, tab.id]);
-  const fileMenu = useSentFileMenu({ tabId: tab.id, project, onRemove: removeChatFile });
-  const answerLinks = useViewableNamed(namedFiles, viewableFile);
-  /** What this tab sent is its own post in the chat; an answer naming the
-   * project file it was copied from does not draw it again. */
-  const sentKeys = useMemo(
-    () => new Set(outbox.flatMap((file) => (file.from_tab && file.file_row ? [fileKey(file.file_row)] : []))),
-    [outbox],
-  );
-  const answerFiles = useMemo<AnswerFiles | undefined>(
-    () => (project ? { project, named: namedFiles, links: answerLinks, sent: sentKeys, open: openProjectFile, settle: chatInbox.onSettle } : undefined),
-    [project, namedFiles, answerLinks, sentKeys, openProjectFile, chatInbox.onSettle],
-  );
-  /** A shell tab has no chat to send marks to: Mark up's Submit opens a new
-   * tab of the desktop's default agent; its Open tab shows that tab in place
-   * of this one. */
-  const markupNewTab = useMemo<MarkupNewTab | undefined>(
-    () => (tab.kind !== "agent" && project && openTab ? { projectId: project, show: (row: TabRow, back?: MarkupBack) => openTab(row, { markupBack: back }) } : undefined),
-    [tab.kind, project, openTab],
-  );
+  const markup = useChatMarkup({
+    tab, bare, project, openTab, view, outbox, outboxOpen, inboxOpen, gallery, filesOpen, filesShown,
+    liveQuestion, liveBusy, sendMarkup, refreshOutboxFile, asked,
+  });
+  const { markupTarget, openAskedRow } = markup;
+  const { openChatFile, removeChatFile, fileMenu, answerFiles } = useChatFiles({
+    tab, project, outbox, namedFiles, openAskedRow, openSentFile: viewers.openSentFile,
+    removeOutbox: viewers.removeOutbox, setInboxOpen, chatInbox,
+  });
   const {
     questionAsk, questionContext, questionTabs, questionTabFocus, questionTabSubmit,
     questionContextShown, questionSignature, questionHeld, questionSent, sentSignature, answerQuestion,
@@ -1156,34 +1028,9 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
    * it (`Opus 4.5` → `Opus`), else the stored session's, else the tab's
    * published model; a tab with none keeps the generic "Agent". */
   const workingModel = (status?.model ?? transcriptModel ?? tab.agent_model)?.trim().split(/\s+/)[0];
-  /** The dialog's question line for the markup view's pill, while the CLI
-   * waits on one: shown there, answered here. */
-  const markupDialog = useMemo(
-    () => (liveQuestion ? dialogLine(questionAsk.map((line) => line.text)) ?? liveQuestion.title : undefined),
-    [liveQuestion, questionAsk],
-  );
-  /** Mark up's target with that model, for the round pill's "Opus is
-   * working…" — `markupTarget` is built before the model is read. */
-  const selectModelNow = useRef(selectModel);
-  selectModelNow.current = selectModel;
-  /** The markup view's model chip: the chat's own model sheet, over the view.
-   * Not on a local-model tab, which keeps the model it was launched on. */
-  const markupPickModel = useCallback(() => selectModelNow.current(), []);
-  const markupFor = useMemo(
-    () => markupTarget && {
-      ...markupTarget,
-      model: workingModel,
-      pickModel: tab.local_model ? undefined : markupPickModel,
-      // The gallery the viewer may have opened from would cover the chat.
-      toChat: (back: MarkupBack) => {
-        setGallery(false);
-        setMarkupAway(sentName(back.file));
-        awayMarkups.set(tab.id, back);
-      },
-      dialog: markupDialog,
-    },
-    [markupTarget, workingModel, markupDialog, tab.local_model, markupPickModel, tab.id],
-  );
+  const markupFor = useMarkupFor({
+    tab, markupTarget, workingModel, liveQuestion, questionAsk, selectModel, setGallery, setMarkupAway,
+  });
   /** A shell's Focus has no messages to tap for a menu (`useMessageMenu`), so
    * it copies what the reading view shows: the revealed history, the open
    * chunk, then the live tail. */
@@ -1726,40 +1573,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
         {(aiOff || aiOffAt > 0) && <div className="voice-feedback error" role="alert">{t("mobile.aiOff")}{isUntested("mobile.aiOff") && <em> · {t("mobile.focus.untested")}</em>}</div>}
         {uploads.map((upload) => upload.failure && <div key={upload.id} className="inbox-upload error" role="alert"><strong>{upload.name}</strong><span>{t(upload.failure)}</span><button onClick={() => dismissUpload(upload.id)} aria-label={t("mobile.sendToDesktop.dismiss", { name: upload.name })}><CloseIcon size="1em" /></button></div>)}
         <SignInNotices agentLabel={agentLabel} connected={connected} state={signIn} actions={signInActions} />
-        {view === "focus" && markupAsk && <div className="sign-in-notice markup-ask-notice" role="status">
-          <span>
-            {!markupAsk.file_name ? t("mobile.markup.questions.bannerAny")
-              : markupAskFile || markupAskRow || markupAskOpen ? t("mobile.markup.questions.banner", { file: markupAsk.file_name })
-                : t("mobile.markup.questions.bannerElsewhere", { file: markupAsk.file_name })}
-            {isUntested("mobile.markup.questions") && <> · <em>{t("mobile.focus.untested")}</em></>}
-          </span>
-          {markupAskFile && <button className="primary" onClick={() => setOutboxOpen(markupAskFile)}>{t("mobile.markup.questions.bannerOpen")}</button>}
-          {markupAskRow && <button className="primary" onClick={() => openAskedRow(markupAskRow)}>{t("mobile.markup.questions.bannerOpen")}</button>}
-          {!markupAskFile && !markupAskRow && markupAskOpen && <button className="primary" onClick={() => openMarkup(markupAskOpen)}>{t("mobile.markup.questions.bannerOpen")}</button>}
-        </div>}
-        {markupAway !== null && <div className="sign-in-notice markup-away-notice" role="status">
-          <span>
-            {t("mobile.markup.awayBanner", { file: markupAway })}
-            {isUntested("mobile.markup.chatLink") && <> · <em>{t("mobile.focus.untested")}</em></>}
-          </span>
-          <button className="primary" onClick={() => setMarkupAway(null)}>{t("mobile.markup.awayBack")}</button>
-        </div>}
-        {/* The same bar, no viewer tucked away: the markups this tab works on
-            or asks about — one opens straight, several in their list. */}
-        {markupAway === null && view === "focus" && !markupAsk && project && tabMarkups.length > 0 && (() => {
-          const one = tabMarkups.length === 1 ? tabMarkups[0] : null;
-          const open = one ? markupOpenOf(project, one) : null;
-          const fact = one ? markupFacts(one, markupAttention(one, tabStateOf(drawerMarkups.tabs)), drawerMarkups.tabs)[0] : undefined;
-          return <div className="sign-in-notice markup-away-notice markup-tab-bar" role="status">
-            <span>
-              {one
-                ? `✎ ${one.file?.name ?? one.fileName}${fact ? ` · ${factText(fact, t)}` : ""}`
-                : t("mobile.markups.tabBar", { count: tabMarkups.length })}
-              {isUntested("mobile.markup.nav") && <> · <em>{t("mobile.focus.untested")}</em></>}
-            </span>
-            <button className="primary" onClick={() => (open ? openMarkup(open) : setMarkupsSheet("tab"))}>{t(open ? "mobile.markups.actionOpen" : "mobile.markups.tabBarShow")}</button>
-          </div>;
-        })()}
+        <MarkupNotices view={view} project={project} asked={asked} markup={markup} setOutboxOpen={setOutboxOpen} />
         <SignInFailure state={signIn} />
         {/* How the local model thinks the draft goes on: a tap appends it.
             Pointer-down is held back so the keyboard stays up. It floats with
@@ -1993,32 +1807,10 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     {statusSheet && <StatusSheet tab={tab} live={status && { ...status, context: contextLeft }} onLimits={accountLimits.rememberLimits} onClose={() => setStatusSheet(false)} signIn={signInActions.signInWay} />}
     {signIn.signInSheet && <SignInPanel tab={tab} agentLabel={agentLabel} slashCliKey={slashCliKey} signInTab={signInTab} openTab={openTab}
       connected={connected} stoppedReason={stoppedReason} state={signIn} actions={signInActions} clearPending={clearPending} deliver={deliver} />}
-    {/* The viewer covers the phone; the gallery stays chosen behind it, so
-        closing the file lands back on the grid. */}
     {fileMenu.sheet}
-    {gallery && (!outboxOpen || markupAway !== null) && <OutboxGallery scope={outboxScope} files={tabOutbox} tabOnly onOpen={openOutbox} onDetails={setOutboxOpen} onDelete={removeOutbox} onDeleteAll={removeAllOutbox} onClose={() => setGallery(false)} />}
-    {/* A markup view's Chat tucks its viewer away (`markupAway`) without
-        unmounting it; the host is always there, so the switch never remounts. */}
-    {/* In a landscape agent chat these viewers stand in the pane (`paned`,
-        `pane-file`: the stylesheet places them in its column). */}
-    {outboxOpen && <div className={markupAway === null ? "markup-host pane-file" : "markup-host away pane-file"}><BackNest off={markupAway !== null}>
-      <OutboxViewer key={`${tab.id}/${outboxOpen.name}`} scope={outboxScope} file={outboxOpen} pictures={outboxPictures} onStep={setOutboxOpen} onClose={() => setOutboxOpen(null)} markup={markupFor}
-        newTab={markupNewTab} paned={filePaned} />
-    </BackNest></div>}
-    {/* What the reader sent is only looked at: no Mark up, no stepping. */}
-    {inboxOpen && (!outboxOpen || markupAway !== null) && <div className="pane-file"><OutboxViewer key={`${tab.id}/inbox/${inboxOpen.name}`} scope={inboxScope} file={inboxOpen} onClose={() => setInboxOpen(null)} paned={filePaned} /></div>}
-    {askedFile && (askedFile.scope ?? askedScope) && <div className={markupAway === null ? "markup-host pane-file" : "markup-host away pane-file"}><BackNest off={markupAway !== null}>
-      <OutboxViewer key={`asked/${askedFile.file.ref ?? askedFile.file.name}`} scope={(askedFile.scope ?? askedScope)!} file={askedFile.file} onClose={() => setAskedFile(null)} startMarking={askedFile.marking} paned={filePaned}
-        onSwitch={openMarkup}
-        markup={markupFor && { ...markupFor, place: askedFile.place, folder: askedFile.folder, refresh: refreshAskedFile }} />
-    </BackNest></div>}
-    {filesOpen && project && filesLabel !== null && <div className={markupAway === null ? "markup-host" : "markup-host away"}><BackNest off={markupAway !== null}>
-      <ProjectFiles key={project} projectId={project} label={filesLabel} onClose={closeFiles} docked={filesDocked} here={filesSides.here} host={filesSides.host} hostLabel={filesSides.hostLabel}
-        markup={markupFor && { tabId: markupFor.tabId, onSend: markupFor.onSend, agent: markupFor.agent, model: markupFor.model, pickModel: markupFor.pickModel, toChat: markupFor.toChat, dialog: markupFor.dialog }} showTab={markupNewTab?.show}
-        markups={drawerMarkups.markups?.length ? { count: drawerMarkups.markups.length, waiting: needsYouCount(drawerMarkups.markups), open: () => { closeFiles(); setMarkupsSheet("all"); } } : undefined} />
-    </BackNest></div>}
-    {markupsSheet && project && <MarkupsSheet projectId={project} tabId={markupsSheet === "tab" ? tab.id : undefined} onClose={() => setMarkupsSheet(null)}
-      actions={{ onOpen: openMarkup }} />}
+    <ChatViewers tab={tab} gallery={gallery} setGallery={setGallery} outboxOpen={outboxOpen} setOutboxOpen={setOutboxOpen} inboxOpen={inboxOpen} setInboxOpen={setInboxOpen}
+      outboxScope={outboxScope} tabOutbox={tabOutbox} outboxPictures={outboxPictures} viewers={viewers} filePaned={filePaned} asked={asked} markup={markup} markupFor={markupFor} />
+    <ProjectFilesLayer tab={tab} project={project} pane={pane} filesDocked={filesDocked} asked={asked} markup={markup} markupFor={markupFor} />
 
   </main>;
 }
