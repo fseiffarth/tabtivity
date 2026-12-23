@@ -78,11 +78,12 @@ pub async fn port_forward_close(id: String) -> Result<bool, String> {
 mod tests {
     use super::*;
 
-    /// The lib's `RunEvent::Exit` arm, the part that tears things down.
+    /// The app's `RunEvent::Exit` arm, the part that tears things down.
     fn exit_arm() -> String {
-        let lib = include_str!("../lib.rs");
-        let at = lib.find("if let tauri::RunEvent::Exit = event").expect("the Exit arm");
-        lib[at..].to_string()
+        assert!(include_str!("../lib.rs").contains(".run(on_run_event)"), "run() must hand its events to the handler");
+        let events = include_str!("../desktop/run_events.rs");
+        let at = events.find("if let tauri::RunEvent::Exit = event").expect("the Exit arm");
+        events[at..].to_string()
     }
 
     #[test]

@@ -330,9 +330,9 @@ fn the_exit_teardown_reaches_every_started_runtime_once_and_empties_the_list() {
 
 #[test]
 fn the_quit_arm_of_the_app_calls_the_runtime_teardown() {
-    let lib = include_str!("../../../lib.rs");
-    let exit = lib.find("if let tauri::RunEvent::Exit = event").expect("the exit arm");
-    let arm = &lib[exit..];
+    let events = include_str!("../../../desktop/run_events.rs");
+    let exit = events.find("if let tauri::RunEvent::Exit = event").expect("the exit arm");
+    let arm = &events[exit..];
     let ollama = arm.find("commands::ollama::shutdown_owned_server()").expect("ollama's teardown");
     let ours = arm.find("services::local_runtime::process::shutdown_all()").expect("the runtimes' teardown is in the exit arm");
     assert!(ours > ollama && ours - ollama < 1200, "beside Ollama's");

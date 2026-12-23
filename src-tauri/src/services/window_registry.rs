@@ -108,7 +108,7 @@ pub struct WindowRegistry {
     /// Assigned in `detach_subwindow` (lowest free positive int) so each popout's
     /// OS title reads "Tabtivity win-N", and freed on dock-back/close
     /// (`attach_subwindow`) and on any other window destruction (the
-    /// `WindowEvent::Destroyed` hook in `lib.rs`) so numbers stay small and
+    /// `WindowEvent::Destroyed` hook in `desktop/run_events.rs`) so numbers stay small and
     /// reuse freed slots — a lone popout is always "win-1".
     pub detached_seqs: HashMap<String, u32>,
     /// Last on-screen geometry of each detached popout, keyed by its stable label

@@ -1438,8 +1438,8 @@ fn the_wrappers_the_lane_and_the_exit_are_wired() {
     for gone in ["pub fn on_tab_gone(", "pub fn abandon_spawn("] {
         assert!(body_of(&fence, gone).contains("local_lane::close(tab_id)"), "{gone}: the lane goes with its tab");
     }
-    let lib = source("lib.rs");
-    assert!(lib.contains("services::local_lane::stop_for_exit()"), "the lane's sockets are removed at quit");
+    let events = source("desktop/run_events.rs");
+    assert!(events.contains("services::local_lane::stop_for_exit()"), "the lane's sockets are removed at quit");
     let main = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/main.rs")).unwrap();
     assert!(main.contains("local_lane::relay::MODE_FLAG"), "main dispatches the relay mode");
     // The relay mode keeps the CLI in its own process: it execs, it does not spawn.

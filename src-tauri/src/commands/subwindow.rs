@@ -288,7 +288,7 @@ pub async fn detach_subwindow(
     // OS title "Tabtivity win-N" and, on X11, the resolver key — hence it must be
     // unique per live window. It's freed on dock-back/close
     // (`attach_subwindow`) AND on any other destruction via the
-    // `WindowEvent::Destroyed` hook in `lib.rs` (the popout self-destroys on
+    // `WindowEvent::Destroyed` hook in `desktop/run_events.rs` (the popout self-destroys on
     // seed timeout, last-tab close and the WM-close safety net without ever
     // calling attach), so freed numbers get reused and a lone popout is always
     // "win-1".

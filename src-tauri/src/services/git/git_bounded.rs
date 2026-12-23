@@ -903,8 +903,8 @@ mod tests {
     /// runs through it: the probe of `tabs_files` outlives its call but not the app.
     #[test]
     fn the_exit_arm_ends_registered_runs_and_the_status_probe_registers() {
-        let lib = include_str!("../../lib.rs");
-        let arm = &lib[lib.find("if let tauri::RunEvent::Exit = event").expect("the Exit arm")..];
+        let events = include_str!("../../desktop/run_events.rs");
+        let arm = &events[events.find("if let tauri::RunEvent::Exit = event").expect("the Exit arm")..];
         assert!(arm.contains("services::git_bounded::kill_all_for_exit()"), "Exit must end the registered git reads");
         let probe = include_str!("../mobile_control/chat_uncommitted.rs");
         assert!(

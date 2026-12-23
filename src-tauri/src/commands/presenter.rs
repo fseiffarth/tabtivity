@@ -1128,7 +1128,7 @@ fn protect_browser_windows(app: &AppHandle, protected: bool) {
 
 /// Tell every window what is being presented now, and match the browser
 /// windows' protection to it. Called when a present window opens, and from the
-/// `Destroyed` hook in `lib.rs` when one goes (`excluding` is that window).
+/// `Destroyed` hook in `desktop/run_events.rs` when one goes (`excluding` is that window).
 pub fn announce_presenting(app: &AppHandle, excluding: Option<&str>) {
     use tauri::Emitter;
     let state = presenting_state_of(app, excluding);

@@ -3,6 +3,8 @@
 //! decisions their tests hold on every build.
 
 pub(super) mod macos_menu;
+#[cfg(feature = "desktop")]
+pub(super) mod run_events;
 pub(super) mod webview_crash;
 #[cfg(feature = "desktop")]
 pub(super) mod window;
