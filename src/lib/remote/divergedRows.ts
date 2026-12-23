@@ -183,6 +183,12 @@ export function rowStamp(entry: SyncEntryStatus | undefined): (string | number |
   return [entry.state, entry.hostMtime, entry.localMtime, entry.hostDiverged, entry.localDiverged];
 }
 
+/** Whether the status read behind this row could not look at the host's copy, so
+ *  the row is no evidence about it. A new local file's row never asks. */
+export function hostUnread(entry: SyncEntryStatus | undefined): boolean {
+  return !!entry && entry.state !== "localnew" && !entry.hostChecked;
+}
+
 /**
  * The confirmed files, sorted by what a status read after the yes says of them:
  * `standing` are still the rows the confirmation was asked over (`before`),
@@ -202,7 +208,7 @@ export function splitByStanding(
     const was = before?.[rel];
     const is = now[rel];
     const stamp = rowStamp(is);
-    if (was?.hostChecked && is && !is.hostChecked) split.unchecked.push(rel);
+    if (hostUnread(is)) split.unchecked.push(rel);
     else if (rowStamp(was).every((v, i) => v === stamp[i]) && (stillStands(op, is) || !stillStands(op, was)))
       split.standing.push(rel);
     else split.moved.push(rel);

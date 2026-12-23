@@ -195,6 +195,14 @@ describe("splitByStanding", () => {
     expect(one("delete_local", gone, entry({ hostMtime: null, hostChecked: false }))).toBe("unchecked");
   });
 
+  it("does not take two reads that both missed the host for an unchanged file", () => {
+    const unread = entry({ hostMtime: null, hostDiverged: false, localDiverged: true, hostChecked: false });
+    expect(one("push", unread, { ...unread })).toBe("unchecked");
+    // A new local file's row never asks the host, and its upload never forces.
+    const fresh = entry({ state: "localnew", hostMtime: null, hostDiverged: false, localDiverged: true, hostChecked: false });
+    expect(one("push", fresh, { ...fresh })).toBe("standing");
+  });
+
   it("passes on an unchanged row the act never fitted, for the backend to name", () => {
     const gone = entry({ hostMtime: null });
     expect(one("pull", gone, entry({ hostMtime: null }))).toBe("standing");

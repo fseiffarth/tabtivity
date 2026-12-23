@@ -170,6 +170,14 @@ describe("Diverged view, a status read that does not say how the files stand", (
     expect(moves()).toEqual([]);
   });
 
+  it("overwrites nothing on a host that neither the list nor the read after the yes could look at", async () => {
+    const unread = { host_mtime: null, host_diverged: false, local_diverged: true, host_checked: false };
+    await mountWith(row("a.txt", unread), row("b.txt", { local_diverged: true, host_diverged: false }));
+    await confirm(LOCAL);
+    expect(await alertText()).toBe(UNREACHED(1));
+    expect(moves()).toEqual([["sync_push", ["b.txt"], true]]);
+  });
+
   it("shows that it is checking while a slow read is out, and starts nothing before it answers", async () => {
     await mountWith(row("a.txt"));
     let answer!: () => void;
