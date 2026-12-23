@@ -552,7 +552,7 @@ fn outputs_list_script() -> &'static str {
 }
 
 /// Parse the `<bytes>\t<relpath>` listing into [`WorkerOutput`]s. Pure. Skips
-/// blank/malformed lines, `..` segments, and platform-specific rooted/drive/stream
+/// blank/malformed lines, `..` and `.git` segments, and platform-specific rooted/drive/stream
 /// paths. The conservative portable rules apply even when the local OS is Unix.
 pub fn parse_outputs_listing(stdout: &str) -> Vec<WorkerOutput> {
     stdout
@@ -563,7 +563,10 @@ pub fn parse_outputs_listing(stdout: &str) -> Vec<WorkerOutput> {
             if rel.is_empty() || rel.starts_with(['/', '\\']) || rel.contains(':') {
                 return None;
             }
-            if rel.split(['/', '\\']).any(|seg| seg == "..") {
+            // git never lists a `.git`, but the worker writes this answer: a
+            // `.git/config` in it would make the outputs folder a repository of
+            // its choosing, in any spelling the local disk takes for one.
+            if rel.split(['/', '\\']).any(|seg| seg == ".." || remote::reserved_names::is_dot_git(seg)) {
                 return None;
             }
             let bytes: u64 = size.trim().parse().ok()?;
@@ -762,6 +765,16 @@ mod tests {
         );
         assert_eq!(out[0].bytes, 1024);
         assert_eq!(out[2].bytes, 2048); // trailing \r stripped from the path
+    }
+
+    /// A hostile worker lists `.git` files git itself never would.
+    #[test]
+    fn parse_outputs_listing_drops_git_folders_in_any_spelling() {
+        for rel in [".git/config", ".GIT/config", "run/.Git/hooks/pre-commit", ".g\u{200c}it/config", "run/GIT~1/config", "run/.git./config"] {
+            assert!(parse_outputs_listing(&format!("7\t{rel}\n")).is_empty(), "{rel:?}");
+        }
+        let kept = parse_outputs_listing("7\t.github/log.txt\n7\trun/.gitignore\n7\tGIT/log.txt\n");
+        assert_eq!(kept.len(), 3);
     }
 
     #[test]

@@ -189,7 +189,7 @@ the *why*.
   under a plain reconcile is the *other* leg's fast-forward, and blocking it
   reported a red "left alone" for every worktree that was merely ahead.
 
-## Files git tracks nowhere (threat gap 194)
+## Files git tracks nowhere (threat gaps 194, 195)
 
 - `merge` and `checkout` treat an *ignored* file as expendable and replace
   it with exit 0. Lockstep runs both with `--no-overwrite-ignore`
@@ -197,3 +197,9 @@ the *why*.
   an untracked one and takes the same path: identical content is adopted,
   anything else is named and offered for Back up and replace. `reset --hard`
   has no such flag; the check before it looks for the files itself.
+- Byte-sync leaves out `.git` and the app's own folder in every spelling
+  some disk resolves to them (`remote/reserved_names.rs`), on every system:
+  a mirror can sit on a case-insensitive disk anywhere.
+- With `--files-from`, rsync does not test a listed path's parent folders
+  against `--exclude`: the `/***` patterns are what hold a listed file below
+  a reserved folder.

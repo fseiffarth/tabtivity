@@ -1006,6 +1006,151 @@ fn mirror_writes_refuse_traversal_names() {
     assert!(confined_mirror_dir(&mirror, "../x").is_err());
 }
 
+/// Every file and folder under `root`, with the files' bytes.
+fn tree_of(root: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            let rel = path.strip_prefix(root).unwrap().to_path_buf();
+            if path.is_dir() {
+                out.insert(rel, None);
+                dirs.push(path);
+            } else {
+                out.insert(rel, Some(std::fs::read(&path).unwrap()));
+            }
+        }
+    }
+    out
+}
+
+/// A mirror with a repository of its own.
+fn mirror_with_a_repo() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".git").join("hooks")).unwrap();
+    std::fs::write(dir.path().join(".git").join("config"), b"[core]\n").unwrap();
+    dir
+}
+
+/// Gap 195: a host folder spelled so that the mirror's disk may read it as
+/// `.git` is not pulled. The host's listing goes through the walk and what the
+/// walk returns through the per-file pull, as a sync does.
+#[tokio::test]
+async fn a_host_folder_spelled_like_git_never_reaches_the_mirror() {
+    use crate::services::sftp::{RawEntry, SyncKind};
+    let entry = |name: &str, kind: SyncKind| RawEntry { name: name.into(), kind, size: 4, modified_secs: Some(1), mode: Some(0o755) };
+    let dir = |name: &str| entry(name, SyncKind::Dir);
+    let file = |name: &str| entry(name, SyncKind::File);
+    let zero_width = ".g\u{200c}it";
+    let host: HashMap<String, Vec<RawEntry>> = [
+        ("", vec![dir(".GIT"), dir(zero_width), dir("sub"), dir("src"), file("a.txt")]),
+        (".GIT", vec![dir("hooks"), file("config")]),
+        (".GIT/hooks", vec![file("pre-commit")]),
+        (".g\u{200c}it", vec![file("config")]),
+        ("sub", vec![dir(".Git"), file("b.txt")]),
+        ("sub/.Git", vec![file("config")]),
+        ("src", vec![file(".gitignore")]),
+    ]
+    .into_iter()
+    .map(|(rel, entries)| (rel.to_string(), entries))
+    .collect();
+    let list = |rel: String| std::future::ready(host.get(&rel).cloned().ok_or(rel));
+    let (files, _) = crate::services::remote::sync_pool::walk_listed(list, "", &|_| false, usize::MAX, 4).await.unwrap();
+
+    let mirror = mirror_with_a_repo();
+    let mut expected = tree_of(mirror.path());
+    for f in &files {
+        pull_file_with(&f.rel, f.size, f.mode, mirror.path(), &f.rel, || async { Ok(b"host".to_vec()) }).await.unwrap();
+    }
+    expected.insert("a.txt".into(), Some(b"host".to_vec()));
+    expected.insert("src".into(), None);
+    expected.insert(Path::new("src").join(".gitignore"), Some(b"host".to_vec()));
+    assert_eq!(tree_of(mirror.path()), expected);
+}
+
+/// Gap 195, for a path that was named instead of walked (a file's own sync
+/// button, an old manifest entry): both pulls, the plain write and rsync's
+/// destination refuse it before the host is read, and a push reads nothing.
+#[tokio::test]
+async fn a_named_path_spelled_like_git_is_refused_both_ways() {
+    let mirror = mirror_with_a_repo();
+    let before = tree_of(mirror.path());
+    let app_dir = format!("{}/settings.json", crate::brand::PROJECT_DIR.to_ascii_uppercase());
+    for bad in [
+        ".git/config",
+        ".GIT/hooks/pre-commit",
+        ".GIT",
+        "sub/.Git/config",
+        ".g\u{200c}it/config",
+        "GIT~1/config",
+        ".git./config",
+        ".git::$INDEX_ALLOCATION/config",
+        app_dir.as_str(),
+    ] {
+        let root = mirror.path();
+        let read = || async { panic!("the host must not be read") };
+        assert!(pull_file_with("/h", 1, Some(0o755), root, bad, read).await.is_err(), "{bad:?}");
+        let open = || async { Err::<tokio::io::Empty, _>("the host must not be opened".to_string()) };
+        let err = pull_file_streamed_with("/h", 1, None, root, bad, std::time::Duration::from_secs(5), open).await.unwrap_err();
+        assert!(err.starts_with("refusing"), "{bad:?}: {err}");
+        assert!(write_mirror_file(root, bad, b"x").is_err(), "{bad:?}");
+        assert!(confined_mirror_dir(root, bad).is_err(), "{bad:?}");
+        assert!(read_mirror_file(root, bad).is_err(), "{bad:?}");
+    }
+    assert_eq!(tree_of(mirror.path()), before);
+    for ok in [".gitignore", ".github/ci.yml", "GIT/notes.md", ".gitmodules"] {
+        assert!(write_mirror_file(mirror.path(), ok, b"x").is_ok(), "{ok:?}");
+        assert!(matches!(read_mirror_file(mirror.path(), ok), Ok(MirrorRead::File { .. })), "{ok:?}");
+    }
+}
+
+/// Gap 195, the push side: the mirror walk leaves out a `.GIT` folder and
+/// treats a subfolder holding one as a nested repo.
+#[test]
+fn the_mirror_walk_leaves_out_git_in_any_spelling() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for folder in [".GIT", "sub", "src"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    std::fs::create_dir_all(root.join("sub").join(".Git")).unwrap();
+    for file in [root.join(".GIT").join("config"), root.join("sub").join("b.txt"), root.join("src").join(".gitignore")] {
+        std::fs::write(file, b"x").unwrap();
+    }
+    let mut out = Vec::new();
+    walk_mirror_inner(root, root, &|_| false, &mut out).unwrap();
+    assert_eq!(out, ["src/.gitignore"]);
+}
+
+/// Gap 195: rsync's own excludes hold the reserved names in any case, should a
+/// list ever name one, and leave their neighbours alone.
+#[cfg(unix)]
+#[test]
+fn rsync_excludes_hold_git_in_any_case() {
+    let flags = rsync_pull_flags(Path::new("/tmp/list"), 1);
+    assert!(flags.iter().any(|f| f == "--exclude=.[gG][iI][tT]"), "{flags:?}");
+    if !samba_rsync_3() {
+        eprintln!("no rsync >= 3 on PATH; skipping the local transfer check");
+        return;
+    }
+    let (src, dest) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let listed = [".GIT/config", ".github/config", "sub/.Git/hooks/pre-commit", "sub/b.txt"];
+    for file in listed {
+        let file = src.path().join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, b"x").unwrap();
+    }
+    let list = rsync_files_from(&listed.map(String::from)).unwrap();
+    let mut args = rsync_pull_flags(list.path(), 1);
+    args.push(format!("{}/", src.path().display()));
+    args.push(format!("{}/", dest.path().display()));
+    let out = std::process::Command::new("rsync").args(&args).output().unwrap();
+    assert!(matches!(out.status.code(), Some(0 | 23)), "{}", String::from_utf8_lossy(&out.stderr));
+    let landed: Vec<PathBuf> = tree_of(dest.path()).into_iter().filter_map(|(rel, bytes)| bytes.map(|_| rel)).collect();
+    assert_eq!(landed, [Path::new(".github/config"), Path::new("sub/b.txt")]);
+}
+
 #[test]
 fn mirror_local_path_never_steps_outside_the_mirror() {
     let p = mirror_local_path("pid", "../../../.config/autostart/x.desktop");
@@ -1085,6 +1230,7 @@ fn local_new_candidates_filters_manifest_tracked_and_excluded() {
         "data/cache.bin".to_string(),      // under an excluded folder marker
         "configs/new_v10.yml".to_string(), // genuinely new
         "".to_string(),                    // defensive: never a file
+        "sub/.GIT/config".to_string(),     // a push would refuse it (`reserved_names`)
     ];
     let tracked: HashSet<String> = ["src/lib.rs".to_string()].into_iter().collect();
 

@@ -38,6 +38,8 @@ pub mod remote_sync;
 // A host tab's conversation, copied from the host over the pooled SFTP session.
 pub mod remote_transcript;
 pub mod remote_usage;
+// The names byte-sync never moves, in every spelling a disk may take for them.
+pub mod reserved_names;
 pub mod sftp;
 pub mod ssh_common;
 pub mod ssh_exec;
