@@ -51,7 +51,7 @@ import { useAlertsFeed, type AlertsFeed } from "../files/useAlertsFeed";
 import { agentTurnEdges } from "../../lib/mobileAgentTurns";
 import { freshGitDot, gitDotRows, type MobileGitDot } from "../../lib/mobileGitDots";
 import { MOBILE_HOST_KEY, NAMES } from "../../lib/brand";
-import { vpnConnectDirect, vpnConnectRefusal, vpnConnectWay, vpnList, vpnRefusal, vpnRestart, type MobileVpnAction } from "../../lib/mobileVpn";
+import { vpnConnectDirect, vpnConnectRefusal, vpnConnectWay, vpnList, vpnRefusal, vpnRestart, type MobileVpnAction, type VpnClosed } from "../../lib/mobileVpn";
 import { fileOf, pollVpnUp, vpnUsernameFor } from "../../lib/remote/vpn/vpnAutoConnect";
 import { useVpnStatusStore } from "../../stores/remote/vpn/vpnStatus";
 import { localModelMutate, localModelsList } from "../../lib/mobileLocalModels";
@@ -327,9 +327,15 @@ async function create(request: CreateRequest, t: ReturnType<typeof useT>): Promi
  * the phone's: a tunnel reroutes the whole computer. The sidecar checks which
  * phone is asking. */
 async function vpnFor(): Promise<DesktopResponse> {
-  if (!mobileScope(ROOT_SCOPE)) return { status: "error", code: "project_ineligible", message: "The root console is off for the phone" };
-  return vpnList();
+  return vpnClosed() ?? vpnList();
 }
+
+const vpnClosed: VpnClosed = () =>
+  (mobileScope(ROOT_SCOPE) ? undefined : { status: "error", code: "project_ineligible", message: "The root console is off for the phone" });
+
+/** `vpnClosed` for the connect that needs a terminal: the phone's shells too. */
+const vpnTerminalClosed: VpnClosed = () => vpnClosed()
+  ?? (useSettingsStore.getState().settings?.[MOBILE_HOST_KEY]?.shell_tabs === true ? undefined : { status: "error", code: "shells_off", message: "Shells are off for the phone" });
 
 /** Connect or restart one tunnel from the phone (`lib/mobileVpn`). */
 async function vpnMutate(
@@ -338,12 +344,12 @@ async function vpnMutate(
 ): Promise<DesktopResponse> {
   const scope = mobileScope(ROOT_SCOPE);
   if (!scope) return { status: "error", code: "project_ineligible", message: "The root console is off for the phone" };
-  if (request.action === "restart") return vpnRestart(request.config);
+  if (request.action === "restart") return vpnRestart(request.config, vpnClosed);
   const way = await vpnConnectWay();
   if (way === "terminal") return connectVpnInTerminal(scope, request.config, request.idempotency_key, t);
   const refused = await vpnConnectRefusal(request.config);
   if (refused) return vpnRefusal(refused);
-  return way === "direct" ? vpnConnectDirect(request.config) : vpnRefusal("connect_unavailable");
+  return way === "direct" ? vpnConnectDirect(request.config, vpnClosed) : vpnRefusal("connect_unavailable");
 }
 
 /** A connect that asks for the computer password: a root-console shell tab
@@ -356,9 +362,8 @@ async function connectVpnInTerminal(
   idempotencyKey: string,
   t: ReturnType<typeof useT>,
 ): Promise<DesktopResponse> {
-  if (useSettingsStore.getState().settings?.[MOBILE_HOST_KEY]?.shell_tabs !== true) {
-    return { status: "error", code: "shells_off", message: "Shells are off for the phone" };
-  }
+  const shut = vpnTerminalClosed();
+  if (shut) return shut;
   const cwd = scope.cwd;
   if (!cwd) return { status: "error", code: "project_ineligible", message: "Root folder is unavailable" };
   await enterScope(scope);
@@ -366,6 +371,10 @@ async function connectVpnInTerminal(
   const made = useTabsStore.getState().tabsByScope[ROOT_SCOPE]?.find((tab) => tab.mobileRequestHash === requestHash);
   if (made?.tmuxSession) return { status: "created", tmux_session: made.tmuxSession };
   const refused = await vpnConnectRefusal(config);
+  // Asked again before the command, which claims the tunnel and writes the
+  // saved login to a file, and after it, as it can wait on a locked keychain.
+  const off = vpnTerminalClosed();
+  if (off) return off;
   if (refused) return vpnRefusal(refused);
   let command: string;
   try {
@@ -374,6 +383,8 @@ async function connectVpnInTerminal(
     console.warn("VPN connect from the phone could not be prepared", error);
     return vpnRefusal("connect_unavailable");
   }
+  const late = vpnTerminalClosed();
+  if (late) return late;
   const name = fileOf(config);
   let created: TabEntry;
   try {

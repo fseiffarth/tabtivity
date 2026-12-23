@@ -1,0 +1,149 @@
+/**
+ * A phone request that waits before it acts (a keychain, a list read, a
+ * worktree listing): the switch turned off during that wait stops the act.
+ * Each case holds one backend answer, turns the switch off, releases it, and
+ * looks for the command or the tab the request was after. The same request
+ * with the switch left on goes through, so the held command is the real wait.
+ */
+import { cleanup, render } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(), emit: vi.fn() }));
+
+import { MobileBridgeHost } from "../../components/mobile/MobileBridgeHost";
+import { useProjectsStore } from "../../stores/projects";
+import { useVpnStatusStore } from "../../stores/remote/vpn/vpnStatus";
+import { useSettingsStore } from "../../stores/settings";
+import { useTabsStore, type TabEntry } from "../../stores/tabs";
+import type { Settings } from "../../types";
+import { BRAND, MOBILE_HOST_KEY, NAMES } from "../../lib/brand";
+
+const WORK = "/state/openvpn/configs/a__work.ovpn";
+const REFUSED = { status: "error", code: "project_ineligible" };
+
+let answers: Record<string, unknown>;
+const made = vi.fn();
+const called = (command: string) => vi.mocked(invoke).mock.calls.filter(([name]) => name === command);
+
+function send(request: Record<string, unknown>) {
+  const listener = vi.mocked(listen).mock.calls.find(([name]) => name === NAMES.mobileDesktopEvent);
+  (listener![1] as (event: { payload: unknown }) => void)({ payload: { request_id: "slow", ...request } });
+}
+
+/** The answer to `request`, with `meanwhile` done while its `command` waits. */
+async function during(command: string, request: Record<string, unknown>, meanwhile: () => void) {
+  const answer = answers[command];
+  let release: (value: unknown) => void = () => {};
+  answers[command] = new Promise((done) => { release = done; });
+  vi.mocked(invoke).mockClear();
+  send(request);
+  await vi.waitFor(() => expect(called(command).length).toBeGreaterThan(0));
+  answers[command] = answer;
+  meanwhile();
+  release(answer);
+  await vi.waitFor(() => expect(called("mobile_desktop_respond")).toHaveLength(1));
+  return (called("mobile_desktop_respond")[0][1] as { response: Record<string, unknown> }).response;
+}
+
+const hostSettings = (over: Record<string, unknown> = {}) =>
+  useSettingsStore.setState({ settings: { root_mcp: false, [MOBILE_HOST_KEY]: { enabled: true, root_access: true, shell_tabs: true, ...over } } as unknown as Settings });
+const rootOff = () => hostSettings({ root_access: false });
+const shellsOff = () => hostSettings({ shell_tabs: false });
+const nothing = () => {};
+
+beforeEach(async () => {
+  answers = {
+    agent_schedules_list: [],
+    list_agents: [{ id: "claude", bin: "claude", installed: true }],
+    openvpn_active: [],
+    openvpn_unattended_way: "terminal",
+    openvpn_list_configs: [{ path: WORK, name: "work.ovpn" }],
+    openvpn_link_connected: true,
+    openvpn_phone_connect_command: "/bin/sh /run/connect.sh",
+    vpn_can_connect_silently: true,
+  };
+  vi.mocked(invoke).mockImplementation((command: string, args?: unknown) => {
+    if (command === "mobile_opaque_id") {
+      const { domain, value } = args as { domain: string; value: string };
+      return Promise.resolve(`${domain}-${value}`);
+    }
+    return Promise.resolve(answers[command]);
+  });
+  vi.mocked(listen).mockResolvedValue(() => {});
+  made.mockReset();
+  hostSettings();
+  useVpnStatusStore.setState({ byConfig: {}, ended: {}, holders: {}, reconciled: false });
+  useProjectsStore.setState({
+    projects: [], activeId: null, loaded: true, rootDir: "/state/root", activateProject: vi.fn(() => Promise.resolve()),
+  } as never);
+  useTabsStore.setState({
+    scope: "root",
+    tabsByScope: { root: [] },
+    revealTabInScope: vi.fn(),
+    hydrateThenCreateInScope: (options: { spec: Omit<TabEntry, "key"> }) => {
+      made(options);
+      return Promise.resolve({ ...options.spec, key: "new", tmuxSession: `${BRAND.slug}-new-123456789` } as TabEntry);
+    },
+  } as never);
+  render(<MobileBridgeHost />);
+  await vi.waitFor(() => expect(vi.mocked(listen).mock.calls.length).toBeGreaterThan(0));
+});
+
+afterEach(() => {
+  cleanup();
+  vi.mocked(invoke).mockReset();
+  vi.mocked(listen).mockReset();
+});
+
+describe("Mobile bridge — a VPN request whose checks are still running", () => {
+  const vpn = (action: string) => ({ type: "vpn_mutate", action, config: WORK, idempotency_key: "0123456789abcdef" });
+
+  it("prepares no connect once the root console, or its shells, are off", async () => {
+    expect(await during("openvpn_list_configs", vpn("connect"), rootOff)).toMatchObject(REFUSED);
+    hostSettings();
+    expect(await during("openvpn_list_configs", vpn("connect"), shellsOff)).toMatchObject({ status: "error", code: "shells_off" });
+    // Preparing it claims the tunnel and writes the saved login to a file.
+    expect(called("openvpn_phone_connect_command")).toHaveLength(0);
+    expect(made).not.toHaveBeenCalled();
+  });
+
+  it("opens no terminal once either goes off while the keychain is read", async () => {
+    expect(await during("openvpn_phone_connect_command", vpn("connect"), rootOff)).toMatchObject(REFUSED);
+    hostSettings();
+    expect(await during("openvpn_phone_connect_command", vpn("connect"), shellsOff)).toMatchObject({ status: "error", code: "shells_off" });
+    expect(made).not.toHaveBeenCalled();
+    expect(useVpnStatusStore.getState().byConfig).toEqual({});
+  });
+
+  it("starts no direct connect", async () => {
+    answers.openvpn_unattended_way = "direct";
+    expect(await during("vpn_can_connect_silently", vpn("connect"), rootOff)).toMatchObject(REFUSED);
+    expect(called("openvpn_connect")).toHaveLength(0);
+    expect(useVpnStatusStore.getState().byConfig).toEqual({});
+  });
+
+  it("restarts no tunnel, over the socket or by stopping it", async () => {
+    answers.openvpn_active = [WORK];
+    expect(await during("openvpn_unattended_way", vpn("restart"), rootOff)).toMatchObject(REFUSED);
+    hostSettings();
+    answers.openvpn_unattended_way = "direct";
+    expect(await during("vpn_can_connect_silently", vpn("restart"), rootOff)).toMatchObject(REFUSED);
+    for (const command of ["openvpn_restart", "openvpn_disconnect", "openvpn_connect"]) expect(called(command)).toHaveLength(0);
+  });
+
+  it("goes through with the switches left on, a direct one without shells", async () => {
+    expect(await during("openvpn_phone_connect_command", vpn("connect"), nothing)).toMatchObject({ status: "created" });
+    expect(made).toHaveBeenCalledTimes(1);
+    useVpnStatusStore.setState({ byConfig: {} });
+    answers.openvpn_unattended_way = "direct";
+    expect(await during("vpn_can_connect_silently", vpn("connect"), shellsOff)).toMatchObject({ status: "vpn" });
+    expect(called("openvpn_connect")).toHaveLength(1);
+    answers.openvpn_active = [WORK];
+    answers.openvpn_unattended_way = "terminal";
+    expect(await during("openvpn_unattended_way", vpn("restart"), shellsOff)).toMatchObject({ status: "vpn" });
+    expect(called("openvpn_restart")).toHaveLength(1);
+  });
+});

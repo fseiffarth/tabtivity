@@ -188,8 +188,10 @@ window's Rust side answers (`commands::mobile_control`) before the webview;
 A handler that waits on something slow before it writes asks its gate again
 after the wait: a Diverged resolve (its status pass, up to 8 s; the reach gate
 and `project_sync`), a new tab or Tabby chat (a model load, a teleport, the
-launch list), a Tabby model switch (Claude's picker) and a mail reply (the
-original's fetch). Once the write has begun it runs to its end.
+launch list), a Tabby model switch (Claude's picker), a mail reply (the
+original's fetch) and a VPN connect or restart (the keychain; a terminal
+connect asks `shell_tabs` again too, before and after its command is made).
+Once the write has begun it runs to its end.
 
 ## Writing the list
 
