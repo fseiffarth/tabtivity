@@ -10021,6 +10021,7 @@ export const enSource = {
   "syncConfirm.notInspected": "The receiving side couldn't be checked in advance — too many files, or the host wouldn't answer — so what would be replaced is unknown.",
   "syncConfirm.overwritesLocal": "{count} of them already exist locally and will be replaced.",
   "syncConfirm.overwritesHost": "{count} of them already exist on the host and will be replaced.",
+  "syncConfirm.overwritesHostUpTo": "Up to {count} of them already exist on the host and will be replaced.",
   "syncConfirm.blockedConflicts": "{count} file(s) changed on the host will be left alone — you'll be asked about each one.",
   "syncConfirm.blockedSkipped": "{count} file(s) changed on the host will be left alone.",
   "syncConfirm.lossLocalTitle": "{count} local file(s) hold changes that are nowhere else. This will lose them:",

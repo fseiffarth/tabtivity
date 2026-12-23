@@ -327,7 +327,7 @@ export function SyncConfirmDialog() {
 
         {loading && <p className="sync-confirm-note">{t("syncConfirm.checking")}</p>}
         {error && <p className="sync-confirm-note">{t("syncConfirm.previewFailed", { error })}</p>}
-        {preview && <PreviewFacts preview={preview} pull={pull} asksPerFile={pending.asksPerFile} />}
+        {preview && <PreviewFacts preview={preview} pull={pull} asksPerFile={pending.asksPerFile} newFiles={pending.newFiles} />}
         {force && <p className="sync-confirm-note">{t("syncConfirm.forceNote")}</p>}
         {gitError && (
           <p className="sync-confirm-note">{gitError}</p>
@@ -373,13 +373,14 @@ export function SyncConfirmDialog() {
 
 /** What one priced direction would do: how much moves, how much lands on top of
  *  something, and by name the files whose content it ends. */
-function PreviewFacts({ preview, pull, asksPerFile }: {
+function PreviewFacts({ preview, pull, asksPerFile, newFiles }: {
   preview: SyncTransferPreview;
   pull: boolean;
   asksPerFile?: boolean;
+  newFiles?: boolean;
 }) {
   const t = useT();
-  const replaced = replacedFiles(preview).sure;
+  const replaced = replacedFiles(preview, newFiles);
   const empty = preview.files === 0;
   return (
     <>
@@ -399,11 +400,15 @@ function PreviewFacts({ preview, pull, asksPerFile }: {
       {!preview.exact && !empty && (
         <p className="sync-confirm-note">{t("syncConfirm.notInspected")}</p>
       )}
-      {preview.exact && replaced > 0 && (
+      {preview.exact && replaced.most > 0 && (
         <p className="sync-confirm-note">
           {t(
-            pull ? "syncConfirm.overwritesLocal" : "syncConfirm.overwritesHost",
-            { count: replaced.toLocaleString() },
+            pull
+              ? "syncConfirm.overwritesLocal"
+              : replaced.sure < replaced.most
+                ? "syncConfirm.overwritesHostUpTo"
+                : "syncConfirm.overwritesHost",
+            { count: replaced.most.toLocaleString() },
           )}
         </p>
       )}

@@ -9603,6 +9603,7 @@ export const dict: Dict = {
   "syncConfirm.notInspected": "Le côté receveur n'a pas pu être vérifié à l'avance — trop de fichiers, ou l'hôte ne répond pas — donc ce qui serait remplacé est inconnu.",
   "syncConfirm.overwritesLocal": "{count} d'entre eux existent déjà en local et seront remplacés.",
   "syncConfirm.overwritesHost": "{count} d'entre eux existent déjà sur l'hôte et seront remplacés.",
+  "syncConfirm.overwritesHostUpTo": "Jusqu'à {count} d'entre eux existent déjà sur l'hôte et seront remplacés.",
   "syncConfirm.blockedConflicts": "{count} fichier(s) modifiés sur l'hôte ne seront pas touchés — chacun vous sera soumis.",
   "syncConfirm.blockedSkipped": "{count} fichier(s) modifiés sur l'hôte ne seront pas touchés.",
   "syncConfirm.lossLocalTitle": "{count} fichier(s) locaux contiennent des modifications qui n'existent nulle part ailleurs. Elles seront perdues :",

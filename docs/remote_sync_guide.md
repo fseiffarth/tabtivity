@@ -198,8 +198,10 @@ never-synced file is compared as the status pass compares (2.2): the same size
 and at most 1 MiB is read on both sides, and identical bytes are not listed; a
 larger file of the same size is listed unread. "Not now" is always available.
 A file an unforced push would leave alone (the host's copy changed or appeared)
-is counted as left alone, never as replaced; only the tree's push says it will
-ask about each, since *Push all* and the diverged list's uploads skip and report
+is counted as left alone, never as replaced, and where the preview cannot tell a
+blocked file from one deleted on the host the dialog says "up to" how many are
+replaced; only the tree's push says it will ask about each, since *Push all* and
+the diverged list's uploads skip and report
 (`asksPerFile`, `newFiles`, `replacedFiles` in `stores/remote/syncConfirm.ts`).
 
 **Pull** (`sync_pull`, *Sync all* in the Remote tree): host bytes over the

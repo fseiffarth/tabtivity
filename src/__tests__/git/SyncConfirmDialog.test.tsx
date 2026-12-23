@@ -164,6 +164,19 @@ describe("SyncConfirmDialog", () => {
       expect(screen.getByRole("button", { name: "Overwrite host" })).toBeTruthy();
     });
 
+    it("never states fewer replaced files than there may be", async () => {
+      // Two unchanged host copies are replaced; the blocked one was deleted there.
+      const text = await pushAsk({ files: 3, overwrites: 2, conflicts: 1 });
+      expect(text).toContain("Up to 2 of them already exist on the host and will be replaced.");
+      expect(text).toContain("1 file(s) changed on the host will be left alone.");
+    });
+
+    it("counts exactly where a blocked file can only be one the host holds", async () => {
+      const text = await pushAsk({ files: 3, overwrites: 2, conflicts: 1 }, { newFiles: true });
+      expect(text).toContain("1 of them already exist on the host and will be replaced.");
+      expect(text).not.toContain("Up to");
+    });
+
     it("does not call a file left alone that the check could not look at", async () => {
       // The backend counts a synced file whose host stat failed as a conflict; the
       // push looks again, and writes over the host's copy if it answers this time.
