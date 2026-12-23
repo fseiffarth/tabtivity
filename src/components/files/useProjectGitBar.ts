@@ -50,10 +50,6 @@ export function useProjectGitBar({ projectId, project, projectDir, folder, view,
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [receipt, setReceipt] = useState<{ context: string; text: string } | null>(null);
   const [gitBusy, setGitBusy] = useState(false);
-  // An open commit box (its message may be the user's own text) or a git verb
-  // in flight keeps a sleepable Files (Project) pane awake: a sleeping pane is
-  // unmounted, which would drop both (performance plan §5.3). No-op outside a
-  // pane (the side panel).
   const [gitWorktree, setGitWorktree] = useState<{ root: string; selection: GitWorktreeSelection | null } | null>(null);
   // Bumped by the Pull button: GitHistory owns the pull preview it opens.
   const [pullRequest, setPullRequest] = useState(0);
@@ -179,6 +175,10 @@ export function useProjectGitBar({ projectId, project, projectDir, folder, view,
     return next;
   });
   const setGitReceipt = (text: string) => setReceipt({ context: gitContextKey, text });
+  // An open commit box (its message may be the user's own text) or a git verb
+  // in flight keeps a sleepable Files (Project) pane awake: a sleeping pane is
+  // unmounted, which would drop both (performance plan §5.3). No-op outside a
+  // pane (the side panel).
   usePaneSleepHold(commitMsg !== null || gitBusy);
   const onGitWorktreeChanged = useCallback((selection: GitWorktreeSelection | null) => {
     setGitWorktree({ root: effectiveGitRoot, selection });

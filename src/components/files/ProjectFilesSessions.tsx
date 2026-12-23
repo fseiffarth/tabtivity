@@ -27,7 +27,7 @@ const TOOLTIP_DWELL_MS = 400;
 /** The row's own name button shows a short, stable label rather than the raw
  *  `tabtivity-<uuid>` — meaningless to read at a glance and mostly there to keep
  *  the name unique. The full id lives in the session-stats popup instead
- *  (`SessionStatsMenu` below), alongside the rest of the row's detail. A
+ *  (`SessionStatsCard` below), alongside the rest of the row's detail. A
  *  hand-started/foreign session's name is usually short and meaningful
  *  (`train`), so it's shown as-is. */
 function sessionDisplayName(
