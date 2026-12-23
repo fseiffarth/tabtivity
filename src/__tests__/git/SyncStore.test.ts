@@ -130,6 +130,7 @@ describe("sync store actions", () => {
     expect(await useSyncStore.getState().resolveAll("p1", ["a.txt", "b.txt"], "local", false)).toEqual({
       failed: 2,
       firstError: "denied",
+      blocked: 1,
     });
     // A command that fails whole fails every file of the list.
     invokeMock.mockImplementation(((cmd: string) =>

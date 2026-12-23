@@ -234,6 +234,9 @@ From the *± diverged* list or the row's context menu:
   open it byte-compares both sides and self-resolves an identical pair.
 - **Take host** for one or all: a confirmed pull.
 - **Keep local** for one or all: a confirmed force push.
+- **Upload** for one or all *new local* files: a confirmed push without force. A
+  file that has appeared on the host since the last status is left alone and
+  counted as skipped; the others transfer.
 - **Delete** when one side is gone: propagates the deletion, after
   re-verifying live that the side is positively absent.
 

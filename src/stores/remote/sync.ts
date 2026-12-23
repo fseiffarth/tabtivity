@@ -205,6 +205,9 @@ export interface SyncResolveOutcome {
   failed: number;
   /** The first failure's message, or null when every file went. */
   firstError: string | null;
+  /** Of `failed`: files an unforced push left alone because the host's copy
+   *  moved, or appeared, since the last sync. Absent when there are none. */
+  blocked?: number;
 }
 
 /** Why a forced push of named files did not go, or null when it did: a per-file
@@ -698,7 +701,7 @@ export const useSyncStore = create<SyncStore>((set, get) => ({
           firstError ??= "changed on the host";
         }
         if (failed > 0) console.error(`resolveAll: ${side} failed for ${failed} file(s)`, firstError);
-        return { failed, firstError };
+        return { failed, firstError, ...(blocked > 0 ? { blocked } : {}) };
       } catch (e) {
         console.error(`resolveAll: ${side} failed`, e);
         return { failed: relPaths.length, firstError: e instanceof Error ? e.message : String(e) };

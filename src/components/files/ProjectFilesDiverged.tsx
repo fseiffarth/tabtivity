@@ -42,9 +42,15 @@ export function useProjectDiverged({ t, projectId, project, projectDir, active, 
   // refusal used to reach only the console, so the click read as doing nothing.
   const [orangeError, setOrangeError] = useState<string | null>(null);
   const noteResolveFailures = (...outcomes: SyncResolveOutcome[]) => {
-    const failed = outcomes.reduce((n, o) => n + o.failed, 0);
+    // A file the host's own copy blocked is a skip, not a failure: named as the
+    // single-row upload names it.
+    const blocked = outcomes.reduce((n, o) => n + (o.blocked ?? 0), 0);
+    const failed = outcomes.reduce((n, o) => n + o.failed, 0) - blocked;
     const first = outcomes.find((o) => o.firstError)?.firstError ?? "";
-    if (failed > 0) setOrangeError(t("projectFilesView.resolveFailed", { count: failed, error: first }));
+    const parts: string[] = [];
+    if (failed > 0) parts.push(t("projectFilesView.resolveFailed", { count: failed, error: first }));
+    if (blocked > 0) parts.push(t("projectFilesPane.syncSkipped", { count: blocked }));
+    if (parts.length > 0) setOrangeError(parts.join(" · "));
   };
 
   // Diverged (amber/orange) files for a remote project, from the cached sync
@@ -594,7 +600,9 @@ export function DivergedView({ diverged, projectId, project, remoteBlocked }: {
                         if (!ok) return;
                         setOrangeError(null);
                         noteResolveFailures(
-                          await useSyncStore.getState().resolveAll(projectId, newLocalFiles, "local"),
+                          // Unforced, as the confirmation was asked: a copy that
+                          // appeared on the host since is skipped, never overwritten.
+                          await useSyncStore.getState().resolveAll(projectId, newLocalFiles, "local", false),
                         );
                       })();
                     }}

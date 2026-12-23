@@ -1,7 +1,8 @@
 /**
  * The Diverged view says when an action on a file did not go: a refused
  * deletion and a failed upload of a new local file land in the view's error
- * line, as the take-a-side buttons beside them do.
+ * line, as the take-a-side buttons beside them do. And a bulk action runs with
+ * what its confirmation was asked with: only the deliberate overwrites force.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
@@ -138,5 +139,84 @@ describe("Diverged view, uploading new local files", () => {
     await clickAndConfirm(upload("new-a.txt"));
     await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith("sync_status", expect.anything()));
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("Diverged view, bulk actions against a host that moved", () => {
+  /** The host as it is now, not as the last status read saw it. `sync_push`
+   *  answers like the backend: a named file the host gained or changed is a
+   *  conflict unless the push forces, which overwrites it. */
+  let moved: Set<string>;
+  let overwritten: string[];
+  let uploaded: string[];
+
+  beforeEach(() => {
+    moved = new Set();
+    overwritten = [];
+    uploaded = [];
+    answers.sync_push = () => {
+      const { relPath, relPaths, force } = mockInvoke.mock.lastCall![1] as
+        { relPath: string; relPaths?: string[]; force: boolean };
+      const files = relPaths ?? [relPath];
+      const conflicts = force ? [] : files.filter((f) => moved.has(f));
+      const sent = files.filter((f) => !conflicts.includes(f));
+      uploaded.push(...sent);
+      overwritten.push(...sent.filter((f) => moved.has(f)));
+      return Promise.resolve(pushed({ pushed: sent.length, conflicts }));
+    };
+  });
+
+  const calls = (cmd: string) => mockInvoke.mock.calls.filter(([c]) => c === cmd).map(([, args]) => args);
+
+  it("uploads the new files and leaves alone the one that appeared on the host", async () => {
+    moved.add("new-b.txt");
+    await mountOrange();
+    await clickAndConfirm(screen.getByRole("button", { name: "Upload all new local files" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("1 skipped (changed on the host)");
+    expect(overwritten).toEqual([]);
+    expect(uploaded).toEqual(["new-a.txt"]);
+    expect(calls("sync_push")).toEqual([
+      { projectId: "p", relPath: "", force: false, relPaths: ["new-a.txt", "new-b.txt"] },
+    ]);
+  });
+
+  it("asks about the upload of all with the force it then runs with", async () => {
+    await mountOrange();
+    await clickAndConfirm(screen.getByRole("button", { name: "Upload all new local files" }));
+    await waitFor(() => expect(calls("sync_push")).toHaveLength(1));
+    expect(calls("sync_transfer_preview")).toEqual([
+      expect.objectContaining({ direction: "push", force: false, relPaths: ["new-a.txt", "new-b.txt"] }),
+    ]);
+    expect(calls("sync_push")[0]).toMatchObject({ force: false });
+    expect(uploaded).toEqual(["new-a.txt", "new-b.txt"]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("names a failure and a skip of the same upload apart", async () => {
+    answers.sync_push = () => Promise.resolve(pushed({ conflicts: ["new-b.txt"], failed_total: 1, failed: ["new-a.txt"], first_error: "the host refused new-a" }));
+    await mountOrange();
+    await clickAndConfirm(screen.getByRole("button", { name: "Upload all new local files" }));
+    expect((await screen.findByRole("alert")).textContent)
+      .toBe("1 file(s) did not transfer: the host refused new-a · 1 skipped (changed on the host)");
+  });
+
+  it("keeping local for all still overwrites the host, as its confirmation said", async () => {
+    useSyncStore.setState({ byProject: { p: { "edited.txt": entry({ localDiverged: true }) } } });
+    moved.add("edited.txt");
+    await mountOrange();
+    await clickAndConfirm(screen.getByRole("button", { name: "Keep the local copy for all" }));
+    await waitFor(() => expect(overwritten).toEqual(["edited.txt"]));
+    expect(calls("sync_transfer_preview")).toEqual([expect.objectContaining({ force: true, relPaths: ["edited.txt"] })]);
+    expect(calls("sync_push")).toEqual([{ projectId: "p", relPath: "", force: true, relPaths: ["edited.txt"] }]);
+  });
+
+  it("taking the newer copy for all still overwrites the older one on the host", async () => {
+    useSyncStore.setState({ byProject: { p: { "edited.txt": entry({ localDiverged: true }) } } });
+    moved.add("edited.txt");
+    await mountOrange();
+    await clickAndConfirm(screen.getByRole("button", { name: "Take the newer copy for all" }));
+    await waitFor(() => expect(overwritten).toEqual(["edited.txt"]));
+    expect(calls("sync_transfer_preview")).toEqual([expect.objectContaining({ force: true, relPaths: ["edited.txt"] })]);
+    expect(calls("sync_push")).toEqual([{ projectId: "p", relPath: "", force: true, relPaths: ["edited.txt"] }]);
   });
 });
