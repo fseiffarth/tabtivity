@@ -37,6 +37,7 @@ import { BRAND } from "../../lib/brand";
 const read = (path: string): string => readFileSync(path, "utf8");
 const PROTOCOL = read("src-tauri/src/services/mobile_control/protocol.rs");
 const HOST = read("src-tauri/src/services/mobile_control/host.rs");
+const HOST_PROJECTS = read("src-tauri/src/services/mobile_control/host/projects.rs");
 const ADMIN = read("src-tauri/src/services/mobile_control/admin.rs");
 const SIGN_IN = read("src-tauri/src/services/mobile_control/sign_in.rs");
 
@@ -189,7 +190,7 @@ describe(`${BRAND.display} Mobile request deadlines`, () => {
   it("gives every activate the create's deadline: with no window it may launch a Tabby chat", async () => {
     // `activate_project`'s no-window arm runs `headless::start_chat`, the
     // launch a create runs; the default 10 s gave up while it was coming up.
-    expect(between(HOST, "async fn activate_project(", "async fn todo(")).toContain("headless::start_chat(");
+    expect(between(HOST_PROJECTS, "async fn activate_project(", "\n}\n")).toContain("headless::start_chat(");
     expect(ACTIVATE_TIMEOUT).toBe(TAB_CREATE_TIMEOUT);
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ status: "activated" }), { status: 200 })));
     const armed = vi.spyOn(AbortSignal, "timeout");
@@ -209,7 +210,7 @@ describe(`${BRAND.display} Mobile request deadlines`, () => {
     expect(phone).not.toBeNull();
     expect(host).not.toBeNull();
     expect(Number(host![1]) * 1000).toBeLessThan(Number(`${phone![1]}${phone![2]}`));
-    expect(between(HOST, "async fn launch_options(", "async fn activate_project(")).toContain("tokio::time::timeout(ASSISTANT_OPTIONS_DEADLINE");
+    expect(between(HOST_PROJECTS, "async fn launch_options(", "async fn activate_project(")).toContain("tokio::time::timeout(ASSISTANT_OPTIONS_DEADLINE");
   });
 
   it("outwaits a remote host's search, whose walk the sidecar bounds", () => {
