@@ -116,8 +116,8 @@ a device saved before the field reads as allowed (serde default `true`), so
 it keeps what the host-wide switch alone gave it. The catalog cache lists
 shells whenever the host-wide switch does; `Catalog::for_device(device,
 shells)` drops them (and their share of `live_sessions`/`last_activity`) for a
-phone without its own, so listing, `grants`, `pty_bridge`'s 5 s re-check
-(an open shell detaches), the detail's `shells`, archived rows and the
+phone without its own, so listing, `grants`, `pty_bridge`'s one-second
+look (an open shell detaches), the detail's `shells`, archived rows and the
 create/restore `403 shells_off` all follow it (`host::phone_shells`). The
 desktop bridge repeats only the host-wide half: its requests name no phone it
 could trust.
@@ -161,7 +161,7 @@ new route cannot skip it without the compiler noticing. A filtered-out scope
 answers exactly like an unknown id (`project_not_found` / `tab_not_found`),
 so a phone cannot tell "not shared with you" from "does not exist".
 `pty_bridge`'s periodic re-check filters for the session's own device:
-narrowing a list detaches an open terminal within about five seconds with
+narrowing a list detaches an open terminal within about a second with
 `access_revoked`. Push (`push.rs`) sends an agent notice only to the scope's
 phones, and a notice no eligible phone wants spends neither budget nor
 cooldown. `agent_tab_ref` (the push lookup, not a phone request) is the one
@@ -184,8 +184,12 @@ retries), never the snapshot from before; an unreadable `boxes.json` or
 the rest of a snapshot: a tab opened or closed in the window, what is live, a
 folder that appears, bubblewrap going missing (root's gate). The phone's own
 facts (paired, its shell switch) are not in the snapshot; the host looks them up
-per request. An open terminal asks every fifth second (`pty_bridge`), so it
-closes up to 5 s after the switch.
+per request. An open terminal asks every second, and before input (typed bytes,
+Send now) unless it asked within the last 250 ms (`pty_bridge/reach.rs`): it
+closes within about a second of the switch, and what is typed later than 250 ms
+after it never reaches the pane. These looks read the three files only
+(`CatalogCache::load_reach`); whether the session still lives stays on the fifth
+second, since that asks tmux.
 
 The desktop never decides access by which phone asked: it only ever sees raw
 ids the sidecar mapped, and `mobileScope` repeats the switch and the folder

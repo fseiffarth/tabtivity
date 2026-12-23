@@ -992,14 +992,14 @@ pub struct CatalogCache {
     /// touches a socket. Absent: no host tab is reachable.
     host_live: Option<SharedHostLive>,
     /// A test's own live sessions, in place of this machine's mux.
-    #[cfg(all(test, windows))]
+    #[cfg(test)]
     pinned_live: Option<HashMap<String, LiveTmux>>,
 }
 
 impl CatalogCache {
     /// A cache whose every load joins against `live` instead of asking this
     /// machine's mux (tests elsewhere in the sidecar with a mux of their own).
-    #[cfg(all(test, windows))]
+    #[cfg(test)]
     pub(super) fn with_live(live: HashMap<String, LiveTmux>) -> Self {
         Self { pinned_live: Some(live), ..Self::default() }
     }
@@ -1030,7 +1030,7 @@ impl CatalogCache {
     /// Bypasses the TTL, for the one caller that is waiting on a change it knows
     /// is not in the snapshot yet (a tab the desktop has just been told to open).
     pub fn load_fresh(&mut self, state_dir: &Path, host_key: &[u8]) -> Result<Catalog, String> {
-        #[cfg(all(test, windows))]
+        #[cfg(test)]
         if let Some(live) = self.pinned_live.clone() {
             return self.load_fresh_with(state_dir, host_key, move || Ok(live));
         }

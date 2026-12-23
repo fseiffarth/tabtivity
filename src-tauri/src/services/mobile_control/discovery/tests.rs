@@ -2844,6 +2844,29 @@ fn the_snapshot_is_reused_while_the_access_files_read_the_same() {
     assert_eq!(label(&mut cache), "Renamed", "built anew");
 }
 
+/// What an open terminal asks every second is about reach alone: past the TTL
+/// it is answered off the snapshot there is, without a build, and still sees
+/// any access file change.
+#[test]
+fn a_reach_look_builds_only_when_an_access_file_changed() {
+    let dir = tempfile::tempdir().expect("state dir");
+    let state = dir.path();
+    open_scopes_fixture(state);
+    let mut cache = CatalogCache::default();
+    let label = |catalog: Catalog| catalog.projects.iter().find(|p| p.raw_id == "p-1").map(|p| p.tabs[0].public.label.clone());
+    assert_eq!(label(cache.load_reach(state, &[7; 32]).expect("the first builds")).as_deref(), Some("Shell"));
+    label_shell_tab(state, "Renamed");
+    cache.invalidate();
+    assert_eq!(label(cache.load_reach(state, &[7; 32]).expect("look")).as_deref(), Some("Shell"), "no build");
+
+    let registry = fs::read_to_string(state.join("projects.json")).expect("read");
+    let off = registry.replace(&format!("\"{}\":true", crate::brand::MOBILE_ACCESS_KEY), &format!("\"{}\":false", crate::brand::MOBILE_ACCESS_KEY));
+    fs::write(state.join("projects.json"), off).expect("off");
+    assert_eq!(label(cache.load_reach(state, &[7; 32]).expect("look")), None);
+    fs::write(state.join("projects.json"), registry).expect("on");
+    assert_eq!(label(cache.load_reach(state, &[7; 32]).expect("look")).as_deref(), Some("Renamed"), "built anew");
+}
+
 /// The phone names an agent tab by its first prompt while the tab still holds
 /// the label Tabtivity gave it; a tab the user renamed shows that name.
 #[test]

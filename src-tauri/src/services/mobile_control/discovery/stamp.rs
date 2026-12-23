@@ -55,6 +55,19 @@ fn contents_of(path: &Path) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
+impl super::CatalogCache {
+    /// The last snapshot whatever its age, while the access files read as they
+    /// did when it was built; else a load. For a caller that asks about reach
+    /// alone and often (an open terminal, every second and before input): it
+    /// pays the three reads, and a build only when one of them changed.
+    pub fn load_reach(&mut self, state_dir: &Path, host_key: &[u8]) -> Result<super::Catalog, String> {
+        match (self.last_valid.as_ref(), self.stamp.as_ref()) {
+            (Some(catalog), Some(stamp)) if stamp.holds(state_dir) => Ok(catalog.clone()),
+            _ => self.load_fresh(state_dir, host_key),
+        }
+    }
+}
+
 #[cfg(test)]
 impl super::CatalogCache {
     /// Take the access files as they are now for the ones the snapshot was
