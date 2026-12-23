@@ -1,5 +1,4 @@
-import { FileImageIcon } from "../../../src/components/common/icons/Icon";
-import { ChevronLeftIcon, CloseIcon, FolderIcon, ListIcon, MeterIcon, NewChatIcon, UndoIcon } from "../glyphs";
+import { ChevronLeftIcon, CloseIcon, NewChatIcon, UndoIcon } from "../glyphs";
 import { useT, type TranslationKey } from "../../../src/lib/i18n";
 import { HintQueue, type HintKey } from "../components/HintMessage";
 import { RunningShells, shownShells } from "../components/RunningShells";
@@ -9,17 +8,13 @@ import { useChatLinks } from "../components/LinkSheet";
 import { ChatLinksIndex } from "../components/ChatLinksIndex";
 import { ChatShellsIndex, shellHistory } from "../components/ChatShellsIndex";
 import { chatLinksOf } from "../terminal/chatLinks";
-import { OptionSheet, type SheetOption } from "../components/OptionSheet";
+import { OptionSheet } from "../components/OptionSheet";
 import { ConfirmSheet } from "../components/ConfirmSheet";
-import { SpeechLangSheet, speechLangSummary } from "../components/SpeechLangPicker";
+import { SpeechLangSheet } from "../components/SpeechLangPicker";
 import { type MarkupBack } from "../components/OutboxViewer";
 import { SentFileHold, SentFilesIndex } from "../components/SentFilesIndex";
 import { useScopeKind } from "../scopeKind";
-import { TabbyHead } from "../components/TabbyHead";
-import { usePhoneLantern, tabLook } from "../components/lantern/phoneLantern";
-import { LampButton, lampLabel, TabRowGlyph } from "../components/lantern/LampButton";
-import { LanternBloom } from "../components/lantern/LanternBloom";
-import { bloomActions, type BloomAction } from "../components/lantern/bloom";
+import { LampButton, TabRowGlyph } from "../components/lantern/LampButton";
 import { ComposerThumb } from "../components/InboxPreview";
 import { ChatTabsRail } from "../components/ChatTabsRail";
 import { ChatOverview } from "../components/ChatOverview";
@@ -32,8 +27,7 @@ import {
 import "@xterm/xterm/css/xterm.css";
 import { inboxFileUrl, type OutboxFile, type SessionTranscript, type TranscriptEntry, type TabRow } from "../api";
 import { readDraft } from "../drafts";
-import { readFlag, writeFlag, writeTerminalView, type TerminalViewChoice } from "../prefs";
-import { readSpeechLang, speechTag, type SpeechLang } from "../speechLang";
+import { writeTerminalView, type TerminalViewChoice } from "../prefs";
 import { readableText, type ReadableLine } from "../terminal/readableScreen";
 import { type HistoryChunk } from "../terminal/readableHistory";
 import { type TerminalControl } from "../terminal/protocol";
@@ -63,12 +57,7 @@ import { TerminalMirror } from "../components/TerminalMirror";
 import { EMPTY_MIRROR, type MirrorView } from "../terminal/terminalMirror";
 import { readSlashCommands, slashCli } from "../slashCommands";
 import {
-  onDeviceSpeechAsked,
-  speechRecognitionConstructor,
-  speechRecognitionSupported,
-  DICTATION_START,
-  draftFromField,
-  fieldWithProvisional,
+  speechRecognitionSupported, DICTATION_START, draftFromField, fieldWithProvisional,
   type DictationProgress,
 } from "../voiceInput";
 import { type DictationSession } from "../voiceSession";
@@ -93,7 +82,7 @@ import { useHandsFree } from "./terminal/useHandsFree";
 import { useVoiceNav } from "./terminal/useVoiceNav";
 import { useVoiceLanding } from "./terminal/useVoiceLanding";
 import { type SendGuard } from "../../../shared/handsFree";
-import { codexSteering, queueFamily, queuedHintShown } from "../terminal/queuePull";
+import { queueFamily, queuedHintShown } from "../terminal/queuePull";
 import { QuestionList } from "./terminal/QuestionCards";
 import { ReadableTurns } from "./terminal/ReadableTurns";
 import { TranscriptTurns } from "./terminal/TranscriptTurns";
@@ -112,6 +101,11 @@ import { ChatViewers, ProjectFilesLayer } from "./terminal/ChatViewers";
 import { MarkupNotices } from "./terminal/MarkupNotices";
 import { useChatFiles } from "./terminal/useChatFiles";
 import { useAskedMarkup, useChatMarkup, useMarkupFor } from "./terminal/useChatMarkup";
+import { FocusMenu } from "./terminal/FocusMenu";
+import { HeaderPills, HeaderTitle, ViewSwitch } from "./terminal/TerminalHeader";
+import { useHeaderLamp } from "./terminal/useHeaderLamp";
+import { useQueueMoves } from "./terminal/useQueueMoves";
+import { useSpeechPrefs } from "./terminal/useSpeechPrefs";
 import {
   type VoiceNote, TRANSCRIPT_STEP, type InboxUpload, leafOfReference, liftedDraft, uploadInFlight,
   withAttachments,
@@ -564,31 +558,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const agentOccupied = agentAtWork || openedStatus === "question";
   // Once the turn is over the button works again; the note goes with it.
   useEffect(() => { if (clearRefused && !liveBusy) setClearRefused(false); }, [clearRefused, liveBusy]);
-  const [readAloud, setReadAloud] = useState(() => readFlag("focusReadAloud"));
-  const [voiceRemote, setVoiceRemote] = useState(() => readFlag("voiceRemote"));
-  /** Only a phone with an on-device recognizer for the dictation language has
-   * anything to choose. Android's Chrome has the API but no model, so `available`
-   * existing is not enough: without the probe the menu offered a choice the
-   * phone ignored, dictating with its speech service either way. */
-  const [voiceLocalOffered, setVoiceLocalOffered] = useState(false);
-  /** The language read-aloud and dictation use, and whether its picker is
-   * open. Only the picker reads this state — the speaking and listening sites
-   * ask `speechTag()` for the stored value at the moment they need it, so a
-   * change reaches them without a re-render of anything. */
-  const [speechLang, setSpeechLang] = useState<SpeechLang>(() => readSpeechLang());
-  const [speechLangSheet, setSpeechLangSheet] = useState(false);
-  useEffect(() => {
-    const Recognition = speechRecognitionConstructor();
-    if (!Recognition?.available || !onDeviceSpeechAsked(Recognition)) {
-      setVoiceLocalOffered(false);
-      return;
-    }
-    let live = true;
-    Recognition.available({ langs: [speechTag()], processLocally: true, quality: "dictation" })
-      .then((availability) => { if (live) setVoiceLocalOffered(availability !== "unavailable"); })
-      .catch(() => { if (live) setVoiceLocalOffered(false); });
-    return () => { live = false; };
-  }, [speechLang]);
+  const speech = useSpeechPrefs();
+  const { readAloud, speechLang, setSpeechLang, speechLangSheet, setSpeechLangSheet } = speech;
   /** Whether the list under the Focus button is open: where an agent tab's
    * Focus reads from, the stored session or the screen. A dimmed Session row
    * says why it cannot be read — a phone shows no tooltip. */
@@ -598,8 +569,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const [diffsOpen, setDiffsOpen] = useState(false);
   const pane = useProjectPane({ tab, project, bare, openTab });
   const {
-    filesLabel, desktopImagesOff, tablet, splitTier, phoneLandscape, projectName, headProject,
-    overviewPane, paneOpen, filesOpen, setFilesOpen, togglePane, openFiles, railTabs, tabLabel,
+    filesLabel, desktopImagesOff, tablet, splitTier,
+    overviewPane, filesOpen, openFiles, railTabs, tabLabel,
     railFoldPref, toggleRailFold, railShown, openRailTab,
   } = pane;
   /** The queue's sheet (a tablet's header pill): the moves the queued bubbles carry. */
@@ -733,7 +704,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     tab, bare, composerInput, view, setView, setTranscript, transcript, pending,
     setTranscriptReload, transcriptReload, transcriptLimit, screenTick,
   });
-  const { assistantSheet, assistantModels, openAssistantSheet, assistantSheetView } = useAssistantSheet({
+  const assistant = useAssistantSheet({
     tab, t, bare, commandSentAt, transcriptVersion, setTranscriptReload,
   });
   const {
@@ -901,7 +872,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     addSheet, setAddSheet, desktopSheet, attachToAnswer, dismissUpload, attachInputs, scannerView,
     attachSheetView, desktopSheetView,
   } = useAttachments({ tab, t, bare, composerInput, setDraft, setUploads, desktopImagesOff });
-  const sheetUp = modelSheet || assistantSheet || mode.modeSheet || worktree.worktreeSheet || location.locationSheet || statusSheet || desktopSheet || gallery || queueSheet
+  const sheetUp = modelSheet || assistant.assistantSheet || mode.modeSheet || worktree.worktreeSheet || location.locationSheet || statusSheet || desktopSheet || gallery || queueSheet
     || (outboxOpen !== null && markupAway === null) || inboxOpen !== null;
   useLayoutEffect(() => {
     setFrozenLines(sheetUp ? linesRef.current : null);
@@ -915,9 +886,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     [tab.kind, shown, agentLabel],
   );
   useProjectDetail({ project, ...pane });
-  const {
-    filesSwipe, filesShown, filesDocked, overviewOffered, paneButton, paneAt, paneBack, railFolded, railAt,
-  } = usePaneLayout({ pane, project, view, filePaned, markupAway, setOutboxOpen, setInboxOpen, setAskedFile });
+  const layout = usePaneLayout({ pane, project, view, filePaned, markupAway, setOutboxOpen, setInboxOpen, setAskedFile });
+  const { filesSwipe, filesShown, filesDocked, overviewOffered, paneAt, paneBack, railFolded, railAt } = layout;
   /** Where the output is up for a swipe to read; `readableHost` is mounted
    * with it. */
   const readableShown = view === "focus" && (!altScreen || sessionFocus);
@@ -987,24 +957,9 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     [sessionFocus, liveQuestion, liveScreen],
   );
   const sessionBusy = sessionWork !== null;
-  /** Lantern's chat header (plan C5): the tab's lamp at 56 px, lit by the
-   *  live screen (a question on it, a turn at work) over the row's snapshot.
-   *  A tap blooms it, always: the tab's name and the files it changed and
-   *  sent, plus Answer (brings the question dock into view) and Stop (the
-   *  working row's Stop) while they apply. Classic draws none of it. */
-  const { lantern, calm: lanternCalm } = usePhoneLantern();
-  const [headerBloom, setHeaderBloom] = useState(false);
-  const headerLook = tabLook(tab, liveQuestion ? "question" : liveBusy ? "working" : lamp);
-  const headerActions = bloomActions({ place: "chat", asking: !!liveQuestion && view === "focus", busy: sessionBusy, connected });
-  const headerLampLabel = lampLabel(t, { ...tab, label: tabLabel }, headerLook);
-  const headerBloomAct = (action: BloomAction) => {
-    setHeaderBloom(false);
-    if (action === "stop") stopTurn();
-    // The live card, not the first `.transcript-screen`: answered questions
-    // earlier in the chat are cards too. After the bloom has closed and handed
-    // focus back, so its focus return does not scroll the view away again.
-    else if (action === "answer") requestAnimationFrame(() => readableHost.current?.querySelector("[data-live-question]")?.scrollIntoView?.({ block: "center" }));
-  };
+  const { lantern, headerLook, headerLampLabel, setHeaderBloom, headerBloomView } = useHeaderLamp({
+    tab, t, tabLabel, view, liveQuestion, liveBusy, lamp, sessionBusy, connected, stopTurn, readableHost,
+  });
   const chatInputBlocked = sessionFocus && (!!liveQuestion || pressHintShown(liveScreen));
   /** What the working row says beside the dots: the elapsed time and the
    * tokens the agent's own spinner prints, in its words. A family that prints
@@ -1023,7 +978,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     tab, t, bare, agentLabel, agentKey, antigravity, status, sessionWork, storedModelId,
     effortPicked: models.effortPicked,
   });
-  const { modelChip, chipModel, chipEffort } = chip;
+  const { modelChip } = chip;
   /** Who the working row names: the model's family word as the session prints
    * it (`Opus 4.5` → `Opus`), else the stored session's, else the tab's
    * published model; a tab with none keeps the generic "Agent". */
@@ -1207,32 +1162,11 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   /** The subagents at work, which the pane button counts while it is closed. */
   const runningAgents = useMemo(() => splitByWork(sessionAgents, sessionBusy).running.length, [sessionAgents, sessionBusy]);
   const paneCount = overviewOffered && paneAt === undefined ? runningAgents : 0;
-  // Memoised: the header renders on every keystroke in the composer.
-  const queuedCount = useMemo(() => sessionEntries.filter((entry) => entry.kind === "prompt" && entry.queued).length, [sessionEntries]);
-  // Where the bubbles carry the pair: the session chat on screen (not the
-  // Terminal view, nor a subagent's chat), under a queued prompt.
-  const queueMoves = sessionFocus && !openStep && queuedCount > 0 && agentAtWork && !editing && queueReadable && queuedShown;
-  /** Send now has put Codex's queue into the turn: it goes in at the next
-   * step, and nothing of it is left to send. */
-  const queueSteered = queueMoves && queueCli === "codex" && codexSteering(screenRows.current()) && !queuedHintShown(screenRows.current(), "codex");
-  const sendNowHeld = sendNowWaiting || queueSteered;
-  const queueOptions: SheetOption[] = queueMoves ? [
-    // No `sendNowTitle` here: that is the desktop's Esc, and the phone's Send
-    // now waits for the queue hint instead (`useComposer`, `send_now`).
-    ...(sendNowOffered ? [{ key: "send", label: t("terminal.reader.sendNow"), current: false }] : []),
-    { key: "pull", label: t("terminal.reader.cancelEdit"), description: t("terminal.reader.cancelEditTitle"), current: false },
-  ] : [];
-  queueSteer.current = {
-    shown: queueMoves && (sendNowOffered || queueCli !== null),
-    send: () => { if (connected && sendNowOffered && !sendNowHeld) sendQueuedNow(); },
-    pull: () => { if (connected && !queuePulling) pullQueued(); },
-  };
-  const pickQueue = (key: string) => {
-    if (!connected) return;
-    if (key === "send" && !sendNowHeld) sendQueuedNow();
-    if (key === "pull" && !queuePulling) pullQueued();
-    setQueueSheet(false);
-  };
+  const { queuedCount, sendNowHeld, queueSheetView } = useQueueMoves({
+    t, connected, sessionFocus, openStep, sessionEntries, agentAtWork, editing, queueReadable, queuedShown,
+    queueCli, screenRows, sendNowWaiting, sendNowOffered, queuePulling, sendQueuedNow, pullQueued, queueSteer,
+    queueSheet, setQueueSheet,
+  });
   /** The view pill's list and a tablet's Chat | Terminal switch choose alike. */
   const pickView = (choice: "focus" | "diffs" | "terminal") => {
     if (choice === "focus" && chatUnavailable) return;
@@ -1244,72 +1178,15 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     setDiffsOpen(false);
     if (view !== choice) chooseView(choice);
   };
-  const worktreeCaption = tab.kind !== "agent" && tab.worktree ? [t("terminal.reader.worktree", { name: tab.worktree.label })] : [];
   return <main className={`terminal-screen ${tab.kind}-tab`} data-view={view} data-rail={railAt} data-overview={paneAt} data-keyboard={viewportFit?.keyboard ? "" : undefined} style={fitStyle(viewportFit)}><header><button className="back" onClick={back} aria-label={t("common.back")} title={t("common.back")}><ChevronLeftIcon size="1em" /></button>{lantern && <LampButton className="ln-chat-lamp" look={headerLook} size={32} glyph={<TabRowGlyph tab={tab} />} label={headerLampLabel} onClick={() => setHeaderBloom(true)} />}
       {lantern && (isUntested("lantern.phone.chatHeader") || isUntested("lantern.phone.lampGlyph")) && <span className="untested ln-chat-untested">{t("mobile.newTab.untested")}</span>}
-      {bare && projectOfTab
-        // Tabby's one chat: its CLI is the title, a dropdown, with Relaunch.
-        ? <TabbyHead tab={tab} scope={projectOfTab} openTab={openTab} model={{
-          label: assistantModels?.models.find((model) => model.id === assistantModels.current)?.label ?? modelChip,
-          open: openAssistantSheet,
-          disabled: !connected || agentOccupied,
-          expanded: assistantSheet,
-        }} />
-        : switchProject && headProject
-        ? <div className="terminal-title can-switch"><h1>{tabLabel}</h1><small className="project-switch-line">
-          <button type="button" className="project-switch" onClick={switchProject} aria-haspopup="dialog" aria-label={t("mobile.wheel.openFrom", { project: headProject })} title={t("mobile.wheel.title")}><span>{headProject}</span><span className="view-caret" aria-hidden="true" /></button>
-          {worktreeCaption.length > 0 && <span className="project-switch-rest">{["", ...worktreeCaption].join(" · ")}</span>}
-        </small></div>
-        : <div className="terminal-title"><h1>{tabLabel}</h1><small>{tablet && projectName ? [projectName, ...worktreeCaption].join(" · ") : [t(tab.kind === "agent" ? "mobile.focus.agentSession" : "mobile.focus.shellSession"), ...worktreeCaption].join(" · ")}</small></div>}
-      {/* A tablet has the width to keep the model and the queue in the header
-          (a phone has them in the facts row and under the queued bubbles). */}
-      {tablet && isUntested("mobile.tablet") && <span className="untested">{t("mobile.newTab.untested")}</span>}
-      {!tablet && phoneLandscape && view === "focus" && tab.kind === "agent" && isUntested("mobile.phoneLandscape") && <span className="untested">{t("mobile.newTab.untested")}</span>}
-      {modelPill && <button type="button" className="header-pill header-model" disabled={!connected} data-phone-hint="model" onClick={selectModel} aria-haspopup="dialog" aria-expanded={modelSheet} title={t("mobile.facts.modelHint")} aria-label={chipEffort ? `${chipModel} · ${t("terminal.reader.effort", { effort: chipEffort })}` : chipModel}><span className="fact-action-label">{chipModel}</span>{chipEffort && <span className="fact-effort" aria-hidden="true"><MeterIcon size="1em" />{chipEffort}</span>}<span className="view-caret" aria-hidden="true" /></button>}
-      {queuePill && <button type="button" className="header-pill header-queue" onClick={() => setQueueSheet(true)} aria-haspopup="dialog" aria-expanded={queueSheet} title={t("mobile.queue.title")} aria-label={queuedCount > 0 ? t("mobile.queue.count", { count: queuedCount }) : t("mobile.queue.title")}><ListIcon size="1em" />{queuedCount > 0 && <span className="header-count" aria-hidden="true">{queuedCount}</span>}</button>}
-      {/* The project's drawer, the ☰ the project screen carries too: what a
-          right→left swipe over the output pulls in, offered while the
-          desktop's "Project files on the phone" switch is on. In landscape
-          it opens and closes the pane beside the chat instead: an agent's
-          overview (counting the subagents at work while it is closed), any
-          other tab's library. */}
-      {splitTier ? paneButton && <button
-        className={paneCount > 0 ? "drawer-open has-count" : "drawer-open"}
-        data-phone-hint="menu"
-        onClick={togglePane}
-        aria-pressed={paneOpen}
-        aria-label={overviewOffered
-          ? paneCount > 0 ? t("mobile.chatOverview.toggleRunning", { count: paneCount }) : t("mobile.chatOverview.toggle")
-          : t("mobile.files.toggle")}
-        title={t(overviewOffered ? "mobile.chatOverview.toggle" : "mobile.files.toggle")}
-      ><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="1.5" /><path d="M14.5 4.5v15" /></svg>{paneCount > 0 && <span className="header-count" aria-hidden="true">{paneCount}</span>}</button>
-        : project && filesLabel !== null && <button
-        className="drawer-open"
-        data-phone-hint="menu"
-        onClick={() => setFilesOpen(true)}
-        aria-haspopup="dialog"
-        aria-expanded={filesOpen}
-        aria-label={t("mobile.project.menu")}
-        title={t("mobile.project.menu")}
-      >{tablet ? <FolderIcon size="1em" /> : <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>}</button>}
-      {tabOutbox.length > 0 && !overviewOffered && <button className="terminal-gallery" onClick={() => setGallery(true)} aria-label={t("mobile.outbox.galleryOpen", { count: tabOutbox.length })} title={t("mobile.outbox.region")}><span aria-hidden="true"><FileImageIcon /></span><small>{tabOutbox.length}</small></button>}
-      {/* One pill named after the view on screen; its list switches views and,
-          on an agent tab's Chat, says where the chat reads from. */}
-      <div className="terminal-view-switch" role={tablet ? "group" : undefined} aria-label={tablet ? t("mobile.focus.outputView") : undefined}>
-        {/* A tablet shows the two views side by side; the pill after them keeps
-            the list's other rows (Diffs, read aloud, hands-free, languages). */}
-        {tablet && <>
-          {!tab.no_chat && <button type="button" className="view-seg" aria-pressed={view === "focus" && !diffsShown} aria-disabled={chatUnavailable ? "true" : undefined} onClick={() => pickView("focus")}>{t(focusLabel)}</button>}
-          <button type="button" className="view-seg" aria-pressed={view === "terminal" && !diffsShown} onClick={() => pickView("terminal")}>{t("mobile.focus.terminal")}</button>
-        </>}
-        <button
-        className="view-pill"
-        aria-haspopup="menu"
-        aria-expanded={focusMenu}
-        title={t("mobile.focus.outputView")}
-        aria-label={tablet && !diffsShown ? t("mobile.focus.outputView") : undefined}
-        onClick={() => setFocusMenu((open) => !open)}
-      >{!tablet || diffsShown ? t(diffsShown ? "terminal.reader.changes" : view === "terminal" ? "mobile.focus.terminal" : focusLabel) : null}<span className="view-caret" aria-hidden="true" /></button></div><span className={connected ? "lamp" : "lamp off"} /></header>
+      <HeaderTitle tab={tab} projectOfTab={projectOfTab} bare={bare} openTab={openTab} switchProject={switchProject} connected={connected} agentOccupied={agentOccupied}
+        assistant={assistant} modelChip={modelChip} pane={pane} view={view} />
+      <HeaderPills project={project} connected={connected} models={models} chip={chip} modelPill={modelPill} queuePill={queuePill} queueSheet={queueSheet} setQueueSheet={setQueueSheet}
+        queuedCount={queuedCount} pane={pane} layout={layout} paneCount={paneCount} tabOutbox={tabOutbox} setGallery={setGallery} />
+      <ViewSwitch tab={tab} tablet={tablet} view={view} chatUnavailable={chatUnavailable} diffsShown={diffsShown} focusLabel={focusLabel}
+        focusMenu={focusMenu} setFocusMenu={setFocusMenu} pickView={pickView} />
+      <span className={connected ? "lamp" : "lamp off"} /></header>
     {/* The project's tabs: a rail beside the chat in landscape, a strip of
         chips under the header upright. A sibling of the body, so a turn of
         the iPad redraws it alone. */}
@@ -1353,72 +1230,9 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       shells={chatShells}
       onLibrary={filesLabel !== null ? openFiles : undefined}
     />}
-    {focusMenu &&<div className="focus-menu-backdrop" role="presentation" onClick={() => setFocusMenu(false)}>
-      <div className="focus-menu" role="menu" aria-label={t("mobile.focus.outputView")} onClick={(event) => event.stopPropagation()}>
-        {/* Chat / Diffs / Terminal, in the desktop's order. Chat is the stored
-            session only: dimmed, saying why, for an agent with none, and
-            absent for a CLI that has no chat view (`no_chat`). */}
-        {([...(tab.no_chat ? [] : [["focus", focusLabel] as const]), ...(diffsOffered ? [["diffs", "terminal.reader.changes"] as const] : []), ["terminal", "mobile.focus.terminal"]] as const).map(([choice, label]) => {
-          const checked = choice === "diffs" ? diffsShown : view === choice && !diffsShown;
-          const off = choice === "focus" && chatUnavailable;
-          const googleUntested = choice === "focus" && chat && (antigravity || /gemini/iu.test(agentLabel)) && isUntested("mobile.focus.googleSession");
-          return <button key={choice} role="menuitemradio" aria-checked={checked} aria-disabled={off ? "true" : undefined} className={off ? "unavailable" : undefined} onClick={() => pickView(choice)}>
-            <span>
-              <strong>{t(label)}{((choice === "diffs" && isUntested("mobile.focus.diffs")) || googleUntested) && <em>{t("mobile.focus.untested")}</em>}</strong>
-              {choice === "diffs" && <small>{t("mobile.focus.diffsHint")}</small>}
-              {off && <small>{t(noSessionReason(transcript))}</small>}
-            </span>
-            {checked && <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 13 4.5 4.5L19 7" /></svg>}
-          </button>;
-        })}
-        {chat && view === "focus" && !diffsShown && <>
-        <hr className="focus-menu-rule" />
-        {/* Spoken from the stored session: its answers arrive whole. */}
-        <button role="menuitemcheckbox" aria-checked={readAloud && speechAvailable} aria-disabled={speechAvailable ? undefined : "true"} className={speechAvailable ? undefined : "unavailable"} onClick={() => {
-          if (!speechAvailable) return;
-          // The tap is the gesture a browser wants before a page may speak.
-          if (readAloud) stopSpeaking();
-          else unlockSpeech();
-          writeFlag("focusReadAloud", !readAloud);
-          setReadAloud(!readAloud);
-          setFocusMenu(false);
-        }}>
-          <span><strong>{t("mobile.speech.auto")} {isUntested("mobile.focus.readAloud") && <em>{t("mobile.focus.untested")}</em>}</strong><small>{t(speechAvailable ? "mobile.speech.autoHint" : "mobile.speech.unavailable")}</small></span>
-          {readAloud && speechAvailable && <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 13 4.5 4.5L19 7" /></svg>}
-        </button>
-        {/* Hands-free: a pause sends the dictation after a chime and a cancel
-            window, and the mic opens again once the answer is over. The
-            screen must stay on and this page open — a web page cannot keep
-            the microphone from a pocket. */}
-        <button role="menuitemcheckbox" aria-checked={handsFree && voiceAvailable} aria-disabled={voiceAvailable ? undefined : "true"} className={voiceAvailable ? undefined : "unavailable"} onClick={() => {
-          if (!voiceAvailable) return;
-          writeFlag("focusHandsFree", toggleHandsFree(unlockSpeech));
-          setFocusMenu(false);
-        }}>
-          <span><strong>{t("mobile.voice.handsFree")} {isUntested("mobile.voice.handsFree") && <em>{t("mobile.focus.untested")}</em>}</strong><small>{t(voiceAvailable ? "mobile.voice.handsFreeHint" : "mobile.voice.unavailable")}</small></span>
-          {handsFree && voiceAvailable && <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 13 4.5 4.5L19 7" /></svg>}
-        </button>
-        <button role="menuitemcheckbox" aria-checked={voiceRemote && voiceLocalOffered} aria-disabled={voiceLocalOffered ? undefined : "true"} className={voiceLocalOffered ? undefined : "unavailable"} onClick={() => {
-          if (!voiceLocalOffered) return;
-          writeFlag("voiceRemote", !voiceRemote);
-          setVoiceRemote(!voiceRemote);
-        }}>
-          <span><strong>{t("mobile.voice.remote")} {isUntested("mobile.voice.remote") && <em>{t("mobile.focus.untested")}</em>}</strong><small>{t(voiceLocalOffered ? "mobile.voice.remoteHint" : "mobile.voice.remoteOnly")}</small></span>
-          {voiceRemote && voiceLocalOffered && <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 13 4.5 4.5L19 7" /></svg>}
-        </button>
-        {/* The one language for both directions — what an answer is read in
-            and what dictation is listened for. The phone's own is the default,
-            and the row says which language that turned out to be. */}
-        <button role="menuitem" aria-haspopup="dialog" aria-expanded={speechLangSheet} onClick={() => {
-          setFocusMenu(false);
-          setSpeechLangSheet(true);
-        }}>
-          <span><strong>{t("mobile.speech.language")} {isUntested("mobile.speech.language") && <em>{t("mobile.focus.untested")}</em>}</strong><small>{speechLangSummary(speechLang, t)}</small></span>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
-        </button>
-        </>}
-      </div>
-    </div>}
+    {focusMenu && <FocusMenu tab={tab} agentLabel={agentLabel} antigravity={antigravity} view={view} chat={chat} focusLabel={focusLabel} diffsOffered={diffsOffered} diffsShown={diffsShown}
+      chatUnavailable={chatUnavailable} transcript={transcript} pickView={pickView} setFocusMenu={setFocusMenu} speech={speech} speechAvailable={speechAvailable}
+      voiceAvailable={voiceAvailable} handsFree={handsFree} toggleHandsFree={toggleHandsFree} />}
     <div className="terminal-body">
       {/* Terminal view shows the session re-wrapped to the phone's width
           (`TerminalMirror`) over the hidden emulator; a full-screen program
@@ -1748,15 +1562,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       <button className={ctrl ? "selected" : ""} aria-pressed={ctrl} disabled={!connected} onClick={() => setCtrl((on) => !on)}>Ctrl</button><button disabled={!connected} onClick={() => press("\u001b")}>Esc</button><button disabled={!connected} onClick={() => press("\t")}>Tab</button><button disabled={!connected} onClick={() => press("\u001b[D")}>←</button><button disabled={!connected} onClick={() => press("\u001b[A")}>↑</button><button disabled={!connected} onClick={() => press("\u001b[B")}>↓</button><button disabled={!connected} onClick={() => press("\u001b[C")}>→</button><button disabled={!connected} onClick={() => press("\r")}>Enter</button><button disabled={!connected} onClick={() => press("\u007f")}>⌫</button><button className="danger" disabled={!connected} onClick={() => setInterruptSheet(true)}>{t("mobile.keys.interrupt")}</button>
       </div>}
     </div>
-    {queueSheet && <OptionSheet
-      title={t("mobile.queue.title")}
-      note={sendNowHeld ? { text: t("mobile.chat.sendNowWaiting") } : undefined}
-      options={queueOptions}
-      waiting={t("mobile.queue.none")}
-      busy={false}
-      onPick={pickQueue}
-      onClose={() => setQueueSheet(false)}
-    />}
+    {queueSheetView}
     {/* Lifted over a markup view, whose model chip opens it too. */}
     {modelSheet && <ModelSheet tab={tab} agentLabel={agentLabel} connected={connected} chip={chip} models={models} />}
     {speechLangSheet && <SpeechLangSheet chosen={speechLang} onChoose={setSpeechLang} onClose={() => setSpeechLangSheet(false)} />}
@@ -1767,19 +1573,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       busy={!connected}
       onClose={() => setInterruptSheet(false)}
     />}
-    {lantern && headerBloom && <LanternBloom
-      look={headerLook}
-      glyph={<TabRowGlyph tab={tab} />}
-      label={headerLampLabel}
-      title={tabLabel}
-      tabId={tab.id}
-      agent={tab.kind === "agent"}
-      chatCard={false}
-      actions={headerActions}
-      calm={lanternCalm}
-      onAction={headerBloomAct}
-      onClose={() => setHeaderBloom(false)}
-    />}
+    {headerBloomView}
     {commitSheet && <OptionSheet
       title={t("mobile.commit.title")}
       note={isUntested("mobile.composer.commit") ? { text: t("mobile.focus.untested") } : undefined}
@@ -1791,7 +1585,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     ><CommitFiles uncommitted={uncommitted} /></OptionSheet>}
     {desktopSheetView}
     {mode.modeSheetView}
-    {assistantSheetView}
+    {assistant.assistantSheetView}
     {worktree.worktreeSheetView}
     {resumeAsk && <ResumeSheet
       tab={tab}
