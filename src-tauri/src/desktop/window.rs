@@ -225,7 +225,7 @@ pub(super) fn install_scrollbar_theme() {
 }
 
 /// Reopen the main window on the monitor and at the geometry it was last closed
-/// at, then show it. The counterpart of the debounced save in `AppShell.tsx`.
+/// at, then show it. The counterpart of the debounced save in `useMainWindowEvents.ts`.
 ///
 /// The window is declared `"visible": false` in `tauri.conf.json` purely so this
 /// can run before the first frame: it opens `maximized`, so on a multi-monitor

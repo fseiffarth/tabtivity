@@ -56,7 +56,7 @@ pub fn install(app: &AppHandle, state: CoreState) -> CoreCtx {
 }
 
 /// The system context (caller `System`) for code that holds an `AppHandle`:
-/// `lib.rs` hooks, and commands not yet converted that call into converted
+/// the `desktop/` hooks, and commands not yet converted that call into converted
 /// services. Panics before [`install`] ran, like any `State` read would.
 #[cfg(feature = "desktop")]
 pub fn system_ctx(app: &AppHandle) -> CoreCtx {
