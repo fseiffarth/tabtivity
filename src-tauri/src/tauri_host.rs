@@ -137,6 +137,7 @@ pub const CONVERTED_COMMAND_FILES: &[&str] = &[
     "network.rs",
     "ollama.rs",
     "ollama/completion.rs",
+    "ollama/loads.rs",
     "ollama/pulls.rs",
     "ollama/registry.rs",
     "ollama/updates.rs",
