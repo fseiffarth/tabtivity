@@ -8,7 +8,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { invoke } from "@tauri-apps/api/core";
 import { useSettingsStore } from "../../stores/settings";
 import { useProjectsStore } from "../../stores/projects";
-import { translateNow, useT, type TranslationKey } from "../../lib/i18n";
+import { translateNow, useT } from "../../lib/i18n";
 import { errorKey, runtimeErrorCode } from "../../lib/agents/localRuntimes";
 import { useExperimental } from "../../lib/experimental";
 import { IS_HOST_WINDOWS, IS_MAC } from "../../lib/platform";
@@ -45,9 +45,7 @@ import { CSI_U_SHIFT_TAB, FORCE_SELECTION_MODIFIER, SILENT_START_MS, agentMouseD
 import { registerTerminal, unregisterTerminal } from "../../lib/terminal/terminalRegistry";
 // Aliased: the component has its own `copyText` (a link copy with its toast).
 import { copyText as writeClipboard, readClipboardText } from "../../lib/terminal/copyText";
-import { deliverDrop, insertIntoReader, pasteClipboardImage } from "../../lib/terminal/terminalDrop";
-import { isExternalFileDrag, readDroppedFiles } from "../../lib/files/droppedFiles";
-import { isServerClient } from "../../lib/transport/linkState";
+import { pasteClipboardImage } from "../../lib/terminal/terminalDrop";
 import { clearPtyInput, writePtyInput } from "../../lib/terminal/terminalInput";
 import { registerScheduledAgentInput } from "../../lib/agents/scheduledAgentInput";
 import { watchTypedLanding } from "../../lib/agents/typedLanded";
@@ -61,6 +59,9 @@ import { createSignInScan, useTerminalSignIn } from "./useTerminalSignIn";
 import { TerminalViewSignInCard } from "./TerminalViewSignInCard";
 import { useTerminalServers } from "./useTerminalServers";
 import { useTerminalReaderViews } from "./useTerminalReaderViews";
+import { useTerminalAgentsEmpty } from "./useTerminalAgentsEmpty";
+import { useTerminalFileDrop } from "./useTerminalFileDrop";
+import { TerminalKeySelectLegend } from "./TerminalKeySelectLegend";
 import { useTerminalNotices } from "./useTerminalNotices";
 import type { HostRuntimeSpawn, TerminalViewProps } from "./terminalViewProps";
 import { AGENT_FONT_KEY, AGENT_ZOOM_EVENT, DEFAULT_FONT_SIZE, clampFontSize, readAgentFontSize, sweepXtermElements, terminalTheme } from "./terminalViewLook";
@@ -94,8 +95,7 @@ import { TerminalMcpStaleCard } from "./TerminalMcpStaleCard";
 import { noteMcpStale } from "../../stores/agents/mcpStale";
 import { TerminalSessionHostCard } from "./TerminalSessionHostCard";
 import { TerminalContainerCard } from "./TerminalContainerCard";
-import { TerminalAgentsEmptyCard, agentsEmptyDismissed, dismissAgentsEmpty } from "./TerminalAgentsEmptyCard";
-import { buildScaffoldFillPrompt } from "../../lib/projects/scaffold";
+import { TerminalAgentsEmptyCard } from "./TerminalAgentsEmptyCard";
 import { TerminalVersionCard } from "./TerminalVersionCard";
 import { UntestedTag } from "../common/UntestedTag";
 import { noteTypedClear, useAgentClearUndoStore } from "../../stores/agents/agentClearUndo";
@@ -283,9 +283,6 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
   const { signIn, setSignIn, signInDone, setSignInDone, signInWatched, dismissedSignIns, dismissSignIn } = useTerminalSignIn();
   // The session in this pane was just cleared: offer to take it back.
   const undoClearOffered = useAgentClearUndoStore((state) => !!state.cleared[id]);
-  // The project's AGENTS.md still holds no guidance: offer the one-time fill card.
-  const [agentsEmpty, setAgentsEmpty] = useState(false);
-  const agentsEmptyProbed = useRef<string | null>(null);
   // Over the Reader, only once it has let go of the cleared chat (its mark).
   const readerCleared = useAgentClearUndoStore((state) => state.marks[id] !== undefined);
   // Keyboard select (Ctrl+Shift+X) is on: shows its key legend over the pane.
@@ -2292,84 +2289,12 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
 
   const agentPane = paneKind === "agent" || paneKind === "local_agent";
 
-  // One-time empty-AGENTS.md card: only agent panes of a real project probe,
-  // only while visible (hidden panes catch up on show), at most once per
-  // project, and never after the user dismissed it.
-  useEffect(() => {
-    if (!agentPane || !projectId || !visible) return;
-    if (agentsEmptyProbed.current === projectId) return;
-    if (agentsEmptyDismissed(projectId)) return;
-    agentsEmptyProbed.current = projectId;
-    let cancelled = false;
-    invoke<boolean>("project_agents_empty", { projectId })
-      .then((empty) => {
-        if (!cancelled && empty) setAgentsEmpty(true);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [agentPane, projectId, visible]);
+  const { agentsEmpty, setAgentsEmpty, fillAgentsEmpty } = useTerminalAgentsEmpty({ agentPane, projectId, visible, termRef });
 
-  // Paste the AGENTS.md fill instruction for the user to extend with their
-  // own project description and submit themselves — never submitted for
-  // them, so it cannot answer a trust dialog or a half-booted TUI.
-  const fillAgentsEmpty = () => {
-    termRef.current?.paste(`${buildScaffoldFillPrompt(["AGENTS.md"])}\n`);
-    termRef.current?.focus();
-    if (projectId) dismissAgentsEmpty(projectId);
-    setAgentsEmpty(false);
-  };
-
-  // Files dragged in from the OS file manager (`lib/terminal/terminalDrop`):
-  // an agent gets them through its folder's inbox as `@` references, a shell
-  // their quoted paths — into the Reader's composer while it is up, else typed
-  // into the terminal. Native listeners on the pane, so a drop onto the
-  // composer (a portal into it) is caught too; a drag that carries no file path
-  // (text dragged into the composer) keeps its default.
-  const [dropActive, setDropActive] = useState(false);
+  // Read by the first open (who gets the keyboard) and by a file drop.
   const readerOnRef = useRef(readerOn);
   readerOnRef.current = readerOn;
-  const dropTRef = useRef(t);
-  dropTRef.current = t;
-  useEffect(() => {
-    const pane = containerRef.current;
-    if (!pane) return;
-    const toast = (key: TranslationKey) => useProjectsStore.setState({ switchToast: dropTRef.current(key) });
-    const onDragOver = (e: DragEvent) => {
-      if (!e.dataTransfer || !isExternalFileDrag(e.dataTransfer)) return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = "copy";
-      setDropActive(true);
-    };
-    const onDragLeave = (e: DragEvent) => {
-      if (!pane.contains(e.relatedTarget as Node | null)) setDropActive(false);
-    };
-    const onDrop = (e: DragEvent) => {
-      setDropActive(false);
-      if (!e.dataTransfer) return;
-      const dropped = readDroppedFiles(e.dataTransfer);
-      if (!dropped) return;
-      e.preventDefault();
-      void dropped.then(async (files) => {
-        if (files.length === 0) return toast(isServerClient() ? "terminal.drop.browser" : "terminal.drop.noPath");
-        const { text, error } = await deliverDrop(id, files, agentPane);
-        if (text && !(readerOnRef.current && insertIntoReader(id, text))) {
-          termRef.current?.paste(text);
-          termRef.current?.focus();
-        }
-        if (error) toast(error);
-      });
-    };
-    pane.addEventListener("dragover", onDragOver);
-    pane.addEventListener("dragleave", onDragLeave);
-    pane.addEventListener("drop", onDrop);
-    return () => {
-      pane.removeEventListener("dragover", onDragOver);
-      pane.removeEventListener("dragleave", onDragLeave);
-      pane.removeEventListener("drop", onDrop);
-    };
-  }, [id, agentPane]);
+  const dropActive = useTerminalFileDrop({ id, t, agentPane, containerRef, termRef, readerOnRef });
   const splitId = splitPtyId(id);
   return (
     <>
@@ -2534,21 +2459,7 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
     {zoomable && !remoteHostId && !sandbox && !undoClearOffered && !agentsEmpty && !signIn && !signInDone && host && (
       <TerminalVersionCard host={host} cmd={cmd} />
     )}
-    {keySelecting && host && createPortal(
-      // The keyboard-steering legend's look, pinned inside the pane.
-      <div className="steering-legend terminal-key-select" role="status">
-        <span className="steering-legend-title">
-          {t("terminal.keySelect.title")}
-          <UntestedTag id="terminal.keySelect.title" />
-        </span>
-        <span className="steering-legend-item"><kbd>←↑↓→</kbd>{t("terminal.keySelect.move")}</span>
-        <span className="steering-legend-item"><kbd>Shift</kbd><kbd>v</kbd>{t("terminal.keySelect.select")}</span>
-        <span className="steering-legend-item"><kbd>V</kbd>{t("terminal.keySelect.lines")}</span>
-        <span className="steering-legend-item"><kbd>Enter</kbd>{t("terminal.keySelect.copy")}</span>
-        <span className="steering-legend-item"><kbd>Esc</kbd>{t("terminal.keySelect.leave")}</span>
-      </div>,
-      host,
-    )}
+    {keySelecting && host && <TerminalKeySelectLegend host={host} />}
     <PathLinkHint hover={visible ? pathHover : null} />
     {dialogs}
     </>
