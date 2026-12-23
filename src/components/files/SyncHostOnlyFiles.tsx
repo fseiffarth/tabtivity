@@ -2,15 +2,30 @@ import { useEffect, useState } from "react";
 import { useT } from "../../lib/i18n";
 import { hpcGuardRefusal, withHpcConfirm } from "../../lib/remote/hpc/hpcGuard";
 import { basename } from "../../lib/paths";
+import { outcomeText, splitHostOnlyByStanding } from "../../lib/remote/divergedRows";
 import {
+  answeredWithin,
   useSyncStore,
+  type HostNewFile,
   type HostNewScan,
   type SyncEntryStatus,
+  type SyncResolveOutcome,
 } from "../../stores/remote/sync";
 import { confirmSyncTransfer } from "../../stores/remote/syncConfirm";
 import { ErrorNote } from "../common/ErrorNote";
 import { ArrowDownIcon, SearchIcon, TrashIcon } from "../common/icons/Icon";
 import { UntestedTag } from "../common/UntestedTag";
+
+/** How long the scan after a yes may take: it walks the whole project on the host. */
+const RESCAN_LIMIT_MS = 600_000;
+
+/** One project's list, and what is under way or was last reported for it. */
+interface Section {
+  scan: HostNewScan | null;
+  busy: "scanning" | "moving" | null;
+  error: string | null;
+}
+const EMPTY: Section = { scan: null, busy: null, error: null };
 
 /**
  * The diverged view's **remote-only** section: files the host holds that the
@@ -19,7 +34,8 @@ import { UntestedTag } from "../common/UntestedTag";
  * names them. Finding them is a recursive host walk (`sync_scan_host_new`), so
  * it runs on the button, never on the status refresh — and on a host tagged
  * HPC only after the guard dialog. The result is a snapshot: a pulled file
- * leaves it once the status lists it, a deleted one as soon as it is gone.
+ * leaves it once the status lists it, a deleted one as soon as it is gone, and a
+ * confirmed act scans again before it touches a file.
  */
 export function SyncHostOnlyFiles({
   projectId,
@@ -33,85 +49,112 @@ export function SyncHostOnlyFiles({
   syncMap: Record<string, SyncEntryStatus> | undefined;
 }) {
   const t = useT();
-  const [scan, setScan] = useState<HostNewScan | null>(null);
-  const [scanning, setScanning] = useState(false);
-  const [deleted, setDeleted] = useState<Set<string>>(() => new Set());
-  const [error, setError] = useState<string | null>(null);
+  // Kept per project: a scan or an act can outlast the project shown, and what
+  // it finds and says belongs to its own.
+  const [sections, setSections] = useState<Record<string, Section>>({});
+  const { scan, busy, error } = sections[projectId] ?? EMPTY;
+  const patch = (change: Partial<Section>) =>
+    setSections((all) => ({ ...all, [projectId]: { ...(all[projectId] ?? EMPTY), ...change } }));
 
-  // A snapshot of another project's host means nothing here.
-  useEffect(() => {
-    setScan(null);
-    setDeleted(new Set());
-    setError(null);
-  }, [projectId]);
+  // A list is not kept for when its project is shown again.
+  useEffect(
+    () => () =>
+      setSections((all) => ({ ...all, [projectId]: { ...EMPTY, busy: all[projectId]?.busy ?? null } })),
+    [projectId],
+  );
 
   // A pulled file gets a manifest entry (and its own row elsewhere, if any).
-  const files = (scan?.files ?? []).filter((f) => !syncMap?.[f.relPath] && !deleted.has(f.relPath));
-  const rels = files.map((f) => f.relPath);
+  const files = (scan?.files ?? []).filter((f) => !syncMap?.[f.relPath]);
 
   const runScan = async () => {
-    setScanning(true);
-    setError(null);
+    patch({ busy: "scanning", error: null });
     try {
-      const result = await withHpcConfirm((confirmed) =>
-        useSyncStore.getState().scanHostNew(projectId, confirmed),
-      );
-      setScan(result);
-      setDeleted(new Set());
+      patch({
+        scan: await withHpcConfirm((confirmed) =>
+          useSyncStore.getState().scanHostNew(projectId, confirmed),
+        ),
+      });
     } catch (e) {
       // A declined HPC confirmation is an answer, not an error.
-      if (!hpcGuardRefusal(e)) setError(String(e));
+      if (!hpcGuardRefusal(e)) patch({ error: String(e) });
     } finally {
-      setScanning(false);
+      patch({ busy: null });
     }
   };
 
-  const pull = async (paths: string[]) => {
-    const one = paths.length === 1;
-    const ok = await confirmSyncTransfer({
-      projectId,
-      direction: "pull",
-      relPath: one ? paths[0] : "",
-      isDir: !one,
-      label: one ? basename(paths[0]) || paths[0] : label,
-      relPaths: one ? undefined : paths,
-    });
-    if (!ok) return;
-    setError(null);
-    const outcome = await useSyncStore.getState().resolveAll(projectId, paths, "host");
-    if (outcome.failed > 0)
-      setError(t("projectFilesView.resolveFailed", { count: outcome.failed, error: outcome.firstError ?? "" }));
+  /**
+   * Run a confirmed act on the files that still stand. The yes was about `shown`,
+   * and the status knows none of them, so the host is scanned again first
+   * (`splitHostOnlyByStanding`); no answer from it is no licence. The new scan
+   * becomes the list, so asking again is about the files as they are now.
+   */
+  const runConfirmed = async (
+    shown: HostNewFile[],
+    act: (relPaths: string[]) => Promise<SyncResolveOutcome & { failedPaths?: string[] }>,
+  ) => {
+    patch({ busy: "scanning", error: null });
+    const outcomes: SyncResolveOutcome[] = [];
+    const notChecked = (count: number, why = t("projectFilesView.hostNotChecked")) =>
+      outcomes.push({ failed: count, firstError: why });
+    try {
+      let now: HostNewScan | null = null;
+      try {
+        now = await withHpcConfirm((confirmed) =>
+          answeredWithin(useSyncStore.getState().scanHostNew(projectId, confirmed), RESCAN_LIMIT_MS),
+        );
+        if (!now) notChecked(shown.length);
+      } catch (e) {
+        notChecked(shown.length, hpcGuardRefusal(e) ? undefined : String(e));
+      }
+      if (!now) return;
+      const { standing, moved, unchecked } = splitHostOnlyByStanding(shown, now);
+      if (moved.length > 0) outcomes.push({ failed: 0, firstError: null, moved: moved.length });
+      if (unchecked.length > 0) notChecked(unchecked.length);
+      patch({ scan: now, busy: "moving" });
+      if (standing.length === 0) return;
+      const outcome = await act(standing);
+      outcomes.push(outcome);
+      if (!outcome.failedPaths) return;
+      const kept = new Set(outcome.failedPaths);
+      const gone = new Set(standing.filter((rel) => !kept.has(rel)));
+      patch({ scan: { ...now, files: now.files.filter((f) => !gone.has(f.relPath)) } });
+    } finally {
+      patch({ busy: null, error: outcomeText(t, outcomes) });
+    }
   };
 
-  const remove = async (paths: string[]) => {
+  /** What both confirmations say of the files they are about. */
+  const about = (shown: HostNewFile[]) => {
+    const paths = shown.map((f) => f.relPath);
     const one = paths.length === 1;
-    const ok = await confirmSyncTransfer({
+    return {
       projectId,
-      deleteSide: "host",
-      hostOnly: true,
       relPath: one ? paths[0] : "",
       isDir: !one,
       label: one ? basename(paths[0]) || paths[0] : label,
       relPaths: one ? undefined : paths,
-    });
-    if (!ok) return;
-    setError(null);
-    const outcome = await useSyncStore.getState().applyDeleteAll(projectId, paths, "host");
-    const failed = new Set(outcome.failedPaths);
-    setDeleted((prev) => new Set([...prev, ...paths.filter((p) => !failed.has(p))]));
-    if (outcome.failed > 0)
-      setError(t("projectFilesView.resolveFailed", { count: outcome.failed, error: outcome.firstError ?? "" }));
+    };
+  };
+
+  const pull = async (shown: HostNewFile[]) => {
+    if (!(await confirmSyncTransfer({ ...about(shown), direction: "pull" }))) return;
+    await runConfirmed(shown, (rels) => useSyncStore.getState().resolveAll(projectId, rels, "host"));
+  };
+
+  const remove = async (shown: HostNewFile[]) => {
+    if (!(await confirmSyncTransfer({ ...about(shown), deleteSide: "host", hostOnly: true }))) return;
+    await runConfirmed(shown, (rels) => useSyncStore.getState().applyDeleteAll(projectId, rels, "host"));
   };
 
   return (
     <>
       <div className="sp-head orange-head">
         <span>
-          {scanning
-            ? t("projectFilesView.scanningHost")
+          {busy
+            ? t(busy === "scanning" ? "projectFilesView.scanningHost" : "projectFilesPane.syncAllBusy")
             : scan
-              ? rels.length > 0
-                ? t("projectFilesView.hostOnlyCount", { count: rels.length })
+              ? files.length > 0
+                ? t("projectFilesView.hostOnlyCount", { count: files.length })
                 : t("projectFilesView.hostOnlyNone")
               : t("projectFilesView.scanHost")}
         </span>
@@ -122,20 +165,20 @@ export function SyncHostOnlyFiles({
             className="orange-file-act orange-file-act--icon"
             aria-label={t("projectFilesView.scanHost")}
             title={t("projectFilesView.scanHostTitle")}
-            disabled={remoteBlocked || scanning}
+            disabled={remoteBlocked || !!busy}
             onClick={() => void runScan()}
           >
             <SearchIcon />
           </button>
-          {rels.length > 0 && (
+          {files.length > 0 && (
             <>
               <button
                 type="button"
                 className="orange-file-act orange-file-act--icon orange-file-act--remote"
                 aria-label={t("projectFilesView.pullHostOnlyAllAria")}
                 title={t("projectFilesView.pullHostOnlyAllTitle")}
-                disabled={remoteBlocked}
-                onClick={() => void pull(rels)}
+                disabled={remoteBlocked || !!busy}
+                onClick={() => void pull(files)}
               >
                 <ArrowDownIcon />
               </button>
@@ -144,8 +187,8 @@ export function SyncHostOnlyFiles({
                 className="orange-file-act orange-file-act--icon orange-file-act--delete"
                 aria-label={t("projectFilesView.deleteHostOnlyAllAria")}
                 title={t("projectFilesView.deleteHostOnlyAllTitle")}
-                disabled={remoteBlocked}
-                onClick={() => void remove(rels)}
+                disabled={remoteBlocked || !!busy}
+                onClick={() => void remove(files)}
               >
                 <TrashIcon />
               </button>
@@ -174,8 +217,8 @@ export function SyncHostOnlyFiles({
               className="orange-file-act orange-file-act--icon orange-file-act--remote"
               aria-label={t("projectFilesView.pullHostOnlyAria")}
               title={t("projectFilesView.pullHostOnlyTitle")}
-              disabled={remoteBlocked}
-              onClick={() => void pull([f.relPath])}
+              disabled={remoteBlocked || !!busy}
+              onClick={() => void pull([f])}
             >
               <ArrowDownIcon />
             </button>
@@ -184,8 +227,8 @@ export function SyncHostOnlyFiles({
               className="orange-file-act orange-file-act--icon orange-file-act--delete"
               aria-label={t("projectFilesView.deleteHostOnlyAria")}
               title={t("projectFilesView.deleteHostOnlyTitle")}
-              disabled={remoteBlocked}
-              onClick={() => void remove([f.relPath])}
+              disabled={remoteBlocked || !!busy}
+              onClick={() => void remove([f])}
             >
               <TrashIcon />
             </button>

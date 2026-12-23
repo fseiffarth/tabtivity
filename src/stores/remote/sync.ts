@@ -437,6 +437,17 @@ const STATUS_PASS_STALE_MS = 30_000;
 /** How long `readStatus` waits: as long as a push waits on one stalled file. */
 const STATUS_READ_LIMIT_MS = 120_000;
 
+/** What `run` answers, or null when it is still out after `limitMs`. */
+export async function answeredWithin<T>(run: Promise<T>, limitMs: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), limitMs); });
+  try {
+    return await Promise.race([run, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Forget the passes and transfers in flight (tests). */
 export function resetSyncStatusPasses() {
   statusPasses.clear();
@@ -648,10 +659,7 @@ export const useSyncStore = create<SyncStore>((set, get) => ({
   },
 
   readStatus: async (projectId) => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), STATUS_READ_LIMIT_MS); });
-    const read = await Promise.race([statusPass(projectId), late]);
-    clearTimeout(timer);
+    const read = await answeredWithin(statusPass(projectId), STATUS_READ_LIMIT_MS);
     if (read && "error" in read) throw read.error;
     return read && read.rows;
   },

@@ -263,6 +263,15 @@ the rule the phone's preview receipt uses too). A row that moved is skipped and
 counted; a read that fails, does not reach the host or is out for two minutes
 touches nothing in that half and is reported.
 
+A **file only the host holds** (*Find remote-only files*, `sync_scan_host_new`)
+has no status row, so its download and delete are held to the scan instead: after
+the yes the same scan runs again (the HPC question included) and only a file it
+finds with the size and time the list had is touched (`splitHostOnlyByStanding`).
+One it does not find is gone, tracked or in the mirror by now, so a download never
+lands on a local copy that appeared meanwhile. A scan that fails, is declined, or
+is out for ten minutes touches nothing; a file beyond a scan cut short is reported
+as not checked. The new scan replaces the list.
+
 **Take the newer copy automatically** (checkbox at the top of the diverged
 list; `sync_take_newer_get` / `sync_set_take_newer`, stored per project in
 `<state_dir>/remote-projects/<id>/sync_settings.json`, off by default). With it

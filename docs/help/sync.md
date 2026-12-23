@@ -96,6 +96,15 @@ more. One that changed on either side since the list was read is left as it is
 and counted as skipped; look at its row and decide again. If the host cannot be
 checked, nothing is transferred or deleted, and the list says so.
 
+**Files only on the host.** **Find remote-only files** (the magnifier in the
+**± diverged** list) scans the host once and lists the files the local mirror has
+never had, to download or delete. After you confirm, the host is scanned once
+more: a file that changed, vanished or reached the mirror since is left as it is
+and counted as skipped, and the list then shows the host as it is now. If that
+scan fails, nothing is downloaded or deleted. On a host tagged HPC the second scan
+asks again, like the first. A log that is still being written always counts as
+changed; download it from the remote tree instead.
+
 **Which side is newer.** The merge viewer for a diverged file shows each side's
 modification time (or, for a tracked change, its commit or save time) and marks
 the newer side, saying whether that is because only that side changed since the

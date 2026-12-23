@@ -1,6 +1,6 @@
 import type { TranslationKey } from "../i18n";
 import { fmtModified } from "../viewers/fileUtils";
-import type { SyncEntryStatus } from "../../stores/remote/sync";
+import type { HostNewFile, HostNewScan, SyncEntryStatus, SyncResolveOutcome } from "../../stores/remote/sync";
 import type { SyncTransferPreview } from "../../stores/remote/syncConfirm";
 import { newerFileSide } from "../viewers/syncSideTimes";
 
@@ -215,6 +215,47 @@ export function splitByStanding(
     else split.moved.push(rel);
   }
   return split;
+}
+
+/**
+ * `splitByStanding` for files only the host holds, which have no status row: what
+ * a host scan after the yes says of the files as the list had them (`shown`). It
+ * must find each again, with the same size and time; one it does not list is gone,
+ * in the mirror or tracked by now, unless the scan stopped short of the whole tree.
+ */
+export function splitHostOnlyByStanding(
+  shown: HostNewFile[],
+  now: HostNewScan,
+): { standing: string[]; moved: string[]; unchecked: string[] } {
+  const split = { standing: [] as string[], moved: [] as string[], unchecked: [] as string[] };
+  const found = new Map(now.files.map((f) => [f.relPath, f]));
+  for (const was of shown) {
+    const is = found.get(was.relPath);
+    if (is && is.size === was.size && is.mtime === was.mtime) split.standing.push(was.relPath);
+    else if (!is && now.truncated) split.unchecked.push(was.relPath);
+    else split.moved.push(was.relPath);
+  }
+  return split;
+}
+
+/** What a confirmed act left undone, in one line; null when nothing was. */
+export function outcomeText(
+  t: (key: TranslationKey, params?: Record<string, string | number>) => string,
+  outcomes: SyncResolveOutcome[],
+): string | null {
+  // A file the host's own copy blocked is a skip, not a failure: named as the
+  // single-row upload names it.
+  const blocked = outcomes.reduce((n, o) => n + (o.blocked ?? 0), 0);
+  const failed = outcomes.reduce((n, o) => n + o.failed, 0) - blocked;
+  const moved = outcomes.reduce((n, o) => n + (o.moved ?? 0), 0);
+  const parts: string[] = [];
+  if (failed > 0) {
+    const error = outcomes.find((o) => o.firstError)?.firstError ?? "";
+    parts.push(t("projectFilesView.resolveFailed", { count: failed, error }));
+  }
+  if (blocked > 0) parts.push(t("projectFilesPane.syncSkipped", { count: blocked }));
+  if (moved > 0) parts.push(t("projectFilesView.changedSinceRead", { count: moved }));
+  return parts.length > 0 ? parts.join(" · ") : null;
 }
 
 /**

@@ -9,6 +9,7 @@ import {
 import {
   deleteSideOf,
   mtimeDivergenceCue,
+  outcomeText,
   splitByDeleteSide,
   splitByNewerSide,
   splitByStanding,
@@ -49,17 +50,8 @@ export function useProjectDiverged({ t, projectId, project, projectDir, active, 
   const orangeError = orangeErrors[errorKey] ?? null;
   const setOrangeError = (message: string | null) => setOrangeErrors((all) => ({ ...all, [errorKey]: message }));
   const noteResolveFailures = (...outcomes: SyncResolveOutcome[]) => {
-    // A file the host's own copy blocked is a skip, not a failure: named as the
-    // single-row upload names it.
-    const blocked = outcomes.reduce((n, o) => n + (o.blocked ?? 0), 0);
-    const failed = outcomes.reduce((n, o) => n + o.failed, 0) - blocked;
-    const first = outcomes.find((o) => o.firstError)?.firstError ?? "";
-    const parts: string[] = [];
-    if (failed > 0) parts.push(t("projectFilesView.resolveFailed", { count: failed, error: first }));
-    if (blocked > 0) parts.push(t("projectFilesPane.syncSkipped", { count: blocked }));
-    const moved = outcomes.reduce((n, o) => n + (o.moved ?? 0), 0);
-    if (moved > 0) parts.push(t("projectFilesView.changedSinceRead", { count: moved }));
-    if (parts.length > 0) setOrangeError(parts.join(" · "));
+    const text = outcomeText(t, outcomes);
+    if (text) setOrangeError(text);
   };
 
   // The confirmed actions still out, each with its files and where it is: reading
