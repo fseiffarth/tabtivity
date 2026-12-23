@@ -75,12 +75,11 @@ import { TabStatusMark } from "../tabs/TabLocalityBadges";
 import { ReaderArtifactDialog } from "./ReaderArtifactDialog";
 import { chatDayLabel, chatMoment, chatTime, dayOpeners } from "../../../mobile-web/src/terminal/chatTimes";
 import { bufferRows, isViewedSubagent, viewedSubagent, viewSubagent } from "../../../mobile-web/src/terminal/subagentInput";
-import { stopOpenCodeSubagents, type OpenCodeSubagentTarget } from "../../../mobile-web/src/terminal/openCodeSubagents";
 import { finishStop, queueFamily, queuedHintShown, sendQueuedNow, steerCodexQueue, stopBoxWords, takeBackStopped, takenPrompts, takesBackStopped, type QueuePullDriver } from "../../../mobile-web/src/terminal/queuePull";
 import { useReaderAsyncAsk } from "./useReaderAsyncAsk";
 import { useSettingsStore } from "../../stores/settings";
 import { insertIntoReader } from "../../lib/terminal/terminalDrop";
-import { compactTokens, inWorkflow, openSubagent, openSubagentRunning, siblingPosition, splitByWork, stepSibling, subagentAtWork, workingElapsed, workingModelName, type SubagentStep } from "../../../mobile-web/src/terminal/subagents";
+import { inWorkflow, openSubagent, siblingPosition, splitByWork, stepSibling, subagentAtWork, type SubagentStep } from "../../../mobile-web/src/terminal/subagents";
 import { chatLinksOf, type ChatLink } from "../../../mobile-web/src/terminal/chatLinks";
 import { commandRuns, pinnedPromptText, slashCommand, transcriptTurns, type TranscriptTurn } from "../../../mobile-web/src/terminal/transcriptTurns";
 import { blockIndex, blockLive, editedFiles, toolActions, workBlocks } from "../../../mobile-web/src/terminal/workSteps";
@@ -100,6 +99,7 @@ import { useReaderVoiceLoop } from "./useReaderVoiceLoop";
 import { useReaderDockEngage, useReaderSideChat } from "./useReaderSideChat";
 import { useReaderAnswers, useReaderLive, useReaderModel } from "./useReaderLive";
 import { useContinueOnToken, useReaderSignIn } from "./useReaderSignIn";
+import { useReaderSubagentFacts, useReaderSubagentStop } from "./useReaderSubagents";
 
 /** How long the screen must show something the Reader cannot read
  * (`ReaderLive.stray`) before the chat points at the terminal: a CLI starting
@@ -154,11 +154,6 @@ async function firstReadOrLearnt(version: string | undefined, learnt: Promise<vo
 
 const NO_HISTORY: readonly SentAgentPrompt[] = [];
 
-/** How long a failed subagent stop's note stays under its Stop. */
-const SUBAGENT_STOP_NOTE_MS = 8000;
-/** After the session's stop, before the Subagents panel's keys: longer than
- * tmux's `escape-time`, as `queuePull`'s gap between OpenCode's Escs. */
-const SUBAGENT_STOP_GAP_MS = 600;
 
 /**
  * The agent pane's Reader (`lib/agents/agentReader`): the stored conversation
@@ -1061,130 +1056,16 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   const finishedRule = sessionTurn && !tabBusy && !sessionAgentsWorking && pending.length === 0 && !unsavedReply
     ? turnFinishedRule(turns)
     : null;
-  /** The conversation the bar and the Main pill go back up to. */
-  const backLabel = t("mobile.subagent.back", {
-    name: subagentPath.length > 1 ? subagentPath[subagentPath.length - 2].task : t("mobile.subagent.main"),
-  });
   /** The session's subagents only earlier turns hold, counted with the
    * listed ones; none for a long session that never spawned one. */
   const agentsEarlier = transcript?.available && transcript.truncated && !sinceClear ? transcript.agentsEarlier ?? 0 : 0;
   const moreEarlier = agentsEarlier > 0;
-  /** The open subagent at work — it has not reported back, and the session
-   * is at work or it runs in the background — and the model its own
-   * conversation names. */
-  const subagentWorking = openSubagentRunning(subagentPath, entries, !browsed && !!live.working);
-  const subagentModel = workingModelName(subTranscript?.model);
-  /** What the subagent's working row says beside its name, as the phone's
-   * does: how long since it was spawned (its entry's stamp, else its own
-   * first record's) and the tokens its newest request carried. */
-  const subagentStart = openStep?.at ?? (subTranscript?.available && !subTranscript.truncated ? subTranscript.entries[0]?.at : undefined);
-  const subagentTimed = subagentWorking && !!subagentStart;
-  const [subagentNow, setSubagentNow] = useState(() => Date.now());
-  // The elapsed time counts on by the second while the row is up.
-  useEffect(() => {
-    if (!subagentTimed || !visible) return;
-    setSubagentNow(Date.now());
-    const timer = window.setInterval(() => setSubagentNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [subagentTimed, visible]);
-  const subagentTokens = compactTokens(subTranscript?.tokens);
-  const subagentFacts = [
-    workingElapsed(subagentStart, subagentNow),
-    subagentTokens && t("terminal.reader.workingTokens", { count: subagentTokens }),
-  ].filter(Boolean).join(" · ");
-  /** The facts the open subagent's bar names: its model, how long it has
-   * worked while it still does, and its newest request's tokens. */
-  const subagentElapsed = subagentWorking ? workingElapsed(subagentStart, subagentNow) : undefined;
-  const subagentBarFacts = [
-    subagentModel,
-    subagentElapsed && t("terminal.reader.subagentFactsWorking", { time: subagentElapsed }),
-    subagentTokens && t("terminal.reader.workingTokens", { count: subagentTokens }),
-  ].filter(Boolean).join(" · ");
-  /** The bar's and the Main pill's name for the conversation one level up. */
-  const parentStep = subagentPath.length > 1 ? subagentPath[subagentPath.length - 2] : undefined;
-  const upName = parentStep ? parentStep.task || parentStep.role || t("terminal.reader.dockMain") : t("terminal.reader.dockMain");
-  /** The dock's pills: the session's subagents; with a subagent open, its
-   * siblings (the open one marked), at work by the session's own records as
-   * its working row is; with a workflow run open, the run's agents. Background
-   * ones stay pills at work after the session's own turn is over. None while
-   * an earlier chat is read without a subagent of it open. */
-  const sessionBusy = !browsed && !!live.working;
-  const agentsOf = (list: readonly TranscriptEntry[], busy: boolean): DockAgent[] => list.flatMap((entry, index) => entry.kind === "agent" ? [{
-    key: `${entry.subagent ?? ""}:${entry.at ?? ""}:${index}`,
-    token: entry.subagent,
-    role: entry.role,
-    task: entry.text,
-    ...(entry.cut ? { cut: true } : {}),
-    at: entry.at,
-    atWork: subagentAtWork(entry, busy),
-    ...(entry.workflow ? { workflow: true } : {}),
-    ...(entry.helper ? { helper: true } : {}),
-    ...(entry.helper && entry.decision ? { waiting: true } : {}),
-  }] : []);
-  const dockAgents: DockAgent[] | null = !transcript?.available ? null
-    : !openStep ? (browsed ? null : agentsOf(entries, sessionBusy))
-      : openStep.workflow ? agentsOf(levelEntries, subagentWorking)
-        : openStep.siblings.map((sibling, index) => ({
-          key: `${sibling.token}:${index}`,
-          token: sibling.token,
-          role: sibling.role,
-          task: sibling.task,
-          at: sibling.at,
-          // The sibling as its own step: none of the open one's flags.
-          atWork: openSubagentRunning([...subagentPath.slice(0, -1), { ...sibling, siblings: openStep.siblings, scrollTop: openStep.scrollTop }], entries, sessionBusy),
-          selected: sibling.token === openStep.token,
-          ...(sibling.workflow ? { workflow: true } : {}),
-          ...(sibling.helper ? { helper: true } : {}),
-          ...(sibling.helper && sibling.decision ? { waiting: true } : {}),
-        }));
-  /** A workflow run's agents are labelled by phase: the run open, or one of
-   * its agents. */
-  const dockPhases = !!openStep && (openStep.workflow === true || parentStep?.workflow === true);
-  /** OpenCode runs its subagents in the background, past the session's turn
-   * and out of its Esc's reach: each is stopped through the full TUI's own
-   * Subagents panel (`openCodeSubagents.ts`). These are the ones at work. */
-  const openCodeTab = tabFamily === "opencode";
-  const subagentsAtWork: OpenCodeSubagentTarget[] = openCodeTab && !browsed
-    ? entries.flatMap((entry) => entry.kind === "agent" && subagentAtWork(entry, sessionBusy)
-      ? [{ role: entry.role, task: entry.text, cut: entry.cut }]
-      : [])
-    : [];
-  /** A subagent stop under way, or one that failed (its note shown a while):
-   * `open` for the open subagent's Stop, `all` for every one at work. */
-  const [subagentStop, setSubagentStop] = useState<{ what: "open" | "all"; failed: boolean } | null>(null);
-  useEffect(() => {
-    if (!subagentStop?.failed) return;
-    const timer = window.setTimeout(() => setSubagentStop(null), SUBAGENT_STOP_NOTE_MS);
-    return () => window.clearTimeout(timer);
-  }, [subagentStop]);
-  const stopSubagents = useCallback((what: "open" | "all", targets: readonly OpenCodeSubagentTarget[], session: boolean) => {
-    setSubagentStop({ what, failed: false });
-    void (async () => {
-      // The session's own turn first: its second Esc must be in before the
-      // panel's keys, or tmux joins them into an Alt chord.
-      if (session) {
-        await pressEscape();
-        await new Promise((resolve) => window.setTimeout(resolve, SUBAGENT_STOP_GAP_MS));
-      }
-      const results = targets.length > 0 ? await stopOpenCodeSubagents(paneDriver(), targets) : [];
-      const failed = results.some((result) => result === "no_panel" || result === "not_stopped");
-      setSubagentStop(failed ? { what, failed: true } : null);
-    })().catch(() => setSubagentStop({ what, failed: true }));
-  }, [paneDriver, pressEscape]);
-  /** The open subagent as a stop names it: its own entry where the session
-   * lists it (its task may be cut there), else its step. */
-  const openSubagentTarget: OpenCodeSubagentTarget | null = openCodeTab && openStep ? (() => {
-    const entry = entries.find((item) => item.kind === "agent" && item.subagent === openStep.token);
-    return entry ? { role: entry.role, task: entry.text, cut: entry.cut } : { role: openStep.role, task: openStep.task };
-  })() : null;
-  const stopOpenSubagent = openSubagentTarget ? () => stopSubagents("open", [openSubagentTarget], false) : undefined;
-  const stopAllSubagents = subagentsAtWork.length > 0 ? () => stopSubagents("all", subagentsAtWork, false) : undefined;
-  /** The session's Stop: on OpenCode with subagents at work, those too. */
-  const sessionStop = subagentsAtWork.length > 0 ? () => stopSubagents("all", subagentsAtWork, true) : stop;
-  const subagentStopping = !!subagentStop && !subagentStop.failed;
-  const subagentStopNote = subagentStop?.failed ? (
-    <small className="terminal-reader-stop-failed" role="alert" title={t("terminal.reader.subagentStopFailed")}>{t("terminal.reader.subagentStopFailed")}</small>
-  ) : null;
+  const { backLabel, subagentWorking, subagentModel, subagentFacts, subagentBarFacts, upName, sessionBusy, dockAgents, dockPhases } = useReaderSubagentFacts({
+    entries, levelEntries, subagentPath, openStep, transcript, subTranscript, browsed: !!browsed, live, visible,
+  });
+  const { subagentsAtWork, stopOpenSubagent, stopAllSubagents, sessionStop, subagentStopping, subagentStopNote } = useReaderSubagentStop({
+    entries, openStep, browsed: !!browsed, sessionBusy, tabFamily, paneDriver, pressEscape,
+  });
   /** A pill or list row picked in the dock: a sibling of the open subagent is
    * stepped to (the way up still lands where the parent was scrolled), any
    * other one opened from the conversation on screen. */
