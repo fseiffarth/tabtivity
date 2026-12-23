@@ -1,12 +1,5 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
-import { subscribeTauri } from "../../hooks/useTauriListener";
-import { invokeTrusted } from "../../lib/execTrust";
-import { gitWorktreeArgs, type GitWorktreeSelection } from "../../lib/gitWorktree";
-import { GitHistory } from "./GitHistory";
-import { GitChangeGroup } from "./GitChangeTree";
-import { GitPushProposals } from "../agents/GitPushMcp";
 import {
   ProjectFilesPane,
   useBoxRoots,
@@ -21,30 +14,21 @@ import { AppsView } from "./ProjectFilesApps";
 import { DivergedView, useProjectDiverged } from "./ProjectFilesDiverged";
 import { SessionStatsCard, SessionsView, useProjectSessions } from "./ProjectFilesSessions";
 import { JobsView, WorkspaceExpiryBanner, useProjectJobs } from "./ProjectFilesJobs";
+import { GitView } from "./ProjectFilesGit";
+import { useProjectGitActions } from "./useProjectGitActions";
+import { useProjectGitBar, useProjectGitFollow } from "./useProjectGitBar";
 import { logoutRemote, useProjectsStore } from "../../stores/projects";
 import { usePillMenuRequestStore } from "../../stores/pillMenuRequest";
-import { GIT_STATE_COLOR, dotFlagColor } from "../../lib/theme/gitColors";
 import { ContextMenuPortal } from "../common/ContextMenuPortal";
 import { useWindowsStore } from "../../stores/windows";
 import { useWorkspaceCaps } from "../../lib/workspaceCaps";
-import { useGitDirtyStore, gitDirtyState, GIT_WATCH_COALESCE_MS } from "../../stores/gitDirty";
-import { coalescedRun, type CoalescedRun } from "../../lib/coalescedRun";
-import { usePoll } from "../../lib/usePoll";
-import type { FilesPanelView, GitReleasePreview, ProjectEntry } from "../../types";
+import type { FilesPanelView, ProjectEntry } from "../../types";
 import type { TreeSortKey } from "./useFileTreeRows";
-import {
-  readGitBarSnapshot,
-  writeGitBarSnapshot,
-  type GitStatus,
-  type GitBranchDestination,
-} from "../../lib/projects/fileViewSnapshots";
-import { basename } from "../../lib/paths";
 import { readDownloadsShown, writeDownloadsShown, type DownloadsHost } from "../../lib/projects/downloadsShown";
 import { projectTypeTags, providerName } from "../projects/projectTypeTags";
 import { primaryCategoryColor, projectCategories } from "../../lib/theme/categoryColor";
 import { ScaffoldTagPopover } from "./ScaffoldTagPopover";
 import { AgentPrivacyDialog } from "../projects/AgentPrivacyDialog";
-import { PublishWindow } from "../projects/PublishWindow";
 import { ProjectHoverCard, useProjectHoverCard } from "../projects/ProjectHoverCard";
 import { useRemoteMachinesStore } from "../../stores/remote/remoteMachines";
 import { UntestedTag } from "../common/UntestedTag";
@@ -70,8 +54,8 @@ import { SideViewKey } from "./SideViewKey";
 import { sidePanelBadgeOf, withBadgeWord } from "./SidePanelViewBadge";
 import { useSidePanelCountsStore } from "../../stores/sidePanelCounts";
 import { useActivityStore } from "../../stores/activity";
-import { ArrowDownIcon, ArrowUpIcon, CheckIcon, GearIcon, HexagonIcon, RefreshIcon, SearchIcon, TagIcon } from "../common/icons/Icon";
-import { ArrowLeftIcon, PlusIcon } from "../common/icons/Icon";
+import { CheckIcon, GearIcon, HexagonIcon, RefreshIcon, SearchIcon } from "../common/icons/Icon";
+import { PlusIcon } from "../common/icons/Icon";
 import { ErrorNote } from "../common/ErrorNote";
 import { MOBILE_ACCESS_KEY, MOBILE_DEVICES_KEY, MOBILE_HOST_KEY } from "../../lib/brand";
 import { MobileAccessPicker, HOST_REACH_KEY, phoneReachHost, phoneReachLabel } from "../mobile/MobileAccessPicker";
@@ -79,22 +63,9 @@ import { isHostPinned } from "../../lib/projectTabHost";
 import { setBarSolo, useBarHidden } from "../../lib/projects/barHidden";
 import { useBoxSliceStore } from "../../stores/boxSlice";
 import { phoneReach, usePairedPhones } from "../mobile/usePairedPhones";
-import { usePaneSleepHold } from "../../lib/sleepWhenHidden";
 import { useTabArchive } from "../../stores/tabArchive";
 import { TabArchiveList } from "../tabs/TabArchiveList";
 import { isServerClient } from "../../lib/transport/linkState";
-
-/** Git view re-read cadence: nothing watches the repo while that view shows. */
-const GIT_VIEW_POLL_MS = 5_000;
-
-/** Whether an `fs-change` payload (the watched folder, as `FileTree` asked
- *  for it) lies in `dir`. A payload that is not a string is not filtered. */
-function fsChangeIsUnder(payload: unknown, dir: string): boolean {
-  if (typeof payload !== "string") return true;
-  if (payload === dir) return true;
-  const base = dir.replace(/[/\\]+$/, "");
-  return payload.startsWith(`${base}/`) || payload.startsWith(`${base}\\`);
-}
 
 type View = FilesPanelView;
 
@@ -381,33 +352,6 @@ function ProjectFilesViewBody({
     }
   };
 
-  // Seeded from the last snapshot of this repo so a reveal (the whole view is
-  // unmounted by the `panelsHidden` toggle) shows the action bar populated on
-  // the first frame instead of an empty one that fills in a `git status` later.
-  // Keyed by `projectDir`, which is what `effectiveGitRoot` is until nested-repo
-  // detection says otherwise — and that detection refreshes the bar itself.
-  const [gitStatus, setGitStatus] = useState<GitStatus | null>(
-    () => readGitBarSnapshot(projectDir)?.status ?? null,
-  );
-  const [unpushedCommits, setUnpushedCommits] = useState<string[]>(
-    () => readGitBarSnapshot(projectDir)?.unpushed ?? [],
-  );
-  const [publishContext, setPublishContext] = useState<string | null>(null);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [receipt, setReceipt] = useState<{ context: string; text: string } | null>(null);
-  const [gitBusy, setGitBusy] = useState(false);
-  // An open commit box (its message may be the user's own text) or a git verb
-  // in flight keeps a sleepable Files (Project) pane awake: a sleeping pane is
-  // unmounted, which would drop both (performance plan §5.3). No-op outside a
-  // pane (the side panel).
-  const [gitWorktree, setGitWorktree] = useState<{ root: string; selection: GitWorktreeSelection | null } | null>(null);
-  // Bumped by the Pull button: GitHistory owns the pull preview it opens.
-  const [pullRequest, setPullRequest] = useState(0);
-  const [gitRecovery, setGitRecovery] = useState<string | null>(null);
-  const [gitError, setGitError] = useState<string | null>(null);
-  // Why the last `git status` read failed (no git, a refused or damaged repo):
-  // the bar hides without a reading, and this says why in its place.
-  const [gitReadError, setGitReadError] = useState<string | null>(null);
   // Whether the project is missing scaffold files — drives the "no scaffold"
   // type tag shown beside its name, mirroring ProjectPill's hover tags.
   const [scaffoldMissing, setScaffoldMissing] = useState(false);
@@ -416,15 +360,6 @@ function ProjectFilesViewBody({
   // The "local only" tag opens the project's Agent privacy switch.
   const [showAgentPrivacy, setShowAgentPrivacy] = useState(false);
   const [scaffoldProbe, setScaffoldProbe] = useState(0);
-  // Nested-repo detection: when the browsed folder lives in a git repo distinct
-  // from the project's own repo, `nestedRoot` holds that repo's root and the git
-  // section re-roots at it. `preferProjectRepo` is the manual toggle override
-  // back to the project repo.
-  const [nestedRoot, setNestedRoot] = useState<string | null>(null);
-  const [preferProjectRepo, setPreferProjectRepo] = useState(false);
-  const commitRef = useRef<HTMLTextAreaElement>(null);
-  const barScheduler = useRef<CoalescedRun | null>(null);
-
   const localFile = project?.local_file;
   // Remote git/endings probes dispatch over SSH/SFTP via SYNCHRONOUS Tauri
   // commands (run on the main thread). Calling them while the pool is down blocks
@@ -435,128 +370,8 @@ function ProjectFilesViewBody({
   // shared with the side panel, so both views hide the same files.
   const filters = useProjectFileFilters({ localFile, projectDir, remoteBlocked, scanEndings: showSettings });
 
-  const runRefreshGit = async (dir: string): Promise<void> => {
-    const context = gitContextKey;
-    const worktreeArgs = gitWorktreeArgs(selectedGitWorktree);
-    let readError: string | null = null;
-    const wantExchange = view === "git";
-    const readUnpushed = () =>
-      invoke<string[]>("git_unpushed_commits", { projectDir: dir, ...worktreeArgs }).catch(() => null);
-    // Outside the Git view the status carries no branch exchange, so the
-    // unpushed list is always needed: ask for both at once instead of one
-    // after the other (every project switch waits on this pair for its bar).
-    const unpushedEarly = wantExchange ? null : readUnpushed();
-    const status = await invoke<GitStatus>("git_status", {
-      projectDir: dir, ...worktreeArgs, branchExchange: wantExchange,
-    }).catch((e: unknown) => {
-      readError = String(e);
-      return null;
-    });
-    const branch = status?.branch_exchange;
-    // The previous binary still serves the bar while a backend rebuild is pending.
-    const unpushed = branch ? null : await (unpushedEarly ?? readUnpushed());
-    if (context !== gitContextKeyRef.current) return;
-    setGitStatus(status);
-    setGitReadError(readError);
-    if (unpushed) setUnpushedCommits(unpushed);
-    if (!selectedGitWorktree && (branch || unpushed)) {
-      writeGitBarSnapshot(dir, { status, unpushed: unpushed ?? [] });
-    }
-    // Nested repositories and worktrees have their own counts.
-    if (active && projectId && status && !onNestedRepo && !selectedGitWorktree) {
-      const count = branch?.state === "branch"
-        ? branch.ahead ?? Math.max(0, ...branch.destinations.map((dest) => dest.ahead))
-        : unpushed?.length ?? 0;
-      const level = gitDirtyState(status, count);
-      if ((branch && branch.state !== "error") || unpushed || level !== "clean") {
-        useGitDirtyStore.getState().set(projectId, level);
-      }
-    }
-  };
-
-  // Debounced entry point (Eff #9): bursts of git-affecting actions (add →
-  // commit → push, or rapid fs changes) coalesce into a single refresh instead
-  // of spawning a fresh trio of subprocesses per call.
-  const refreshGit = (dir: string) => {
-    if (dir === effectiveGitRoot && gitContextKey === gitContextKeyRef.current) barScheduler.current?.request();
-  };
-
-  // Detect a nested git repo: if the folder currently browsed in the file tree
-  // lives inside a git repo distinct from the project's own repo, re-root the
-  // git section at it (auto-switch). Local projects only — the backend returns
-  // null for remote ones, so `nestedRoot` stays null and behavior is unchanged.
-  useEffect(() => {
-    // At the project's own root the browsed folder IS the project folder: both
-    // lookups would return the same repo, so there is nothing nested to find.
-    if (!projectDir || project?.remote || !folder) {
-      setNestedRoot(null);
-      return;
-    }
-    // A hidden view keeps what it knew and asks again when shown.
-    if (!active) return;
-    let cancelled = false;
-    void Promise.all([
-      invoke<string | null>("git_repo_root", { projectDir, relPath: "" }).catch(() => null),
-      invoke<string | null>("git_repo_root", { projectDir, relPath: folder }).catch(() => null),
-    ]).then(([projRoot, folderRoot]) => {
-      if (cancelled) return;
-      const norm = (p: string | null) => (p ? p.replace(/[/\\]+$/, "") : null);
-      const pr = norm(projRoot);
-      const fr = norm(folderRoot);
-      setNestedRoot(fr && fr !== pr ? fr : null);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [projectDir, folder, project?.remote, active]);
-
-  // Default to auto-switch: reset the manual override on a project switch or
-  // whenever we leave the nested repo, so entering one always shows it first.
-  useEffect(() => {
-    setPreferProjectRepo(false);
-  }, [projectId]);
-  useEffect(() => {
-    if (!nestedRoot) setPreferProjectRepo(false);
-  }, [nestedRoot]);
-
-  // The repo root the whole git section (status, commit, push, history) operates
-  // on: the nested repo when detected and not overridden, else the project repo.
-  const effectiveGitRoot = nestedRoot && !preferProjectRepo ? nestedRoot : projectDir;
-  const onNestedRepo = !!nestedRoot && effectiveGitRoot !== projectDir;
-  const selectedGitWorktree = view === "git" && gitWorktree?.root === effectiveGitRoot ? gitWorktree.selection : null;
-  const gitContextKey = JSON.stringify([effectiveGitRoot, selectedGitWorktree?.site ?? "host", selectedGitWorktree?.path ?? ""]);
-  const gitContextKeyRef = useRef(gitContextKey);
-  gitContextKeyRef.current = gitContextKey;
-  const currentBarRead = useRef(runRefreshGit);
-  currentBarRead.current = runRefreshGit;
-  useEffect(() => {
-    if (!active || !effectiveGitRoot || remoteBlocked) return;
-    const scheduler = coalescedRun(() => currentBarRead.current(effectiveGitRoot), 120);
-    barScheduler.current = scheduler;
-    return () => { scheduler.cancel(); barScheduler.current = null; };
-  }, [active, effectiveGitRoot, gitContextKey, remoteBlocked]);
-  const commitMsg = drafts[gitContextKey] ?? null;
-  const setCommitMsg = (msg: string | null) => setDrafts((previous) => {
-    const next = { ...previous };
-    if (msg === null) delete next[gitContextKey];
-    else next[gitContextKey] = msg;
-    return next;
-  });
-  const setGitReceipt = (text: string) => setReceipt({ context: gitContextKey, text });
-  usePaneSleepHold(commitMsg !== null || gitBusy);
-  const onGitWorktreeChanged = useCallback((selection: GitWorktreeSelection | null) => {
-    setGitWorktree({ root: effectiveGitRoot, selection });
-  }, [effectiveGitRoot]);
-  const previousGitContext = useRef(gitContextKey);
-  useEffect(() => {
-    if (previousGitContext.current === gitContextKey) return;
-    previousGitContext.current = gitContextKey;
-    setGitError(null);
-    setGitReadError(null);
-    setGitRecovery(null);
-    setGitStatus(null);
-    setUnpushedCommits([]);
-  }, [gitContextKey]);
+  const git = useProjectGitBar({ projectId, project, projectDir, folder, view, active, remoteBlocked });
+  const { effectiveGitRoot, refreshGit } = git;
 
   const diverged = useProjectDiverged({ t, projectId, project, projectDir, active, view });
   const { syncMap, orangeFiles, newLocalFiles } = diverged;
@@ -692,77 +507,7 @@ function ProjectFilesViewBody({
     }
   }, [active, projectId]);
 
-  useEffect(() => {
-    if (active && effectiveGitRoot && !remoteBlocked) {
-      refreshGit(effectiveGitRoot);
-    } else if (!effectiveGitRoot || remoteBlocked) {
-      // No repo to describe, or a remote pool that can't be asked — those are
-      // real "we don't know" states, so the bar clears. Merely going inactive is
-      // not: the counts stay put so the next reveal has something to show, and
-      // the branch above refreshes them the moment it comes back.
-      setGitStatus(null);
-      setGitReadError(null);
-      setUnpushedCommits([]);
-    }
-  }, [active, effectiveGitRoot, remoteBlocked, gitContextKey]);
-
-  // The counts are one `git status` reading; nothing above re-reads them when
-  // the repo moves under the view (an agent's or a terminal's add/commit/
-  // checkout), so a bar read mid-edit went on offering "Add 163" after the
-  // tree was clean. Follow the file tree's `fs-change` (its watch covers the
-  // repo's index/HEAD/refs, `fs_watch.rs`), and in the Git view — which mounts
-  // no tree, and must not steal the backend's single watch slot from one shown
-  // elsewhere — re-read on entry and on a slow poll while it is on screen.
-  //
-  // The full reading follows `fs-change` only while the Git view — the bar —
-  // is on screen, at most once a second and never twice at once
-  // (`coalescedRun`). Elsewhere the event refreshes the project's pill dot (one
-  // spawn, shared with the switcher, `stores/gitDirty`), which is what the Git
-  // button's flag then shows; the full counts are re-read on show and on
-  // entering the Git view (a scope with no project keeps the coalesced full
-  // reading). Only events for this project's own tree count.
-  const gitViewFullRef = useRef<CoalescedRun | null>(null);
-  useEffect(() => {
-    if (!active || !effectiveGitRoot || remoteBlocked) return;
-    const root = effectiveGitRoot;
-    const local = !project?.remote;
-    const inGitView = view === "git";
-    const full = coalescedRun(() => barScheduler.current?.request(), GIT_WATCH_COALESCE_MS);
-    const dotProject = projectId;
-    const dot =
-      !inGitView && dotProject && projectDir
-        ? coalescedRun(() => useGitDirtyStore.getState().refresh(dotProject, projectDir), GIT_WATCH_COALESCE_MS)
-        : null;
-    const unlisten = local
-      ? subscribeTauri(() => listen<string>("fs-change", (event) => {
-          if (projectDir && !fsChangeIsUnder(event?.payload, projectDir)) return;
-          // No project to hang a dot on (the root scope): the counts, coalesced.
-          (inGitView || !dot ? full : dot).request();
-        }))
-      : null;
-    if (inGitView) {
-      refreshGit(root);
-      // The backstop poll below asks this coalesced reading.
-      if (local) gitViewFullRef.current = full;
-    }
-    return () => {
-      unlisten?.();
-      full.cancel();
-      dot?.cancel();
-      if (gitViewFullRef.current === full) gitViewFullRef.current = null;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, effectiveGitRoot, remoteBlocked, project?.remote, view, gitContextKey, projectId, projectDir]);
-
-  // The Git view's backstop for what `fs-change` misses (a commit made outside,
-  // `.git` internals): every GIT_VIEW_POLL_MS while the Git view of a local
-  // project shows and the window is in front (`usePoll`), through the effect's
-  // coalesced full reading.
-  const requestGitView = useCallback(() => gitViewFullRef.current?.request(), []);
-  usePoll(requestGitView, GIT_VIEW_POLL_MS, {
-    enabled: active && view === "git" && !!effectiveGitRoot && !remoteBlocked && !project?.remote,
-    immediate: false,
-  });
+  useProjectGitFollow(git, { projectId, project, projectDir, view, active, remoteBlocked });
 
   // The gear dialog belongs to the project it was opened on; a project switch
   // reloads the filters under it, so close it rather than let it re-target.
@@ -770,298 +515,10 @@ function ProjectFilesViewBody({
     setShowSettings(false);
   }, [localFile, projectDir]);
 
-  const handleAdd = async () => {
-    if (!effectiveGitRoot) return;
-    setGitBusy(true);
-    setGitError(null);
-    try {
-      await invoke("git_add_all", { projectDir: effectiveGitRoot, ...gitWorktreeArgs(selectedGitWorktree) });
-      refreshGit(effectiveGitRoot);
-    } catch (e) {
-      if (gitContextKey === gitContextKeyRef.current) setGitError(String(e));
-    } finally {
-      setGitBusy(false);
-    }
-  };
-
-  const handleCommitOpen = async () => {
-    if (!effectiveGitRoot) return;
-    setGitBusy(true);
-    setGitError(null);
-    try {
-      const msg = await invoke<string>("git_generate_commit_message", { projectDir: effectiveGitRoot, ...gitWorktreeArgs(selectedGitWorktree) });
-      setCommitMsg(msg);
-      setTimeout(() => { if (gitContextKey === gitContextKeyRef.current) commitRef.current?.focus(); }, 50);
-    } catch (e) {
-      if (gitContextKey === gitContextKeyRef.current) setGitError(String(e));
-    } finally {
-      setGitBusy(false);
-    }
-  };
-
-  const handleCommitConfirm = async () => {
-    if (!effectiveGitRoot || commitMsg === null) return;
-    setGitBusy(true);
-    setGitError(null);
-    try {
-      const summary = await invokeTrusted<string>("git_commit", { projectDir: effectiveGitRoot, ...gitWorktreeArgs(selectedGitWorktree), message: commitMsg });
-      setGitReceipt(summary || t("gitChangeTree.committed"));
-      setCommitMsg(null);
-      refreshGit(effectiveGitRoot);
-    } catch (e) {
-      if (gitContextKey === gitContextKeyRef.current) setGitError(String(e));
-    } finally {
-      setGitBusy(false);
-    }
-  };
-
-  const exchange = gitStatus?.branch_exchange;
-  const networkBranch = exchange?.state === "branch" ? exchange : null;
-  const destinations = networkBranch?.destinations.filter((dest) =>
-    dest.action !== "push" || dest.ahead > 0) ?? [];
-  const networkAhead = networkBranch
-    ? Math.max(networkBranch.ahead ?? 0, ...networkBranch.destinations.map((dest) => dest.ahead))
-    : exchange ? 0 : unpushedCommits.length;
-  const comparisonTracking = destinations.length === 1 && destinations[0].ahead > 0
-    ? destinations[0].tracking ?? undefined
-    : undefined;
-  const canReviewOutgoing = exchange ? !!comparisonTracking : networkAhead > 0;
-  const networkBehind = networkBranch ? networkBranch.behind ?? 0 : exchange ? 0 : gitStatus?.behind ?? 0;
-  const canPublishRepo = exchange?.state === "no_remote" && project && projectId &&
-    !onNestedRepo && !selectedGitWorktree;
-  // The Git footer's actions, and the one of them that is the view's primary:
-  // the next step a change has to take (commit what is staged, push what is
-  // committed, add what is changed), then pull, then release.
-  const gitCanAdd = !!gitStatus && gitStatus.unstaged + gitStatus.untracked > 0;
-  const gitCanCommit = !!gitStatus && gitStatus.staged > 0;
-  const gitCanPush = (!exchange && networkAhead > 0) || destinations.length > 0;
-  const gitCanPull = networkBehind > 0;
-  // Release: only once everything is pushed and nothing is incoming, on a
-  // local project's own repo, and not when the tip already carries a tag.
-  const gitCanRelease = !!gitStatus && !onNestedRepo && !project?.remote && gitStatus.has_remote && !gitStatus.head_tagged &&
-    networkAhead === 0 && networkBehind === 0 && (!exchange || (!!networkBranch && destinations.length === 0 && !!networkBranch.upstream));
-  const gitPrimary = gitCanCommit ? "commit" : gitCanPush ? "push" : gitCanAdd ? "add" : gitCanPull ? "pull" : gitCanRelease ? "release" : null;
-  // One solid primary (the next step); the other actions are quiet.
-  const gitBtn = (action: NonNullable<typeof gitPrimary>) => gitPrimary === action ? "settings-btn sm primary git-action-btn" : "btn-quiet git-action-btn";
-  // "Nothing to commit …" above the history, only once the status is known
-  // and names an upstream to compare with.
-  const gitCleanNote = gitStatus?.is_repo && networkBranch?.upstream
-    && gitStatus.unstaged + gitStatus.untracked + gitStatus.staged === 0
-    ? networkAhead > 0
-      ? t(networkAhead === 1 ? "projectFilesView.gitCleanAheadOne" : "projectFilesView.gitCleanAheadMany", { count: networkAhead, upstream: networkBranch.upstream })
-      : networkBehind === 0
-        ? t("projectFilesView.gitCleanInStep", { upstream: networkBranch.upstream })
-        : null
-    : null;
-  // The inline change lists re-read whenever the status they summarise moves.
-  const gitChangesKey = JSON.stringify([gitStatus, unpushedCommits]);
-  const actionLabel = (dest: GitBranchDestination) => {
-    const destination = `${dest.remote}/${dest.branch}`;
-    if (dest.action === "publish") return t("projectFilesView.publishBranchTo", { destination });
-    if (dest.action === "track") return t("projectFilesView.trackBranchTo", { destination });
-    return t("projectFilesView.pushBranchTo", { count: dest.ahead, destination });
-  };
-
-  const handlePush = async () => {
-    if (!effectiveGitRoot) return;
-    const context = gitContextKey;
-    const branch = networkBranch;
-    let destination = destinations[0];
-    setGitBusy(true);
-    setGitError(null);
-    try {
-      if (destinations.length > 1) {
-        const choice = await chooseOption({
-          title: t("projectFilesView.choosePushTarget"),
-          body: t("projectFilesView.choosePushTargetBody", { branch: branch?.branch ?? "" }),
-          options: destinations.map((dest, index) => ({ id: String(index), label: actionLabel(dest) })),
-          untested: "gitBranchExchange",
-        });
-        if (choice === null) return;
-        destination = destinations[Number(choice)];
-      }
-      if (branch && !destination) return;
-      if (branch && destination && destination.action !== "push" && destinations.length === 1) {
-        const action = actionLabel(destination);
-        const approved = await confirmAction({
-          title: action,
-          body: destination.action === "publish"
-            ? t("projectFilesView.publishBranchBody", { branch: branch.branch, checkout: branch.checkout })
-            : t("projectFilesView.trackBranchBody", { ahead: destination.ahead, behind: destination.behind }),
-          confirmLabel: action,
-        });
-        if (!approved) return;
-      }
-      if (context !== gitContextKeyRef.current) return;
-      const output = await invokeTrusted<string>("git_push", {
-        projectDir: effectiveGitRoot,
-        ...gitWorktreeArgs(selectedGitWorktree),
-        projectId: onNestedRepo ? null : projectId ?? null,
-        ...(branch && destination ? {
-          branchAction: {
-            kind: destination.action,
-            branch: branch.branch,
-            head: branch.head,
-            checkout: branch.checkout,
-            remote: destination.remote,
-            remote_branch: destination.branch,
-          },
-        } : {}),
-      });
-      if (context !== gitContextKeyRef.current) return;
-      if (destination) {
-        const ref = `${destination.remote}/${destination.branch}`;
-        setGitReceipt(t(destination.action === "track" ? "projectFilesView.trackedBranch" : "projectFilesView.pushedBranch", { destination: ref }));
-      } else if (output) {
-        setGitReceipt(output);
-      }
-      refreshGit(effectiveGitRoot);
-    } catch (e) {
-      if (context !== gitContextKeyRef.current) return;
-      const error = String(e);
-      if (/non-fast-forward|fetch first|stale info/i.test(error)) {
-        setGitError(t("projectFilesView.pushRejected", { error }));
-        setGitRecovery(destination?.remote ?? "");
-      } else if (/timed out|timeout|connection.*(?:closed|reset)|broken pipe|unexpected disconnect|hung up|RPC failed|SSH session/i.test(error)) {
-        setGitError(t("projectFilesView.pushUncertain", { error }));
-        setGitRecovery(destination?.remote ?? "");
-      } else {
-        setGitError(error);
-      }
-    } finally {
-      setGitBusy(false);
-    }
-  };
-
-  const handlePushRecovery = async () => {
-    if (!effectiveGitRoot || gitRecovery === null) return;
-    const context = gitContextKey;
-    setGitBusy(true);
-    try {
-      const destination = networkBranch?.destinations.find((dest) => dest.remote === gitRecovery);
-      if (networkBranch && destination) {
-        await invokeTrusted("git_push", {
-          projectDir: effectiveGitRoot,
-          ...gitWorktreeArgs(selectedGitWorktree),
-          projectId: onNestedRepo ? null : projectId ?? null,
-          branchAction: {
-            kind: destination.action,
-            branch: networkBranch.branch,
-            head: networkBranch.head,
-            checkout: networkBranch.checkout,
-            remote: destination.remote,
-            remote_branch: destination.branch,
-            check_remote: true,
-          },
-        });
-      } else {
-        await invokeTrusted("git_fetch", {
-          projectDir: effectiveGitRoot,
-          ...gitWorktreeArgs(selectedGitWorktree),
-          projectId: onNestedRepo ? null : projectId ?? null,
-        });
-      }
-      if (context !== gitContextKeyRef.current) return;
-      setGitRecovery(null);
-      setGitError(null);
-      await runRefreshGit(effectiveGitRoot);
-      if (context === gitContextKeyRef.current && networkBranch?.upstream === `${destination?.remote}/${destination?.branch}`) {
-        setPullRequest((n) => n + 1);
-      }
-    } catch (e) {
-      if (context === gitContextKeyRef.current) setGitError(String(e));
-    } finally {
-      setGitBusy(false);
-    }
-  };
-
-  const handleCreateBranch = async () => {
-    if (!effectiveGitRoot) return;
-    const context = gitContextKey;
-    const branch = await promptText({
-      title: t("projectFilesView.createBranch"),
-      label: t("gitHistory.branchLabel"),
-      validate: (value) => value.trim() ? null : t("projectFilesView.enterBranch"),
-    }, async (value) => {
-      if (context !== gitContextKeyRef.current) return;
-      await invoke("git_checkout", {
-        projectDir: effectiveGitRoot,
-        ...gitWorktreeArgs(selectedGitWorktree),
-        target: value.trim(),
-        createBranch: true,
-      });
-    });
-    if (branch !== null && context === gitContextKeyRef.current) refreshGit(effectiveGitRoot);
-  };
-
-  // Release: tag the branch's pushed tip and push only that tag
-  // (`services::git_release`). The dialog opens on the backend's suggestion;
-  // anything that blocks a release right now (push first, tag exists) is
-  // said instead of offered.
-  const handleRelease = async () => {
-    if (!effectiveGitRoot || onNestedRepo) return;
-    setGitBusy(true);
-    setGitError(null);
-    let preview: GitReleasePreview;
-    try {
-      preview = await invokeTrusted<GitReleasePreview>("git_release_preview", { projectDir: effectiveGitRoot, ...gitWorktreeArgs(selectedGitWorktree), projectId: projectId ?? null });
-    } catch (e) {
-      setGitError(String(e));
-      setGitBusy(false);
-      return;
-    }
-    setGitBusy(false);
-    if (preview.problem && preview.category !== "tag_exists") {
-      await showMessage({ title: t("projectFilesView.releaseBlockedTitle"), body: preview.problem, error: true });
-      return;
-    }
-    let done = "";
-    const tag = await promptText({
-      title: <>{t("projectFilesView.releaseDialogTitle")} <UntestedTag id="gitRelease" /></>,
-      body: [
-        t("projectFilesView.releaseBody", {
-          sha: preview.head?.slice(0, 7) ?? "",
-          subject: preview.subject?.replace(/^\S+\s/, "") ?? "",
-          branch: preview.branch ?? "",
-          url: preview.url ?? "",
-        }),
-        preview.source ? t("projectFilesView.releaseSource", { file: preview.source }) : t("projectFilesView.releaseCounted"),
-        preview.problem ?? "",
-      ].filter(Boolean).join("\n\n"),
-      label: t("projectFilesView.releaseLabel"),
-      initial: preview.suggested,
-      confirmLabel: t("projectFilesView.releaseConfirm"),
-      validate: (value) => (/^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/.test(value.trim()) ? null : t("projectFilesView.releaseInvalid")),
-    }, async (value) => {
-      done = await invokeTrusted<string>("git_release_tag", { projectDir: effectiveGitRoot, ...gitWorktreeArgs(selectedGitWorktree), projectId: projectId ?? null, tag: value.trim() });
-    });
-    if (tag !== null && done) {
-      refreshGit(effectiveGitRoot);
-      await showMessage({ title: t("projectFilesView.releaseDoneTitle"), body: done });
-    }
-  };
-
-  // Keep pending Git work visible from the Files view without keeping the
-  // action controls in a separate header row. The colour matches the next
-  // actionable step: add, then commit, then push.
-  //
-  // Outside the Git view the counts are only read on show, so the flag follows
-  // the project's pill dot instead, which the `.git` watcher keeps current
-  // (above); a nested repo, a remote project or no dot reading yet falls back
-  // to the last counts.
-  const dotLevel = useGitDirtyStore((s) => (projectId ? s.byId[projectId] : undefined));
-  const dotFlag = view !== "git" && !onNestedRepo && !project?.remote && !activeBox ? dotFlagColor(dotLevel) : undefined;
-  const gitPendingColor = dotFlag !== undefined
-    ? dotFlag
-    : !gitStatus?.is_repo
-    ? null
-    : gitStatus.unstaged + gitStatus.untracked > 0
-      ? GIT_STATE_COLOR.modified
-      : gitStatus.staged > 0
-        ? GIT_STATE_COLOR.staged
-        : networkAhead > 0 || destinations.some((dest) => dest.action === "publish")
-          ? GIT_STATE_COLOR.unpushed
-          : null;
+  const gitActions = useProjectGitActions(git, {
+    t, projectId, project, view, activeBox, promptText, confirmAction, chooseOption, showMessage,
+  });
+  const { gitPendingColor } = gitActions;
 
   // The header's tags. With a host tag (SSH) on the row, the Git tag goes and
   // the provider tag shortens to the provider's name, so the project name is
@@ -1543,204 +1000,18 @@ function ProjectFilesViewBody({
       </FloatingBanners>
 
       {view === "git" && (
-        <>
-        <div className="side-panel-scroll" style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, overflowY: "auto" }}>
-          {nestedRoot && (
-            <div className="nested-repo-toggle" role="group" aria-label={t("projectFilesView.gitRepositoryAriaLabel")}>
-              <button
-                type="button"
-                className={`nested-repo-pill${!onNestedRepo ? " active" : ""}`}
-                title={projectDir}
-                onClick={() => setPreferProjectRepo(true)}
-              >
-                {project?.name || t("projectFilesView.projectFallback")}
-              </button>
-              <button
-                type="button"
-                className={`nested-repo-pill${onNestedRepo ? " active" : ""}`}
-                title={nestedRoot}
-                onClick={() => setPreferProjectRepo(false)}
-              >
-                {basename(nestedRoot) || nestedRoot}
-              </button>
-            </div>
-          )}
-          <GitHistory
-            projectDir={effectiveGitRoot}
-            projectId={onNestedRepo ? undefined : project?.remote ? projectId ?? undefined : undefined}
-            remote={!onNestedRepo && !!project?.remote}
-            hostPinned={hostPinned}
-            site={source === "local" ? "mirror" : "host"}
-            authProjectId={onNestedRepo ? undefined : projectId ?? undefined}
-            onChanged={() => effectiveGitRoot && refreshGit(effectiveGitRoot)}
-            onWorktreeChanged={onGitWorktreeChanged}
-            actionsBusy={gitBusy || commitMsg !== null}
-            selectionBusy={gitBusy}
-            connected={active && !remoteBlocked}
-            pullRequest={pullRequest}
-            upstream={networkBranch && (networkBranch.ahead !== null || networkBranch.behind !== null)
-              ? {
-                  destination: networkBranch.upstream ?? networkBranch.branch,
-                  ahead: networkBranch.ahead ?? 0,
-                  behind: networkBranch.behind ?? 0,
-                }
-              : undefined}
-            titleFlag={gitPendingColor}
-            cleanNote={gitCleanNote}
-            // The files behind Add / Commit / Push, inline above the history
-            // (they were popovers off the footer's carets until 2026-11-22).
-            // Read only while the repo is reachable: a remote read over a dead
-            // session would hang.
-            changes={!activeBox && gitStatus?.is_repo && projectDir && active && !remoteBlocked && (
-              <div className="git-change-groups">
-                {gitCanAdd && (
-                  <GitChangeGroup key={gitContextKey + "unstaged"} contextKey={gitContextKey} title={t("gitChangeTree.groupUnstaged")}
-                    meta={String(gitStatus.unstaged + gitStatus.untracked)}
-                    projectDir={effectiveGitRoot} worktree={selectedGitWorktree} scope="unstaged" refreshKey={gitChangesKey}
-                    disabled={gitBusy || commitMsg !== null} onBusy={setGitBusy} onChanged={() => refreshGit(effectiveGitRoot)} />
-                )}
-                {gitCanCommit && (
-                  <GitChangeGroup key={gitContextKey + "staged"} contextKey={gitContextKey} title={t("gitChangeTree.groupStaged")}
-                    meta={String(gitStatus.staged)}
-                    projectDir={effectiveGitRoot} worktree={selectedGitWorktree} scope="staged" refreshKey={gitChangesKey}
-                    disabled={gitBusy || commitMsg !== null} onBusy={setGitBusy} onChanged={() => refreshGit(effectiveGitRoot)} />
-                )}
-                {gitCanPush && canReviewOutgoing && (
-                  <GitChangeGroup key={gitContextKey + "unpushed"} contextKey={gitContextKey}
-                    title={networkBranch?.upstream
-                      ? t("gitChangeTree.groupOutgoingTo", { destination: networkBranch.upstream })
-                      : t("gitChangeTree.groupOutgoing")}
-                    meta={networkAhead > 0 ? t(networkAhead === 1 ? "gitChangeTree.commitsOne" : "gitChangeTree.commitsMany", { count: networkAhead }) : undefined}
-                    projectDir={effectiveGitRoot} worktree={selectedGitWorktree} scope="unpushed" refreshKey={gitChangesKey}
-                    comparisonCheckout={networkBranch?.checkout} comparisonHead={networkBranch?.head} comparisonTracking={comparisonTracking}
-                    disabled={gitBusy || commitMsg !== null} onBusy={setGitBusy} onChanged={() => refreshGit(effectiveGitRoot)} />
-                )}
-              </div>
-            )}
-          />
-        </div>
-        {/* Add / Commit / Push live at the FOOT of the panel, below the history
-            they act on — the same place every other "do it" control in the app
-            sits, and out of the scroll area so they stay reachable however far
-            down the log you are. The commit box is rendered above the buttons
-            for that reason too: the footer grows upward, so the confirm stays
-            the bottom-most thing. One of the buttons is the primary
-            (`gitPrimary`); the files each acts on are listed inline above. */}
-        {!activeBox && gitStatus?.is_repo && (
-          <div className="sp-foot git-action-bar">
-            {commitMsg !== null && (
-              <label className="git-commit-card">
-                <span className="git-commit-card-label">{t("projectFilesView.commitMessageLabel")}</span>
-                <textarea
-                  ref={commitRef}
-                  value={commitMsg}
-                  onChange={(e) => setCommitMsg(e.target.value)}
-                  rows={7}
-                  className="git-commit-input"
-                  data-steering-field
-                />
-              </label>
-            )}
-            {commitMsg !== null ? (
-              <>
-                <button className="settings-btn sm primary git-action-btn" data-testid="commit-bar" disabled={gitBusy} onClick={handleCommitConfirm} title={t("projectFilesView.confirmCommitTitle")}>
-                  <CheckIcon /><span className="git-btn-label">{t("projectFilesView.confirm")}</span>
-                </button>
-                <button className="btn-quiet git-action-btn" disabled={gitBusy} onClick={() => setCommitMsg(null)} title={t("projectFilesView.goBackTitle")}>
-                  <ArrowLeftIcon /><span className="git-btn-label">{t("projectFilesView.back")}</span>
-                </button>
-              </>
-            ) : (
-              <>
-                {gitCanAdd && (
-                  <button className={gitBtn("add")} data-testid="add-bar" disabled={gitBusy} onClick={handleAdd} title={t("projectFilesView.stageAllTitle", { count: gitStatus.unstaged + gitStatus.untracked })}>
-                    <PlusIcon /><span className="git-btn-label">{t("projectFilesView.add", { count: gitStatus.unstaged + gitStatus.untracked })}</span>
-                  </button>
-                )}
-                {gitCanCommit && (
-                  <button className={gitBtn("commit")} data-testid="commit-bar" disabled={gitBusy} onClick={handleCommitOpen} title={t("projectFilesView.commitStagedTitle", { count: gitStatus.staged })}>
-                    <CheckIcon /><span className="git-btn-label">{t("projectFilesView.commit", { count: gitStatus.staged })}</span>
-                  </button>
-                )}
-                {exchange?.state === "detached" && (
-                  <button className="settings-btn sm git-action-btn" disabled={gitBusy} onClick={() => void handleCreateBranch()}>
-                    {t("projectFilesView.detachedCreateBranch")} <UntestedTag id="gitBranchExchange" />
-                  </button>
-                )}
-                {exchange?.state === "unborn" && (
-                  <span className="git-branch-status">{t("projectFilesView.unbornBranch", { branch: exchange.branch })}</span>
-                )}
-                {exchange?.state === "no_remote" && !canPublishRepo && (
-                  <span className="git-branch-status">{t("projectFilesView.noRemoteBranch", { branch: exchange.branch })}</span>
-                )}
-                {canPublishRepo && (
-                  <button className="settings-btn sm git-action-btn" disabled={gitBusy} onClick={() => setPublishContext(gitContextKey)}>
-                    {t("pill.publishEllipsis")} <UntestedTag id="gitBranchExchange" />
-                  </button>
-                )}
-                {gitCanPush && (
-                  <button className={gitBtn("push")} data-testid="push-bar" disabled={gitBusy || gitRecovery !== null} onClick={handlePush} title={exchange ? undefined : t(networkAhead === 1 ? "projectFilesView.pushCommitOneTitle" : "projectFilesView.pushCommitManyTitle", { count: networkAhead })}>
-                    <ArrowUpIcon />
-                    <span className="git-btn-label">{destinations.length > 1
-                      ? t("projectFilesView.choosePushTarget")
-                      : destinations[0] ? actionLabel(destinations[0]) : t("projectFilesView.push", { count: networkAhead })}</span>
-                    {exchange && <UntestedTag id="gitBranchExchange" />}
-                  </button>
-                )}
-                {/* The preview it opens is GitHistory's pull panel, above. */}
-                {gitCanPull && (
-                  <button
-                    className={gitBtn("pull")}
-                    disabled={gitBusy}
-                    onClick={() => setPullRequest((n) => n + 1)}
-                    title={t("projectFilesView.pullTitle", { count: networkBehind })}
-                  >
-                    <ArrowDownIcon /><span className="git-btn-label">{t("projectFilesView.pull", { count: networkBehind })}</span>
-                  </button>
-                )}
-                {gitCanRelease && (
-                  <button className={gitBtn("release")} disabled={gitBusy} onClick={() => void handleRelease()} title={t("projectFilesView.releaseTitle")}>
-                    <TagIcon /><span className="git-btn-label">{t("projectFilesView.release")}</span>
-                    <UntestedTag id="gitRelease" />
-                  </button>
-                )}
-              </>
-            )}
-            {exchange?.state === "error" && (
-              <>
-                <ErrorNote className="git-action-error" error={t("projectFilesView.branchComparisonFailed", { error: exchange.error })} />
-                <button className="settings-btn sm git-action-btn" disabled={gitBusy} onClick={() => refreshGit(effectiveGitRoot)}>{t("projectFilesView.retryGitStatus")}</button>
-              </>
-            )}
-            {gitRecovery !== null && (
-              <button className="settings-btn sm git-action-btn" disabled={gitBusy} onClick={() => void handlePushRecovery()}>{t("projectFilesView.fetchPushTarget")}</button>
-            )}
-            {gitError && <ErrorNote className="git-action-error" error={gitError} />}
-            {!gitError && receipt?.context === gitContextKey && <span role="status" className="git-action-receipt">{receipt.text}</span>}
-            {/* An agent's push request for this project (`services::git_push_mcp`):
-                the card that approves or dismisses it, beside the user's own Push. */}
-            {!onNestedRepo && <GitPushProposals projectId={projectId} />}
-          </div>
-        )}
-        {!activeBox && !gitStatus?.is_repo && gitReadError && (
-          <div className="sp-foot git-action-bar">
-            <ErrorNote className="git-action-error" error={t("projectFilesView.gitStatusFailed", { error: gitReadError })} />
-            <button className="settings-btn sm git-action-btn" disabled={gitBusy} onClick={() => refreshGit(effectiveGitRoot)}>{t("projectFilesView.retryGitStatus")}</button>
-          </div>
-        )}
-        {project && projectId && publishContext === gitContextKey && (
-          <PublishWindow
-            project={project}
-            showSource
-            onClose={() => setPublishContext(null)}
-            onPublish={async (provider, visibility, source) => {
-              const result = await useProjectsStore.getState().publishProject(projectId, provider, visibility, source);
-              if (publishContext === gitContextKeyRef.current) refreshGit(effectiveGitRoot);
-              return result;
-            }}
-          />
-        )}
-        </>
+        <GitView
+          git={git}
+          actions={gitActions}
+          projectId={projectId}
+          project={project}
+          projectDir={projectDir}
+          source={source}
+          active={active}
+          activeBox={activeBox}
+          hostPinned={hostPinned}
+          remoteBlocked={remoteBlocked}
+        />
       )}
 
       {view === "orange" && (
