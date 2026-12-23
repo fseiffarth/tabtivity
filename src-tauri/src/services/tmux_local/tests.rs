@@ -608,6 +608,8 @@ fn already_gone_failures_are_not_errors() {
     assert!(kill_failure_is_already_gone("no server running on /tmp/tmux-1000/default"));
     assert!(kill_failure_is_already_gone("error connecting to /tmp/tmux-1000/default (failed to connect to server)"));
     assert!(kill_failure_is_already_gone("server exited unexpectedly"));
+    // A server left without a session answers this to a kill of any name.
+    assert!(kill_failure_is_already_gone("no current target"));
     assert!(!kill_failure_is_already_gone("permission denied"));
     assert!(!kill_failure_is_already_gone(""));
 }

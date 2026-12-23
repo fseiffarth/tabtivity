@@ -69,9 +69,14 @@ pub fn sessions_to_reap<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<Str
 /// which is the desired end state, not an error. A session can exit between
 /// `ls` and `kill-session`, and the server itself goes away with its last one —
 /// a kill that reaches it while it is exiting reads "server exited
-/// unexpectedly" (seen on CI's tmux, 2026-10-02).
+/// unexpectedly" (seen on CI's tmux, 2026-10-02). A server that still answers
+/// but holds no session at all says "no current target" to a kill of any
+/// name (tmux 3.6): that is the moment after the last session ended, which a
+/// kill that reaped the pane's process first can hit (seen under load,
+/// 2026-12-23).
 pub fn kill_failure_is_already_gone(stderr: &str) -> bool {
     stderr.contains("can't find session")
+        || stderr.contains("no current target")
         || stderr.contains("no server running")
         || stderr.contains("failed to connect to server")
         || stderr.contains("server exited unexpectedly")
