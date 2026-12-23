@@ -1,5 +1,6 @@
 use super::brew_service::STOP_UNOWNED_SERVER;
 use super::*;
+use std::net::TcpStream;
 
 /// A restart names Ollama's own programs exactly, never a pattern that could
 /// reach some other process.
