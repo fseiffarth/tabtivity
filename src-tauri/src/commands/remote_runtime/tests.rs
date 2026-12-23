@@ -302,7 +302,7 @@ fn no_backend_path_sets_user_started() {
         }
     }
     assert!(offenders.is_empty(), "{offenders:?}");
-    let headless = include_str!("../../services/mobile_control/headless.rs");
+    let headless = include_str!("../../services/mobile_control/headless/launch.rs");
     assert!(headless.contains("user_started: false"));
     let prep = include_str!("../../services/launch_prep.rs");
     assert!(prep.contains("tunnel::open_for_spawn(&opts.id, opts.local_runtime.as_deref(), opts.user_started, pool).await;"));

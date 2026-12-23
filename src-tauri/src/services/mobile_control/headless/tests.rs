@@ -1,5 +1,7 @@
 use super::*;
 use super::calendar::MOBILE_CALENDAR_EVENTS;
+#[cfg(windows)]
+use super::launch::{HEADLESS_COLS, HEADLESS_ROWS};
 use super::super::protocol::{PromptMutation, ScheduleMutation};
 use crate::schema::agent_prompts::ProjectAgentPromptInput;
 use crate::schema::agent_tasks::{AgentScheduleRule, ScheduledAgentPrompt};
