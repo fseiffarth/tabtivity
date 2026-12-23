@@ -65,7 +65,6 @@
   "src/components/layout/CenterPanel.tsx": 1846,
   "src/components/layout/DetachedCenterPanel.tsx": 2289,
   "src/components/layout/SettingsPanel.tsx": 2553,
-  "src/components/mobile/MobileBridgeHost.tsx": 3745,
   "src/components/models/ModelsHubSections.tsx": 1973,
   "src/components/monitoring/SystemMonitorPane.tsx": 1831,
   "src/components/projects/ProjectDialog.tsx": 2364,
