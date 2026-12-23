@@ -515,6 +515,18 @@ async fn asked_here_by_another(project_id: &str, ask_id: &str, target: &str) -> 
     tokio::task::spawn_blocking(asked).await.unwrap_or(false)
 }
 
+/// The tab-scoped answer and dismiss routes take a question of their own tab
+/// only: one another tab has open, in this process or the window's, is
+/// refused as the object routes refuse it, before anything is forwarded. With
+/// no window to ask, its asks are unknown here; the request then reaches none.
+async fn not_this_tabs(state: &HostState, project_id: &str, tab: &ResolvedTab, ask_id: &str) -> Result<(), ApiRefusal> {
+    let Some(target) = tab.schedule_target_id.as_deref().filter(|id| !id.is_empty()) else { return Ok(()) };
+    let raw_id = project_id.to_string();
+    let asked = markup_objects::open_asks(state, std::slice::from_ref(&raw_id), None).await;
+    let others = asked.get(&raw_id).is_some_and(|asks| asks.iter().any(|ask| ask.id == ask_id && ask.asker.schedule_target_id != target));
+    if others { Err(api_error(StatusCode::CONFLICT, "gone")) } else { Ok(()) }
+}
+
 /// A markup answer or dismissal taken in this process — a server daemon's,
 /// or a desktop's Mobile host with no window open: it holds the asks its tabs
 /// made (`services::markup_mcp`). The window's bridge steps
@@ -740,6 +752,9 @@ pub(super) async fn markup_answer(
         Ok(target) => target,
         Err(error) => return error,
     };
+    if let Err(error) = not_this_tabs(&state, &project_id, &tab, &request.ask_id).await {
+        return error;
+    }
     let request_id = new_request_id();
     let request = DesktopRequest::MarkupAnswer {
         request_id,
@@ -757,7 +772,8 @@ pub(super) async fn markup_answer(
 }
 
 /// `POST /api/v1/tabs/{tab_id}/markup/dismiss` — `{ ask_id }`: **Answer in
-/// chat instead**. The ask closes everywhere; nothing is typed. Idempotent.
+/// chat instead**. The ask closes everywhere; nothing is typed. Idempotent;
+/// `409 gone` for a question another tab has open.
 pub(super) async fn markup_dismiss(
     State(state): State<HostState>,
     headers: HeaderMap,
@@ -779,6 +795,9 @@ pub(super) async fn markup_dismiss(
         Ok(target) => target,
         Err(error) => return error,
     };
+    if let Err(error) = not_this_tabs(&state, &project_id, &tab, &ask_id).await {
+        return error;
+    }
     let request_id = new_request_id();
     let request = DesktopRequest::MarkupDismiss { request_id, project_id, tmux_session: tab.tmux_name.clone(), ask_id };
     match markup_call(&state, request, &tab).await {

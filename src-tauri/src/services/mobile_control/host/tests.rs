@@ -7246,7 +7246,7 @@ async fn markup_questions_cross_as_leaf_names_and_answers_as_indices() {
     ] });
     let desktop = tokio::spawn(async move {
         let mut answered = 0;
-        while answered < 6 {
+        while answered < 9 {
             let (mut stream, _) = listener.accept().await.expect("accept");
             // A reachability probe connects and sends nothing.
             let Ok(request) = admin::read_frame::<DesktopRequest>(&mut stream).await else {
@@ -7254,7 +7254,7 @@ async fn markup_questions_cross_as_leaf_names_and_answers_as_indices() {
             };
             let response: DesktopResponse = match &request {
                 DesktopRequest::MarkupAsks { .. } => serde_json::from_value(json!({ "status": "markup_asks", "projects": window_asks })).expect("asks"),
-                DesktopRequest::MarkupAnswer { .. } if answered == 3 => DesktopResponse::Error { code: "superseded".into(), message: "replaced".into() },
+                DesktopRequest::MarkupAnswer { .. } if answered == 5 => DesktopResponse::Error { code: "superseded".into(), message: "replaced".into() },
                 DesktopRequest::MarkupAnswer { .. } | DesktopRequest::MarkupDismiss { .. } => DesktopResponse::Seen,
                 other => panic!("unexpected request {other:?}"),
             };
@@ -7322,11 +7322,13 @@ async fn markup_questions_cross_as_leaf_names_and_answers_as_indices() {
     assert_eq!(project_ids, &[RAW_PROJECT.to_string()]);
     assert_eq!(markup_id.as_deref(), Some(handle.as_str()), "the view's file goes as its markup's handle");
     assert!(matches!(&seen[1], DesktopRequest::MarkupAsks { markup_id: None, .. }));
-    let DesktopRequest::MarkupAnswer { ask_id, answers, .. } = &seen[2] else { panic!("{:?}", seen[2]) };
+    // Each answer and dismissal is held to the tab's own asks first.
+    assert!(matches!((&seen[2], &seen[4], &seen[6]), (DesktopRequest::MarkupAsks { .. }, DesktopRequest::MarkupAsks { .. }, DesktopRequest::MarkupAsks { .. })));
+    let DesktopRequest::MarkupAnswer { ask_id, answers, .. } = &seen[3] else { panic!("{:?}", seen[3]) };
     assert_eq!(ask_id, ask);
     assert_eq!(answers[1].options, vec![0, 2]);
     assert_eq!(answers[1].other.as_deref(), Some("both"));
-    assert!(matches!(&seen[4], DesktopRequest::MarkupDismiss { .. }));
+    assert!(matches!(&seen[7], DesktopRequest::MarkupDismiss { .. }));
 }
 
 /// A server daemon has no window: it serves the markup lane itself, so
@@ -7467,6 +7469,71 @@ async fn a_server_daemon_dismisses_a_markup_question_through_its_own_tab_only() 
     assert!(matches!(markup_call(&state, dismiss.clone(), &asking).await, Ok(DesktopResponse::Seen)));
     assert!(!open(), "its own tab closed it");
     assert!(matches!(markup_call(&state, dismiss, &named).await, Ok(DesktopResponse::Seen)), "a closed question is dismissed already");
+}
+
+/// The tab-scoped answer and dismiss routes take a question of the tab in the
+/// URL only, whichever process holds it: another tab's is `409 gone` before
+/// the window is asked to act (an older window does not check), or with no
+/// window at all, and it stays open.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_tab_routes_take_that_tabs_own_markup_questions_only() {
+    let host = Fixture::with_project();
+    bind_schedule_target_as(&host, "tgt-own-questions");
+    let cookie = host.pair_device(&signing_key(76)).await.0;
+    let (_, tab_id) = project_and_tab(&host, &cookie).await;
+    std::fs::write(host.root.join("draft.pdf"), b"%PDF-1.4\n%%EOF\n").unwrap();
+    let questions = json!([{ "question": "Which word?", "options": [{ "label": "lead" }, { "label": "lede" }] }]);
+    let theirs = crate::services::markup_mcp::test_open_ask("routes-other-tab", RAW_PROJECT, "tgt-other-questions", &host.state.config.state_dir, &host.root, "draft.pdf", questions);
+    let post = |verb: &str, ask: &str| {
+        let body = if verb == "answer" { json!({ "ask_id": ask, "answers": [{ "options": [1] }] }) } else { json!({ "ask_id": ask }) };
+        request_as("POST", &format!("/api/v1/tabs/{tab_id}/markup/{verb}"), &cookie, Some(body))
+    };
+    let still_open = || crate::services::markup_mcp::list_project(RAW_PROJECT).iter().any(|a| a.id == theirs);
+    for verb in ["answer", "dismiss"] {
+        let (status, _, body) = host.send(post(verb, &theirs)).await;
+        assert_eq!((status, json(&body)["error"].clone()), (StatusCode::CONFLICT, json!("gone")), "no window, {verb}: {body}");
+        assert!(still_open(), "{verb}");
+    }
+
+    // A window that acts on whatever it is sent, and holds two questions.
+    let (window_theirs, window_own) = ("ask-00000000000000bb", "ask-00000000000000cc");
+    let listener = tokio::net::UnixListener::bind(host.state.config.control_dir.join("desktop-control.sock")).expect("bind");
+    let acted: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = acted.clone();
+    let desktop = tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let Ok(request) = admin::read_frame::<DesktopRequest>(&mut stream).await else { continue };
+            let response = match request {
+                DesktopRequest::MarkupAsks { .. } => serde_json::from_value(json!({ "status": "markup_asks", "projects": { RAW_PROJECT: [
+                    { "id": window_theirs, "markup": "mk-0123abcd", "createdAt": "x", "asker": { "scheduleTargetId": "tgt-other-questions-too" }, "questions": [] },
+                    { "id": window_own, "markup": "mk-0123abcd", "createdAt": "x", "asker": { "scheduleTargetId": "tgt-own-questions" }, "questions": [] },
+                ] } }))
+                .expect("asks"),
+                DesktopRequest::MarkupAnswer { ask_id, .. } | DesktopRequest::MarkupDismiss { ask_id, .. } => {
+                    log.lock().unwrap().push(ask_id);
+                    DesktopResponse::Seen
+                }
+                other => panic!("unexpected request {other:?}"),
+            };
+            admin::write_frame(&mut stream, &response).await.expect("answer");
+        }
+    });
+    for ask in [theirs.as_str(), window_theirs] {
+        for verb in ["answer", "dismiss"] {
+            let (status, _, body) = host.send(post(verb, ask)).await;
+            assert_eq!((status, json(&body)["error"].clone()), (StatusCode::CONFLICT, json!("gone")), "{verb} {ask}: {body}");
+        }
+    }
+    assert!(acted.lock().unwrap().is_empty(), "none of those reached the window");
+    assert!(still_open());
+    for verb in ["answer", "dismiss"] {
+        let (status, _, body) = host.send(post(verb, window_own)).await;
+        assert_eq!(status, StatusCode::OK, "{verb}: {body}");
+    }
+    assert_eq!(acted.lock().unwrap().as_slice(), [window_own, window_own]);
+    desktop.abort();
 }
 
 /// A tab the Mobile host spawned asks of the host (`docs/headless_mcp_plan.md`
