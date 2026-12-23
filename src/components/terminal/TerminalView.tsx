@@ -41,7 +41,7 @@ import { unfencedPlatformRefusal } from "../../lib/agents/agentFence";
 import { remoteOnlyRefusal } from "../../lib/projectTabHost";
 import { isAiOffRefusal, useAiOff, whenAiOn } from "../../lib/aiSwitch";
 import { useUnfencedPlatformStore } from "../../stores/unfencedPlatformPrompt";
-import { CSI_U_SHIFT_TAB, FORCE_SELECTION_MODIFIER, SILENT_START_MS, agentMouseDownAction, altArrowWordJump, bufferTail, claimInitialInput, decodeOsc52Clipboard, initialInputForPty, isClaudeCommand, isCodexCommand, isTerminalAutoReply, isTerminalIdentityResponse, isTerminalReport, showsAgentTrustDialog, silentStartNotice, stripTerminalQueries, suppressNativeContextMenu, terminalProgramLabel, type SilentStartNotice } from "../../lib/terminal/terminalControl";
+import { CSI_U_SHIFT_TAB, FORCE_SELECTION_MODIFIER, SILENT_START_MS, agentMouseDownAction, altArrowWordJump, bufferTail, claimInitialInput, decodeOsc52Clipboard, initialInputForPty, isClaudeCommand, isCodexCommand, isTerminalAutoReply, isTerminalIdentityResponse, isTerminalReport, showsAgentTrustDialog, silentStartNotice, stripTerminalQueries, suppressNativeContextMenu, terminalProgramLabel } from "../../lib/terminal/terminalControl";
 import { registerTerminal, unregisterTerminal } from "../../lib/terminal/terminalRegistry";
 // Aliased: the component has its own `copyText` (a link copy with its toast).
 import { copyText as writeClipboard, readClipboardText } from "../../lib/terminal/copyText";
@@ -56,6 +56,7 @@ import { bufferRows } from "../../../mobile-web/src/terminal/subagentInput";
 import { asleepPty, killAsleepPty, parkPty, takeAsleepPty } from "../../lib/terminal/sleepingPtys";
 import { terminalSpawnKey, terminalViewKind } from "../../lib/terminal/terminalSpawn";
 import type { LoginTarget } from "../../lib/remote/loginTarget";
+import { useTerminalNotices } from "./useTerminalNotices";
 import type { HostRuntimeSpawn, TerminalViewProps } from "./terminalViewProps";
 import { AGENT_FONT_KEY, AGENT_ZOOM_EVENT, DEFAULT_FONT_SIZE, clampFontSize, readAgentFontSize, sweepXtermElements, terminalTheme } from "./terminalViewLook";
 import { scrollbackRowsFor } from "../../lib/terminal/scrollback";
@@ -280,37 +281,11 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
   // into the mount effect's renderer manager.
   const rendererVisibilityRef = useRef<((visible: boolean) => void) | null>(null);
   const visibleRef = useRef(visible);
-  // Announcement text for an accepted OSC 52 clipboard write, held in a ref because
-  // the OSC handler is registered once inside the setup effect (see below).
   const t = useT();
-  const clipboardNoticeRef = useRef(t("terminal.clipboardSetByProgram"));
-  clipboardNoticeRef.current = t("terminal.clipboardSetByProgram");
-  // What a user-made copy announces itself with (see `copyToClipboard` in the
-  // mount effect). Under an agent TUI the highlight a drag leaves is wiped by
-  // the program's next repaint within milliseconds, so without a word from the
-  // app the copy looks like nothing happened — and Ctrl+Shift+C never showed
-  // anything at all.
-  const copiedNoticeRef = useRef<(text: string) => string>(() => "");
-  copiedNoticeRef.current = (text) => {
-    const lines = text.split("\n").length;
-    return lines > 1 ? t("terminal.copiedLines", { n: lines }) : t("terminal.copiedChars", { n: text.length });
-  };
-  // What a tab still blank SILENT_START_MS after its launch says (see the timer
-  // armed beside the spawn below); a ref for the same reason as the two above.
-  const silentStartTextRef = useRef<(kind: SilentStartNotice, program: string) => string>(() => "");
-  silentStartTextRef.current = (kind, program) =>
-    t(kind === "pending" ? "terminal.silentStartPending" : "terminal.silentStartNoOutput", {
-      program: program || t("terminal.silentStartShell"),
-      s: SILENT_START_MS / 1000,
-    });
-  // What the pane says when the Windows "full rights" acceptance was declined.
-  const unfencedDeclinedTextRef = useRef<() => string>(() => "");
-  unfencedDeclinedTextRef.current = () => t("unfencedPlatform.declined");
+  const { clipboardNoticeRef, copiedNoticeRef, silentStartTextRef, unfencedDeclinedTextRef, aiOffWaitingTextRef, linkCopiedRef, copyFailedRef, tRef } = useTerminalNotices(t);
   // The AI switch: an agent pane says, the whole time AI is off, that what is
   // typed does not reach it (the backend drops it, `pty_write`).
   const aiOff = useAiOff();
-  const aiOffWaitingTextRef = useRef<() => string>(() => "");
-  aiOffWaitingTextRef.current = () => t("terminal.aiOff.waiting");
   // A clicked link never opens straight away: the user confirms the exact URL
   // first (`openExternalUrl`, the app-wide ask), since anything a program
   // prints can be a link.
@@ -437,12 +412,6 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
   const dismissedSignIns = useRef(new Set<string>());
   const signInCopiedRef = useRef(t("terminal.signIn.copied"));
   signInCopiedRef.current = t("terminal.signIn.copied");
-  const linkCopiedRef = useRef(t("terminal.linkCopied"));
-  linkCopiedRef.current = t("terminal.linkCopied");
-  // What a copy the clipboard refused says — a copy must never fail silently,
-  // or the user pastes the old contents and learns nothing.
-  const copyFailedRef = useRef(t("terminal.copyFailed"));
-  copyFailedRef.current = t("terminal.copyFailed");
   // Keyboard select (Ctrl+Shift+X) is on: shows its key legend over the pane.
   const [keySelecting, setKeySelecting] = useState(false);
 
@@ -452,8 +421,6 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
   const pathLinkContext = usePathLinkContext(projectId, cwd, localOnly);
   const pathLinkContextRef = useRef(pathLinkContext);
   pathLinkContextRef.current = pathLinkContext;
-  const tRef = useRef(t);
-  tRef.current = t;
   const [pathHover, setPathHover] = useState<PathLinkHover | null>(null);
 
   const focusedRef = useRef(focused);
