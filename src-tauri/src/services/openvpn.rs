@@ -607,7 +607,9 @@ fn phone_logfile(config: &str) -> PathBuf {
 /// The script of a phone connect. `launch` is the elevated argv; `secrets` are
 /// the files it removes as soon as that has ended (OpenVPN reads them before it
 /// daemonizes), and on every other way out. Then it shows OpenVPN's own log
-/// until the handshake is over.
+/// until the handshake is over, printing each second the lines that are new: no
+/// `tail -f` beside it, since a TERM sent before that child has reset the
+/// handlers it was forked with is lost, and the `wait` for it never returns.
 ///
 /// The same moments drop `sudo`'s cached credential (`sudo -k`, by `sudo`, the
 /// root-owned path the launch runs): the tab is an ordinary shell once the
@@ -627,16 +629,17 @@ fn phone_script(sudo: &Path, launch: &[String], secrets: &[PathBuf], logfile: &P
          trap 'exit 130' HUP INT TERM\n\
          {launch} || exit $?\n\
          clean\n\
-         tail -n +1 -f {log} & t=$!\n\
+         n=0\n\
+         show() {{ m=$(wc -l < {log}) && [ \"$m\" -gt \"$n\" ] && sed -n \"$((n+1)),$((m))p\" {log} && n=$((m)); }}\n\
          i=0\n\
          while [ \"$i\" -lt {seconds} ]; do\n\
          grep -qF {ready} {log} && break\n\
          grep -qiF exiting {log} && break\n\
+         show\n\
          sleep 1\n\
          i=$((i+1))\n\
          done\n\
-         kill \"$t\" 2>/dev/null\n\
-         wait \"$t\" 2>/dev/null\n\
+         show\n\
          exit 0\n",
         seconds = CONNECT_TIMEOUT.as_secs(),
         ready = shell_quote(READY_MARKER),
@@ -3240,5 +3243,7 @@ pub use macos::{active_configs, connect_streaming, disconnect, disconnect_all, d
 #[cfg(target_os = "macos")]
 use macos::resolve_openvpn;
 
+#[cfg(all(test, unix))]
+mod phone_tests;
 #[cfg(test)]
 mod tests;
