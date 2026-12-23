@@ -670,21 +670,51 @@ pub fn phone_connect_command(
     }
     let sudo = crate::paths::system_executable("sudo").ok_or("no root-owned `sudo` in the system directories")?;
     let exe = openvpn_exe().ok_or("openvpn not found")?;
+    prepare_phone_connect(config, &sudo, &exe, username, password, key_passphrase)
+}
+
+/// The claim and the files of [`phone_connect_command`].
+#[cfg(unix)]
+fn prepare_phone_connect(
+    config: &str,
+    sudo: &Path,
+    exe: &Path,
+    username: Option<&str>,
+    password: Option<&str>,
+    key_passphrase: Option<&str>,
+) -> Result<String, String> {
+    let other_login = interactive_state(config) == Interactive::Pending;
     let arm = arm_interactive(config)?;
-    let result = write_phone_connect(&arm, &sudo, &exe, username, password, key_passphrase);
+    if !other_login {
+        phone_claims().lock_ok().insert(config.to_string());
+    }
+    let result = write_phone_connect(&arm, sudo, exe, username, password, key_passphrase);
     if result.is_err() {
         discard_phone_connect(config);
     }
     result
 }
 
+/// The configs whose interactive claim a phone connect alone made: no login was
+/// waiting on it before, and none has claimed it since ([`arm_interactive`]).
+/// Only such a claim is [`discard_phone_connect`]'s to release.
+#[cfg(unix)]
+fn phone_claims() -> &'static Mutex<std::collections::HashSet<String>> {
+    static CLAIMS: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
+    CLAIMS.get_or_init(Default::default)
+}
+
 /// Take back a [`phone_connect_command`] nobody will run: its script, the login
 /// it wrote for OpenVPN, the log it began and the claim. A tunnel that is up
-/// keeps its claim and its log.
+/// keeps its claim and its log. So does another login of the config, which may
+/// still be at its password: its tunnel would come up unseen and unstoppable.
 #[cfg(unix)]
 pub fn discard_phone_connect(config: &str) {
     let config = config.trim();
     remove_phone_files(config);
+    if !phone_claims().lock_ok().remove(config) {
+        return;
+    }
     release_interactive_claim(config);
     if !tunnel_up(config) {
         let _ = std::fs::remove_file(phone_logfile(config));
@@ -800,6 +830,9 @@ fn arm_interactive(config: &str) -> Result<InteractiveArm, String> {
     // Its output goes to the terminal tab: an older tunnel's kept lines are not its.
     forget_tail(config);
     let _ = std::fs::remove_file(phone_logfile(config));
+    // Whoever claims now is no longer (only) the phone connect that did before.
+    #[cfg(unix)]
+    phone_claims().lock_ok().remove(config);
     interactive_registry()
         .lock_ok()
         .insert(config.to_string(), pidfile.clone());

@@ -139,7 +139,9 @@ Referenced from `AGENTS.md`.
     phone's access went off while the keychain was read, or its tab could not be
     saved) is taken back at once: script, login file, log and claim
     (`discard_phone_connect`, through `openvpn_phone_connect_command`'s `unused`),
-    after its tab if one was made.
+    after its tab if one was made. The claim and the log stay when another login
+    of the config holds the claim, before or since (`phone_claims`): that one may
+    still be at its password, and its tunnel must not come up untracked.
   - *Connect, Windows*: the interactive service needs no password, so it connects
     directly, and only with the login saved.
   - *Restart*: `signal SIGUSR1` over the management socket, **only while `state` says

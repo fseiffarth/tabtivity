@@ -60,8 +60,7 @@ fn a_prepared_connect_nobody_runs_is_taken_back() {
     std::fs::write(&file, "client\nauth-user-pass\n").unwrap();
     let cfg = file.to_string_lossy().into_owned();
     let prepare = || {
-        let arm = arm_interactive(&cfg).unwrap();
-        write_phone_connect(&arm, Path::new("/usr/bin/sudo"), Path::new("/usr/sbin/openvpn"), Some("u"), Some("pw"), None).unwrap();
+        prepare_phone_connect(&cfg, Path::new("/usr/bin/sudo"), Path::new("/usr/sbin/openvpn"), Some("u"), Some("pw"), None).unwrap();
     };
     let made = |ext: &str| runtime_dir().join(format!("{}.{ext}", phone_stem(&cfg)));
     let files = [made("sh"), made("auth"), made("log"), management_portfile(&cfg), management_pwfile(&cfg)];
@@ -84,5 +83,37 @@ fn a_prepared_connect_nobody_runs_is_taken_back() {
     interactive_registry().lock_ok().remove(&cfg);
     for left in [interactive_pidfile(&cfg), made("log"), management_portfile(&cfg), management_pwfile(&cfg)] {
         let _ = std::fs::remove_file(left);
+    }
+}
+
+/// A login of the same config that was already waiting for its password (a
+/// desktop terminal's, or an earlier phone tab's) keeps the claim when a phone
+/// connect prepared after it is taken back: its tunnel may still come up, and
+/// without the claim nothing would show or stop it. So does a login that began
+/// after the phone's. What the phone's own wrote goes either way.
+#[cfg(target_os = "linux")]
+#[test]
+fn taking_a_phone_connect_back_keeps_the_claim_of_another_login() {
+    let dir = tempfile::tempdir().unwrap();
+    for phone_first in [false, true] {
+        let file = dir.path().join(format!("shared-{phone_first}.ovpn"));
+        std::fs::write(&file, "client\nauth-user-pass\n").unwrap();
+        let cfg = file.to_string_lossy().into_owned();
+        let desktop = || interactive_connect_argv(&cfg).map(drop).unwrap();
+        let phone = || {
+            prepare_phone_connect(&cfg, Path::new("/usr/bin/sudo"), Path::new("/usr/sbin/openvpn"), Some("u"), Some("pw"), None)
+                .map(drop)
+                .unwrap()
+        };
+        if phone_first { phone(); desktop() } else { desktop(); phone() }
+        discard_phone_connect(&cfg);
+        assert!(has_interactive_claim(&cfg), "phone first: {phone_first}");
+        let left = |ext: &str| runtime_dir().join(format!("{}.{ext}", phone_stem(&cfg))).exists();
+        assert!(!left("sh") && !left("auth"), "phone first: {phone_first}");
+
+        // The other login's tunnel comes up: seen, and stoppable.
+        std::fs::write(interactive_pidfile(&cfg), format!("{}\n", std::process::id())).unwrap();
+        assert!(is_connected(&cfg), "phone first: {phone_first}");
+        interactive_registry().lock_ok().remove(&cfg);
     }
 }
