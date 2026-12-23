@@ -177,8 +177,13 @@ rule records it as `phone_device` (see *What a phone leaves behind*).
 `mobileScope` is the second line, for what the catalog cannot catch: a snapshot
 up to 3 s old (or older, while `projects.json` cannot be read) and a write
 still queued in the window when a switch goes off. Every bridge handler that
-takes a scope or a tab asks it before anything else; `MobileTabReach.test.ts`
-reads the source for that. `refresh`, the host's own poke, is the one without.
+takes a scope or a tab asks it before anything else and never uses the raw id
+again; `MobileTabReach.test.ts` reads the source for that, and
+`MobileBridgeReach.test.tsx` runs every kind against closed scopes. Two kinds
+go without: `refresh`, the host's own poke, and `markup_asks`, which the
+window's Rust side answers (`commands::mobile_control`) before the webview, on
+the sidecar's check alone. A request already running when a switch goes off
+runs to its end.
 
 ## Writing the list
 

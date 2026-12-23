@@ -125,28 +125,31 @@ describe("remote-host tabs", () => {
 /** Which requests of the bridge reach a scope the phone named without asking
  * the gate, read from the source: the type of a request says whether it names
  * a scope or a tab (`DesktopRequest`), `handleRequest` says who answers it, and
- * the first thing that handler does with the raw id must be `mobileScope`, in
- * its own body or in a bridge helper it hands the id to. A tab is then looked
- * up under the scope the gate returned. */
+ * that handler may hand the raw id to `mobileScope`, or to a bridge helper held
+ * to the same, and to nothing else, before the gate or after it. A tab is then
+ * looked up under the scope the gate returned.
+ *
+ * It reads text, so it fails closed on a shape it does not know (an arrow
+ * function, a destructured parameter, an alias) and it cannot see what a
+ * handler does before the gate WITHOUT the id. That is what
+ * `MobileBridgeReach.test.tsx` runs every request kind for. */
 function pastTheGate(files: string[]): string[] {
   const src = files.join("\n").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/.*$/gm, "$1");
   const functionOf = (name: string) => new RegExp(`function ${name}\\(\\s*(\\w+)([\\s\\S]*?\\n\\})`).exec(src);
-  /** The bridge helper that takes the id first in `name`, or `mobileScope`. */
-  const firstTaker = (name: string): string | undefined => {
+  /** Who takes the raw id in `name`, in order; "" for a use that is no call. */
+  const takers = (name: string): string[] => {
     const [, param, body] = functionOf(name) ?? [];
-    if (!param) return undefined;
+    if (!param) return [];
     const raw = param === "request" ? "request\\.project_id" : param;
-    const use = new RegExp(`(\\w+\\()?(?<![\\w.])${raw}\\b(?!\\??\\s*:)`).exec(body);
-    return use?.[1]?.slice(0, -1);
+    return [...body.matchAll(new RegExp(`(\\w+\\()?(?<![\\w.])${raw}\\b(?!\\??\\s*:)`, "g"))].map((use) => use[1]?.slice(0, -1) ?? "");
   };
   const gated = (name: string): boolean => {
-    const taker = firstTaker(name);
-    return taker === "mobileScope" || (taker !== undefined && taker !== name && gated(taker));
+    const all = takers(name);
+    return all.length > 0 && all.every((taker) => taker === "mobileScope" || (taker !== "" && taker !== name && gated(taker)));
   };
   const findsTab = (name: string): boolean => {
     if (/\b(scheduleTargetTab|mobileTargetTab|phoneTabs)\(scope\.id\b/.test(functionOf(name)?.[2] ?? "")) return true;
-    const taker = firstTaker(name);
-    return taker !== undefined && taker !== "mobileScope" && taker !== name && findsTab(taker);
+    return takers(name).some((taker) => taker !== "" && taker !== "mobileScope" && taker !== name && findsTab(taker));
   };
 
   const wire = /export type DesktopRequest =([\s\S]*?)export type DesktopResponse/.exec(src)?.[1] ?? "";
@@ -161,7 +164,9 @@ function pastTheGate(files: string[]): string[] {
     const answer = cases.find((entry) => entry.startsWith(`case "${type}":`)) ?? "";
     const handlers = [...answer.matchAll(/(\w+)\(request\.(?:project_id|request)\b/g)].map((call) => call[1]);
     const named = answer.match(/request\.(?:project_id|request)\b/g) ?? [];
-    const ok = handlers.length > 0 && handlers.length === named.length && handlers.every(gated)
+    // A call of the arm that takes another field takes the scope before it.
+    const loose = /\w\(request\.(?!(?:project_id|request)\b)/.test(answer);
+    const ok = !loose && handlers.length > 0 && handlers.length === named.length && handlers.every(gated)
       && (!/\btmux_session\??:/.test(fields) || handlers.every(findsTab));
     if (!ok) found.push(type);
   }
@@ -178,11 +183,38 @@ describe("the bridge's reach gate", () => {
     expect(pastTheGate(files)).toEqual(["refresh"]);
   });
 
+  it("knows every field a request can carry", () => {
+    const wire = /export type DesktopRequest =([\s\S]*?)export type DesktopResponse/.exec(files.join("\n"))?.[1] ?? "";
+    const kinds = [...wire.matchAll(/\{ type: "\w+";(.*)\}/g)];
+    // One line per kind, or the scan would not see it.
+    expect(kinds.length).toBe(wire.match(/\btype:/g)?.length);
+    const fields = new Set(kinds.flatMap(([, rest]) => [...rest.matchAll(/(\w+)\??:/g)].map((field) => field[1])));
+    // The scope and its tabs, which the scan follows. A new way to name a scope
+    // or a tab (a move's destination, a second tab) has to be taught to it.
+    const scoped = ["project_id", "request", "tmux_session", "anchor_tmux_session"];
+    // A thing inside the gated scope, looked up there by its handler.
+    const inside = ["ask_id", "archive_id", "chat", "closed_id", "held_id", "image_id", "location", "member", "path", "paths", "subagent", "talk", "worktree"];
+    // Host-wide ids, words and options: no scope's.
+    const rest = [
+      "action", "alert_id", "answers", "body", "color", "config", "device_id", "draft", "expect", "folder_id", "from", "idempotency_key",
+      "interrupt", "label", "limit", "message", "message_id", "model", "month", "offset", "op", "phase", "place", "query", "refresh",
+      "request_id", "slices", "version", "warm",
+    ];
+    expect([...fields].sort()).toEqual([...scoped, ...inside, ...rest].sort());
+  });
+
+  it("looks a named tab up under the gate's scope only", () => {
+    const lookups = files.flatMap((text, index) => (BRIDGE_FILES[index].endsWith("/scope.ts") ? [] : [...text.matchAll(/\b(?:scheduleTargetTab|mobileTargetTab)\(([^,)]*)/g)].map((call) => call[1])));
+    expect(new Set(lookups)).toEqual(new Set(["scope.id"]));
+  });
+
   it("names a handler that loses it", () => {
     const without = (from: string, to: string) => files.map((text) => text.replace(from, to));
     const whole = files.join("\n");
     for (const [from, to, type] of [
       ["function promptsFor(projectId: string): Promise<DesktopResponse> {", "$& liveTalks(projectId);", "prompts"],
+      ["getState().load(scope.id);\n  return { status: \"prompts\"", "getState().load(scope?.id ?? projectId);\n  return { status: \"prompts\"", "prompts"],
+      ["case \"close_tab\": return", "case \"close_tab\": closeAny(request.tmux_session); return", "close_tab"],
       ["case \"prompts\": return promptsFor(request.project_id);", "case \"prompts\": return load(request.project_id);", "prompts"],
       ["scheduleTargetTab(scope.id, tmuxSession)?.scheduleTargetId", "scheduleTargetTab(tmuxSession, tmuxSession)?.scheduleTargetId", "schedules"],
     ]) {

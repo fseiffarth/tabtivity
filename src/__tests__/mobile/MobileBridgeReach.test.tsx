@@ -9,7 +9,9 @@
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
+// @ts-expect-error node:fs has no type declarations in this project (no @types/node)
+import { readFileSync } from "node:fs";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(), emit: vi.fn() }));
@@ -35,10 +37,14 @@ const project = (id: string, on: boolean, over: Partial<ProjectEntry> = {}): Pro
   [MOBILE_ACCESS_KEY]: on,
   ...over,
 });
-const box = (id: string, on: boolean) => ({ id, name: id, position: 1, folder: `/boxes/${id}`, project_ids: [], [MOBILE_ACCESS_KEY]: on });
+/** The box that is on holds the project that is off and the other way round:
+ * neither switch speaks for the other. */
+const box = (id: string, on: boolean) => ({ id, name: id, position: 1, folder: `/boxes/${id}`, project_ids: [on ? "off" : "on"], [MOBILE_ACCESS_KEY]: on });
 
 /** The scopes the phone may not reach, each with a live agent tab in the window. */
 const CLOSED = ["off", "box:b-off", "root", "assistant", "nowhere"];
+/** Ids of an open scope, in the shape of another kind of scope. */
+const MISSHAPEN = ["box:on", "b-on"];
 const tmux = (scope: string) => `${BRAND.slug}-${scope.replace(":", "-")}--agent-123456789`;
 const rule = { type: "daily" as const, time: "09:00" };
 const stored = { id: "s1", enabled: true, message: "Review the work", rule };
@@ -73,6 +79,64 @@ const promptMutate = (scope: string, action: Record<string, unknown>) => ({ type
 
 const REFUSED = { status: "error", code: "project_ineligible" };
 
+/** One request of every kind that names a scope, less its `project_id` and
+ * `tmux_session` (`TAB`: it names one). A new kind needs its row here
+ * (`has a row for every kind that names a scope`). */
+const TAB = { tmux_session: "" };
+const KINDS: Record<string, Record<string, unknown>> = {
+  catalog: {}, launch_options: {}, desktop_images: {}, prompts: {}, present_state: {}, sync_diverged: {},
+  activate: TAB,
+  create: { request: { kind: "agent", agent_id: "agent-1", idempotency_key: "k1" } },
+  schedules: TAB,
+  schedule_mutate: { ...TAB, action: { type: "delete", schedule_id: stored.id } },
+  rename_tab: { ...TAB, label: "New" },
+  color_tab: { ...TAB, color: "red" },
+  reorder_tab: { ...TAB, anchor_tmux_session: "", place: "before" },
+  close_tab: TAB,
+  reopen_tab: {},
+  archive_tab: TAB,
+  restore_archived_tab: { archive_id: "x1" },
+  prompt_mutate: { action: { type: "delete", prompt_id: prompt.id } },
+  agent_status: { ...TAB, refresh: false },
+  agent_transcript: TAB,
+  agent_next_prompt: { ...TAB, phase: "final" },
+  tab_seen: TAB,
+  tab_input: TAB,
+  tab_prompt: { ...TAB, message: "x" },
+  hold_prompt: { ...TAB, message: "x" },
+  edit_held_prompt: { ...TAB, held_id: stored.id, message: "x" },
+  undo_clear: TAB,
+  tab_worktrees: TAB,
+  move_worktree: { ...TAB, worktree: "w1" },
+  tab_chats: TAB,
+  resume_chat: { ...TAB, query: "x" },
+  move_location: { ...TAB, location: "remote" },
+  assistant_models: TAB,
+  switch_assistant_model: { ...TAB, model: "opus" },
+  attach_desktop_image: { image_id: "i1" },
+  markup_questions: TAB,
+  markup_answer: { ...TAB, ask_id: "ask-1", answers: [] },
+  markup_dismiss: { ...TAB, ask_id: "ask-1" },
+  present_step: { talk: "talk-1", action: "next" },
+  sync_preview: { op: "delete_host", paths: ["a.txt"] },
+  sync_resolve: { op: "forget", paths: ["a.txt"] },
+  sync_diff: { path: "a.txt" },
+};
+/** `kind` as the sidecar would send it for `scope`, naming a tab of `tabOf`. */
+const request = (kind: string, scope: string, tabOf = scope): Record<string, unknown> => {
+  const fields = { ...KINDS[kind] };
+  for (const key of ["tmux_session", "anchor_tmux_session"]) if (key in fields) fields[key] = tmux(tabOf);
+  return kind === "create"
+    ? { type: kind, request: { ...(fields.request as object), project_id: scope } }
+    : { type: kind, project_id: scope, ...fields };
+};
+/** What a closed scope reads as where the answer is not the refusal. */
+const EMPTY: Record<string, Record<string, unknown>> = {
+  catalog: { status: "catalog", statuses: [], schedules: [], prompts: [], timings: [], closed: [], git: undefined, diverged: undefined },
+  present_state: { status: "present_state", talks: [] },
+  present_step: { status: "error", code: "not_presenting" },
+};
+
 describe("Mobile bridge — a scope the phone may not reach", () => {
   beforeEach(async () => {
     vi.mocked(invoke).mockImplementation((command: string) => {
@@ -84,6 +148,7 @@ describe("Mobile bridge — a scope the phone may not reach", () => {
       return Promise.resolve(undefined);
     });
     vi.mocked(listen).mockResolvedValue(() => {});
+    vi.mocked(emit).mockClear();
     resetMobileSyncProbes();
     useSyncStore.setState({ byProject: {} });
     // The desktop shows a project of its own, not the one the request names.
@@ -105,7 +170,7 @@ describe("Mobile bridge — a scope the phone may not reach", () => {
     });
     useTabsStore.setState({
       scope: "shown",
-      tabsByScope: Object.fromEntries(["shown", "on", "box:b-on", ...CLOSED].map((scope) => [scope, [tab(scope)]])),
+      tabsByScope: Object.fromEntries(["shown", "on", "box:b-on", ...CLOSED, ...MISSHAPEN].map((scope) => [scope, [tab(scope)]])),
       layoutByScope: {},
       detachedGroupsByScope: {},
     });
@@ -148,6 +213,50 @@ describe("Mobile bridge — a scope the phone may not reach", () => {
       expect(await ask(promptMutate(scope, action))).toMatchObject(REFUSED);
       expect(touched()).toEqual([]);
     });
+  });
+
+  it("has a row for every kind that names a scope", () => {
+    const wire = /export type DesktopRequest =([\s\S]*?)export type DesktopResponse/
+      .exec(readFileSync("src/components/mobile/bridge/protocol.ts", "utf8") as string)![1];
+    const kinds = [...wire.matchAll(/type: "(\w+)"([^}]*)/g)].filter(([, , rest]) => /\bproject_id\??:|: CreateRequest\b/.test(rest));
+    // `refresh` is the Mobile host's own poke, never a phone's call.
+    expect(kinds.map(([, kind]) => kind).filter((kind) => kind !== "refresh").sort()).toEqual(Object.keys(KINDS).sort());
+    for (const [, kind, rest] of kinds) {
+      if (kind !== "refresh") expect("tmux_session" in KINDS[kind], kind).toBe(/\btmux_session\??:/.test(rest));
+    }
+  });
+
+  it.each(Object.keys(KINDS))("%s reaches no closed scope and leaves the window as it was", async (kind) => {
+    const stores = () => [useTabsStore.getState(), useProjectsStore.getState(), useBoxesStore.getState(), useSyncStore.getState()];
+    for (const scope of [...CLOSED, ...MISSHAPEN]) {
+      const before = stores();
+      expect(await ask(request(kind, scope)), scope).toMatchObject(EMPTY[kind] ?? REFUSED);
+      // The catalog's agent list is this computer's, no scope's.
+      expect(touched().filter((command) => command !== "list_agents"), scope).toEqual([]);
+      expect(emit, scope).not.toHaveBeenCalled();
+      stores().forEach((state, index) => expect(state, scope).toBe(before[index]));
+    }
+  });
+
+  it("refuses the root console while its switch is on but its review gate is not", async () => {
+    // `root_mcp_status` answers nothing here, so no fence is known to hold.
+    useSettingsStore.setState({ settings: { [MOBILE_HOST_KEY]: { enabled: true, root_access: true } } as Settings });
+    for (const kind of ["schedules", "schedule_mutate", "prompts", "prompt_mutate"]) {
+      expect(await ask(request(kind, "root")), kind).toMatchObject(REFUSED);
+      expect(touched(), kind).toEqual([]);
+    }
+    useSettingsStore.setState({ settings: { [MOBILE_HOST_KEY]: { enabled: true, root_access: true }, root_mcp: false } as Settings });
+    expect(await ask(request("prompts", "root"))).toMatchObject({ status: "prompts" });
+  });
+
+  it.each(Object.keys(KINDS).filter((kind) => "tmux_session" in KINDS[kind] && kind !== "activate"))("%s finds no tab of another project under an open one", async (kind) => {
+    const before = useTabsStore.getState().tabsByScope;
+    const answer = await ask(request(kind, "on", "shown"));
+    // The two reports are answered `seen` whether or not the tab is there.
+    expect(answer).toMatchObject(kind === "tab_seen" || kind === "tab_input" ? { status: "seen" } : { status: "error", code: "tab_not_found" });
+    // A restore reads the scope's own saved tabs; nothing is written.
+    expect(touched().filter((command) => /upsert|delete|answer|dismiss|save|write|archive|kill/.test(command))).toEqual([]);
+    expect(useTabsStore.getState().tabsByScope.shown).toBe(before.shown);
   });
 
   it("refuses a write still queued when the switch goes off", async () => {

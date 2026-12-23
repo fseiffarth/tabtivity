@@ -10,8 +10,9 @@ import { mobileScope } from "./scope";
  * switch is on. Wire shape: no project id, no path — an opaque talk id and the
  * deck's leaf name. */
 export function presentStateFor(projectId: string): DesktopResponse {
-  if (!mobileScope(projectId)?.project) return { status: "present_state", talks: [] };
-  const talks = liveTalks(projectId).map((row): MobilePresentTalk => ({
+  const project = mobileScope(projectId)?.project;
+  if (!project) return { status: "present_state", talks: [] };
+  const talks = liveTalks(project.id).map((row): MobilePresentTalk => ({
     id: row.talk,
     name: row.name,
     // For the sidecar only: it matches the phone's deck token and drops it.
@@ -34,7 +35,8 @@ export function presentStateFor(projectId: string): DesktopResponse {
  * (an unknown or another project's talk is `not_presenting`, the same words),
  * relayed to that presenter on `DECK_REMOTE_CMD` — it applies `from` itself. */
 export async function presentStep(projectId: string, talk: string, action: PresentRemoteAction, from?: number | null): Promise<DesktopResponse> {
-  const known = mobileScope(projectId)?.project && liveTalks(projectId).some((row) => row.talk === talk);
+  const project = mobileScope(projectId)?.project;
+  const known = project && liveTalks(project.id).some((row) => row.talk === talk);
   if (!known) return { status: "error", code: "not_presenting", message: "No deck is being presented" };
   const command: RemoteCommand = { talk, action, ...(typeof from === "number" ? { from } : {}) };
   await Promise.resolve(emit(DECK_REMOTE_CMD, command)).catch(() => undefined);
