@@ -13,6 +13,7 @@ const ALLOWED = new Set(
   [
     "embed/pdf/PdfMarkupBar.tsx",
     "layout/RootReviewStrip.tsx",
+    "terminal/ReaderQuestions.tsx",
     "terminal/TerminalReaderFacts.tsx",
     "terminal/TerminalReaderView.tsx",
   ].map((file) => `../../components/${file}`),
