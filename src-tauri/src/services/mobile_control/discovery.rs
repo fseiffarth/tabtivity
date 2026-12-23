@@ -962,8 +962,8 @@ pub struct Catalog {
 /// second forever. At 1 s nearly every phone request still missed (its polls
 /// run every 5 s and 8 s, the re-check every 5 s), so each paid a fork and the
 /// session-file reads; 3 s lets a poll's burst of requests share one load.
-/// The cost is staleness: a change made on the desktop (a tab opened or
-/// closed there, phone access switched off) reaches the phone up to 3 s later.
+/// The cost is staleness: a tab opened or closed on the desktop reaches the
+/// phone up to 3 s later. Who reaches what does not wait for it ([`stamp`]).
 /// Changes the phone makes itself go through `load_fresh` / `invalidate`.
 const CATALOG_TTL: Duration = Duration::from_millis(3_000);
 
@@ -979,6 +979,8 @@ const TMUX_RETRY: Duration = Duration::from_secs(5);
 pub struct CatalogCache {
     last_valid: Option<Catalog>,
     loaded_at: Option<Instant>,
+    /// The access files `last_valid` was built from; `None`: build anew.
+    stamp: Option<stamp::AccessStamp>,
     /// What tmux last *answered*. Carried forward while it cannot be asked
     /// (see `live`), so a failed or hung `tmux ls` changes no tab's
     /// availability.
@@ -1014,10 +1016,11 @@ impl CatalogCache {
         self.host_live.as_ref()?.lock_ok().reach(spec).map(|reach| reach.control_path.clone())
     }
 
-    /// Serves a snapshot up to `CATALOG_TTL` old.
+    /// Serves a snapshot up to `CATALOG_TTL` old, while the access files read
+    /// as they did when it was built.
     pub fn load(&mut self, state_dir: &Path, host_key: &[u8]) -> Result<Catalog, String> {
-        if let (Some(catalog), Some(at)) = (self.last_valid.as_ref(), self.loaded_at) {
-            if at.elapsed() < CATALOG_TTL {
+        if let (Some(catalog), Some(at), Some(stamp)) = (self.last_valid.as_ref(), self.loaded_at, self.stamp.as_ref()) {
+            if at.elapsed() < CATALOG_TTL && stamp.holds(state_dir) {
                 return Ok(catalog.clone());
             }
         }
@@ -1081,19 +1084,14 @@ impl CatalogCache {
             .as_ref()
             .map(|slot| slot.lock_ok().clone())
             .unwrap_or_default();
-        let loaded = self
-            .live(ask_tmux)
-            .and_then(|live| Catalog::load_with(state_dir, host_key, &RootEnv::live(), &live, &hosts, host_tabs_here()));
-        match loaded {
-            Ok(next) => {
-                self.last_valid = Some(next.clone());
-                self.loaded_at = Some(Instant::now());
-                Ok(next)
-            }
-            // A failed read leaves `loaded_at` alone so the next call retries
-            // rather than pinning a stale snapshot for the whole TTL.
-            Err(error) => self.last_valid.clone().ok_or(error),
-        }
+        let live = self.live(ask_tmux)?;
+        // Before the build reads the same files (`AccessStamp::read`).
+        let stamp = stamp::AccessStamp::read(state_dir);
+        // A registry that cannot be read opens nothing: the snapshot before it
+        // may name a scope or a phone that has been switched off since.
+        let next = Catalog::load_with(state_dir, host_key, &RootEnv::live(), &live, &hosts, host_tabs_here())?;
+        (self.last_valid, self.loaded_at, self.stamp) = (Some(next.clone()), Some(Instant::now()), stamp);
+        Ok(next)
     }
 
     /// Forget how old the snapshot is, so the next read goes to disk. For the
@@ -1101,7 +1099,7 @@ impl CatalogCache {
     /// change is already written: a tab closed from the phone is out of the
     /// session file by the time the desktop answers, and serving the rest of
     /// the TTL from the pre-close snapshot puts the row back under the reader's
-    /// thumb. The snapshot itself is kept as the fallback for a failed read.
+    /// thumb.
     pub fn invalidate(&mut self) {
         self.loaded_at = None;
     }
@@ -2714,5 +2712,6 @@ fn tab_home(root: &Path, members: &[ResolvedMember], cwd: &Path) -> (PathBuf, Op
     best.map_or_else(|| (root.to_path_buf(), None), |(home, member, _)| (home, member))
 }
 
+mod stamp;
 #[cfg(test)]
 mod tests;

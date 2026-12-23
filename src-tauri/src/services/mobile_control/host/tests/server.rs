@@ -5,7 +5,7 @@ use super::*;
 use crate::services::mobile_control::host::server_bridge::{self, turns, ServerAnswer};
 
 /// `host`, behind a gateway: a server daemon.
-fn on_server(mut host: Fixture) -> Fixture {
+pub(super) fn on_server(mut host: Fixture) -> Fixture {
     host.state.web = host.state.web.clone().behind_gateway(web_client::ServerLink {
         public_host: "server.example".into(),
         content_origin: None,

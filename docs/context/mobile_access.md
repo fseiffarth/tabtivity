@@ -167,6 +167,26 @@ phones, and a notice no eligible phone wants spends neither budget nor
 cooldown. `agent_tab_ref` (the push lookup, not a phone request) is the one
 unfiltered catalog read.
 
+**The snapshot follows the switches at once.** The catalog is built once and
+served to every route for up to 3 s (`CATALOG_TTL`; a build asks tmux and walks
+the session files). What decides *who reaches what* is three files:
+`projects.json`, `boxes.json` and `settings.json` (root's and the assistant's
+switch and phones, the host-wide shell switch). `discovery/stamp.rs` keeps the
+contents they had when the snapshot was built and reads them again on every
+use: any difference builds a new one, so a switch turned off or a phone taken
+off a list counts at the phone's next request, with or without a window and on
+a server daemon alike. Contents, not time and length: a change within one tick
+of the file's clock leaves those as they were. A missing file is unlike any
+that is there. While `projects.json` is missing or unreadable a route answers
+`503 catalog_unavailable` (an open terminal closes with the same, and the phone
+retries), never the snapshot from before; an unreadable `boxes.json` or
+`settings.json` opens no box, or no root, assistant or shell. The 3 s remain for
+the rest of a snapshot: a tab opened or closed in the window, what is live, a
+folder that appears, bubblewrap going missing (root's gate). The phone's own
+facts (paired, its shell switch) are not in the snapshot; the host looks them up
+per request. An open terminal asks every fifth second (`pty_bridge`), so it
+closes up to 5 s after the switch.
+
 The desktop never decides access by which phone asked: it only ever sees raw
 ids the sidecar mapped, and `mobileScope` repeats the switch and the folder
 rule only. The one exception is bookkeeping, not access: a request that makes a
@@ -174,9 +194,9 @@ rule in `agent_tasks.json` (`ScheduleMutate`, `PromptMutate` send,
 `HoldPrompt`, `MarkupAnswer`) carries the asking phone's `device_id`, and the
 rule records it as `phone_device` (see *What a phone leaves behind*).
 
-`mobileScope` is the second line, for what the catalog cannot catch: a snapshot
-up to 3 s old (or older, while `projects.json` cannot be read) and a write
-still queued in the window when a switch goes off. Every bridge handler that
+`mobileScope` is the second line, for what the catalog cannot catch: a switch
+that goes off after the host read the catalog for a request, and a write still
+queued in the window then. Every bridge handler that
 takes a scope or a tab asks it before anything else and never uses the raw id
 again; `MobileTabReach.test.ts` reads the source for that, and
 `MobileBridgeReach.test.tsx` runs every kind against closed scopes. Two kinds
@@ -187,9 +207,9 @@ window's Rust side answers (`commands::mobile_control`) before the webview;
 
 The questions the host process holds itself (a tab it spawned; every tab on a
 server daemon) have no window behind them, so the host looks again
-(`markup_objects::still_open`, the same `open_scopes`): `open_asks` lists none
-of a scope switched off since the snapshot, and `markup_call` refuses an answer
-or a dismissal as `project_ineligible` before the window is asked, and again
+(`markup_objects::still_open`, the same `open_scopes`) for a switch that went
+off after the request read the catalog: `open_asks` lists none of such a scope,
+and `markup_call` refuses an answer or a dismissal as `project_ineligible` before the window is asked, and again
 after it, before the host acts in its place. An empty list from `open_asks` is
 therefore not "no question open": a write that ends an empty markup asks
 `held_open`, and Finish is refused for a closed scope, since it could not close

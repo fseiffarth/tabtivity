@@ -2755,13 +2755,14 @@ async fn an_assistant_chat_is_started_by_the_owner_from_an_opaque_launch() {
     assert_eq!(detail["files"], false);
     leaks(&body);
 
-    // The gate re-checked at the point of use: a catalog a few seconds old
-    // still lists the scope, but the create is refused once the switch is off.
+    // The gate re-checked at the point of use: a catalog read just before the
+    // switch still lists the scope, but the create is refused once it is off.
     std::fs::write(
         host.state.config.state_dir.join("settings.json"),
         json!({ "assistant": true, crate::brand::MOBILE_HOST_KEY: { "enabled": true, "assistant_access": false } }).to_string(),
     )
     .expect("switch off");
+    host.state.catalog.lock().unwrap().overlook_changes(&host.state.config.state_dir);
     let (status, _, body) = host
         .send(post(json!({ "project_id": project_id, "kind": "agent", "assistant": claude, "idempotency_key": "s5a-late-0123456789abcdef" })))
         .await;
@@ -7537,7 +7538,7 @@ async fn the_tab_routes_take_that_tabs_own_markup_questions_only() {
 }
 
 /// Turn the fixture project's Mobile switch in `projects.json`, and nothing
-/// else: the catalog snapshot stays as it is.
+/// else: the catalog is not told.
 fn mobile_switch(host: &Fixture, on: bool) {
     let path = host.state.config.state_dir.join("projects.json");
     let mut projects: Value = serde_json::from_slice(&std::fs::read(&path).expect("read")).expect("json");
@@ -7546,12 +7547,14 @@ fn mobile_switch(host: &Fixture, on: bool) {
 }
 
 /// The project's switch went off a moment ago: the file says so, and the
-/// catalog the next request reads was taken just before.
+/// catalog the next request reads was taken just before (the race the routes'
+/// own checks are for: the cache itself sees the change, `reach`).
 fn switched_off_since_the_snapshot(host: &Fixture) {
     mobile_switch(host, true);
     catalog_stale(&host.state);
     assert!(catalog_unfiltered(&host.state).expect("catalog").projects.iter().any(|project| project.raw_id == RAW_PROJECT));
     mobile_switch(host, false);
+    host.state.catalog.lock().unwrap().overlook_changes(&host.state.config.state_dir);
 }
 
 /// The questions this process holds close to the phone with the project's
@@ -9998,5 +10001,7 @@ async fn the_clicker_relays_one_of_five_presses_and_shows_talks_cleaned_and_unpa
     desktop.abort();
 }
 
+/// What a phone reaches follows the switches at once.
+mod reach;
 /// What a server daemon answers in the window's place.
 mod server;
