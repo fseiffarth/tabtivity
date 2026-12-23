@@ -77,7 +77,8 @@ export { mailFolderPage } from "./bridge/mail";
 
 /* Every `mobile_opaque_id` call of the bridge stays in this file, in the function
  * that needs it: `every_domain_the_bridge_mints_is_allowed` (discovery/tests.rs)
- * reads this file alone. The other answers live in `bridge/`. */
+ * holds each domain to the backend's allow list. The other answers live in
+ * `bridge/`. */
 
 const MOBILE_DESKTOP_EVENT = NAMES.mobileDesktopEvent;
 

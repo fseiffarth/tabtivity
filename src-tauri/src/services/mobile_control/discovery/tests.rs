@@ -140,13 +140,42 @@ fn mobile_protocol_domains_are_accepted_but_arbitrary_ones_are_not() {
     assert!(!valid_opaque_control_domain("filesystem_path"));
 }
 
+/// Every `.ts`/`.tsx` file of the desktop frontend (`src/`, its tests left
+/// out) that names the command or its wrapper, with its text.
+fn minting_files() -> Vec<(std::path::PathBuf, String)> {
+    let mut files = Vec::new();
+    let mut todo = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("src")];
+    while let Some(dir) = todo.pop() {
+        for entry in fs::read_dir(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
+            let path = entry.expect("dir entry").path();
+            if path.is_dir() {
+                if !path.ends_with("__tests__") {
+                    todo.push(path);
+                }
+            } else if path.extension().is_some_and(|ext| ext == "ts" || ext == "tsx") {
+                let text = fs::read_to_string(&path).expect("source file");
+                if text.contains("\"mobile_opaque_id\"") || text.contains("opaqueId(\"") {
+                    files.push((path, text));
+                }
+            }
+        }
+    }
+    files
+}
+
 /// Every literal domain the desktop bridge mints an opaque id under must be
 /// on the allow list. The bridge swallows the command's error in places
 /// (the ＋ sheet's worktrees, the alert strip), and vitest mocks `invoke`, so
-/// a missing domain otherwise fails silently in production only.
+/// a missing domain otherwise fails silently in production only. The files are
+/// found, not listed, so a mint in a new one is held to the list too; give that
+/// file a `CROSS_READS` row in `scripts/lib/changed.sh`.
 #[test]
 fn every_domain_the_bridge_mints_is_allowed() {
-    let source = include_str!("../../../../../src/components/mobile/MobileBridgeHost.tsx");
+    let files = minting_files();
+    for known in ["MobileBridgeHost.tsx", "localRuntimeChoices.ts"] {
+        assert!(files.iter().any(|(path, _)| path.ends_with(known)), "scan found no mint in {known}");
+    }
+    let source: String = files.iter().map(|(_, text)| text.as_str()).collect::<Vec<_>>().join("\n");
     let mut seen = Vec::new();
     // `invoke("mobile_opaque_id", { domain: "<x>", … })`
     for (at, _) in source.match_indices("\"mobile_opaque_id\"") {

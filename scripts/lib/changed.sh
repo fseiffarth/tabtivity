@@ -28,6 +28,7 @@ CROSS_READS=(
   "scripts/*-send.*|A_TAURI"
   "mobile-web/src/markupInstruction.ts|A_TAURI"
   "src/components/mobile/MobileBridgeHost.tsx|A_TAURI"
+  "src/components/mobile/localRuntimeChoices.ts|A_TAURI"
   "src/lib/transport/commandClasses.ts|A_TAURI"
   "src/__tests__/fixtures/*|A_TAURI"
 )
