@@ -38,8 +38,8 @@ import { RAIL_WIDE_QUERY, railLayout, railOffered, rememberRailTabs, rememberedR
 import { rememberedTranscript } from "../screenCache";
 import { useVisiblePoll } from "../visiblePoll";
 import {
-  type CSSProperties, type Dispatch, type SetStateAction, useCallback, useEffect, useLayoutEffect,
-  useMemo, useRef, useState,
+  type Dispatch, type SetStateAction, useCallback, useEffect, useLayoutEffect, useMemo, useRef,
+  useState,
 } from "react";
 import "@xterm/xterm/css/xterm.css";
 import {
@@ -57,13 +57,11 @@ import { useMediaQuery } from "../useMediaQuery";
 import { readSpeechLang, speechTag, type SpeechLang } from "../speechLang";
 import { readableText, type ReadableLine } from "../terminal/readableScreen";
 import { type HistoryChunk } from "../terminal/readableHistory";
-import { liveModelPick } from "../terminal/modelRows";
 import { type TerminalControl } from "../terminal/protocol";
-import { inputFrameStart, sessionStatus, statusModelTag } from "../terminal/statusLine";
+import { inputFrameStart, sessionStatus } from "../terminal/statusLine";
 import { readPromptSuggestion } from "../terminal/promptSuggestion";
 import { NEXT_PROMPT_CLAUDE_SETTLE_MS, NEXT_PROMPT_SETTLE_MS, useNextPrompt, usePageShown, usePromptCompletion, useWorkEndKey } from "../terminal/nextPrompt";
 import { readLiveQuestion } from "../terminal/liveDialog";
-import { transcriptModelTag } from "../../../src/lib/agents/agentModel";
 import { CONTEXT_LOW_PERCENT, contextMeterPercent, shownContextLeft } from "../terminal/contextMeter";
 import { sessionLimits } from "../terminal/sessionUsage";
 import { installFocusSwipe } from "../terminal/focusSwipe";
@@ -72,16 +70,11 @@ import { selectionReaches } from "../textSelection";
 import { BackNest } from "../backStack";
 import {
   readCodexHooksPage, readSelectPrompt, pressHintShown, dialogFooterShown, selectKeys,
-  type SelectStep,
 } from "../terminal/selectPrompt";
 import { isCopilotTab } from "../terminal/copilotStatus";
-import { isOpenCodeTab } from "../terminal/openCodeMini";
-import { groupOpenCodeModels, isOpenCodeModelList, openCodeModelGroupTitle } from "../terminal/openCodeModelGroups";
 import { isAntigravityTab, readAntigravityFirstRun } from "../terminal/antigravity";
-import { isCursorTab } from "../terminal/cursorAgent";
 import { modeOffered } from "../terminal/agentModes";
 import { agentFamily } from "../terminal/composer";
-import { CLAUDE_EFFORTS } from "../../../shared/claudeEfforts";
 import { CommitFiles } from "./CommitFiles";
 import { agentWork } from "../terminal/agentBusy";
 import { isLiveEcho } from "../terminal/chatTurns";
@@ -135,7 +128,6 @@ import {
   useSessionTranscript, useSessionEntries, useSubagentReader, useReadAloud, useLimitsPoll,
 } from "./terminal/useSessionChat";
 import { useOutboxPoll, useOutboxViewers } from "./terminal/useOutbox";
-import { useModelPicker, useModelPickerAnswers } from "./terminal/useModelPicker";
 import { useSignInPageWalk } from "./terminal/useSignInPageWalk";
 import { useLiveQuestion } from "./terminal/useLiveQuestion";
 import { useAsyncAsk } from "./terminal/useAsyncAsk";
@@ -155,6 +147,7 @@ import { initialView, noSessionReason, viewAgentOf } from "./terminal/terminalVi
 import { useLocationSheet, useWorktreeSheet } from "./terminal/useAgentMoves";
 import { useAssistantSheet } from "./terminal/useAssistantSheet";
 import { useModeSheet } from "./terminal/useModeSheet";
+import { ModelSheet, useModelChip, useModelSheet } from "./terminal/useModelSheet";
 import {
   type VoiceNote, TRANSCRIPT_STEP, LINK_WAIT_MS, type InboxUpload, leafOfReference, liftedDraft,
   uploadInFlight, withAttachments,
@@ -168,9 +161,6 @@ const OPENED_STATUS_SETTLE = 1_500;
 /** How often a chat without the tablet's tabs rail rereads the project detail,
  * for its own tab's label: a rename since opening reaches the header. */
 const TAB_LABEL_POLL = 15_000;
-/** A model tag's trailing ` · <level>`, one of Claude's `/effort` levels. */
-const CLAUDE_EFFORT_SUFFIX = new RegExp(` · (${CLAUDE_EFFORTS.join("|")})$`, "u");
-
 /** Why a phone file did not reach the project inbox, by the desktop's code. */
 const UPLOAD_FAILURES: Record<string, TranslationKey> = {
   file_too_large: "mobile.sendToDesktop.tooLarge",
@@ -639,45 +629,6 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const [preparingVoice, setPreparingVoice] = useState(false);
   const [voiceStatus, setVoiceStatus] = useState<VoiceNote | null>(null);
   const [voiceFailure, setVoiceFailure] = useState<VoiceNote | null>(null);
-  /** Whether the model sheet is up. It opens on the tap that sends `/model`,
-   * before the session has drawn the picker it lists. */
-  const [modelSheet, setModelSheet] = useState(false);
-  /** The step a tap answered, while the session is still painting it. A
-   * multi-step dialog draws its next list in the same place, so the sheet
-   * holds until what is on screen is a *different* list (`sameSelectStep`) —
-   * or until nothing is, which is where the dialog ends. */
-  const [answered, setAnswered] = useState<SelectStep | null>(null);
-  /** Every row of the step on screen seen since the sheet opened. A windowed
-   * picker (Claude Code's, at 24 lines, draws three of its five models) is
-   * only ever a slice, so the list is what the slices add up to. */
-  const [knownStep, setKnownStep] = useState<SelectStep | null>(null);
-  /** The rows this CLI build's picker drew last time (`getModelRows`), listed
-   * until the session draws its own; the one tapped among them, answered in
-   * the live picker by its label once it is all there; whether this opening
-   * answered its first list yet (Codex's next list is reasoning levels, not
-   * models), and the list last kept for the next opening. */
-  const [rememberedStep, setRememberedStep] = useState<SelectStep | null>(null);
-  const [heldPick, setHeldPick] = useState<string | null>(null);
-  const sheetAnswered = useRef(false);
-  const keptStep = useRef<SelectStep | null>(null);
-  /** The walk that makes a windowed picker draw the rows it hides: the row the
-   * highlight started on, and the row the last arrow keys were sent to. The
-   * highlight goes back where it was once every row is listed. */
-  const [reveal, setReveal] = useState<{ origin: number; target: number } | null>(null);
-  /** A walk whose keys never showed on screen is not tried again until the
-   * sheet reopens; the rows already seen stay listed. */
-  const revealStuck = useRef(false);
-  /** Antigravity keeps the model and its effort on one dialog, and draws the
-   * effort slider only for the row its highlight is on: the model a tap chose,
-   * while the highlight is still walking there. Nothing is accepted until the
-   * walk lands and the effort it then offers has been read. */
-  const [effortFor, setEffortFor] = useState<{ number: number; label: string } | null>(null);
-  /** The model the sheet is asking the effort for, once the walk has landed. */
-  const [effortStep, setEffortStep] = useState<string | null>(null);
-  /** Claude's effort (`/effort <level>`), a row of levels in the model sheet:
-   * the level just sent stands until the session's own status or spinner
-   * names one. */
-  const [effortPicked, setEffortPicked] = useState("");
   /** The status chip's sheet: the session's state and the CLI's own usage
    * panel. Opening it asks the desktop, which may run the CLI once. */
   const [statusSheet, setStatusSheet] = useState(false);
@@ -1003,9 +954,6 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
    * at the phone's width. Carried in a ref: it changes with the pane, not with
    * the frame, and every reader of it re-runs on `lines` anyway. */
   const paneColumns = useRef(0);
-  /** Whether the picker was ever on screen while the model sheet was open —
-   * only then does its disappearance mean the dialog is done. */
-  const sawPicker = useRef(false);
 
   useEffect(() => {
     setView(subagentTab.current === tab.id ? "focus" : initialView(tab));
@@ -1049,20 +997,12 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     setMirror(EMPTY_MIRROR);
     setCtrl(false);
     setSendFailed(false);
-    setModelSheet(false);
-    setEffortPicked("");
     setStatusSheet(false);
     setLimits({});
     setAddSheet(false);
     setDesktopSheet(false);
     setUploads(lifted.uploads);
     uploadRun.current += 1;
-    setAnswered(null);
-    setKnownStep(null);
-    setRememberedStep(null);
-    setHeldPick(null);
-    setReveal(null);
-    sawPicker.current = false;
     // Dictation belongs to the tab it was started in. Its recognizer is aborted
     // by the effect beside `startVoice` with the handlers detached first, so no
     // `onend` ever arrives to take the old tab's words and "listening" down.
@@ -1228,10 +1168,6 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
    * scoped by: the mode tables, the prompt echo Kimi Code draws, and the whole
    * of OpenCode's mini interface, whose frame has no marker to be found by. */
   const agentLabel = tab.agent_label ?? tab.label;
-  const openCode = tab.kind === "agent" && isOpenCodeTab(agentLabel);
-  const antigravity = tab.kind === "agent" && isAntigravityTab(agentLabel);
-  const cursorAgent = tab.kind === "agent" && isCursorTab(agentLabel);
-  const copilot = tab.kind === "agent" && !openCode && isCopilotTab(agentLabel);
   /** A choice a sign-in tab's CLI asks before it prints its link —
    * Antigravity opens on "Select login method" — which the sign-in sheet,
    * drawn over the session, answers while it waits. */
@@ -1289,21 +1225,12 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       {fromPanel && /codex/i.test(agentLabel) && isUntested("agents.codex.accountLimits") && <em className="untested">{t("mobile.newTab.untested")}</em>}
     </button>;
   };
-  const {
-    openCodeWalk, copilotWalk, picker, closeSessionPicker, pickerStep, listedStep, listSettled, modelPreview, pickerAt, effortSlider,
-  } = useModelPicker({
-    write, viewportRows, liveScreen, modelSheet, setModelSheet, answered, setAnswered, knownStep,
-    setKnownStep, rememberedStep, setReveal, reveal, revealStuck, effortFor, effortStep, sawPicker,
-    clearPending, deliver, agentLabel, openCode, antigravity, cursorAgent, copilot, screenNow, commandSentAt, tabId: tab.id,
+  const models = useModelSheet({
+    tab, pickModel, bare, connected, agentLabel, write, viewportRows, screenNow, liveScreen,
+    commandSentAt, settleQueue, clearPending, deliver, sendAgentText,
   });
+  const { openCode, antigravity, modelSheet, selectModel } = models;
   useSignInPageWalk({ signInPage, deliver });
-  const { selectModel, chooseModel, chooseEffort } = useModelPickerAnswers({
-    tab, pickModel, bare, connected, liveScreen, modelSheet, setModelSheet, setAnswered, answered,
-    setKnownStep, setRememberedStep, rememberedStep, setHeldPick, heldPick, sheetAnswered, keptStep,
-    setReveal, reveal, revealStuck, effortFor, setEffortFor, setEffortStep, effortStep, sawPicker,
-    clearPending, deliver, sendAgentText, openCode, antigravity, copilot, openCodeWalk, copilotWalk, pickerStep,
-    listedStep, listSettled, modelPreview, pickerAt, effortSlider, viewportRows,
-  });
   /** The hidden-link notice's button: the key the CLI hands its link over
    * on, answered by a clipboard copy the terminal above catches. */
   const askForLink = () => {
@@ -1388,22 +1315,6 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     void closeTab(tab.id).catch(() => undefined);
     back();
   };
-  const closeModelSheet = () => {
-    openCodeWalk.current?.hold();
-    // A `/model` still waiting to be typed would open the dialog after all.
-    settleQueue.current = settleQueue.current.filter((message) => !message.settles || !message.writes.some((write) => /^[^a-z]*\/model[^a-z]*$/u.test(write)));
-    // Closed mid-walk, the reveal's queued arrow keys would follow the Esc
-    // into the composer, where ↑ recalls old prompts from history: dropped.
-    // An answer's keys are not: its Enter is what closes the dialog.
-    if (!answered) clearPending();
-    closeSessionPicker();
-    setModelSheet(false);
-    setAnswered(null);
-    setReveal(null);
-    setEffortFor(null);
-    setEffortStep(null);
-    setHeldPick(null);
-  };
   /** The chip's lamp comes from the row this screen was opened with, until the
    * live screen has outlived it (`outlivedRow`); the row itself is frozen for
    * the whole session (it even survives a restart, via `lastPlace`). A `done` on it is by definition already read — the tab is on
@@ -1412,16 +1323,6 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
    * strip leaves it off the viewed tab. The desktop retires the flag for real when the
    * attach reports the tab seen. */
   const lamp = openedStatus === "done" || openedStatus === "interrupted" ? "idle" : openedStatus ?? "idle";
-  /** Claude takes the level as `/effort <level>`; the other CLIs set it on
-   * their `/model` picker's next step, which the model sheet already walks.
-   * The sheet closes first, and with it the session's `/model` dialog: the
-   * command waits until the dialog is gone as behind a command settling, so it
-   * is not typed into the dialog or read with its Esc as one Alt key. */
-  const chooseEffortLevel = (level: string) => {
-    if (!connected) return;
-    closeModelSheet();
-    if (sendAgentText(`/effort ${level}`)) setEffortPicked(level);
-  };
   const sheetUp = modelSheet || assistantSheet || modeSheet || worktreeSheet || locationSheet || statusSheet || desktopSheet || gallery || queueSheet
     || (outboxOpen !== null && markupAway === null) || inboxOpen !== null;
   useLayoutEffect(() => {
@@ -1922,13 +1823,11 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
    * was when this screen opened (a tab the phone just created has none yet). */
   const storedModelId = sinceClear ? undefined : transcript?.model?.trim() || undefined;
   const transcriptModel = workingModelName(storedModelId);
-  /** The model the session's own status line names, kept while the screen
-   * shows none — the desktop keeps its reading the same way (`screenByTab`),
-   * so a dialog over the footer does not drop the chip to an older answer's
-   * model while the tab's card still says the current one. */
-  const screenModel = statusModelTag(status);
-  const [shownScreenModel, setShownScreenModel] = useState(screenModel);
-  if (screenModel && screenModel !== shownScreenModel) setShownScreenModel(screenModel);
+  const chip = useModelChip({
+    tab, t, bare, agentLabel, agentKey, antigravity, status, sessionWork, storedModelId,
+    effortPicked: models.effortPicked,
+  });
+  const { modelChip, chipModel, chipEffort } = chip;
   /** Who the working row names: the model's family word as the session prints
    * it (`Opus 4.5` → `Opus`), else the stored session's, else the tab's
    * published model; a tab with none keeps the generic "Agent". */
@@ -2059,99 +1958,6 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const voiceStrip = (line: { text: string; run?: () => void }, buttonUntested: boolean, statusUntested: boolean) => line.run
     ? <button type="button" className="voice-feedback hands-free" aria-live="polite" onClick={line.run}>{line.text}{buttonUntested && <em>{t("mobile.focus.untested")}</em>}</button>
     : <div className="voice-feedback hands-free" role="status" aria-live="polite">{line.text}{statusUntested && <em>{t("mobile.focus.untested")}</em>}</div>;
-  /** What the sheet paints: the live step, or — between the tap and the
-   * session's redraw — the answered one, listed but not tappable, so the sheet
-   * does not blink empty on the way to the next step. */
-  /** The model chip's label, read exactly as the desktop reads the tag its
-   * tab cards carry (`agentTabModelTag`): the model the session prints, by
-   * the one composition (`statusModelTag`); while the screen shows none (a
-   * dialog, output mid-scroll), the last one it did; else the stored
-   * session's model by the one fallback (`transcriptModelTag`); else the
-   * tab's published tag. */
-  const modelChip = shownScreenModel
-    ?? (storedModelId ? transcriptModelTag(storedModelId, /^claude$/iu.test(agentLabel) ? "claude" : isAntigravityTab(agentLabel) ? "antigravity" : undefined) : undefined)
-    ?? tab.agent_model
-    ?? t("terminal.reader.model");
-  const shownStep = modelPreview ?? listedStep ?? (answered && picker ? answered : null);
-  /** The highlighted row — where it was before a reveal walk moved it; over
-   * the remembered rows, the one with the live row's label. */
-  const liveAt = reveal?.origin ?? picker?.options[picker.current]?.number;
-  const liveLabel = listedStep?.options.find((option) => option.number === liveAt)?.label;
-  const previewAt = modelPreview && liveLabel ? liveModelPick(modelPreview, { label: liveLabel }) : null;
-  const shownAt = modelPreview ? (previewAt === null ? undefined : modelPreview.options[previewAt]?.number) : liveAt;
-  const pickerOptionsRaw: SheetOption[] = (shownStep?.options ?? []).map((option) => ({
-    key: String(option.number),
-    label: option.label,
-    description: option.description ?? (option.unavailable ? t("terminal.reader.modelUnavailable") : undefined),
-    current: option.number === shownAt,
-    disabled: option.unavailable,
-  }));
-  const pickerOptions = tab.kind === "agent" && isOpenCodeModelList(agentLabel, shownStep?.title)
-    ? groupOpenCodeModels(pickerOptionsRaw).flatMap((group) => group.options.map((option) => ({
-      ...option, group: openCodeModelGroupTitle(group, t),
-    })))
-    : pickerOptionsRaw;
-  /** Antigravity's effort step: the stops its slider is drawing for the model
-   * the sheet just walked to, in its own words. */
-  const effortOptions: SheetOption[] = (effortStep && effortSlider ? effortSlider.stops : []).map((stop, index) => ({
-    key: String(index),
-    label: stop.label,
-    description: stop.description,
-    current: index === effortSlider?.current,
-  }));
-  /** What the effort chip names: the session's own reading first (status
-   * line, then the spinner's `with high effort`), else the level just sent. */
-  const effortNow = status?.effort ?? sessionWork?.effort ?? (effortPicked || undefined);
-  const effortOffered = tab.kind === "agent" && !tab.local_model && !bare && agentKey === "claude";
-  /** Antigravity prints its effort in the footer beside the model, and the
-   * chip shows it the same way as Claude's: the model, then the level as a gauge. */
-  const effortGauge = effortOffered || (antigravity && !tab.local_model && !bare);
-  /** The model chip: the model, then the level as a gauge. The tag's own
-   * ` · <level>` (`statusModelTag`) is taken off, since it may be older than
-   * the level just sent; other CLIs keep the tag as it is. */
-  const effortTagged = effortGauge ? CLAUDE_EFFORT_SUFFIX.exec(modelChip) : null;
-  const chipModel = effortTagged ? modelChip.slice(0, effortTagged.index) : modelChip;
-  const chipEffort = effortGauge ? effortNow ?? effortTagged?.[1] : undefined;
-  /** Antigravity's slider for the model the session is on. Its dialog draws
-   * the slider only for the highlighted row, and the highlight opens on the
-   * `(current)` one, so the stops are offered under the models while the
-   * highlight is there. Mid-walk, or after a tap, the stops belong to another
-   * row and are not shown. */
-  const highlighted = pickerStep?.options[pickerStep.current];
-  const antigravityStops = antigravity && !effortStep && !effortFor && !reveal && !answered
-    && highlighted?.description === "(current)" && effortSlider && effortSlider.stops.length > 1
-    ? effortSlider
-    : null;
-  /** Claude's levels in the model sheet, under the models as the CLI's own
-   * `/model` dialog draws its effort line: one tap sends `/effort <level>`
-   * and closes the sheet. The model chip carries the level instead of a chip
-   * of its own. */
-  const effortRow = effortOffered && <section className="model-effort" aria-label={t("terminal.reader.effortTitle")}>
-    <h3 className="option-list-group">{t("terminal.reader.effortTitle")}{isUntested("mobile.model.claudeEffort") && <span className="untested">{t("mobile.focus.untested")}</span>}</h3>
-    <div className="model-effort-levels">{CLAUDE_EFFORTS.map((level) => <button
-      key={level}
-      className={level === chipEffort ? "current" : undefined}
-      aria-current={level === chipEffort || undefined}
-      aria-label={level === "auto" ? t("terminal.reader.effortAuto") : t("terminal.reader.effort", { effort: level })}
-      disabled={!connected}
-      onClick={() => chooseEffortLevel(level)}
-    >{level}</button>)}</div>
-    <p className="sheet-note">{t("terminal.reader.effortNote")}</p>
-  </section>
-    /* Antigravity's stops for the current model: a tap moves its slider and
-     * presses the Enter that applies the model and the effort together. */
-    || antigravityStops && <section className="model-effort" aria-label={t("terminal.reader.effortTitle")}>
-      <h3 className="option-list-group">{t("terminal.reader.effortTitle")}{isUntested("mobile.model.antigravityEffort") && <span className="untested">{t("mobile.focus.untested")}</span>}</h3>
-      <div className="model-effort-levels" style={{ "--effort-levels": antigravityStops.stops.length } as CSSProperties}>{antigravityStops.stops.map((stop, index) => <button
-        key={stop.label}
-        className={index === antigravityStops.current ? "current" : undefined}
-        aria-current={index === antigravityStops.current || undefined}
-        aria-label={t("terminal.reader.effort", { effort: stop.label })}
-        disabled={!connected}
-        onClick={() => chooseEffort(String(index))}
-      >{stop.label}</button>)}</div>
-      <p className="sheet-note">{antigravityStops.stops[antigravityStops.current]?.description ?? t("mobile.model.effortHint")}</p>
-    </section>;
   /** The composer's ＋ sheet. The camera, gallery, scan, phone and desktop
    * tiles put a file in the mirror's inbox, which a tab on the remote host
    * cannot read (`tab_on_host`): such a tab keeps only the project reference.
@@ -2917,48 +2723,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       onClose={() => setQueueSheet(false)}
     />}
     {/* Lifted over a markup view, whose model chip opens it too. */}
-    {modelSheet && <div className="sheet-lift">{effortStep
-      ? <OptionSheet
-        title={t("mobile.model.effortTitle", { model: effortStep })}
-        note={{ text: isUntested("mobile.model.effort")
-          ? `${t("mobile.model.effortHint")} · ${t("mobile.focus.untested")}`
-          : t("mobile.model.effortHint") }}
-        options={effortOptions}
-        waiting={t(connected ? "mobile.model.waitingSession" : "mobile.model.waitingConnection")}
-        busy={effortOptions.length === 0}
-        onPick={chooseEffort}
-        onClose={closeModelSheet}
-      />
-      : <OptionSheet
-        title={shownStep?.title ?? t("terminal.reader.modelTitle")}
-        note={modelPreview
-          ? { text: isUntested("agents.modelRows.remembered")
-            ? `${t("terminal.reader.modelRemembered")} · ${t("mobile.focus.untested")}`
-            : t("terminal.reader.modelRemembered") }
-          : cursorAgent && isUntested("mobile.model.cursor")
-          ? { text: t("mobile.focus.untested") }
-          : openCode && (picker?.hidden || isUntested("agents.opencode.modelList"))
-            ? { text: [
-              ...(picker?.hidden ? [t("terminal.reader.modelListing")] : []),
-              ...(isUntested("agents.opencode.modelList") ? [t("mobile.focus.untested")] : []),
-            ].join(" · ") }
-            : copilot && (picker?.hidden || isUntested("agents.copilot.modelList"))
-              ? { text: [
-                ...(picker?.hidden ? [t("terminal.reader.modelListing")] : []),
-                ...(isUntested("agents.copilot.modelList") ? [t("mobile.focus.untested")] : []),
-              ].join(" · ") }
-              : antigravity && shownStep?.options.some((option) => option.unavailable) && isUntested("agents.antigravity.planModels")
-                ? { text: t("mobile.focus.untested") }
-                : undefined}
-        options={pickerOptions}
-        waiting={t(!connected
-          ? "mobile.model.waitingConnection"
-          : answered ? "mobile.model.waitingSession" : "terminal.reader.modelWaiting")}
-        busy={modelPreview ? heldPick !== null : shownStep != null && (pickerStep == null || reveal != null || effortFor != null)}
-        footer={effortRow}
-        onPick={chooseModel}
-        onClose={closeModelSheet}
-      />}</div>}
+    {modelSheet && <ModelSheet tab={tab} agentLabel={agentLabel} connected={connected} chip={chip} models={models} />}
     {speechLangSheet && <SpeechLangSheet chosen={speechLang} onChoose={setSpeechLang} onClose={() => setSpeechLangSheet(false)} />}
     {scanner.view}
     {addSheet && <AttachSheet
