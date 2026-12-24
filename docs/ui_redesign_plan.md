@@ -1,6 +1,7 @@
 # Phone and desktop redesign — plan
 
-> **Status (2026-12-22):** step 1 built, steps 2–5 being built by four agents.
+> **Status (2026-12-24):** steps 1–5 built; the terminal at full
+> width and the closed side panel (step 4) are not drawn and not built.
 > Nothing here has been run live.
 
 Mockups (private to the user): the "Merged" and "Landscape" pages of the
@@ -55,8 +56,7 @@ paragraph, untested pill and filemap row.
 - A section the desktop switched off for this phone disappears from Tools too.
 - **Built 2026-12-22**, not run live (`mobile.inbox` in the register): one
   mounted `Home` draws the part it is given (`homeParts.ts`), the Inbox is
-  `lantern/InboxList.tsx`. **New agent** in the Inbox header waits for step 2
-  (its sheet needs a project picker). The Quay stays in the code until the
+  `lantern/InboxList.tsx`. The Quay stays in the code until the
   user has tried the Inbox; then it goes.
 
 ### 2. Phone chat and project screen
@@ -103,6 +103,22 @@ paragraph, untested pill and filemap row.
 - Top bar: one "need you" button and the next waiting item, hidden while the
   Inbox view is open.
 - Projects menu, search and tab menu: regroup existing entries, no new ones.
+
+## As built (2026-12-24)
+
+- **Answering (3):** buttons only for a Claude shell-command permission whose
+  command is the one waiting call in the session's own record, and for a single
+  single-choice Claude question. Everything else opens the chat. The phone's
+  access is asked for again right before each key; Enter goes out only once the
+  highlight stands on the picked row. Left open: the few milliseconds between
+  the last read of the pane and the key.
+- **Chat (2):** the lamp strip shows only while another agent asks or works,
+  and only on a phone; a tablet has its own tab rail.
+- **Tablet (4):** with the chat's third pane open the Inbox narrows to 280 px.
+- **Desktop (5):** the Quay row is no longer mounted under Lantern. The button
+  counts asking, interrupted, agent-reported questions and schedule proposals;
+  mail, to-do and calendar alerts stand in the Inbox only. `LanternQuay` stays
+  in the code until the user has tried the button.
 
 ## Organisation
 
