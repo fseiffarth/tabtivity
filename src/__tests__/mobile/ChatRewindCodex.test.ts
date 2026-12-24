@@ -43,7 +43,9 @@ const screenAfter = (walk: Walk, key: string) => walk[walk.findIndex((step) => s
 describe("Codex's way back to an earlier prompt", () => {
   it("goes back to the middle one of three prompts with the same words", async () => {
     const { state, driver } = replay(twins, { late: 3 });
-    expect(await codexRewind(driver, { text: "same words", later: ["same words", "omega"] }, FAST)).toEqual({ ok: true });
+    // Windows sleeps in ~15 ms ticks: 40 ms would end before the late screen's poll.
+    const patient = { ...FAST, waitMs: 1000 };
+    expect(await codexRewind(driver, { text: "same words", later: ["same words", "omega"] }, patient)).toEqual({ ok: true });
     expect(state.strays).toEqual([]);
     expect(state.keys.filter((key) => key === LEFT)).toHaveLength(2);
     expect(codexScreen(driver.rows())?.box).toBe("Ask Codex to do anything");
