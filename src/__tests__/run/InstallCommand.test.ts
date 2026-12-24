@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 // @ts-expect-error node:child_process has no type declarations in this project (no @types/node)
 import { spawnSync } from "node:child_process";
 // @ts-expect-error node:fs has no type declarations in this project (no @types/node)
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 // @ts-expect-error node:os has no type declarations in this project (no @types/node)
 import { tmpdir } from "node:os";
 // @ts-expect-error node:path has no type declarations in this project (no @types/node)
@@ -118,14 +118,14 @@ describe("withHomebrew", () => {
       for (const [name, body] of Object.entries(tools)) {
         writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
       }
-      // Its output goes to a file: on CI's Macs the pipe came back empty.
-      const out = join(dir, "out.txt");
-      writeFileSync(out, "");
-      const { status, signal, error, stderr } = spawnSync("/bin/bash", ["-c", `{ ${withHomebrew("brew install x", "no route")}; } >"$OUT"`], {
-        env: { PATH: dir, OUT: out },
+      // No stdin and an empty home: with a socket there, as Node gives it, bash
+      // takes itself for a remote login and reads ~/.bashrc, which on CI's Macs
+      // puts the real brew on PATH.
+      const { stdout, status, signal, error, stderr } = spawnSync("/bin/bash", ["-c", withHomebrew("brew install x", "no route")], {
+        env: { PATH: dir, HOME: dir },
+        stdio: ["ignore", "pipe", "pipe"],
         encoding: "utf8",
       });
-      const stdout: string = readFileSync(out, "utf8");
       rmSync(dir, { recursive: true, force: true });
       // `why` is what a failure on a machine out of reach has to say.
       return { stdout, status, why: JSON.stringify({ stdout, stderr, status, signal, error: error && String(error) }) };
