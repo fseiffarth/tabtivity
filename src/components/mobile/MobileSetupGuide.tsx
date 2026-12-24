@@ -1,8 +1,9 @@
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { useSettingsStore } from "../../stores/settings";
 import { SETTINGS_ANCHORS } from "../layout/settingsUi";
-import { runInstallInTab, tmuxInstallCmd } from "../../lib/installCommand";
+import { runInstallInTab, tailscaleInstall, tailscaleInstallNextKey, tmuxInstallCmd } from "../../lib/installCommand";
 import { useTmuxAvailable } from "../../lib/tmuxAvailable";
+import { useTailscaleInstalled } from "../../lib/tailscaleInstalled";
 import { tailscaleServeCommand, tailscaleServeLine } from "../../lib/tailscaleServeCommand";
 import { UntestedTag } from "../common/UntestedTag";
 import { useT, translateNow } from "../../lib/i18n";
@@ -58,6 +59,7 @@ export function MobileSetupGuide({ onClose }: { onClose: () => void }) {
 
   const modalRef = useModalFocus(onClose);
   const tmuxAvailable = useTmuxAvailable();
+  const tailscaleInstalled = useTailscaleInstalled();
   const { confirmAction, dialogs } = useDialogs();
 
   // Same one-click shape as Mobile settings' own button (and every other
@@ -132,6 +134,23 @@ export function MobileSetupGuide({ onClose }: { onClose: () => void }) {
                 <div>
                   <div className="how-to-start-step-title">{t("mobile.setupStep1Title")}</div>
                   <div className="settings-help">{t("mobile.setupStep1Body")}</div>
+                  {tailscaleInstalled === false && (
+                    <div className="settings-link-row">
+                      <button
+                        type="button"
+                        className="settings-btn sm"
+                        onClick={() => {
+                          const { command, shellKind } = tailscaleInstall();
+                          runInstallInTab(t("mobile.installTailscale"), command, shellKind);
+                          onClose();
+                        }}
+                      >
+                        {t("mobile.installTailscale")}
+                      </button>
+                      <UntestedTag id="mobile.installTailscale" />
+                      <span className="settings-help">{t(tailscaleInstallNextKey())}</span>
+                    </div>
+                  )}
                   <ExternalLinks links={[[TAILSCALE_DOWNLOAD_URL, t("mobile.setupLinkDownload")]]} />
                 </div>
               </li>

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 // @ts-expect-error node:child_process has no type declarations in this project (no @types/node)
 import { spawnSync } from "node:child_process";
 // @ts-expect-error node:fs has no type declarations in this project (no @types/node)
@@ -14,9 +14,21 @@ import {
   intelMacNote,
   NODE_INSTALL,
   nodeInstall,
+  tailscaleInstall,
   withCommandLineTools,
   withHomebrew,
 } from "../../lib/installCommand";
+
+const host = vi.hoisted(() => ({ mac: false, windows: false }));
+vi.mock("../../lib/platform", async (orig) => ({
+  ...(await orig<typeof import("../../lib/platform")>()),
+  get IS_HOST_MAC() {
+    return host.mac;
+  },
+  get IS_HOST_WINDOWS() {
+    return host.windows;
+  },
+}));
 
 // Node's own `process`, undeclared here as the imports above are.
 const onWindows = (globalThis as unknown as { process: { platform: string } }).process.platform === "win32";
@@ -129,5 +141,37 @@ describe("the Node install line", () => {
     for (const os of ["linux", "macos"] as const) {
       expect(NODE_INSTALL[os].command).toMatch(/nvm install --lts && nvm alias default "\$\(nvm current\)"$/);
     }
+  });
+});
+
+describe("tailscaleInstall", () => {
+  const on = (mac: boolean, windows: boolean) => {
+    host.mac = mac;
+    host.windows = windows;
+    const line = tailscaleInstall();
+    host.mac = false;
+    host.windows = false;
+    return line;
+  };
+
+  it("runs Tailscale's script on Linux, stopping on a failed download", () => {
+    expect(on(false, false)).toEqual({
+      command: 's=$(if command -v curl >/dev/null; then curl -fsSL https://tailscale.com/install.sh; else wget -qO- https://tailscale.com/install.sh; fi) && sh -c "$s" && sudo tailscale up --operator="$(id -un)"',
+      shellKind: "bash",
+    });
+  });
+
+  it("installs Tailscale's own package on a Mac and opens the app", () => {
+    expect(on(true, false)).toEqual({
+      command: 'd=$(mktemp -d) && curl -fL -o "$d/Tailscale.pkg" https://pkgs.tailscale.com/stable/Tailscale-latest-macos.pkg && sudo installer -pkg "$d/Tailscale.pkg" -target / && open /Applications/Tailscale.app',
+      shellKind: "bash",
+    });
+  });
+
+  it("uses winget on Windows", () => {
+    expect(on(false, true)).toEqual({
+      command: "winget install --id Tailscale.Tailscale -e --source winget",
+      shellKind: "default",
+    });
   });
 });

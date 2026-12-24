@@ -8,7 +8,7 @@
  * six steps as the settings fold, with the two Tabtivity can perform (run the
  * `tailscale serve` command, land on the Mobile section) as buttons.
  */
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
@@ -23,6 +23,7 @@ import { useSettingsStore } from "../../stores/settings";
 import { useTabsStore } from "../../stores/tabs";
 import type { Settings } from "../../types";
 import { BRAND, MOBILE_HOST_KEY } from "../../lib/brand";
+import { tailscaleInstall } from "../../lib/installCommand";
 
 const settingsWith = (host?: Settings[typeof MOBILE_HOST_KEY]) =>
   ({ [MOBILE_HOST_KEY]: host } as Settings);
@@ -86,6 +87,47 @@ describe(`${BRAND.display} Mobile setup guide`, () => {
     expect(question.textContent).toContain(bundled);
     await user.click(within(question).getByRole("button", { name: "Set up in terminal" }));
     expect((useTabsStore.getState().tabsByScope.root ?? [])[0].initialInput).toBe(bundled);
+  });
+
+  /** Opens the guide with the Tailscale status answering as `status` does. */
+  async function openWith(status: () => Promise<unknown>) {
+    vi.mocked(invoke).mockImplementation((cmd: string) =>
+      cmd === "mobile_tailscale_serve_status" ? status() : Promise.resolve(undefined));
+    const user = userEvent.setup();
+    render(<MobileIndicator />);
+    await user.click(screen.getByRole("button", { name: `${BRAND.display} Mobile is not set up` }));
+    await act(async () => {});
+    return user;
+  }
+
+  it.each([
+    ["installed", () => Promise.resolve({ installed: true })],
+    ["no answer", () => Promise.resolve(undefined)],
+    ["an error", () => Promise.reject(new Error("no such command"))],
+  ])("offers no Tailscale install on %s", async (_, status) => {
+    await openWith(status);
+    expect(screen.queryByRole("button", { name: "Install Tailscale" })).toBeNull();
+  });
+
+  it("installs a missing Tailscale in a root tab and closes the guide", async () => {
+    const user = await openWith(() => Promise.resolve({ installed: false }));
+    await user.click(screen.getByRole("button", { name: "Install Tailscale" }));
+    const rootTabs = useTabsStore.getState().tabsByScope.root ?? [];
+    expect(rootTabs).toHaveLength(1);
+    expect(rootTabs[0].initialInput).toBe(tailscaleInstall().command);
+    expect(rootTabs[0].label).toBe("Install Tailscale");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("drops the button once a focus finds Tailscale installed", async () => {
+    let installed = false;
+    await openWith(() => Promise.resolve({ installed }));
+    expect(screen.getByRole("button", { name: "Install Tailscale" })).toBeTruthy();
+    installed = true;
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(screen.queryByRole("button", { name: "Install Tailscale" })).toBeNull();
   });
 
   it("is hidden entirely when the header widget is switched off", () => {

@@ -29,6 +29,11 @@ Tailscale command.
 
 1. **Install Tailscale on this computer** and sign in. Tabtivity itself only
    ever listens on loopback; Tailscale carries the phone's connection.
+   Where Tailscale is missing, **Install Tailscale** (in the guide and in the
+   setup fold of Settings → Mobile) installs it in a terminal tab: on Linux it
+   runs Tailscale's install script and shows a sign-in link, on macOS it
+   installs Tailscale's package and opens the app (allow its network
+   extension), on Windows it installs through winget. Signing in is up to you.
 2. **Install the Tailscale app on the phone** (or tablet) and sign in to the
    same tailnet.
 3. **Publish Tabtivity privately with Tailscale Serve.** On this computer run

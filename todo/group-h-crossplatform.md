@@ -1415,6 +1415,20 @@ Open gaps that are *not* decided: item 2442 (audit of 2026-11-12).
       - [ ] 🖐️ Manual test
         - [ ] ✅ Works on macOS
         - [ ] ❌ Doesn't work on macOS
+    - [ ] **2442al — one-click Tailscale install.** On a machine without
+      Tailscale, the phone setup guide (step 1) and Settings → Mobile offer
+      Install Tailscale; the tab installs it, and after signing in the button
+      is gone and Set up in terminal works without `sudo`
+      (`docs/tailscale_install_plan.md`).
+      - [ ] 🖐️ Manual test
+        - [ ] ✅ Works on Linux (X11)
+        - [ ] ❌ Doesn't work on Linux (X11)
+        - [ ] ✅ Works on Linux (Wayland)
+        - [ ] ❌ Doesn't work on Linux (Wayland)
+        - [ ] ✅ Works on Windows
+        - [ ] ❌ Doesn't work on Windows
+        - [ ] ✅ Works on macOS
+        - [ ] ❌ Doesn't work on macOS
 
 254. **The bare Super key belongs to the desktop, not to the OS.** ✅ Fixed
     2026-09-07, ⚠️ untested live. `useKeyboard` gated its lone Meta/Super panel

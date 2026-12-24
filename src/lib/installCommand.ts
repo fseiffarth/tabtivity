@@ -63,6 +63,34 @@ export function tmuxInstallCmd(): string {
   return IS_HOST_MAC ? withHomebrew("brew install tmux", intelMacNote("tmux")) : "sudo apt-get install -y tmux";
 }
 
+/** Installs Tailscale, which carries the phone's connection. The Linux line
+ *  stops on a failed download (`curl … | sh` would exit 0 on empty input and
+ *  go on to `sudo`) and makes the user's own account the operator, so
+ *  `tailscale serve` needs no `sudo`; the Mac gets Tailscale's own package,
+ *  which serves Intel Macs too. No `!`, which bash would expand. */
+export function tailscaleInstall(): { command: string; shellKind: InstallShellKind } {
+  if (IS_HOST_WINDOWS) {
+    return { command: "winget install --id Tailscale.Tailscale -e --source winget", shellKind: "default" };
+  }
+  if (IS_HOST_MAC) {
+    return {
+      command: 'd=$(mktemp -d) && curl -fL -o "$d/Tailscale.pkg" https://pkgs.tailscale.com/stable/Tailscale-latest-macos.pkg && sudo installer -pkg "$d/Tailscale.pkg" -target / && open /Applications/Tailscale.app',
+      shellKind: "bash",
+    };
+  }
+  return {
+    command: 's=$(if command -v curl >/dev/null; then curl -fsSL https://tailscale.com/install.sh; else wget -qO- https://tailscale.com/install.sh; fi) && sh -c "$s" && sudo tailscale up --operator="$(id -un)"',
+    shellKind: "bash",
+  };
+}
+
+/** The line under the Install Tailscale button: what comes after the click on
+ *  this host. Signing in stays with the user. */
+export function tailscaleInstallNextKey(): TranslationKey {
+  if (IS_HOST_WINDOWS) return "mobile.installTailscaleNextWindows";
+  return IS_HOST_MAC ? "mobile.installTailscaleNextMac" : "mobile.installTailscaleNextLinux";
+}
+
 /** OS-appropriate install command for a hosting provider's own CLI — the tool
  *  that actually talks to the host's API (`gh repo`/`glab repo`, forking,
  *  publishing), which plain `git` cannot do. Shared by the fork-import banner
