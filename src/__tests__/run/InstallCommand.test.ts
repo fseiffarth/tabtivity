@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 // @ts-expect-error node:child_process has no type declarations in this project (no @types/node)
 import { spawnSync } from "node:child_process";
 // @ts-expect-error node:fs has no type declarations in this project (no @types/node)
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 // @ts-expect-error node:os has no type declarations in this project (no @types/node)
 import { tmpdir } from "node:os";
 // @ts-expect-error node:path has no type declarations in this project (no @types/node)
@@ -118,21 +118,28 @@ describe("withHomebrew", () => {
       for (const [name, body] of Object.entries(tools)) {
         writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
       }
-      const done = spawnSync("/bin/bash", ["-c", withHomebrew("brew install x", "no route")], {
-        env: { PATH: dir },
+      // Its output goes to a file: on CI's Macs the pipe came back empty.
+      const out = join(dir, "out.txt");
+      writeFileSync(out, "");
+      const { status, signal, error, stderr } = spawnSync("/bin/bash", ["-c", `{ ${withHomebrew("brew install x", "no route")}; } >"$OUT"`], {
+        env: { PATH: dir, OUT: out },
         encoding: "utf8",
       });
+      const stdout: string = readFileSync(out, "utf8");
       rmSync(dir, { recursive: true, force: true });
-      return done;
+      // `why` is what a failure on a machine out of reach has to say.
+      return { stdout, status, why: JSON.stringify({ stdout, stderr, status, signal, error: error && String(error) }) };
     };
     // Intel without brew: the note, and nothing is run.
     const intel = run({ sysctl: "exit 1" });
-    expect(intel.stdout).toBe("no route\n");
-    expect(intel.status).not.toBe(0);
+    expect(intel.stdout, intel.why).toBe("no route\n");
+    expect(intel.status, intel.why).not.toBe(0);
     // Intel with brew: the command as usual.
-    expect(run({ sysctl: "exit 1", brew: 'echo "brew $*"' }).stdout).toBe("brew install x\n");
+    const intelBrew = run({ sysctl: "exit 1", brew: 'echo "brew $*"' });
+    expect(intelBrew.stdout, intelBrew.why).toBe("brew install x\n");
     // Apple silicon under Rosetta with brew elsewhere on PATH: left alone.
-    expect(run({ sysctl: "echo 1", brew: 'echo "brew $*"' }).stdout).toBe("brew install x\n");
+    const rosetta = run({ sysctl: "echo 1", brew: 'echo "brew $*"' });
+    expect(rosetta.stdout, rosetta.why).toBe("brew install x\n");
   });
 });
 
