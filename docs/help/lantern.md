@@ -103,6 +103,13 @@ before it leaves the app. The **Tide** pill at the end of the Inbox names the
 time and what comes next; tap it for a slider through past turns, scheduled
 prompts, meetings and due to-dos, then **Go there** or **Back to now**.
 
+In an agent's chat the header switches between **Chat** and **Terminal**, with
+⋯ for the view menu's other rows. While another agent is asking or working, a row
+of named lamps stands under the header: a tap switches chat, and the ringed lamp
+is the chat you are in. Held sideways, those lamps move to the left edge with
+their state, and while the agent asks, the question stands on the right, over
+**Dictate** and **Send**. Turning the phone keeps what you had typed.
+
 Tap a lamp (under a project or in a chat's header) to bloom it: **Answer**,
 **Open**, **Stop**, **Continue**, each only where the phone offers it. Under a project
 the bloom also names the tab, rings the lamp with the files the tab changed and

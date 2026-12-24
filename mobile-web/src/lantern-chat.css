@@ -1,0 +1,218 @@
+/* The phone's chat under Lantern (`docs/ui_redesign_plan.md`, step 2 and the
+   chat half of step 4). Every rule is scoped to [data-ui="lantern"], so
+   Classic is untouched, and every colour is a --ln-* token. */
+
+/* ── The lamp strip (components/lantern/LampStrip.tsx) ───────────────── */
+:root[data-ui="lantern"] .terminal-screen > .ln-strip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 0;
+  padding: 4px 8px 6px;
+  border-bottom: 1px solid var(--ln-hairline);
+  --ln-lamp-bg: var(--ln-ground);
+}
+:root[data-ui="lantern"] .ln-strip > ul {
+  display: flex;
+  flex: 1 1 auto;
+  gap: 4px;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  scrollbar-width: none;
+}
+:root[data-ui="lantern"] .ln-strip li {
+  flex: 0 0 auto;
+}
+:root[data-ui="lantern"] .ln-strip-item {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  width: 76px;
+  min-height: 56px;
+  padding: 7px 4px 4px;
+  border: 0;
+  border-radius: var(--ln-r-md);
+  background: transparent;
+  color: var(--ln-text-2);
+}
+:root[data-ui="lantern"] .ln-strip-item[aria-current="true"] {
+  background: var(--ln-surface-2);
+  color: var(--ln-text-1);
+  --ln-lamp-bg: var(--ln-surface-2);
+}
+:root[data-ui="lantern"] .ln-strip-item:disabled {
+  opacity: 0.5;
+}
+:root[data-ui="lantern"] .ln-strip-name,
+:root[data-ui="lantern"] .ln-strip-state {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root[data-ui="lantern"] .ln-strip-state {
+  display: none;
+}
+:root[data-ui="lantern"] .terminal-screen:has(> .ln-strip) {
+  grid-template-rows: auto auto minmax(min(72px, 30%), 1fr) auto;
+}
+:root[data-ui="lantern"] .terminal-screen:has(> .ln-strip) > header {
+  grid-row: 1;
+}
+:root[data-ui="lantern"] .terminal-screen > .ln-strip {
+  grid-row: 2;
+}
+:root[data-ui="lantern"] .terminal-screen:has(> .ln-strip) > .terminal-body {
+  grid-row: 3;
+}
+:root[data-ui="lantern"] .terminal-screen:has(> .ln-strip) > .terminal-controls {
+  grid-row: 4;
+}
+/* While typing, the chat needs the height more than the strip does. */
+:root[data-ui="lantern"] .terminal-screen[data-keyboard] > .ln-strip {
+  display: none;
+}
+
+/* ── Chat | Terminal on a phone (screens/terminal/TerminalHeader.tsx); a tablet
+   keeps its own header rules (style.css, Tablet tiers). ─────────────── */
+@media (max-width: 699px), (max-height: 599px) {
+  :root[data-ui="lantern"] .terminal-screen > header > .terminal-view-switch {
+    display: flex;
+    flex: 0 0 auto;
+    gap: 2px;
+    padding: 2px;
+    border-radius: var(--ln-r-md);
+    background: var(--ln-surface-1);
+  }
+  /* Room for the name: the dot says something only when the link is down. */
+  :root[data-ui="lantern"] .terminal-screen > header > .lamp:not(.off) {
+    visibility: hidden;
+    width: 0;
+  }
+  :root[data-ui="lantern"] .terminal-screen > header .terminal-view-switch button {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--ln-r-sm);
+    background: transparent;
+    color: var(--ln-text-2);
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+  :root[data-ui="lantern"] .terminal-screen > header .terminal-view-switch .view-seg[aria-pressed="true"] {
+    background: var(--ln-surface-3);
+    color: var(--ln-text-1);
+  }
+  :root[data-ui="lantern"] .terminal-screen > header .terminal-view-switch .view-seg[aria-disabled="true"] {
+    color: var(--ln-text-3);
+  }
+}
+
+/* ── A phone held sideways (`PHONE_LANDSCAPE_QUERY`): the lamps on the left
+   edge, and the asking card over the composer in the right column. ───── */
+@media (orientation:landscape) and (min-width:560px) and (max-height:599px) {
+  :root[data-ui="lantern"] .terminal-screen:not(.agent-tab[data-view="focus"]) > .ln-strip {
+    display: none;
+  }
+  :root[data-ui="lantern"] .terminal-screen.agent-tab[data-view="focus"]:has(> .ln-strip) {
+    grid-template-columns: calc(72px + env(safe-area-inset-left)) minmax(0, 1fr) 272px;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  :root[data-ui="lantern"] .terminal-screen.agent-tab[data-view="focus"]:has(> .ln-strip) > header {
+    grid-column: 2 / -1;
+  }
+  :root[data-ui="lantern"] .terminal-screen.agent-tab[data-view="focus"] > .ln-strip {
+    display: flex;
+    flex-direction: column;
+    grid-column: 1;
+    grid-row: 1 / span 2;
+    padding: 4px 0 4px env(safe-area-inset-left);
+    border-right: 1px solid var(--ln-hairline);
+    border-bottom: 0;
+  }
+  :root[data-ui="lantern"] .terminal-screen.agent-tab[data-view="focus"] > .ln-strip > ul {
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+  }
+  :root[data-ui="lantern"] .terminal-screen.agent-tab[data-view="focus"] .ln-strip-name {
+    display: none;
+  }
+  :root[data-ui="lantern"] .terminal-screen.agent-tab[data-view="focus"] .ln-strip-state {
+    display: block;
+  }
+  :root[data-ui="lantern"] .terminal-screen.agent-tab[data-view="focus"] .ln-strip-state::first-letter {
+    text-transform: uppercase;
+  }
+  :root[data-ui="lantern"] .terminal-screen.agent-tab[data-view="focus"]:has(> .ln-strip) > .terminal-body {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  :root[data-ui="lantern"] .terminal-screen.agent-tab[data-view="focus"]:has(> .ln-strip) > .terminal-controls {
+    grid-column: 3;
+    grid-row: 2;
+  }
+  :root[data-ui="lantern"] .terminal-screen.agent-tab[data-view="focus"]:has(> .ln-strip) .readable-output {
+    padding-inline: 16px 18px;
+  }
+  :root[data-ui="lantern"] .terminal-screen .ln-ask-dock {
+    flex: 1 1 auto;
+    min-height: 0;
+    margin-left: 8px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  :root[data-ui="lantern"] .terminal-screen .ln-ask-dock:empty {
+    display: none;
+  }
+  :root[data-ui="lantern"] .terminal-screen .ln-ask-dock .transcript-screen {
+    gap: 4px;
+    margin: 0;
+    padding: 6px;
+  }
+  /* The field is closed while the agent asks, so the card takes the column:
+     the composer keeps one line with the mic, the key row's button and Send,
+     and the tips wait. */
+  :root[data-ui="lantern"] .terminal-screen.agent-tab[data-view="focus"] .ln-ask-dock:not(:empty) ~ .prompt-composer {
+    display: flex;
+    flex: 0 0 auto;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    min-height: 0;
+    padding-block: 4px;
+  }
+  :root[data-ui="lantern"] .terminal-screen.agent-tab[data-view="focus"] .ln-ask-dock:not(:empty) ~ .prompt-composer textarea {
+    height: 44px !important;
+  }
+  :root[data-ui="lantern"] .terminal-screen.agent-tab[data-view="focus"] .ln-ask-dock:not(:empty) ~ .prompt-composer textarea::placeholder {
+    white-space: nowrap;
+  }
+  :root[data-ui="lantern"] .terminal-screen.agent-tab[data-view="focus"] .ln-ask-dock:not(:empty) ~ .prompt-composer .composer-bar {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+  }
+  :root[data-ui="lantern"] .terminal-screen.agent-tab[data-view="focus"] .ln-ask-dock:not(:empty) ~ .prompt-composer .composer-bar > :not(.send-icon, .composer-keys) {
+    display: none;
+  }
+  :root[data-ui="lantern"] .terminal-screen .ln-ask-dock:not(:empty) ~ .hint-message {
+    display: none;
+  }
+  /* With the keyboard up, only one fits: the card while its own field is
+     typed in, else the composer. */
+  :root[data-ui="lantern"] .terminal-screen[data-keyboard] .ln-ask-dock:not(:focus-within) {
+    display: none;
+  }
+  :root[data-ui="lantern"] .terminal-screen[data-keyboard] .ln-ask-dock:focus-within ~ * {
+    display: none;
+  }
+}

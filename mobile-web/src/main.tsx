@@ -16,6 +16,7 @@ import "./steering/steering.css";
 import "../../src/styles/lantern-tokens.css";
 import "../../src/styles/lantern-lamp.css";
 import "./lantern.css";
+import "./lantern-chat.css";
 import { applyPhoneTheme } from "./theme";
 import { applyPhoneUiStyle } from "./uiStyle";
 import { rememberPushLanguage } from "./pushTitles";

@@ -1,7 +1,7 @@
 // The phone chat's header, right of the back button and the lamp: what it is a
 // chat of, a tablet's pills, the pane or drawer button, and the view pill.
 import { FileImageIcon } from "../../../../src/components/common/icons/Icon";
-import { FolderIcon, ListIcon, MeterIcon } from "../../glyphs";
+import { FolderIcon, ListIcon, MeterIcon, MoreIcon } from "../../glyphs";
 import { useT, type TranslationKey } from "../../../../src/lib/i18n";
 import { TabbyHead } from "../../components/TabbyHead";
 import { type Dispatch, type SetStateAction } from "react";
@@ -112,12 +112,14 @@ export function HeaderPills({
   </>;
 }
 
-/** The view pill, and a tablet's two views beside it. */
+/** The view pill, and the two views side by side on a tablet and under
+ * Lantern. */
 export function ViewSwitch({
-  tab, tablet, view, chatUnavailable, diffsShown, focusLabel, focusMenu, setFocusMenu, pickView,
+  tab, tablet, lantern, view, chatUnavailable, diffsShown, focusLabel, focusMenu, setFocusMenu, pickView,
 }: {
   tab: TabRow;
   tablet: boolean;
+  lantern: boolean;
   view: TerminalViewChoice;
   chatUnavailable: boolean;
   diffsShown: boolean;
@@ -127,13 +129,15 @@ export function ViewSwitch({
   pickView: (choice: "focus" | "diffs" | "terminal") => void;
 }) {
   const t = useT();
+  const segmented = tablet || lantern;
   return <>
       {/* One pill named after the view on screen; its list switches views and,
           on an agent tab's Chat, says where the chat reads from. */}
-      <div className="terminal-view-switch" role={tablet ? "group" : undefined} aria-label={tablet ? t("mobile.focus.outputView") : undefined}>
-        {/* A tablet shows the two views side by side; the pill after them keeps
-            the list's other rows (Diffs, read aloud, hands-free, languages). */}
-        {tablet && <>
+      <div className="terminal-view-switch" role={segmented ? "group" : undefined} aria-label={segmented ? t("mobile.focus.outputView") : undefined}>
+        {/* A tablet (and Lantern) shows the two views side by side; the pill
+            after them keeps the list's other rows (Diffs, read aloud,
+            hands-free, languages). */}
+        {segmented && <>
           {!tab.no_chat && <button type="button" className="view-seg" aria-pressed={view === "focus" && !diffsShown} aria-disabled={chatUnavailable ? "true" : undefined} onClick={() => pickView("focus")}>{t(focusLabel)}</button>}
           <button type="button" className="view-seg" aria-pressed={view === "terminal" && !diffsShown} onClick={() => pickView("terminal")}>{t("mobile.focus.terminal")}</button>
         </>}
@@ -142,8 +146,8 @@ export function ViewSwitch({
         aria-haspopup="menu"
         aria-expanded={focusMenu}
         title={t("mobile.focus.outputView")}
-        aria-label={tablet && !diffsShown ? t("mobile.focus.outputView") : undefined}
+        aria-label={segmented && !diffsShown ? t("mobile.focus.outputView") : undefined}
         onClick={() => setFocusMenu((open) => !open)}
-      >{!tablet || diffsShown ? t(diffsShown ? "terminal.reader.changes" : view === "terminal" ? "mobile.focus.terminal" : focusLabel) : null}<span className="view-caret" aria-hidden="true" /></button></div>
+      >{!segmented || diffsShown ? t(diffsShown ? "terminal.reader.changes" : view === "terminal" ? "mobile.focus.terminal" : focusLabel) : null}{lantern && !tablet && !diffsShown ? <MoreIcon size="1em" /> : <span className="view-caret" aria-hidden="true" />}</button></div>
   </>;
 }

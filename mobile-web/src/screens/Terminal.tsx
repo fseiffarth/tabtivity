@@ -15,6 +15,8 @@ import { type MarkupBack } from "../components/OutboxViewer";
 import { SentFileHold, SentFilesIndex } from "../components/SentFilesIndex";
 import { useScopeKind } from "../scopeKind";
 import { LampButton, TabRowGlyph } from "../components/lantern/LampButton";
+import { LampStrip, useStripTabs } from "../components/lantern/LampStrip";
+import { DockedCard } from "../components/DockedCard";
 import { ChatTabsRail } from "../components/ChatTabsRail";
 import { ChatOverview } from "../components/ChatOverview";
 import { SubagentIndexGroups } from "../components/SubagentIndexGroups";
@@ -898,6 +900,13 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const { lantern, headerLook, headerLampLabel, setHeaderBloom, headerBloomView } = useHeaderLamp({
     tab, t, tabLabel, view, liveQuestion, liveBusy, lamp, sessionBusy, connected, stopTurn, readableHost,
   });
+  /** Lantern on a phone: the lamps of the agents to switch to, under the
+   *  header (the left edge sideways), and sideways the question card docked
+   *  over Dictate and Send. */
+  const stripRows = useStripTabs(lantern && !tablet && tab.kind === "agent" && !bare && !!openTab);
+  const stripShown = stripRows.some((row) => row.id !== tab.id);
+  const askDocked = lantern && !tablet && pane.phoneLandscape && view === "focus" && tab.kind === "agent";
+  const [askDock, setAskDock] = useState<HTMLDivElement | null>(null);
   const chatInputBlocked = sessionFocus && (!!liveQuestion || pressHintShown(liveScreen));
   /** What the working row says beside the dots: the elapsed time and the
    * tokens the agent's own spinner prints, in its words. A family that prints
@@ -1019,15 +1028,17 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     setDiffsOpen(false);
     if (view !== choice) chooseView(choice);
   };
-  return <main className={`terminal-screen ${tab.kind}-tab`} data-view={view} data-rail={railAt} data-overview={paneAt} data-keyboard={viewportFit?.keyboard ? "" : undefined} style={fitStyle(viewportFit)}><header><button className="back" onClick={back} aria-label={t("common.back")} title={t("common.back")}><ChevronLeftIcon size="1em" /></button>{lantern && <LampButton className="ln-chat-lamp" look={headerLook} size={32} glyph={<TabRowGlyph tab={tab} />} label={headerLampLabel} onClick={() => setHeaderBloom(true)} />}
-      {lantern && (isUntested("lantern.phone.chatHeader") || isUntested("lantern.phone.lampGlyph")) && <span className="untested ln-chat-untested">{t("mobile.newTab.untested")}</span>}
+  return <main className={`terminal-screen ${tab.kind}-tab`} data-view={view} data-rail={railAt} data-overview={paneAt} data-keyboard={viewportFit?.keyboard ? "" : undefined} style={fitStyle(viewportFit)}><header><button className="back" onClick={back} aria-label={t("common.back")} title={t("common.back")}><ChevronLeftIcon size="1em" /></button>{lantern && !stripShown && <LampButton className="ln-chat-lamp" look={headerLook} size={32} glyph={<TabRowGlyph tab={tab} />} label={headerLampLabel} onClick={() => setHeaderBloom(true)} />}
+      {lantern && (isUntested("lantern.phone.chatHeader") || isUntested("lantern.phone.lampGlyph") || (!tablet && isUntested("lantern.phone.chatSwitch"))) && <span className="untested ln-chat-untested">{t("mobile.newTab.untested")}</span>}
       <HeaderTitle tab={tab} projectOfTab={projectOfTab} bare={bare} openTab={openTab} switchProject={switchProject} connected={connected} agentOccupied={agentOccupied}
         assistant={assistant} modelChip={modelChip} pane={pane} view={view} />
       <HeaderPills project={project} connected={connected} models={models} chip={chip} modelPill={modelPill} queuePill={queuePill} queueSheet={queueSheet} setQueueSheet={setQueueSheet}
         queuedCount={queuedCount} pane={pane} layout={layout} paneCount={paneCount} tabOutbox={tabOutbox} setGallery={setGallery} />
-      <ViewSwitch tab={tab} tablet={tablet} view={view} chatUnavailable={chatUnavailable} diffsShown={diffsShown} focusLabel={focusLabel}
+      <ViewSwitch tab={tab} tablet={tablet} lantern={lantern} view={view} chatUnavailable={chatUnavailable} diffsShown={diffsShown} focusLabel={focusLabel}
         focusMenu={focusMenu} setFocusMenu={setFocusMenu} pickView={pickView} />
       <span className={connected ? "lamp" : "lamp off"} /></header>
+    {stripShown && <LampStrip rows={stripRows} current={{ ...tab, label: tabLabel }} currentLook={headerLook}
+      onCurrent={() => setHeaderBloom(true)} onOpen={(row) => openTab?.(row, { project: row.project_id })} />}
     {/* The project's tabs: a rail beside the chat in landscape, a strip of
         chips under the header upright. A sibling of the body, so a turn of
         the iPad redraws it alone. */}
@@ -1124,8 +1135,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
                   {cloudChat}
                   {transcript?.truncated && !sinceClear && <button className="readable-earlier" onClick={() => setTranscriptLimit((limit) => limit + TRANSCRIPT_STEP)} data-prompt={cutPrompt ? pinnedPromptText(cutPrompt.text) : undefined} data-prompt-time={cutPromptTime}>{t("mobile.transcript.earlier")}</button>}
                   <SentFileHold.Provider value={fileMenu.hold}><TranscriptTurns entries={sessionEntries} part="settled" cutLabel={t("mobile.transcript.cut")} promptLabel={t("mobile.transcript.prompt")} planLabel={t("mobile.transcript.plan")} planUntested={planUntested} agentLabel={t("mobile.subagent.region")} agentUntested={subagentUntested} busy={sessionBusy} onOpenAgent={openSubagentTurn} onResend={resendPrompt} onEdit={startEdit} onEditSent={connected && !bare && !openStep && editOffered(agentKey, !!tab.on_host) ? editSent : undefined} asyncAsk={connected ? asyncAsk : undefined} posts={chatPosts} renderPost={renderPost} inbox={chatInbox} answerFiles={answerFiles} onOpenArtifact={setArtifactTarget} /></SentFileHold.Provider>
-                  {liveQuestion && <LiveQuestionCard tab={tab} agentLabel={agentLabel} chat={chat} liveQuestion={liveQuestion} question={question} permission={permission}
-                    paneColumns={paneColumns} handsFree={handsFree} questionLinks={questionLinks} attachToAnswer={attachToAnswer} />}
+                  {liveQuestion && <DockedCard enabled={lantern} dock={askDocked ? askDock : null}><LiveQuestionCard tab={tab} agentLabel={agentLabel} chat={chat} liveQuestion={liveQuestion} question={question} permission={permission}
+                    paneColumns={paneColumns} handsFree={handsFree} questionLinks={questionLinks} attachToAnswer={attachToAnswer} /></DockedCard>}
                   {unreadQuestion && <UnreadQuestion chooseView={chooseView} />}
                   {sessionBusy && <WorkingRow workingModel={workingModel} workFacts={workFacts} stopButton={stopButton} />}
                   <RunningShells shells={shownShells(transcript?.shells)} untested={shellsUntested} onShowTerminal={() => setView("terminal")} />
@@ -1173,6 +1184,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       </div>
     </div>
     <div className="terminal-controls">
+      {askDocked && <div ref={setAskDock} className="ln-ask-dock">{liveQuestion && isUntested("lantern.phone.chatSideways") && <span className="untested">{t("mobile.newTab.untested")}</span>}</div>}
       <VoiceNotes tab={tab} nav={nav} landingLine={landingLine} voiceFailure={voiceFailure} voiceAvailable={voiceAvailable} voiceStatus={voiceStatus} voicePreview={voicePreview}
         handsFree={handsFree} handsFreeLineFor={handsFreeLineFor} listening={listening} tabbyGate={tabbyGate} />
       <ComposerNotes undoNote={undoNote} subagentNote={subagentNote} subagentTarget={subagentTarget} subagentSending={subagentSending} queueNote={queueNote} editNote={editNote}

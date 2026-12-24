@@ -15044,6 +15044,7 @@ export const enSource = {
 
   // lantern.phone: the phone's Lantern keys (step C) go below this line.
   "lantern.phone.lampLabel": "{agent}, {label}, {state}",
+  "lantern.phone.strip.region": "Agents asking and working",
   "lantern.phone.quay.region": "Waiting on you",
   "lantern.phone.quay.waiting": "{count} waiting",
   "lantern.phone.quay.empty": "Nothing waits on you.",
