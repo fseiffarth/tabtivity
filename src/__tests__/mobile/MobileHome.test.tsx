@@ -131,9 +131,9 @@ describe("Mobile home — project list states", () => {
     render(<Home tabby={() => {}} open={noop} openTab={noop} todo={noop} mail={noop} />);
     await screen.findByText(/No project is active right now/);
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    expect(await screen.findByText(/Type a project's name/)).toBeTruthy();
-    fireEvent.change(screen.getByPlaceholderText("Project name"), { target: { value: "zeta" } });
-    expect(await screen.findByText(/No project by that name/)).toBeTruthy();
+    expect(await screen.findByText(/Type the name of a project/)).toBeTruthy();
+    fireEvent.change(screen.getByPlaceholderText("Project, tab name or session id"), { target: { value: "zeta" } });
+    expect(await screen.findByText(/No project or tab with/)).toBeTruthy();
   });
 
   it("sets the voice language from the start page, in any of its views", async () => {

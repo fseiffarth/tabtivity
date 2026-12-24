@@ -147,7 +147,7 @@ describe("Mobile home — Needs you", () => {
 
     serve([tab("asking", "question")]);
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    await waitFor(() => expect(screen.getByPlaceholderText("Project name")).toBeTruthy());
+    await waitFor(() => expect(screen.getByPlaceholderText("Project, tab name or session id")).toBeTruthy());
     expect(screen.queryByRole("region", { name: /^Needs you/ })).toBeNull();
   });
 

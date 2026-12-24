@@ -814,6 +814,15 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
     if (tab.agent_status === "interrupted") setSeenInterrupted(markInterruptedSeen(tab.id));
     terminal(tab);
   };
+  /** A tap on a tab, on its card or in the search. */
+  const tapTab = (tab: TabRow) => {
+    // Nothing to attach to and no backend to start it in: say how to turn
+    // one on rather than open a terminal that reports the session gone. A
+    // live session (one the host still holds) opens as usual.
+    if (!tab.available && !terminalsOffered && !tab.on_host) setTurnOnAsked(true);
+    else if (!tab.available && terminalsOffered && tab.kind === "agent" && !tab.on_host) void startTab(tab);
+    else openTab(tab);
+  };
   const projectName = detail?.project.label ?? t("mobile.project.fallbackName");
   // A reopen starts a tab, which a project the phone cannot start tabs in refuses.
   const closedRows = createVerdict === "none" ? [] : detail?.closed ?? [];
@@ -844,14 +853,7 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
     closing={closingId !== null}
     moreOpen={moreTab?.id === tab.id}
     scheduleOpen={scheduleTab?.tab.id === tab.id}
-    onOpen={() => {
-      // Nothing to attach to and no backend to start it in: say how to turn
-      // one on rather than open a terminal that reports the session gone. A
-      // live session (one the host still holds) opens as usual.
-      if (!tab.available && !terminalsOffered && !tab.on_host) setTurnOnAsked(true);
-      else if (!tab.available && terminalsOffered && tab.kind === "agent" && !tab.on_host) void startTab(tab);
-      else openTab(tab);
-    }}
+    onOpen={() => tapTab(tab)}
     onModel={() => terminal(tab, { pickModel: true })}
     onMore={() => setMoreTab(tab)}
     onSchedule={() => setScheduleTab({ tab })}
@@ -952,13 +954,14 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
         {/* What this project has besides its tabs — the agent's files (the
             🖼 the Focus screen carries), Git and the file browser — lives in
             the drawer a right→left swipe also pulls in. The 🔍 goes straight
-            to the search box inside it. */}
-        {(filesOffered || hostFilesOffered || filesSwitchedOff) && <button
+            to the search box inside it, for files and tabs (tabs alone where
+            there are no files). */}
+        {(filesOffered || hostFilesOffered || filesSwitchedOff || tabs.length > 0) && <button
           className="drawer-open"
-          onClick={() => { setFilesSearch(filesOffered || hostFilesOffered); setDrawerOpen(true); }}
+          onClick={() => { setFilesSearch(true); setDrawerOpen(true); }}
           aria-haspopup="dialog"
-          aria-label={t("mobile.files.search")}
-          title={t("mobile.files.search")}
+          aria-label={t("mobile.search.title")}
+          title={t("mobile.search.title")}
         ><SearchIcon size="1em" /></button>}
         {drawerOffered && <button
           className="drawer-open"
@@ -1224,7 +1227,7 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
         closing the file comes back to the list it was opened from. */}
     {galleryOpen && !fileOpen && <OutboxGallery scope={outboxScope} files={outbox} onOpen={openFile} onDetails={setFileOpen} onDelete={removeFile} onDeleteAll={removeAllFiles} onClose={() => setGalleryOpen(false)} />}
     {drawerOpen && detail && <ProjectFiles key={id} projectId={id} label={detail.project.label} onClose={() => { setDrawerOpen(false); setFilesSearch(false); }}
-      browse={filesOffered || hostFilesOffered} search={filesSearch} filesOff={filesSwitchedOff} here={filesOffered} host={hostFilesOffered} hostLabel={detail.host_label} showTab={markupNewTab?.show} linked={markupNewTab?.linked}
+      browse={filesOffered || hostFilesOffered} search={filesSearch} onTab={(hit) => { setDrawerOpen(false); setFilesSearch(false); tapTab(tabs.find((tab) => tab.id === hit.id) ?? hit); }} filesOff={filesSwitchedOff} here={filesOffered} host={hostFilesOffered} hostLabel={detail.host_label} showTab={markupNewTab?.show} linked={markupNewTab?.linked}
       markups={markupRows.length ? { count: markupRows.length, waiting: markupsWaiting, open: () => { setDrawerOpen(false); setMarkupsOpen(true); } } : undefined} menu={(outbox.length > 0 || gitOffered || divergedOffered) ? <div className="option-list drawer-menu" role="menu" aria-label={t("mobile.project.menu")}>
         {outbox.length > 0 && <button
           role="menuitem"

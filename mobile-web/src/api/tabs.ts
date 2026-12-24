@@ -1,11 +1,24 @@
 import type { ModelRows } from "../terminal/modelRows";
 import { SIGN_IN_CALLBACK_TIMEOUT, TAB_CREATE_TIMEOUT, api } from "./core";
+import type { ActivityTab } from "./projects";
 import type { HostMachineRow, TabRow, WorktreeRow } from "./rows";
 
 /** Mirrors the desktop's `protocol::MAX_TAB_LABEL`: the catalog truncates a
  * label to this many characters when it publishes one, so a longer rename would
  * come back as different text than was typed. */
 export const MAX_TAB_LABEL = 120;
+
+/** A tab a search found, with its project; `matched` says by what. */
+export interface TabHit extends ActivityTab { matched: "label" | "session" }
+
+/** `GET /api/v1/tabs/search?q=<words>[&project=<id>]` — the tabs whose name
+ * holds every word, or whose session id starts with what was typed (8
+ * characters at least), in one project or in all. The desktop compares the
+ * ids; none is ever sent here. */
+export async function searchTabs(query: string, projectId?: string, signal?: AbortSignal): Promise<TabHit[]> {
+  const scope = projectId ? `&project=${encodeURIComponent(projectId)}` : "";
+  return (await api<{ tabs?: TabHit[] }>(`/api/v1/tabs/search?q=${encodeURIComponent(query)}${scope}`, { signal })).tabs ?? [];
+}
 
 /** `PUT /api/v1/tabs/{id}` — rename one agent tab. The desktop owns the tab
  * layout, so this is a bridge call and needs desktop Tabtivity to be open. */

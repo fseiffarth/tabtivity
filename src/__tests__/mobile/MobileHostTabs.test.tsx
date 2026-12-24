@@ -140,14 +140,14 @@ describe("the rules behind the controls", () => {
 });
 
 describe("Mobile project screen — the way to the files", () => {
-  const search = () => screen.queryByRole("button", { name: "Search the project's files" });
+  const search = () => screen.queryByRole("button", { name: "Search tabs and files" });
 
   it("goes from the header's search straight to the library's box, and back to the project", async () => {
     vi.stubGlobal("fetch", host({ ...detail([localTab]), entries: [], truncated: false }));
     render(<Project id="p1" back={() => {}} terminal={() => {}} />);
     await screen.findByText("Local Claude");
     fireEvent.click(search()!);
-    const box = await screen.findByRole("searchbox", { name: "Search the project's files" });
+    const box = await screen.findByRole("searchbox", { name: "Search tabs and files" });
     expect(document.activeElement).toBe(box);
     fireEvent.click(document.querySelector<HTMLButtonElement>(".files-library-back")!);
     expect(screen.queryByRole("searchbox")).toBeNull();
@@ -156,11 +156,19 @@ describe("Mobile project screen — the way to the files", () => {
     expect(screen.queryByRole("searchbox")).toBeNull();
   });
 
-  it("offers no search where the project has no files to find", async () => {
+  it("offers no search where the project has neither files nor tabs to find", async () => {
+    vi.stubGlobal("fetch", host(detail([], { files: false, folder: false })));
+    render(<Project id="p1" back={() => {}} terminal={() => {}} />);
+    await screen.findByText("No tabs yet");
+    expect(search()).toBeNull();
+  });
+
+  it("searches the tabs alone where the project has no files to find", async () => {
     vi.stubGlobal("fetch", host(detail([localTab], { files: false, folder: false })));
     render(<Project id="p1" back={() => {}} terminal={() => {}} />);
     await screen.findByText("Local Claude");
-    expect(search()).toBeNull();
+    fireEvent.click(search()!);
+    expect(await screen.findByRole("searchbox", { name: "Tab name or session id" })).toBeTruthy();
   });
 
   it("names the desktop's switch while only that keeps the files away", async () => {
@@ -169,7 +177,8 @@ describe("Mobile project screen — the way to the files", () => {
     await screen.findByText("Local Claude");
     fireEvent.click(search()!);
     expect((await screen.findByRole("dialog")).textContent).toContain("Project files on the phone");
-    expect(screen.queryByRole("searchbox")).toBeNull();
+    // The tabs can still be found.
+    expect(screen.getByRole("searchbox", { name: "Tab name or session id" })).toBeTruthy();
   });
 
   it("does not promise a sync while the switch keeps a remote project's files away", async () => {

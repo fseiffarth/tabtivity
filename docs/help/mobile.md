@@ -171,6 +171,16 @@ projects carrying it, tap it again for all of them. The filter is this
 phone's and lasts until you leave Home. Home's search finds a project by a
 tag as well as by its name; start the query with `#` to search tags only.
 
+### Finding a tab
+
+🔍 finds tabs as well: on the start page in every project the phone may open,
+in a project in that project alone, where they stand above the files. Type
+part of the tab's name, or its agent's session id (the first eight characters
+are enough; the id of the conversation the tab is in now works, and so does
+the one it was opened with). Tap a result to open the tab. Only open tabs are
+found, not closed or archived ones. The ids are compared on your computer and
+are never sent to the phone.
+
 ### A new project from the phone
 
 Tap **＋** beside **Projects** on the start page and give the project a name.
@@ -205,7 +215,8 @@ over four sections, Inbox, Projects, Tools and You (see `lantern`).
   then your mail, to-do and calendar alerts (✓ resolves one); **Show all**
   opens the rest in place. Your active projects follow — drag ⠿ to arrange
   them; the button beside **Projects** switches between a list, a grid and
-  boxes. In the header, 🔍 finds any project with Mobile access and ☆ opens
+  boxes. In the header, 🔍 finds any project with Mobile access, and their
+  tabs by name or session id, and ☆ opens
   your Favorites; ‹ or the phone's back comes home. **Desktop** at the bottom
   sends a file to the desktop and manages local models. The phone's own
   settings, and the version of the phone app, are behind ⚙ (**This device**).

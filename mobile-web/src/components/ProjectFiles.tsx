@@ -4,7 +4,8 @@ import { useT } from "../../../src/lib/i18n";
 import { isUntested } from "../../../src/lib/untested";
 import { installFocusSwipe } from "../terminal/focusSwipe";
 import { FilesLibrary } from "./FilesLibrary";
-import type { FilesSide } from "../api";
+import { TabSearchBox } from "./TabSearch";
+import type { FilesSide, TabHit } from "../api";
 import { readFilesSide, rememberFilesSide } from "../filesPlace";
 import type { MarkupNewTab, MarkupTarget } from "./OutboxViewer";
 import { useBackLayer } from "../backStack";
@@ -30,7 +31,7 @@ export { FileGlyph, asViewerFile } from "./FilesLibrary";
  * it opens on the one it was last put away on (`readFilesSide`), and its
  * root's switch moves between them.
  */
-export function ProjectFiles({ projectId, label, onClose, markup, showTab, linked, markups, menu, browse = true, search = false, filesOff = false, here = true, host = false, hostLabel, docked = false }: {
+export function ProjectFiles({ projectId, label, onClose, markup, showTab, linked, markups, menu, browse = true, search = false, onTab, filesOff = false, here = true, host = false, hostLabel, docked = false }: {
   projectId: string;
   /** The project's name, the drawer's heading and the library root's title. */
   label: string;
@@ -52,8 +53,11 @@ export function ProjectFiles({ projectId, label, onClose, markup, showTab, linke
   /** False while the desktop's "Project files on the phone" switch is off:
    * the drawer holds `menu` alone, with no Files row. */
   browse?: boolean;
-  /** Straight to the library, its search box in focus. */
+  /** Straight to the library, its search box in focus; with no library to
+   * open, the drawer holds a box for the project's tabs instead. */
   search?: boolean;
+  /** The search finds the project's tabs too, and this opens one. */
+  onTab?: (tab: TabHit) => void;
   /** `browse` is false because of the desktop's switch: the drawer says so. */
   filesOff?: boolean;
   /** This computer's folder is there to browse (a remote project's mirror
@@ -98,7 +102,7 @@ export function ProjectFiles({ projectId, label, onClose, markup, showTab, linke
 
   if (libraryShown) {
     return <FilesLibrary key={side} projectId={projectId} label={label} onClose={direct ? onClose : closeLibrary}
-      markup={markup} showTab={showTab} linked={linked} side={side} onSide={both ? pickSide : undefined} hostLabel={hostLabel} focusSearch={search} docked={docked} />;
+      markup={markup} showTab={showTab} linked={linked} side={side} onSide={both ? pickSide : undefined} hostLabel={hostLabel} focusSearch={search} onTab={onTab} docked={docked} />;
   }
 
   return <div className="sheet-backdrop files-drawer-backdrop" role="presentation" onClick={onClose}>
@@ -108,6 +112,7 @@ export function ProjectFiles({ projectId, label, onClose, markup, showTab, linke
         <h2>{menu ? label : t("mobile.files.title")}</h2>
         <span className="files-close" aria-hidden="true" />
       </header>
+      {search && !browse && onTab && <TabSearchBox projectId={projectId} onOpen={onTab} />}
       {menu}
       {filesOff && <p className="sheet-note">{t("mobile.project.filesOff")}{isUntested("mobile.project.filesOff") && <> <span className="untested">{t("mobile.newTab.untested")}</span></>}</p>}
       {markups && <div className="option-list drawer-menu">

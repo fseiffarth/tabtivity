@@ -43,6 +43,7 @@ import { getPushState, pushSupport, type HostPushState } from "../push";
 import { AppMark } from "../AppMark";
 import { BRAND } from "../../../src/lib/brand";
 import { NeedsYou } from "../components/NeedsYou";
+import { TabHits, useTabSearch } from "../components/TabSearch";
 import { firstGrapheme } from "../components/TabCard";
 import { AssistantIcon, ShieldIcon } from "../../../src/components/common/icons/Icon";
 import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, DiamondIcon, EyeIcon, FolderIcon, GridIcon, GripIcon, HexagonIcon, ListIcon, PencilIcon, PlusIcon, SearchIcon, StarIcon } from "../glyphs";
@@ -386,6 +387,8 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
   useVisiblePoll((signal) => api<{ alerts: MobileAlerts }>("/api/v1/alerts")
     .then((body) => { if (!signal.aborted) setAlerts(body.alerts); })
     .catch(() => { if (!signal.aborted) setAlerts(null); }), 60_000, { enabled: view === "active", catchUp: false }, []);
+  /** The tabs the search finds in any project; a `#` asks for tags alone. */
+  const tabHits = useTabSearch(view === "search" && !query.trim().startsWith("#") ? query : "");
   /** The rows as they are drawn. The active list is the reader's own order with
    * the default agent order as the fallback; a search result is not arranged at all — it is
    * an answer to a query, and the best match belongs at the top of it. */
@@ -739,7 +742,8 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
         {isUntested("mobile.home.tags") && <span className="untested">{t("mobile.newTab.untested")}</span>}
       </div>}
       {!loaded && !offline && <ListSkeleton label={t("mobile.home.loading")} />}
-      {loaded && rows.length === 0 && <div className="home-empty">
+      {view === "search" && <TabHits hits={tabHits} showProject onOpen={(hit) => openAgentTab(hit.project_id, hit)} />}
+      {loaded && rows.length === 0 && !tabHits?.length && <div className="home-empty">
         <span className="home-empty-glyph" aria-hidden="true">{view === "search" ? <SearchIcon size="1em" /> : <DiamondIcon size="1em" />}</span>
         {view !== "search" && <strong>{t("mobile.home.emptyActiveTitle")}</strong>}
         <p>{view === "search"

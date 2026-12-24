@@ -1795,6 +1795,15 @@ span.files-close { background:transparent; }
 .files-strip { display:flex; gap:10px; overflow-x:auto; overscroll-behavior-x:contain; padding-bottom:4px; scrollbar-width:none; }
 .files-strip > .files-tile { flex:0 0 96px; }
 .files-stale { opacity:.45; }
+/* The tabs a search found, above its files or projects. */
+.tab-hits { display:grid; min-width:0; margin-bottom:var(--sp-4); }
+.tab-hits h3 { margin:0 0 8px; padding:0 4px; color:#98a0b4; font-size:.76rem; font-weight:650; letter-spacing:.04em; text-transform:uppercase; }
+.tab-hits button { display:grid; gap:2px; min-width:0; min-height:var(--hit); padding:10px var(--sp-4); border:0; border-radius:0; background:var(--surface-group); text-align:left; }
+.tab-hits button + button { border-top:1px solid var(--hairline); }
+.tab-hits h3 + button { border-top-left-radius:var(--r-md); border-top-right-radius:var(--r-md); }
+.tab-hits button:last-child { border-bottom-left-radius:var(--r-md); border-bottom-right-radius:var(--r-md); }
+.tab-hits button > * { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tab-hits small { color:var(--ink-muted); }
 /* A remote project's side switch above the search box: the terminal view
    switch, as wide as the box, its two sides alike. */
 .files-side-switch { margin:0 4px; }
