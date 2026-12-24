@@ -19,8 +19,8 @@
 /// - `sysctl-read` of `kern.procargs…`: the arguments and environment of any
 ///   process of the user. `process-info*` does not cover it: the kernel asks
 ///   the sandbox about a sysctl called `kern.procargs2.<pid>` (or the older
-///   `kern.procargs.<pid>`). A sysctl rule has no target to test, so a fenced
-///   process cannot read its own or its children's this way either.
+///   `kern.procargs.<pid>`). Shown there 2026-12-24 to refuse processes
+///   outside this sandbox, while its own stay readable.
 /// - `TIOCSTI`: queuing keystrokes on the terminal, for the unfenced login
 ///   shell a persistent tmux tab leaves after the agent exits (Linux denies it
 ///   by seccomp). The `defined?` guard means a macOS whose profile language

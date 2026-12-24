@@ -284,9 +284,9 @@ fn another_process_cannot_be_read_from_inside() {
     assert!(leaks.is_empty(), "{}", leaks.join("\n"));
 }
 
-/// The `same-sandbox` allow: the fence still gets info on itself and its
-/// children. Their arguments and environment it does not: the sysctl denial
-/// cannot tell them from another process's.
+/// The `same-sandbox` allow: the fence still reads itself and its children,
+/// also through the argument sysctl, which macOS leaves open inside one sandbox
+/// although the denial names no target.
 #[test]
 fn a_fenced_process_can_still_read_its_own_sandboxs_processes() {
     let f = fence();
@@ -296,13 +296,10 @@ fn a_fenced_process_can_still_read_its_own_sandboxs_processes() {
     command.env(OP, "family").env(OUT, &report).env(SECRET, &env_marker);
     let out = wait(command.spawn().unwrap(), Duration::from_secs(120)).expect("the probe timed out");
     let found = parse(&report, &out);
-    for key in ["self_pidinfo", "child_pidinfo"] {
+    for key in ["self_procargs2", "self_pidinfo", "child_procargs2", "child_pidinfo"] {
         assert_eq!(found.get(key).map(String::as_str), Some("ok"), "{key}: {found:?}");
     }
-    for key in ["self_procargs2", "child_procargs2"] {
-        assert!(found.get(key).is_some_and(|got| got.starts_with("errno ")), "{key}: {found:?}");
-    }
-    assert_eq!(found.get("child_marker").map(String::as_str), Some("false"), "{found:?}");
+    assert_eq!(found.get("child_marker").map(String::as_str), Some("true"), "{found:?}");
 }
 
 // ── the terminal ────────────────────────────────────────────────────────

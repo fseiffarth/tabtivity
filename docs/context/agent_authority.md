@@ -816,9 +816,8 @@ Composition is explicit:
     this leaves the `KERN_PROCARGS2` sysctl open, which hands out any of the
     user's processes' arguments and environment: the kernel asks about it as
     `sysctl-read` of `kern.procargs2.<pid>`. So `(deny sysctl-read
-    (sysctl-name-prefix "kern.procargs"))` closes it, for the fence's own
-    processes too, as a sysctl rule has no target (added 2026-12-24; the CI
-    run that proves it is still to come).
+    (sysctl-name-prefix "kern.procargs"))` closes it. Shown in CI 2026-12-24:
+    processes outside the sandbox are refused, the fence's own stay readable.
   - **No typed-ahead keystrokes** (`TIOCSTI`, see the tmux bullet below). The
     rule sits under `(if (defined? 'TIOCSTI) …)`: a macOS whose profile
     language lacks the name goes without it, silently.

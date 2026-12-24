@@ -1103,8 +1103,8 @@ Open gaps that are *not* decided: item 2442 (audit of 2026-11-12).
       (sysctl-name-prefix "kern.procargs"))` added for that.
       - [ ] 🤖 Automated test — `agent_fence/seatbelt_tests/real/escapes.rs`
         (CI macOS runner only, Intel macOS 15). First run 2026-12-24: all but
-        `another_process_cannot_be_read_from_inside` passed; awaiting the run
-        with the sysctl denial.
+        `another_process_cannot_be_read_from_inside` passed, and that one
+        passes since the sysctl denial.
       - [ ] 🖐️ Manual test — Apple Silicon and newer macOS too. In a fenced
         agent tab on a Mac (a Claude tab's `!` prefix runs a command):
         1. The tab starts and takes a turn (a refused rule starts no agent).
