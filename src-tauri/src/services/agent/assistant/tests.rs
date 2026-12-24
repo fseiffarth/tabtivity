@@ -477,7 +477,7 @@ fn a_planted_model_cache_cannot_widen_the_tool_set_or_rewrite_the_prompt() {
 /// A real entry names `tool_mode: code_mode_only` (every tool behind the
 /// JS `exec`/`wait` pair) and `multi_agent_version` (the `collaboration.*`
 /// sub-agent tools): neither reaches the catalog, since the chat is
-/// offered the web tools and the help docs only (Codex 0.169.0 to 0.179.0:
+/// offered the web tools and the help docs only (Codex 0.169.0 to 0.180.0:
 /// `tools_offered.py` shows no `exec`, `wait` or `collaboration.*` with
 /// them gone; `features.multi_agent=false` alone changes nothing).
 #[test]

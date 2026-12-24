@@ -3,9 +3,8 @@
     python3 scripts/verify-cli/antigravity/inject.py <label> <bin> <port>
     -> tmp/verify-cli/antigravity/<label>/inject/ (result.txt, stub.jsonl, hook.log)
 
-NOT RUN YET (docs/tab_coordination_handoff.md): <bin> must be a copy in a
-read-only directory with AGY_CLI_DISABLE_AUTO_UPDATE=true (agy.py says why), and
-no copy of an installed binary was made for it.
+Passed on 1.6.2 and 1.6.4 (2026-12-24). <bin> must be a downloaded copy in a
+read-only directory (agy.py says why).
 
 Offline, as `headless.py`: a scratch home, `stub_gemini.py` (dummy key),
 a user hook on `PreInvocation` that prints

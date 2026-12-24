@@ -12,7 +12,7 @@
 //! `<id>` is the older rollout's segment id, or its thread id when it is the
 //! thread's first; without a base nothing before it holds. A `/fork` names the
 //! thread it came from the same way, under an id of its own. The older files
-//! stay as they were, dropped turns included. Probed on 0.177.4 to 0.179.0
+//! stay as they were, dropped turns included. Probed on 0.177.4 to 0.180.0
 //! (`scripts/verify-cli/codex/rewind.py`).
 
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};

@@ -19,7 +19,7 @@ import type { SelectOption } from "./selectPrompt";
  * than the pane, so the width can't tell the wrap (`wrapsLabel`). */
 export const HANGLESS_WRAP_AGENT = /copilot/iu;
 
-/** Antigravity (read in 1.6.0 to 1.6.2) wraps a row longer than the pane onto
+/** Antigravity (read in 1.6.0 to 1.6.4) wraps a row longer than the pane onto
  * column 0, with no hanging indent at all:
  *
  *     1. Choice 1: keep the reader as it is and
@@ -43,7 +43,7 @@ function walk(from: number, to: number): string[] {
 }
 
 /**
- * Antigravity's question rows with the keys they really take (1.6.1, 1.6.2).
+ * Antigravity's question rows with the keys they really take (1.6.1 to 1.6.4).
  * `Write-in...` opens a text field on Enter, so it asks for the words first. On
  * a multi-select question a tap ticks with Space, and a row of its own sends:
  * the walk-and-Enter every other dialog takes submitted the question without

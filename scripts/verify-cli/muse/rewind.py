@@ -46,6 +46,10 @@ class Case:
         self.home = common.out_dir("muse", label, "rewind", name, "home")
         self.work = os.path.join(self.home, "work")
         os.makedirs(self.work)
+        # 1.5.5's first-run panel would take the first keys (welcome.py).
+        os.makedirs(os.path.join(self.home, ".config", "muse"))
+        common.write_json(os.path.join(self.home, ".config", "muse", "settings.json"),
+                          {"schema_version": 1, "tui": {"welcome_shown": True}})
         self.t = None
         self.launch()
 

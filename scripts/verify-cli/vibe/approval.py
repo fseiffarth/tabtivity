@@ -46,6 +46,8 @@ def main():
         cases = {
             "plain": {"command": "touch plain.txt"},
             "described": {"command": "touch described.txt", "description": "Create the marker file"},
+            # 3.2.9 checks git commands that can read a sensitive file (`git show HEAD:.env`).
+            "gitsecret": {"command": "git show HEAD:.env"},
         }
         for name, args in cases.items():
             t.type(f"STUB:CALL bash {json.dumps(args)}")

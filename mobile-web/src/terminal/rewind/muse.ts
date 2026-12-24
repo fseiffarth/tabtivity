@@ -1,5 +1,5 @@
 /**
- * Muse's way back to an earlier prompt: its own `/rewind`. Probed on 1.5.1
+ * Muse's way back to an earlier prompt: its own `/rewind`. Probed on 1.5.1 and 1.5.5
  * with the offline echo provider at 120, 60 and 42 columns
  * (`scripts/verify-cli/muse/rewind.py`, which drives this walk) —
  *

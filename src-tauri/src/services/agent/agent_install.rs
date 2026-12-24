@@ -350,7 +350,7 @@ fn autoupdate_off(bin: &str) -> &'static [(&'static str, &'static str)] {
         // Named in the binary (no documentation). Exactly `true`: up to 1.6.1
         // any other value, `1` included, was ignored and a writable copy
         // replaced itself (seen on Linux, 1.6.1, 2026-12-22); 1.6.2 takes `1`
-        // and `on` too.
+        // and `on` too (1.6.4 logs `1` and `true` as disabled).
         "agy" => &[("AGY_CLI_DISABLE_AUTO_UPDATE", "true")],
         // A start that finds a newer release in its cache opens on "A new Vibe
         // release is available" with "Update now" selected, ahead of `--resume`

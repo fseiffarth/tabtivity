@@ -48,7 +48,9 @@ def main():
            f'request_max_retries = 0\nstream_max_retries = 0\n\n'
            f"[projects.'{work}']\ntrust_level = \"trusted\"\n\n")
     for ev in EVENTS:
-        cmd = f'python -I {dumper} {dump} {ev}'
+        # Linux may have no `python`; Windows runs the hook through a shell that finds it.
+        python = "python" if os.name == "nt" else sys.executable
+        cmd = f'{python} -I {dumper} {dump} {ev}'
         cfg += f"[[hooks.{ev}]]\n\n[[hooks.{ev}.hooks]]\ntype = \"command\"\ncommand = '{cmd}'\ntimeout = 10\n\n"
     with open(os.path.join(codex, "config.toml"), "w") as f:
         f.write(cfg)

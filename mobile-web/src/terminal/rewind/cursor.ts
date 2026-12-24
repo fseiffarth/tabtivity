@@ -1,5 +1,5 @@
 /**
- * Cursor's way back, `/rewind`, probed on 2026.12.15 (`cursor-agent`) at 120, 60
+ * Cursor's way back, `/rewind`, probed on 2026.12.23 (`cursor-agent`) at 120, 60
  * and 42 columns with the real binary on a stub backend
  * (`scripts/verify-cli/cursor/rewind.py`, which also plays this very walk):
  *

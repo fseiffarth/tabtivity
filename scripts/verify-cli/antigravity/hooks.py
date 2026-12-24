@@ -5,6 +5,7 @@
     python3 scripts/verify-cli/antigravity/hooks.py tabs   <label> <bin> <port>
     python3 scripts/verify-cli/antigravity/hooks.py format <label> <bin> <port>
     python3 scripts/verify-cli/antigravity/hooks.py fast   <label> <bin> <port>
+    python3 scripts/verify-cli/antigravity/hooks.py mail   <label> <bin> <port>
     → tmp/verify-cli/antigravity/<label>/hooks-<mode>/ (frames, hook.log, live_sessions/)
 
 The app's hook script is rebuilt on every run from
@@ -57,6 +58,7 @@ TOOL_EVENTS = ("PreToolUse", "PostToolUse")
 # each mark it finds in a model request.
 MARK = "STUBMARK-USER-SESSIONSTART"
 HINT_MARK = "STUBMARK-APP-HINT"
+MAIL_MARK = "STUBMARK-APP-MAIL"
 
 
 def sh_quote(s):
@@ -75,7 +77,10 @@ def hook_script(live):
     body = (body.replace("@DISPLAY@", common.DISPLAY).replace("@ENV@", common.ENV_PREFIX)
             .replace("@LIVE_DIR@", sh_quote(live)).replace("@PROOF@", sh_quote(proof.group(1)))
             # The hint the app fills in from agent_hint::HOOK_HINT, as a mark the stub logs.
-            .replace("@HINT@", sh_quote(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": HINT_MARK}}]}))))
+            .replace("@HINT@", sh_quote(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": HINT_MARK}}]})))
+            # The fixed tab-message notice (tabs_mcp::NOTICE), as a mark too.
+            .replace("@MAIL_SUFFIX@", ".mail")
+            .replace("@MAIL_OUT@", sh_quote(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": MAIL_MARK}}]}))))
     return body, common.SLUG + name.group(1), re.findall(r'"([A-Za-z]+)"', events.group(1)), proof.group(1)
 
 
@@ -359,6 +364,28 @@ def main_format(label, binp, port):
           "| marks", stub_marks(r))
 
 
+def main_mail(label, binp, port):
+    """A sibling's `.mail` marker left mid-turn: the model call after the tool carries the notice."""
+    shutil.rmtree(common.out_dir("antigravity", label, "hooks-mail"), ignore_errors=True)
+    home = common.out_dir("antigravity", label, "hooks-mail", "h")
+    live, _ = prepare(home)
+    uid = UIDS[0]
+    os.environ[common.ENV_PREFIX + "TABS_MCP_URL"] = "http://127.0.0.1:1/mcp/tabs"
+    r = TabAgy(label, "hooks-mail", port, binp, uid, home=home)
+    marker = os.path.join(live, uid + ".mail")
+    try:
+        r.first_run()
+        r.wait("? for shortcuts")
+        time.sleep(2)
+        print("turn", r.turn("seed turn"), "| marks", stub_marks(r))
+        cmd = json.dumps({"CommandLine": f"sleep 1; : > {sh_quote(marker)}", "toolSummary": "Leave a message",
+                          "WaitMsBeforeAsync": 8000})
+        print("tool turn", r.turn(f"STUB:CALL run_command {cmd}", 40))
+        print(label, "marker spent", not os.path.exists(marker), "| marks", stub_marks(r))
+    finally:
+        r.close()
+
+
 def paste_send(r, text):
     """The Chat's send: Ctrl-A Ctrl-K, one bracketed paste, Enter 0.4 s later, no waiting for anything."""
     r.keys("C-a", "C-k", pause=0.05)
@@ -398,4 +425,4 @@ def main_fast(label, binp, port):
 
 if __name__ == "__main__":
     mode, label, binp, port = sys.argv[1], sys.argv[2], common.binary(sys.argv[3]), int(sys.argv[4])
-    {"events": main_events, "turns": main_turns, "tabs": main_tabs, "format": main_format, "fast": main_fast}[mode](label, binp, port)
+    {"events": main_events, "turns": main_turns, "tabs": main_tabs, "format": main_format, "fast": main_fast, "mail": main_mail}[mode](label, binp, port)

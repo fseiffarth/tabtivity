@@ -11,7 +11,7 @@ prints PASS/FAIL for: each prompt's hook sees its own tab's variable, and no
 process of this run is left once both windows closed (the app's rule that
 nothing outlives a tab). The processes it finds left over are listed and
 stopped by pid. Count the `vibe-app-server` lines it prints: two mean the flag
-had no effect and each tab served itself (3.2.7 and 3.2.8: "not active yet"),
+had no effect and each tab served itself (3.2.7 to 3.2.9: "not active yet"),
 so the two PASS lines then say nothing about a shared server. Linux only
 (`/proc`). The tab variables are unset (common.Tui).
 """

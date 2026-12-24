@@ -259,7 +259,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 def start_backend(cwd):
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    # `CURSOR_STUB_PORT=<base>` keeps the stub in a port range (the first free one from it).
+    base = int(os.environ.get("CURSOR_STUB_PORT") or 0)
+    for port in (range(base, base + 200) if base else [0]):
+        try:
+            server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
+            break
+        except OSError:
+            if port == base + 199 or not base:
+                raise
     server.daemon_threads = True
     server.cwd, server.seen, server.prompts, server.writes, server.old_files = cwd, [], [], [], False
     threading.Thread(target=server.serve_forever, daemon=True).start()

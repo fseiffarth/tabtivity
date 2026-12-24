@@ -10,7 +10,7 @@ const HIT_WINDOW = "(?:(?:usage credit|usage|5-hour|weekly|session|monthly spend
  *  `ChatGPT usage limit reached`, `OpenCode Go [5-hour] usage limit reached`, the free panel's
  *  `Free limit reached` (2.4.3 bundle). */
 const USAGE_LIMIT_TITLE = "(?:(?:free|workspace|chatgpt|opencode go(?: [\\w-]+)?) )?usage limit (?:reached|exceeded)";
-/** Mistral Vibe 3.2.8's plan-allowance notices (`vibe-rs` strings and changelog; not seen live,
+/** Mistral Vibe 3.2.9's plan-allowance notices (`vibe-rs` strings and changelog; not seen live,
  *  they need an account with a plan): `You've used your weekly included Vibe usage · resets
  *  Mon 09:00 UTC. …`, the goal card's `Weekly Vibe limit reached`. An error row starts `✕ Error: `.
  *  An API-key account's `no credit left` names no reset and stays out. */

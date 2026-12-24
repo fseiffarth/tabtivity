@@ -47,7 +47,7 @@ fn model_env(cmd: &str) -> Option<&'static str> {
 
 /// Whether an Antigravity model id carries its effort, as `agy models` lists
 /// them (`gemini-3.1-pro-high`). `--effort` beside one that disagrees makes agy
-/// refuse the model and start on its own default (1.6.1, 1.6.2: `--model …
+/// refuse the model and start on its own default (1.6.1 to 1.6.4: `--model …
 /// conflicts with --effort=low`), so the id's effort stands alone.
 fn names_an_effort(model: &str) -> bool {
     model
@@ -503,7 +503,7 @@ mod tests {
 
     #[test]
     fn an_antigravity_model_id_that_names_its_effort_takes_no_effort_flag() {
-        // agy 1.6.1 and 1.6.2 answer the pair with `--model … conflicts with
+        // agy 1.6.1 to 1.6.4 answer the pair with `--model … conflicts with
         // --effort=low` and start on their own default model.
         for model in ["gemini-3.1-pro-high", "gemini-4-neon-xhigh", "gemini-3.8-flash-low"] {
             let mut fresh = opts("agy", &[]);

@@ -1,7 +1,7 @@
 /**
  * Codex's way back to an earlier prompt: its transcript browser. Probed on
- * 0.179.0 against a stub, 120, 60 and 42 columns (0.177.4 and 0.178.0 draw and
- * record the same; `scripts/verify-cli/codex/rewind.py` drives this walk) —
+ * 0.179.0 against a stub, 120, 60 and 42 columns (0.177.4, 0.178.0 and 0.180.0
+ * draw and record the same; `scripts/verify-cli/codex/rewind.py` drives this walk) —
  *
  *   Esc on an empty, idle box: `esc again to edit previous message`. Esc again
  *     browses the transcript (`Browsing …` in the footer) with the newest

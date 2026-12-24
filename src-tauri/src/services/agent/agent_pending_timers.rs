@@ -9,7 +9,7 @@
 //! every failure to read what is there. Nothing of a conversation's text is
 //! kept, logged or returned.
 //!
-//! Codex (0.179.0) has none: its binary holds no schedule tool and no schedule
+//! Codex (0.180.0) has none: its binary holds no schedule tool and no schedule
 //! table, `clock.sleep` waits inside the running turn, and
 //! `ScheduledTaskSummary` is a plugin's listing.
 

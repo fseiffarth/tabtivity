@@ -162,7 +162,7 @@ gives its usage.
   (post-tool event), one in the first request beside the prompt (prompt event). Cases: the post-tool
   hook printing JSON `additionalContext` or a bare word, the prompt hook likewise. No login, no
   paid turn. It is the evidence for the tab-messages hint (`docs/third_party_update_checklist.md`
-  §1.7); Antigravity has `antigravity/inject.py` (written, never run: it needs a read-only copy of the binary); OpenCode and Muse have none yet.
+  §1.7); Antigravity has `antigravity/inject.py` (a `PreInvocation` hook) and `antigravity/hooks.py mail` (the app's own hook); OpenCode and Muse have none yet.
 - **OpenCode** (`opencode/`): `round.sh <label> <bin> <port>` runs the whole
   set below except `db.py` for one binary into `probe-<label>.log` (eleven
   ports from `<port>`); run old and new at once, ports 100 apart, and diff the
@@ -294,6 +294,8 @@ gives its usage.
   reached the model; `tabs` two tabs in one folder, each back on its own
   conversation; `format` whether a release runs the hook and sets
   `ANTIGRAVITY_AGENT` for tool commands (run it on every baseline).
+  `hooks.py mail` leaves a `.mail` marker mid-turn and checks the app hook's
+  notice reaches the next model call.
   `hooks.py fast` (1.6.0) sends the Chat's paste the moment the footer shows, on
   a `--conversation`, a `--continue` and a bare launch, for hook discovery that
   no longer blocks startup.
@@ -311,9 +313,11 @@ gives its usage.
   `updater.py <label> <older-bin> <port> [secs]` (1.6.2) gives writable scratch
   copies of an *older* release and prints which values of
   `AGY_CLI_DISABLE_AUTO_UPDATE` kept each from replacing itself.
+  `keys.py <label> <bin> <port> [cols] [rows]` (1.6.4, 80 and 44) sends the keys
+  the question cards send (multi-select Space and Enter, both `Write-in...` fields,
+  a digit) and prints each answer row, then an approval whose rows wrap.
   `ask.py <label> <bin> <port> [cols] [rows]` draws the `ask_question` dialog
-  with long choices (a short pane scrolls it since 1.6.2; re-check its
-  multi-select and `Write-in...` keys by hand) and a turn of
+  with long choices (a short pane scrolls it since 1.6.2) and a turn of
   parallel `read_file` calls (`STUB:PAR`).
   `steps.py <label> <bin> <port> [cols]` forces an `update_steps` call and
   holds the turn, for the step checklist (1.5.16) above the input box, and
@@ -427,6 +431,10 @@ gives its usage.
   warnings each adds over a bare launch (0.179.0: `-c/--config is deprecated
   for model_reasoning_effort`, `web_search`, `approvals_reviewer`; the other keys
   stay quiet). Run it for the old and the new label.
+  `default_reviewer.py <label> <bin> <port>` shows who reviews approvals on the
+  built-in `openai` provider with no reviewer key, `user` and `auto_review` (the
+  rollout's `turn_context` and the `/permissions` screen): a made-up API key, all
+  proxies on a closed loopback `<port>`, so nothing is sent and the turn fails.
 
 - **Copilot** (`copilot/`): `round.sh <label> <bin> <port>` runs every probe
   below for one binary into `probe-<label>.log` (five ports from `<port>`);
@@ -512,7 +520,10 @@ gives its usage.
   the store's `CURRENT`. It cannot show a TUI screen or run the app's `sh` session hook.
   `approval.py <label> <bin> <port>` forces two `bash` calls on the stub (one with
   only a `command`, one that also names a `description`, which 3.2.7 shows above the
-  command) and saves each open approval dialog as a frame for `frames.probe.ts`.
+  command), plus a git command that reads a secrets file (3.2.9: only "Allow once / Deny"),
+  and saves each open approval dialog as a frame for `frames.probe.ts`.
+  `sign_in.py <label> <bin> <port>` draws the browser sign-in waiting screen of `vibe --setup`
+  against a stub, presses `c` and prints what reached the clipboard (the phone's sign-in path).
   `notices.py <label> <bin> <port>` saves the screen a refused model call leaves
   (402, 429). `update_dialog.py <label> <bin> <port>` checks that
   `VIBE_ENABLE_UPDATE_CHECKS=false` still keeps a home that knows a newer release
@@ -544,6 +555,10 @@ gives its usage.
   prompt (`rewind_walk.mjs`) on `/rewind`, case by case (about ten minutes), and
   checks the box, the branch's session log and that a written file stays;
   `resume.py` also checks that the branch becomes the tab's session.
+  `welcome.py <label> <bin> [older-bin]` sends one pasted prompt into a new
+  home (bare, with the app's hook file, with `tui.welcome_shown` set, as an
+  argument, and after an older release) and says whether 1.5.5's first-run panel
+  was up and took it; the other probes set that key so the panel stays away.
   `turns.py shared` checks one command on all the app's events. The busy row and a
   queued input come from `tui.py muse <label> busy --home <a trusted home> --step
   'enter:slow turn' --step cap:busy --step 'enter:queued' --step cap:queued … -- <bin>
@@ -556,7 +571,7 @@ gives its usage.
   which answers offline. Don't use its `meta` provider from a probe: with
   `--base-url` at the stub, one turn was still answered by something that
   wasn't the stub.
-- **Cursor** (`cursor/`): all but `rewind.py` use the real login and
+- **Cursor** (`cursor/`): all but `rewind.py` and `stub_round.py` use the real login and
   small billed turns (budget them). `drive.py <label> <bin> <name> <folder>
   [--step …] [-- args]` drives the TUI against the real `$HOME` in a scratch
   project folder (git-init it, give it a project-level `.cursor/hooks.json`
@@ -585,6 +600,11 @@ gives its usage.
   (`mobile-web/src/terminal/rewind/cursor.ts`) is played on the CLI, then the
   files, the next request and the store are checked. `<bin>` is
   `cursor-agent-sea`.
+  `stub_round.py <label> <bin> [--only CASE]` needs no login either: on the same
+  stub it captures the turn screens (approvals, busy row, follow-ups) and checks
+  the hooks, resume, `/clear` and the app's own record script. `CURSOR_STUB_PORT`
+  keeps both in a port range. Store messages are the stub's own, so a tool
+  result's shape still needs a real account.
 
 ## Traps
 

@@ -1009,6 +1009,18 @@ Claude's `/fast` — different thing.
   whether the Tabby assistant's `--strict-mcp-config` keeps it out needs a subscription login),
   MCP event subscriptions, a live tab, the phone.
 
+- **2.1.358 (2026-12-24, Linux), outside Tabtivity, beside 2.1.356** (npm
+  `@anthropic-ai/claude-code-linux-x64`, integrity matches the registry) — no fix in the app. The
+  changelog has one Windows line for 2.1.358 (auto mode checks a Git Bash `rm` with an unwritten
+  target instead of asking or refusing; not runnable here) and "Bug fixes and reliability
+  improvements" for 2.1.357; the binaries' environment and model names are unchanged. All of
+  `round.py` reads the same on both (63 jobs; `pins` in another order), `rewind.py` all 15 cases OK,
+  `esc_picker.py` all three (a late Esc still loses the first prompt), `sedcheck.py`/`pscheck.py`
+  over 191 payloads (the same three known misses). Frame replay: 241 frames the same, 16 differ only
+  in the login token, session id, stub port or version. Not exercised: `hooks.sh`, `meta.py`,
+  `esc_early.py`, `send_now.py` (login), the subscription `/usage` and `/model` picker, Windows, a
+  live tab, the phone.
+
 - **2.1.356 (2026-12-22, Linux), outside Tabtivity, beside 2.1.355** (npm
   `@anthropic-ai/claude-code-linux-x64`, `latest` and `next`, integrity matches the registry) — no
   fix in the app. The changelog says only "Bug fixes and reliability improvements"; the binaries'
@@ -1360,6 +1372,33 @@ tab and resume/fork remain tagged for live verification.
   with the highlight (PageUp/PageDown page it), drops the queue's heading and
   ends `enter submit ^] skip option N/M shift+→ main prompt` (wrapped on a
   narrow pane); rows are read by their printed number (`readQueuedPicker`).
+- **0.180.0 (2026-12-24, Linux), outside Tabtivity, beside 0.179.0** (npm
+  `@openai/codex@0.180.0-linux-x64`, sha512 matching the registry's; same files as
+  0.179.0's). Release notes read. `flags.sh`: `exec`/`review` gained `--effort`,
+  `--verbosity`, `--reasoning-summary`, `--service-tier`, `--web-search`,
+  `--approvals-reviewer`, memory switches; `app-server --forced-login-method`;
+  `resume` no longer lists `--worktree`. Run on both, offline, stub or local
+  model, identical: `config_keys.py`, `tools_offered.py` (Tabby's pin holds),
+  `writer_lock.py`, `turn_hooks.py` (same events and keys), `title.py`,
+  `async_question.py`, `queue.py`, `rollout_fd.py`, `headless.py` (six hook events,
+  19 records; its hook dumper now runs `sys.executable`, Linux has no `python`),
+  `launch_warnings.py` (the same three keys warn), `codex debug models`
+  (byte-identical), `C2_PROBE_CODEX` probes. `rewind.py` passes on 0.180.0 at 120,
+  60 and 42 columns and its 60-column screens equal `codexRewind179.json`'s.
+  `screens.sh`: the same rows and titles. **Changed: model names.** The TUI prints
+  `GPT-6.3 Astra` (footer, `/model` rows, the effort step's title) where 0.179.0
+  printed `GPT-6.3-Astra`; the catalog keeps the hyphen. The footer reader takes
+  two words and `modelRows.ts` matches on words
+  (`StatusLineCodex`/`MobileModelRows` tests). **Changed: the default reviewer**
+  (`default_reviewer.py`): with no `approvals_reviewer`, the built-in `openai`
+  provider in a workspace-write session records and shows `auto_review` ("Approve
+  for me"), 0.179.0 `user`. The hook reads the rollout's value, so the lamp stays
+  right; the Manage CLIs switch now writes `user` when turned off
+  (`agent_global.rs`, `the_codex_auto_review_switch_edits_one_key_and_reaches_every_home`).
+  Also new, unread: a per-launch log under `$CODEX_HOME/log/tui/`. Not exercised:
+  a signed-in turn and its auto-review, the retry approval outside the sandbox,
+  session switching during a turn, the signed-in model list and usage read, a
+  live tab.
 - **0.179.0 (2026-12-20, Linux), outside Tabtivity, beside 0.178.0** (npm
   `@openai/codex@0.179.0-linux-x64`, same layout as the release asset; no
   `codex-exec-server`, as before). Release notes read (retry outside the sandbox
@@ -2598,6 +2637,45 @@ tool-approval prompt (echo makes no calls), a real tool-call log (so the
 batch-edit step and the `reasoning` mapping stay unchecked), the free-text
 question row, sign-in, the Update click.
 
+**1.5.5** (2026-12-24, the channel's version `1.5.5-R11585.1`, beside 1.5.1;
+the binary from the release manifest, sha256 `cd34211c…9af` and size checked,
+outside Tabtivity, scratch homes, Linux). The changelog
+(`dev.meta.ai/docs/muse-code/changelog`) goes from 1.5.0 to 1.5.5: the TUI
+runs on the session protocol (`muse attach`), a first-start welcome
+(`/onboarding`, `/theme light|dark|high-contrast`), Auto-review asks before
+deploys, merges, messages and secret-printing commands, the `/` menu ranks by
+use. `--version` keeps its shape (`--version --json` adds
+`logFormatGeneration`); `help` differs only in the `--trust-workspace` wording
+(it now starts MCP servers too, and so does the trust question's text) and in
+`resume --last` skipping a session that needs a newer Muse. `--model` /
+`--reasoning-effort` text and refusals are the same. The launcher is
+byte-identical (still version 4); `muse auth set` writes
+`.config/muse/auth.json` (0600) under `TBH_CREDENTIAL_BACKEND=file`.
+
+**Broke: the welcome panel takes the first prompt.** A home with no session and
+no `tui.welcome_shown` (every new scope's first Muse tab) draws "Colors for
+your terminal's background" over the input box; a prompt pasted and sent then
+is lost, the panel only closes. A prompt given as an argument is sent, and a
+home an older release ran a turn in gets no panel. `hook.rs` now writes
+`tui.welcome_shown: true` with its hook (`seed_welcome`; a value already there
+stays; 1.4.28 and 1.5.1 take the key). Re-check with
+`scripts/verify-cli/muse/welcome.py <label> <bin> [older-bin]`: a renamed key
+brings the panel back.
+
+`resume.py` 16/16, `rewind.py` 121/121, `turns.py events` and `shared`
+identical events and fields, on both. `remote.py`: still two processes per tab,
+and the one holding `session.jsonl` is the one `route_facts` names (in 1.5.5
+usually the first of the two, and no log is held before the first prompt). The
+store adds one record, `run.model.configured` (`run_model`, `model_id`; the
+model reader's mark already matches it); same files;
+`reads_a_real_muse_store` reads it. Echo frames through the readers: the busy
+row is a still `◆ Thinking` (1.5.1 animates `◇◈◆`) with no time in its first
+seconds, the `/` menu is one longer, `/settings` gains a Welcome row. The `⟩`
+trust question still lights the lamp. `session.cron.job_defined`/`job_removed`
+and the approval words are in the binary (strings only). Not verified: a real
+model, a tool-approval prompt, a timer or tool-call record, sign-in, the Update
+click, Windows and macOS.
+
 **Cursor** (`cursor-agent`; `cursor_session.rs` and `cursor_session/hook.rs`,
 `agent_hint.rs`'s `sessionStart` entry, `agent_install.rs`'s
 `--disable-auto-update`, `agent_relocate.rs`'s `.cursor/chats` `FolderStore`,
@@ -2863,11 +2941,39 @@ content the app does not read (non-JSON blobs are stepped over). **Not verified*
 `beforeSubmitPrompt`'s payload, a prompt after `--resume <id>`, a PDF read's blobs,
 the `--paid` scenarios.
 
+**2026.12.23-045d656 (2026-12-24, Linux), beside 2026.12.15-99da7c2.** Fetched
+from `downloads.cursor.com/lab/2026.12.23-045d656/linux/x64/` (published
+`.sha256` matches; the installer differs only in the build string), still a
+Cursor build. No Cursor changelog entry after 2026-12-07. `--help` differs only
+in `worker`'s text. **No login and no billed turn**: `stub_round.py` (new: the
+`rewind.py` stub backend drives the TUI, both builds) covers the trust page, the
+idle box and drafts, the split line reset, the `/` menu, Shift+Tab modes, the
+footers, shell and write approvals at three widths, the busy row, the follow-ups
+box, Ctrl+C, the tell-instead field, the two-line send, `--resume <id>` / an
+unknown id / `--continue` (with and without a chat) / `/clear`, the resume list,
+every hook event's payload keys (the same on both), the app's own
+`beforeSubmitPrompt` script recording two tabs, and the app's store reader over
+the stores it wrote. `rewind.py`'s cases all pass. Frame replay: the only
+differences are login nonces and folder names. **Grok guard re-checked**:
+`backgroundGrokSwitchFailed` (`7000.index.js`) is still behind
+`!disableAutoUpdate`. The bundle's protobuf tables only add fields to the types
+checked. New: a second store journal, `held-wal` (SQLite `vfs=unix-excl`, which
+locks out other processes), for the `agent-host` session stores; a chat's
+`store.db` opened by the TUI here is plain WAL and was read while the CLI held
+it. **Re-check:** if Chat ever goes empty only while Cursor runs, look there.
+**Not verified** (Cursor's server writes these; the stub cannot): a tool call's
+message (`highLevelToolCallResult`), so the Write and StrReplace diffs and the
+Chat's steps; a `/loop` shell; the `/model` rows (the stub's list draws none);
+a real account.
+The diffs and Chat steps were last seen on 2026.12.04-3564be9 (billed turns), so
+they have their own `VERIFIED` row there; bump it only after a signed-in turn.
+
 ### TUI screens
 
-Cursor (`cursor-agent`), verified 2026.12.15-99da7c2, free screens only (first 2026.11.22-e9042b2;
-the billed approvals and busy row last on 2026.12.01-2cce722).
-**Verify**: `python3 scripts/verify-cli/cursor/tui_round.py <label> <bin> [--paid]`, then
+Cursor (`cursor-agent`), verified 2026.12.23-045d656 on a stub backend (first 2026.11.22-e9042b2;
+a real account's approvals and busy row last on 2026.12.01-2cce722, its `/model` rows on 2026.12.15).
+**Verify**: `python3 scripts/verify-cli/cursor/stub_round.py <label> <bin>` (no login) and
+`python3 scripts/verify-cli/cursor/tui_round.py <label> <bin> [--paid]` (real login), then
 `VERIFY_CLI=cursor VERIFY_AGENT=cursor-agent VERIFY_NEW=<label> node_modules/.bin/vitest run --config scripts/verify-cli/parsers/vitest.config.mts`
 and `npx vitest run src/__tests__/mobile/CursorAgentLive.test.ts`.
 
@@ -5142,6 +5248,35 @@ binary's strings, no signed-in session was run). Mid-turn the box is bare until
 the mode is changed. `antigravityPlaceholderMode` reads it; a reworded
 placeholder breaks the phone's mode switch.
 
+**1.6.4 (2026-12-24, Linux; 1.6.3 lies between).** The manifest's tarball
+(sha512 checked) beside 1.6.2, both read-only, hashes unchanged after the runs.
+No reader fix. `--help` does not differ. Seen the same on both: `round.sh`
+(every probe exit 0; `remote.py` rerun one at a time), `rewind.py` (both modes,
+105 passes each), `ask.py` (80x30, 44x24 scrolling), new `keys.py` (80 and 44:
+multi-select Space ticks and Enter sends, `Write-in...` opens a field on
+single- and multi-select, a digit picks, a wrapped approval keeps all four
+rows), `modes`, `effort` (`--effort` beside an id naming another effort still
+starts on the default model), `usage`, `limit`, `hooks.py fast`, `server`,
+`agentview`, `subagent`, `statusline compat|command`, `login`, `quota`,
+`headless`; the frame replay's differences were path wrapping and capture
+timing. Changed: the status line's `model.id` is now the model id
+(`gemini-4-neon-high`, was the display label; not read), and
+`conversation_summaries` gained `non_top_level`, `pinned`, `coordinator`,
+`has_waiting_steps`, `spawner_conversation_id` and a `summarystore_meta` table
+(the columns `google_chat` reads are unchanged; a `-p` run is stored with
+`non_top_level` 1 and is still listed by the Resume menu, as agy's `/resume`
+does while `showHeadlessSessions` is on, its default). `updater.py` with 1.6.2
+as the old binary: unset replaced itself, `1` and `true` held. Nothing newer
+than 1.6.4 is offered, so its own update is unproven; its log says `Auto-update
+disabled via environment variable` with `1` and with `true`, and `Spawned
+background update process` without. §1.7: the `PreInvocation` notice passed and
+is now on. From the notes only, not exercised: mouse clicks on `ask_question`
+in full-screen mode, `ask_question` after a permission check, the new
+`terminalTitle` setting (off), `/plugin`'s hook review taking only `y`,
+subagent depth 5. Not reached: a login, the window, the phone, Windows (the
+`hook.ps1` mail notice was not run). [Antigravity release
+notes](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.4)
+
 `--version` alone updated nothing, which the daily probe relies on: a writable
 1.4.5 stayed 1.4.5 for 90 s after one, in an empty home and a configured one
 (2026-10-30). Since at least 1.2.9 an underline row
@@ -5430,6 +5565,28 @@ auto-continue), the UTC time or `3 Jan` date placed; strings from `vibe-rs` and 
 resume when a sign-in expired (a restored tab could open on it), `/usage`, OpenTelemetry.
 [Vibe release notes](https://github.com/mistralai/mistral-vibe/releases/tag/v3.2.8)
 
+**Vibe 3.2.9 (2026-12-24, Linux, offline beside 3.2.8 in two uv venvs).**
+`resume.py` 23/23 on both; `turn_hooks.py` and `apierr` fire the same hooks with the same keys per
+step; `headless.py` 9/10 and `local_config.py` 5/6 on both (the known tools-off bug); `update_dialog.py`
+2/2, `mcp.py` 5/5 and `shared.py` 2/2 on both (the shared app server is still not active);
+`--help`/`logout` help and the first-run welcome and theme screens are the same. Frame replay: 66 the
+same, 11 differ only in `live.screen` (spinner, session ids, the probe's port, and the new dialog
+below; the decision lamp reads it the same). Hook, store and config-path files in the package are
+unchanged.
+**Approvals:** a git command that can read a sensitive file (`git show HEAD:.env`) now asks with only
+"Allow once / Deny" and a title ending `, accessing sensitive files` (`approval.py` `gitsecret`;
+3.2.8 offered all four answers). The app answers with what is on screen, so nothing depends on four.
+**Sign-in** (new `sign_in.py`, a stub for the console's browser sign-in): on both, the waiting screen
+says "Your browser should open automatically", `c` puts the link on the clipboard (OSC 52) and prints
+it, and a phone-sized pane cuts the hint before its `(press c)`; `signIn.ts`'s Vibe key covers that
+(test in `MobileSignIn.test.tsx`). 3.2.9 adds a device-code flow (`vibe --setup` option, `d` on the
+waiting screen): with a stub provider `d` does nothing, so its screens are unverified.
+**Not seen live:** the usage-limit notices; `vibe-rs` holds the same phrases as 3.2.8 (strings only).
+New setting `headless_keep_processes` (default true, user config or `VIBE_HEADLESS_KEEP_PROCESSES`):
+a successful `vibe -p` may leave background-tool services running. The app's one `-p` run (warm-up)
+asks for none.
+[Vibe release notes](https://github.com/mistralai/mistral-vibe/releases/tag/v3.2.9)
+
 Cursor's checks are in its own section above (2026.11.22: `--continue`,
 `--resume <id>`, the chat store, the hook). Aider 0.86.2 (latest) needs
 only its binary name and `aider.chat/install.sh`, still served. Droid, OpenClaw and OpenCode are also `LOCAL_DRIVERS` (Ollama-backed
@@ -5493,13 +5650,13 @@ CLI's branch off (in `agent_session.rs`' shared script, `copilot_session/turn.sh
 
 | CLI | Event | Output shape | Result | Branch |
 |-----|-------|--------------|--------|--------|
-| Claude 2.1.353 | `PostToolUse` | `{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":…}}` | reaches the model after the tool result; a bare word does not | on |
-| Claude 2.1.353 | `UserPromptSubmit` | bare stdout | reaches the model beside the prompt (in code since v1) | on |
+| Claude 2.1.358 | `PostToolUse` | `{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":…}}` | reaches the model after the tool result; a bare word does not | on |
+| Claude 2.1.358 | `UserPromptSubmit` | bare stdout | reaches the model beside the prompt (in code since v1) | on |
 | Codex 0.178.0 | `PostToolUse` | the same JSON | reaches the model after the tool output; a bare word does not | on |
 | Codex 0.178.0 | `UserPromptSubmit` | bare stdout (the JSON shape works too) | reaches the model beside the prompt | on |
 | Copilot 1.0.129 | `postToolUse` | `{"additionalContext":…}` | reaches the model after the tool result; a bare word does not | on |
 | Copilot 1.0.129 | `userPromptSubmitted` | `{"additionalContext":…}` | reaches the model beside the prompt; a bare word does not | on |
-| Antigravity | `PreInvocation` | `injectSteps` system message | `antigravity/inject.py` written, not run: it needs a read-only copy of the `agy` binary (it updates itself in place) and none may be made from the user's install | off |
+| Antigravity | `PreInvocation` | `injectSteps` system message | reaches the model before the next call, mid-turn too (`antigravity/inject.py` on 1.6.2 and 1.6.4; the app's own hook through `hooks.py mail`); stored as step type 101, which the Chat readers skip | on (`antigravity_session/hook.sh`) |
 | OpenCode 2.6.1 | plugin | — | not probed: OpenCode 2's plugin API (`ctx.session.hook`, `ctx.tool.hook`) has no documented way to add model context, to be read from its SDK first | off |
 | Muse | hook | — | not run: a bare `muse` writes into its own install folder; `--provider echo` shows no request to read, so a probe needs a signed-in run | off |
 
@@ -5515,8 +5672,13 @@ python3 -I scripts/verify-cli/copilot/inject.py <label> <copilot> <port>
 Codex runs `codex exec` with `--dangerously-bypass-hook-trust` in a scratch
 `CODEX_HOME` (probe only). The app registers no new Codex event for this, so its
 hook trust hashes do not change. `scripts/verify-cli/antigravity/hooks.py turns`
-already shows an injected `SessionStart` system message reaching the model;
-whether a `PreInvocation` one does needs its own run on a copy of the binary.
+already shows an injected `SessionStart` system message reaching the model.
+Antigravity runs on a downloaded read-only copy:
+
+```
+python3 -I scripts/verify-cli/antigravity/inject.py <label> <read-only agy> <port>
+python3 scripts/verify-cli/antigravity/hooks.py mail <label> <read-only agy> <port>
+```
 
 ---
 
