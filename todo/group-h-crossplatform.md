@@ -1092,16 +1092,19 @@ Open gaps that are *not* decided: item 2442 (audit of 2026-11-12).
         - [ ] ✅ Works on macOS
         - [ ] ❌ Doesn't work on macOS
     - [ ] **2442ae — the Seatbelt fence leaves launchd jobs, other processes
-      and `TIOCSTI` open** (security). Implemented 2026-12-22, ⚠️ not yet run on
-      any Mac or in CI: `SEATBELT_ESCAPE_DENIALS`
+      and `TIOCSTI` open** (security). Implemented 2026-12-22, ⚠️ run only
+      by CI's macOS runner: `SEATBELT_ESCAPE_DENIALS`
       (`agent_fence/seatbelt_escape.rs`, in every Seatbelt profile and the
       startup probe) adds `(deny job-creation)`, `(deny process-info*)` with
       `same-sandbox` allowed again, and a `defined?`-guarded `TIOCSTI` denial.
-      Unproven until CI: that `job-creation` stops `launchctl`, and that
-      `process-info*` covers environment reads through `KERN_PROCARGS2`.
+      CI's first run (2026-12-24) showed that `job-creation` stops `launchctl`
+      and `TIOCSTI` is refused, but that `process-info*` leaves environment
+      reads through `KERN_PROCARGS2` open; `(deny sysctl-read
+      (sysctl-name-prefix "kern.procargs"))` added for that.
       - [ ] 🤖 Automated test — `agent_fence/seatbelt_tests/real/escapes.rs`
-        (CI macOS runner only, Intel macOS 15). Written, awaiting the first CI
-        run.
+        (CI macOS runner only, Intel macOS 15). First run 2026-12-24: all but
+        `another_process_cannot_be_read_from_inside` passed; awaiting the run
+        with the sysctl denial.
       - [ ] 🖐️ Manual test — Apple Silicon and newer macOS too. In a fenced
         agent tab on a Mac (a Claude tab's `!` prefix runs a command):
         1. The tab starts and takes a turn (a refused rule starts no agent).

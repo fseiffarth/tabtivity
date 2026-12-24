@@ -800,8 +800,8 @@ Composition is explicit:
   `(allow default)` escapes are one list, `SEATBELT_ESCAPE_DENIALS`
   (`agent_fence/seatbelt_escape.rs`), carried by every Seatbelt profile (agent
   tabs, CLI installers and probes, the push preflight) and by the startup
-  probe, so a Mac that refuses a rule starts no agent. The three 2442ae rules
-  are not yet run on any Mac or in CI:
+  probe, so a Mac that refuses a rule starts no agent. CI's macOS runner
+  (Intel, macOS 15) runs them for real since 2026-12-24:
   - **No launch outside the sandbox:** `(deny lsopen)` (`open`, `open -a
     Terminal x.command`) and `(deny appleevent-send)` (`osascript`, Terminal's
     `do script`). Linux reaches no display, session bus or portal, so
@@ -809,13 +809,16 @@ Composition is explicit:
     its URL in the tab for the user to click (the localhost callback is TCP
     and still works).
   - **No launchd job** (`(deny job-creation)`): meant to stop `launchctl
-    submit`/`bootstrap` starting a job outside the sandbox. Unproven until CI
-    runs it.
+    submit`/`bootstrap` starting a job outside the sandbox. Shown in CI.
   - **No looking at other processes** (`(deny process-info*)`, then `(allow
     process-info* (target same-sandbox))`): there is no pid namespace, and
-    another agent's process can hold a token in its environment. Whether this
-    covers environment reads through the `KERN_PROCARGS2` sysctl is unproven
-    until CI runs it.
+    another agent's process can hold a token in its environment. CI showed that
+    this leaves the `KERN_PROCARGS2` sysctl open, which hands out any of the
+    user's processes' arguments and environment: the kernel asks about it as
+    `sysctl-read` of `kern.procargs2.<pid>`. So `(deny sysctl-read
+    (sysctl-name-prefix "kern.procargs"))` closes it, for the fence's own
+    processes too, as a sysctl rule has no target (added 2026-12-24; the CI
+    run that proves it is still to come).
   - **No typed-ahead keystrokes** (`TIOCSTI`, see the tmux bullet below). The
     rule sits under `(if (defined? 'TIOCSTI) …)`: a macOS whose profile
     language lacks the name goes without it, silently.
@@ -894,9 +897,8 @@ Composition is explicit:
     hides that folder, is shown a copy alone in `bin/probe`. A Console login's
     API key (the item `Claude Code`) has no file and still needs a keychain.
   - Copilot's `/login` token goes through `copilot_auth` as in the Linux fence.
-    With no pid namespace, only `(deny process-info*)` above keeps another
-    agent from reading the token in that process's environment, and that it
-    does is unproven.
+    With no pid namespace, only the `kern.procargs` denial above keeps another
+    agent from reading the token in that process's environment.
 - Windows has no fence; the status says so rather than presenting a false
   guarantee, and the first local agent spawn is refused
   (`FenceDecision::PlatformUnaccepted`) until the user accepts once that

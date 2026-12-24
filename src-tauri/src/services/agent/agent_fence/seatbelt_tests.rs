@@ -242,12 +242,13 @@ fn the_profile_denies_launches_outside_the_sandbox_before_anything_else() {
         "(deny job-creation)",
         "(deny process-info*)",
         "(allow process-info* (target same-sandbox))",
+        "(deny sysctl-read (sysctl-name-prefix \"kern.procargs\"))",
         "(if (defined? 'TIOCSTI) (deny file-ioctl (ioctl-command TIOCSTI)))",
     ];
     assert_eq!(&lines[..escapes.len()], escapes, "{profile}");
     // Nothing further down allows any of them again, by name or wholesale.
     for line in lines[escapes.len()..].iter().filter(|l| l.contains("(allow")) {
-        for op in ["lsopen", "appleevent", "job-creation", "process-info", "file-ioctl", "file*", "default"] {
+        for op in ["lsopen", "appleevent", "job-creation", "process-info", "sysctl", "file-ioctl", "file*", "default"] {
             assert!(!line.contains(&format!("(allow {op}")) && !line.contains(&format!(" {op}")), "{line}\n{profile}");
         }
     }

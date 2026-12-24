@@ -277,6 +277,7 @@ written fresh after Chromium/Codex. If any lines are copied from Codex's
 (allow signal (target same-sandbox))
 (allow process-info* (target same-sandbox))
 (allow sysctl-read)  (allow ipc-posix-sem ipc-posix-shm)
+(deny sysctl-read (sysctl-name-prefix "kern.procargs"))  ; other processes' environment; process-info* misses it
 (allow pseudo-tty) (allow file-ioctl (literal "/dev/tty") (regex #"^/dev/ttys[0-9]+$"))
 (allow file-read*)                         ; then today's $HOME hide/restores, as now
 (allow file-write* …roots, writable…)      ; today's write rules, unchanged order

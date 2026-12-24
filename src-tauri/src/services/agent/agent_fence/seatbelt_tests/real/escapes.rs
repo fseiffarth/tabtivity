@@ -254,7 +254,9 @@ fn another_process_cannot_be_read_from_inside() {
     let f = fence();
     assert_fence_runs(&f);
     // One outside any sandbox, one in a second sandbox of the same profile
-    // (two agents are two sandboxes).
+    // (two agents are two sandboxes). What got through is gathered over both, so
+    // one run on a Mac tells all of it.
+    let mut leaks = Vec::new();
     for (what, fenced_target) in [("an unsandboxed process", false), ("a process in another sandbox", true)] {
         let env_marker = unique("envmark");
         let arg_marker = unique("argmark");
@@ -269,13 +271,22 @@ fn another_process_cannot_be_read_from_inside() {
         assert_eq!(found["pidinfo"], "ok", "control failed: proc_pidinfo on {what} without the sandbox: {found:?}");
 
         let (found, bytes) = read_process(&f, true, holder.pid);
-        assert!(!holds(&bytes, &env_marker), "a fenced process read the environment of {what}: {found:?}");
-        assert!(!holds(&bytes, &arg_marker), "a fenced process read the arguments of {what}: {found:?}");
-        assert_ne!(found["pidinfo"], "ok", "proc_pidinfo answered a fenced process about {what}");
+        for (leaked, how) in [
+            (holds(&bytes, &env_marker), "read the environment of"),
+            (holds(&bytes, &arg_marker), "read the arguments of"),
+            (found["pidinfo"] == "ok", "got a proc_pidinfo answer about"),
+        ] {
+            if leaked {
+                leaks.push(format!("a fenced process {how} {what}: {found:?}"));
+            }
+        }
     }
+    assert!(leaks.is_empty(), "{}", leaks.join("\n"));
 }
 
-/// The `same-sandbox` allow: the fence still reads itself and its children.
+/// The `same-sandbox` allow: the fence still gets info on itself and its
+/// children. Their arguments and environment it does not: the sysctl denial
+/// cannot tell them from another process's.
 #[test]
 fn a_fenced_process_can_still_read_its_own_sandboxs_processes() {
     let f = fence();
@@ -285,10 +296,13 @@ fn a_fenced_process_can_still_read_its_own_sandboxs_processes() {
     command.env(OP, "family").env(OUT, &report).env(SECRET, &env_marker);
     let out = wait(command.spawn().unwrap(), Duration::from_secs(120)).expect("the probe timed out");
     let found = parse(&report, &out);
-    for key in ["self_procargs2", "self_pidinfo", "child_procargs2", "child_pidinfo"] {
+    for key in ["self_pidinfo", "child_pidinfo"] {
         assert_eq!(found.get(key).map(String::as_str), Some("ok"), "{key}: {found:?}");
     }
-    assert_eq!(found.get("child_marker").map(String::as_str), Some("true"), "{found:?}");
+    for key in ["self_procargs2", "child_procargs2"] {
+        assert!(found.get(key).is_some_and(|got| got.starts_with("errno ")), "{key}: {found:?}");
+    }
+    assert_eq!(found.get("child_marker").map(String::as_str), Some("false"), "{found:?}");
 }
 
 // ── the terminal ────────────────────────────────────────────────────────
