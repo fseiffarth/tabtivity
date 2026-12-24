@@ -3,7 +3,6 @@ import type { IconProps } from "../../../../src/components/common/icons/Icon";
 import { LanternLamp } from "../../../../src/components/lantern/LanternLamp";
 import { useT } from "../../../../src/lib/i18n";
 import { isUntested } from "../../../../src/lib/untested";
-import { lastPrompt } from "../../agentPrompts";
 import type { ActivityTab, MobileAlertItem } from "../../api";
 import { CheckIcon, ChevronRightIcon } from "../../glyphs";
 import type { InboxGroups } from "../../homeParts";
@@ -12,6 +11,8 @@ import { ageLabel } from "../../terminal/fileLabels";
 import { lampLabel, TabRowGlyph } from "./LampButton";
 import { tabLook } from "./phoneLantern";
 import { SelectedTab } from "./selectedTab";
+import { InboxAsk } from "./InboxAsk";
+import type { InboxAnswers } from "./useInboxAnswers";
 
 type Band = "asking" | "review" | "running" | "today";
 const bandId = (band: Band) => `inbox-${band}`;
@@ -20,15 +21,18 @@ const bandId = (band: Band) => `inbox-${band}`;
  * The Inbox under Lantern (`docs/ui_redesign_plan.md`, step 1): what waits on
  * the reader, then what is worth a look, what runs, and today's mail, to-dos
  * and meetings. `NeedsYou` owns the reads and the acts; this only draws them.
- * A question names its tab and opens the chat: the desktop reports that a tab
- * asks, not what it asks (step 3).
+ * An asking agent's card (`InboxAsk`) answers in place where the desktop says
+ * what it asks.
  */
-export function InboxList({ groups, loaded, now, alerts, markups, openTab, continueKey, continuing, onContinue, alertOpener, alertIcon, alertTime, alertDoneLabel, finishing, onFinish }: {
+export function InboxList({ groups, loaded, now, alerts, aiOff, answers, markups, openTab, continueKey, continuing, onContinue, alertOpener, alertIcon, alertTime, alertDoneLabel, finishing, onFinish }: {
   groups: InboxGroups;
   /** False until the first answer: no count and no "nothing waits" before it. */
   loaded: boolean;
   now: number;
   alerts: MobileAlertItem[];
+  /** The desktop's AI switch: off, no answer button is offered. */
+  aiOff: boolean;
+  answers: InboxAnswers;
   /** The Markups row, when marks wait on the reader; first of the review band. */
   markups: ReactNode;
   openTab: (tab: ActivityTab) => void;
@@ -88,16 +92,15 @@ export function InboxList({ groups, loaded, now, alerts, markups, openTab, conti
     </nav>
     {groups.asking.length > 0 && <section aria-labelledby={bandId("asking")}>
       {heading("asking")}
-      <div className="inbox-asks">{groups.asking.map((tab) => {
-        const asked = lastPrompt(tab);
-        return <article key={tab.id} className="inbox-ask" aria-label={tab.label}>
-          <button className="inbox-row" {...row(tab)} onClick={() => openTab(tab)}>{lamp(tab)}{copy(tab, since(tab))}<ChevronRightIcon size="18px" /></button>
-          {asked && <p>{t("lantern.phone.quay.youAsked", { text: asked.text })}</p>}
-          {/* Violet marks one next step. With several agents asking, none of
-              them is it, and a row of violet buttons would invite a slip. */}
-          <button className={groups.asking.length === 1 ? "inbox-act primary" : "inbox-act"} onClick={() => openTab(tab)}>{t("lantern.phone.quay.answer")}</button>
-        </article>;
-      })}</div>
+      <div className="inbox-asks">{groups.asking.map((tab) => <InboxAsk
+        key={tab.id}
+        tab={tab}
+        only={groups.asking.length === 1}
+        aiOff={aiOff}
+        answers={answers}
+        open={() => openTab(tab)}
+        head={(disabled) => <button className="inbox-row" {...row(tab)} disabled={disabled} onClick={() => openTab(tab)}>{lamp(tab)}{copy(tab, since(tab))}<ChevronRightIcon size="18px" /></button>}
+      />)}</div>
     </section>}
     {counts[1].count > 0 && <section aria-labelledby={bandId("review")}>
       {heading("review")}

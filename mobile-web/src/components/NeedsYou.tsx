@@ -14,6 +14,7 @@ import { AgentStatusMark } from "./AgentStatusPill";
 import { QuayDeck } from "./lantern/QuayDeck";
 import { quayCards } from "./lantern/quayOrder";
 import { InboxList } from "./lantern/InboxList";
+import { useInboxAnswers } from "./lantern/useInboxAnswers";
 import { inboxGroups } from "../homeParts";
 
 type Translate = (key: TranslationKey, vars?: Record<string, string | number>) => string;
@@ -122,7 +123,7 @@ export function NeedsYou({ onTabs, onAiOff, alerts, onAlerts, seen, open, todo, 
   // back for a later cut of the same tab.
   const [continuing, setContinuing] = useState<string | null>(null);
   const [continued, setContinued] = useState<ReadonlySet<string>>(() => new Set());
-  useVisiblePoll((signal) => {
+  const reread = useVisiblePoll((signal) => {
     // The markups that wait on the reader, beside the agents: a failed read
     // keeps the last counts.
     if (onMarkups) void readMarkupAttention(signal).then((counts) => { if (!signal.aborted) onMarkups(counts); }, () => undefined);
@@ -140,6 +141,7 @@ export function NeedsYou({ onTabs, onAiOff, alerts, onAlerts, seen, open, todo, 
     // is down, and one dropped packet should not empty the group.
     .catch(() => undefined);
   }, POLL_MS);
+  const answers = useInboxAnswers(reread);
   const finish = async (alertId: string) => {
     if (finishing) return;
     setFinishing(alertId);
@@ -292,6 +294,8 @@ export function NeedsYou({ onTabs, onAiOff, alerts, onAlerts, seen, open, todo, 
         loaded={tabs !== null}
         now={now}
         alerts={alertItems}
+        aiOff={aiOff}
+        answers={answers}
         markups={rows[0]?.key === "markups" ? rows[0].node : null}
         openTab={(tab) => open(tab.project_id, tab)}
         continueKey={continueKey}

@@ -104,6 +104,15 @@ Under Lantern the phone's bar has four sections:
   with **Continue**, and finished tabs you have not opened on this phone),
   **Running**, and **Today** (mail, to-dos and meetings; ✓ resolves one). The
   number on the Inbox button counts the agents that are asking.
+
+  Where the desktop can read the question, the card shows it, and you can
+  answer without opening the chat: a Claude permission to run a command shows
+  the whole command, and it and a single-choice Claude question get one button
+  per answer. Before typing anything the desktop checks that the session still
+  asks exactly that; if not, the card says the question changed. Everything
+  else (file edits, several questions, tick lists, typed answers, a command
+  too long to show whole or with hidden parts, other agents, an older or closed
+  desktop) offers **Open chat**.
 - **Projects** is your project list. Each row shows a lamp per agent tab the
   desktop reports working, asking, cut off or done.
 - **Tools** holds Mail, To-do, Calendar, Tabby, Favorites, Agents (every agent
