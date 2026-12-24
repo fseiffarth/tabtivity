@@ -2,7 +2,7 @@
 //! in and its turn state, and its registration in an agent home's
 //! `.config/muse/settings.json`.
 //!
-//! Probed offline on 1.3.0, 1.4.15, 1.4.23, 1.4.24, 1.4.25, 1.4.28, 1.5.0 and 1.5.1 (`scripts/verify-cli/muse/resume.py`,
+//! Probed offline on 1.3.0, 1.4.15, 1.4.23, 1.4.24, 1.4.25, 1.4.28, 1.5.0, 1.5.1 and 1.5.5 (`scripts/verify-cli/muse/resume.py`,
 //! `turns.py`): the settings take Claude-shaped `hooks` from 1.3.0 on, and
 //! Muse exits at launch on a settings file it cannot read, so the file is
 //! merged only when it is plain JSON with `schema_version` 1 (or new) and
@@ -142,13 +142,34 @@ pub(super) fn register_command_in(home: &Path, cmd: &str, events: &[&Event]) -> 
         return false;
     };
     if !events.is_empty() {
-        if let Err(e) = crate::services::agent_hint::merge_json(&file, |root| add_hook(root, cmd, events)) {
+        let merge = |root: &mut Value| {
+            let added = add_hook(root, cmd, events);
+            // Only in a file that now holds the hook: any other is not ours.
+            let seeded = lists(root, cmd) && seed_welcome(root);
+            added || seeded
+        };
+        if let Err(e) = crate::services::agent_hint::merge_json(&file, merge) {
             eprintln!("muse_session: register the hook in {}: {e}", home.display());
         }
     }
     file.read()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .is_some_and(|root| lists(&root, cmd))
+}
+
+/// Mark the welcome panel seen (`tui.welcome_shown`). Muse 1.5.5 shows it on
+/// the first launch of a home with no session, over the input box, and what is
+/// typed and sent while it is up is lost: a scheduled or handed-over prompt
+/// into a new scope's first tab never ran. A value already there stays, and
+/// older releases take the key.
+fn seed_welcome(root: &mut Value) -> bool {
+    let Some(obj) = root.as_object_mut() else { return false };
+    let Some(tui) = obj.entry("tui").or_insert_with(|| json!({})).as_object_mut() else { return false };
+    if tui.contains_key("welcome_shown") {
+        return false;
+    }
+    tui.insert("welcome_shown".into(), json!(true));
+    true
 }
 
 fn handlers(group: &Value) -> impl Iterator<Item = &Value> {
@@ -348,7 +369,8 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         assert!(register_command_in(home.path(), CMD, &all()));
         let got = read(&settings(home.path()));
-        assert_eq!(got, json!({"schema_version": 1, "hooks": ours_for(&all(), CMD)}));
+        let tui = json!({"welcome_shown": true});
+        assert_eq!(got, json!({"schema_version": 1, "hooks": ours_for(&all(), CMD), "tui": tui}));
         assert_eq!(got["hooks"]["UserPromptSubmit"], json!([{"hooks": [{"type": "command", "command": CMD}]}]));
         assert_eq!(got["hooks"]["Interrupt"], json!([{"hooks": [{"type": "command", "command": CMD, "async": true}]}]));
     }
@@ -389,6 +411,22 @@ mod tests {
         let bytes = std::fs::read(&path).unwrap();
         assert!(register_command_in(home.path(), CMD, &all()));
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn the_welcome_panel_is_marked_seen_and_a_value_already_there_stays() {
+        for (before, after) in [
+            (json!({"keymap": "vim"}), json!({"keymap": "vim", "welcome_shown": true})),
+            (json!({"welcome_shown": false}), json!({"welcome_shown": false})),
+            (json!("odd"), json!("odd")),
+        ] {
+            let home = tempfile::tempdir().unwrap();
+            let path = settings(home.path());
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, json!({"schema_version": 1, "tui": before}).to_string()).unwrap();
+            assert!(register_command_in(home.path(), CMD, &all()));
+            assert_eq!(read(&path)["tui"], after);
+        }
     }
 
     #[test]
