@@ -1,4 +1,4 @@
-import type { ComponentType, ReactNode } from "react";
+import { useContext, type ComponentType, type ReactNode } from "react";
 import type { IconProps } from "../../../../src/components/common/icons/Icon";
 import { LanternLamp } from "../../../../src/components/lantern/LanternLamp";
 import { useT } from "../../../../src/lib/i18n";
@@ -11,6 +11,7 @@ import { since } from "../../needsYouGroups";
 import { ageLabel } from "../../terminal/fileLabels";
 import { lampLabel, TabRowGlyph } from "./LampButton";
 import { tabLook } from "./phoneLantern";
+import { SelectedTab } from "./selectedTab";
 
 type Band = "asking" | "review" | "running" | "today";
 const bandId = (band: Band) => `inbox-${band}`;
@@ -42,6 +43,9 @@ export function InboxList({ groups, loaded, now, alerts, markups, openTab, conti
   onFinish: (alertId: string) => void;
 }) {
   const t = useT();
+  const selected = useContext(SelectedTab);
+  /** A tab row's marks: the steering row, and the one whose chat is beside. */
+  const row = (tab: ActivityTab) => ({ "data-steer-row": tab.id, "aria-current": tab.id === selected ? ("true" as const) : undefined });
   const counts: { band: Band; label: string; count: number }[] = [
     { band: "asking", label: t("mobile.home.needsYou"), count: groups.asking.length },
     { band: "review", label: t("mobile.inbox.review"), count: groups.review.length + (markups ? 1 : 0) },
@@ -87,7 +91,7 @@ export function InboxList({ groups, loaded, now, alerts, markups, openTab, conti
       <div className="inbox-asks">{groups.asking.map((tab) => {
         const asked = lastPrompt(tab);
         return <article key={tab.id} className="inbox-ask" aria-label={tab.label}>
-          <button className="inbox-row" data-steer-row={tab.id} onClick={() => openTab(tab)}>{lamp(tab)}{copy(tab, since(tab))}<ChevronRightIcon size="18px" /></button>
+          <button className="inbox-row" {...row(tab)} onClick={() => openTab(tab)}>{lamp(tab)}{copy(tab, since(tab))}<ChevronRightIcon size="18px" /></button>
           {asked && <p>{t("lantern.phone.quay.youAsked", { text: asked.text })}</p>}
           {/* Violet marks one next step. With several agents asking, none of
               them is it, and a row of violet buttons would invite a slip. */}
@@ -102,7 +106,7 @@ export function InboxList({ groups, loaded, now, alerts, markups, openTab, conti
         {groups.review.map((tab) => {
           const key = continueKey(tab);
           return <div className="inbox-line" key={tab.id}>
-            <button className="inbox-row" data-steer-row={tab.id} onClick={() => openTab(tab)}>{lamp(tab)}{copy(tab, since(tab))}</button>
+            <button className="inbox-row" {...row(tab)} onClick={() => openTab(tab)}>{lamp(tab)}{copy(tab, since(tab))}</button>
             {key && <button
               className="inbox-act"
               disabled={continuing !== null}
@@ -117,7 +121,7 @@ export function InboxList({ groups, loaded, now, alerts, markups, openTab, conti
     {groups.running.length > 0 && <section aria-labelledby={bandId("running")}>
       {heading("running")}
       <div className="inbox-rows">{groups.running.map((tab) => <div className="inbox-line" key={tab.id}>
-        <button className="inbox-row" data-steer-row={tab.id} onClick={() => openTab(tab)}>{lamp(tab)}{copy(tab, tab.turn_started_at)}</button>
+        <button className="inbox-row" {...row(tab)} onClick={() => openTab(tab)}>{lamp(tab)}{copy(tab, tab.turn_started_at)}</button>
       </div>)}</div>
     </section>}
     {alerts.length > 0 && <section aria-labelledby={bandId("today")}>
