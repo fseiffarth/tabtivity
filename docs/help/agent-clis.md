@@ -756,6 +756,9 @@ conversation; a new one starts on Codex's default again. To have Codex review
 approvals itself in every new tab, turn on **auto-review approvals** on its card
 in Manage CLIs (under *More* → *Options*).
 
+From Codex 0.180 a signed-in OpenAI session that can write the project is
+reviewed automatically unless a reviewer is configured; switching that card's
+option on and off again keeps the approvals with you.
 ## The agent sandbox and agent homes
 
 Every local agent tab runs inside a filesystem sandbox (bubblewrap on Linux,

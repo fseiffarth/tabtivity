@@ -240,7 +240,7 @@ fn the_codex_auto_review_switch_edits_one_key_and_reaches_every_home() {
     let layer = global_dir_in(&state);
     let layer_file = layer.join(".codex/config.toml");
     write(&home.join(".codex/config.toml"), "approvals_reviewer = \"user\"\nmodel = \"gpt-5\"\n");
-    // From nothing: on writes the key, off removes the file it created.
+    // From nothing: on writes the key, off names the user as the reviewer.
     assert!(!codex_auto_review_in(&layer));
     set_codex_auto_review_in(&state, true).unwrap();
     assert!(codex_auto_review_in(&layer));
@@ -250,11 +250,11 @@ fn the_codex_auto_review_switch_edits_one_key_and_reaches_every_home() {
     assert_eq!(doc["approvals_reviewer"].as_str(), Some("auto_review"));
     assert_eq!(doc["model"].as_str(), Some("gpt-5"));
     set_codex_auto_review_in(&state, false).unwrap();
-    assert!(!layer_file.exists());
+    assert!(!codex_auto_review_in(&layer));
     apply_to_home(&state, &home).unwrap();
     let doc: toml_edit::DocumentMut =
         std::fs::read_to_string(home.join(".codex/config.toml")).unwrap().parse().unwrap();
-    assert!(doc.get("approvals_reviewer").is_none());
+    assert_eq!(doc["approvals_reviewer"].as_str(), Some("user"));
     assert_eq!(doc["model"].as_str(), Some("gpt-5"));
     // An imported config keeps its comments and tables around the key.
     let imported = "# mine\n[mcp_servers.docs]\ncommand = \"docs-mcp\"\n";
@@ -263,7 +263,10 @@ fn the_codex_auto_review_switch_edits_one_key_and_reaches_every_home() {
     let text = std::fs::read_to_string(&layer_file).unwrap();
     assert!(text.contains("# mine") && text.contains("[mcp_servers.docs]"));
     set_codex_auto_review_in(&state, false).unwrap();
-    assert_eq!(std::fs::read_to_string(&layer_file).unwrap(), imported);
+    assert_eq!(
+        std::fs::read_to_string(&layer_file).unwrap(),
+        format!("approvals_reviewer = \"user\"\n{imported}")
+    );
     // A reviewer the user named is not the switch's to remove.
     write(&layer_file, "approvals_reviewer = \"user\"\n");
     set_codex_auto_review_in(&state, false).unwrap();

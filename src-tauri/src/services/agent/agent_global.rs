@@ -1078,6 +1078,7 @@ pub fn status() -> LayerStatus {
 /// so every command asks to run outside it (`docs/context/agent_authority.md`).
 const CODEX_REVIEWER: &str = "approvals_reviewer";
 const CODEX_AUTO_REVIEW: &str = "auto_review";
+const CODEX_USER_REVIEW: &str = "user";
 
 fn codex_auto_review_in(layer: &Path) -> bool {
     std::fs::read_to_string(layer.join(".codex/config.toml"))
@@ -1087,9 +1088,12 @@ fn codex_auto_review_in(layer: &Path) -> bool {
 }
 
 /// Switch auto-review on or off in the layer under `state_dir`, editing only
-/// that one key of its Codex config. Off removes the key only while it still
-/// says `auto_review`; a reviewer the user named themselves stays. A config
-/// that does not parse is refused rather than rewritten.
+/// that one key of its Codex config. Off turns `auto_review` into `user`
+/// rather than removing it: since 0.180.0 an unset reviewer means automatic
+/// review on a signed-in OpenAI session that can write the project (verified
+/// 2026-12-24, `scripts/verify-cli/codex/default_reviewer.py`). Another
+/// reviewer the user named themselves stays. A config that does not parse is
+/// refused rather than rewritten.
 pub fn set_codex_auto_review_in(state_dir: &Path, on: bool) -> io::Result<()> {
     let layer = global_dir_in(state_dir);
     let path = layer.join(".codex/config.toml");
@@ -1104,14 +1108,11 @@ pub fn set_codex_auto_review_in(state_dir: &Path, on: bool) -> io::Result<()> {
     if on {
         doc[CODEX_REVIEWER] = toml_edit::value(CODEX_AUTO_REVIEW);
     } else if doc.get(CODEX_REVIEWER).and_then(|v| v.as_str()) == Some(CODEX_AUTO_REVIEW) {
-        doc.remove(CODEX_REVIEWER);
+        doc[CODEX_REVIEWER] = toml_edit::value(CODEX_USER_REVIEW);
     }
     let out = doc.to_string();
     if out == text {
         return Ok(());
-    }
-    if out.trim().is_empty() {
-        return std::fs::remove_file(&path);
     }
     crate::services::agent_home::create_private_dir(&layer)?;
     crate::services::agent_home::create_private_dir(&layer.join(".codex"))?;
