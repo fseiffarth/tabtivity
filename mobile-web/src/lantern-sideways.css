@@ -3,7 +3,7 @@
    tablet in landscape keeps the section rail, the list and the detail. Only
    Lantern: every rule is under :root[data-ui="lantern"], so Classic keeps its
    layout. The two media queries are `useTier.ts`'s
-   (`LanternSideways.test.tsx` fails when they drift apart). */
+   (`PhoneSideways.test.tsx` fails when they drift apart). */
 
 /* The header's New agent, upright and in the list pane. */
 :root[data-ui="lantern"] .home-new-agent {
@@ -73,6 +73,15 @@
   }
   html:root[data-ui="lantern"] .tabbed > :is(.todo-screen, .mobile-calendar-screen, .project-screen) {
     padding-bottom: calc(96px + env(safe-area-inset-bottom));
+  }
+  /* The project's New agent and Shell: at the bottom, right of the sections. */
+  html:root[data-ui="lantern"] .tabbed .ln-project-foot {
+    bottom: 0;
+    left: calc(76px + env(safe-area-inset-left));
+    padding: 6px calc(16px + env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) 16px;
+  }
+  html:root[data-ui="lantern"] .tabbed > .project-screen:has(> .ln-project-foot) {
+    padding-bottom: calc(72px + env(safe-area-inset-bottom));
   }
   html:root[data-ui="lantern"] .tabbed :is(.fab, .todo-fab) {
     right: calc(16px + env(safe-area-inset-right));

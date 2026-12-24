@@ -52,6 +52,7 @@ import type { SubagentStep } from "../terminal/subagents";
 import { startVisiblePoll } from "../visiblePoll";
 import { rememberDetail, rememberedDetail } from "../screenCache";
 import { useTier } from "../useTier";
+import { useNewAgentRequest } from "../newAgentRequest";
 import { usePhoneLantern } from "../components/lantern/phoneLantern";
 import { groupTabRows, ProjectFoot, ProjectLink, ProjectTabBar, rememberedProjectTab, rememberProjectTab, type ProjectTab } from "../components/lantern/ProjectTabs";
 
@@ -206,6 +207,8 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
   /** The header's ＋: what to open next — a shell, or one of the desktop's
    * agents in one of its modes. */
   const [newTabOpen, setNewTabOpen] = useState(false);
+  // Asked from the Inbox, whose picker opened this project for it.
+  useNewAgentRequest(id, () => setNewTabOpen(true));
   /** The agent this phone starred in that sheet for a tap on ＋ ("" none). */
   const [starredAgent, setStarredAgent] = useState(readNewTabAgent);
   const [starredLabel, setStarredLabel] = useState(readNewTabLabel);

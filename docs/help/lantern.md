@@ -98,7 +98,7 @@ Under Lantern the phone's bar has four sections:
   **Desktop**: send a file, local models, the agent CLIs' limits.
 - **You** holds this phone's own settings and the app's version.
 
-**New agent** in the Inbox header asks which project, then opens that project.
+**New agent** in the Inbox header asks which project, then offers its agents.
 
 **A phone held sideways** puts the four sections on the left edge and
 **Search** and **New agent** on the right edge, with the page between them. A

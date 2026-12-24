@@ -262,6 +262,13 @@
 :root[data-ui="lantern"] .ln-git-inline .mobile-schedule-actions {
   margin-top: var(--sp-3);
 }
+:root[data-ui="lantern"] .project-screen .tab-card {
+  background: var(--ln-surface-2);
+}
+/* The sections' ground, so opening a project does not change the page. */
+:root[data-ui="lantern"] .project-screen {
+  background: var(--ln-ground);
+}
 :root[data-ui="lantern"] .project-screen:has(> .ln-project-foot) {
   padding-bottom: calc(160px + env(safe-area-inset-bottom));
 }
