@@ -629,6 +629,19 @@
   color: var(--ln-ground);
 }
 
+/* ── The Inbox page's context column: a quiet surface of its own. ──────── */
+:root[data-ui="lantern"] .cockpit-context {
+  border-left: 1px solid var(--ln-hairline);
+  color: var(--ln-text-2);
+}
+:root[data-ui="lantern"] .cockpit-context-code {
+  padding: var(--space-2);
+  border-radius: var(--ln-r-sm);
+  background: var(--ln-surface-1);
+  color: var(--ln-text-1);
+  font-family: var(--ln-font-mono);
+}
+
 /* ── Pane focus button: the tab bar's Focus button (`PaneLayoutButton`),
    just left of the file-viewer toggle (◫). Lantern leaves that toggle on its
    base rule (projects-tabs.css), so this copies its footprint, surface and

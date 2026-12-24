@@ -60,6 +60,12 @@ The **Inbox** view is the first icon on the side panel's rail, with the same
 number on it. It is app-wide: the cockpit's whole Needs you list, over every
 project. It has no number key; the other views keep theirs.
 
+In the cockpit window, the Now page is called **Inbox**. Beside the selected
+agent's chat (under it in a narrow pane) it lists what the agent waits on (the
+command, or the tool and the file), the files its conversation changed and its
+last command. Parts the agent's record does not hold are left out, and tabs on
+a remote host show none of it.
+
 ## Threads
 
 A thin line under the tab strip joining the lamps of two agent tabs of the

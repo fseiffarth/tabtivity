@@ -12,7 +12,8 @@ import { useT } from "../../lib/i18n";
 import { ContextMenuPortal } from "../common/ContextMenuPortal";
 import { ChevronDownIcon } from "../common/icons/Icon";
 import { TabStatusMark } from "../tabs/TabLocalityBadges";
-import { VIEW_LABEL, ViewIcon } from "../cockpit/viewIcons";
+import { VIEW_LABEL, ViewIcon, viewLabelKey } from "../cockpit/viewIcons";
+import { useUiStyle } from "../../hooks/useUiStyle";
 import { viewTabHandlers } from "./viewBarSlots";
 
 /**
@@ -56,6 +57,7 @@ const pick = (id: RootOverlayView) => useRootOverlayStore.getState().openView(id
  */
 export function RootViewStrip({ view, band }: { view: RootOverlayView; band: FrameBand }) {
   const t = useT();
+  const lantern = useUiStyle() === "lantern";
   const settings = useSettingsStore((s) => s.settings);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const groups = VIEW_GROUPS.map((g) => g.filter((id) => viewEnabled(id, settings)));
@@ -65,7 +67,7 @@ export function RootViewStrip({ view, band }: { view: RootOverlayView; band: Fra
   useCentredMiddle(stripRef, spaceBeforeRef, spaceAfterRef, `${band}|${groups.map((g) => g.join()).join("|")}`);
 
   const viewTab = (id: RootOverlayView, children: React.ReactNode, extra = "") => {
-    const label = t(VIEW_LABEL[id]);
+    const label = t(viewLabelKey(id, lantern));
     return (
       <div
         key={id}
@@ -89,7 +91,7 @@ export function RootViewStrip({ view, band }: { view: RootOverlayView; band: Fra
       id,
       <>
         <ViewIcon view={id} />
-        <span className="tab-label">{t(VIEW_LABEL[id])}</span>
+        <span className="tab-label">{t(viewLabelKey(id, lantern))}</span>
       </>,
       " cockpit-view-tab",
     );
@@ -157,7 +159,7 @@ export function RootViewStrip({ view, band }: { view: RootOverlayView; band: Fra
                     }}
                   >
                     <ViewIcon view={id} />
-                    <span>{t(VIEW_LABEL[id])}</span>
+                    <span>{t(viewLabelKey(id, lantern))}</span>
                   </button>
                 ))}
               </div>

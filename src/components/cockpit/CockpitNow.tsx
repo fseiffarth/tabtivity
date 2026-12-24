@@ -4,6 +4,8 @@ import { buildDecisions, type DecisionGroupId } from "../../lib/cockpit/decision
 import { buildRoster, pickFollow, type RosterRow } from "../../lib/cockpit/roster";
 import { storageKey } from "../../lib/brand";
 import { useT } from "../../lib/i18n";
+import { useUiStyle } from "../../hooks/useUiStyle";
+import { useShowsInbox } from "../../stores/inboxShown";
 import { useFrameBandValue } from "../../lib/window/frameBand";
 import { useActivityStore } from "../../stores/activity";
 import { useCockpitStore } from "../../stores/cockpit";
@@ -35,6 +37,10 @@ const DETAIL_DEFAULT = 560;
 const MID_DETAIL_MIN = 360;
 const MID_DETAIL_MAX = "55%";
 
+/** Lantern's Inbox draws a context column beside the chat, so on a screen with
+ *  room the detail starts wider. */
+const inboxDetailDefault = () => Math.min(760, Math.max(DETAIL_DEFAULT, Math.round(window.innerWidth * 0.45)));
+
 /**
  * The Now view (`docs/desktop_cockpit_plan.md`, View 1): the Decisions rail,
  * the roster, and the detail pane, the rail and detail widths resizable and
@@ -50,6 +56,9 @@ const MID_DETAIL_MAX = "55%";
  */
 export function CockpitNow() {
   const t = useT();
+  const lantern = useUiStyle() === "lantern";
+  // This page is the Inbox: the top bar's "need you" button steps aside.
+  useShowsInbox(lantern);
   const band = useFrameBandValue();
   const rootRef = useRef<HTMLDivElement>(null);
   const iconsRef = useRef<HTMLDivElement>(null);
@@ -77,7 +86,7 @@ export function CockpitNow() {
   const selected = useCockpitStore((s) => s.selected);
   const [detailFocused, setDetailFocused] = useState(false);
   const rail = useColumnWidth(RAIL_KEY, RAIL_DEFAULT, 1);
-  const detail = useColumnWidth(DETAIL_KEY, DETAIL_DEFAULT, -1);
+  const detail = useColumnWidth(DETAIL_KEY, lantern ? inboxDetailDefault() : DETAIL_DEFAULT, -1);
 
   const roster = useMemo(
     () => buildRoster(inputs, { stateFilter, sort, mode, query, boxFilter, scopeFilter }),
@@ -166,7 +175,7 @@ export function CockpitNow() {
       </>
     ) : null;
   return (
-    <div className="cockpit-view cockpit-view-now" ref={rootRef} role="region" aria-label={t("cockpit.now.heading")}>
+    <div className="cockpit-view cockpit-view-now" ref={rootRef} role="region" aria-label={t(lantern ? "cockpit.view.inbox" : "cockpit.now.heading")}>
       <div className={`cockpit-now${band === "narrow" ? " narrow" : ""}`}>
         {band === "wide" && (
           <>

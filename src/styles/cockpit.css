@@ -57,6 +57,81 @@
   background: var(--bg-secondary);
 }
 
+/* The Inbox's context column (Lantern only: these elements are not drawn in
+   Classic): beside the detail's chat, under it where the pane is narrow. */
+.cockpit-detail-split {
+  container-type: inline-size;
+  display: flex;
+  flex: 1 1 0;
+  min-height: 0;
+}
+.cockpit-detail-columns {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+.cockpit-detail-columns > .cockpit-detail-pane {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.cockpit-context {
+  flex: 0 0 240px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-2) var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.cockpit-context section {
+  min-width: 0;
+}
+.cockpit-context h3 {
+  margin: 0;
+  padding-inline: 0;
+}
+.cockpit-context p {
+  margin: var(--space-1) 0 0;
+}
+.cockpit-context-code {
+  margin: 0;
+  max-height: 9em;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+.cockpit-context-files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cockpit-context-files li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.cockpit-context-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+@container (max-width: 639px) {
+  .cockpit-detail-columns {
+    flex-direction: column;
+  }
+  .cockpit-context {
+    flex: 0 1 auto;
+    max-height: 35%;
+  }
+}
+
 /* ── Now view: rail · roster · detail ─────────────────────────────────── */
 .cockpit-now {
   flex: 1;

@@ -59,7 +59,7 @@ import { isLampTab, lanternCliOfTab, tabLanternState } from "../lantern/tabLante
 import { useRootOverlayStore } from "../../stores/rootOverlay";
 import { VIEW_GROUPS, isCockpitView } from "../../lib/cockpit/views";
 import { viewEnabled } from "../../lib/cockpit/viewGates";
-import { VIEW_LABEL } from "../cockpit/viewIcons";
+import { viewLabelKey } from "../cockpit/viewIcons";
 
 /** The Beam's scope chips (Lantern only). */
 const BEAM_SCOPE_LABEL: Record<BeamScope, TranslationKey> = {
@@ -459,7 +459,7 @@ export function CommandPalette({ local }: { local?: LocalPaletteTabs }) {
       const doors: Row[] = [];
       for (const view of VIEW_GROUPS.flat()) {
         if (view === "root" || !viewEnabled(view, settings)) continue;
-        const label = t("palette.action.openView", { view: t(VIEW_LABEL[view]) });
+        const label = t("palette.action.openView", { view: t(viewLabelKey(view, lantern)) });
         const cockpit = isCockpitView(view) ? t("cockpit.title") : undefined;
         doors.push({
           id: `view:${view}`,
