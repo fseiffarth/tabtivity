@@ -8,7 +8,9 @@
 # each model call (PreInvocation: the record, and working), at the end of
 # each turn (Stop: done, whatever ended it), and at a new conversation's first
 # prompt (SessionStart: the send hint, printed for the model). Managed by
-# @DISPLAY@; do not edit. Prints only the hint, always exits 0.
+# @DISPLAY@; do not edit. Prints only the hint and, when another agent tab of
+# the project left this one a message (an empty `<uid>@MAIL_SUFFIX@` marker, tabs
+# lane held), the one fixed notice before the next model call; always exits 0.
 #
 # Only the tab's own conversation moves the records: @ENV@TAB_AGENT names
 # Antigravity (set at the spawn, so one under another CLI's tab stays out);
@@ -56,6 +58,14 @@ if [ "$turn" = working ]; then
   tmp="$dir/.$uid.agy.$$"
   if printf '%s' "$id" > "$tmp" 2>/dev/null; then
     mv -f "$tmp" "$dir/$uid" 2>/dev/null || rm -f "$tmp"
+  fi
+  # The next model call, of a new prompt or mid-turn, carries the fixed notice
+  # (an injected system message reaches it, probed 1.6.2 and 1.6.4) and spends
+  # the marker, which is empty: nothing a sibling wrote reaches the model. The
+  # marker is a plain file only (the agent can write the slice).
+  mail="$dir/$uid@MAIL_SUFFIX@"
+  if [ -n "${@ENV@TABS_MCP_URL-}" ] && [ -f "$mail" ] && [ ! -h "$mail" ]; then
+    rm -f "$mail"; printf '%s\n' @MAIL_OUT@
   fi
 else
   # A turn ends in the conversation its model calls went to.

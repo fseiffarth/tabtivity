@@ -102,7 +102,8 @@ A message reaches the other agent as written by another agent tab, never as
 your prompt. The other agent learns of it when it reads its inbox. A Claude,
 Codex or Copilot tab also gets one short fixed hint ("read your inbox") beside
 your next prompt, and while it is working, after its next finished tool: at
-most one a minute, and never the message text. Other agents hear of a message
+most one a minute, and never the message text. An Antigravity tab (1.5.2 or
+newer) gets the same hint before its next call to the model. Other agents hear of a message
 only when they read their inbox or you press Deliver. To prompt an idle tab to
 read its messages, open its row in the cockpit: **Messages** lists every
 message it sent or received, as written, and **Deliver** queues a fixed
@@ -755,10 +756,10 @@ To switch at once, stop the turn and send "continue". The choice belongs to that
 conversation; a new one starts on Codex's default again. To have Codex review
 approvals itself in every new tab, turn on **auto-review approvals** on its card
 in Manage CLIs (under *More* → *Options*).
-
 From Codex 0.180 a signed-in OpenAI session that can write the project is
 reviewed automatically unless a reviewer is configured; switching that card's
 option on and off again keeps the approvals with you.
+
 ## The agent sandbox and agent homes
 
 Every local agent tab runs inside a filesystem sandbox (bubblewrap on Linux,

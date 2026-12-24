@@ -3,7 +3,7 @@
 > **Status: built 2026-12-18, never run live.** All eleven steps are in code.
 > As built: `docs/context/tab_messaging_mcp.md`. Build notes, deviations and
 > what is still open or unverified (the container route never ran in a
-> container; Antigravity, OpenCode and Muse have no mid-turn hint):
+> container; OpenCode and Muse have no mid-turn hint):
 > `docs/tab_coordination_handoff.md`, "Final review". Live checks:
 > `todo/group-s-agents.md`, "Tab messaging MCP". Version 1's plan and handoff:
 > `docs/done/tab_messaging_mcp_*.md`.

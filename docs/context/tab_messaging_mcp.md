@@ -97,7 +97,7 @@ claim note or anything else an agent chose into a prompt. What may reach a
 prompt is `tabs_mcp::NOTICE`, one fixed host-built sentence asking the tab to
 read its inbox. Four ways carry it:
 
-- **Hook hint** (Claude, Codex, Copilot): `tabs_send` (a direct message or a board
+- **Hook hint** (Claude, Codex, Copilot, Antigravity): `tabs_send` (a direct message or a board
   post) and a host event leave an empty `<live_dir>/<uid>.mail` marker, in the
   root and the project slice, at most once a minute per tab
   (`agent_turn::note_mail`; a message inside the gap leaves no new marker and
@@ -106,12 +106,14 @@ read its inbox. Four ways carry it:
   the next finished tool (`PostToolUse` as a JSON reply:
   `hookSpecificOutput.additionalContext` on Claude and Codex, flat
   `additionalContext` on Copilot; a bare word is not taken there). A
-  subagent's own tool leaves the marker for the tab's agent. The hook removes
+  subagent's own tool leaves the marker for the tab's agent. Antigravity's one
+  `PreInvocation` hook covers both: the notice goes in as an injected system
+  message before the next model call (of a new prompt or mid-turn). The hook removes
   the copy it sees; the host removes both when the tab reads its inbox
   (`agent_turn::clear_mail`). Scripts: the shared hook of
   `agent_session.rs` (Claude and Codex; sh and PowerShell twins print the same
-  bytes), `copilot_session/turn.sh|ps1`. Each CLI is switched on only where
-  its probe passed (`docs/third_party_update_checklist.md` §1.7). Antigravity,
+  bytes), `copilot_session/turn.sh|ps1`, `antigravity_session/hook.sh|ps1`. Each CLI is switched on only where
+  its probe passed (`docs/third_party_update_checklist.md` §1.7).
   OpenCode, Muse and the rest are not: they receive the notice only through
   idle delivery. A forged or deleted marker costs a spurious or missed hint,
   nothing more.
