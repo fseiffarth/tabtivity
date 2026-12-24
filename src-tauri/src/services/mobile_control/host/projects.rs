@@ -303,6 +303,92 @@ pub(super) async fn activity(State(state): State<HostState>, headers: HeaderMap)
     )
 }
 
+/// The fewest characters of a session id that find its tab: a uuid's first
+/// block. Shorter ones match names alone, so a paired phone cannot spell an id
+/// out letter by letter from which tabs answer.
+pub(super) const MIN_SESSION_QUERY: usize = 8;
+
+/// Most tabs one search answers.
+const MAX_TAB_HITS: usize = 50;
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TabQuery {
+    q: Option<String>,
+    project: Option<String>,
+}
+
+/// How a tab answers the search (`q` trimmed and lower-cased): `label` when its
+/// name holds every word, `session` when one of its session ids starts with
+/// `q` ([`MIN_SESSION_QUERY`] characters at least).
+pub(super) fn tab_match(label: &str, sessions: &[String], q: &str) -> Option<&'static str> {
+    let label = label.to_lowercase();
+    if q.is_empty() {
+        None
+    } else if q.split_whitespace().all(|word| label.contains(word)) {
+        Some("label")
+    } else {
+        (q.len() >= MIN_SESSION_QUERY && sessions.iter().any(|id| id.to_lowercase().starts_with(q))).then_some("session")
+    }
+}
+
+/// The session ids a tab is known by: the one it was launched with, and the one
+/// its CLI is in now, which the hooks record (a `/clear` or a resume moves it).
+fn tab_sessions(state_dir: &std::path::Path, raw_id: &str, tab: &ResolvedTab) -> Vec<String> {
+    let Some(uid) = tab.session_id.clone().filter(|id| !id.is_empty()) else {
+        return Vec::new();
+    };
+    let shared = state_dir.join("live_sessions");
+    let own = shared.join(crate::storage::project_key(raw_id));
+    let live = [shared, own].into_iter().filter_map(|dir| crate::services::agent_session::read_live_session_in(&dir, &uid)).collect::<Vec<_>>();
+    std::iter::once(uid).chain(live).collect()
+}
+
+/// `GET /api/v1/tabs/search?q=<words>[&project=<id>]`: the listed tabs, of one
+/// project or of every one this phone may reach, whose name or session id
+/// matches, the last used first. The ids are compared here and never answered:
+/// a hit says only that one matched.
+pub(super) async fn tabs_search(State(state): State<HostState>, headers: HeaderMap, Query(query): Query<TabQuery>) -> impl IntoResponse {
+    let phone = match authenticate(&headers, &state) {
+        Ok(phone) => phone,
+        Err(error) => return error,
+    };
+    let q = query.q.unwrap_or_default();
+    if q.len() > 80 {
+        return api_error(StatusCode::BAD_REQUEST, "query_too_long");
+    }
+    let q = q.trim().to_lowercase();
+    let Ok(catalog_snapshot) = catalog(&state, &phone) else {
+        return api_error(StatusCode::SERVICE_UNAVAILABLE, "catalog_unavailable");
+    };
+    let mut hits = Vec::new();
+    for project in catalog_snapshot.projects.iter().filter(|p| query.project.as_ref().is_none_or(|id| *id == p.public.id)) {
+        for resolved in &project.tabs {
+            let sessions = if q.len() >= MIN_SESSION_QUERY { tab_sessions(&state.config.state_dir, &project.raw_id, resolved) } else { Vec::new() };
+            let Some(matched) = tab_match(&resolved.public.label, &sessions, &q) else {
+                continue;
+            };
+            let mut tab = resolved.public.clone();
+            tab.viewer_busy = state.terminal_registry.is_busy(&resolved.tmux_name);
+            hits.push(TabHit {
+                row: ActivityRow { tab, project_id: project.public.id.clone(), project_label: project.public.label.clone(), question: None },
+                matched,
+            });
+        }
+    }
+    hits.sort_by_key(|hit| (std::cmp::Reverse(hit.row.tab.last_activity), hit.row.tab.label.to_lowercase()));
+    hits.truncate(MAX_TAB_HITS);
+    (StatusCode::OK, Json(json!({ "tabs": hits })))
+}
+
+/// One tab a search found, and by what (`label` or `session`).
+#[derive(Serialize)]
+struct TabHit {
+    #[serde(flatten)]
+    row: ActivityRow,
+    matched: &'static str,
+}
+
 /// What a phone sends to make a new project: its name, nothing else.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

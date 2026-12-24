@@ -6038,6 +6038,46 @@ async fn the_file_search_answers_sealed_rows_and_trails_while_the_drawer_is_on()
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
+/// A tab is found by its name, by the session id it was launched with and by
+/// the one its CLI is in now, in one project or in all; no id crosses back.
+#[tokio::test]
+async fn the_tab_search_finds_names_and_session_ids_and_answers_no_id() {
+    let host = Fixture::with_project();
+    let state_dir = host.state.config.state_dir.clone();
+    let (uid, live) = ("11111111-2222-4333-8444-555555555555", "aaaabbbb-2222-4333-8444-555555555555");
+    let layout = state_dir.join("sessions").join(RAW_PROJECT).join("terminals.json");
+    let saved = std::fs::read_to_string(&layout).unwrap().replace("9d0f-session", uid).replace("\"Claude\"", "\"UI work\"");
+    std::fs::write(&layout, saved).unwrap();
+    std::fs::create_dir_all(state_dir.join("live_sessions")).unwrap();
+    std::fs::write(state_dir.join("live_sessions").join(uid), live).unwrap();
+    let cookie = host.pair_device(&signing_key(36)).await.0;
+    let (_, _, body) = host.send(get_as("/api/v1/projects?view=search&q=aurora", &cookie)).await;
+    let project_id = json(&body)["projects"][0]["id"].as_str().expect("opaque project id").to_string();
+
+    for (q, matched) in [("work%20UI", "label"), ("11111111", "session"), (live, "session"), ("AAAABBBB-2222", "session")] {
+        let (status, _, body) = host.send(get_as(&format!("/api/v1/tabs/search?q={q}"), &cookie)).await;
+        assert_eq!(status, StatusCode::OK, "answered: {body}");
+        let found = json(&body);
+        assert_eq!(found["tabs"].as_array().map(Vec::len), Some(1), "{q}: {body}");
+        assert_eq!((&found["tabs"][0]["label"], &found["tabs"][0]["matched"]), (&json!("UI work"), &json!(matched)), "{q}");
+        assert_eq!((&found["tabs"][0]["project_id"], &found["tabs"][0]["project_label"]), (&json!(project_id), &json!("Aurora")));
+        assert!(!body.contains(uid) && !body.contains(live) && !body.contains(RAW_PROJECT), "{body}");
+    }
+    // Too short for an id, an id's middle, nothing typed.
+    for q in ["1111111", "2222-4333", "", "%20"] {
+        let (_, _, body) = host.send(get_as(&format!("/api/v1/tabs/search?q={q}"), &cookie)).await;
+        assert_eq!(json(&body)["tabs"], json!([]), "{q}");
+    }
+    let (_, _, body) = host.send(get_as(&format!("/api/v1/tabs/search?q=ui&project={project_id}"), &cookie)).await;
+    assert_eq!(json(&body)["tabs"].as_array().map(Vec::len), Some(1), "{body}");
+    let (_, _, body) = host.send(get_as("/api/v1/tabs/search?q=ui&project=another", &cookie)).await;
+    assert_eq!(json(&body)["tabs"], json!([]));
+    let (status, _, _) = host.send(get_as(&format!("/api/v1/tabs/search?q={}", "x".repeat(81)), &cookie)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _, _) = host.send(get_as("/api/v1/tabs/search?q=ui", "not-a-session")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
 /// The Diverged list: offered for a remote project with a mirror, read through
 /// the window behind the files switch, acted on only behind `project_sync` too.
 /// What crosses is project-relative text and sealed tokens; a hidden name is

@@ -369,6 +369,16 @@ The three-way merge stays on the desktop (the phone compares, read-only), and so
 does the scan for files only the host holds: it is a recursive host walk behind
 the HPC guard, which a phone must not start or prompt for.
 
+## Finding tabs on the phone
+
+`GET /tabs/search?q=[&project=]` (`host/projects.rs`) matches names and session
+ids in the sidecar and answers tab rows with `matched: label|session`: no
+session id crosses the browser API. An id matches by its start, from 8
+characters on, so tabs answering cannot be used to spell one out. Both the
+launch id and the live record (`live_sessions`, after a `/clear` or resume)
+count. The project's 🔍 passes its own id, Home's searches every project the
+phone may reach.
+
 ## Finding files on the phone
 
 Four ways in, all ending in the same library and viewer, all behind "Project

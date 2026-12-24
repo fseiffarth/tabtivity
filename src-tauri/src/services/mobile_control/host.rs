@@ -1003,6 +1003,7 @@ fn router(state: HostState) -> Router {
             post(mail_complete).layer(DefaultBodyLimit::max(16 * 1024)),
         )
         .route("/api/v1/activity", get(activity))
+        .route("/api/v1/tabs/search", get(tabs_search))
         .route("/api/v1/projects", get(projects).post(new_project))
         .route("/api/v1/projects/{project_id}", get(project))
         .route(
