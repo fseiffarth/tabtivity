@@ -7579,6 +7579,7 @@ async fn the_tab_routes_take_that_tabs_own_markup_questions_only() {
 
 /// Turn the fixture project's Mobile switch in `projects.json`, and nothing
 /// else: the catalog is not told.
+#[cfg(unix)]
 fn mobile_switch(host: &Fixture, on: bool) {
     let path = host.state.config.state_dir.join("projects.json");
     let mut projects: Value = serde_json::from_slice(&std::fs::read(&path).expect("read")).expect("json");
@@ -7589,6 +7590,7 @@ fn mobile_switch(host: &Fixture, on: bool) {
 /// The project's switch went off a moment ago: the file says so, and the
 /// catalog the next request reads was taken just before (the race the routes'
 /// own checks are for: the cache itself sees the change, `reach`).
+#[cfg(unix)]
 fn switched_off_since_the_snapshot(host: &Fixture) {
     mobile_switch(host, true);
     catalog_stale(&host.state);
@@ -7603,6 +7605,7 @@ fn switched_off_since_the_snapshot(host: &Fixture) {
 /// the markup's, on a desktop with no window as on a server daemon. The
 /// question stays open and nothing is held for its tab. With the switch on
 /// again, both work.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_switched_off_project_closes_the_hosts_own_markup_questions_at_once() {
     use crate::services::markup_mcp::{list_project, test_open_ask};
@@ -7755,6 +7758,7 @@ async fn a_switched_off_projects_markup_answer_reaches_neither_the_window_nor_th
 /// end the markup the question is on, and Finish, which would close the
 /// question too, is refused before the markup ends. With the switch on, Finish
 /// closes both.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_switched_off_projects_markup_does_not_end_under_its_open_question() {
     use crate::services::markup_mcp::{list_project, test_open_ask};
