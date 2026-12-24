@@ -274,7 +274,8 @@ export function AppShell() {
   const [showRemoteFeaturesPrompt, setShowRemoteFeaturesPrompt] = useState(false);
   // Set only on the fresh-install path, where HowToStart takes the screen
   // first — this defers the remote-features ask until HowToStart closes
-  // instead of stacking two modals on the very first launch.
+  // instead of stacking two modals on the very first launch. The wizard's Your
+  // tools page asks the same, so showing it clears this.
   const [pendingRemoteFeaturesPrompt, setPendingRemoteFeaturesPrompt] = useState(false);
   const [showStayAfterQuitPrompt, setShowStayAfterQuitPrompt] = useState(false);
   const [showLessons, setShowLessons] = useState(false);
@@ -322,7 +323,8 @@ export function AppShell() {
   //
   // The "Using VPN or remote machines?" ask rides the same effect so the two
   // never stack: on a fresh install it waits behind HowToStart (queued via
-  // `pendingRemoteFeaturesPrompt`, shown from HowToStart's onClose below);
+  // `pendingRemoteFeaturesPrompt`, shown from HowToStart's onClose below, and
+  // dropped once its Your tools page, which holds the same switches, was shown);
   // otherwise — including an upgrading install that already has projects and
   // so skips HowToStart — it shows immediately. Both settings are written in
   // one `updateSettings` call on the fresh-install branch so a fast second
@@ -1322,6 +1324,7 @@ export function AppShell() {
       <LazyWhen when={showHowToStart}>
         <HowToStart
           firstRun={howToStartFirstRun}
+          onToolsSeen={() => setPendingRemoteFeaturesPrompt(false)}
           onClose={() => {
             setShowHowToStart(false);
             setHowToStartFirstRun(false);

@@ -197,6 +197,11 @@
   color: var(--accent);
   border-color: var(--accent);
 }
+.intro-more > summary {
+  margin-bottom: 6px;
+  color: var(--text-secondary);
+  cursor: var(--cur-pointer, pointer);
+}
 .intro-step-body {
   display: flex;
   flex-direction: column;
@@ -1279,8 +1284,8 @@
   }
 }
 
-/* RemoteFeaturesPrompt: its two switches as stacked `toggle-card`s, each with
-   a worked example under the title. */
+/* RemoteFeaturesPrompt and the intro's Your tools page: switches as stacked
+   `toggle-card`s, each with a worked example under the title. */
 .remote-features-choices {
   display: flex;
   flex-direction: column;

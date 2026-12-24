@@ -18,15 +18,20 @@ import {
   offerAsks,
   readIntroGoals,
   readIntroPage,
+  readOwnedAgents,
   toggleGoal,
   writeIntroGoals,
   writeIntroPage,
+  writeOwnedAgents,
   type ImportOffer,
   type IntroGoal,
   type IntroPage,
 } from "./intro/introData";
 import { startLessonById } from "./intro/introUi";
 import { ComputerPage, type ImportAnswer } from "./intro/ComputerPage";
+import { LanguagePage } from "./intro/LanguagePage";
+import { YourAgentsPage } from "./intro/YourAgentsPage";
+import { ToolsPage } from "./intro/ToolsPage";
 import { GoalsPage } from "./intro/GoalsPage";
 import { ForYouPage } from "./intro/ForYouPage";
 import { ProjectsPage } from "./intro/ProjectsPage";
@@ -35,11 +40,15 @@ import { LocalModelsPage } from "./intro/LocalModelsPage";
 import { AskAppPage } from "./intro/AskAppPage";
 import { ChevronLeftIcon, ChevronRightIcon } from "../common/icons/Icon";
 
+/** Stable empty list for a wizard without an import question. */
+const NO_LOGINS: readonly string[] = [];
+
 /**
  * The first-run intro: a paged wizard shown once on the first launch of an
  * empty install and re-openable from Settings / the gear menu. The route
- * adapts to the user: Welcome → Your goals (multi-select "what do you want to
- * do?") → only the setup pages those goals need (Projects, Agent CLIs, Local
+ * adapts to the user: Language & look → Welcome → Your agents (the CLIs the user
+ * already owns) → Your goals (multi-select "what do you want to
+ * do?") → Your tools (VPN, remote machines, tips) → only the setup pages those goals need (Projects, Agent CLIs, Local
  * models — `introRoute`) → For you (lessons matched to the goals) → Ask
  * Tabtivity → Done, which names the best first lesson for the answers. No goal
  * picked is the full tour. A fresh install whose computer already holds agent
@@ -57,11 +66,14 @@ import { ChevronLeftIcon, ChevronRightIcon } from "../common/icons/Icon";
  * visible and stop when the user moves on. ←/→ page, Esc closes (shared modal
  * focus), and the page it was left on is remembered for the next open.
  */
-export function HowToStart({ onClose, firstRun = false }: {
+export function HowToStart({ onClose, firstRun = false, onToolsSeen }: {
   onClose: () => void;
   /** The fresh-install open: the Welcome greeting types itself out, once.
    *  Re-opened from Settings it shows complete. */
   firstRun?: boolean;
+  /** The Your tools page was shown, so the separate remote-features ask that
+   *  waits behind a fresh install's wizard is answered already. */
+  onToolsSeen?: () => void;
 }) {
   const t = useT();
   const [goals, setGoals] = useState<IntroGoal[]>(readIntroGoals);
@@ -85,7 +97,12 @@ export function HowToStart({ onClose, firstRun = false }: {
       live = false;
     };
   }, []);
-  const routeOpts = { computer: offer !== null };
+  const [owned, setOwned] = useState<string[]>(readOwnedAgents);
+  const onOwned = (ids: string[]) => {
+    setOwned(ids);
+    writeOwnedAgents(ids);
+  };
+  const routeOpts = { computer: offer !== null, agents: owned.length > 0 };
   const route = introRoute(goals, routeOpts);
   // A remembered page the current answers don't route through opens on the
   // goals page, where the route is decided.
@@ -100,7 +117,8 @@ export function HowToStart({ onClose, firstRun = false }: {
   const last = index === route.length - 1;
   const go = (next: IntroPage) => {
     setPage(next);
-    setGreet(false);
+    // Welcome comes after the language question, so the greeting waits for it.
+    if (current === "welcome") setGreet(false);
     writeIntroPage(next);
   };
   const step = (delta: number) => {
@@ -115,11 +133,11 @@ export function HowToStart({ onClose, firstRun = false }: {
     // dropped out of the route from under the user.
     if (!introRoute(next, routeOpts).includes(current)) go("goals");
   };
-  // Finishing (the Done page's primary) starts the next open from Welcome;
+  // Finishing (the Done page's primary) starts the next open from the first page;
   // any other close keeps the page, so a user who stepped out to run an
   // installer comes back to the step they were on.
   const finish = () => {
-    writeIntroPage("welcome");
+    writeIntroPage("language");
     onClose();
   };
   // Closing on the Done page counts as finishing too.
@@ -207,6 +225,7 @@ export function HowToStart({ onClose, firstRun = false }: {
             onClose={close}
           />
           <div className="dialog-scroll" key={current}>
+            {current === "language" && <LanguagePage firstRun={firstRun} />}
             {current === "welcome" && <WelcomePage greet={greet} />}
             {current === "computer" && offer && (
               <ComputerPage
@@ -218,8 +237,12 @@ export function HowToStart({ onClose, firstRun = false }: {
               />
             )}
             {current === "goals" && <GoalsPage goals={goals} onToggle={onToggleGoal} route={route} />}
+            {current === "yourAgents" && (
+              <YourAgentsPage owned={owned} onOwned={onOwned} detected={offer?.logins ?? NO_LOGINS} />
+            )}
+            {current === "tools" && <ToolsPage onSeen={onToolsSeen} />}
             {current === "projects" && <ProjectsPage onClose={onClose} />}
-            {current === "agents" && <AgentsPage onClose={onClose} />}
+            {current === "agents" && <AgentsPage onClose={onClose} owned={owned} />}
             {current === "localModels" && <LocalModelsPage onClose={onClose} />}
             {current === "forYou" && <ForYouPage goals={goals} onClose={onClose} />}
             {current === "askApp" && <AskAppPage />}
@@ -254,7 +277,7 @@ export function HowToStart({ onClose, firstRun = false }: {
   );
 }
 
-/** Page 1: the greeting (typed out on the first run), what Tabtivity is, and the
+/** The Welcome page: the greeting (typed out on the first run), what Tabtivity is, and the
  *  four basics — `HOW_TO_START_STEPS`, the same copy the Feature Guide shows, so
  *  the two stay in lockstep. */
 function WelcomePage({ greet }: { greet: boolean }) {

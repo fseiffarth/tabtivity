@@ -1,6 +1,6 @@
 /**
- * "How to start" is a paged, goal-driven intro wizard: Welcome → Your goals →
- * the setup pages the answers pull in (Projects, Agent CLIs, Local models) →
+ * "How to start" is a paged, goal-driven intro wizard: Language & look → Welcome →
+ * Your agents → Your goals → Your tools → the setup pages the answers pull in (Projects, Agent CLIs, Local models) →
  * For you → Ask Tabtivity → What next. No answer is the full tour. It pages with
  * Back/Next, the step rail and ←/→, remembers the page and the answers, and
  * each page's one-click
@@ -57,6 +57,12 @@ const railEntries = () =>
   Array.from(screen.getByRole("navigation").querySelectorAll(".settings-navigation-group button")).map(
     (b) => b.textContent?.trim() ?? "",
   );
+/** Straight to a page by its rail entry. */
+const jump = (title: string) => {
+  const entry = Array.from(screen.getByRole("navigation").querySelectorAll("button")).find((b) => b.textContent?.includes(title));
+  if (!entry) throw new Error(`no rail entry ${title}`);
+  fireEvent.click(entry);
+};
 const progress = () => document.querySelector(".intro-progress")?.textContent ?? "";
 const goalGroup = () => screen.getByRole("group", { name: "What you want to do" });
 const goalCard = (title: RegExp) => {
@@ -92,11 +98,17 @@ describe("How to start intro wizard", () => {
     await act(async () => {
       ({ unmount } = render(<HowToStart onClose={onClose} />));
     });
-    expect(heading()).toContain(`Welcome to ${BRAND.display}`);
+    expect(heading()).toContain("Language & look");
     expect((screen.getByRole("button", { name: /Back/ }) as HTMLButtonElement).disabled).toBe(true);
 
     next();
+    expect(heading()).toContain(`Welcome to ${BRAND.display}`);
+    next();
+    expect(heading()).toContain("Your agents");
+    next();
     expect(heading()).toContain("Your goals");
+    next();
+    expect(heading()).toContain("Your tools");
     // Nothing picked: the full tour follows.
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "ArrowRight" });
     expect(heading()).toContain("Projects");
@@ -105,13 +117,12 @@ describe("How to start intro wizard", () => {
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "ArrowLeft" });
     expect(heading()).toContain("Projects");
     back();
-    expect(heading()).toContain("Your goals");
+    expect(heading()).toContain("Your tools");
     back();
-    expect(heading()).toContain("Welcome");
+    expect(heading()).toContain("Your goals");
 
     // The rail jumps straight to a page.
-    const rail = screen.getByRole("navigation");
-    fireEvent.click(Array.from(rail.querySelectorAll("button")).find((b) => b.textContent?.includes(`Ask ${BRAND.display}`))!);
+    jump(`Ask ${BRAND.display}`);
     expect(heading()).toContain(`Ask ${BRAND.display}`);
     expect(readIntroPage()).toBe("askApp");
 
@@ -133,10 +144,10 @@ describe("How to start intro wizard", () => {
     await act(async () => {
       render(<HowToStart onClose={vi.fn()} firstRun />);
     });
-    // The page joins the route as step 2 once the backend answered.
-    await waitFor(() => expect(railEntries()[1]).toBe("2Already on this computer"));
+    // The page joins the route as step 3 once the backend answered.
+    await waitFor(() => expect(railEntries()[2]).toBe("3Already on this computer"));
     expect(answers).toEqual([]);
-    next();
+    jump("Already on this computer");
     expect(heading()).toContain("Already on this computer");
     const group = screen.getByRole("group", { name: "What to bring along" });
     const cards = Array.from(group.querySelectorAll("button"));
@@ -155,7 +166,7 @@ describe("How to start intro wizard", () => {
     next();
     back();
     expect(screen.getByText(/login imported/)).toBeTruthy();
-    expect(readIntroPage()).toBe("welcome");
+    expect(readIntroPage()).toBe("language");
   });
 
   it("Already on this computer: Don't import sends an empty answer", async () => {
@@ -170,8 +181,8 @@ describe("How to start intro wizard", () => {
     await act(async () => {
       render(<HowToStart onClose={vi.fn()} />);
     });
-    await waitFor(() => expect(railEntries()[1]).toBe("2Already on this computer"));
-    next();
+    await waitFor(() => expect(railEntries()[2]).toBe("3Already on this computer"));
+    jump("Already on this computer");
     fireEvent.click(screen.getByRole("button", { name: "Don't import" }));
     await waitFor(() => expect(screen.getByText("Nothing was imported.")).toBeTruthy());
     expect(answers).toEqual([{ logins: [], config: false }]);
@@ -187,7 +198,7 @@ describe("How to start intro wizard", () => {
       await act(async () => {
         render(<HowToStart onClose={vi.fn()} />);
       });
-      expect(railEntries()[1]).toBe("2Your goals");
+      expect(railEntries()[2]).toBe("3Your agents");
     }
   });
 
@@ -200,13 +211,16 @@ describe("How to start intro wizard", () => {
     await act(async () => {
       ({ unmount } = render(<HowToStart onClose={() => {}} />));
     });
+    next();
     expect(typed()).toContain(greeting);
     unmount();
+    localStorage.clear();
 
     // First run: it starts empty (screen readers still get the whole line) …
     await act(async () => {
       render(<HowToStart onClose={() => {}} firstRun />);
     });
+    next();
     expect(typed()).not.toContain(greeting);
     expect(document.querySelector(".typewriter-sr")?.textContent).toContain(greeting);
     // … and coming back to Welcome does not type it again.
@@ -215,10 +229,10 @@ describe("How to start intro wizard", () => {
     expect(typed()).toContain(greeting);
   });
 
-  it("finishing on the last page resets to Welcome; Skip keeps the page", () => {
+  it("finishing on the last page resets to the first page; Skip keeps the page", () => {
     const onClose = vi.fn();
     const { unmount } = render(<HowToStart onClose={onClose} />);
-    next();
+    jump("Your goals");
     fireEvent.click(screen.getByRole("button", { name: "Skip intro" }));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(readIntroPage()).toBe("goals");
@@ -230,7 +244,7 @@ describe("How to start intro wizard", () => {
     expect(screen.queryByRole("button", { name: "Skip intro" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Start working" }));
     expect(onClose).toHaveBeenCalledTimes(2);
-    expect(readIntroPage()).toBe("welcome");
+    expect(readIntroPage()).toBe("language");
   });
 
   it("the What-next links keep their events", () => {
@@ -250,7 +264,7 @@ describe("How to start intro wizard", () => {
     await act(async () => {
       render(<HowToStart onClose={() => {}} />);
     });
-    next();
+    jump("Your goals");
     expect(heading()).toContain("Your goals");
     expect(screen.getByText(/What do you want to do with/)).toBeTruthy();
 
@@ -261,7 +275,7 @@ describe("How to start intro wizard", () => {
       expect(card.getAttribute("aria-pressed")).toBe("false");
     }
     // Nothing picked: the full tour, and the preview says so.
-    expect(progress()).toBe("Step 2 of 8");
+    expect(progress()).toBe("Step 4 of 11");
     expect(screen.getByText(/Nothing picked yet/)).toBeTruthy();
     expect(screen.queryByText(/^Next up:/)).toBeNull();
 
@@ -269,35 +283,41 @@ describe("How to start intro wizard", () => {
     expect(goalCard(/Organize my day/).getAttribute("aria-pressed")).toBe("true");
     expect(goalCard(/Code with AI agents/).getAttribute("aria-pressed")).toBe("false");
     expect(railEntries()).toEqual([
-      "1Welcome",
-      "2Your goals",
-      "3For you",
-      `4Ask ${BRAND.display}`,
-      "5What next",
+      "1Language & look",
+      "2Welcome",
+      "3Your agents",
+      "4Your goals",
+      "5Your tools",
+      "6For you",
+      `7Ask ${BRAND.display}`,
+      "8What next",
     ]);
-    expect(progress()).toBe("Step 2 of 5");
+    expect(progress()).toBe("Step 4 of 8");
     expect(screen.queryByText(/Nothing picked yet/)).toBeNull();
-    expect(screen.getByText(/^Next up:/).textContent).toBe(`Next up: For you · Ask ${BRAND.display}`);
+    expect(screen.getByText(/^Next up:/).textContent).toBe(`Next up: Your tools · For you · Ask ${BRAND.display}`);
     expect(screen.getByText(/^Next up:/).closest("[aria-live='polite']")).toBeTruthy();
 
     // A second goal adds its pages, in canonical order.
     fireEvent.click(goalCard(/Code with AI agents/));
     expect(screen.getByText(/^Next up:/).textContent).toBe(
-      `Next up: Projects · Agent CLIs · For you · Ask ${BRAND.display}`,
+      `Next up: Your tools · Projects · Agent CLIs · For you · Ask ${BRAND.display}`,
     );
-    expect(progress()).toBe("Step 2 of 7");
+    expect(progress()).toBe("Step 4 of 10");
     // … and toggling it off takes them away again.
     fireEvent.click(goalCard(/Code with AI agents/));
     expect(goalCard(/Code with AI agents/).getAttribute("aria-pressed")).toBe("false");
-    expect(railEntries()).not.toContain("3Projects");
+    expect(railEntries()).not.toContain("6Projects");
     expect(railEntries().some((e) => /Projects|Agent CLIs|Local models/.test(e))).toBe(false);
 
-    // Next/Back follow the route: For you comes straight after the goals.
+    // Next/Back follow the route: For you comes straight after the questions.
+    next();
+    expect(heading()).toContain("Your tools");
     next();
     expect(heading()).toContain("For you");
-    expect(progress()).toBe("Step 3 of 5");
+    expect(progress()).toBe("Step 6 of 8");
     next();
     expect(heading()).toContain(`Ask ${BRAND.display}`);
+    back();
     back();
     back();
     expect(heading()).toContain("Your goals");
@@ -308,7 +328,7 @@ describe("How to start intro wizard", () => {
     await act(async () => {
       ({ unmount } = render(<HowToStart onClose={() => {}} />));
     });
-    next();
+    jump("Your goals");
     fireEvent.click(goalCard(/Organize my day/));
     fireEvent.click(goalCard(/Continue on my phone/));
     expect(readIntroGoals()).toEqual(["phone", "organize"]);
@@ -319,7 +339,7 @@ describe("How to start intro wizard", () => {
     expect(goalCard(/Organize my day/).getAttribute("aria-pressed")).toBe("true");
     expect(goalCard(/Continue on my phone/).getAttribute("aria-pressed")).toBe("true");
     expect(goalCard(/Just show me around/).getAttribute("aria-pressed")).toBe("false");
-    expect(progress()).toBe("Step 2 of 5");
+    expect(progress()).toBe("Step 4 of 8");
 
     // Clearing every answer forgets them.
     fireEvent.click(goalCard(/Organize my day/));
@@ -333,7 +353,7 @@ describe("How to start intro wizard", () => {
     localStorage.setItem(storageKey("intro.page"), "projects");
     const { unmount } = render(<HowToStart onClose={() => {}} />);
     expect(heading()).toContain("Your goals");
-    expect(progress()).toBe("Step 2 of 5");
+    expect(progress()).toBe("Step 4 of 8");
     unmount();
 
     localStorage.setItem(storageKey("intro.page"), "localModels");
@@ -390,8 +410,8 @@ describe("How to start intro wizard", () => {
     fireEvent.click(screen.getByRole("button", { name: `Read mail in ${BRAND.display}` }));
     expect(startLesson).toHaveBeenCalledWith(lesson("mail"));
     expect(onClose).toHaveBeenCalledTimes(1);
-    // Starting the first step finishes the intro: the next open is Welcome.
-    expect(readIntroPage()).toBe("welcome");
+    // Starting the first step finishes the intro: the next open is the first page.
+    expect(readIntroPage()).toBe("language");
     unmount();
 
     localStorage.setItem(storageKey("intro.page"), "done");

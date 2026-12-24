@@ -428,6 +428,10 @@ stop at their next request.
 - The compact list shows Claude, Codex and Gemini by default, and a CLI you
   install joins it by itself; change it with the "+ tab" chips in the Models &
   agents menu. **More agents & CLIs…** lists every installed agent.
+- The first-run **How to start** wizard asks **Your agents**: the CLIs you tick
+  there become those quick picks, and the first one the default agent when you
+  have not chosen one. A list or default you set yourself is kept: a tick only
+  adds its CLI to the list, an untick only removes it.
 - The **Default** chip picks the agent Tabtivity uses when it must choose one
   itself (e.g. filling scaffold files). The first-run **How to start** wizard's
   Agent CLIs page sets it too: choosing an installed CLI there, installing one

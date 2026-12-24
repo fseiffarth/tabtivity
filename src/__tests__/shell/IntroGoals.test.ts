@@ -14,33 +14,44 @@ import {
   readIntroGoals,
   recommendedLessons,
   toggleGoal,
+  readOwnedAgents,
   writeIntroGoals,
+  writeOwnedAgents,
   type IntroGoal,
+  type IntroPage,
 } from "../../components/layout/intro/introData";
 import { LESSONS, TOUR_LESSON_ID } from "../../lib/lessons";
 import { en } from "../../lib/i18n";
 import { storageKey } from "../../lib/brand";
 
 const GOALS_KEY = storageKey("intro.goals");
+/** The pages every route opens with (the setup questions) and closes with. */
+const ASKED: IntroPage[] = ["language", "welcome", "yourAgents", "goals", "tools"];
+const LAST: IntroPage[] = ["forYou", "askApp", "done"];
 const english = en as Record<string, string>;
 
 describe("introRoute", () => {
   it("no goals is the full explore route, as before", () => {
-    expect(introRoute([])).toEqual(["welcome", "goals", "projects", "agents", "localModels", "forYou", "askApp", "done"]);
+    expect(introRoute([])).toEqual([...ASKED, "projects", "agents", "localModels", ...LAST]);
     expect(introRoute([])).toEqual(introRoute(["explore"]));
     expect(effectiveGoals([])).toEqual(["explore"]);
   });
 
   it("the import question's page joins right after Welcome, only when asked for", () => {
-    expect(introRoute(["organize"], { computer: true })).toEqual(["welcome", "computer", "goals", "forYou", "askApp", "done"]);
-    expect(introRoute([], { computer: true }).slice(0, 3)).toEqual(["welcome", "computer", "goals"]);
+    expect(introRoute(["organize"], { computer: true })).toEqual(["language", "welcome", "computer", "yourAgents", "goals", "tools", ...LAST]);
+    expect(introRoute([], { computer: true }).slice(0, 4)).toEqual(["language", "welcome", "computer", "yourAgents"]);
     expect(introRoute([], { computer: false })).toEqual(introRoute([]));
     expect(introRoute([])).not.toContain("computer");
   });
 
+  it("naming an owned agent brings the Agent CLIs page, whatever the goals", () => {
+    expect(introRoute(["organize"], { agents: true })).toEqual([...ASKED, "agents", ...LAST]);
+    expect(introRoute(["code"], { agents: true })).toEqual(introRoute(["code"]));
+  });
+
   it("a goal without setup pages skips straight to For you", () => {
-    expect(introRoute(["organize"])).toEqual(["welcome", "goals", "forYou", "askApp", "done"]);
-    expect(introRoute(["phone"])).toEqual(["welcome", "goals", "forYou", "askApp", "done"]);
+    expect(introRoute(["organize"])).toEqual([...ASKED, ...LAST]);
+    expect(introRoute(["phone"])).toEqual([...ASKED, ...LAST]);
   });
 
   it("localAi pulls in Local models only", () => {
@@ -51,19 +62,17 @@ describe("introRoute", () => {
   });
 
   it("merges several goals' pages once, in canonical order", () => {
-    expect(introRoute(["code", "write"])).toEqual(["welcome", "goals", "projects", "agents", "forYou", "askApp", "done"]);
+    expect(introRoute(["code", "write"])).toEqual([...ASKED, "projects", "agents", ...LAST]);
     // Order of the answers does not matter.
     expect(introRoute(["write", "code"])).toEqual(introRoute(["code", "write"]));
-    expect(introRoute(["localAi", "code"])).toEqual([
-      "welcome", "goals", "projects", "agents", "localModels", "forYou", "askApp", "done",
-    ]);
+    expect(introRoute(["localAi", "code"])).toEqual([...ASKED, "projects", "agents", "localModels", ...LAST]);
   });
 
-  it("every route starts welcome, goals and ends forYou, askApp, done — no duplicates, canonical order", () => {
+  it("every route starts with the questions and ends forYou, askApp, done — no duplicates, canonical order", () => {
     const sets: IntroGoal[][] = [[], ...INTRO_GOALS.map((g) => [g]), [...INTRO_GOALS]];
     for (const goals of sets) {
       const route = introRoute(goals);
-      expect(route.slice(0, 2), goals.join(",")).toEqual(["welcome", "goals"]);
+      expect(route.slice(0, ASKED.length), goals.join(",")).toEqual(ASKED);
       expect(route.slice(-3), goals.join(",")).toEqual(["forYou", "askApp", "done"]);
       expect(new Set(route).size, goals.join(",")).toBe(route.length);
       const positions = route.map((p) => INTRO_PAGES.indexOf(p));
@@ -74,7 +83,7 @@ describe("introRoute", () => {
 
   it("each single goal's route holds exactly its own setup pages", () => {
     for (const g of INTRO_GOALS) {
-      const middle = introRoute([g]).slice(2, -3);
+      const middle = introRoute([g]).slice(ASKED.length, -LAST.length);
       const expected = INTRO_PAGES.filter((p) => INTRO_GOAL_DEFS[g].pages.includes(p));
       expect(middle, g).toEqual(expected);
     }
@@ -166,6 +175,28 @@ describe("read/writeIntroGoals", () => {
   });
 });
 
+describe("read/writeOwnedAgents", () => {
+  const KEY = storageKey("intro.ownedAgents");
+  beforeEach(() => localStorage.clear());
+
+  it("round-trips, and none picked removes the key", () => {
+    writeOwnedAgents(["codex", "claude"]);
+    expect(readOwnedAgents()).toEqual(["codex", "claude"]);
+    writeOwnedAgents([]);
+    expect(localStorage.getItem(KEY)).toBeNull();
+    expect(readOwnedAgents()).toEqual([]);
+  });
+
+  it("drops garbage, non-strings and duplicates", () => {
+    for (const raw of ["{not json", "42", '{"a":1}', "null"]) {
+      localStorage.setItem(KEY, raw);
+      expect(readOwnedAgents(), raw).toEqual([]);
+    }
+    localStorage.setItem(KEY, JSON.stringify(["codex", 3, null, "codex"]));
+    expect(readOwnedAgents()).toEqual(["codex"]);
+  });
+});
+
 describe("goal definitions", () => {
   it("covers every goal", () => {
     expect(Object.keys(INTRO_GOAL_DEFS).sort()).toEqual([...INTRO_GOALS].sort());
@@ -182,7 +213,7 @@ describe("goal definitions", () => {
   });
 
   it("every goal's pages are setup pages", () => {
-    const fixed = new Set(["welcome", "goals", "forYou", "askApp", "done"]);
+    const fixed = new Set<string>([...ASKED, ...LAST]);
     for (const g of INTRO_GOALS) {
       for (const p of INTRO_GOAL_DEFS[g].pages) {
         expect(INTRO_PAGES as readonly string[], `${g}: ${p}`).toContain(p);

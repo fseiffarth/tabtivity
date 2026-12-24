@@ -30,6 +30,8 @@ import {
 } from "./introData";
 import { IntroActions, IntroStatus, IntroStep, IntroSteps, startLessonById } from "./introUi";
 
+const isFeatured = (id: string): id is FeaturedAgentId => (FEATURED_AGENT_IDS as readonly string[]).includes(id);
+
 /** What Sign in now does, per CLI, in the words of its `signInLaunch` flow. */
 const SIGN_IN_HOW_KEYS: Record<FeaturedAgentId, TranslationKey> = {
   claude: "intro.agents.signInHow.claude",
@@ -74,15 +76,24 @@ export interface IntroAgentInfo {
  * CLI's chip, an install that finished, or a Recheck that finds it installed.
  * Clicking through uninstalled chips saves nothing, so browsing never moves
  * the default to a CLI the user only looked at — nor does an install that failed.
+ *
+ * CLIs named on the Your agents page (`owned`) come first among the chips,
+ * featured or not, and the page opens on one of them when the default is no chip.
  */
-export function AgentsPage({ onClose }: { onClose: () => void }) {
+export function AgentsPage({ onClose, owned = [] }: {
+  onClose: () => void;
+  /** Registry ids the user named on the Your agents page. */
+  owned?: readonly string[];
+}) {
   const t = useT();
   const [agents, setAgents] = useState<IntroAgentInfo[] | null>(null);
   const [node, setNode] = useState<NodeRuntimeStatus | null>(null);
-  const defaultAgentCmd = useSettingsStore((s) => s.settings?.default_agent_cmd ?? "claude");
+  const savedDefault = useSettingsStore((s) => s.settings?.default_agent_cmd);
+  const defaultAgentCmd = savedDefault ?? "claude";
   const updateSettings = useSettingsStore((s) => s.updateSettings);
-  const [selected, setSelected] = useState<FeaturedAgentId>(() =>
-    (FEATURED_AGENT_IDS as readonly string[]).includes(defaultAgentCmd) ? (defaultAgentCmd as FeaturedAgentId) : "claude",
+  const chipIds: readonly string[] = [...owned, ...FEATURED_AGENT_IDS.filter((id) => !owned.includes(id))];
+  const [selected, setSelected] = useState<string>(() =>
+    savedDefault && chipIds.includes(savedDefault) ? savedDefault : (owned[0] ?? "claude"),
   );
   const installer = useAgentInstaller();
   // The shared sign-in per CLI (`services::agent_auth`); null until read.
@@ -121,10 +132,10 @@ export function AgentsPage({ onClose }: { onClose: () => void }) {
     return () => window.removeEventListener(AGENT_REGISTRY_CHANGED_EVENT, onRegistry);
   }, [refresh, readLogins]);
 
-  const featured = FEATURED_AGENT_IDS.map((id) => agents?.find((a) => a.id === id)).filter(
+  const chips = chipIds.map((id) => agents?.find((a) => a.id === id)).filter(
     (a): a is IntroAgentInfo => !!a,
   );
-  const agent = featured.find((a) => a.id === selected) ?? featured[0];
+  const agent = chips.find((a) => a.id === selected) ?? chips[0];
   const needsNode = !!agent && !agent.installed && installNeedsNpm(agent.install_cmd);
   const nodeOk = node ? node.npm && !node.too_old : null;
   // npm is missing or too old: an npm install would only fail, so Install
@@ -210,18 +221,30 @@ export function AgentsPage({ onClose }: { onClose: () => void }) {
   const elsewhere = !!agent && installer.elsewhere.has(agent.id);
   // A login only counts for an installed CLI: step 2 waits for step 1.
   const signInDone = !!agent?.installed && signedIn;
+  // A login the app does not share holds for one scope only. Copilot's is
+  // carried over another way (`services::copilot_auth`).
+  const signInPerProject = !!login && !login.shared && login.id !== "copilot";
+  const signInHow: TranslationKey =
+    agent?.id === "antigravity" && launch?.exits
+      ? "intro.agents.signInHow.antigravityLogin"
+      : agent && isFeatured(agent.id)
+        ? SIGN_IN_HOW_KEYS[agent.id]
+        : launch?.exits
+          ? "intro.agents.signInHow.login"
+          : "intro.agents.signInHow.start";
+  const signInExit = agent && !launch?.exits && isFeatured(agent.id) ? AGENT_SIGN_IN_EXIT[agent.id] : undefined;
 
   return (
     <>
-      <p className="settings-help">{t("intro.agents.lead")}</p>
+      <p className="settings-help">{t(owned.length > 0 ? "intro.agents.leadOwned" : "intro.agents.lead")}</p>
 
       {agents === null ? (
         <IntroStatus ok={null}>{t("intro.checking")}</IntroStatus>
-      ) : featured.length === 0 ? (
+      ) : chips.length === 0 ? (
         <p className="settings-help">{t("intro.agents.registryUnavailable")}</p>
       ) : (
         <div className="intro-choice-row" role="group" aria-label={t("intro.agents.pick")}>
-          {featured.map((a) => (
+          {chips.map((a) => (
             <button
               key={a.id}
               type="button"
@@ -231,7 +254,7 @@ export function AgentsPage({ onClose }: { onClose: () => void }) {
               // description) and the tick say it in words and shape.
               title={a.installed ? t("agents.installed") : t("agents.notInstalled")}
               onClick={() => {
-                setSelected(a.id as FeaturedAgentId);
+                setSelected(a.id);
                 if (a.installed) pickDefault(a.id);
               }}
             >
@@ -391,19 +414,17 @@ export function AgentsPage({ onClose }: { onClose: () => void }) {
             {!signInDone && (
               <>
                 <div className="settings-help">
-                  {t(
-                    agent.id === "antigravity" && launch?.exits
-                      ? "intro.agents.signInHow.antigravityLogin"
-                      : SIGN_IN_HOW_KEYS[agent.id as FeaturedAgentId],
-                  )}
+                  {t(signInHow, { label: agent.label })}
                   {agent.id === "antigravity" && launch?.exits && <> <UntestedTag id="agents.antigravityLogin" /></>}
                 </div>
-                <div className="settings-help">{t("intro.agents.signInFallback")}</div>
+                <div className="settings-help">
+                  {signInPerProject
+                    ? t("intro.agents.signInPerProject", { label: agent.label })
+                    : t("intro.agents.signInFallback")}
+                </div>
                 {/* A login command ends by itself; a plain launch stays a session. */}
-                {!launch?.exits && AGENT_SIGN_IN_EXIT[agent.id as FeaturedAgentId] && (
-                  <div className="settings-help">
-                    {t("intro.agents.signInExit", { command: AGENT_SIGN_IN_EXIT[agent.id as FeaturedAgentId] ?? "" })}
-                  </div>
+                {signInExit && (
+                  <div className="settings-help">{t("intro.agents.signInExit", { command: signInExit })}</div>
                 )}
                 <IntroActions>
                   <button
