@@ -11,7 +11,8 @@ import { useMediaQuery } from "./useMediaQuery";
  *
  * The stylesheet cannot read these, so `style.css` spells the same two
  * queries in its one `Tablet tiers` block; `MobileTablet.test.ts` fails when
- * the two drift apart.
+ * the two drift apart. `lantern-sideways.css` asks them too
+ * (`PhoneSideways.test.tsx`).
  */
 export const TABLET_QUERY = "(min-width:700px) and (min-height:600px)";
 export const SPLIT_QUERY = "(min-width:1000px) and (min-height:600px) and (orientation:landscape)";

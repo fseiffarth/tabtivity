@@ -132,7 +132,7 @@ const SUBVIEW_TITLE: Record<Exclude<HomeView, "active">, TranslationKey> = { age
 /** A part's page title (`homeParts.ts`). */
 const PART_TITLE: Record<HomePart, TranslationKey> = { inbox: "mobile.part.inbox", projects: "mobile.home.projectsTitle", tools: "mobile.part.tools", you: "mobile.part.you" };
 
-export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, vpn, part, onPart, onNeeds, partSeq = 0, hiddenSections = [] }: {
+export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, vpn, part, onPart, onNeeds, partSeq = 0, hiddenSections = [], newAgent }: {
   /** Lantern's section on screen (`homeParts.ts`); absent, as in Classic,
    * the whole page is drawn. */
   part?: HomePart;
@@ -143,6 +143,9 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
   partSeq?: number;
   /** Sections the desktop keeps this phone out of: no Tools tile for them. */
   hiddenSections?: readonly string[];
+  /** Lantern's New agent in the Inbox header: opens the project picker.
+   * Absent sideways, where it is on the right edge. */
+  newAgent?: () => void;
   open: (id: string) => void;
   /** The Calendar section, for a meeting the Lantern Tide jumps to. */
   calendar?: () => void;
@@ -681,6 +684,7 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
           ‹) comes back. Favorites sits beside the Projects heading, and
           Agents is reached through Needs you's counts. */}
       <button className="home-head-button" aria-pressed={view === "search"} aria-label={t("mobile.home.viewSearch")} title={t("mobile.home.viewSearch")} onClick={() => (view === "search" ? choose("active") : search())}><SearchIcon size="22px" />{isUntested("mobile.home.headerViews") && <span className="untested">{t("mobile.newTab.untested")}</span>}</button>
+      {part === "inbox" && view === "active" && newAgent && <button className="home-new-agent" aria-haspopup="dialog" aria-label={t("mobile.newAgent.button")} title={t("mobile.newAgent.button")} onClick={newAgent}><PlusIcon size="20px" /><span>{t("mobile.newAgent.button")}</span>{isUntested("mobile.newAgent") && <span className="untested">{t("mobile.newTab.untested")}</span>}</button>}
       {!part && <button className="home-settings" aria-haspopup="dialog" aria-expanded={deviceSheet} aria-label={t("mobile.home.thisDevice")} title={t("mobile.home.thisDevice")} onClick={() => { setTipsAreOff(tipsOff()); setDeviceSheet(true); }}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
       </button>}

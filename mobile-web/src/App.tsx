@@ -34,7 +34,12 @@ import { Todo } from "./screens/Todo";
 import { Mail } from "./screens/Mail";
 import { Calendar } from "./screens/Calendar";
 import { DiamondIcon, SECTION_ICON } from "./glyphs";
-import { useTier } from "./useTier";
+import { PHONE_LANDSCAPE_QUERY, useTier } from "./useTier";
+import { useMediaQuery } from "./useMediaQuery";
+import { ActionRail } from "./components/lantern/ActionRail";
+import { NewAgentSheet } from "./components/lantern/NewAgentSheet";
+import { SelectedTab } from "./components/lantern/selectedTab";
+import { requestNewAgent } from "./newAgentRequest";
 import { readFlag, writeFlag } from "./prefs";
 import type { SubagentStep } from "./terminal/subagents";
 import type { MarkupBack } from "./components/OutboxViewer";
@@ -336,7 +341,9 @@ export function App() {
   const [projectView, setProjectView] = useState<ProjectView>({ kind: "home" });
   /** A tablet in landscape keeps Home's list on the left and the chosen
    * project on the right (`useTier.ts`); only the Projects section does — the
-   * others, the terminal and Tabby stay full-window. The route is the same
+   * others, the terminal and Tabby stay full-window. Lantern's four sections
+   * are all that section, and a chat stands beside their list too (`beside`,
+   * below). The route is the same
    * `projectView`: the list is simply not unmounted by a project being chosen.
    * The project header's sidebar button folds the list away (`splitListHidden`,
    * kept per device): the project then takes the window as on a portrait
@@ -348,7 +355,7 @@ export function App() {
   const [partSeq, setPartSeq] = useState(0);
   const [needs, setNeeds] = useState(0);
   const part: HomePart = projectView.kind === "project" ? "projects" : homePart;
-  const splitTier = useTier() === "split" && tab === "projects" && (!lantern || part === "projects");
+  const splitTier = useTier() === "split" && tab === "projects";
   const [splitListHidden, setSplitListHidden] = useState(() => readFlag("splitListHidden"));
   const toggleSplitList = () => {
     writeFlag("splitListHidden", !splitListHidden);
@@ -357,6 +364,18 @@ export function App() {
   const splitProjects = splitTier && !(splitListHidden && projectView.kind === "project");
   const [terminal, setTerminal] = useState<{ project: string; tab: TabRow; pickModel?: boolean; signIn?: boolean; subagent?: SubagentStep; markupBack?: MarkupBack } | null>(null);
   const [todoCard, setTodoCard] = useState<string | undefined>(undefined);
+  /** Two panes under Lantern: the open chat is the detail beside Home's list. */
+  const beside = lantern && splitTier && terminal !== null && !(splitListHidden && projectView.kind === "project");
+  /** Once the list has stood beside a chat it stays mounted behind it, so a
+   * turn to portrait and back keeps it, its polls and an upload in it. */
+  const [listKept, setListKept] = useState(false);
+  if (beside && !listKept) setListKept(true);
+  else if (listKept && terminal === null) setListKept(false);
+  /** A phone held sideways: the sections take the left edge, Search and New
+   * agent the right one (`lantern-sideways.css`). */
+  const sideways = useMediaQuery(PHONE_LANDSCAPE_QUERY);
+  /** New agent's project picker is up (`NewAgentSheet`). */
+  const [pickingAgent, setPickingAgent] = useState(false);
   /** Home's Tabby FAB was tapped: the assistant scope's id while its one chat
    * comes up (`TabbyOpen`), which then hands over to the Focus chat. */
   const [tabby, setTabby] = useState<string | null>(null);
@@ -412,6 +431,7 @@ export function App() {
     setTerminal(null);
     setTabby(null);
     setTodoCard(undefined);
+    setPickingAgent(false);
   }, []);
   /** Stand where `place` says, from the section's root. */
   const goTo = useCallback((place: RestoredPlace) => {
@@ -789,6 +809,8 @@ export function App() {
   // from out here.
   const [reseed, setReseed] = useState(0);
   const openSection = (next: Tab) => {
+    // Beside a chat the sections are full screens: the chat is left.
+    if (beside) setTerminal(null);
     setTodoCard(undefined);
     if (next === "projects") setHomePart("projects");
     if (next === tab) {
@@ -801,7 +823,8 @@ export function App() {
    * of those it leads back to the Tools page. */
   const openPart = (next: HomePart) => {
     setTodoCard(undefined);
-    if (tab === "projects" && projectView.kind === "home" && homePart === next) setPartSeq((seq) => seq + 1);
+    // A chat beside the list stays: the bar changes the list, not the detail.
+    if (tab === "projects" && (projectView.kind === "home" || beside) && homePart === next) setPartSeq((seq) => seq + 1);
     setTab("projects");
     setProjectView({ kind: "home" });
     setHomePart(next);
@@ -913,10 +936,12 @@ export function App() {
     {floatingSwitch}
   </>;
   // A terminal is the one full-bleed screen: it owns every pixel it can get,
-  // and the tab bar would sit on the keyboard toolbar besides.
+  // and the tab bar would sit on the keyboard toolbar besides. Under Lantern in
+  // two panes it is the detail beside the list instead. Either way it is the
+  // first of the same siblings, so a turn or a resize never remounts it.
   // Each screen nests its sheets above the App's own step back
   // (`backStack.ts`): one opening on arrival registers before the App does.
-  if (terminal) return <><BackNest><Terminal
+  const chat = terminal ? <BackNest><Terminal
     key={terminal.tab.id}
     tab={terminal.tab}
     project={terminal.project}
@@ -929,8 +954,8 @@ export function App() {
     openProject={(id) => { setTerminal(null); setTab("projects"); setProjectView({ kind: "project", id }); }}
     switchProject={openWheel}
     back={() => setTerminal(null)}
-  />{projectWheel}</BackNest><SteeringBar /></>;
-  if (tabby) return <><BackNest><TabbyOpen
+  />{projectWheel}</BackNest> : null;
+  if (tabby && !terminal) return <><BackNest><TabbyOpen
     key={tabby}
     id={tabby}
     ready={(row) => { setTabby(null); openTerminal(tabby, row); }}
@@ -938,24 +963,40 @@ export function App() {
   /></BackNest><SteeringBar /></>;
   const home = <Home
     key="home"
-    selectedId={splitProjects && projectView.kind === "project" ? projectView.id : undefined}
-    open={(id) => setProjectView({ kind: "project", id })}
+    selectedId={beside ? terminal?.project : splitProjects && projectView.kind === "project" ? projectView.id : undefined}
+    open={(id) => { if (beside) setTerminal(null); setProjectView({ kind: "project", id }); }}
     // Straight into the session, leaving the Projects tab on its
     // list: the agents mode is a triage list, and its loop is
     // list → tab → back to the list, not a detour through the
     // project the tab happens to live in.
     openTab={(projectId, row) => openTerminal(projectId, row)}
-    tabby={setTabby}
-    todo={openTodo}
-    mail={() => setTab("mail")}
+    tabby={(id) => { if (beside) setTerminal(null); setTabby(id); }}
+    todo={(card) => { if (beside) setTerminal(null); openTodo(card); }}
+    mail={() => { if (beside) setTerminal(null); setTab("mail"); }}
     calendar={() => openSection("calendar")}
     vpn={vpn}
-    {...(lantern ? { part, onPart: setHomePart, partSeq, onNeeds: setNeeds, hiddenSections } : {})}
+    {...(lantern ? { part, onPart: setHomePart, partSeq, onNeeds: setNeeds, hiddenSections, newAgent: sideways ? undefined : () => setPickingAgent(true) } : {})}
   />;
   const project = projectView.kind === "project"
     ? <Project key={`project:${projectView.id}`} id={projectView.id} back={leaveProject} switchProject={openWheel} splitList={splitTier ? { hidden: splitListHidden, toggle: toggleSplitList } : undefined} terminal={(row, opts) => openTerminal(projectView.id, row, opts?.pickModel, opts?.signIn, opts?.subagent, opts?.markupBack)} />
     : null;
-  return <div className={splitProjects ? "tabbed split" : "tabbed"}><BackNest>
+  /** The picked project's screen, which opens its own New agent sheet. */
+  const startAgentIn = (id: string) => {
+    setPickingAgent(false);
+    requestNewAgent(id);
+    setTerminal(null);
+    setTab("projects");
+    setHomePart("projects");
+    setProjectView({ kind: "project", id });
+  };
+  const covered = terminal !== null && !beside;
+  const shellShown = terminal === null || (tab === "projects" && (beside || (lantern && listKept)));
+  const actions = lantern && sideways && tab === "projects" && project === null && terminal === null;
+  const shellClass = `tabbed${splitProjects ? " split" : ""}${beside ? " ln-beside-chat" : ""}${actions ? " ln-actions" : ""}`;
+  /** The right pane with nothing chosen: a project, or under the other
+   * sections a row whose chat would open there. */
+  const emptyChat = lantern && part !== "projects";
+  const shellView = !shellShown ? null : <div className={shellClass} hidden={covered}><SelectedTab.Provider value={beside ? terminal?.tab.id : undefined}><BackNest off={covered}>
     {tab === "todo" ? <Todo key={reseed} card={todoCard} />
       : tab === "mail" ? <Mail key={reseed} />
         : tab === "calendar" ? <Calendar key={reseed} />
@@ -965,22 +1006,30 @@ export function App() {
           // split and instead of it elsewhere; a chosen project is the same
           // element in all of them.
           : <>
-            {splitProjects || project === null ? home : null}
-            {project ?? (splitProjects ? <div key="empty" className="home-empty split-empty" data-steer-pane="detail">
+            {splitProjects || project === null || terminal ? home : null}
+            {terminal ? null : project ?? (splitProjects ? <div key="empty" className="home-empty split-empty" data-steer-pane="detail">
               <span className="home-empty-glyph" aria-hidden="true"><DiamondIcon size="1em" /></span>
-              <strong>{t("mobile.split.emptyTitle")}</strong>
-              <p>{t("mobile.split.emptyHint")}</p>
+              <strong>{t(emptyChat ? "mobile.split.emptyChatTitle" : "mobile.split.emptyTitle")}</strong>
+              <p>{t(emptyChat ? "mobile.split.emptyChatHint" : "mobile.split.emptyHint")}</p>
+              {lantern && isUntested("mobile.twoPanes") && <span className="untested">{t("mobile.newTab.untested")}</span>}
             </div> : null)}
           </>}
-    {projectWheel}
+    {terminal ? null : projectWheel}
     {/* Inside the same nest as the screen, so its back layer wins over the screen's. */}
-    <SteeringConfirm />
-    </BackNest>
+    {!terminal && <SteeringConfirm />}
+    {lantern && pickingAgent && <NewAgentSheet onPick={startAgentIn} onClose={() => setPickingAgent(false)} />}
+    </BackNest></SelectedTab.Provider>
     {lantern
-      ? <PartBar active={tab === "projects" ? part : "tools"} open={openPart} needs={tab === "projects" && (splitProjects || project === null) ? needs : null} />
+      ? <PartBar active={tab === "projects" ? part : "tools"} open={openPart} needs={tab === "projects" && (splitProjects || project === null || terminal) ? needs : null} />
       : <TabBar active={tab} open={openSection} hidden={hiddenSections} />}
-    <SteeringBar />
+    {actions && <ActionRail search={() => { requestFind(); setHomePart("projects"); }} newAgent={() => setPickingAgent(true)} />}
+    {!terminal && <SteeringBar />}
     {secretsUntrusted && <SecretsRepinSheet onClose={() => setSecretsUntrusted(false)} />}
     {!secretsUntrusted && secretsNewCode && <SecretsNewCodeSheet onClose={() => setSecretsNewCode(false)} />}
   </div>;
+  return <>
+    {chat}
+    {shellView}
+    {terminal && <SteeringBar />}
+  </>;
 }

@@ -98,6 +98,18 @@ Under Lantern the phone's bar has four sections:
   **Desktop**: send a file, local models, the agent CLIs' limits.
 - **You** holds this phone's own settings and the app's version.
 
+**New agent** in the Inbox header asks which project, then opens that project.
+
+**A phone held sideways** puts the four sections on the left edge and
+**Search** and **New agent** on the right edge, with the page between them. A
+chat still takes the whole screen.
+
+**A tablet in landscape** shows the sections, the list and the chat side by
+side: tap a row to open its chat beside the list, tap another to swap it, and
+close the chat to be left with the list. The sections change the list while the
+chat stays; with the chat's overview or files open, the list narrows. Turning
+the tablet keeps the chat and what you have typed.
+
 🔍 finds a project from any section. The phone's back returns to the Inbox
 before it leaves the app. The **Tide** pill at the end of the Inbox names the
 time and what comes next; tap it for a slider through past turns, scheduled

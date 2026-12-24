@@ -1,0 +1,258 @@
+/* Lantern sideways (docs/ui_redesign_plan.md, step 4): a phone held sideways
+   puts the sections on its left edge and the screen's acts on its right; a
+   tablet in landscape keeps the section rail, the list and the detail. Only
+   Lantern: every rule is under :root[data-ui="lantern"], so Classic keeps its
+   layout. The two media queries are `useTier.ts`'s
+   (`LanternSideways.test.tsx` fails when they drift apart). */
+
+/* The header's New agent, upright and in the list pane. */
+:root[data-ui="lantern"] .home-new-agent {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--ln-line);
+  border-radius: var(--ln-r-sm);
+  background: var(--ln-surface-3);
+  color: var(--ln-text-1);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+/* A part's title row holds a bordered button now: keep it off the counts. */
+:root[data-ui="lantern"] .home-screen[data-part="inbox"] > .home-header {
+  margin-bottom: 8px;
+}
+/* A list kept mounted behind a full-window chat (two panes turned upright). */
+:root[data-ui="lantern"] .tabbed[hidden] {
+  display: none;
+}
+:root[data-ui="lantern"] .inbox-row[aria-current="true"] {
+  border-radius: var(--ln-r-sm);
+  background: var(--ln-surface-3);
+  box-shadow: inset 0 0 0 1px var(--ln-line);
+  --ln-lamp-bg: var(--ln-surface-3);
+}
+
+/* ── A phone held sideways: the two edges ────────────────────────────── */
+@media (orientation:landscape) and (min-width:560px) and (max-height:599px) {
+  html:root[data-ui="lantern"] .tabbed > .mobile-tabbar {
+    inset: 0 auto 0 0;
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: 4px;
+    box-sizing: border-box;
+    width: calc(76px + env(safe-area-inset-left));
+    padding: max(8px, env(safe-area-inset-top)) 2px max(8px, env(safe-area-inset-bottom)) calc(2px + env(safe-area-inset-left));
+    overflow-y: auto;
+    border: 0;
+    border-right: 1px solid var(--ln-hairline);
+  }
+  html:root[data-ui="lantern"] .tabbed > .mobile-tabbar > .mobile-tab {
+    flex: 0 0 auto;
+    min-height: 56px;
+    padding: 4px 0;
+  }
+  /* Down to the thumb; an auto margin, so a short window scrolls from the top. */
+  html:root[data-ui="lantern"] .tabbed > .mobile-tabbar > .mobile-tab:first-child {
+    margin-top: auto;
+  }
+  html:root[data-ui="lantern"] .tabbed > .screen {
+    max-width: none;
+    margin: 0;
+    padding: max(8px, env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) calc(92px + env(safe-area-inset-left));
+  }
+  html:root[data-ui="lantern"] .tabbed.ln-actions > .screen {
+    padding-right: calc(92px + env(safe-area-inset-right));
+  }
+  html:root[data-ui="lantern"] .tabbed > .screen.has-fab {
+    padding-bottom: calc(96px + env(safe-area-inset-bottom));
+  }
+  html:root[data-ui="lantern"] .tabbed > :is(.todo-screen, .mobile-calendar-screen, .project-screen) {
+    padding-bottom: calc(96px + env(safe-area-inset-bottom));
+  }
+  html:root[data-ui="lantern"] .tabbed :is(.fab, .todo-fab) {
+    right: calc(16px + env(safe-area-inset-right));
+    bottom: max(12px, env(safe-area-inset-bottom));
+  }
+  html:root[data-ui="lantern"] .tabbed.ln-actions .fab {
+    right: calc(88px + env(safe-area-inset-right));
+  }
+  /* Height is short: each count on one line. */
+  html:root[data-ui="lantern"] .tabbed .inbox-counts > button {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+  }
+  /* Search stands on the right edge. */
+  html:root[data-ui="lantern"] .tabbed.ln-actions .home-header > .home-head-button {
+    display: none;
+  }
+  :root[data-ui="lantern"] .ln-action-rail {
+    position: fixed;
+    z-index: 8;
+    inset: 0 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    box-sizing: border-box;
+    width: calc(76px + env(safe-area-inset-right));
+    padding: max(8px, env(safe-area-inset-top)) calc(2px + env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) 2px;
+    overflow-y: auto;
+    border-left: 1px solid var(--ln-hairline);
+    background: var(--ln-surface-1);
+  }
+  :root[data-ui="lantern"] .ln-action-rail > :first-child {
+    margin-top: auto;
+  }
+  :root[data-ui="lantern"] .ln-action-rail > .untested {
+    align-self: center;
+  }
+  :root[data-ui="lantern"] .ln-action-rail > button {
+    display: grid;
+    justify-items: center;
+    gap: 3px;
+    min-height: 56px;
+    padding: 4px 0;
+    border: 0;
+    border-radius: var(--ln-r-sm);
+    background: transparent;
+    color: var(--ln-text-2);
+    font-size: 0.8125rem;
+    line-height: 1.15;
+  }
+  :root[data-ui="lantern"] .ln-action-rail > button > span {
+    display: grid;
+    place-items: center;
+    width: 56px;
+    height: 32px;
+    border-radius: var(--ln-r-sm);
+  }
+  /* Neutral: violet is the one next step of a screen, and this is every screen's. */
+  :root[data-ui="lantern"] .ln-action-rail > .ln-rail-new {
+    color: var(--ln-text-1);
+  }
+  :root[data-ui="lantern"] .ln-action-rail > .ln-rail-new > span {
+    border: 1px solid var(--ln-line);
+    background: var(--ln-surface-3);
+  }
+}
+
+/* ── A tablet in landscape: rail, list, detail ───────────────────────── */
+@media (min-width:1000px) and (min-height:600px) and (orientation:landscape) {
+  html:root[data-ui="lantern"] .tabbed > .mobile-tabbar {
+    inset: 0 auto 0 0;
+    transform: none;
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: 6px;
+    box-sizing: border-box;
+    width: calc(80px + env(safe-area-inset-left));
+    padding: max(12px, env(safe-area-inset-top)) 4px max(16px, env(safe-area-inset-bottom)) calc(4px + env(safe-area-inset-left));
+    overflow-y: auto;
+    border: 0;
+    border-right: 1px solid var(--ln-hairline);
+    border-radius: 0;
+    background: var(--ln-surface-1);
+    box-shadow: none;
+  }
+  html:root[data-ui="lantern"] .tabbed > .mobile-tabbar > .mobile-tab {
+    flex: 0 0 auto;
+    min-height: 60px;
+    padding: 6px 0;
+  }
+  /* You at the foot, away from the three that hold work. */
+  html:root[data-ui="lantern"] .tabbed > .mobile-tabbar > .mobile-tab:last-of-type {
+    margin-top: auto;
+  }
+  html:root[data-ui="lantern"] .tabbed:not(.split) > .screen {
+    padding-bottom: calc(96px + env(safe-area-inset-bottom));
+    padding-left: calc(104px + env(safe-area-inset-left));
+  }
+  html:root[data-ui="lantern"] .tabbed:not(.split) :is(.fab, .todo-fab) {
+    bottom: max(24px, env(safe-area-inset-bottom));
+  }
+  html:root[data-ui="lantern"] .tabbed.split {
+    grid-template-columns: 340px minmax(0, 1fr);
+    padding-left: calc(80px + env(safe-area-inset-left));
+    background: var(--ln-ground);
+  }
+  html:root[data-ui="lantern"] .tabbed.split > .home-screen {
+    top: 0;
+    height: 100dvh;
+    margin: 0;
+    padding: max(12px, env(safe-area-inset-top)) 10px max(16px, env(safe-area-inset-bottom));
+    border-right: 1px solid var(--ln-hairline);
+    border-radius: 0;
+    background: var(--ln-ground);
+    box-shadow: none;
+  }
+  html:root[data-ui="lantern"] .tabbed.split > .home-screen.has-fab {
+    padding-bottom: calc(96px + env(safe-area-inset-bottom));
+  }
+  html:root[data-ui="lantern"] .tabbed.split .home-screen .fab {
+    left: calc(80px + env(safe-area-inset-left) + 340px - 72px);
+    bottom: max(16px, env(safe-area-inset-bottom));
+  }
+  /* The list's four counts stay in one row at this width. */
+  html:root[data-ui="lantern"] .tabbed.split .home-new-agent {
+    padding: 0 12px;
+  }
+
+  /* The chat as the detail: it starts where the list ends. Raised over the
+     list and the rail, so its sheets cover them; an open sheet of the list
+     goes over it in turn. */
+  html:root[data-ui="lantern"] .terminal-screen:has(~ .tabbed.ln-beside-chat) {
+    z-index: 9;
+    left: calc(80px + env(safe-area-inset-left) + 340px);
+  }
+  html:root[data-ui="lantern"] .tabbed.ln-beside-chat > .home-screen:has(.sheet-backdrop, .files-library, .outbox-viewer, .scan-layer) {
+    z-index: 11;
+  }
+  /* The list is the way between tabs here: no rail of them inside the chat. */
+  html:root[data-ui="lantern"] .terminal-screen:has(~ .tabbed.ln-beside-chat) > .chat-rail {
+    display: none;
+  }
+  html:root[data-ui="lantern"] .terminal-screen[data-rail]:has(~ .tabbed.ln-beside-chat) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  html:root[data-ui="lantern"] .terminal-screen[data-rail]:has(~ .tabbed.ln-beside-chat) > :is(.terminal-body, .terminal-controls) {
+    grid-column: 1;
+  }
+  /* A narrowed list keeps its row's words over its button's padding. */
+  html:root[data-ui="lantern"] .terminal-screen[data-overview] ~ .tabbed.ln-beside-chat .inbox-act {
+    padding: 0 10px;
+  }
+  /* With the chat's third pane open the list narrows. */
+  html:root[data-ui="lantern"] .terminal-screen[data-overview]:has(~ .tabbed.ln-beside-chat) {
+    left: calc(80px + env(safe-area-inset-left) + 280px);
+    grid-template-columns: minmax(0, 1fr) var(--overview-col);
+  }
+  html:root[data-ui="lantern"] .terminal-screen[data-overview] ~ .tabbed.split.ln-beside-chat {
+    grid-template-columns: 280px minmax(0, 1fr);
+  }
+  html:root[data-ui="lantern"] .terminal-screen[data-overview] ~ .tabbed.ln-beside-chat .home-new-agent > span:not(.untested),
+  html:root[data-ui="lantern"] .terminal-screen[data-overview] ~ .tabbed.ln-beside-chat .home-new-agent > .untested {
+    display: none;
+  }
+  html:root[data-ui="lantern"] .terminal-screen[data-overview] ~ .tabbed.ln-beside-chat .home-screen .fab {
+    left: calc(80px + env(safe-area-inset-left) + 280px - 72px);
+  }
+}
+
+/* A file or the library in the third pane of a narrow tablet leaves no room
+   for the list beside the chat: it waits behind until the pane narrows. */
+@media (min-width:1000px) and (max-width:1119px) and (min-height:600px) and (orientation:landscape) {
+  html:root[data-ui="lantern"] .terminal-screen:is([data-overview="library"], [data-overview="file"]):has(~ .tabbed.ln-beside-chat) {
+    left: calc(80px + env(safe-area-inset-left));
+  }
+  html:root[data-ui="lantern"] .terminal-screen:is([data-overview="library"], [data-overview="file"]) ~ .tabbed.ln-beside-chat > .home-screen {
+    visibility: hidden;
+  }
+}

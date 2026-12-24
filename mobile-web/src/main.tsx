@@ -17,6 +17,7 @@ import "../../src/styles/lantern-tokens.css";
 import "../../src/styles/lantern-lamp.css";
 import "./lantern.css";
 import "./lantern-chat.css";
+import "./lantern-sideways.css";
 import { applyPhoneTheme } from "./theme";
 import { applyPhoneUiStyle } from "./uiStyle";
 import { rememberPushLanguage } from "./pushTitles";
