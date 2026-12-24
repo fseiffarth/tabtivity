@@ -67,6 +67,7 @@ import { agentStatusFor, tabAssistantModels, switchTabAssistantModel, agentNextP
 import { boundedText, mailReadAllowed, MAIL_READ_DISABLED, mailOverview, mailFolderPage, mailMessage, mailMark, mailReply, mailCompleteFor } from "./bridge/mail";
 import { divergedCountFor, divergedListFor, divergedPreviewFor, divergedResolveFor, divergedDiffFor } from "./bridge/diverged";
 import { presentStateFor, presentStep } from "./bridge/present";
+import { activityQuestions, answerFromPhone } from "./bridge/answer";
 import { desktopImagesFor, attachDesktopImage } from "./bridge/desktopImages";
 import { teleportWorktree, agentLoginRows, runtimeTabSpec } from "./bridge/launchSpecs";
 
@@ -1283,7 +1284,8 @@ async function handleRequest(
       git: await projectGitDot(request.project_id),
       diverged: divergedCountFor(request.project_id),
     };
-    case "activity": return { status: "activity", statuses: allAgentStatuses(), prompts: allAgentPrompts() };
+    case "activity": return { status: "activity", statuses: allAgentStatuses(), prompts: allAgentPrompts(), questions: await activityQuestions() };
+    case "answer_tab": return answerFromPhone(request.project_id, request.tmux_session, request.signature, request.option, request.device_id);
     case "git_states": return { status: "git_states", states: gitDotRows(allMobileScopes().flatMap((scope) => scope.project ?? [])) };
     case "activate": return activate(request.project_id, request.tmux_session ?? undefined);
     case "create": return create(request.request, t);
@@ -1391,6 +1393,8 @@ export function mutationDomain(type: DesktopRequest["type"]): string | null {
     case "schedule_mutate": case "prompt_mutate": case "hold_prompt": case "edit_held_prompt": case "markup_answer": case "markup_dismiss": return "schedules";
     // A clicker press: taps reach the presenter in the order they were made.
     case "present_step": return "present";
+    // One answer at a time: two taps cannot both pass the signature check.
+    case "answer_tab": return "answers";
     // Phone loads, unloads and starts run one at a time, in arrival order.
     case "local_model_mutate": return "local_models";
     case "vpn_mutate": return "vpn";

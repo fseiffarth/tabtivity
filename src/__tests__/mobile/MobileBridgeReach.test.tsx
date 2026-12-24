@@ -114,6 +114,7 @@ const KINDS: Record<string, Record<string, unknown>> = {
   assistant_models: TAB,
   switch_assistant_model: { ...TAB, model: "opus" },
   attach_desktop_image: { image_id: "i1" },
+  answer_tab: { ...TAB, signature: "0123456789abcdef0123456789abcdef", option: 0, device_id: "d1" },
   markup_questions: TAB,
   markup_answer: { ...TAB, ask_id: "ask-1", answers: [] },
   markup_dismiss: { ...TAB, ask_id: "ask-1" },

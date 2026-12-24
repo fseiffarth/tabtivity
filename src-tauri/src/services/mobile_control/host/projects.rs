@@ -100,7 +100,7 @@ pub(super) async fn projects(
     // Each row's agent tabs by state, from the readings the activity list
     // uses. Tmux session names are unique server-wide, so one map serves all.
     let agent_statuses = if listed.iter().any(|p| p.tabs.iter().any(|t| t.public.kind == "agent")) {
-        let (_, statuses, _) = activity_readings(&state, listed.iter().copied()).await;
+        let (_, statuses, _, _) = activity_readings(&state, listed.iter().copied()).await;
         statuses
             .into_iter()
             .map(|status| (status.tmux_session, status.status))
@@ -186,6 +186,8 @@ struct ActivityRow {
     tab: PublicTab,
     project_id: String,
     project_label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    question: Option<PhoneQuestion>,
 }
 
 /// Where a status sorts in the activity list. A session waiting on a decision is
@@ -205,11 +207,16 @@ pub(super) fn activity_rank(status: &str) -> u8 {
 async fn activity_readings<'a>(
     state: &HostState,
     projects: impl Iterator<Item = &'a ResolvedProject>,
-) -> (bool, Vec<super::super::protocol::AgentTabStatus>, Vec<super::super::protocol::AgentTabPrompts>) {
+) -> (
+    bool,
+    Vec<super::super::protocol::AgentTabStatus>,
+    Vec<super::super::protocol::AgentTabPrompts>,
+    Vec<super::super::protocol::TabQuestion>,
+) {
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
     let request_id = new_request_id();
     match server_bridge::desktop_call(state, &desktop_socket, &DesktopRequest::Activity { request_id }).await {
-        Ok(DesktopResponse::Activity { statuses, prompts }) => (true, statuses, prompts),
+        Ok(DesktopResponse::Activity { statuses, prompts, questions }) => (true, statuses, prompts, questions),
         response if desktop_down(&response) => {
             let mut statuses = Vec::new();
             let mut prompts = Vec::new();
@@ -218,9 +225,9 @@ async fn activity_readings<'a>(
                 statuses.extend(readings.statuses);
                 prompts.extend(readings.prompts);
             }
-            (false, statuses, prompts)
+            (false, statuses, prompts, Vec::new())
         }
-        _ => (false, vec![], vec![]),
+        _ => (false, vec![], vec![], vec![]),
     }
 }
 
@@ -236,7 +243,7 @@ pub(super) async fn activity(State(state): State<HostState>, headers: HeaderMap)
     let Ok(catalog_snapshot) = catalog(&state, &phone) else {
         return api_error(StatusCode::SERVICE_UNAVAILABLE, "catalog_unavailable");
     };
-    let (desktop_available, statuses, prompts) = activity_readings(&state, catalog_snapshot.projects.iter()).await;
+    let (desktop_available, statuses, prompts, questions) = activity_readings(&state, catalog_snapshot.projects.iter()).await;
     // A server daemon is its own desktop: the phone must not wait for one.
     let desktop_available = desktop_available || state.web.on_server();
     // Tmux session names are unique across the whole server, so one map covers
@@ -245,6 +252,7 @@ pub(super) async fn activity(State(state): State<HostState>, headers: HeaderMap)
         .into_iter()
         .map(|status| (status.tmux_session.clone(), status))
         .collect::<HashMap<_, _>>();
+    let mut questions = questions.into_iter().map(|question| (question.tmux_session.clone(), question)).collect::<HashMap<_, _>>();
     let mut prompts = prompt_rows(prompts);
     let mut rows = Vec::new();
     for project in &catalog_snapshot.projects {
@@ -266,10 +274,18 @@ pub(super) async fn activity(State(state): State<HostState>, headers: HeaderMap)
             tab.turn_started_at = status.turn_started_at;
             tab.viewer_busy = state.terminal_registry.is_busy(&resolved.tmux_name);
             tab.prompts = prompts.remove(&resolved.tmux_name).unwrap_or_default();
+            let question = questions
+                .remove(&resolved.tmux_name)
+                .filter(|_| status.status == "question" && !resolved.place.on_host())
+                .and_then(|raw| {
+                    let folders = off_worker(|| tab_folders(project, resolved));
+                    phone_question(&raw, &folders.iter().map(String::as_str).collect::<Vec<_>>())
+                });
             rows.push(ActivityRow {
                 tab,
                 project_id: project.public.id.clone(),
                 project_label: project.public.label.clone(),
+                question,
             });
         }
     }

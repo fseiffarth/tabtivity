@@ -35,6 +35,12 @@ pub fn mask_command(command: &str, folders: &[&str]) -> String {
     leaf_only_paths(&hidden)
 }
 
+/// Whether masking takes something out of `text` beyond making `folders`
+/// relative: a hidden secret or a host path cut to its leaf.
+pub fn mask_hides(text: &str, folders: &[&str]) -> bool {
+    mask_command(text, folders) != relative_to_folders(text, folders)
+}
+
 /// One of the tab's folders as pass 1 looks for it.
 #[derive(PartialEq, Eq)]
 struct Folder {

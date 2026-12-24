@@ -680,7 +680,7 @@ const PHONE_STEP_DETAIL_CHARS: usize = 2000;
 /// when it is one of them or inside one. That `cwd` is written by the agent
 /// (or read off a remote host): taken alone, `/home` would make every path
 /// below it relative and show `alice/.ssh/id` where `…/id` belongs.
-fn masking_folders(mut known: Vec<String>, transcript_cwd: Option<&str>) -> Vec<String> {
+pub(super) fn masking_folders(mut known: Vec<String>, transcript_cwd: Option<&str>) -> Vec<String> {
     known.retain(|folder| !folder.is_empty());
     let inside = |cwd: &std::path::Path| {
         !cwd.components().any(|part| matches!(part, std::path::Component::ParentDir))

@@ -93,6 +93,8 @@ pub(super) fn server_answer(request: &DesktopRequest) -> ServerAnswer {
         // The talks are the presenter window's: none here, so no clicker.
         | R::PresentState { .. } => Here,
         R::PresentStep { .. } => Refused("not_presenting"),
+        // A server daemon reads no pane, so it offered no question to answer.
+        R::AnswerTab { .. } => Refused("question_changed"),
         // The assistant is not offered on a server (v1).
         R::AssistantModels { .. } | R::SwitchAssistantModel { .. } => Refused("not_assistant_chat"),
         R::MoveLocation { .. } => Refused("not_movable"),

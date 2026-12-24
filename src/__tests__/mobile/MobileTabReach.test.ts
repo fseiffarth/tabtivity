@@ -197,8 +197,8 @@ describe("the bridge's reach gate", () => {
     // Host-wide ids, words and options: no scope's.
     const rest = [
       "action", "alert_id", "answers", "body", "color", "config", "device_id", "draft", "expect", "folder_id", "from", "idempotency_key",
-      "interrupt", "label", "limit", "message", "message_id", "model", "month", "offset", "op", "phase", "place", "query", "refresh",
-      "request_id", "slices", "version", "warm",
+      "interrupt", "label", "limit", "message", "message_id", "model", "month", "offset", "op", "option", "phase", "place", "query",
+      "refresh", "request_id", "signature", "slices", "version", "warm",
     ];
     expect([...fields].sort()).toEqual([...scoped, ...inside, ...rest].sort());
   });

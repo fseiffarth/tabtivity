@@ -1041,6 +1041,7 @@ fn router(state: HostState) -> Router {
         .route("/api/v1/tabs/{tab_id}/color", put(color_tab))
         .route("/api/v1/tabs/{tab_id}/order", put(order_tab))
         .route("/api/v1/tabs/{tab_id}/prompt", post(sent_prompt))
+        .route("/api/v1/tabs/{tab_id}/answer", post(answer_tab))
         .route("/api/v1/tabs/{tab_id}/held", post(hold_prompt))
         .route("/api/v1/tabs/{tab_id}/held/{held_id}", put(edit_held_prompt))
         .route("/api/v1/tabs/{tab_id}/undo-clear", post(undo_clear))
@@ -1221,6 +1222,7 @@ async fn feature_gate(request: Request<Body>, next: Next) -> Response<Body> {
 }
 
 /// The phone's Board route (`docs/tab_coordination_plan.md`, section 9).
+mod answer;
 mod board;
 /// The phone's deck routes and clicker relay (`docs/phone_deck_plan.md`).
 mod decks;
@@ -1266,6 +1268,7 @@ use schedules::*;
 use secrets::*;
 use tab_markup::*;
 use tab_moves::*;
+use answer::{answer_tab, phone_question, tab_folders, PhoneQuestion};
 use tabs::*;
 use terminals::*;
 use todo::*;

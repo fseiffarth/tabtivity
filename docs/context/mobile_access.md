@@ -258,6 +258,12 @@ ask `section_guard` again, desktop pictures their switch too, a create
 the scope's switch (`markup_scope_open`); the phone's place on the list is then
 checked when the prompt it made is claimed (`phone_origin::reaches`).
 
+An answer to an agent's question (`POST /tabs/{id}/answer`) has no no-window
+arm: only the window types it. Its waits are the window's own reads, so the
+window asks again right before each key (`mobile/bridge/answer.ts`): the Mobile
+host, the AI switch, the scope's switch and list, the phone still paired, the
+tab still that tab.
+
 ## Writing the list
 
 - `set_project_mobile_access` / `set_box_mobile_access` take

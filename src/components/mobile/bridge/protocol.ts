@@ -1,5 +1,6 @@
 /** The wire shapes of the phone bridge: what a paired phone's request and this
  * window's answer look like (`services::mobile_control::protocol`). Types only. */
+import type { MobileTabQuestion } from "../../../lib/mobileAnswer";
 import type { AssistantModelRow } from "../../../lib/assistant";
 import type { MarkupTick } from "../../../lib/viewers/markupQuestions";
 import type { ProjectAgentPrompt } from "../../../stores/agents/agentPrompts";
@@ -202,6 +203,7 @@ export type PromptMutation =
 export type DesktopRequest =
 | { type: "catalog"; request_id: string; project_id?: string }
   | { type: "activity"; request_id: string }
+  | { type: "answer_tab"; request_id: string; project_id: string; tmux_session: string; signature: string; option: number; device_id: string }
   | { type: "git_states"; request_id: string }
   | { type: "activate"; request_id: string; project_id: string; tmux_session?: string | null }
   | { type: "create"; request_id: string; request: CreateRequest }
@@ -264,7 +266,8 @@ export type DesktopRequest =
   | { type: "sync_diff"; request_id: string; project_id: string; path: string };
 export type DesktopResponse =
 | { status: "catalog"; agents: CatalogAgent[]; statuses: AgentTabStatus[]; schedules: AgentTabSchedules[]; prompts: AgentTabPrompts[]; timings: AgentTabTiming[]; closed: ClosedAgentTabRow[]; git?: MobileGitDot; diverged?: number }
-  | { status: "activity"; statuses: AgentTabStatus[]; prompts: AgentTabPrompts[] }
+  | { status: "activity"; statuses: AgentTabStatus[]; prompts: AgentTabPrompts[]; questions: (MobileTabQuestion & { tmux_session: string })[] }
+  | { status: "answered" }
   | { status: "git_states"; states: MobileGitStateRow[] }
   | { status: "diverged"; connected: boolean; files: MobileDivergedFile[] }
   | { status: "sync_preview"; preview: MobileSyncPreview; fingerprint: string }

@@ -191,6 +191,35 @@ export async function agentNextPromptFor(projectId: string, tmuxSession: string,
   return { status: "agent_next_prompt", text: answer?.text ?? null, outcome: answer?.status ?? "unavailable", model: answer?.model ?? null };
 }
 
+/** A tab's stored conversation as the bridge reads it, for the phone's Chat
+ * and for what an asking tab waits on (`./answer`). */
+export async function storedTranscript<T = MobileAgentTranscript>(
+  scope: MobileScope,
+  tab: TabEntry,
+  read: { subagent?: string | null; version?: string | null; limit?: number | null; thinking?: boolean },
+): Promise<T> {
+  return invoke<T>("agent_tab_transcript", {
+    // A local-model tab's `cmd` is its launcher; only an OpenCode driver has a
+    // transcript to read (`readerAgent`).
+    agent: readerAgent(tab),
+    projectId: scope.id,
+    // OpenCode records no session id Tabtivity can follow; its session is the
+    // newest one of the folder the tab runs in — for a tab opened fresh rather
+    // than restored with `--continue`, the newest one begun since it launched,
+    // so a new tab is a new chat and not the folder's last conversation.
+    tabDir: tab.cwd || scope.cwd,
+    since: tab.launchedAt && !tab.args?.some((arg) => ["--continue", "--resume", "-c", "-r"].includes(arg)) ? tab.launchedAt : null,
+    sessionId: tab.sessionId ?? "",
+    // A local-model tab's agent runs in the scope's local-model home.
+    localModel: readsLocalModel(tab),
+    // A tab on a remote project's host keeps its conversation there.
+    remoteHost: hostTabId(tab, scope.project),
+    // ...below its own home there when it runs on the host's model server.
+    hostModel: tab.hostModel ? true : null,
+    ...read,
+  }).catch(() => ({ available: false, reason: "read_failed", entries: [], truncated: false }) as T);
+}
+
 /**
  * The phone's Focus view on an agent tab: the conversation as the agent's own
  * transcript records it, read by the backend (`agent_tab_transcript`,
@@ -230,28 +259,13 @@ export async function agentTranscriptFor(
     const reason = READER_AGENTS.has(agent) ? "no_session" : "unsupported";
     return { status: "agent_transcript", transcript: { available: false, reason, entries: [], truncated: false } };
   }
-  const transcript = await invoke<MobileAgentTranscript>("agent_tab_transcript", {
-    agent,
-    projectId: scope.id,
-    // OpenCode records no session id Tabtivity can follow; its session is the
-    // newest one of the folder the tab runs in — for a tab opened fresh rather
-    // than restored with `--continue`, the newest one begun since it launched,
-    // so a new tab is a new chat and not the folder's last conversation.
-    tabDir: tab.cwd || scope.cwd,
-    since: tab.launchedAt && !tab.args?.some((arg) => ["--continue", "--resume", "-c", "-r"].includes(arg)) ? tab.launchedAt : null,
-    sessionId: tab.sessionId ?? "",
+  const transcript = await storedTranscript<MobileAgentTranscript>(scope, tab, {
     subagent: subagent ?? null,
     version: version ?? null,
     limit: limit ?? null,
-    // A local-model tab's agent runs in the scope's local-model home.
-    localModel: readsLocalModel(tab),
     // Its tool calls and written-out reasoning too, as the desktop Chat
     // shows them: one work block per turn, whichever CLI.
     thinking: true,
-    // A tab on a remote project's host keeps its conversation there.
-    remoteHost: hostTabId(tab, scope.project),
-    // ...below its own home there when it runs on the host's model server.
-    hostModel: tab.hostModel ? true : null,
-  }).catch((): MobileAgentTranscript => ({ available: false, reason: "read_failed", entries: [], truncated: false }));
+  });
   return { status: "agent_transcript", transcript };
 }

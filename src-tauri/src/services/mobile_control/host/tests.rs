@@ -10001,6 +10001,151 @@ async fn the_clicker_relays_one_of_five_presses_and_shows_talks_cleaned_and_unpa
     desktop.abort();
 }
 
+/// What an asking tab asks reaches the phone masked, and its buttons only when
+/// nothing of the command had to be taken out, cut or made visible.
+#[test]
+fn a_question_loses_its_buttons_when_any_part_cannot_be_shown_whole() {
+    use super::answer::phone_question;
+    use crate::services::mobile_control::protocol::TabQuestion;
+    let root = if cfg!(windows) { r"C:\work\proj" } else { "/work/proj" };
+    let outside = if cfg!(windows) { r"C:\other\keys\id" } else { "/other/keys/id" };
+    let ask = |command: &str, options: &[&str]| {
+        phone_question(
+            &TabQuestion {
+                tmux_session: "s".into(),
+                text: "Do you want to proceed?".into(),
+                command: Some(command.into()),
+                options: options.iter().map(ToString::to_string).collect(),
+                signature: "0123456789abcdef0123456789abcdef".into(),
+            },
+            &[root],
+        )
+        .expect("question")
+    };
+    let inside = format!("cat {root}{}notes.txt", std::path::MAIN_SEPARATOR);
+    let whole = ask(&inside, &["Yes", "No"]);
+    assert_eq!(whole.command.as_deref(), Some("cat notes.txt"), "project-relative is not hiding");
+    assert_eq!(whole.options, ["Yes", "No"]);
+
+    let long = format!("echo {}", "a".repeat(2000));
+    let tall = "true\n".repeat(31);
+    for command in [
+        // A secret, a host path outside the project, too long, too tall, and
+        // characters that reorder or hide what is read.
+        "curl -H 'Authorization: Bearer abcdefgh12345678' https://example.com",
+        &format!("cat {outside}"),
+        &long,
+        &tall,
+        "echo safe \u{202e}fr- mr",
+        "rm\u{200b} -rf build",
+        "echo a\rrm -rf build",
+    ] {
+        let shown = ask(command, &["Yes", "No"]);
+        assert!(shown.options.is_empty() && shown.command.is_none(), "{command:?} → {shown:?}");
+        assert!(!format!("{shown:?}").contains("abcdefgh12345678"));
+        assert!(!format!("{shown:?}").contains("other"), "{shown:?}");
+    }
+    // A button whose words lose something, or too many of them.
+    assert!(ask("ls", &["Yes", &format!("Yes, and always allow access to {outside}"), "No"]).options.is_empty());
+    assert!(ask("ls", &["1", "2", "3", "4", "5", "6", "7", "8", "9"]).options.is_empty());
+    assert!(ask("ls", &["Yes"]).options.is_empty());
+    let unsigned = TabQuestion { text: "?".into(), signature: "not-a-signature".into(), ..Default::default() };
+    assert!(phone_question(&unsigned, &[root]).is_none());
+}
+
+/// A window from before the Inbox could answer sends no `questions`.
+#[test]
+fn an_older_desktops_activity_answer_carries_no_questions() {
+    let older: DesktopResponse = serde_json::from_value(json!({ "status": "activity", "statuses": [] })).expect("older");
+    assert!(matches!(older, DesktopResponse::Activity { questions, .. } if questions.is_empty()));
+}
+
+/// The activity row carries the question under the opaque tab id; the answer
+/// route names the tab to the window by its own ids, and passes its refusal
+/// on. A phone that may not see the tab gets what every tab route says.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_answer_reaches_the_window_and_its_refusal_reaches_the_phone() {
+    let host = Fixture::with_project();
+    let (cookie, device) = host.pair_device(&signing_key(77)).await;
+    let origin = host.state.config.origin.clone();
+    let tmux = format!("{}-{RAW_PROJECT}--agent-abcdef123", crate::brand::SLUG);
+    let signature = "0123456789abcdef0123456789abcdef";
+    let socket = host.state.config.control_dir.join("desktop-control.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).expect("bind");
+    let row_tmux = tmux.clone();
+    let desktop = tokio::spawn(async move {
+        let mut asked = Vec::new();
+        for turn in 0..3 {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let request: DesktopRequest = admin::read_frame(&mut stream).await.expect("request");
+            let response = match &request {
+                DesktopRequest::Activity { .. } => serde_json::from_value(json!({
+                    "status": "activity",
+                    "statuses": [{ "tmux_session": row_tmux, "status": "question" }],
+                    "questions": [{ "tmux_session": row_tmux, "text": "Do you want to proceed?", "command": "cargo build",
+                        "options": ["Yes", "No"], "signature": signature }],
+                }))
+                .expect("activity"),
+                DesktopRequest::AnswerTab { .. } if turn == 1 => DesktopResponse::Answered,
+                DesktopRequest::AnswerTab { .. } => DesktopResponse::Error { code: "question_changed".into(), message: "changed".into() },
+                other => panic!("unexpected request {other:?}"),
+            };
+            asked.push(request);
+            admin::write_frame(&mut stream, &response).await.expect("answer");
+        }
+        asked
+    });
+
+    let (status, _, body) = host.send(get_as("/api/v1/activity", &cookie)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let row = json(&body)["tabs"][0].clone();
+    assert_eq!(row["question"], json!({ "text": "Do you want to proceed?", "command": "cargo build", "options": ["Yes", "No"], "signature": signature }));
+    assert!(!body.contains(RAW_PROJECT) && !body.contains("agent-abcdef123"), "{body}");
+
+    let path = format!("/api/v1/tabs/{}/answer", row["id"].as_str().expect("id"));
+    let post = |path: &str, origin: &str, cookie: &str, body: Value| {
+        let mut request = post_json(path, origin, &body);
+        request.headers_mut().insert(header::COOKIE, cookie_pair(cookie).parse().expect("cookie"));
+        request
+    };
+    let answer = json!({ "signature": signature, "option": 0 });
+    let (status, _, body) = host.send(post(&path, &origin, &cookie, answer.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _, body) = host.send(post(&path, &origin, &cookie, answer.clone())).await;
+    assert_eq!((status, json(&body)["error"].as_str()), (StatusCode::CONFLICT, Some("question_changed")));
+
+    // None of these reaches the window.
+    let (status, _, _) = host.send(post(&path, "https://elsewhere.example", &cookie, answer.clone())).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _, _) = host.send(post_json(&path, &origin, &answer)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _, body) = host.send(post("/api/v1/tabs/unknown/answer", &origin, &cookie, answer)).await;
+    assert_eq!((status, json(&body)["error"].as_str()), (StatusCode::NOT_FOUND, Some("tab_not_found")));
+    // The project's switch turned off since the row was read.
+    let mut record = json!({ "id": RAW_PROJECT, "name": "Aurora", "status": "active", "directory": host.root.to_string_lossy() });
+    record[crate::brand::MOBILE_ACCESS_KEY] = json!(false);
+    let registry = host.state.config.state_dir.join("projects.json");
+    let open = std::fs::read(&registry).expect("registry");
+    std::fs::write(&registry, json!([record]).to_string()).expect("switch off");
+    let (status, _, body) = host.send(post(&path, &origin, &cookie, json!({ "signature": signature, "option": 0 }))).await;
+    assert_eq!((status, json(&body)["error"].as_str()), (StatusCode::NOT_FOUND, Some("tab_not_found")));
+    std::fs::write(&registry, open).expect("switch on");
+    for bad in [json!({ "signature": "short", "option": 0 }), json!({ "signature": signature, "option": 99 }), json!({ "signature": signature, "option": 0, "keys": "\r" })] {
+        let (status, _, _) = host.send(post(&path, &origin, &cookie, bad)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    let asked = desktop.await.expect("desktop");
+    match &asked[1] {
+        DesktopRequest::AnswerTab { project_id, tmux_session, option, device_id, .. } => {
+            assert_eq!((project_id.as_str(), tmux_session.as_str(), *option), (RAW_PROJECT, tmux.as_str(), 0));
+            assert_eq!(device_id, &device);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
 /// What a phone reaches follows the switches at once.
 mod reach;
 /// What a server daemon answers in the window's place.
