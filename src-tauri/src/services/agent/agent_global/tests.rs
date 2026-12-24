@@ -294,6 +294,47 @@ fn the_codex_auto_review_switch_edits_one_key_and_reaches_every_home() {
 }
 
 #[test]
+fn codex_asks_the_user_in_a_home_where_nobody_chose_a_reviewer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let home = tmp.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let file = home.join(".codex/config.toml");
+    let spawn = || {
+        apply_to_home(&state, &home).unwrap();
+        default_codex_reviewer(&home).unwrap();
+        std::fs::read_to_string(&file).unwrap()
+    };
+    // Untouched switch, no config yet; a second spawn changes nothing.
+    assert_eq!(spawn(), "approvals_reviewer = \"user\"\n");
+    assert_eq!(spawn(), "approvals_reviewer = \"user\"\n");
+    // Codex's own config keeps its comments and tables; the key goes on top.
+    let own = "# mine\nmodel = \"m\"\n\n[tui]\nx = true\n";
+    write(&file, own);
+    let text = spawn();
+    let doc: toml_edit::DocumentMut = text.parse().unwrap();
+    assert_eq!(doc["approvals_reviewer"].as_str(), Some("user"), "{text}");
+    assert!(text.contains("# mine") && doc["tui"].get("approvals_reviewer").is_none(), "{text}");
+    // The switch wins while it is on, and off is the user again.
+    set_codex_auto_review_in(&state, true).unwrap();
+    assert!(spawn().contains("approvals_reviewer = \"auto_review\""));
+    set_codex_auto_review_in(&state, false).unwrap();
+    assert!(spawn().contains("approvals_reviewer = \"user\""));
+    // Also for a layer an earlier build's "off" left without the key.
+    set_codex_auto_review_in(&state, true).unwrap();
+    spawn();
+    std::fs::remove_file(global_dir_in(&state).join(".codex/config.toml")).unwrap();
+    assert!(spawn().contains("approvals_reviewer = \"user\""));
+    // A reviewer this home names itself is not replaced.
+    write(&file, "approvals_reviewer = \"auto_review\"\n");
+    assert_eq!(spawn(), "approvals_reviewer = \"auto_review\"\n");
+    // A broken config is left as it is.
+    write(&file, "not = [toml");
+    assert!(default_codex_reviewer(&home).is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "not = [toml");
+}
+
+#[test]
 fn the_opencode_warming_switch_edits_one_key_and_reaches_every_home() {
     let tmp = tempfile::tempdir().unwrap();
     let state = tmp.path().join("state");

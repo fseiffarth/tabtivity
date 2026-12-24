@@ -462,6 +462,12 @@ fn prepare_home_with(
             eprintln!("agent_home: apply the global agent config to {}: {e}", home.display());
         }
     }
+    // Codex asks the user unless the layer or this home names another reviewer.
+    if seed != Seed::Probe {
+        if let Err(e) = crate::services::agent_global::default_codex_reviewer(home) {
+            eprintln!("agent_home: name Codex's reviewer in {}: {e}", home.display());
+        }
+    }
     // Folder trust for the chat, before the hooks are registered: the
     // assistant's CLIs must not stop at a dialog, and a trust that cannot be
     // written refuses the spawn (nothing is started half-prepared).

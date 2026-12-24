@@ -974,6 +974,10 @@ Codex raises is not confirmed. Manage CLIs has a switch for it on the Codex card
 only `approvals_reviewer` into the layer's `.codex/config.toml`. The approval
 policy stays Codex's; auto-review needs `on-request`, Codex's default. So this
 is the user's own Codex config reaching every home, not a mode Tabtivity picks.
+Switched off it writes `user`, and a home that names no reviewer gets `user` at
+each preparation (`default_codex_reviewer`; every home but the probe one):
+since 0.180.0 a missing key means automatic review in a signed-in session that
+can write the project, while the switch reads "off".
 
 The fence-tool probe caches success, but retries failure on the next request.
 Installing bubblewrap therefore allows the next tab to start without restarting

@@ -1123,6 +1123,27 @@ pub fn set_codex_auto_review(on: bool) -> io::Result<()> {
     set_codex_auto_review_in(&storage::state_dir(), on)
 }
 
+/// Name the user as Codex's reviewer in a home where nobody chose one, so an
+/// untouched switch reads "off" and means it (the user's decision, 2026-12-24;
+/// 0.180.0 reviews by itself when the key is missing). Runs after
+/// [`apply_to_home`]: a reviewer from the layer, or one the home's own config
+/// names, stays. A config that does not parse is left alone.
+pub fn default_codex_reviewer(home: &Path) -> io::Result<()> {
+    let rel = ".codex/config.toml";
+    let file = HomeFile::open(home, rel).ok_or_else(|| io::Error::other(format!("{rel} is not a plain path")))?;
+    let text = match file.read() {
+        Some(bytes) => String::from_utf8(bytes).map_err(io::Error::other)?,
+        None if file.exists() => return Err(io::Error::other(format!("{rel} cannot be read"))),
+        None => String::new(),
+    };
+    let mut doc = text.parse::<toml_edit::DocumentMut>().map_err(|e| io::Error::other(format!("{rel}: {e}")))?;
+    if doc.contains_key(CODEX_REVIEWER) {
+        return Ok(());
+    }
+    doc[CODEX_REVIEWER] = toml_edit::value(CODEX_USER_REVIEW);
+    file.write(doc.to_string().as_bytes())
+}
+
 /// OpenCode's top-level `warming` (2.3+): after a session's last request it
 /// sends small keep-alive requests at ~90 % of the model's cache TTL for up to
 /// 30 minutes, so the prompt cache is still there when the user comes back;

@@ -582,6 +582,23 @@ fn the_probe_home_holds_the_stored_login_and_none_of_the_scope_extras() {
 }
 
 #[test]
+fn every_tab_home_names_the_user_as_codex_reviewer_and_the_probe_home_none() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path();
+    let chat = crate::services::assistant::chat_dir(state, CHAT).unwrap();
+    std::fs::create_dir_all(&chat).unwrap();
+    let named = |prepared: PreparedHome| {
+        let text = std::fs::read_to_string(prepared.dir.join(".codex/config.toml")).unwrap_or_default();
+        text.contains("approvals_reviewer = \"user\"")
+    };
+    assert!(named(prepare_home_in(state, &scope_home_in(state, "p1"), "p1", &[], Seed::Scope).unwrap()));
+    assert!(named(prepare_home_in(state, &local_model_home_in(state, "p1"), "p1", &[], Seed::LocalModel).unwrap()));
+    assert!(named(prepare_home_in(state, &host_home_in(state), HOST_SCOPE_KEY, &[], Seed::Nothing).unwrap()));
+    assert!(named(prepare_assistant_home_in(state, false, &chat).unwrap()));
+    assert!(!named(prepare_probe_home_in(state, &chat).unwrap()));
+}
+
+#[test]
 fn the_probe_command_environment_names_the_probe_home_only() {
     let home = Path::new("/s/agent-homes/probe.cli");
     let unix = probe_env_for(false, home, "/usr/bin/gemini");

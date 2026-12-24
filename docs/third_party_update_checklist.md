@@ -1393,8 +1393,10 @@ tab and resume/fork remain tagged for live verification.
   (`default_reviewer.py`): with no `approvals_reviewer`, the built-in `openai`
   provider in a workspace-write session records and shows `auto_review` ("Approve
   for me"), 0.179.0 `user`. The hook reads the rollout's value, so the lamp stays
-  right; the Manage CLIs switch now writes `user` when turned off
-  (`agent_global.rs`, `the_codex_auto_review_switch_edits_one_key_and_reaches_every_home`).
+  right; the Manage CLIs switch now writes `user` when turned off, and a home that
+  names no reviewer gets `user` (`agent_global.rs`,
+  `the_codex_auto_review_switch_edits_one_key_and_reaches_every_home`,
+  `codex_asks_the_user_in_a_home_where_nobody_chose_a_reviewer`).
   Also new, unread: a per-launch log under `$CODEX_HOME/log/tui/`. Not exercised:
   a signed-in turn and its auto-review, the retry approval outside the sandbox,
   session switching during a turn, the signed-in model list and usage read, a

@@ -4446,7 +4446,15 @@ unchanged; the new agents are additive.
     - [ ] ❌ Doesn't work on Windows
     - [ ] ✅ Works on macOS
     - [ ] ❌ Doesn't work on macOS
-- [ ] Codex 0.180.0: with no reviewer configured, a signed-in OpenAI session that can write the project now defaults to **Approve for me** (`auto_review`; upstream #68884, seen with `scripts/verify-cli/codex/default_reviewer.py`). The app keeps Codex's default, and since this round the Manage CLIs switch writes `approvals_reviewer = "user"` when turned off, but an untouched switch reads "off" while Codex reviews. Decide: leave it (help text says so), or show a third "Codex decides" state, or write `user` for everyone who never chose. Also, anyone who turned the switch off before has no key and now gets auto-review. Waited: a product decision about whose default wins.
+- [ ] 🖐️ Codex asks by default (`settings.codexAutoReview`) — from 0.180.0 a missing `approvals_reviewer` means automatic review, so each agent home that names no reviewer gets `user` (decided 2026-12-24). In a signed-in Codex tab with the Manage CLIs switch never used, `/permissions` shows **Ask for approval** as current; with the switch on, a new tab shows **Approve for me**; off again, a new tab asks.
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Linux (Wayland)
+    - [ ] ❌ Doesn't work on Linux (Wayland)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS
 - [ ] Codex 0.180.0: each TUI launch writes a diagnostic log at `$CODEX_HOME/log/tui/<uuid>.N.log` (rotating per launch). In the app that is every agent home; nothing reads it and nothing prunes old launches' files. Check upstream's retention after a few weeks of use, and prune with the agent home's other leftovers if it grows.
 - [ ] Codex 0.179.0: `codex exec --subagents` / `--no-subagents` set the subagent tools for a new local thread (kept on resume and fork; `features.multi_agent_v2` outranks them). Tabby's pin still uses `features.multi_agent=false` (`assistant.rs`, verified unchanged on 0.179.0), so nothing is replaced. A per-tab "subagents on/off" switch in Manage CLIs could pass the flag. Waited: `exec`-only flag (the TUI's launch takes no such flag in `--help`), and Tabtivity injects no tool-set choice outside the assistant scope (AGENTS.md).
 - [ ] Codex 0.179.0: the TUI's `/model` slash-menu row now shows the selected model. The two-step `/model` sheet reader (`readModelPicker`) reads the sheet, not the menu, so it is untouched. The menu row could feed the Chat card's model chip without opening the sheet. Waited: no frame of the menu (no tmux on the Windows round); `screens.sh` on Linux first.
