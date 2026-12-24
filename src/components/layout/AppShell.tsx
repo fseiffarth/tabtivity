@@ -26,7 +26,6 @@ import { livePanelToggleLabel } from "../../lib/shortcuts/shortcutHint";
 import { CenterPanel } from "./CenterPanel";
 import { HeaderBar } from "./HeaderBar";
 import { StatusBar } from "./StatusBar";
-import { LanternQuay } from "../lantern/LanternQuay";
 import { LanternThreads } from "../lantern/LanternThreads";
 import { SidePanel } from "./SidePanel";
 import {
@@ -978,7 +977,6 @@ export function AppShell() {
       <StartupSplash ready={settingsLoaded && projectsLoaded} />
       <MobileBridgeHost />
       <HeaderBar />
-      <LanternQuay />
       <ProjectSwitchToast />
       {connToast != null && (
         <div key={connToast} className="project-switch-toast conn-toast">{connToast}</div>

@@ -30,8 +30,8 @@ Settings → Agents → Manage CLIs (see `agent-clis`).
 In Classic and Lantern alike, the **Focus pane** button (four corners pointing
 out) beside the file viewer button on a main window tab bar lets that pane take
 the whole workspace: its tabs and the project header stay visible while the
-other panes and the side panel hide; in Lantern the Quay row
-stays too, as it belongs to the window. While a pane is focused its frame turns
+other panes and the side panel hide; in Lantern the top bar and its
+"need you" button stay. While a pane is focused its frame turns
 the accent colour and its tab bar shows how many panes are hidden and a
 **Restore · Esc** chip. Click the chip or press **Escape** outside an editor or
 dialog to get the same layout back. Switching projects or moving to a different

@@ -7936,6 +7936,8 @@ export const dict: Dict = {
   "sidePanel.badgeAgentsDecision": "un agent attend une décision",
   "sidePanel.badgeInbox": "{count} en attente de votre réponse",
   "sidePanel.inboxAllProjects": "Tous les projets",
+  "header.needYou": "vous attendent",
+  "header.needYouOpen": "Ouvrir la boîte de réception",
   "sidePanel.aiOnTitle": "L’IA est activée – cliquez pour désactiver toute l’IA, jusqu’à ce que vous la réactiviez ou pour quelques heures. Les agents en cours continuent, mais rien de nouveau ne les atteint.",
   "sidePanel.aiOffUntilTitle": "L’IA est désactivée jusqu’à {time} – cliquez pour la réactiver",
   "sidePanel.aiMenuOff": "Désactiver jusqu’à ce que je la réactive",

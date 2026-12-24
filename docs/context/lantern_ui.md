@@ -105,9 +105,13 @@ Desktop (step B), each a branch inside an existing component:
   (`components/lantern/tabLantern.ts` `isLampTab`, `useTabLantern`). The
   lamp carries `data-ln-pty`, which Surfacing and Threads find it by.
 - Project lamp: `ProjectPill` mounts `ProjectLamp` (`rollupLantern`).
-- `AppShell`: `LanternQuay` after `<HeaderBar />`;
-  `LanternThreads` after `.app-body`. Both hold their reads while the
-  document is hidden (`useDocumentVisible`).
+- `AppShell`: `LanternThreads` after `.app-body`; `HeaderBar` mounts
+  `header/NeedYouButton`. Both hold their reads while the document is hidden
+  (`useDocumentVisible`). `LanternQuay` is **no longer mounted** (the desktop
+  redesign merged it into the top bar, `docs/ui_redesign_plan.md` step 5); the
+  component stays until the user has tried the Inbox, then it goes, with the
+  Surfacing flight that only it fed. What is said of the Quay below holds for
+  the component alone.
 - Threads are an under-rail (2026-12-20 redesign; canvas
   <https://claude.ai/artifact/UiUDPwrLtFPAXJTASfMMjo>). The arc it replaced
   climbed by 12 % of its span and so crossed the Quay row as if it joined

@@ -1,7 +1,7 @@
 ---
 id: lantern
-title: The Lantern interface (lamps, Quay and Beam)
-keywords: [lantern, interface, classic, lamp, quay, tide, beam, bloom, threads, calm motion, reduced motion, night, day, waiting on you, needs you, ctrl+k, palette, restyle, look]
+title: The Lantern interface (lamps, Inbox and Beam)
+keywords: [lantern, interface, classic, lamp, quay, tide, beam, bloom, threads, calm motion, reduced motion, night, day, waiting on you, needs you, need you, inbox, ctrl+k, palette, restyle, look]
 related: [settings-and-appearance, tabs-and-panels, root-console, mobile, assistant]
 ---
 
@@ -20,7 +20,7 @@ same. On the phone it is **You → Interface** (in Classic **This device →
 Interface**): **Same as desktop**, **Classic** or **Lantern**, and full or calm
 motion.
 
-**Focus pane** on each tab bar works as in Classic; Focus keeps the Quay in view (see
+**Focus pane** on each tab bar works as in Classic; Focus keeps the top bar in view (see
 `tabs-and-panels`).
 
 ## Lamps
@@ -41,20 +41,15 @@ dimmed. With Calm motion, or from a focused lamp with the context-menu key or
 Shift+F10, the same four rows open as a plain menu. Esc or a click elsewhere
 closes it.
 
-## The Quay
+## Need you, and the Inbox
 
-A thin row under the header lists what waits on you, alerts first: an agent
-asking, an agent-reported question, an interrupted turn, a schedule proposal, a
-finished turn you have not seen, an overdue or due-now alert. Each chip has its
-agent's lamp, one line, its age and one action (**Answer**, **Continue**,
-**Open** or **Review**); clicking the line opens the whole card, as in the
-cockpit's Needs you rail. The count chip and **+N more** open that full rail.
-A ✕ on a chip hides it from the row until its tab asks, is interrupted or
-finishes again (it still counts); **N hidden** brings them back. With nothing
-waiting the row folds to "Nothing waits on you." When an agent starts asking
-while its tab is on screen, its lamp flies into the new card.
-
-## The Inbox
+The top bar has one button with the number of agents waiting on you (asking, an
+agent-reported question, an interrupted turn, a schedule proposal) and **need
+you**, followed by the next of them that is not already on screen, with
+**Answer**, **Continue** or **Open**. The button opens the side panel's Inbox;
+with no side panel it opens the Needs you list as a popover. It is gone while
+nothing waits and while an Inbox is open. It takes the place of the earlier row
+of chips under the header.
 
 The **Inbox** view is the first icon on the side panel's rail, with the same
 number on it. It is app-wide: the cockpit's whole Needs you list, over every
@@ -81,8 +76,7 @@ that side.
 Point at a linked tab to bring its threads forward: the others dim and the
 partner tabs' lamps get a soft ring. Point at a thread itself for a card
 naming the two tabs, the way the messages went, how many and how long ago,
-the newest messages and the newest hand-off. The receiving agent's Quay card
-shows a "from <tab>" chip. Clicking a thread does nothing.
+the newest messages and the newest hand-off. Clicking a thread does nothing.
 
 ## The Beam (Ctrl+K)
 

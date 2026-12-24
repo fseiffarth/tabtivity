@@ -4945,6 +4945,8 @@ export const enSource = {
   "sidePanel.badgeAgentsDecision": "an agent needs a decision",
   "sidePanel.badgeInbox": "{count} waiting on you",
   "sidePanel.inboxAllProjects": "All projects",
+  "header.needYou": "need you",
+  "header.needYouOpen": "Open the Inbox",
   "sidePanel.aiOnTitle": "AI is on — click to switch all AI off, until you switch it back on or for a few hours. Running agents keep running, but nothing new reaches them.",
   "sidePanel.aiOffUntilTitle": "AI is off until {time} — click to switch it back on",
   "sidePanel.aiMenuOff": "Switch off until I switch it back on",
