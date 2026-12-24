@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import { wrapStep } from "../../lib/wrapStep";
 import type { ProjectBox, ProjectEntry } from "../../types";
-import { useT } from "../../lib/i18n";
+import { useT, type TranslationKey } from "../../lib/i18n";
+import { useUiStyle } from "../../hooks/useUiStyle";
 import { BoxSwatch, SearchIcon } from "../common/icons/Icon";
 import { UntestedTag } from "../common/UntestedTag";
 import { memberNames, projectSearchRows, searchPaths, searchRowId, searchRowName, type SearchRow } from "../../lib/projects/projectSearchRows";
@@ -9,6 +10,20 @@ import { boxColor } from "../../lib/theme/boxColor";
 import { categoryColor, projectCategories } from "../../lib/theme/categoryColor";
 import { useBoxSliceStore } from "../../stores/boxSlice";
 import { useTabsStore } from "../../stores/tabs";
+
+/** The heading a result belongs under (Lantern). "All projects" has none. */
+function rowGroup(row: SearchRow | undefined): TranslationKey | null {
+  switch (row?.kind) {
+    case "project":
+      return row.project.status !== "inactive" ? "projectSearch.groupOpen" : "projectSearch.groupClosed";
+    case "tag":
+      return "projectSearch.groupTags";
+    case "box":
+      return "projectSearch.groupBoxes";
+    default:
+      return null;
+  }
+}
 
 /** How many member names a box row spells out before it trails off. */
 const MEMBER_NAMES_SHOWN = 4;
@@ -40,6 +55,7 @@ export function ProjectSearch({
   onOpenBox: (boxId: string) => void;
 }) {
   const t = useT();
+  const lantern = useUiStyle() === "lantern";
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
   /** The field has focus (or was clicked): the empty-query list is open. */
@@ -199,8 +215,16 @@ export function ProjectSearch({
                       onMouseEnter: () => setSelected(index),
                     } as const;
                     // With nothing typed the boxes sit under a heading of their own.
+                    // Lantern heads every run of one kind, typed or not.
+                    const group = rowGroup(row);
                     const heading =
-                      !typed && row.kind === "box" && results[index - 1]?.kind !== "box" ? (
+                      lantern ? (
+                        group && group !== rowGroup(results[index - 1]) ? (
+                          <div className="project-search-group" role="presentation">
+                            {t(group)} {group === "projectSearch.groupBoxes" && <UntestedTag id="projectSearch.boxes" />}
+                          </div>
+                        ) : null
+                      ) : !typed && row.kind === "box" && results[index - 1]?.kind !== "box" ? (
                         <div className="project-search-group" role="presentation">
                           {t("projectSearch.groupBoxes")} <UntestedTag id="projectSearch.boxes" />
                         </div>
@@ -243,8 +267,9 @@ export function ProjectSearch({
                     }
                     if (row.kind === "tag") {
                       return (
+                        <Fragment key={`tag:${row.tag.toLowerCase()}`}>
+                        {heading}
                         <button
-                          key={`tag:${row.tag.toLowerCase()}`}
                           {...optionProps}
                           className={`project-search-row is-tag${index === selected ? " is-selected" : ""}`}
                           onClick={() => activateSearchResult(row)}
@@ -260,13 +285,15 @@ export function ProjectSearch({
                             })}
                           </small>
                         </button>
+                        </Fragment>
                       );
                     }
                     const memberOf = boxesOfProject.get(row.project.id) ?? [];
                     const tags = projectCategories(row.project);
                     return (
+                      <Fragment key={row.project.id}>
+                      {heading}
                       <button
-                        key={row.project.id}
                         {...optionProps}
                         className={`project-search-row${index === selected ? " is-selected" : ""}`}
                         onClick={() => activateSearchResult(row)}
@@ -303,6 +330,7 @@ export function ProjectSearch({
                           </small>
                         ))}
                       </button>
+                      </Fragment>
                     );
                   })
                 )}

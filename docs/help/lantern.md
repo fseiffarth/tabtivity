@@ -61,6 +61,13 @@ command, or the tool and the file), the files its conversation changed and its
 last command. Parts the agent's record does not hold are left out, and tabs on
 a remote host show none of it.
 
+## Menus
+
+Under Lantern these menus list the same entries under headings: the project
+strip's **+** (Add, Import, Export), the project search (Open projects, Tags,
+Boxes, Other projects), Ctrl+K (Agents and tabs, Projects and boxes, Files,
+Settings, Do) and a tab's right-click menu (This tab, Organise, Close).
+
 ## Threads
 
 A thin line under the tab strip joining the lamps of two agent tabs of the

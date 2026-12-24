@@ -65,7 +65,7 @@ describe("Classic", () => {
     expect(document.querySelector(".ln-lamp")).toBeNull();
     type(">ch4");
     // ">" is no scope in Classic: the text is searched as it stands.
-    expect(groups()).not.toEqual(["Actions"]);
+    expect(groups()).not.toEqual(["Do"]);
   });
 });
 
@@ -86,7 +86,7 @@ describe("the Beam", () => {
     await openPalette();
     fireEvent.click(chips()[3]);
     expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe(">");
-    expect(groups()).toEqual(["Actions"]);
+    expect(groups()).toEqual(["Do"]);
     type(">theme");
     expect(groups()).toContain("Settings");
     expect(groups()).not.toContain("Tabs");

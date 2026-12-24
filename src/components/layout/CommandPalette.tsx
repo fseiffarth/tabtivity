@@ -321,19 +321,21 @@ export function CommandPalette({ local }: { local?: LocalPaletteTabs }) {
       );
       return out;
     }
+    // Lantern's headings: "Agents and tabs", "Projects and boxes", "Do".
+    const groupOf = (classic: TranslationKey, lanternKey: TranslationKey) => t(lantern ? lanternKey : classic);
     if (!filesOnly && !actionsOnly) {
       const tabs = useTabsStore.getState();
       const byScope: Record<string, readonly TabEntry[]> = { ...tabs.tabsByScope, [tabs.scope]: tabs.tabs };
       // A box scope's tabs name their box, like a project's name their project.
       const name = (scope: string) => scopeDisplayName(scope, projects, boxes, t);
       take(
-        t("palette.group.tabs"),
+        groupOf("palette.group.tabs", "palette.group.agentsTabs"),
         Object.entries(byScope).flatMap(([scope, list]) =>
           list.map((tab) => tabRow(scope, tab, name(scope), query, (beside) => showTab(scope, tab.key, beside), lantern)),
         ),
       );
       take(
-        t("palette.group.projects"),
+        groupOf("palette.group.projects", "palette.group.projectsBoxes"),
         projects.map((project) => ({
           id: `project:${project.id}`,
           group: "",
@@ -343,7 +345,7 @@ export function CommandPalette({ local }: { local?: LocalPaletteTabs }) {
         })),
       );
       take(
-        t("palette.group.boxes"),
+        groupOf("palette.group.boxes", "palette.group.projectsBoxes"),
         [...boxes]
           .sort((a, b) => a.position - b.position)
           .map((box) => ({
@@ -382,7 +384,7 @@ export function CommandPalette({ local }: { local?: LocalPaletteTabs }) {
     // Box actions lead the Actions group (one heading: same label, adjacent).
     // "Add X to Box" needs a typed query, or a blank palette would list one row
     // per box; the other two are short and always offered.
-    const actionsHead = t("palette.group.actions");
+    const actionsHead = groupOf("palette.group.actions", "palette.group.do");
     const sliceId = useBoxSliceStore.getState().sliceBoxId;
     const current = projects.find((p) => p.id === activeId);
     const boxActions: Row[] = [
@@ -517,6 +519,8 @@ export function CommandPalette({ local }: { local?: LocalPaletteTabs }) {
           })),
       );
     }
+    // Lantern ends on what can be done: the settings found come before it.
+    if (lantern) return [...out.filter((row) => row.group !== actionsHead), ...out.filter((row) => row.group === actionsHead)];
     return out;
     // `open` re-reads the stores once per opening: a row list that followed
     // them live would move under the pointer.
@@ -652,6 +656,7 @@ export function CommandPalette({ local }: { local?: LocalPaletteTabs }) {
           </span>
           <UntestedTag id="desktop.palette" />
           <UntestedTag id="palette.boxes" />
+          {lantern && <UntestedTag id="lantern.inbox.menus" />}
           {tabsOnly && <UntestedTag id="palette.tabSearch" />}
         </div>
       </div>
