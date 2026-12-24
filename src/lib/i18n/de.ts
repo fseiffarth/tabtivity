@@ -5003,6 +5003,7 @@ export const dict: Dict = {
   "sidePanel.badgeInbox": "{count} warten auf dich",
   "sidePanel.inboxAllProjects": "Alle Projekte",
   "header.needYou": "warten auf dich",
+  "header.needYouOne": "wartet auf dich",
   "header.needYouOpen": "Eingang öffnen",
   "sidePanel.aiOnTitle": "KI ist an – klicken, um alle KI auszuschalten, bis du sie wieder einschaltest oder für ein paar Stunden. Laufende Agenten laufen weiter, aber nichts Neues erreicht sie.",
   "sidePanel.aiOffUntilTitle": "KI ist aus bis {time} – klicken, um sie wieder einzuschalten",

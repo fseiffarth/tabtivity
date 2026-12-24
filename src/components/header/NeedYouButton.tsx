@@ -86,7 +86,7 @@ function NeedYou() {
     <div className="ln-needyou no-drag">
       <button ref={buttonRef} type="button" className="ln-needyou-count" title={t("header.needYouOpen")} onClick={open}>
         <span className="ln-needyou-number">{count}</span>
-        {t("header.needYou")}
+        {t(count === 1 ? "header.needYouOne" : "header.needYou")}
       </button>
       {next && <Next item={next} />}
       <UntestedTag id="lantern.inbox.needYou" />

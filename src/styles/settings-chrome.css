@@ -80,6 +80,27 @@ button.settings-btn.sm,
   line-height: 1.4;
 }
 
+/* A field or a select among them, sized like `.cal-input`. */
+.settings-input {
+  box-sizing: border-box;
+  min-height: 28px;
+  padding: 3px var(--space-2);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  background: var(--control-bg);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: var(--text-md);
+}
+.settings-input.sm {
+  min-height: 26px;
+  font-size: var(--text-sm);
+}
+.settings-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
 /* A square-ish button whose whole label is one glyph (…, ×). Without this they
    shrink-wrap to the glyph and a column of them is visibly ragged. */
 .settings-btn.icon,
