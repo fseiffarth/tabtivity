@@ -31,7 +31,7 @@ import { CliOverviewView } from "../agents/CliOverviewView";
 import { useDialogs } from "../common/PromptDialogs";
 import { ROOT_SCOPE, useTabsStore } from "../../stores/tabs";
 import { useRemoteStatusStore, sshOf } from "../../stores/remote/remoteStatus";
-import { useHostSessions, useHostSessionsStore } from "../../stores/remote/hostSessions";
+import { useHostSessions } from "../../stores/remote/hostSessions";
 import { slurmAvailable } from "../../lib/remote/hpc/slurm";
 import { useHpcJobsStore } from "../../stores/remote/hpc/hpcJobs";
 import { useT } from "../../lib/i18n";
@@ -39,9 +39,9 @@ import { useExperimental } from "../../lib/experimental";
 import { useProjectRemarksStore } from "../../stores/projectRemarks";
 import { RemarksPane } from "./RemarksPane";
 import { DevTodoView, useDevTodoAvailable } from "./DevTodoView";
+import { SidePanelInbox } from "./SidePanelInbox";
+import { useStripCounts } from "./useStripCounts";
 import { availableSidePanelViews, sidePanelViewAvailable, type SidePanelViewGates } from "./sidePanelViews";
-import { useSidePanelCountsStore } from "../../stores/sidePanelCounts";
-import { useActivityStore } from "../../stores/activity";
 import { GearIcon } from "../common/icons/Icon";
 import { isHostPinned } from "../../lib/projectTabHost";
 import { setBarSolo, useBarHidden } from "../../lib/projects/barHidden";
@@ -130,6 +130,8 @@ export interface ProjectFilesViewProps {
    *  place of the view strip, and each view's own title row names the view
    *  (`SidePanelDockContext`). */
   railViewSwitcher?: boolean;
+  /** Offer the app-wide Inbox view (Lantern's side panel). */
+  inbox?: boolean;
   /** `v<version> · <commit>`, the ⋯ menu's footer line. Only the docked side
    *  panel passes it. */
   version?: string;
@@ -184,6 +186,7 @@ function ProjectFilesViewBody({
   footer,
   compact,
   railViewSwitcher = false,
+  inbox = false,
   version,
   view: hostView,
   onViewChange,
@@ -255,6 +258,7 @@ function ProjectFilesViewBody({
     slurm: slurmSupported,
     remarks: remarksEnabled,
     todo: devTodo,
+    inbox: inbox && railViewSwitcher,
   };
   const view: View = sidePanelViewAvailable(requestedView, viewGates) ? requestedView : "files";
   useEffect(() => {
@@ -475,33 +479,17 @@ function ProjectFilesViewBody({
   );
 
   const viewButtons = availableSidePanelViews(viewGates);
-  // The numbers the strip badges; Archive has none (its count is its own title
-  // row's). The same ones go to the edge rail through `stores/sidePanelCounts`.
-  const viewCount = (v: View) => {
-    switch (v) {
-      case "orange": return orangeFiles.length + newLocalFiles.length;
-      case "sessions": return sessionRows.length;
-      case "jobs": return jobRows.length;
-      default: return 0;
-    }
-  };
-  // Hand the rail the panel's last known counts. A reading that has not come
-  // back yet is left out (the store keeps the old one), never written as 0.
-  const sessionsReading = useHostSessionsStore((s) => (projectId ? s.byProject[projectId] : undefined));
-  const divergedKnown = !!project?.remote && syncMap !== undefined;
-  const sessionsKnown = !!project?.remote && active && sessionsReading !== undefined;
-  const divergedCount = orangeFiles.length + newLocalFiles.length;
-  const sessionsCount = sessionRows.length;
-  const jobsCount = jobRows.length;
-  useEffect(() => {
-    if (!scope) return;
-    useSidePanelCountsStore.getState().setCounts(scope, {
-      diverged: divergedKnown ? divergedCount : undefined,
-      sessions: sessionsKnown ? sessionsCount : undefined,
-      jobs: jobsKnown ? jobsCount : undefined,
-    });
-  }, [scope, divergedKnown, divergedCount, sessionsKnown, sessionsCount, jobsKnown, jobsCount]);
-  const agentsDecision = useActivityStore((s) => s.attentionByScope[scope] === "decision");
+  const { viewCount, agentsDecision } = useStripCounts({
+    scope,
+    projectId,
+    remote: !!project?.remote,
+    active,
+    syncMapKnown: syncMap !== undefined,
+    diverged: orangeFiles.length + newLocalFiles.length,
+    sessions: sessionRows.length,
+    jobs: jobRows.length,
+    jobsKnown,
+  });
 
   return (
     <div
@@ -521,7 +509,7 @@ function ProjectFilesViewBody({
           both modes, the settings button moving to the strip's end, so a
           subwindow file viewer behaves identically to the side panel / Files
           (Project) tab except for that header. */}
-      {!compact && (
+      {!compact && view !== "inbox" && (
         <ProjectFilesHeader
           header={header}
           mobile={mobile}
@@ -542,7 +530,7 @@ function ProjectFilesViewBody({
           Connect. The compact (docked subwindow) viewer has no header, but a
           remote project still needs the switch there, so it gets the same
           strip; not on a host-pinned project, which has no switch to show. */}
-      {!activeBox && project?.remote && projectId && (!compact || !hostPinned) && (
+      {view !== "inbox" && !activeBox && project?.remote && projectId && (!compact || !hostPinned) && (
         <ConnectionStrip projectId={projectId} project={project} source={source} setSource={setSource} hostPinned={hostPinned} />
       )}
 
@@ -673,6 +661,7 @@ function ProjectFilesViewBody({
       {view === "windows" && (
         <AppsView scopedWindows={scopedWindows} workspaceCaps={workspaceCaps} closeApp={closeApp} />
       )}
+      {view === "inbox" && <SidePanelInbox active={active} />}
       {view !== "files" && <>{hidden}{footer}</>}
       {showSettings && project && localFile && (
         <ProjectFilesSettingsDialog

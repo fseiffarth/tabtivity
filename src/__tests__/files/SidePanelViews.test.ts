@@ -50,14 +50,16 @@ describe("side panel views", () => {
     expect(storedSidePanelView("git")).toBe("git");
   });
 
-  it("keeps the table in the rail's order, in three contiguous groups", () => {
+  it("keeps the table in the rail's order, the app-wide Inbox first, then three contiguous groups", () => {
     expect(SIDE_PANEL_VIEWS.map((d) => d.view)).toEqual([
+      "inbox",
       "files", "git", "remarks", "todo", "orange",
       "agents", "windows", "sessions", "jobs",
       "clis", "archive",
     ]);
     const groups = SIDE_PANEL_VIEWS.map((d) => d.group);
     expect(groups).toEqual([
+      "app",
       "project", "project", "project", "project", "project",
       "running", "running", "running", "running",
       "app", "app",
@@ -65,9 +67,10 @@ describe("side panel views", () => {
   });
 
   it("a scope's offered views keep the table's order, so the slot keys 1-9 follow it", () => {
-    const all = availableSidePanelViews({ ...REMOTE, slurm: true, remarks: true, todo: true });
+    const all = availableSidePanelViews({ ...REMOTE, slurm: true, remarks: true, todo: true, inbox: true });
     expect(all.map((d) => d.view)).toEqual(SIDE_PANEL_VIEWS.map((d) => d.view));
-    // Slot keys exist for the first nine: Jobs is the ninth, CLIs and Archive have none.
-    expect(all[8].view).toBe("jobs");
+    // Slot keys exist for the first nine after Inbox (which takes none): Jobs
+    // is the ninth, CLIs and Archive have none.
+    expect(all[9].view).toBe("jobs");
   });
 });

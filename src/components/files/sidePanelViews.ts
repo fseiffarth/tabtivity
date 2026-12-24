@@ -8,6 +8,7 @@ import {
   RailDivergedIcon,
   RailFilesIcon,
   RailGitIcon,
+  RailInboxIcon,
   RailJobsIcon,
   RailRemarksIcon,
   RailSessionsIcon,
@@ -32,6 +33,8 @@ export interface SidePanelViewDef {
 }
 
 export const SIDE_PANEL_VIEWS: ReadonlyArray<SidePanelViewDef> = [
+  // App-wide, Lantern only, first in the rail; it takes no number key.
+  { view: "inbox", labelKey: "projectFilesView.tabInbox", group: "app", Icon: RailInboxIcon },
   { view: "files", labelKey: "projectFilesView.tabFiles", group: "project", Icon: RailFilesIcon },
   { view: "git", labelKey: "projectFilesView.tabGit", group: "project", Icon: RailGitIcon },
   { view: "remarks", labelKey: "projectFilesView.tabRemarks", group: "project", Icon: RailRemarksIcon },
@@ -57,11 +60,15 @@ export interface SidePanelViewGates {
   slurm: boolean;
   remarks: boolean;
   todo: boolean;
+  /** The app-wide Inbox: Lantern's docked side panel only. */
+  inbox?: boolean;
 }
 
 export function sidePanelViewAvailable(view: FilesPanelView, g: SidePanelViewGates): boolean {
   const project = !g.inBox && !!g.projectId;
   switch (view) {
+    case "inbox":
+      return !!g.inbox;
     case "orange":
       return project && g.remote && g.mirror;
     case "sessions":

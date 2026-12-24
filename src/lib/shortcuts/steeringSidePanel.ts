@@ -405,7 +405,8 @@ function goToParent(root: HTMLElement, from: HTMLElement) {
 /** View `n` (1-based, in the order of the tabs the panel shows), the cursor
  *  into its list. */
 function jumpToView(root: HTMLElement, n: number) {
-  const tab = tabsOf(root)[n - 1];
+  // The app-wide Inbox takes no number, so the others keep theirs.
+  const tab = tabsOf(root).filter((t) => viewOf(t) !== "inbox")[n - 1];
   if (!tab) return;
   const view = viewOf(tab);
   const gen = generation;

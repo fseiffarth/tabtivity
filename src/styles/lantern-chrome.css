@@ -613,6 +613,22 @@
   min-height: 42px;
 }
 
+/* ── The side panel's Inbox view: the Needs-you rail under the panel's own
+   title, its second heading dropped. The rail icon's count is amber: it is
+   the state "asking". ──────────────────────────────────────────────── */
+:root[data-ui="lantern"] .side-inbox .cockpit-column-head {
+  display: none;
+}
+:root[data-ui="lantern"] .side-inbox .cockpit-rail,
+:root[data-ui="lantern"] .side-inbox .cockpit-column-scroll {
+  flex: 0 0 auto;
+  overflow: visible;
+}
+:root[data-ui="lantern"] .side-panel-reveal-rail [data-rail-view="inbox"] .sp-view-badge {
+  background: var(--ln-asking);
+  color: var(--ln-ground);
+}
+
 /* ── Pane focus button: the tab bar's Focus button (`PaneLayoutButton`),
    just left of the file-viewer toggle (◫). Lantern leaves that toggle on its
    base rule (projects-tabs.css), so this copies its footprint, surface and

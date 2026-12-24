@@ -42,7 +42,8 @@ export type FilesPanelView =
   | "jobs"
   | "remarks"
   | "todo"
-  | "clis";
+  | "clis"
+  | "inbox";
 
 export interface Settings {
   /** The file's revision (headless owner plan, H1): every write moves it, and

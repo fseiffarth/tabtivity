@@ -11,7 +11,7 @@ import {
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { message } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
-import { startActivityTicks, useActivityStore } from "../../stores/activity";
+import { startActivityTicks } from "../../stores/activity";
 import {
   usePowerStore,
   useQuiesce,
@@ -128,14 +128,13 @@ import { initMachineSync } from "../../lib/remote/machineSync";
 import { installWindowsEvents } from "../../stores/windows";
 import { listenSourceJump, listenTexPdfChannels } from "../embed/fileViewer/sourceJump";
 import { BOX_SCOPE_PREFIX, useBoxesStore } from "../../stores/boxes";
-import { useGitDirtyStore } from "../../stores/gitDirty";
-import { dotFlagColor } from "../../lib/theme/gitColors";
 import { listenSettingsChanged, useSettingsStore } from "../../stores/settings";
 import { ROOT_SCOPE, activeLayoutPersistTarget, useTabsStore } from "../../stores/tabs";
 import { PaneWorkspace, useWorkspaceLayout } from "./paneWorkspace";
 import { SideViewKey } from "../files/SideViewKey";
 import { SidePanelViewBadge, sidePanelBadgeOf, withBadgeWord } from "../files/SidePanelViewBadge";
-import { useSidePanelCounts } from "../../stores/sidePanelCounts";
+import { useRailBadgeInput } from "../files/useRailBadgeInput";
+import { useUiStyle } from "../../hooks/useUiStyle";
 import { useTimerStore } from "../../stores/timer";
 import { flushUsage } from "../../stores/usage";
 import { useReaderSideChatStore } from "../../stores/agents/readerSideChat";
@@ -226,6 +225,7 @@ export function AppShell() {
   // scope — the same table (`sidePanelViews`), so the two never read
   // differently. SLURM is only known once the panel's probe ran; the rail
   // offers Jobs from its last answer.
+  const lantern = useUiStyle() === "lantern";
   const activeSlurm = useHpcJobsStore((s) => (activeId ? s.slurmByProject[activeId] ?? false : false));
   const edgeViews = availableSidePanelViews({
     inBox: scope.startsWith(BOX_SCOPE_PREFIX),
@@ -235,20 +235,10 @@ export function AppShell() {
     slurm: activeSlurm,
     remarks: remarksEnabled,
     todo: devTodo,
+    inbox: lantern,
   });
-  // The Git button's marker on the rail: the colour of the project's next git
-  // step (add, commit, push), from the same reading as the project pill's dot —
-  // kept current by the `.git` watcher, so it shows with the panel closed. A
-  // box or a remote project has no such reading.
-  const railGitFlag = useGitDirtyStore((s) =>
-    activeId && !activeRemote && !scope.startsWith(BOX_SCOPE_PREFIX)
-      ? dotFlagColor(s.byId[activeId]) ?? null
-      : null,
-  );
-  // The other rail badges (`SidePanelViewBadge`): the panel's last known
-  // counts, and Agents' dot while one of the scope's tabs waits on a decision.
-  const railCounts = useSidePanelCounts(scope);
-  const railAgentsDecision = useActivityStore((s) => s.attentionByScope[scope] === "decision");
+  // The rail's badges (`SidePanelViewBadge`), Inbox's count included.
+  const railBadges = useRailBadgeInput(scope, activeId, activeRemote);
   const panelTarget =
     activeId !== null || scope.startsWith(BOX_SCOPE_PREFIX) || (scope === ROOT_SCOPE && !!rootDir);
   const connToast = useProjectsStore((s) => s.connToast);
@@ -1024,6 +1014,7 @@ export function AppShell() {
           <SidePanel
             open={revealPanel}
             railViewSwitcher
+            inbox={lantern}
             overlay={overlay}
             side={panelSide}
             width={panelWidth}
@@ -1089,11 +1080,7 @@ export function AppShell() {
               {edgeViews.map(({ view, labelKey, group, Icon }, index) => {
                 const label = t(labelKey);
                 const active = revealPanel && panelView === view;
-                const badge = sidePanelBadgeOf(view, {
-                  counts: railCounts,
-                  gitFlag: railGitFlag,
-                  agentsDecision: railAgentsDecision,
-                });
+                const badge = sidePanelBadgeOf(view, railBadges);
                 const title = withBadgeWord(t("appShell.showPanelView", { view: label }), badge, t);
                 // A hairline between the project, running and app-wide groups.
                 const gap = index > 0 && edgeViews[index - 1].group !== group;
@@ -1111,7 +1098,7 @@ export function AppShell() {
                       onClick={() => onRailActivate(view)}
                     >
                       <Icon />
-                      <SideViewKey n={index} />
+                      {view !== "inbox" && <SideViewKey n={index - (edgeViews[0].view === "inbox" ? 1 : 0)} />}
                       <SidePanelViewBadge badge={badge} />
                     </button>
                   </Fragment>

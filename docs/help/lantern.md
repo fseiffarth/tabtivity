@@ -54,6 +54,12 @@ finishes again (it still counts); **N hidden** brings them back. With nothing
 waiting the row folds to "Nothing waits on you." When an agent starts asking
 while its tab is on screen, its lamp flies into the new card.
 
+## The Inbox
+
+The **Inbox** view is the first icon on the side panel's rail, with the same
+number on it. It is app-wide: the cockpit's whole Needs you list, over every
+project. It has no number key; the other views keep theirs.
+
 ## Threads
 
 A thin line under the tab strip joining the lamps of two agent tabs of the
