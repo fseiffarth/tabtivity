@@ -103,6 +103,12 @@ before it leaves the app. The **Tide** pill at the end of the Inbox names the
 time and what comes next; tap it for a slider through past turns, scheduled
 prompts, meetings and due to-dos, then **Go there** or **Back to now**.
 
+A project's screen has four tabs: **Agents**, **Files** (search, the file
+browser, what agents sent you), **Git** (branch, worktrees and branches, plus the
+Board) and **Markups**. **New agent** and **Shell** stay at the bottom: a tap on
+New agent starts your default agent, a hold lists every choice. A tab card's ⋯
+groups its rows under **This chat**, **This tab** and **End**.
+
 In an agent's chat the header switches between **Chat** and **Terminal**, with
 ⋯ for the view menu's other rows. While another agent is asking or working, a row
 of named lamps stands under the header: a tap switches chat, and the ringed lamp

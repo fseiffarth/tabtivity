@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { goBack } from "../backStack";
 import { FileImageIcon } from "../../../src/components/common/icons/Icon";
-import { ArchiveIcon, BranchIcon, ChevronLeftIcon, ClockIcon, DiffIcon, ListIcon, PlusIcon, SearchIcon, SidebarIcon, UndoIcon, WindowIcon } from "../glyphs";
+import { ArchiveIcon, BranchIcon, ChevronLeftIcon, ClockIcon, DiffIcon, PageIcon, FolderIcon, ListIcon, PlusIcon, SearchIcon, SidebarIcon, UndoIcon, WindowIcon } from "../glyphs";
 import { AGENT_SORTS, DEFAULT_AGENT_SORT, isAgentSort, sortAgentTabs, type AgentSort } from "../../../shared/agentSort";
 import { DivergedSheet } from "./DivergedSheet";
 import { BoardSheet } from "./BoardSheet";
@@ -52,6 +52,8 @@ import type { SubagentStep } from "../terminal/subagents";
 import { startVisiblePoll } from "../visiblePoll";
 import { rememberDetail, rememberedDetail } from "../screenCache";
 import { useTier } from "../useTier";
+import { usePhoneLantern } from "../components/lantern/phoneLantern";
+import { groupTabRows, ProjectFoot, ProjectLink, ProjectTabBar, rememberedProjectTab, rememberProjectTab, type ProjectTab } from "../components/lantern/ProjectTabs";
 
 /** The orders this list offers, in the words this screen can use for them. The
  * cross-project Agents list calls `native` "Status", because there the arrival
@@ -175,6 +177,12 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
   const split = tier === "split";
   const splitRef = useRef(split);
   splitRef.current = split;
+  const { lantern } = usePhoneLantern();
+  /** Lantern on a phone: Agents, Files, Git and Markups are tabs here, and
+   * New agent and Shell stand in a fixed foot. */
+  const tabbed = lantern && !tablet;
+  const [pickedTab, setPickedTab] = useState<ProjectTab>(() => rememberedProjectTab(id));
+  const pickTab = (next: ProjectTab) => { rememberProjectTab(id, next); setPickedTab(next); };
   /** What the screen shows, starting from what it showed when the reader
    *  last left it (`screenCache.ts`): coming back from a tab drew the skeleton
    *  for a whole desktop round trip. The poll's first read follows at once. */
@@ -863,6 +871,16 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
     <strong>{t("mobile.markups.all")}</strong><small>{markupRows.length}</small>
   </button>;
   const acting = markupActing ? markupRows.find((row) => row.id === markupActing) : undefined;
+  const filesTabOffered = filesOffered || hostFilesOffered || filesSwitchedOff || outbox.length > 0 || shownFileTabs.length > 0;
+  const projectTabs: { id: ProjectTab; label: string; count?: number }[] = [
+    { id: "agents", label: t("mobile.project.sectionAgents"), count: tabs.length },
+    ...(filesTabOffered ? [{ id: "files" as const, label: t("mobile.project.sectionFiles") }] : []),
+    ...(gitOffered || divergedOffered ? [{ id: "git" as const, label: t("mobile.gitSheet.menu") }] : []),
+    ...(markupsOn ? [{ id: "markups" as const, label: t("mobile.markups.title"), count: markupRows.length }] : []),
+  ];
+  /** The tab on screen: Agents while the picked one is not offered. */
+  const shownTab: ProjectTab = tabbed && projectTabs.some((tab) => tab.id === pickedTab) ? pickedTab : "agents";
+  const onAgents = shownTab === "agents";
   return <main className="screen project-screen" ref={screenRef} data-steer-pane={tier === "split" ? "detail" : undefined}>
     {/* One dense row, shaped like an agent tab's header: chevron, the name
         (ellipsized) with the order it sorts by under it, then the drawer's ☰
@@ -959,6 +977,7 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
         {isUntested("mobile.project.sortMenu") && <p className="project-menu-note"><span className="untested">{t("mobile.newTab.untested")}</span></p>}
       </div>
     </div>}
+    {tabbed && detail && <ProjectTabBar tabs={projectTabs} active={shownTab} onPick={pickTab} />}
     {boardOpen && detail && <BoardSheet projectId={id} label={detail.project.label} onClose={() => setBoardOpen(false)} />}
     {gitOpen && detail && <GitSheet projectId={id} label={detail.project.label} onClose={() => setGitOpen(false)} />}
     {divergedOpen && detail && <DivergedSheet projectId={id} label={detail.project.label} onClose={() => setDivergedOpen(false)} onChanged={() => void load()} />}
@@ -998,7 +1017,7 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
     {detail?.project.status === "inactive" && <div className="project-activate"><button className="primary" disabled={activating} onClick={() => void activate()}>{t("mobile.project.activate")}</button></div>}
     {/* No tabs: say so once and point at the ＋ below, rather than drawing a
         second button that does the same. */}
-    {detail && tabs.length === 0 && shownFileTabs.length === 0 && markupRows.length === 0 && <div className="project-empty">
+    {onAgents && detail && tabs.length === 0 && (tabbed || (shownFileTabs.length === 0 && markupRows.length === 0)) && <div className="project-empty">
       <span className="project-empty-glyph" aria-hidden="true"><WindowIcon size="1em" /></span>
       <strong>{t("mobile.project.emptyTitle")}</strong>
       <p>{t(!fabOffered ? "mobile.project.emptyHintNone" : !creates ? (tablet ? "mobile.project.tabletEmptyHintFiles" : "mobile.project.emptyHintFiles") : createVerdict === "agents" ? (tablet ? "mobile.project.tabletEmptyHintAgents" : "mobile.project.emptyHintAgents") : tablet ? "mobile.project.tabletEmptyHint" : "mobile.project.emptyHint")}</p>
@@ -1006,7 +1025,31 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
     {/* A deck the desktop is presenting: its Clicker, above the lists (nothing
         when none runs). */}
     <PresentingCard projectId={id} enabled={!!detail && !assistantScope && !viewerUp} />
-    {tablet
+    {shownTab === "files" && <>
+      <section className="project-foot ln-project-links">
+        {(filesOffered || hostFilesOffered) && <ProjectLink icon={<SearchIcon size="1em" />} label={t("mobile.files.search")} onClick={() => { setFilesSearch(true); setDrawerOpen(true); }} />}
+        {(filesOffered || hostFilesOffered || filesSwitchedOff) && <ProjectLink icon={<FolderIcon size="1em" />} label={t("mobile.files.library.open")} onClick={() => { setFilesSearch(false); setDrawerOpen(true); }} />}
+        {outbox.length > 0 && <ProjectLink icon={<FileImageIcon />} label={t("mobile.outbox.region")} count={outbox.length} onClick={() => setGalleryOpen(true)} />}
+      </section>
+      {shownFileTabs.length > 0 && <section className="cards">{fileCards}</section>}
+    </>}
+    {shownTab === "git" && <>
+      {gitOffered && detail && <GitSheet inline projectId={id} label={detail.project.label} onClose={() => pickTab("agents")} />}
+      <section className="project-foot ln-project-links">
+        {gitOffered && <ProjectLink icon={<ListIcon size="1em" />} label={t("mobile.board.menu")} onClick={() => setBoardOpen(true)} />}
+        {divergedOffered && <ProjectLink icon={<DiffIcon size="1em" />} label={t("mobile.diverged.menu")} count={detail?.diverged_count ?? undefined} onClick={() => setDivergedOpen(true)} />}
+      </section>
+    </>}
+    {shownTab === "markups" && <>
+      {markupRows.length === 0
+        ? <p className="project-hint">{t("mobile.markups.empty")}</p>
+        : <section className="cards">{markupRows.map((summary) => <MarkupCard key={summary.id} projectId={id} summary={summary} tabs={markups.tabs}
+          onOpen={setMarkupOpen} onActions={() => setMarkupActing(summary.id)} />)}</section>}
+      <section className="project-foot ln-project-links">
+        <ProjectLink icon={<PageIcon size="1em" />} label={t("mobile.markups.all")} onClick={() => setMarkupsOpen(true)} />
+      </section>
+    </>}
+    {!onAgents ? null : tablet
       ? <section className="cards project-sections">
         {/* A tablet's two sections, each with its headline and count: the
             agents' cards (the order a drag arranges, in the desktop's own tab
@@ -1028,16 +1071,16 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
         {agentCards}
         {/* The project's open markups, the most urgent first (the sheet has
             them all). */}
-        {markupCards}
-        {markupRows.length > STRIP_ROWS && markupsAll}
+        {!tabbed && markupCards}
+        {!tabbed && markupRows.length > STRIP_ROWS && markupsAll}
         {/* The PDFs opened from the file drawer, after the sessions: the phone's
             own cards, so the desktop opens nothing and ✕ only forgets one. The
             drawer's switch gates them, as it gates the files they read. */}
-        {fileCards}
+        {!tabbed && fileCards}
       </section>}
     {/* The list's gestures, said once under it in one muted line: gone for
         good once dismissed, and each half once its gesture has been used. */}
-    {(showReorderHint || showSwipeHint) && <p className="project-hint">
+    {onAgents && (showReorderHint || showSwipeHint) && <p className="project-hint">
       <span>
         {showReorderHint && <><GripHint text={t("mobile.project.reorderHint")} /> {isUntested("mobile.project.reorder") && <span className="untested">{t("mobile.newTab.untested")}</span>} </>}
         {showSwipeHint && <>{t("mobile.project.swipeCloseHint")}{isUntested("mobile.project.swipeClose") && <span className="untested">{t("mobile.newTab.untested")}</span>} </>}
@@ -1045,7 +1088,7 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
       </span>
       <button onClick={() => { if (showReorderHint) dropHint("reorder"); if (showSwipeHint) dropHint("swipe"); }} aria-label={t("mobile.project.hintDismiss")} title={t("mobile.project.hintDismiss")}><span aria-hidden="true">×</span></button>
     </p>}
-    {(!tablet || closedRows.length > 0 || archivedRows.length > 0) && <div className="project-foot">
+    {onAgents && (!tablet || closedRows.length > 0 || archivedRows.length > 0) && <div className="project-foot">
       {/* Agent tabs closed on either surface, newest first, folded under one
           row: a tap reopens one on the desktop, resuming its conversation,
           and its card comes back. */}
@@ -1096,7 +1139,15 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
         the phone needs only this host, and the sheet holds its create buttons
         instead — the notice above says why. On a host with no tmux it stays
         for that file row alone, and is named after it. */}
-    {fabOffered && !tablet && <button
+    {tabbed && fabOffered && <ProjectFoot
+      label={t(creates ? "lantern.phone.project.newAgent" : "mobile.projectInbox.send")}
+      disabled={!detail}
+      press={{ ...fabPress, "aria-haspopup": "dialog", "aria-expanded": newTabOpen, "aria-busy": creating, title: quickTitle }}
+      onShell={creates && !remoteOnly && detail?.shells === true && createVerdict === "all"
+        ? () => { if (!creating) void create("shell", undefined, undefined, quickPlace ? { place: quickPlace.id } : undefined); }
+        : undefined}
+    />}
+    {fabOffered && !tablet && !tabbed && <button
       className="primary fab fab-round"
       data-steer-act="new"
       disabled={!detail}
@@ -1113,9 +1164,9 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
       waiting=""
       busy={false}
       onClose={() => setMoreTab(null)}
-      options={tabActions(moreTab, schedulesOffered(moreTab, terminalsOffered, detail?.desktop_available), detail?.desktop_available === true).map((action) => tabActionOption(moreTab, action, t(TAB_ACTION_LABEL[action])))}
+      options={((rows) => lantern ? groupTabRows(rows, t) : rows)(tabActions(moreTab, schedulesOffered(moreTab, terminalsOffered, detail?.desktop_available), detail?.desktop_available === true).map((action) => tabActionOption(moreTab, action, t(TAB_ACTION_LABEL[action]))))}
       onPick={(key) => { const action = tabActions(moreTab, schedulesOffered(moreTab, terminalsOffered, detail?.desktop_available), detail?.desktop_available === true).find((row) => row === key); if (action) runAction(moreTab, action); }}
-    >{isUntested("mobile.project.cardMenu") && <p className="sheet-note"><span className="untested">{t("mobile.newTab.untested")}</span></p>}</OptionSheet>}
+    >{(isUntested("mobile.project.cardMenu") || (lantern && isUntested("lantern.phone.tabSheet"))) && <p className="sheet-note"><span className="untested">{t("mobile.newTab.untested")}</span></p>}</OptionSheet>}
     {newTabOpen && detail && <NewTabSheet
       projectId={id}
       agents={detail.agents}

@@ -14950,6 +14950,12 @@ export const dict: Dict = {
   // lantern.phone: the phone's Lantern keys (step C) go below this line.
   "lantern.phone.lampLabel": "{agent}, {label}, {state}",
   "lantern.phone.strip.region": "Agenti che chiedono o lavorano",
+  "lantern.phone.project.tabs": "Sezioni del progetto",
+  "lantern.phone.project.newAgent": "Nuovo agente",
+  "lantern.phone.project.shell": "Shell",
+  "lantern.phone.tabSheet.chat": "Questa chat",
+  "lantern.phone.tabSheet.tab": "Questa scheda",
+  "lantern.phone.tabSheet.end": "Chiudi",
   "lantern.phone.quay.region": "In attesa di te",
   "lantern.phone.quay.waiting": "{count} in attesa",
   "lantern.phone.quay.empty": "Niente ti aspetta.",

@@ -216,3 +216,84 @@
     display: none;
   }
 }
+
+/* ── The project screen's tabs and foot (components/lantern/ProjectTabs.tsx) */
+:root[data-ui="lantern"] .ln-project-tabs {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 12px;
+}
+:root[data-ui="lantern"] .ln-project-tabs > [role="tablist"] {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  overflow-x: auto;
+  border-radius: var(--ln-r-md);
+  background: var(--ln-surface-1);
+  scrollbar-width: none;
+}
+:root[data-ui="lantern"] .ln-project-tabs [role="tab"] {
+  flex: 1 0 auto;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--ln-r-sm);
+  background: transparent;
+  color: var(--ln-text-2);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+:root[data-ui="lantern"] .ln-project-tabs [role="tab"][aria-selected="true"] {
+  background: var(--ln-surface-3);
+  color: var(--ln-text-1);
+}
+:root[data-ui="lantern"] .ln-project-tabs [role="tab"] > span {
+  margin-left: 4px;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+:root[data-ui="lantern"] .ln-project-links {
+  margin-top: var(--sp-3);
+}
+:root[data-ui="lantern"] .ln-project-links:empty {
+  display: none;
+}
+:root[data-ui="lantern"] .ln-git-inline .mobile-schedule-actions {
+  margin-top: var(--sp-3);
+}
+:root[data-ui="lantern"] .project-screen:has(> .ln-project-foot) {
+  padding-bottom: calc(160px + env(safe-area-inset-bottom));
+}
+:root[data-ui="lantern"] .ln-project-foot {
+  position: fixed;
+  right: 0;
+  bottom: calc(64px + max(6px, env(safe-area-inset-bottom)));
+  left: 0;
+  z-index: 8;
+  display: flex;
+  gap: 8px;
+  padding: 8px max(16px, calc((100vw - var(--screen-measure)) / 2));
+  border-top: 1px solid var(--ln-hairline);
+  background: var(--ln-ground);
+}
+:root[data-ui="lantern"] .ln-project-foot > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 46px;
+  border-radius: var(--ln-r-sm);
+  font-size: 0.9375rem;
+  font-weight: 650;
+}
+:root[data-ui="lantern"] .ln-project-foot > .ln-project-new {
+  flex: 1 1 auto;
+}
+:root[data-ui="lantern"] .ln-project-foot > .ln-project-shell {
+  flex: 0 0 auto;
+  padding: 0 18px;
+  border: 1px solid var(--ln-line);
+  background: var(--ln-surface-2);
+  color: var(--ln-text-1);
+}

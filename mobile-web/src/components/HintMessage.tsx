@@ -61,7 +61,7 @@ export type HintKey = keyof typeof HINTS;
 
 /** Select controls locally so a background screen cannot receive the pointer. */
 const TARGETS: Partial<Record<HintKey, string>> = {
-  agentHold: ".fab", agentDefault: ".new-tab-default", projectFiles: '[data-phone-hint="menu"]',
+  agentHold: ".fab, .ln-project-new", agentDefault: ".new-tab-default", projectFiles: '[data-phone-hint="menu"]',
   composerAttach: ".composer-add", composerKeys: ".composer-keys",
   composerPlanGoal: ".composer-segment", composerClear: ".composer-tool",
   composerCommit: ".composer-commit", composerMic: ".composer-dictate",
