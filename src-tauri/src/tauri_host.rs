@@ -56,7 +56,7 @@ pub fn install(app: &AppHandle, state: CoreState) -> CoreCtx {
 }
 
 /// The system context (caller `System`) for code that holds an `AppHandle`:
-/// `lib.rs` hooks, and commands not yet converted that call into converted
+/// the `desktop/` hooks, and commands not yet converted that call into converted
 /// services. Panics before [`install`] ran, like any `State` read would.
 #[cfg(feature = "desktop")]
 pub fn system_ctx(app: &AppHandle) -> CoreCtx {
@@ -99,6 +99,12 @@ pub const CONVERTED_COMMAND_FILES: &[&str] = &[
     "agent_prompts.rs",
     "agent_tasks.rs",
     "agents.rs",
+    "agents/logins.rs",
+    "agents/probes.rs",
+    "agents/tab_sessions.rs",
+    "agents/usage.rs",
+    "agents/versions.rs",
+    "agents/warmup.rs",
     "app_update.rs",
     "boxes.rs",
     "brand_migration.rs",
@@ -130,8 +136,18 @@ pub const CONVERTED_COMMAND_FILES: &[&str] = &[
     "net_usage.rs",
     "network.rs",
     "ollama.rs",
+    "ollama/completion.rs",
+    "ollama/gpu.rs",
+    "ollama/loads.rs",
+    "ollama/local_agents.rs",
+    "ollama/pulls.rs",
+    "ollama/registry.rs",
+    "ollama/server.rs",
+    "ollama/service_settings.rs",
+    "ollama/updates.rs",
     "openvpn.rs",
     "os_clock.rs",
+    "pdf_clip.rs",
     "pdf_markup.rs",
     "power.rs",
     "project_runtime.rs",

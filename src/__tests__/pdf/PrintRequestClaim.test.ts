@@ -10,12 +10,18 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { invoke, layout, printNative } = vi.hoisted(() => ({
+const { invoke, layout, printNative, server } = vi.hoisted(() => ({
+  /** A server's browser client, or the window. */
+  server: { on: false },
   invoke: vi.fn(),
   layout: vi.fn(),
   printNative: vi.fn(),
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
+vi.mock("../../lib/transport/linkState", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/transport/linkState")>()),
+  isServerClient: () => server.on,
+}));
 vi.mock("../../lib/viewers/pdfLoad", () => ({
   loadPdf: async () => ({ numPages: 1, loadingTask: { destroy: async () => {} } }),
 }));
@@ -131,6 +137,20 @@ async function openReview() {
 const failureText = () => document.querySelector(".print-progress-text")?.textContent ?? "";
 
 describe("Approve & print claims first", () => {
+  it("in a server's browser claims, then prints through the browser, never the native path", async () => {
+    server.on = true;
+    try {
+      const { approve } = await openReview();
+      approve.click();
+      await flush();
+      expect(steps[0]).toBe("claim");
+      expect(layout).not.toHaveBeenCalled();
+      expect(printNative).not.toHaveBeenCalled();
+    } finally {
+      server.on = false;
+    }
+  });
+
   it("prints nothing for a request withdrawn before the click", async () => {
     const { approve } = await openReview();
     expect(withdraw()).toBe(true);

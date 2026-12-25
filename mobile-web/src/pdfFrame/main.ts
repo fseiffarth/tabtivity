@@ -21,6 +21,9 @@
  * request that answers a file: the blacked-out copy, written here by pdf-lib.
  */
 
+// First: what pdf.js needs on an older phone browser (stream iteration for the
+// page text among it), in place before it is called.
+import "../../../src/lib/viewers/pdfPolyfills";
 import * as worker from "pdfjs-dist/legacy/build/pdf.worker.mjs";
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy } from "pdfjs-dist";

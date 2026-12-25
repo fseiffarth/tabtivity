@@ -237,7 +237,7 @@ new subsystem.
   `git_push_mcp.rs:267`, `help_mcp.rs:438`, `mail_contacts.rs:53`,
   `root_mcp_mail.rs:519`, `sheet_reader.rs:558`, `web_lane.rs:314,326`,
   `voice/ssip.rs:40`, `server/share.rs:809`, `mobile_control/git_overview.rs:109`,
-  `mobile_control/headless.rs:63`) → `str::floor_char_boundary`.
+  `mobile_control/headless/calendar.rs` `bounded`) → `str::floor_char_boundary`.
 - Time: `storage.rs:700` vs `lib.rs:119` `iso_now` (`+00:00` vs `Z` — pick the
   one persisted files already carry, check round-trip), hand calendar maths
   (`storage.rs:707`, `commands/screenshot.rs:297`, `services/mail_ai.rs:518`,
@@ -370,6 +370,26 @@ new subsystem.
   parts → `stores/tabs/`; `FileTree()` hooks; mobile `Terminal.tsx` hooks;
   `services/launch_prep.rs:705 prepare`; `git_peer.rs` apply loops;
   `pty_bridge.rs:833 attach`; `sync_auto.rs:530 reconcile_pass`.
+- S7b Size burn-down (`docs/structure_budget_plan.md` step 2), counted on
+  2026-12-23: the 15 oversize files with the most commits in 30 days
+  (commits / lines). Left out: `src-tauri/src/lib.rs` (the burn-down's own
+  first item) and the files with a plan of their own. Pure moves, one file
+  per implementer, one cut per commit.
+  1. `src/components/terminal/TerminalReaderView.tsx` 68 / 4,330
+  2. `mobile-web/src/screens/Terminal.tsx` 54 / 3,899
+  3. `src-tauri/src/services/mobile_control/host.rs` 37 / 10,704
+  4. `mobile-web/src/api.ts` 36 / 2,815
+  5. `src-tauri/src/commands/agents.rs` 35 / 4,017
+  6. `src/types/index.ts` 32 / 2,623
+  7. `src/components/terminal/TerminalView.tsx` 27 / 3,068
+  8. `src/components/layout/AppShell.tsx` 27 / 1,688
+  9. `src-tauri/src/services/agent/agent_transcript.rs` 24 / 3,624
+  10. `src/components/mobile/MobileBridgeHost.tsx` 22 / 3,745
+  11. `src-tauri/src/commands/ollama.rs` 21 / 5,046
+  12. `src-tauri/src/services/mobile_control/headless.rs` 21 / 3,159
+  13. `src/components/embed/deck/DeckView.tsx` 21 / 2,603
+  14. `src/components/files/ProjectFilesView.tsx` 20 / 3,525
+  15. `mobile-web/src/components/MarkupView.tsx` 19 / 3,822
 - S8 Folders: `components/projects` remote half → `components/remote/`;
   `components/common`/`layout` singleton hosts → `components/hosts/`,
   feature dialogs to their features; `src/lib` and `mobile-web/src` loose

@@ -2755,13 +2755,14 @@ async fn an_assistant_chat_is_started_by_the_owner_from_an_opaque_launch() {
     assert_eq!(detail["files"], false);
     leaks(&body);
 
-    // The gate re-checked at the point of use: a catalog a few seconds old
-    // still lists the scope, but the create is refused once the switch is off.
+    // The gate re-checked at the point of use: a catalog read just before the
+    // switch still lists the scope, but the create is refused once it is off.
     std::fs::write(
         host.state.config.state_dir.join("settings.json"),
         json!({ "assistant": true, crate::brand::MOBILE_HOST_KEY: { "enabled": true, "assistant_access": false } }).to_string(),
     )
     .expect("switch off");
+    host.state.catalog.lock().unwrap().overlook_changes(&host.state.config.state_dir);
     let (status, _, body) = host
         .send(post(json!({ "project_id": project_id, "kind": "agent", "assistant": claude, "idempotency_key": "s5a-late-0123456789abcdef" })))
         .await;
@@ -6037,6 +6038,46 @@ async fn the_file_search_answers_sealed_rows_and_trails_while_the_drawer_is_on()
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
+/// A tab is found by its name, by the session id it was launched with and by
+/// the one its CLI is in now, in one project or in all; no id crosses back.
+#[tokio::test]
+async fn the_tab_search_finds_names_and_session_ids_and_answers_no_id() {
+    let host = Fixture::with_project();
+    let state_dir = host.state.config.state_dir.clone();
+    let (uid, live) = ("11111111-2222-4333-8444-555555555555", "aaaabbbb-2222-4333-8444-555555555555");
+    let layout = state_dir.join("sessions").join(RAW_PROJECT).join("terminals.json");
+    let saved = std::fs::read_to_string(&layout).unwrap().replace("9d0f-session", uid).replace("\"Claude\"", "\"UI work\"");
+    std::fs::write(&layout, saved).unwrap();
+    std::fs::create_dir_all(state_dir.join("live_sessions")).unwrap();
+    std::fs::write(state_dir.join("live_sessions").join(uid), live).unwrap();
+    let cookie = host.pair_device(&signing_key(36)).await.0;
+    let (_, _, body) = host.send(get_as("/api/v1/projects?view=search&q=aurora", &cookie)).await;
+    let project_id = json(&body)["projects"][0]["id"].as_str().expect("opaque project id").to_string();
+
+    for (q, matched) in [("work%20UI", "label"), ("11111111", "session"), (live, "session"), ("AAAABBBB-2222", "session")] {
+        let (status, _, body) = host.send(get_as(&format!("/api/v1/tabs/search?q={q}"), &cookie)).await;
+        assert_eq!(status, StatusCode::OK, "answered: {body}");
+        let found = json(&body);
+        assert_eq!(found["tabs"].as_array().map(Vec::len), Some(1), "{q}: {body}");
+        assert_eq!((&found["tabs"][0]["label"], &found["tabs"][0]["matched"]), (&json!("UI work"), &json!(matched)), "{q}");
+        assert_eq!((&found["tabs"][0]["project_id"], &found["tabs"][0]["project_label"]), (&json!(project_id), &json!("Aurora")));
+        assert!(!body.contains(uid) && !body.contains(live) && !body.contains(RAW_PROJECT), "{body}");
+    }
+    // Too short for an id, an id's middle, nothing typed.
+    for q in ["1111111", "2222-4333", "", "%20"] {
+        let (_, _, body) = host.send(get_as(&format!("/api/v1/tabs/search?q={q}"), &cookie)).await;
+        assert_eq!(json(&body)["tabs"], json!([]), "{q}");
+    }
+    let (_, _, body) = host.send(get_as(&format!("/api/v1/tabs/search?q=ui&project={project_id}"), &cookie)).await;
+    assert_eq!(json(&body)["tabs"].as_array().map(Vec::len), Some(1), "{body}");
+    let (_, _, body) = host.send(get_as("/api/v1/tabs/search?q=ui&project=another", &cookie)).await;
+    assert_eq!(json(&body)["tabs"], json!([]));
+    let (status, _, _) = host.send(get_as(&format!("/api/v1/tabs/search?q={}", "x".repeat(81)), &cookie)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _, _) = host.send(get_as("/api/v1/tabs/search?q=ui", "not-a-session")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
 /// The Diverged list: offered for a remote project with a mirror, read through
 /// the window behind the files switch, acted on only behind `project_sync` too.
 /// What crosses is project-relative text and sealed tokens; a hidden name is
@@ -6309,6 +6350,9 @@ async fn a_destructive_resolve_needs_the_receipt_of_a_preview_of_exactly_that() 
     assert_eq!(code(answer(host.send(post("resolve", json!({ "op": "delete_host", "files": [a], "token": delete_a_token }))).await)), (StatusCode::CONFLICT, json!("preview_stale")));
     *forced.lock().unwrap() = window_says("sync_off");
     assert_eq!(code(answer(host.send(post("resolve", json!({ "op": "forget", "files": [a] }))).await)), (StatusCode::FORBIDDEN, json!("sync_off")));
+    // Switched off for the phone since this host's last look at the projects.
+    *forced.lock().unwrap() = window_says("project_ineligible");
+    assert_eq!(code(answer(host.send(post("resolve", json!({ "op": "forget", "files": [a] }))).await)), (StatusCode::BAD_REQUEST, json!("project_ineligible")));
     *forced.lock().unwrap() = window_says("something with /srv/aurora in it");
     let (status, other) = answer(host.send(post("resolve", json!({ "op": "forget", "files": [a] }))).await);
     assert_eq!((status, other["error"].clone()), (StatusCode::CONFLICT, json!("sync_failed")));
@@ -7243,7 +7287,7 @@ async fn markup_questions_cross_as_leaf_names_and_answers_as_indices() {
     ] });
     let desktop = tokio::spawn(async move {
         let mut answered = 0;
-        while answered < 6 {
+        while answered < 9 {
             let (mut stream, _) = listener.accept().await.expect("accept");
             // A reachability probe connects and sends nothing.
             let Ok(request) = admin::read_frame::<DesktopRequest>(&mut stream).await else {
@@ -7251,7 +7295,7 @@ async fn markup_questions_cross_as_leaf_names_and_answers_as_indices() {
             };
             let response: DesktopResponse = match &request {
                 DesktopRequest::MarkupAsks { .. } => serde_json::from_value(json!({ "status": "markup_asks", "projects": window_asks })).expect("asks"),
-                DesktopRequest::MarkupAnswer { .. } if answered == 3 => DesktopResponse::Error { code: "superseded".into(), message: "replaced".into() },
+                DesktopRequest::MarkupAnswer { .. } if answered == 5 => DesktopResponse::Error { code: "superseded".into(), message: "replaced".into() },
                 DesktopRequest::MarkupAnswer { .. } | DesktopRequest::MarkupDismiss { .. } => DesktopResponse::Seen,
                 other => panic!("unexpected request {other:?}"),
             };
@@ -7319,11 +7363,13 @@ async fn markup_questions_cross_as_leaf_names_and_answers_as_indices() {
     assert_eq!(project_ids, &[RAW_PROJECT.to_string()]);
     assert_eq!(markup_id.as_deref(), Some(handle.as_str()), "the view's file goes as its markup's handle");
     assert!(matches!(&seen[1], DesktopRequest::MarkupAsks { markup_id: None, .. }));
-    let DesktopRequest::MarkupAnswer { ask_id, answers, .. } = &seen[2] else { panic!("{:?}", seen[2]) };
+    // Each answer and dismissal is held to the tab's own asks first.
+    assert!(matches!((&seen[2], &seen[4], &seen[6]), (DesktopRequest::MarkupAsks { .. }, DesktopRequest::MarkupAsks { .. }, DesktopRequest::MarkupAsks { .. })));
+    let DesktopRequest::MarkupAnswer { ask_id, answers, .. } = &seen[3] else { panic!("{:?}", seen[3]) };
     assert_eq!(ask_id, ask);
     assert_eq!(answers[1].options, vec![0, 2]);
     assert_eq!(answers[1].other.as_deref(), Some("both"));
-    assert!(matches!(&seen[4], DesktopRequest::MarkupDismiss { .. }));
+    assert!(matches!(&seen[7], DesktopRequest::MarkupDismiss { .. }));
 }
 
 /// A server daemon has no window: it serves the markup lane itself, so
@@ -7420,6 +7466,351 @@ async fn a_server_daemon_answers_markup_from_its_own_asks() {
     let dismiss = DesktopRequest::MarkupDismiss { request_id: rid(), project_id: RAW_PROJECT.into(), tmux_session: tab.tmux_name.clone(), ask_id: "ask-00".into() };
     let none = markup_call(&state, dismiss, &tab).await.expect_err("no target");
     assert_eq!(refused_code(&none), "tab_not_found");
+}
+
+/// With no window to check it, a server daemon holds a dismissal to the tab
+/// that asked, as it holds an answer: another tab's question (one the phone
+/// may not even list) is `gone` and stays open; its own tab closes it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_server_daemon_dismisses_a_markup_question_through_its_own_tab_only() {
+    let host = Fixture::with_project();
+    let cookie = host.pair_device(&signing_key(75)).await.0;
+    let (_, tab_id) = project_and_tab(&host, &cookie).await;
+    let tab_of = |target: &str| {
+        let mut tab = catalog_unfiltered(&host.state).expect("catalog").tab(&tab_id).expect("the tab").1.clone();
+        tab.schedule_target_id = Some(target.into());
+        tab
+    };
+    let (named, asking) = (tab_of("t-server-named"), tab_of("t-server-asking"));
+    std::fs::write(host.root.join("draft.pdf"), b"%PDF-1.4\n%%EOF\n").unwrap();
+    let questions = json!([{ "question": "Which word?", "options": [{ "label": "lead" }, { "label": "lede" }] }]);
+    let ask = crate::services::markup_mcp::test_open_ask("server-other-tab", RAW_PROJECT, "t-server-asking", &host.state.config.state_dir, &host.root, "draft.pdf", questions);
+    let mut state = host.state.clone();
+    state.web = state.web.behind_gateway(web_client::ServerLink {
+        public_host: "server.example".into(),
+        content_origin: None,
+        auth: state.auth.clone(),
+    });
+    let open = || crate::services::markup_mcp::list_project(RAW_PROJECT).iter().any(|a| a.id == ask);
+    let answer = DesktopRequest::MarkupAnswer {
+        request_id: "r".into(),
+        project_id: RAW_PROJECT.into(),
+        tmux_session: named.tmux_name.clone(),
+        ask_id: ask.clone(),
+        answers: vec![super::super::protocol::MobileMarkupAnswer { options: vec![1], other: None }],
+        device_id: Some("phone-1".into()),
+    };
+    let dismiss = DesktopRequest::MarkupDismiss { request_id: "r".into(), project_id: RAW_PROJECT.into(), tmux_session: named.tmux_name.clone(), ask_id: ask.clone() };
+    for request in [answer, dismiss.clone()] {
+        let refused = markup_call(&state, request, &named).await.expect_err("another tab's question");
+        assert_eq!((refused.0, refused_code(&refused)), (StatusCode::CONFLICT, "gone".to_string()));
+        assert!(open(), "the question stays open for its own tab");
+    }
+    assert!(matches!(markup_call(&state, dismiss.clone(), &asking).await, Ok(DesktopResponse::Seen)));
+    assert!(!open(), "its own tab closed it");
+    assert!(matches!(markup_call(&state, dismiss, &named).await, Ok(DesktopResponse::Seen)), "a closed question is dismissed already");
+}
+
+/// The tab-scoped answer and dismiss routes take a question of the tab in the
+/// URL only, whichever process holds it: another tab's is `409 gone` before
+/// the window is asked to act (an older window does not check), or with no
+/// window at all, and it stays open.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_tab_routes_take_that_tabs_own_markup_questions_only() {
+    let host = Fixture::with_project();
+    bind_schedule_target_as(&host, "tgt-own-questions");
+    let cookie = host.pair_device(&signing_key(76)).await.0;
+    let (_, tab_id) = project_and_tab(&host, &cookie).await;
+    std::fs::write(host.root.join("draft.pdf"), b"%PDF-1.4\n%%EOF\n").unwrap();
+    let questions = json!([{ "question": "Which word?", "options": [{ "label": "lead" }, { "label": "lede" }] }]);
+    let theirs = crate::services::markup_mcp::test_open_ask("routes-other-tab", RAW_PROJECT, "tgt-other-questions", &host.state.config.state_dir, &host.root, "draft.pdf", questions);
+    let post = |verb: &str, ask: &str| {
+        let body = if verb == "answer" { json!({ "ask_id": ask, "answers": [{ "options": [1] }] }) } else { json!({ "ask_id": ask }) };
+        request_as("POST", &format!("/api/v1/tabs/{tab_id}/markup/{verb}"), &cookie, Some(body))
+    };
+    let still_open = || crate::services::markup_mcp::list_project(RAW_PROJECT).iter().any(|a| a.id == theirs);
+    for verb in ["answer", "dismiss"] {
+        let (status, _, body) = host.send(post(verb, &theirs)).await;
+        assert_eq!((status, json(&body)["error"].clone()), (StatusCode::CONFLICT, json!("gone")), "no window, {verb}: {body}");
+        assert!(still_open(), "{verb}");
+    }
+
+    // A window that acts on whatever it is sent, and holds two questions.
+    let (window_theirs, window_own) = ("ask-00000000000000bb", "ask-00000000000000cc");
+    let listener = tokio::net::UnixListener::bind(host.state.config.control_dir.join("desktop-control.sock")).expect("bind");
+    let acted: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = acted.clone();
+    let desktop = tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let Ok(request) = admin::read_frame::<DesktopRequest>(&mut stream).await else { continue };
+            let response = match request {
+                DesktopRequest::MarkupAsks { .. } => serde_json::from_value(json!({ "status": "markup_asks", "projects": { RAW_PROJECT: [
+                    { "id": window_theirs, "markup": "mk-0123abcd", "createdAt": "x", "asker": { "scheduleTargetId": "tgt-other-questions-too" }, "questions": [] },
+                    { "id": window_own, "markup": "mk-0123abcd", "createdAt": "x", "asker": { "scheduleTargetId": "tgt-own-questions" }, "questions": [] },
+                ] } }))
+                .expect("asks"),
+                DesktopRequest::MarkupAnswer { ask_id, .. } | DesktopRequest::MarkupDismiss { ask_id, .. } => {
+                    log.lock().unwrap().push(ask_id);
+                    DesktopResponse::Seen
+                }
+                other => panic!("unexpected request {other:?}"),
+            };
+            admin::write_frame(&mut stream, &response).await.expect("answer");
+        }
+    });
+    for ask in [theirs.as_str(), window_theirs] {
+        for verb in ["answer", "dismiss"] {
+            let (status, _, body) = host.send(post(verb, ask)).await;
+            assert_eq!((status, json(&body)["error"].clone()), (StatusCode::CONFLICT, json!("gone")), "{verb} {ask}: {body}");
+        }
+    }
+    assert!(acted.lock().unwrap().is_empty(), "none of those reached the window");
+    assert!(still_open());
+    for verb in ["answer", "dismiss"] {
+        let (status, _, body) = host.send(post(verb, window_own)).await;
+        assert_eq!(status, StatusCode::OK, "{verb}: {body}");
+    }
+    assert_eq!(acted.lock().unwrap().as_slice(), [window_own, window_own]);
+    desktop.abort();
+}
+
+/// Turn the fixture project's Mobile switch in `projects.json`, and nothing
+/// else: the catalog is not told.
+#[cfg(unix)]
+fn mobile_switch(host: &Fixture, on: bool) {
+    let path = host.state.config.state_dir.join("projects.json");
+    let mut projects: Value = serde_json::from_slice(&std::fs::read(&path).expect("read")).expect("json");
+    projects[0][crate::brand::MOBILE_ACCESS_KEY] = json!(on);
+    std::fs::write(&path, serde_json::to_vec(&projects).expect("bytes")).expect("write");
+}
+
+/// The project's switch went off a moment ago: the file says so, and the
+/// catalog the next request reads was taken just before (the race the routes'
+/// own checks are for: the cache itself sees the change, `reach`).
+#[cfg(unix)]
+fn switched_off_since_the_snapshot(host: &Fixture) {
+    mobile_switch(host, true);
+    catalog_stale(&host.state);
+    assert!(catalog_unfiltered(&host.state).expect("catalog").projects.iter().any(|project| project.raw_id == RAW_PROJECT));
+    mobile_switch(host, false);
+    host.state.catalog.lock().unwrap().overlook_changes(&host.state.config.state_dir);
+}
+
+/// The questions this process holds close to the phone with the project's
+/// switch, not with the catalog snapshot: they are neither listed nor counted,
+/// and an answer or a dismissal is `project_ineligible` on the tab's routes and
+/// the markup's, on a desktop with no window as on a server daemon. The
+/// question stays open and nothing is held for its tab. With the switch on
+/// again, both work.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_switched_off_project_closes_the_hosts_own_markup_questions_at_once() {
+    use crate::services::markup_mcp::{list_project, test_open_ask};
+    let host = Fixture::with_project();
+    let target = "tgt-switched-off";
+    bind_schedule_target_as(&host, target);
+    let cookie = host.pair_device(&signing_key(77)).await.0;
+    let (project_id, tab_id) = project_and_tab(&host, &cookie).await;
+    let state_dir = host.state.config.state_dir.clone();
+    std::fs::write(host.root.join("draft.pdf"), b"%PDF-1.4\n%%EOF\n").unwrap();
+    let new_ask = || test_open_ask("switched-off", RAW_PROJECT, target, &state_dir, &host.root, "draft.pdf", json!([{ "question": "Which word?", "options": [{ "label": "lead" }, { "label": "lede" }] }]));
+    let markup_of = |ask: &str| list_project(RAW_PROJECT).into_iter().find(|a| a.id == ask).map(|a| a.markup);
+    let body_of = |verb: &str, ask: &str| if verb == "answer" { json!({ "ask_id": ask, "answers": [{ "options": [1] }] }) } else { json!({ "ask_id": ask }) };
+    let held = || crate::services::agent_tasks::list_at(&state_dir, RAW_PROJECT, target).expect("the tab's rules").len();
+    let ask = new_ask();
+    let markup = markup_of(&ask).expect("open");
+    let of_tab = format!("/api/v1/tabs/{tab_id}/markup");
+    let of_markup = format!("/api/v1/projects/{project_id}/markups/{markup}");
+
+    for uri in [format!("{of_tab}/questions"), format!("{of_markup}/questions")] {
+        let (status, _, body) = host.send(get_as(&uri, &cookie)).await;
+        assert_eq!((status, json(&body)["asks"][0]["id"].clone()), (StatusCode::OK, json!(ask)), "{uri}: {body}");
+    }
+    let (_, _, body) = host.send(get_as("/api/v1/markups/attention", &cookie)).await;
+    assert_eq!(json(&body)["projects"][project_id.as_str()]["asks"], 1, "{body}");
+
+    for uri in [format!("{of_tab}/questions"), format!("{of_markup}/questions")] {
+        switched_off_since_the_snapshot(&host);
+        let (status, _, body) = host.send(get_as(&uri, &cookie)).await;
+        assert_eq!((status, json(&body)["asks"].clone()), (StatusCode::OK, json!([])), "{uri}: {body}");
+    }
+    switched_off_since_the_snapshot(&host);
+    let (_, _, body) = host.send(get_as("/api/v1/markups/attention", &cookie)).await;
+    assert!(json(&body)["projects"].get(project_id.as_str()).is_none(), "{body}");
+    for base in [&of_tab, &of_markup] {
+        for verb in ["answer", "dismiss"] {
+            switched_off_since_the_snapshot(&host);
+            let (status, _, body) = host.send(request_as("POST", &format!("{base}/{verb}"), &cookie, Some(body_of(verb, &ask)))).await;
+            assert_eq!((status, json(&body)["error"].clone()), (StatusCode::BAD_REQUEST, json!("project_ineligible")), "{base}/{verb}: {body}");
+            assert!(markup_of(&ask).is_some(), "{base}/{verb}: the question stays open");
+            assert_eq!(held(), 0, "{base}/{verb}: nothing is held for the tab");
+        }
+    }
+
+    // A server daemon holds every question itself.
+    let mut server = host.state.clone();
+    server.web = server.web.behind_gateway(web_client::ServerLink {
+        public_host: "server.example".into(),
+        content_origin: None,
+        auth: server.auth.clone(),
+    });
+    let tab = catalog_unfiltered(&host.state).expect("catalog").tab(&tab_id).expect("the tab").1.clone();
+    let answer = DesktopRequest::MarkupAnswer {
+        request_id: "r".into(),
+        project_id: RAW_PROJECT.into(),
+        tmux_session: tab.tmux_name.clone(),
+        ask_id: ask.clone(),
+        answers: vec![super::super::protocol::MobileMarkupAnswer { options: vec![1], other: None }],
+        device_id: Some("phone-1".into()),
+    };
+    let dismiss = DesktopRequest::MarkupDismiss { request_id: "r".into(), project_id: RAW_PROJECT.into(), tmux_session: tab.tmux_name.clone(), ask_id: ask.clone() };
+    assert!(super::markup_objects::open_asks(&server, &[RAW_PROJECT.to_string()], None).await.is_empty());
+    for request in [answer, dismiss] {
+        let (status, body) = markup_call(&server, request, &tab).await.expect_err("switched off");
+        assert_eq!((status, body["error"].as_str()), (StatusCode::BAD_REQUEST, Some("project_ineligible")));
+        assert!(markup_of(&ask).is_some());
+    }
+    assert_eq!(held(), 0);
+
+    // On again: a dismissal closes one, an answer is held for its tab.
+    mobile_switch(&host, true);
+    catalog_stale(&host.state);
+    for (verb, said) in [("dismiss", "dismissed"), ("answer", "answered")] {
+        let open = if verb == "dismiss" { ask.clone() } else { new_ask() };
+        let (status, _, body) = host.send(request_as("POST", &format!("{of_tab}/{verb}"), &cookie, Some(body_of(verb, &open)))).await;
+        assert_eq!((status, json(&body)[said].clone()), (StatusCode::OK, json!(true)), "{verb}: {body}");
+        assert!(markup_of(&open).is_none(), "{verb} closed it");
+    }
+    assert_eq!(held(), 1, "the answer's prompt");
+}
+
+/// With a window open, a question of a project switched off since the snapshot
+/// is not sent on to it: the host refuses first. One switched off while the
+/// window was being asked, which then does not know the tab, is not answered
+/// from this process either.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_switched_off_projects_markup_answer_reaches_neither_the_window_nor_the_host() {
+    let host = Fixture::with_project();
+    let target = "tgt-switched-off-window";
+    bind_schedule_target_as(&host, target);
+    let cookie = host.pair_device(&signing_key(78)).await.0;
+    let (_, tab_id) = project_and_tab(&host, &cookie).await;
+    let state_dir = host.state.config.state_dir.clone();
+    std::fs::write(host.root.join("draft.pdf"), b"%PDF-1.4\n%%EOF\n").unwrap();
+    let questions = json!([{ "question": "Which word?", "options": [{ "label": "lead" }, { "label": "lede" }] }]);
+    let ask = crate::services::markup_mcp::test_open_ask("switched-off-window", RAW_PROJECT, target, &state_dir, &host.root, "draft.pdf", questions);
+    let still_open = || crate::services::markup_mcp::list_project(RAW_PROJECT).iter().any(|a| a.id == ask);
+    let post = |verb: &str| {
+        let body = if verb == "answer" { json!({ "ask_id": ask, "answers": [{ "options": [1] }] }) } else { json!({ "ask_id": ask }) };
+        request_as("POST", &format!("/api/v1/tabs/{tab_id}/markup/{verb}"), &cookie, Some(body))
+    };
+
+    // The window: counts what it is sent, and switches the project off before
+    // it says it does not know the tab.
+    let listener = tokio::net::UnixListener::bind(host.state.config.control_dir.join("desktop-control.sock")).expect("bind");
+    let seen: Arc<Mutex<Vec<&'static str>>> = Arc::default();
+    let log = seen.clone();
+    let projects = state_dir.join("projects.json");
+    let desktop = tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let Ok(request) = admin::read_frame::<DesktopRequest>(&mut stream).await else { continue };
+            let response = match request {
+                DesktopRequest::MarkupAsks { .. } => {
+                    log.lock().unwrap().push("asks");
+                    serde_json::from_value(json!({ "status": "markup_asks", "projects": {} })).expect("asks")
+                }
+                DesktopRequest::MarkupAnswer { .. } | DesktopRequest::MarkupDismiss { .. } => {
+                    log.lock().unwrap().push("act");
+                    std::fs::write(&projects, "[]").expect("switched off");
+                    DesktopResponse::Error { code: "tab_not_found".into(), message: "unknown".into() }
+                }
+                other => panic!("unexpected request {other:?}"),
+            };
+            admin::write_frame(&mut stream, &response).await.expect("answer");
+        }
+    });
+    let on = std::fs::read(state_dir.join("projects.json")).expect("read");
+    for verb in ["answer", "dismiss"] {
+        switched_off_since_the_snapshot(&host);
+        let (status, _, body) = host.send(post(verb)).await;
+        assert_eq!((status, json(&body)["error"].clone()), (StatusCode::BAD_REQUEST, json!("project_ineligible")), "{verb}: {body}");
+    }
+    assert!(seen.lock().unwrap().is_empty(), "the window was asked nothing");
+    for verb in ["answer", "dismiss"] {
+        std::fs::write(state_dir.join("projects.json"), &on).expect("on again");
+        catalog_stale(&host.state);
+        let (status, _, body) = host.send(post(verb)).await;
+        assert_eq!((status, json(&body)["error"].clone()), (StatusCode::BAD_REQUEST, json!("project_ineligible")), "during the wait, {verb}: {body}");
+        assert!(still_open(), "{verb}");
+    }
+    assert_eq!(seen.lock().unwrap().as_slice(), ["asks", "act", "asks", "act"]);
+    assert!(crate::services::agent_tasks::list_at(&state_dir, RAW_PROJECT, target).expect("the tab's rules").is_empty());
+    desktop.abort();
+}
+
+/// No question listed for a project switched off a moment ago is not "no
+/// question open": a save that empties its markup, or a round's end, does not
+/// end the markup the question is on, and Finish, which would close the
+/// question too, is refused before the markup ends. With the switch on, Finish
+/// closes both.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_switched_off_projects_markup_does_not_end_under_its_open_question() {
+    use crate::services::markup_mcp::{list_project, test_open_ask};
+    use crate::services::markups;
+    let host = Fixture::with_project();
+    let target = "tgt-switched-off-end";
+    bind_schedule_target_as(&host, target);
+    std::fs::write(
+        host.state.config.state_dir.join("settings.json"),
+        json!({ crate::brand::MOBILE_HOST_KEY: { "enabled": true, "project_files": true } }).to_string(),
+    )
+    .unwrap();
+    let cookie = host.pair_device(&signing_key(79)).await.0;
+    let (project_id, _) = project_and_tab(&host, &cookie).await;
+    let state_dir = host.state.config.state_dir.clone();
+    std::fs::write(host.root.join("draft.pdf"), b"%PDF-1.4\n%%EOF\n").unwrap();
+    let questions = json!([{ "question": "Which word?", "options": [{ "label": "lead" }, { "label": "lede" }] }]);
+    let ask = test_open_ask("switched-off-end", RAW_PROJECT, target, &state_dir, &host.root, "draft.pdf", questions);
+    let markup = list_project(RAW_PROJECT).into_iter().find(|a| a.id == ask).expect("open").markup;
+    let still_there = || markups::list(&state_dir, RAW_PROJECT).expect("the markups").iter().any(|o| o.id == markup);
+    let still_open = || list_project(RAW_PROJECT).iter().any(|a| a.id == ask);
+    let key = host.state.auth.lock().unwrap().host_key().to_vec();
+    let token = files::seal(&key, RAW_PROJECT, "draft.pdf").expect("a token");
+    let base = format!("/api/v1/projects/{project_id}/markups");
+
+    let round = markups::Round {
+        id: "k3x9a0b1".into(), at: "2026-12-16T10:00:00+01:00".into(), target: Some(target.into()), origin: markups::Origin::Phone,
+        mode: markup::Mode::List, undo: None, no_undo: None, marked: None, listing: String::new(), state: markups::RoundState::Out, owner: None,
+    };
+    let recorded = markups::record_legacy_submit(&state_dir, RAW_PROJECT, &markups::FileRef::Files("draft.pdf".into()), &[], round).expect("the round");
+    assert_eq!(recorded.id, markup, "the question's own markup");
+    switched_off_since_the_snapshot(&host);
+    let (status, _, body) = host.send(request_as("POST", &format!("{base}/{markup}/rounds/k3x9a0b1"), &cookie, Some(json!({ "state": "undone" })))).await;
+    assert_eq!((status, json(&body)["ended"].clone()), (StatusCode::OK, json!(false)), "{body}");
+    assert!(still_there(), "the round's end left it to its question");
+
+    let rev = markups::get(&state_dir, RAW_PROJECT, &markup).expect("read").expect("the markup").rev;
+    switched_off_since_the_snapshot(&host);
+    let (status, _, body) = host.send(request_as("PUT", &format!("{base}/at?source=files:{token}"), &cookie, Some(json!({ "base": rev, "change": { "pages": {} } })))).await;
+    assert_eq!((status, json(&body)["ended"].clone()), (StatusCode::OK, json!(false)), "{body}");
+    assert!(still_there(), "the empty save left it to its question");
+
+    switched_off_since_the_snapshot(&host);
+    let (status, _, body) = host.send(request_as("POST", &format!("{base}/{markup}/finish"), &cookie, Some(json!({})))).await;
+    assert_eq!((status, json(&body)["error"].clone()), (StatusCode::BAD_REQUEST, json!("project_ineligible")), "{body}");
+    assert!(still_there() && still_open(), "neither ended nor closed");
+
+    mobile_switch(&host, true);
+    catalog_stale(&host.state);
+    let (status, _, body) = host.send(request_as("POST", &format!("{base}/{markup}/finish"), &cookie, Some(json!({})))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!still_there() && !still_open(), "Finish ends the markup and closes its question");
 }
 
 /// A tab the Mobile host spawned asks of the host (`docs/headless_mcp_plan.md`
@@ -9653,3 +10044,153 @@ async fn the_clicker_relays_one_of_five_presses_and_shows_talks_cleaned_and_unpa
     assert_eq!(seen.lock().unwrap().len(), before, "nothing refused reached the window");
     desktop.abort();
 }
+
+/// What an asking tab asks reaches the phone masked, and its buttons only when
+/// nothing of the command had to be taken out, cut or made visible.
+#[test]
+fn a_question_loses_its_buttons_when_any_part_cannot_be_shown_whole() {
+    use super::answer::phone_question;
+    use crate::services::mobile_control::protocol::TabQuestion;
+    let root = if cfg!(windows) { r"C:\work\proj" } else { "/work/proj" };
+    let outside = if cfg!(windows) { r"C:\other\keys\id" } else { "/other/keys/id" };
+    let ask = |command: &str, options: &[&str]| {
+        phone_question(
+            &TabQuestion {
+                tmux_session: "s".into(),
+                text: "Do you want to proceed?".into(),
+                command: Some(command.into()),
+                options: options.iter().map(ToString::to_string).collect(),
+                signature: "0123456789abcdef0123456789abcdef".into(),
+            },
+            &[root],
+        )
+        .expect("question")
+    };
+    let inside = format!("cat {root}{}notes.txt", std::path::MAIN_SEPARATOR);
+    let whole = ask(&inside, &["Yes", "No"]);
+    assert_eq!(whole.command.as_deref(), Some("cat notes.txt"), "project-relative is not hiding");
+    assert_eq!(whole.options, ["Yes", "No"]);
+
+    let long = format!("echo {}", "a".repeat(2000));
+    let tall = "true\n".repeat(31);
+    for command in [
+        // A secret, a host path outside the project, too long, too tall, and
+        // characters that reorder or hide what is read.
+        "curl -H 'Authorization: Bearer abcdefgh12345678' https://example.com",
+        &format!("cat {outside}"),
+        &long,
+        &tall,
+        "echo safe \u{202e}fr- mr",
+        "rm\u{200b} -rf build",
+        "echo a\rrm -rf build",
+    ] {
+        let shown = ask(command, &["Yes", "No"]);
+        assert!(shown.options.is_empty() && shown.command.is_none(), "{command:?} → {shown:?}");
+        assert!(!format!("{shown:?}").contains("abcdefgh12345678"));
+        assert!(!format!("{shown:?}").contains("other"), "{shown:?}");
+    }
+    // A button whose words lose something, or too many of them.
+    assert!(ask("ls", &["Yes", &format!("Yes, and always allow access to {outside}"), "No"]).options.is_empty());
+    assert!(ask("ls", &["1", "2", "3", "4", "5", "6", "7", "8", "9"]).options.is_empty());
+    assert!(ask("ls", &["Yes"]).options.is_empty());
+    let unsigned = TabQuestion { text: "?".into(), signature: "not-a-signature".into(), ..Default::default() };
+    assert!(phone_question(&unsigned, &[root]).is_none());
+}
+
+/// A window from before the Inbox could answer sends no `questions`.
+#[test]
+fn an_older_desktops_activity_answer_carries_no_questions() {
+    let older: DesktopResponse = serde_json::from_value(json!({ "status": "activity", "statuses": [] })).expect("older");
+    assert!(matches!(older, DesktopResponse::Activity { questions, .. } if questions.is_empty()));
+}
+
+/// The activity row carries the question under the opaque tab id; the answer
+/// route names the tab to the window by its own ids, and passes its refusal
+/// on. A phone that may not see the tab gets what every tab route says.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_answer_reaches_the_window_and_its_refusal_reaches_the_phone() {
+    let host = Fixture::with_project();
+    let (cookie, device) = host.pair_device(&signing_key(77)).await;
+    let origin = host.state.config.origin.clone();
+    let tmux = format!("{}-{RAW_PROJECT}--agent-abcdef123", crate::brand::SLUG);
+    let signature = "0123456789abcdef0123456789abcdef";
+    let socket = host.state.config.control_dir.join("desktop-control.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).expect("bind");
+    let row_tmux = tmux.clone();
+    let desktop = tokio::spawn(async move {
+        let mut asked = Vec::new();
+        for turn in 0..3 {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let request: DesktopRequest = admin::read_frame(&mut stream).await.expect("request");
+            let response = match &request {
+                DesktopRequest::Activity { .. } => serde_json::from_value(json!({
+                    "status": "activity",
+                    "statuses": [{ "tmux_session": row_tmux, "status": "question" }],
+                    "questions": [{ "tmux_session": row_tmux, "text": "Do you want to proceed?", "command": "cargo build",
+                        "options": ["Yes", "No"], "signature": signature }],
+                }))
+                .expect("activity"),
+                DesktopRequest::AnswerTab { .. } if turn == 1 => DesktopResponse::Answered,
+                DesktopRequest::AnswerTab { .. } => DesktopResponse::Error { code: "question_changed".into(), message: "changed".into() },
+                other => panic!("unexpected request {other:?}"),
+            };
+            asked.push(request);
+            admin::write_frame(&mut stream, &response).await.expect("answer");
+        }
+        asked
+    });
+
+    let (status, _, body) = host.send(get_as("/api/v1/activity", &cookie)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let row = json(&body)["tabs"][0].clone();
+    assert_eq!(row["question"], json!({ "text": "Do you want to proceed?", "command": "cargo build", "options": ["Yes", "No"], "signature": signature }));
+    assert!(!body.contains(RAW_PROJECT) && !body.contains("agent-abcdef123"), "{body}");
+
+    let path = format!("/api/v1/tabs/{}/answer", row["id"].as_str().expect("id"));
+    let post = |path: &str, origin: &str, cookie: &str, body: Value| {
+        let mut request = post_json(path, origin, &body);
+        request.headers_mut().insert(header::COOKIE, cookie_pair(cookie).parse().expect("cookie"));
+        request
+    };
+    let answer = json!({ "signature": signature, "option": 0 });
+    let (status, _, body) = host.send(post(&path, &origin, &cookie, answer.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _, body) = host.send(post(&path, &origin, &cookie, answer.clone())).await;
+    assert_eq!((status, json(&body)["error"].as_str()), (StatusCode::CONFLICT, Some("question_changed")));
+
+    // None of these reaches the window.
+    let (status, _, _) = host.send(post(&path, "https://elsewhere.example", &cookie, answer.clone())).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _, _) = host.send(post_json(&path, &origin, &answer)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _, body) = host.send(post("/api/v1/tabs/unknown/answer", &origin, &cookie, answer)).await;
+    assert_eq!((status, json(&body)["error"].as_str()), (StatusCode::NOT_FOUND, Some("tab_not_found")));
+    // The project's switch turned off since the row was read.
+    let mut record = json!({ "id": RAW_PROJECT, "name": "Aurora", "status": "active", "directory": host.root.to_string_lossy() });
+    record[crate::brand::MOBILE_ACCESS_KEY] = json!(false);
+    let registry = host.state.config.state_dir.join("projects.json");
+    let open = std::fs::read(&registry).expect("registry");
+    std::fs::write(&registry, json!([record]).to_string()).expect("switch off");
+    let (status, _, body) = host.send(post(&path, &origin, &cookie, json!({ "signature": signature, "option": 0 }))).await;
+    assert_eq!((status, json(&body)["error"].as_str()), (StatusCode::NOT_FOUND, Some("tab_not_found")));
+    std::fs::write(&registry, open).expect("switch on");
+    for bad in [json!({ "signature": "short", "option": 0 }), json!({ "signature": signature, "option": 99 }), json!({ "signature": signature, "option": 0, "keys": "\r" })] {
+        let (status, _, _) = host.send(post(&path, &origin, &cookie, bad)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    let asked = desktop.await.expect("desktop");
+    match &asked[1] {
+        DesktopRequest::AnswerTab { project_id, tmux_session, option, device_id, .. } => {
+            assert_eq!((project_id.as_str(), tmux_session.as_str(), *option), (RAW_PROJECT, tmux.as_str(), 0));
+            assert_eq!(device_id, &device);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// What a phone reaches follows the switches at once.
+mod reach;
+/// What a server daemon answers in the window's place.
+mod server;

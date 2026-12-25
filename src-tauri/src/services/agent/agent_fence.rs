@@ -982,7 +982,7 @@ pub fn bwrap_available() -> bool {
         static AVAILABLE: Mutex<bool> = Mutex::new(false);
         probe_until_available(&AVAILABLE, || {
             // With the escape denials (2442n): a Mac that refuses them starts
-            // no agent rather than one that can launch outside the fence.
+            // no agent rather than one that can get out of the fence.
             let profile = format!("(version 1)\n(allow default)\n{SEATBELT_ESCAPE_DENIALS}");
             crate::paths::command_no_window("/usr/bin/sandbox-exec")
                 .args(["-p", &profile, "/usr/bin/true"])
@@ -1956,7 +1956,6 @@ pub fn wrap_pty_options_bwrap(
     set_agent_path(opts);
     // Before `opts.cmd` and `opts.args` become bwrap's below.
     let agent_cmd = opts.cmd.clone();
-    let copilot = basename(&agent_cmd) == "copilot";
     let (mounts, control_pins) = agent_state_mounts(scope_id, &opts.env, &opts.cwd)?;
     let support_mounts = mounts.clone();
     // The user's toolchain allowlist, except in the assistant's fence.
@@ -1993,7 +1992,7 @@ pub fn wrap_pty_options_bwrap(
         // Claude's long-lived token where no shared login holds one (not on
         // a server administrator's key).
         if admin.is_none() {
-            crate::services::claude_token::inject_launch(opts);
+            crate::services::claude_limits::inject_launch(opts, scope_home);
         }
         // Claude's trace spans as a token source (experimental, off by default).
         crate::services::claude_otel::inject_launch(opts, scope_id);
@@ -2089,9 +2088,7 @@ pub fn wrap_pty_options_bwrap(
     crate::services::agent_install::apply_fence_env(&agent_cmd, &mut opts.env);
     // The fence hides the keyring Copilot signs in through; Tabtivity holds the
     // sign-in for it instead (`copilot_auth`).
-    if copilot {
-        crate::services::copilot_auth::inject_env(&mut opts.env);
-    }
+    crate::services::copilot_auth::inject_env(&agent_cmd, &mut opts.env);
     // A proxy token and base URL for a CLI the user switched on for a key
     // (`agent_api_keys`, `api_proxy`), the token under its app-named carrier.
     // The step in front of bwrap maps it to the CLI's variable (`agent_exec`);
@@ -2180,17 +2177,6 @@ const SEATBELT_SHARED_TEMPS: [&str; 4] = ["/private/tmp", "/tmp", "/private/var/
 /// fenced agent that reaches it mounts the user's home into a container.
 #[cfg(any(target_os = "macos", test))]
 const SEATBELT_DOCKER_SOCKETS: [&str; 2] = ["/private/var/run/docker.sock", "/var/run/docker.sock"];
-
-/// Starting a program outside the sandbox (2442n): `open`, `open -a
-/// Terminal x.command` and every other LaunchServices launch (`lsopen`), and
-/// `osascript` / Apple Events driving another app (`appleevent-send`, e.g.
-/// Terminal's `do script`). Linux's fence reaches no display, session bus or
-/// portal, so `xdg-open` there starts nothing either: a CLI's sign-in prints
-/// its URL in the tab for the user to click, on both. Also the probe profile of
-/// [`bwrap_available`], so a Mac that refuses either rule starts no agent
-/// (fail closed) instead of one without it.
-#[cfg(any(target_os = "macos", test))]
-pub(crate) const SEATBELT_ESCAPE_DENIALS: &str = "(deny lsopen)\n(deny appleevent-send)\n";
 
 #[cfg(any(target_os = "macos", test))]
 impl SeatbeltInputs {
@@ -2449,8 +2435,8 @@ fn ensure_private_tmp(dir: &Path) -> Result<(), String> {
 }
 
 /// The argv `sandbox-exec -f <profile>` runs (2442n): a `/bin/sh` step inside
-/// the sandbox drops `SSH_AUTH_SOCK` and sets `TMPDIR` to the scope's private
-/// temp dir, then execs the CLI. Inside the profile, so it holds whatever env a
+/// the sandbox drops `SSH_AUTH_SOCK` and sets `TMPDIR` and `TMUX_TMPDIR` to the
+/// scope's private temp dir, then execs the CLI. Inside the profile, so it holds whatever env a
 /// tmux server adds to the pane (`update-environment` carries
 /// `SSH_AUTH_SOCK`); `"$@"` keeps a path with `=` or spaces one word.
 /// Tested where there is a `/bin/sh` to run the step, so not built for a
@@ -2471,9 +2457,10 @@ pub(crate) fn seatbelt_argv(profile: &str, private_tmp: &str, cmd: &str, args: &
     argv
 }
 
-/// The shell step of [`seatbelt_argv`]: `$1` is the private temp dir.
+/// The shell step of [`seatbelt_argv`]: `$1` is the private temp dir. Its
+/// variables are [`seatbelt_hidden::seatbelt_temp_env`]'s, which says why.
 #[cfg(any(target_os = "macos", all(test, unix)))]
-const SEATBELT_ENV_STEP: &str = "unset SSH_AUTH_SOCK SSH_AGENT_PID; TMPDIR=$1; export TMPDIR; shift; exec \"$@\"";
+const SEATBELT_ENV_STEP: &str = "unset SSH_AUTH_SOCK SSH_AGENT_PID; TMPDIR=$1; TMUX_TMPDIR=$1; export TMPDIR TMUX_TMPDIR; shift; exec \"$@\"";
 
 /// `HOME` and the pass-throughs a fence that cannot redirect a path sets
 /// (macOS Seatbelt, Windows): the agent's home is the scope home, while git's
@@ -2520,7 +2507,7 @@ pub fn home_env_for(
 
 /// Quote a path for the Seatbelt profile language: a Scheme string literal.
 #[cfg(any(target_os = "macos", test))]
-fn sbpl_string(path: &str) -> String {
+pub(crate) fn sbpl_string(path: &str) -> String {
     let mut out = String::with_capacity(path.len() + 2);
     out.push('"');
     for c in path.chars() {
@@ -2557,8 +2544,10 @@ fn sbpl_string(path: &str) -> String {
 ///   terminals' `/dev/ttys*` stay denied on purpose — allowing them would let a
 ///   fenced agent write into *another* tab's terminal. The agent's own PTY is an
 ///   inherited descriptor and needs no path rule.
-/// - **Launches outside the sandbox** are denied: LaunchServices (`open`) and
-///   Apple Events (`osascript`), [`SEATBELT_ESCAPE_DENIALS`].
+/// - **Ways out of the sandbox** are denied ([`SEATBELT_ESCAPE_DENIALS`]):
+///   launches through LaunchServices (`open`), Apple Events (`osascript`) and
+///   job creation (`launchctl`), looking at processes outside this sandbox,
+///   and typing into the terminal (`TIOCSTI`).
 /// - **Unix sockets** in the shared temp trees, the user's home and Docker's are
 ///   out of reach, the ssh-agent's among them ([`seatbelt_socket_rules`]);
 ///   `SSH_AUTH_SOCK` is unset and `TMPDIR` is the scope's own
@@ -2566,8 +2555,7 @@ fn sbpl_string(path: &str) -> String {
 /// - TCP/UDP networking and process spawning are left at the platform
 ///   default, as bubblewrap leaves them (it unshares only the pid namespace).
 /// - **Not mirrored:** Mach services stay reachable (the login keychain through
-///   `securityd`, the pasteboard), there is no pid namespace, and `launchctl`
-///   can still submit a job to the user's launchd domain — see
+///   `securityd`, the pasteboard) and there is no pid namespace — see
 ///   `docs/context/agent_authority.md` (macOS).
 #[cfg(any(target_os = "macos", test))]
 const SEATBELT_DEVICE_WRITES: &str = "(allow file-write* (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\") (subpath \"/dev/fd\"))\n";
@@ -2602,6 +2590,10 @@ pub(crate) fn sandbox_exec_profile(inputs: &SeatbeltInputs) -> String {
     inputs.push_rules(&mut p, "allow file-read* file-write*", "subpath", inputs.own_home.iter());
     inputs.push_rules(&mut p, "allow file-read*", "subpath", inputs.restored_ro.iter());
     inputs.push_rules(&mut p, "allow file-read* file-write*", "subpath", inputs.restored_rw.iter());
+    // Last, so no allow above reopens them: the ssh control folder (gap 175)
+    // and the tmux socket folder (gap 196).
+    seatbelt_hidden::deny_ssh_masters(&mut p);
+    seatbelt_hidden::deny_tmux_sockets(&mut p, inputs);
     p
 }
 
@@ -2620,7 +2612,8 @@ fn in_shared_temp(path: &str) -> bool {
 /// the read-only and writable support paths outside the shared temps), then
 /// the hidden paths again, then the scope's private temp dir and own home.
 /// Making a socket in a shared temp tree is denied too, so an agent cannot
-/// stand in for a server a user process will look for there (tmux's default).
+/// stand in for a server a user process will look for there (tmux's default;
+/// moving a socket in or out of its folder: [`seatbelt_hidden`]).
 /// Local sockets the system needs (`/var/run/mDNSResponder` for DNS, syslog)
 /// are outside all of these and stay reachable.
 #[cfg(any(target_os = "macos", test))]
@@ -2675,18 +2668,6 @@ pub(crate) fn seatbelt_temp_dirs(tmpdir: Option<String>) -> Vec<String> {
     let mut dirs: Vec<String> = ["/private/tmp", "/tmp"].into_iter().map(str::to_string).collect();
     dirs.extend(tmpdir.as_deref().and_then(darwin_user_cache_dir));
     dirs
-}
-
-/// The user's own `$TMPDIR`, hidden from the fence (2442n): other apps' and
-/// the user's temp files live there. The scope's private temp dir inside it is
-/// allowed again after the hidden denials.
-#[cfg(any(target_os = "macos", test))]
-pub(crate) fn seatbelt_user_tmp_hidden(tmpdir: Option<&str>) -> Vec<String> {
-    tmpdir
-        .filter(|t| t.starts_with('/') && trim_sbpl_path(t) != "/")
-        .map(|t| trim_sbpl_path(t).to_string())
-        .into_iter()
-        .collect()
 }
 
 /// The profile inputs of [`one_shot_command`] on macOS. Pure, so the Linux
@@ -2918,7 +2899,7 @@ pub fn wrap_pty_options_sandbox_exec(
         // Claude's long-lived token where no shared login holds one (not on
         // a server administrator's key).
         if admin.is_none() {
-            crate::services::claude_token::inject_launch(opts);
+            crate::services::claude_limits::inject_launch(opts, scope_home);
         }
         // Claude's trace spans as a token source (experimental, off by default).
         crate::services::claude_otel::inject_launch(opts, scope_id);
@@ -2930,8 +2911,8 @@ pub fn wrap_pty_options_sandbox_exec(
     opts.env.insert("TMPDIR".to_string(), private_tmp.clone());
     opts.cmd = "/usr/bin/sandbox-exec".to_string();
     opts.args = args;
-    opts.env
-        .insert(crate::app_env!("AGENT_FENCE").to_string(), "1".to_string());
+    opts.env.insert(crate::app_env!("AGENT_FENCE").to_string(), "1".to_string());
+    crate::services::hook_shell::name_live_slice(&mut opts.env, scope_id);
     // Seatbelt cannot redirect a path: the agent's home is the scope home by
     // environment, with the user's git config and toolchains passed through.
     for (k, v) in home_env(scope_home, &paths::home_dir(), &agent_cmd) {
@@ -2939,6 +2920,7 @@ pub fn wrap_pty_options_sandbox_exec(
     }
     crate::services::agent_auth::apply_fence_env(&agent_cmd, &mut opts.env);
     crate::services::agent_install::apply_fence_env(&agent_cmd, &mut opts.env);
+    crate::services::copilot_auth::inject_env(&agent_cmd, &mut opts.env);
     // A proxy token and base URL for a CLI the user switched on for a key
     // (`agent_api_keys`, `api_proxy`), the token under its app-named carrier;
     // `agent_exec` in front of sandbox-exec maps it to the CLI's variable, and
@@ -3402,7 +3384,7 @@ pub fn one_shot_command(scope_id: &str, cmd: &str, args: &[String], cwd: &Path) 
     command.arg("-f").arg(&profile_path).arg(cmd).args(args).current_dir(cwd);
     command.env(crate::app_env!("AGENT_FENCE"), "1");
     // No ssh-agent and the scope's own temp dir, as in a tab (2442n).
-    command.env_remove("SSH_AUTH_SOCK").env_remove("SSH_AGENT_PID").env("TMPDIR", &private_tmp);
+    command.env_remove("SSH_AUTH_SOCK").env_remove("SSH_AGENT_PID").envs(seatbelt_temp_env(&private_tmp));
     Ok(command)
 }
 
@@ -3663,8 +3645,17 @@ pub fn marks_for_scopes(
         .collect()
 }
 
+#[cfg(any(target_os = "macos", test))]
+mod seatbelt_escape;
+#[cfg(any(target_os = "macos", test))]
+pub(crate) use seatbelt_escape::SEATBELT_ESCAPE_DENIALS;
+#[cfg(any(target_os = "macos", test))]
+mod seatbelt_hidden;
+#[cfg(any(target_os = "macos", test))]
+pub(crate) use seatbelt_hidden::{seatbelt_temp_env, seatbelt_user_tmp_hidden};
+
 #[cfg(test)]
 mod tests;
 
 #[cfg(test)]
-mod seatbelt_tests;
+pub(crate) mod seatbelt_tests;

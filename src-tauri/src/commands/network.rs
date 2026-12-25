@@ -9,6 +9,10 @@
 //! (terminal, SFTP, sync, git). Windows OpenSSH has no ControlMaster, so there
 //! is no shared link to measure there.
 
+#[cfg(any(target_os = "macos", test))]
+mod netstat;
+#[cfg(target_os = "macos")]
+use netstat::{parse_netstat_anv, parse_netstat_ibn};
 #[cfg(target_os = "linux")]
 use std::process::Command;
 #[cfg(target_os = "linux")]
@@ -537,94 +541,6 @@ fn local_snapshot(include_connections: bool) -> NetworkHostSnapshot {
         connections: include_connections.then(windows_connections),
         warning: None,
     }
-}
-
-/// Parse `netstat -ibn` output into per-interface byte counters. Only the
-/// `<Link#N>` rows are interface totals (per-address rows repeat the counters
-/// per bound address and carry no `<Link#…>` cell). The Address column is
-/// EMPTY for some link rows (`lo0`, `gif0`, …), so columns are indexed from
-/// the END of the row: … Ipkts Ierrs Ibytes Opkts Oerrs Obytes Coll — Ibytes
-/// is `len-5` and Obytes `len-2`. Loopback = name starts with "lo"; operstate
-/// isn't in this output, so `up` stays true (an interface present in the
-/// table is selectable — same convention as the remote /proc path).
-#[cfg(any(target_os = "macos", test))]
-fn parse_netstat_ibn(text: &str) -> Vec<NetworkInterface> {
-    text.lines()
-        .filter_map(|line| {
-            if !line.contains("<Link#") {
-                return None;
-            }
-            let fields: Vec<&str> = line.split_whitespace().collect();
-            if fields.len() < 8 {
-                return None;
-            }
-            let name = *fields.first()?;
-            let rx_bytes = fields.get(fields.len() - 5)?.parse().ok()?;
-            let tx_bytes = fields.get(fields.len() - 2)?.parse().ok()?;
-            Some(NetworkInterface {
-                name: name.to_string(),
-                rx_bytes,
-                tx_bytes,
-                up: true,
-                loopback: name.starts_with("lo"),
-            })
-        })
-        .collect()
-}
-
-/// Parse `netstat -anv -p tcp` / `-p udp` (macOS) into connections. `-v` adds
-/// the owning pid; the row shapes are
-///
-/// ```text
-/// tcp4  0  0  198.51.100.5.52000  203.0.113.4.22  ESTABLISHED  131072 131072  842  0 …
-/// udp4  0  0  *.5353             *.*                      196724 9216    311  0 …
-/// ```
-///
-/// TCP rows carry a state cell and the pid is the ninth field; UDP rows have
-/// no state and the pid is the eighth. Endpoints use `.` as the port separator
-/// (`*.22`, `fe80::1%lo0.8080`), so the port is whatever follows the LAST dot.
-#[cfg(any(target_os = "macos", test))]
-fn parse_netstat_anv(text: &str) -> Vec<NetworkConnection> {
-    fn endpoint(raw: &str) -> (String, String) {
-        match raw.rsplit_once('.') {
-            Some((addr, port)) => (addr.to_string(), port.to_string()),
-            None => (raw.to_string(), String::new()),
-        }
-    }
-    text.lines()
-        .filter_map(|line| {
-            let f: Vec<&str> = line.split_whitespace().collect();
-            let proto = f.first()?;
-            let (protocol, tcp) = if proto.starts_with("tcp") {
-                ("TCP", true)
-            } else if proto.starts_with("udp") {
-                ("UDP", false)
-            } else {
-                return None;
-            };
-            if f.len() < if tcp { 9 } else { 8 } {
-                return None;
-            }
-            let (local_address, local_port) = endpoint(f[3]);
-            let (remote_address, remote_port) = endpoint(f[4]);
-            let (state, pid_field) = if tcp {
-                (f[5].to_string(), f[8])
-            } else {
-                ("UNCONN".to_string(), f[7])
-            };
-            let pid = pid_field.parse::<u32>().ok().filter(|&p| p > 0);
-            Some(NetworkConnection {
-                protocol: protocol.to_string(),
-                state,
-                local_address,
-                local_port,
-                remote_address,
-                remote_port,
-                pid,
-                process: None,
-            })
-        })
-        .collect()
 }
 
 /// The short process name for `pid` (`proc_name`), for the connection table.
@@ -1251,31 +1167,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_netstat_anv_tcp_and_udp_rows() {
-        let input = "Active Internet connections (including servers)\n\
-Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)      rhiwat  shiwat    pid   epid  state    options\n\
-tcp4       0      0  198.51.100.5.52000     203.0.113.4.22         ESTABLISHED  131072  131072    842      0 0x0102 0x00000020\n\
-tcp6       0      0  ::1.8080               *.*                    LISTEN       131072  131072   1234      0 0x0000 0x00000106\n\
-udp4       0      0  *.5353                 *.*                                 196724    9216    311      0 0x0000 0x00000000\n";
-        let parsed = parse_netstat_anv(input);
-        assert_eq!(parsed.len(), 3);
-        assert_eq!(parsed[0].protocol, "TCP");
-        assert_eq!(parsed[0].state, "ESTABLISHED");
-        assert_eq!(parsed[0].local_address, "198.51.100.5");
-        assert_eq!(parsed[0].local_port, "52000");
-        assert_eq!(parsed[0].remote_address, "203.0.113.4");
-        assert_eq!(parsed[0].remote_port, "22");
-        assert_eq!(parsed[0].pid, Some(842));
-        assert_eq!(parsed[1].local_address, "::1");
-        assert_eq!(parsed[1].local_port, "8080");
-        assert_eq!(parsed[1].remote_port, "*");
-        assert_eq!(parsed[2].protocol, "UDP");
-        assert_eq!(parsed[2].state, "UNCONN");
-        assert_eq!(parsed[2].local_port, "5353");
-        assert_eq!(parsed[2].pid, Some(311));
-    }
-
-    #[test]
     fn parses_nettop_master_connection_row() {
         let input = "time,,bytes_in,bytes_out,\n\
 10:31:04.123456,ssh.842,120000,45000,\n\
@@ -1305,39 +1196,6 @@ udp4       0      0  *.5353                 *.*                                 
         // 0x1600 in the low 16 bits, network order → 22.
         assert_eq!(mib_port(0x0000_1600), "22");
         assert_eq!(mib_port(0xDEAD_1600), "22");
-    }
-
-    #[test]
-    fn parses_netstat_ibn_link_rows() {
-        // Real `netstat -ibn` shape: header, a Link row WITHOUT an Address
-        // cell (lo0), per-address rows that repeat counters (must be skipped),
-        // and a Link row WITH a MAC address (en0).
-        let input = "\
-Name  Mtu   Network       Address            Ipkts Ierrs     Ibytes    Opkts Oerrs     Obytes  Coll
-lo0   16384 <Link#1>                         354628     0   82789666   354628     0   82789666     0
-lo0   16384 127           127.0.0.1          354628     -   82789666   354628     -   82789666     -
-lo0   16384 ::1/128     ::1                  354628     -   82789666   354628     -   82789666     -
-en0   1500  <Link#4>    a4:83:e7:00:11:22  1755892     0 1863340029  1084887     0  212930751     0
-en0   1500  192.168.1     192.168.1.23       1755892     - 1863340029  1084887     -  212930751     -
-utun0 1380  <Link#16>                            123     0      45678      321     0      98765     0
-";
-        let parsed = parse_netstat_ibn(input);
-        assert_eq!(parsed.len(), 3, "only <Link#N> rows are interface totals");
-        assert_eq!(parsed[0].name, "lo0");
-        assert!(parsed[0].loopback);
-        assert_eq!(parsed[0].rx_bytes, 82_789_666);
-        assert_eq!(parsed[0].tx_bytes, 82_789_666);
-        assert_eq!(parsed[1].name, "en0");
-        assert!(!parsed[1].loopback);
-        assert_eq!(parsed[1].rx_bytes, 1_863_340_029);
-        assert_eq!(parsed[1].tx_bytes, 212_930_751);
-        assert_eq!(parsed[2].name, "utun0");
-        assert_eq!(parsed[2].rx_bytes, 45_678);
-        assert_eq!(parsed[2].tx_bytes, 98_765);
-        assert!(parsed.iter().all(|i| i.up));
-        // Garbage/empty input degrades to no interfaces, not a panic.
-        assert!(parse_netstat_ibn("").is_empty());
-        assert!(parse_netstat_ibn("Name Mtu\nen0 1500 broken").is_empty());
     }
 
     #[test]

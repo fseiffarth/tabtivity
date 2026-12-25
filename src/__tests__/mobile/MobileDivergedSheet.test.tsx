@@ -141,7 +141,7 @@ describe("Mobile project — Diverged list", () => {
     const posted = desktop({ listing: list([row("t1", "gone-here.txt", { local_mtime: undefined }), row("t2", "gone-there.txt", { host_mtime: undefined }), row("t3", "both.txt")]) });
     const sheet = await open();
     fireEvent.click(await within(sheet).findByRole("button", { name: "Delete for all files deleted on one side" }));
-    const ask = await screen.findByRole("dialog", { name: "Delete on the host too?" });
+    const ask = await screen.findByRole("dialog", { name: "Delete the remaining copies too?" });
     expect(posted.filter((post) => post.url.endsWith("/preview")).map((post) => post.body)).toEqual([
       { op: "delete_host", files: ["t1"] },
       { op: "delete_local", files: ["t2"] },
@@ -153,6 +153,16 @@ describe("Mobile project — Diverged list", () => {
       { op: "delete_host", files: ["t1"], token: "receipt:delete_host:t1" },
       { op: "delete_local", files: ["t2"], token: "receipt:delete_local:t2" },
     ]);
+  });
+
+  it.each([
+    ["Delete on the host too?", { local_mtime: undefined }],
+    ["Delete the local copy too?", { host_mtime: undefined }],
+  ])("names the one side a bulk deletion is about: %s", async (title, gone) => {
+    desktop({ listing: list([row("t1", "a.txt", gone), row("t2", "b.txt", gone)]) });
+    const sheet = await open();
+    fireEvent.click(await within(sheet).findByRole("button", { name: "Delete for all files deleted on one side" }));
+    expect(await screen.findByRole("dialog", { name: title })).toBeTruthy();
   });
 
   it("says what a refused act means when the receipt went stale", async () => {
@@ -171,6 +181,44 @@ describe("Mobile project — Diverged list", () => {
     expect(within(ask).queryByText(/overwrites the other side/)).toBeNull();
     fireEvent.click(within(ask).getByRole("button", { name: "Copy to host" }));
     await waitFor(() => expect(resolves(posted)[0]?.body).toEqual({ op: "push", files: ["t2"], token: "receipt:push:t2" }));
+  });
+
+  describe("an upload of new files the host has gained meanwhile", () => {
+    const fresh = ["new-a.txt", "new-b.txt", "new-c.txt"].map((path, i) => row(`t${i}`, path, { state: "localnew", host_mtime: undefined }));
+    const askUpload = async (rows: DivergedRow[], preview: Partial<SyncPreview>, name: string) => {
+      desktop({ listing: list(rows), preview: { ...PREVIEW, destructive: [], destructive_total: 0, ...preview } });
+      const sheet = await open();
+      fireEvent.click(await within(sheet).findByRole("button", { name }));
+      return (await screen.findByRole("dialog", { name: "Push to host?" })).textContent ?? "";
+    };
+
+    it("says a blocked file is left alone, not replaced", async () => {
+      const text = await askUpload(fresh, { files: 3, overwrites: 1, conflicts: 1 }, "Upload all new local files");
+      expect(text).toContain("The 3 selected file(s) will be copied to the host.");
+      expect(text).toContain("1 file(s) changed on the host will be left alone.");
+      expect(text).not.toContain("will be replaced");
+      expect(text).not.toContain("asked");
+    });
+
+    it("says of no file that it will be copied when all are blocked", async () => {
+      const text = await askUpload([fresh[0]], { files: 1, overwrites: 1, conflicts: 1 }, "Upload new file");
+      expect(text).toContain("1 file(s) changed on the host will be left alone.");
+      expect(text).not.toMatch(/will be (copied|replaced)/);
+    });
+
+    it("speaks of no file left alone when none is blocked", async () => {
+      const text = await askUpload(fresh, { files: 3, overwrites: 0, conflicts: 0 }, "Upload all new local files");
+      expect(text).toContain("will be copied to the host. Nothing on the host is replaced.");
+      expect(text).not.toContain("left alone");
+    });
+  });
+
+  it("still counts every file a forced act replaces", async () => {
+    desktop({ listing: list([row("t1", "a.txt", { host_diverged: false, local_diverged: true })]) });
+    const sheet = await open();
+    fireEvent.click(await within(sheet).findByRole("button", { name: "Keep the local copy" }));
+    const text = (await screen.findByRole("dialog", { name: "Push to host?" })).textContent;
+    expect(text).toContain("1 of them already exist on the host and will be replaced.");
   });
 
   it("leaves a true conflict out of a bulk action unless asked", async () => {

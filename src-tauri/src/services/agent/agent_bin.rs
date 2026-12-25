@@ -12,11 +12,14 @@
 use crate::brand::{DISPLAY, UPPER};
 use std::{fs, io, path::{Path, PathBuf}};
 
+pub mod shell_path;
+
 /// A second name a vendor's installer writes beside its CLI, and the registry
 /// CLI it runs. `opencode.ai/v2/install` leaves an `opencode2` that execs the
 /// real `opencode` next to it, in a folder on every tab's PATH: unshadowed,
-/// typing it in a shell tab skips the fence. It gets its CLI's own shim.
-const VENDOR_ALIASES: &[(&str, &str)] = &[("opencode2", "opencode")];
+/// typing it in a shell tab skips the fence. It gets its CLI's own shim. So does
+/// Qoder's launcher `qoder`, which npm installs beside `qodercli`.
+const VENDOR_ALIASES: &[(&str, &str)] = &[("opencode2", "opencode"), ("qoder", "qodercli")];
 
 /// The command an agent runs to call Tabtivity's MCP tools when its CLI was
 /// not told about them at launch (`agent_registry::McpWiring::None`).
@@ -129,7 +132,7 @@ fn install_in(dir: &Path, exe: Option<&Path>, clis: &[&str]) -> io::Result<()> {
         }
     }
     #[cfg(target_os = "macos")]
-    write_script(dir, "mktemp", mktemp_shim_script().as_bytes())?;
+    install_mktemp_shim(dir)?;
     if let Some(exe) = exe {
         let aliases = VENDOR_ALIASES.iter().filter(|(_, cli)| clis.contains(cli)).copied();
         for (name, cli) in clis.iter().map(|cli| (*cli, *cli)).chain(aliases) {
@@ -146,6 +149,15 @@ fn install_in(dir: &Path, exe: Option<&Path>, clis: &[&str]) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// The `mktemp` shim alone into `dir`: for a tab's [`bin_dir`], and for an
+/// installer's run, whose PATH leaves the CLI shims out
+/// (`install_fence::RunTmp`).
+#[cfg(any(target_os = "macos", all(test, unix)))]
+pub(crate) fn install_mktemp_shim(dir: &Path) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    write_script(dir, "mktemp", mktemp_shim_script().as_bytes())
 }
 
 /// The `mktemp` in front of macOS's (installed on macOS only). Its `mktemp`
@@ -252,14 +264,7 @@ pub(crate) fn cmd_shim_script(cli: &str, exe: &Path) -> String {
 }
 
 fn write_script(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
-    let path = dir.join(name);
-    if fs::read(&path).ok().as_deref() != Some(bytes) { fs::write(&path, bytes)?; }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
-    }
-    Ok(())
+    crate::storage::write_script(&dir.join(name), bytes)
 }
 
 #[cfg(test)]
@@ -283,6 +288,24 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(fs::metadata(script).unwrap().permissions().mode() & 0o777, 0o755);
         }
+    }
+
+    /// A tab may be running the shim that an update changes: its shell keeps
+    /// reading the script it started.
+    #[cfg(unix)]
+    #[test]
+    fn a_changed_shim_is_not_rewritten_under_a_shell_that_runs_it() {
+        use std::io::Read;
+        let dir = tempfile::tempdir().unwrap();
+        install_in(dir.path(), Some(Path::new("/opt/old/app")), &["claude"]).unwrap();
+        let shim = dir.path().join("claude");
+        let old = fs::read_to_string(&shim).unwrap();
+        let mut running = fs::File::open(&shim).unwrap();
+        install_in(dir.path(), Some(Path::new("/opt/new/app")), &["claude"]).unwrap();
+        let mut rest = String::new();
+        running.read_to_string(&mut rest).unwrap();
+        assert_eq!(rest, old);
+        assert!(fs::read_to_string(&shim).unwrap().contains("/opt/new/app"));
     }
 
     /// A machine at `AllSigned` refuses the unsigned `.ps1`, and PowerShell
@@ -545,12 +568,12 @@ mod tests {
         fs::write(&cli, concat!("#!/bin/sh\necho \"args=$*\"\ncommand -v ", crate::app_slug!(), "-send\n")).unwrap();
         fs::set_permissions(&cli, fs::Permissions::from_mode(0o755)).unwrap();
         let path = std::env::join_paths([shims.path(), real.path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
-        let out = std::process::Command::new(shims.path().join("fakecli"))
-            .arg("hi")
-            .env("PATH", &path)
-            .env(crate::app_env!("AGENT_FENCE"), "1")
-            .output()
-            .unwrap();
+        let run = |args: &[&str], path: &std::ffi::OsStr| {
+            let mut cmd = std::process::Command::new(shims.path().join("fakecli"));
+            cmd.args(args).env("PATH", path).env(crate::app_env!("AGENT_FENCE"), "1");
+            crate::test_util::output_retrying_busy(|| cmd.output()).unwrap()
+        };
+        let out = run(&["hi"], &path);
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert!(out.status.success(), "{stdout} {}", String::from_utf8_lossy(&out.stderr));
         assert!(stdout.contains("args=hi"), "the real CLI ran, not the shim again: {stdout}");
@@ -561,11 +584,7 @@ mod tests {
 
         // No real CLI anywhere but the shim: a clear error, never a loop.
         let path = std::env::join_paths([shims.path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
-        let out = std::process::Command::new(shims.path().join("fakecli"))
-            .env("PATH", &path)
-            .env(crate::app_env!("AGENT_FENCE"), "1")
-            .output()
-            .unwrap();
+        let out = run(&[], &path);
         assert_eq!(out.status.code(), Some(127));
         assert!(String::from_utf8_lossy(&out.stderr).contains("fakecli: command not found"));
     }
@@ -580,7 +599,7 @@ mod tests {
         if fenced {
             cmd.env(crate::app_env!("AGENT_FENCE"), "1");
         }
-        cmd.output().unwrap()
+        crate::test_util::output_retrying_busy(|| cmd.output()).unwrap()
     }
 
     /// macOS's mktemp ignores `$TMPDIR` without a template, so inside the

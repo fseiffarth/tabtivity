@@ -39,6 +39,11 @@ use serde_json::Value;
 
 use crate::services::agent_transcript;
 
+mod shell;
+
+#[cfg(test)]
+use shell::names_file;
+
 /// How many changes an answer carries by default, and at most: the newest.
 pub const DEFAULT_LIMIT: usize = 200;
 const MAX_LIMIT: usize = 1000;
@@ -387,7 +392,9 @@ fn scan_paths(path: &Path, kind: Store) -> Option<std::collections::BTreeSet<Str
             continue;
         };
         match kind {
-            Store::Claude => claude_changes(&value, false, &mut changes),
+            Store::Claude => {
+                claude_changes(&value, false, &mut changes);
+            }
             Store::Codex => codex_changes(&value, &mut changes),
             Store::Copilot => copilot_changes(&value, &mut changes),
         }
@@ -493,6 +500,8 @@ pub fn read_changes(path: &Path, kind: Store, version: Option<&str>, limit: usiz
     let (text, cut) = crate::services::agent_session::read_conversation_tail_from(&mut file, meta.len(), TAIL_BYTES, from)?;
     let lines: Vec<&str> = text.lines().collect();
     let mut changes = Vec::new();
+    let mut shell_results = Vec::new();
+    let mut left_out = false;
     for (at, line) in lines.iter().enumerate() {
         // Most records are no change: only parse the ones that may be.
         let candidate = match kind {
@@ -509,27 +518,28 @@ pub fn read_changes(path: &Path, kind: Store, version: Option<&str>, limit: usiz
         match kind {
             Store::Claude => {
                 let from = changes.len();
-                claude_changes(&value, true, &mut changes);
+                left_out |= claude_changes(&value, true, &mut changes);
                 if changes[from..].iter().any(|change| change.shell) {
-                    let command = claude_command_of(&value, &lines[..at]).unwrap_or_default();
-                    for change in changes[from..].iter_mut().filter(|change| change.shell) {
-                        change.unnamed = !names_file(&command, &change.path);
-                    }
+                    shell_results.push(shell::ShellResult::new(&value, at, from..changes.len()));
                 }
             }
             Store::Codex => codex_changes(&value, &mut changes),
             Store::Copilot => copilot_changes(&value, &mut changes),
         }
     }
-    Some(AgentChanges::read(current, changes, cut, limit))
+    // Only the changes the answer carries are looked up in their commands.
+    let kept = changes.len().saturating_sub(limit.clamp(1, MAX_LIMIT));
+    shell::mark_unnamed(&mut changes, kept, &shell_results, &lines);
+    Some(AgentChanges::read(current, changes, cut || left_out, limit))
 }
 
 /// The changes a Claude tool result records: an edit's applied hunks, a
 /// file written new, and — with `shell` — each file a shell command's
-/// `bashEditDiff` gives hunks for.
-fn claude_changes(value: &Value, shell: bool, out: &mut Vec<FileChange>) {
+/// `bashEditDiff` gives hunks for, at most [`MAX_LIMIT`] of them. `true` when
+/// a record listed more.
+fn claude_changes(value: &Value, shell: bool, out: &mut Vec<FileChange>) -> bool {
     let Some(result) = value.get("toolUseResult").and_then(Value::as_object) else {
-        return;
+        return false;
     };
     let at = || value.get("timestamp").and_then(Value::as_str).map(str::to_string);
     if let Some(path) = result.get("filePath").and_then(Value::as_str) {
@@ -537,24 +547,27 @@ fn claude_changes(value: &Value, shell: bool, out: &mut Vec<FileChange>) {
             if let Some(content) = result.get("content").and_then(Value::as_str) {
                 out.push(whole_file(path, "add", content, at()));
             }
-            return;
+            return false;
         }
         let diff = result.get("structuredPatch").and_then(Value::as_array).map(|hunks| claude_hunks(hunks)).unwrap_or_default();
         if !diff.is_empty() {
             out.push(change(path, "edit", diff, at()));
         }
-        return;
+        return false;
     }
     if !shell {
-        return;
+        return false;
     }
     let Some(record) = result.get("bashEditDiff") else {
-        return;
+        return false;
     };
     let named = |key: &str| -> Vec<&str> {
         record.get(key).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect()
     };
     let (created, deleted) = (named("createdFiles"), named("deletedFiles"));
+    // Sets for the lookups: the lists are the agent's to make long (gap 182).
+    let set = |list: &[&str]| list.iter().map(|path| path.to_string()).collect::<std::collections::HashSet<_>>();
+    let (is_created, is_deleted) = (set(&created), set(&deleted));
     let mut listed = std::collections::HashSet::new();
     // The first few files carry hunks; the rest (`moreFiles` counts them, the
     // CLI's "… +N files changed") and any it kept no lines of are only named
@@ -563,97 +576,40 @@ fn claude_changes(value: &Value, shell: bool, out: &mut Vec<FileChange>) {
         let Some(path) = file.get("filePath").and_then(Value::as_str) else {
             continue;
         };
+        if !listed.insert(path) {
+            continue;
+        }
+        if listed.len() > MAX_LIMIT {
+            return true;
+        }
         let diff = file.get("hunks").and_then(Value::as_array).map(|hunks| claude_hunks(hunks)).unwrap_or_default();
         let flag = |key: &str| file.get(key).and_then(Value::as_bool) == Some(true);
-        let kind = if flag("created") || created.contains(&path) {
+        let kind = if flag("created") || is_created.contains(path) {
             "add"
-        } else if flag("deleted") || deleted.contains(&path) {
+        } else if flag("deleted") || is_deleted.contains(path) {
             "delete"
         } else {
             "edit"
         };
-        if listed.insert(path) {
-            out.push(FileChange { shell: true, ..change(path, kind, diff, at()) });
-        }
+        out.push(FileChange { shell: true, ..change(path, kind, diff, at()) });
     }
     for path in named("changedFiles").into_iter().chain(created.iter().copied()).chain(deleted.iter().copied()) {
         if !listed.insert(path) {
             continue;
         }
-        let kind = if created.contains(&path) {
+        if listed.len() > MAX_LIMIT {
+            return true;
+        }
+        let kind = if is_created.contains(path) {
             "add"
-        } else if deleted.contains(&path) {
+        } else if is_deleted.contains(path) {
             "delete"
         } else {
             "edit"
         };
         out.push(FileChange { shell: true, ..change(path, kind, String::new(), at()) });
     }
-}
-
-/// The shell command whose result `value` is: the `tool_use` of its id, in the
-/// nearest record before it (`earlier`). `None` when the read starts past it.
-fn claude_command_of(value: &Value, earlier: &[&str]) -> Option<String> {
-    let id = value
-        .pointer("/message/content")?
-        .as_array()?
-        .iter()
-        .find_map(|block| block.get("tool_use_id").and_then(Value::as_str))?;
-    earlier.iter().rev().filter(|line| line.contains("\"tool_use\"") && line.contains(id)).find_map(|line| {
-        let record = serde_json::from_str::<Value>(line).ok()?;
-        let block = record
-            .pointer("/message/content")?
-            .as_array()?
-            .iter()
-            .find(|block| block.get("id").and_then(Value::as_str) == Some(id))?;
-        block.pointer("/input/command").and_then(Value::as_str).map(str::to_string)
-    })
-}
-
-/// Whether `command` names the file at `path`: its name, alone or at the end
-/// of a path that fits `path`'s own, or — for a name put together in the
-/// command (`f"i18n/{lang}.ts"` over `en`, `de`) or matched by a `*` — its
-/// folder with the name's stem as a word, or with a `*` behind it.
-fn names_file(command: &str, path: &str) -> bool {
-    let (command, path) = (command.replace('\\', "/"), path.replace('\\', "/"));
-    let (folders, leaf) = path.rsplit_once('/').unwrap_or(("", &path));
-    if leaf.is_empty() {
-        return false;
-    }
-    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
-    let in_path = |c: char| word(c) || matches!(c, '.' | '/' | '@' | '~');
-    let leaf_named = command.match_indices(leaf).any(|(at, _)| {
-        if command[at + leaf.len()..].starts_with(word) {
-            return false;
-        }
-        let start = command[..at].char_indices().rev().take_while(|(_, c)| in_path(*c)).last().map_or(at, |(from, _)| from);
-        let mut named = &command[start..at + leaf.len()];
-        // `$DIR/en.ts`: what the variable holds is not known, the rest counts.
-        if command[..start].ends_with('$') {
-            named = named.split_once('/').map_or(named, |(_, rest)| rest);
-        }
-        while let Some(rest) = ["../", "./", "~/", "/"].iter().find_map(|lead| named.strip_prefix(lead)) {
-            named = rest;
-        }
-        path == named || path.strip_suffix(named).is_some_and(|before| before.ends_with('/'))
-    });
-    if leaf_named {
-        return true;
-    }
-    let folder = folders.rsplit('/').next().unwrap_or_default();
-    let stem = leaf.split('.').next().unwrap_or_default();
-    if folder.is_empty() || stem.is_empty() {
-        return false;
-    }
-    let folder = format!("{folder}/");
-    command.contains(&folder)
-        && (command.contains(&format!("{folder}*"))
-            || command.match_indices(stem).any(|(at, _)| {
-                let after = &command[at + stem.len()..];
-                // `en.tsx` is another file's whole name, not the stem alone.
-                let other = after.strip_prefix('.').is_some_and(|rest| rest.starts_with(word));
-                !command[..at].ends_with(word) && !after.starts_with(word) && !other
-            }))
+    false
 }
 
 /// Claude's structured hunks (`structuredPatch`, `bashEditDiff`'s `hunks`) as
@@ -742,6 +698,13 @@ fn copilot_changes(value: &Value, out: &mut Vec<FileChange>) {
     };
     let detailed = data.pointer("/result/detailedContent").and_then(Value::as_str).unwrap_or_default();
     let sections = copilot_sections(detailed);
+    // By name once, not searched per edit: both lists are the agent's (gap 187).
+    let mut by_name = std::collections::HashMap::new();
+    for section in &sections {
+        if let Some(name) = copilot_section_name(section) {
+            by_name.entry(name).or_insert(*section);
+        }
+    }
     let at = value.get("timestamp").and_then(Value::as_str).map(str::to_string);
     for (index, edit) in edits.iter().enumerate() {
         let Some(path) = edit.get("path").and_then(Value::as_str) else {
@@ -752,15 +715,22 @@ fn copilot_changes(value: &Value, out: &mut Vec<FileChange>) {
             Some("delete") => "delete",
             _ => "edit",
         };
-        let named = format!("a/{}", path.trim_start_matches('/'));
-        let section = sections
-            .iter()
-            .find(|section| section.lines().next().is_some_and(|header| header.contains(&named)))
-            .or_else(|| sections.get(index));
+        let section = by_name.get(path.trim_start_matches('/')).or_else(|| sections.get(index));
         let diff = section.map(|section| hunks_only(section).trim_end_matches('\n')).filter(|diff| !diff.is_empty());
         if let Some(diff) = diff {
             out.push(change(path, kind, format!("{diff}\n"), at.clone()));
         }
+    }
+}
+
+/// The file a section's `diff --git a/<name> b/<name>` header names, by its `a/`
+/// side. A name may hold ` b/` itself, so two equal halves are tried first.
+fn copilot_section_name(section: &str) -> Option<&str> {
+    let names = section.lines().next()?.strip_prefix("diff --git a/")?;
+    let half = names.len().saturating_sub(" b/".len()) / 2;
+    match (names.get(..half), names.get(half..)) {
+        (Some(name), Some(rest)) if rest.strip_prefix(" b/") == Some(name) => Some(name),
+        _ => names.split_once(" b/").map(|(name, _)| name),
     }
 }
 
@@ -1287,3 +1257,6 @@ mod tests {
         assert!(read_changes(&outside, Store::Claude, None, DEFAULT_LIMIT).is_some());
     }
 }
+
+#[cfg(test)]
+mod scan_tests;

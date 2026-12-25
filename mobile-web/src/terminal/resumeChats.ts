@@ -41,7 +41,7 @@ export function resumeIntent(agentLabel: string | undefined, line: string): { qu
 }
 
 /** Why the sheet lists no chats, by the sidecar's error code. */
-export type ResumeRefusal = "offline" | "remote" | "unsupported" | "busy" | "gone" | "current" | "notReady" | "failed";
+export type ResumeRefusal = "offline" | "remote" | "unsupported" | "busy" | "gone" | "current" | "notReady" | "notShared" | "failed";
 
 export function resumeRefusal(code: string): ResumeRefusal {
   switch (code) {
@@ -52,6 +52,7 @@ export function resumeRefusal(code: string): ResumeRefusal {
     case "chat_not_found": return "gone";
     case "chat_current": return "current";
     case "tab_not_ready": return "notReady";
+    case "project_ineligible": case "project_not_found": return "notShared";
     default: return "failed";
   }
 }

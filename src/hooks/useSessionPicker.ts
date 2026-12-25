@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { OpenCodePickerWalk, isOpenCodeTab, openCodeDialogCloseKeys, openCodeModelKeys, openCodeVariantKeys } from "../../mobile-web/src/terminal/openCodeMini";
 import { antigravityEffortKeys, isAntigravityTab, type AntigravityEffort } from "../../mobile-web/src/terminal/antigravity";
 import { sameSelectStep, selectMoveKeys, type SelectPrompt, type SelectStep } from "../../mobile-web/src/terminal/selectPrompt";
+import { closePicker } from "../../mobile-web/src/terminal/pickerClose";
 import { bufferRows } from "../../mobile-web/src/terminal/subagentInput";
 import { catalogEffortStep, liveModelPick, modelRowsOf, modelRowsStep, sameModelRows, type ModelCatalog, type ModelRow, type ModelRows } from "../../mobile-web/src/terminal/modelRows";
 import { COPILOT_WALK, type CopilotPickerPage } from "../../mobile-web/src/terminal/copilotPicker";
@@ -142,6 +143,9 @@ export function useSessionPicker({ tab, ptyId, agentLabel, typeKeys }: {
   const [previewFromCatalog, setPreviewFromCatalog] = useState(false);
   const answeredOnce = useRef(false);
   const opening = useRef(0);
+  /** …and its closings: one still waiting for the session's picker to go ends
+   * when the next is opened. */
+  const closing = useRef(0);
   const rowsKept = useRef(false);
   // The remembered rows are this machine's CLI build's: only for a tab that
   // runs here. A VM or remote-only project's tab never does, whatever it stored.
@@ -313,6 +317,7 @@ export function useSessionPicker({ tab, ptyId, agentLabel, typeKeys }: {
     // Codex's effort is its model list's next step; OpenCode's a list of its own.
     const directEffort = next === "/model" && (agentFamily(tab.cmd) === "codex" || openCode) && !!options?.effortOnly;
     const thisOpening = ++opening.current;
+    closing.current += 1;
     setCommand(next);
     setEffortOnly(directEffort);
     sawPicker.current = false;
@@ -427,27 +432,28 @@ export function useSessionPicker({ tab, ptyId, agentLabel, typeKeys }: {
     walk.current?.hold();
     copilotWalk.current?.hold();
     // The picker is the session's own: close it there too.
-    if (effortOnly && picker?.title?.startsWith("Select Reasoning Level for ")) {
-      // Escape from this step goes back to Codex's model list. Only back out
-      // of that list too if it has actually returned.
-      const thisClosing = opening.current + 1;
-      let first = true;
-      void typeKeys(["\u001b", "\u001b"], () => {
-        if (first) {
-          first = false;
-          return true;
-        }
+    // `closePicker`: its Esc must never reach a running turn.
+    if (openCodeTab && !picker) closeUnread();
+    else {
+      const run = ++closing.current;
+      const ours = () => closing.current === run;
+      const read = () => {
         const term = terminalFor(ptyId);
-        return opening.current === thisClosing && !!term
-          && readModelPicker(term.buffer.active, agentLabel)?.title === CODEX_MODEL_TITLE;
-      }).catch(() => {});
-    } else if (picker) {
-      void typeKeys(["\u001b"], command === "/permissions" ? () => {
-        const term = terminalFor(ptyId);
-        return !!term && readModelPicker(term.buffer.active, agentLabel)?.title === picker.title;
-      } : undefined).catch(() => {});
+        return term ? readModelPicker(term.buffer.active, agentLabel) : null;
+      };
+      // Prompts stay refused until the session's picker is really gone.
+      const release = scheduleTargetId ? holdSessionPicker(scheduleTargetId) : undefined;
+      closePicker({
+        shown: picker,
+        answered,
+        read,
+        pickersOnly: openCodeTab || copilot || antigravity,
+        ours,
+        escape: (up) => { void typeKeysNow.current(["\u001b"], () => ours() && read()?.title === up.title).catch(() => {}); },
+        hold: () => {},
+        done: release,
+      });
     }
-    else closeUnread();
     finish();
   };
 

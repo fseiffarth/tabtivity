@@ -69,16 +69,15 @@ pub struct LaunchTrack {
     pub ide_project: Option<(crate::services::ide_detect::IdeId, Vec<String>)>,
 }
 
-/// A detached popout's last on-screen geometry in PHYSICAL desktop px (#42).
+/// A detached popout's last on-screen geometry, in the shared desktop space
+/// (`services::desktop_space`, #42).
 ///
 /// Captured by the project-switch path just BEFORE it hides an inactive
 /// project's popout, and re-applied right after it re-shows it on switch-back —
 /// `hide()`/`show()` lets the WM re-place the window (typically onto the primary
 /// monitor), so switch-back must put it back explicitly or a multi-monitor
-/// popout jumps to the wrong screen. Physical px are scale-invariant for
-/// placement, so no per-monitor scale conversion is needed on re-apply.
-/// Transient (not persisted): the *restart* path restores popouts from the
-/// frontend's saved bounds instead.
+/// popout jumps to the wrong screen. Transient (not persisted): the *restart*
+/// path restores popouts from the frontend's saved bounds instead.
 ///
 /// Native Wayland has no position to capture, so a retired popout records the
 /// screen it was on instead (`monitor`, GDK's own logical rect for it) and is
@@ -94,7 +93,7 @@ pub struct DetachedBounds {
 
 /// Called with the changed row's `project_id` whenever the registry mutates
 /// outside a frontend-initiated command (a launched child exiting). Installed
-/// once in `lib.rs` setup to emit `app-windows-changed`; `None` in tests and
+/// once in `desktop/startup.rs` to emit `app-windows-changed`; `None` in tests and
 /// AppHandle-free service paths, where the mutation simply goes unannounced.
 pub type WindowsChangedNotifier = Arc<dyn Fn(Option<String>) + Send + Sync>;
 
@@ -109,7 +108,7 @@ pub struct WindowRegistry {
     /// Assigned in `detach_subwindow` (lowest free positive int) so each popout's
     /// OS title reads "Tabtivity win-N", and freed on dock-back/close
     /// (`attach_subwindow`) and on any other window destruction (the
-    /// `WindowEvent::Destroyed` hook in `lib.rs`) so numbers stay small and
+    /// `WindowEvent::Destroyed` hook in `desktop/run_events.rs`) so numbers stay small and
     /// reuse freed slots — a lone popout is always "win-1".
     pub detached_seqs: HashMap<String, u32>,
     /// Last on-screen geometry of each detached popout, keyed by its stable label
@@ -170,7 +169,7 @@ pub type WindowRegistryState = Arc<Mutex<WindowRegistry>>;
 ///
 /// Renamed from `right_file_tree` along with the panel, which no value on disk
 /// depends on: the registry is `WindowRegistry::default()`ed at every startup
-/// (`lib.rs`) and the one persisted window record, [`schema::project::OpenApp`],
+/// (`core_state.rs`) and the one persisted window record, [`schema::project::OpenApp`],
 /// carries no origin — so the token only ever travels in memory and over IPC
 /// between the two halves of one build. The one skew that exists is the ordinary
 /// `src/` hot-reload one: a frontend sending the new spelling to a backend that

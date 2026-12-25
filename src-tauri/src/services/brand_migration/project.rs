@@ -20,13 +20,14 @@
 use std::path::Path;
 
 use crate::brand::{Name, Pair};
+use crate::services::worktree_links::{git_common_dir, relink_moved};
 
 /// What one project's migration did.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ProjectReport {
     /// The app's folder was renamed.
     pub folder_renamed: bool,
-    /// Linked worktrees inside it that git was told the new path of.
+    /// Linked worktrees inside it whose entry names the new path.
     pub worktrees_repaired: usize,
     /// The `info/exclude` rule now names the current folder.
     pub exclude_updated: bool,
@@ -50,17 +51,6 @@ fn git_stdout(root: &Path, args: &[&str]) -> Option<String> {
     crate::services::git_hardened::stdout(None, root, args)
 }
 
-/// The repository's common git dir, absolute; `None` when `root` is not in a
-/// repository.
-fn git_common_dir(root: &Path) -> Option<std::path::PathBuf> {
-    let dir = git_stdout(root, &["rev-parse", "--git-common-dir"])?;
-    if dir.is_empty() {
-        return None;
-    }
-    let dir = Path::new(&dir);
-    Some(if dir.is_absolute() { dir.to_path_buf() } else { root.join(dir) })
-}
-
 /// Bring the project at `root` to the current names. Idempotent, and a no-op
 /// while the name is unchanged.
 pub fn migrate_project(pair: &Pair, root: &Path) -> ProjectReport {
@@ -71,7 +61,7 @@ pub fn migrate_project(pair: &Pair, root: &Path) -> ProjectReport {
     rename_folder(pair, root, &mut report);
     if let Some(git_dir) = git_common_dir(root) {
         if report.folder_renamed {
-            repair_worktrees(pair, root, &mut report);
+            repair_worktrees(pair, root, &git_dir, &mut report);
         }
         update_exclude(pair, &git_dir, &mut report);
         exclude_folder_ignored_under_old_name(pair, root, &git_dir, &mut report);
@@ -158,30 +148,16 @@ fn rename_folder(pair: &Pair, root: &Path, report: &mut ProjectReport) {
     }
 }
 
-/// A linked worktree and the repository point at each other by absolute
-/// path (`<worktree>/.git` and `.git/worktrees/<id>/gitdir`). After the
-/// folder moved, `git worktree repair <paths>` rewrites both ends.
-fn repair_worktrees(pair: &Pair, root: &Path, report: &mut ProjectReport) {
-    let dir = root.join(pair.cur(Name::WORKTREES_DIR));
-    let Ok(entries) = std::fs::read_dir(&dir) else { return };
-    let moved: Vec<String> = entries
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.join(".git").is_file())
-        .map(|path| path.to_string_lossy().into_owned())
-        .collect();
-    if moved.is_empty() {
-        return;
-    }
-    let mut args = vec!["worktree", "repair"];
-    args.extend(moved.iter().map(String::as_str));
-    match git(root, &args) {
-        Some(out) if out.status.success() => report.worktrees_repaired = moved.len(),
-        Some(out) => report
-            .left
-            .push(format!("git worktree repair: {}", String::from_utf8_lossy(&out.stderr).trim())),
-        None => report.left.push("git worktree repair could not run".into()),
-    }
+/// The repository names the worktrees that were in the renamed folder by
+/// their old path (`.git/worktrees/<id>/gitdir`): re-point those. Only that
+/// file is ever written, as the repository itself did not move, and a
+/// worktree outside the folder needs nothing. Never `git worktree repair`,
+/// which writes into any folder the project's `.git` names (`worktree_links`).
+fn repair_worktrees(pair: &Pair, root: &Path, git_dir: &Path, report: &mut ProjectReport) {
+    let Some(old_name) = pair.legacy(Name::PROJECT_DIR) else { return };
+    let done = relink_moved(git_dir, &root.join(old_name), &root.join(pair.cur(Name::PROJECT_DIR)));
+    report.worktrees_repaired = done.repaired;
+    report.left.extend(done.left);
 }
 
 /// Replace the app's old rule in `info/exclude` by the current one. A repo
@@ -347,13 +323,43 @@ pub fn remote_script(pair: &Pair) -> Option<String> {
     let old_bundle = pair.legacy(Name::WORKER_BUNDLE)?;
     Some(format!(
         r#"set -u
+unset CDPATH
+mode_of() {{ stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1" 2>/dev/null; }}
+# A small regular file, not a link: `gitdir` and `.git` are the project's text.
+small() {{ [ -f "$1" ] && [ ! -L "$1" ] && [ "$(wc -c < "$1")" -le 16384 ]; }}
+# The entries of the worktrees that were in the renamed folder get its new
+# path. Never `git worktree repair`: it writes a `.git` into any folder an
+# entry names. Only an entry whose worktree points back at it is rewritten.
+relink_worktrees() {{
+  here="$(pwd -P)"
+  common="$(git rev-parse --git-common-dir 2>/dev/null)" && [ -n "$common" ] || return 0
+  common="$(cd "$common" 2>/dev/null && pwd -P)" || return 0
+  [ ! -L "$common/worktrees" ] || return 0
+  for entry in "$common"/worktrees/*; do
+    [ -d "$entry" ] && [ ! -L "$entry" ] && small "$entry/gitdir" || continue
+    named="$(cat "$entry/gitdir")"
+    case "$named" in *'/{old_dir}/worktrees/'*'/.git') ;; *) continue ;; esac
+    top="${{named%'/{old_dir}/worktrees/'*}}"
+    name="${{named##*'/{old_dir}/worktrees/'}}"
+    name="${{name%/.git}}"
+    case "$name" in ''|.|..|*/*) continue ;; esac
+    [ -n "$top" ] && [ "$(cd "$entry" && cd -- "$top" 2>/dev/null && pwd -P)" = "$here" ] || continue
+    wt="$here/{new_dir}/worktrees/$name"
+    small "$wt/.git" || continue
+    link="$(cat "$wt/.git")"
+    case "$link" in 'gitdir: '?*) ;; *) continue ;; esac
+    [ "$(cd "$wt" && cd -- "${{link#gitdir: }}" 2>/dev/null && pwd -P)" = "$entry" ] || continue
+    case "$named" in /*) top="$here" ;; esac
+    mode="$(mode_of "$entry/gitdir")" || mode=
+    tmp="$(mktemp "$entry/gitdir.XXXXXX")" || continue
+    printf '%s\n' "$top/{new_dir}/worktrees/$name/.git" > "$tmp" \
+      && {{ [ -z "$mode" ] || chmod "$mode" "$tmp"; }} \
+      && mv -f "$tmp" "$entry/gitdir" || rm -f "$tmp"
+  done
+}}
 if [ -d '{old_dir}' ] && [ ! -L '{old_dir}' ] && [ ! -e '{new_dir}' ] && [ ! -L '{new_dir}' ]; then
   if mv '{old_dir}' '{new_dir}'; then
-    if git rev-parse --git-dir >/dev/null 2>&1; then
-      for wt in '{new_dir}'/worktrees/*/; do
-        [ -f "${{wt}}.git" ] && git -c core.hooksPath=/dev/null worktree repair "$wt" >/dev/null 2>&1
-      done
-    fi
+    relink_worktrees
     echo renamed
   fi
 fi
@@ -369,7 +375,7 @@ if plain && [ -f "$exclude" ] && grep -qxF '{old_rule}' "$exclude"; then
   if tmp="$(mktemp "$exclude.XXXXXX")"; then
     # The rewrite keeps the file's mode, not mktemp's 0600 (GNU/busybox
     # `stat -c`, BSD `stat -f`; neither → 0600).
-    mode="$(stat -c %a "$exclude" 2>/dev/null || stat -f %Lp "$exclude" 2>/dev/null)" || mode=
+    mode="$(mode_of "$exclude")" || mode=
     if grep -qxF '{new_rule}' "$exclude"; then
       grep -vxF '{old_rule}' "$exclude" > "$tmp"; [ $? -le 1 ]
     else
@@ -879,6 +885,106 @@ mod tests {
         assert_migrated(&root, &head);
         // Idempotent: a second run says nothing.
         assert_eq!(run_script(), "");
+    }
+
+    /// Threat gap 193: the entries of `.git/worktrees` are the project's own
+    /// text, and `git worktree repair` wrote a `.git` into every folder one
+    /// named. The genuine worktrees still work, in the folder and outside it;
+    /// nothing is written in a folder without a `.git`, in another
+    /// repository's worktree, or in that repository — by the launch sweep and
+    /// by the remote script.
+    #[test]
+    fn a_planted_worktree_entry_writes_nothing_outside_the_project() {
+        for remote in [false, true] {
+            if remote && !cfg!(unix) {
+                continue;
+            }
+            let machine = Machine::new();
+            let root = machine.home.join("alpha");
+            let head = seed_repo(&root, &LEGACY);
+            let outside = machine.home.join("outside");
+            git(&root, &["worktree", "add", "-q", "-b", "side", &outside.to_string_lossy()]);
+
+            let bare_folder = machine.home.join("bare-folder");
+            write(&bare_folder.join("docs").join("notes.txt"), "n");
+            let other = machine.home.join("other");
+            seed_repo(&other, &LEGACY);
+            let others = machine.home.join("others-worktree");
+            git(&other, &["worktree", "add", "-q", "-b", "theirs", &others.to_string_lossy()]);
+
+            let plant = |id: &str, names: &Path| {
+                let entry = root.join(".git").join("worktrees").join(id);
+                write(&entry.join("gitdir"), &format!("{}\n", names.join(".git").display()));
+                write(&entry.join("HEAD"), "ref: refs/heads/main\n");
+                write(&entry.join("commondir"), "../..\n");
+            };
+            plant("bare", &bare_folder);
+            plant("theirs", &others);
+            // One that names the app's folder in the other repository, and a
+            // planted worktree of the app's here that claims to be there.
+            let old_worktrees = LEGACY.name(Name::WORKTREES_DIR);
+            plant("nested", &other.join(&old_worktrees).join("feature"));
+            let theirs = other.join(".git").join("worktrees").join("feature");
+            let trap = root.join(&old_worktrees).join("trap");
+            write(&trap.join(".git"), &format!("gitdir: {}\n", theirs.display()));
+            plant("trap", &trap);
+
+            let watched = [&outside, &bare_folder, &other, &others];
+            let before = watched.map(|dir| snapshot(dir));
+            if remote {
+                let out = std::process::Command::new("sh")
+                    .args(["-c", &remote_script(&RENAMED).expect("a script when renamed")])
+                    .current_dir(&root)
+                    .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                    .env("GIT_CONFIG_SYSTEM", "/dev/null")
+                    .output()
+                    .expect("sh runs");
+                assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+                assert!(String::from_utf8_lossy(&out.stdout).contains("renamed"));
+            } else {
+                let report = migrate_project(&RENAMED, &root);
+                assert_eq!(report.worktrees_repaired, 1, "{report:?}");
+                assert!(report.left.len() == 1 && report.left[0].contains("\"trap\""), "{report:?}");
+            }
+            assert_eq!(watched.map(|dir| snapshot(dir)), before, "remote: {remote}");
+
+            assert_eq!(git(&outside, &["rev-parse", "--abbrev-ref", "HEAD"]), "side");
+            std::fs::remove_dir_all(root.join(RENAMED.cur(Name::WORKTREES_DIR)).join("trap")).expect("rm trap");
+            for id in ["bare", "theirs", "nested", "trap"] {
+                std::fs::remove_dir_all(root.join(".git").join("worktrees").join(id)).expect("rm entry");
+            }
+            assert_migrated(&root, &head);
+        }
+    }
+
+    /// Links git wrote relative (`worktree.useRelativePaths`) follow the
+    /// renamed folder and stay relative, and no temporary is left.
+    #[cfg(unix)]
+    #[test]
+    fn a_relative_worktree_entry_follows_the_folder() {
+        for remote in [false, true] {
+            let machine = Machine::new();
+            let root = machine.home.join("alpha");
+            seed_repo(&root, &LEGACY);
+            let entry = root.join(".git").join("worktrees").join("feature");
+            let old_worktree = LEGACY.name(Name::WORKTREES_DIR);
+            write(&entry.join("gitdir"), &format!("../../../{old_worktree}/feature/.git\n"));
+            write(&root.join(&old_worktree).join("feature").join(".git"), "gitdir: ../../../.git/worktrees/feature\n");
+            let files = std::fs::read_dir(&entry).expect("ls").count();
+            if remote {
+                let script = remote_script(&RENAMED).expect("a script when renamed");
+                let out = std::process::Command::new("sh").args(["-c", &script]).current_dir(&root).output();
+                assert!(out.expect("sh runs").status.success());
+            } else {
+                assert_eq!(migrate_project(&RENAMED, &root).worktrees_repaired, 1);
+            }
+            assert_eq!(
+                std::fs::read_to_string(entry.join("gitdir")).expect("gitdir"),
+                format!("../../../{}/feature/.git\n", RENAMED.cur(Name::WORKTREES_DIR)),
+                "remote: {remote}"
+            );
+            assert_eq!(std::fs::read_dir(&entry).expect("ls").count(), files);
+        }
     }
 
     /// The launch sweep reads `packed-refs` and `.gitignore` of every known

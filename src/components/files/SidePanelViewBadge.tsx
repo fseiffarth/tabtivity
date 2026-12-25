@@ -25,6 +25,8 @@ export interface SidePanelBadgeInput {
   gitFlag?: string | null;
   /** True while one of the scope's agent tabs waits on a decision. */
   agentsDecision?: boolean;
+  /** Agents waiting on the user, everywhere (`lib/cockpit/needYou`). */
+  inboxWaiting?: number;
 }
 
 const GIT_FLAG_WORD: Record<string, TranslationKey> = {
@@ -35,6 +37,10 @@ const GIT_FLAG_WORD: Record<string, TranslationKey> = {
 
 export function sidePanelBadgeOf(view: FilesPanelView, input: SidePanelBadgeInput): SidePanelBadge | null {
   switch (view) {
+    case "inbox":
+      return input.inboxWaiting
+        ? { kind: "count", value: input.inboxWaiting, wordKey: "sidePanel.badgeInbox" }
+        : null;
     case "orange":
       return input.counts.diverged
         ? { kind: "count", value: input.counts.diverged, wordKey: "sidePanel.badgeDiverged" }

@@ -12,6 +12,7 @@ import { useTabHelpersStore } from "../../stores/tabHelpers";
 import { DialogShell } from "../common/PromptDialogs";
 import { TerminalView } from "../terminal/TerminalView";
 import { useT } from "../../lib/i18n";
+import { isServerClient } from "../../lib/transport/linkState";
 import { UntestedTag } from "../common/UntestedTag";
 
 /** How often a pass runs while a helper lives: its turn ending, or its start
@@ -53,6 +54,10 @@ export async function noticeHelperWhenIdle(targetId: string, notice: string, sho
  * (the user's End, its asker's tab closed, the app quitting): the view
  * unmounts and `pty_kill` reaps the whole process subtree.
  *
+ * On a server the daemon does all of that (`server_bridge::helpers`), so a
+ * helper goes on with no page open. A page mounts a helper's terminal only while
+ * its raw screen is open, and joins the running session (`launch.attach`).
+ *
  * Every change of the lane (and a slow timer while a helper lives) asks the
  * backend for a pass: it stores each enrolled helper's task, posts the `done`
  * and `failed` events and claims the notices, and this host only types the
@@ -91,7 +96,12 @@ export function TabHelperHost() {
       asked.current.add(h.id);
       launchTabHelper(h.id)
         .then((launch) => setLaunches((prev) => ({ ...prev, [h.id]: launch })))
-        .catch(() => void endTabHelper(h.id).catch(() => undefined));
+        .catch(() => {
+          // On a server the helper is the daemon's: a page that lost its
+          // connection asks again on the next change and never ends it.
+          if (isServerClient()) asked.current.delete(h.id);
+          else void endTabHelper(h.id).catch(() => undefined);
+        });
     }
     for (const id of [...asked.current]) if (!ids.has(id)) asked.current.delete(id);
     setLaunches((prev) => (Object.keys(prev).some((id) => !ids.has(id))
@@ -102,7 +112,7 @@ export function TabHelperHost() {
   // The pass: on a change of the lane, and while a helper lives.
   const scopes = useMemo(() => [...new Set(live.map((h) => h.scope))].join("\n"), [live]);
   useEffect(() => {
-    if (!scopes) return;
+    if (!scopes || isServerClient()) return;
     const scopeList = scopes.split("\n");
     let disposed = false;
     let running = false;
@@ -164,6 +174,7 @@ export function TabHelperHost() {
         const launch = launches[h.id];
         if (!launch) return [];
         const open = h.id === viewing;
+        if (launch.attach && !open) return [];
         return [createPortal(
           <TerminalView
             id={launch.ptyId}
@@ -173,7 +184,7 @@ export function TabHelperHost() {
             cwd={launch.cwd}
             projectId={h.scope}
             kind="agent"
-            scheduleTargetId={launch.targetId}
+            scheduleTargetId={launch.attach ? undefined : launch.targetId}
             visible={open}
             focused={open}
             zoomable
@@ -213,7 +224,7 @@ function HelperTerminalWindow({ title, slot, holder, onClose }: {
     };
   }, [slot, holder]);
   return (
-    <DialogShell frame="project-dialog" className="tab-helper-terminal" title={<>{title} <UntestedTag id="tabs.mcp.helperDock" /></>} onDismiss={onClose} onClose={onClose}>
+    <DialogShell frame="project-dialog" className="tab-helper-terminal" title={<>{title} <UntestedTag id="tabs.mcp.helperDock" /> {isServerClient() && <UntestedTag id="server.helpers" />}</>} onDismiss={onClose} onClose={onClose}>
       <div ref={body} className="tab-helper-terminal-body" />
     </DialogShell>
   );

@@ -28,7 +28,8 @@
 //!   `← {t:"hello", client, protocol, capabilities}` first. Binary frames
 //!   (`[u8 kind][u32be id][payload]`) carry a raw call body in (`KIND_CALL`:
 //!   `[u32be hlen][header JSON {cmd, headers}][bytes]` — `write_file_bytes`)
-//!   and a raw answer out (`KIND_RET`: the bytes — `read_file_bytes`), so a
+//!   and a raw answer out (`KIND_RET`: the bytes — `read_file_bytes`,
+//!   `print_mcp_pdf`: `raw`), so a
 //!   file never crosses as a JSON number array.
 //! * `GET /content/{ticket}` on the **user-content origin** — a second
 //!   listener on the next port — serves a file by short-lived ticket with
@@ -170,6 +171,8 @@ fn transport_refusal(cmd: &str, role: Role) -> Option<core_dispatch::Refusal> {
     }
     core_dispatch::class_refusal(cmd, role)
 }
+
+mod raw;
 
 // ── Clients and events ───────────────────────────────────────────────────
 
@@ -1432,14 +1435,7 @@ async fn handle_call(state: &WebClientState, ctx: &CoreCtx, role: Role, id: u64,
             };
             return Answer::Text(ret_frame(id, &out));
         }
-        "read_file_bytes" => {
-            let path = args.get("path").and_then(Value::as_str).unwrap_or("").to_string();
-            let project_id = args.get("projectId").and_then(Value::as_str).map(str::to_string);
-            return match crate::commands::fs::read_file_bytes_for(ctx, path, project_id).await {
-                Ok(bytes) => Answer::Binary(binary_frame(KIND_RET, id, &bytes)),
-                Err(e) => Answer::Text(ret_frame(id, &Err(Value::String(e)))),
-            };
-        }
+        "read_file_bytes" | "print_mcp_pdf" => return raw::answer(ctx, id, cmd, &args).await,
         _ => {}
     }
     let out = core_dispatch::dispatch(ctx, role, cmd, args).await;
@@ -1621,6 +1617,8 @@ mod tests {
     async fn next_test_message(socket: &mut TestSocket) -> tokio_tungstenite::tungstenite::Message {
         tokio::time::timeout(crate::test_util::PATIENCE, socket.next()).await.expect("socket response timed out").expect("socket closed").expect("socket failed")
     }
+
+    mod print_socket;
 
     #[tokio::test]
     async fn a_user_can_save_and_read_binary_project_files_over_the_socket() {

@@ -10,6 +10,20 @@ import { extractOdt } from "../../lib/viewers/odt";
 
 const CONTENT = `<?xml version="1.0"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"/>`;
 
+/** `n` pseudo-random bytes: they do not compress, so the entry's stored size
+ *  stays about `n`. fflate (0.8.4 on) refuses a declared size deflate could
+ *  never reach (~1032x the stored one) before our budget sees it, so a part
+ *  that claims to be huge needs a body big enough to make the claim possible. */
+function noise(n: number): Uint8Array {
+  const out = new Uint8Array(n);
+  let x = 0x2545f491;
+  for (let i = 0; i < n; i++) {
+    x ^= x << 13; x ^= x >>> 17; x ^= x << 5;
+    out[i] = x & 0xff;
+  }
+  return out;
+}
+
 /** Rewrite the central-directory "uncompressed size" of `name` to `size` — the
  *  field fflate allocates from. */
 function claimSize(zip: Uint8Array, name: string, size: number): Uint8Array {
@@ -46,18 +60,18 @@ describe("unzipOdt", () => {
 
   it("refuses a content.xml that declares more than the budget, before inflating it", () => {
     const zip = claimSize(
-      zipSync({ "content.xml": strToU8(CONTENT) }),
+      zipSync({ "content.xml": noise(128 * 1024) }),
       "content.xml",
-      0x7fff_ffff,
+      ODT_MAX_INFLATED_BYTES + 1,
     );
     expect(() => unzipOdt(zip)).toThrow(/too large to show here/);
   });
 
-  it("never inflates an extra part, however large it claims to be", () => {
+  it("never inflates an extra part, even one that claims more than the budget", () => {
     const zip = claimSize(
-      zipSync({ "content.xml": strToU8(CONTENT), "bomb.bin": new Uint8Array(1024) }),
+      zipSync({ "content.xml": strToU8(CONTENT), "bomb.bin": noise(128 * 1024) }),
       "bomb.bin",
-      0xffff_fff0,
+      2 * ODT_MAX_INFLATED_BYTES,
     );
     const entries = unzipOdt(zip);
     expect(Object.keys(entries)).toEqual(["content.xml"]);
@@ -67,7 +81,7 @@ describe("unzipOdt", () => {
     // The oversize picture is listed BEFORE content.xml: it must not spend the
     // body's budget, and it is dropped rather than refusing the file.
     const zip = claimSize(
-      zipSync({ "Pictures/huge.png": new Uint8Array(16), "content.xml": strToU8(CONTENT), "Pictures/ok.png": new Uint8Array(4) }),
+      zipSync({ "Pictures/huge.png": noise(128 * 1024), "content.xml": strToU8(CONTENT), "Pictures/ok.png": new Uint8Array(4) }),
       "Pictures/huge.png",
       ODT_MAX_INFLATED_BYTES,
     );
@@ -76,14 +90,9 @@ describe("unzipOdt", () => {
   });
 
   it("inflates parts spanning many stream chunks byte for byte, stored and deflated", () => {
-    // Pseudo-random bytes do not compress, so the deflated copy spans several
+    // Noise does not compress, so the deflated copy spans several
     // INFLATE_CHUNK pushes.
-    const photo = new Uint8Array(5 * INFLATE_CHUNK + 123);
-    let x = 0x2545f491;
-    for (let i = 0; i < photo.length; i++) {
-      x ^= x << 13; x ^= x >>> 17; x ^= x << 5;
-      photo[i] = x & 0xff;
-    }
+    const photo = noise(5 * INFLATE_CHUNK + 123);
     const body = CONTENT + "<!--" + "lorem ipsum ".repeat(50_000) + "-->";
     const zip = zipSync({
       "content.xml": strToU8(body),

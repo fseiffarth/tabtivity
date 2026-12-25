@@ -47,6 +47,16 @@ export function RailChevronIcon({ dir, className }: IconProps & { dir: "left" | 
   );
 }
 
+/** Inbox: a tray. */
+export function RailInboxIcon({ className }: IconProps) {
+  return (
+    <Frame className={className}>
+      <path d="M4.5 13l2-7.5h11l2 7.5v5a1.5 1.5 0 01-1.5 1.5H6A1.5 1.5 0 014.5 18z" />
+      <path d="M4.5 13h4.5l1 2.5h4l1-2.5h4.5" />
+    </Frame>
+  );
+}
+
 /** Files: a folder. */
 export function RailFilesIcon({ className }: IconProps) {
   return (

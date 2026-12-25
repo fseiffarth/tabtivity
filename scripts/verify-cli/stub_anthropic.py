@@ -12,6 +12,7 @@
 #   STUB:ERR <status> <error-type>           answers that HTTP error instead (400 invalid_request_error,
 #                                            401 authentication_error, 429 rate_limit_error, ...).
 # STUB_MODELS=<n> makes GET /v1/models list n models (the /model picker's search box needs more than 25).
+# STUB_DELAY=<seconds> holds every answer of the agent's own loop back that long (a turn that has not answered yet).
 # Every request is logged: offered tools, the directive's prompt, tool results and every
 # `STUBMARK-<WORD>` the request carries (what a hook injected).
 import json,os,re,sys,time
@@ -54,6 +55,7 @@ class H(BaseHTTPRequestHandler):
         if m and m.group(1)=='ERR':
             status,_,kind=m.group(2).strip().partition(' ')
             return self._json({'type':'error','error':{'type':kind or 'api_error','message':'stub error'}},int(status))
+        if tools: time.sleep(float(os.environ.get('STUB_DELAY','0') or 0))
         seq=[]
         if m:
             for part in m.group(2).split(';;'):

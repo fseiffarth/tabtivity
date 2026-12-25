@@ -62,10 +62,13 @@ see `lantern`) and **Classic**, the look from before Lantern.
 - **Stop agent tabs beyond**, **Stop agent tabs unused for** and **Stop agent
   tabs while free memory is under** end the process of an idle agent tab
   (default: more than 30 running, 2 hours unused, under 4 GiB free) while
-  keeping the tab. Its label dims with a pause mark; showing it resumes its
-  conversation, and so does a scheduled prompt or opening it on the phone.
-  Tabs at work, asking a question or on screen are never stopped, nor tabs of
-  CLIs that cannot resume their own conversation. After a restart only the
+  keeping the tab. On macOS, where little free memory is normal, the memory
+  limit acts only while the system also reports memory pressure. Its label
+  dims with a pause mark; showing it resumes its conversation, and so does a
+  scheduled prompt or opening it on the phone.
+  Tabs at work, asking a question or on screen are never stopped, nor tabs
+  with a timer of the agent's own pending, nor tabs of CLIs that cannot
+  resume their own conversation. After a restart only the
   most recently used come back running, up to the first limit. Set any of the
   three to Off.
 - **Shell scrollback** sets how many lines each shell keeps (agent tabs keep a
@@ -107,9 +110,12 @@ or installed until you click here.
 suits you. A finished download survives a restart: Tabtivity checks it again
 against the release's signed checksum and offers **Install** without
 downloading twice (a newer release, or running the new build, retires it). On
-Windows the installer asks for administrator consent. A copy installed from the
-`.deb` (or another package manager)
-downloads the new build but leaves installing it to you. The page also lists
+Windows the installer asks for administrator consent. On macOS **Install**
+opens the disk image: quit Tabtivity first, drag it into Applications, then open
+it again. A copy installed from the `.deb` downloads the new `.deb`, and
+**Install** opens a terminal tab that installs it with `sudo apt` (enter your
+password there, then restart Tabtivity). A build of your own downloads the
+AppImage and leaves installing it to you. The page also lists
 anything still found under Tabtivity's old name (Eldrun).
 
 ## Learning Tabtivity

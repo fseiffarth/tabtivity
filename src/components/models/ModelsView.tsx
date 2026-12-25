@@ -15,6 +15,7 @@ import { useModelsHub } from "./useModelsHub";
 import { RuntimePanel } from "./RuntimePanel";
 import { AddRuntimeDialog } from "./AddRuntimeDialog";
 import { RuntimeInstallCards } from "./RuntimeInstallCards";
+import { ManagedOmlx } from "./ManagedOmlx";
 import { runtimeLabel } from "./RuntimeModelRows";
 
 /** What the view lists while the other runtimes are switched off. */
@@ -178,7 +179,12 @@ function ModelsTab({
         layout="overlay"
         onManageModels={onManageModels}
         machine={<MachineMeters hub={hub} layout="overlay" />}
-        otherRuntimes={runtimesOn ? <RuntimeInstallCards active={active} onOpenRuntime={onOpenRuntime} /> : undefined}
+        otherRuntimes={runtimesOn ? (
+          <>
+            <ManagedOmlx active={active} />
+            <RuntimeInstallCards active={active} onOpenRuntime={onOpenRuntime} />
+          </>
+        ) : undefined}
       />
       {hub.dialogs}
     </div>

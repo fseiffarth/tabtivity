@@ -103,6 +103,8 @@ describe("remembered model rows", () => {
     expect(step?.title).toBe("Select Reasoning Level for GPT-6-Sol");
     expect(step?.options.map((o) => [o.number, o.label, o.description])).toEqual([[1, "Low", "Fast"], [2, "Extra high", undefined]]);
     expect(catalogEffortStep(catalog, "GPT-6-Sol")?.options).toHaveLength(2);
+    // 0.180.0 prints the name with spaces; the catalog keeps its own spelling.
+    expect(catalogEffortStep(catalog, "GPT-6 Sol")?.options).toHaveLength(2);
     expect(catalogEffortStep(catalog, "gpt-5.5")).toBeNull();
     expect(catalogEffortStep(null, "gpt-6-sol")).toBeNull();
     expect(catalogEffortStep(catalog, undefined)).toBeNull();

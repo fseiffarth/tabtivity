@@ -68,22 +68,23 @@ credential store on both.
 
 Login sharing (`agent_auth`) reads credential files under the scope home. A CLI
 that keeps its login in the OS credential store writes no file, so shared
-sign-in and "importable" detection do nothing for it, and a Keychain login is
-shared across every scope (the Keychain does not follow `$HOME`). `fence_env`
-(`agent_auth.rs:934`) forces file storage for muse, droid, goose, gemini, qwen,
-qoder and vibe only. Sub-item **2442ad** covers verifying and fixing this table.
+sign-in and "importable" detection do nothing for it. macOS looks for the login
+Keychain under `$HOME`, so a Keychain login there is one scope's alone (Windows'
+Credential Manager is one per user). `fence_env` (`agent_auth/file_store_env.rs`)
+forces file storage for muse, droid, goose, gemini, qwen, qoder and vibe, and
+since 2026-12-22 on macOS for cursor-agent and antigravity. Sub-item **2442ad** covers verifying and fixing this table.
 
 Sources are vendor docs where they exist and third-party write-ups otherwise:
 treat every "real location" as a lead to confirm on a real install.
 
 | CLI | Path the code reads | macOS | Windows |
 |---|---|---|---|
-| claude | `.claude/.credentials.json` | Keychain (`Claude Code-credentials`); file is a fallback — **mismatch** | `%USERPROFILE%\.claude\.credentials.json` — match |
+| claude | `.claude/.credentials.json` | Keychain (`Claude Code-credentials`), file where that fails — **fixed 2026-12-22, not run on a Mac**: `keychain_shim` makes it the file | `%USERPROFILE%\.claude\.credentials.json` — match |
 | codex | `.codex/auth.json` | file or Keychain by `cli_auth_credentials_store`; default not established | same path, but home redirect bypassed (2442b) |
-| cursor-agent | `.config/cursor/auth.json` | Keychain by default; file mode (`AGENT_CLI_CREDENTIAL_STORE=file`) reportedly writes `~/.cursor/auth.json` — **mismatch** | not established; `.config/cursor` probably unused — **likely mismatch** |
-| copilot | none (per scope); sessions `.copilot/session-state` | Keychain (`copilot-cli`), shared across scopes; `copilot_auth` is Linux-only | `%USERPROFILE%\.copilot` — match |
+| cursor-agent | `.config/cursor/auth.json`; macOS `.cursor/auth.json`, Windows `AppData/Roaming/Cursor/auth.json` | Keychain by default; `AGENT_CLI_CREDENTIAL_STORE=file` is set, so file — **fixed 2026-12-22** from the bundle, not run on a Mac | file by default — **fixed 2026-12-22** from the bundle, not run on Windows |
+| copilot | none (per scope); sessions `.copilot/session-state` | Keychain (`copilot-cli`), one per scope; `copilot_auth` covers macOS since 2026-12-22, not run on a Mac | `%USERPROFILE%\.copilot` — match |
 | gemini | `.gemini/oauth_creds.json` | Keychain by default; `GEMINI_FORCE_FILE_STORAGE` is set, so file | likely match |
-| antigravity | `.gemini/antigravity-cli/antigravity-oauth-token` | Keychain per vendor docs — likely mismatch; the marker below is shared too | Credential Manager `gemini:antigravity-unified`, read only where `~/.gemini/antigravity-unified-session` exists — **fixed 2026-12-15** (marker shared, `AuthKind::Marker`) |
+| antigravity | `.gemini/antigravity-cli/antigravity-oauth-token` | Keychain by default; `AGY_CLI_FORCE_FILE_TOKEN_STORAGE` is set, so file — **fixed 2026-12-22**, not run on a Mac | Credential Manager `gemini:antigravity-unified`, read only where `~/.gemini/antigravity-unified-session` exists — **fixed 2026-12-15** (marker shared, `AuthKind::Marker`) |
 | goose | `.config/goose/secrets.yaml` | Keychain by default; `GOOSE_DISABLE_KEYRING` is set; file path matches per docs | `%APPDATA%\Block\goose\config` — **mismatch** (2442c) |
 | opencode | `.local/share/opencode/auth.json` | match | match |
 | kimi | `.kimi-code/credentials/*.json` | match | match |

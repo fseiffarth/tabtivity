@@ -116,8 +116,8 @@ a device saved before the field reads as allowed (serde default `true`), so
 it keeps what the host-wide switch alone gave it. The catalog cache lists
 shells whenever the host-wide switch does; `Catalog::for_device(device,
 shells)` drops them (and their share of `live_sessions`/`last_activity`) for a
-phone without its own, so listing, `grants`, `pty_bridge`'s 5 s re-check
-(an open shell detaches), the detail's `shells`, archived rows and the
+phone without its own, so listing, `grants`, `pty_bridge`'s one-second
+look (an open shell detaches), the detail's `shells`, archived rows and the
 create/restore `403 shells_off` all follow it (`host::phone_shells`). The
 desktop bridge repeats only the host-wide half: its requests name no phone it
 could trust.
@@ -161,11 +161,52 @@ new route cannot skip it without the compiler noticing. A filtered-out scope
 answers exactly like an unknown id (`project_not_found` / `tab_not_found`),
 so a phone cannot tell "not shared with you" from "does not exist".
 `pty_bridge`'s periodic re-check filters for the session's own device:
-narrowing a list detaches an open terminal within about five seconds with
+narrowing a list detaches an open terminal within about a second with
 `access_revoked`. Push (`push.rs`) sends an agent notice only to the scope's
 phones, and a notice no eligible phone wants spends neither budget nor
 cooldown. `agent_tab_ref` (the push lookup, not a phone request) is the one
 unfiltered catalog read.
+
+**The snapshot follows the switches at once.** The catalog is built once and
+served to every route for up to 3 s (`CATALOG_TTL`; a build asks tmux and walks
+the session files). What decides *who reaches what* is three files:
+`projects.json`, `boxes.json` and `settings.json` (root's and the assistant's
+switch and phones, the host-wide shell switch). `discovery/stamp.rs` keeps the
+contents they had when the snapshot was built and reads them again on every
+use: any difference builds a new one, so a switch turned off or a phone taken
+off a list counts at the phone's next request, with or without a window and on
+a server daemon alike. Contents, not time and length: a change within one tick
+of the file's clock leaves those as they were. A `boxes.json` or
+`settings.json` that is gone is a change like any other.
+
+**An access file that cannot be read** (`projects.json` missing or not a project
+list, any of the three not whole JSON, an I/O error: a hand edit in mid-save, a
+rename on Windows) says neither yes nor no. The last good snapshot then stands
+in until it is 3 s old, counted from its build: failed reads and `invalidate` do
+not extend it, a later request does not restart it. After that every catalog
+route answers `503 catalog_unavailable` until the file reads again, which counts
+at once; that holds for `boxes.json` and `settings.json` too, whose loss would
+otherwise read as every box, or root, assistant and shells, switched off. With no
+good snapshot it is an error at once, and nothing is built or kept from a failed
+read. If another of the three does read and has changed, the snapshot is known to
+be wrong and is not used. In those 3 s a phone may still act on the old snapshot:
+every route that asks the catalog alone, the no-window arms (`still_reached`)
+and an open terminal (typing stops within 250 ms of the end, the terminal closes
+at the next one-second tick and the phone retries). Checks that read a file
+themselves refuse from the start: `open_scopes` (the window, markup questions),
+the claim of a phone's prompt, and the switches read per request (shells,
+pictures, files).
+
+Otherwise the 3 s remain for the rest of a snapshot: a tab opened or closed in
+the window, what is live, a folder that appears, bubblewrap going missing (root's
+gate). The phone's own
+facts (paired, its shell switch) are not in the snapshot; the host looks them up
+per request. An open terminal asks every second, and before input (typed bytes,
+Send now) unless it asked within the last 250 ms (`pty_bridge/reach.rs`): it
+closes within about a second of the switch, and what is typed later than 250 ms
+after it never reaches the pane. These looks read the three files only
+(`CatalogCache::load_reach`); whether the session still lives stays on the fifth
+second, since that asks tmux.
 
 The desktop never decides access by which phone asked: it only ever sees raw
 ids the sidecar mapped, and `mobileScope` repeats the switch and the folder
@@ -173,6 +214,55 @@ rule only. The one exception is bookkeeping, not access: a request that makes a
 rule in `agent_tasks.json` (`ScheduleMutate`, `PromptMutate` send,
 `HoldPrompt`, `MarkupAnswer`) carries the asking phone's `device_id`, and the
 rule records it as `phone_device` (see *What a phone leaves behind*).
+
+`mobileScope` is the second line, for what the catalog cannot catch: a switch
+that goes off after the host read the catalog for a request, and a write still
+queued in the window then. Every bridge handler that
+takes a scope or a tab asks it before anything else and never uses the raw id
+again; `MobileTabReach.test.ts` reads the source for that, and
+`MobileBridgeReach.test.tsx` runs every kind against closed scopes. Two kinds
+go without: `refresh`, the host's own poke, and `markup_asks`, which the
+window's Rust side answers (`commands::mobile_control`) before the webview;
+`markup_mcp::own_asks` drops the scopes whose switch is off there, read fresh
+(`phone_origin::open_scopes`).
+
+The questions the host process holds itself (a tab it spawned; every tab on a
+server daemon) have no window behind them, so the host looks again
+(`markup_objects::still_open`, the same `open_scopes`) for a switch that went
+off after the request read the catalog: `open_asks` lists none of such a scope,
+and `markup_call` refuses an answer or a dismissal as `project_ineligible` before the window is asked, and again
+after it, before the host acts in its place. An empty list from `open_asks` is
+therefore not "no question open": a write that ends an empty markup asks
+`held_open`, and Finish is refused for a closed scope, since it could not close
+the markup's questions with it.
+
+A handler that waits on something slow before it writes asks its gate again
+after the wait: a Diverged resolve (its status pass, up to 15 s; the reach gate
+and `project_sync`), a new tab or Tabby chat (a model load, a teleport, the
+agent or launch list), a Tabby model switch (Claude's picker), a resume of an
+earlier chat (the folder's chats), a move to another worktree (git's list), the
+undo of a clear (Claude's plan, a second), a markup answer or dismissal (the
+list of open questions), a mail reply (the original's fetch) and a VPN connect
+or restart (the keychain; a terminal connect asks `shell_tabs` again too,
+before and after its command is made). Once the write has begun it runs to its
+end.
+
+The window is such a wait: one that took a request and hangs is waited for up to
+10 s and more (`DesktopRequest::response_timeout`), and the host then acts in
+its place. Every such no-window arm that writes or reads a scope calls
+`host::still_reached` first: the phone is still paired and still reaches the
+scope (and the tab), else the refusal a request arriving now would get (`404
+tab_not_found` / `project_not_found`, `401`, `503`). The board and the calendar
+ask `section_guard` again, desktop pictures their switch too, a create
+`shells_off`. A new no-window arm does the same. An answered markup question asks
+the scope's switch (`markup_scope_open`); the phone's place on the list is then
+checked when the prompt it made is claimed (`phone_origin::reaches`).
+
+An answer to an agent's question (`POST /tabs/{id}/answer`) has no no-window
+arm: only the window types it. Its waits are the window's own reads, so the
+window asks again right before each key (`mobile/bridge/answer.ts`): the Mobile
+host, the AI switch, the scope's switch and list, the phone still paired, the
+tab still that tab.
 
 ## Writing the list
 
@@ -263,8 +353,13 @@ browser token never names a transfer. Hidden names (`files::hidden`) are only
 counted. A failure crosses as a count, because the backend's sentences can name
 full paths. Three rules keep a stale phone from losing data:
 - **The window re-reads status before every act** and skips, and reports, any
-  file that no longer stands as the row offered it (`stillStands`). A deletion
-  also meets `sync_apply_delete`'s own live premise.
+  file that no longer stands as the row offered it (`stillStands`). A file whose
+  copy the act would end moved since the preview refuses the whole act
+  (`previewFingerprint`); the copy a take-a-side takes may have moved on, but not
+  have come or gone. A read that
+  fails or is out after 15 s refuses the act, and the preview before it, as
+  `sync_failed`: only the list falls back to the last known rows. A deletion also
+  meets `sync_apply_delete`'s own live premise.
 - **A new file is pushed unforced**, so one that appeared on the host in the
   meantime is a failure, not an overwrite.
 - **A resolve is never retried.** Past its 120 s deadline the window may still be
@@ -273,6 +368,16 @@ full paths. Three rules keep a stale phone from losing data:
 The three-way merge stays on the desktop (the phone compares, read-only), and so
 does the scan for files only the host holds: it is a recursive host walk behind
 the HPC guard, which a phone must not start or prompt for.
+
+## Finding tabs on the phone
+
+`GET /tabs/search?q=[&project=]` (`host/projects.rs`) matches names and session
+ids in the sidecar and answers tab rows with `matched: label|session`: no
+session id crosses the browser API. An id matches by its start, from 8
+characters on, so tabs answering cannot be used to spell one out. Both the
+launch id and the live record (`live_sessions`, after a `/clear` or resume)
+count. The project's 🔍 passes its own id, Home's searches every project the
+phone may reach.
 
 ## Finding files on the phone
 

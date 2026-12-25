@@ -176,3 +176,34 @@ fn a_copied_log_reads_with_the_local_copilot_parser() {
     assert_eq!(shown, vec![("prompt", "Reply with the word ONE."), ("answer", "ONE")]);
     assert_eq!(read.model.as_deref(), Some("stub"));
 }
+
+#[test]
+fn a_rewound_log_differs_from_the_copy_where_the_copy_ends() {
+    // 1.0.129: `/rewind` cuts the prompt and all after it out of `events.jsonl`
+    // and notes it; the next turn can make the log longer than it was.
+    let rec = |kind: &str, id: u32, data: serde_json::Value| serde_json::json!({ "type": kind, "data": data, "id": id, "timestamp": "2026-12-22T06:23:57.895Z" }).to_string() + "\n";
+    let turn = |id: u32, prompt: &str| {
+        rec("user.message", id, serde_json::json!({ "content": prompt })) + &rec("assistant.message", id + 1, serde_json::json!({ "content": format!("to {prompt}"), "toolRequests": [] }))
+    };
+    let kept = rec("session.start", 1, serde_json::json!({ "sessionId": NEW })) + &turn(2, "first");
+    let before = format!("{kept}{}{}", turn(4, "second"), turn(6, "third"));
+    let noted = rec("session.info", 8, serde_json::json!({ "infoType": "rewind", "message": "Rewound the conversation. Your files were left unchanged." }));
+    let after = format!("{kept}{noted}{}", turn(9, &format!("second, edited {}", "at length ".repeat(80))));
+    assert!(after.len() > before.len());
+
+    let dir = tempfile::tempdir().unwrap();
+    let copy = dir.path().join("copy.jsonl");
+    std::fs::write(&copy, &before).unwrap();
+    let (from, held) = copy_tail(&copy, before.len() as u64).unwrap();
+    let on_host = |log: &str| log.as_bytes()[from as usize..from as usize + held.len()].to_vec();
+    assert_eq!(held.len() as u64, TAIL_BYTES);
+    assert_eq!(on_host(&format!("{before}{}", turn(11, "fourth"))), held, "a log that only grew keeps the copy");
+    assert_ne!(on_host(&after), held);
+    assert_eq!(copy_tail(&copy, 10), None, "not what was last written");
+    assert_eq!(copy_tail(&dir.path().join("none"), 10), None);
+
+    std::fs::write(&copy, &after).unwrap();
+    let read = crate::services::agent_transcript::read_transcript(&copy, TranscriptKind::Copilot, None, 100).unwrap();
+    let prompts: Vec<_> = read.entries.iter().filter(|e| e.kind == "prompt").map(|e| e.text.split(',').next().unwrap()).collect();
+    assert_eq!(prompts, vec!["first", "second"], "the new branch only");
+}

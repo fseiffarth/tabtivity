@@ -31,6 +31,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 import { LocalLossDialog } from "../../components/common/LocalLossDialog";
 import { localLossEventConcerns, useLocalLossStore } from "../../stores/localLoss";
 import { useProjectsStore } from "../../stores/projects";
+import { pullLogs } from "../../lib/remote/hpc/hpcWorkspace";
 
 const DELETED = {
   ts: 1_752_000_000,
@@ -96,6 +97,38 @@ describe("#28q local-loss warning", () => {
 
     expect(screen.getByText(/1 file overwritten locally/i)).toBeTruthy();
     expect(screen.getByText(/cannot be recovered/i)).toBeTruthy();
+  });
+
+  it("does not call a file lost that was too large to compare", async () => {
+    setLog([{ ...OVERWRITTEN, paths: ["big.bin", "notes/draft.txt"], total: 3, notCompared: ["big.bin"], notComparedTotal: 1 }]);
+    await renderFor("proj1");
+
+    // All three were overwritten; only the other two are said to be gone.
+    expect(screen.getByText(/3 files overwritten locally/i)).toBeTruthy();
+    const heading = screen.getByText(/1 local file\(s\) could not be compared with the host's copy \(too large\)/);
+    const [changed, unread] = Array.from(document.querySelectorAll(".local-loss-paths"));
+    expect(Array.from(changed.children, (li) => li.textContent)).toEqual(["notes/draft.txt", "…and 1 more"]);
+    expect(Array.from(unread.children, (li) => li.textContent)).toEqual(["big.bin"]);
+    expect(heading.compareDocumentPosition(unread) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText(/cannot be recovered/i)).toBeTruthy();
+  });
+
+  it("says nothing of unrecoverable content when no file was found to differ", async () => {
+    setLog([{ ...OVERWRITTEN, paths: ["big.bin"], total: 1, notCompared: ["big.bin"], notComparedTotal: 1 }]);
+    await renderFor("proj1");
+
+    expect(screen.getByText(/could not be compared/)).toBeTruthy();
+    expect(screen.getByText("big.bin")).toBeTruthy();
+    expect(screen.queryByText(/cannot be recovered/i)).toBeNull();
+  });
+
+  it("shows a record of an older build as before", async () => {
+    setLog([OVERWRITTEN]);
+    await renderFor("proj1");
+
+    expect(screen.getByText("notes/draft.txt")).toBeTruthy();
+    expect(screen.getByText(/cannot be recovered/i)).toBeTruthy();
+    expect(screen.queryByText(/could not be compared/)).toBeNull();
   });
 
   it("acknowledges through the backend, so a dismissal survives a relaunch", async () => {
@@ -173,5 +206,16 @@ describe("#28q local-loss warning", () => {
     expect(localLossEventConcerns("git-peer-status", { state: {} }, "p")).toBe(true);
     expect(localLossEventConcerns("sync-progress", { project_id: "p", phase: "file" }, "p")).toBe(false);
     expect(localLossEventConcerns("sync-progress", { project_id: "q", phase: "done" }, "p")).toBe(false);
+  });
+
+  it("shows what a \"Pull logs\" replaced, which no event reports", async () => {
+    setLog([]);
+    await renderFor("proj1");
+    setLog([OVERWRITTEN]);
+    await act(async () => { await pullLogs("proj1", "/home/alice/demo/logs"); });
+    expect(screen.getByText("notes/draft.txt")).toBeTruthy();
+    // Another project's pull never replaces the log on screen.
+    await act(async () => { await pullLogs("proj2", "/home/alice/other/logs"); });
+    expect(useLocalLossStore.getState().projectId).toBe("proj1");
   });
 });

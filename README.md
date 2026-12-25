@@ -87,7 +87,7 @@ to plan and run work on their own for days, it can run next to such a tool.
 
 On Linux, agent tabs need `bubblewrap` (the first agent tab offers to install
 it). The packages need glibc 2.39+ (Ubuntu 24.04+). The macOS app is not
-signed by Apple: see [Installing](docs/guide/platforms.md#installing) for the
+notarized by Apple: see [Installing](docs/guide/platforms.md#installing) for the
 one-line fix, updates and the optional tools each feature needs.
 
 **Platforms:** Linux with X11 is the main platform, used daily on Ubuntu; KDE

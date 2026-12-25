@@ -20,7 +20,7 @@ UID = "11111111-2222-4333-8444-555555555555"
 
 
 def _consts():
-    text = "".join(open(os.path.join(AGENT_DIR, f)).read() for f in ("opencode_session.rs", "agent_session.rs"))
+    text = "".join(open(os.path.join(AGENT_DIR, f)).read() for f in ("opencode_session.rs", "agent_session.rs", "hook_shell.rs"))
     return dict(re.findall(r"const (\w+)\s*:\s*&str\s*=\s*(.*?);", text, re.S)), text
 
 
@@ -34,6 +34,8 @@ def _resolve(expr, consts, live):
     m = re.fullmatch(r'concat!\(crate::app_slug!\(\),\s*"([^"]*)"\)', expr)
     if m:
         return common.SLUG + m.group(1)
+    if expr.startswith("crate::services::"):
+        expr = expr.rsplit("::", 1)[1]
     if expr in consts:
         return _resolve(consts[expr], consts, live)
     sys.exit(f"opencode/oc.py: cannot resolve `{expr}` in plugin_body's arguments — update _resolve")

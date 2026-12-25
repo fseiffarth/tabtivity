@@ -19,7 +19,6 @@ import {
   NETWORK_TAB_CMD,
   MONITOR_TAB_CMD,
   SKILLSLIBRARY_TAB_CMD,
-  canDuplicateTab,
 } from "../../stores/tabs/tabKinds";
 import type { AddTabOpts } from "../../stores/tabs/types";
 import { useDragStore } from "../../stores/drag/drag";
@@ -37,9 +36,8 @@ import { AddTabMenuList, type AddMenuGroup } from "./AddTabMenuList";
 import { localModelMenuGroup, useLocalModelPlacement } from "./localModelGroup";
 import { useRuntimeModelGroups } from "./runtimeModelGroups";
 import { apiKeyMenuEntries, useKeyableAgents, withApiKeyRows } from "./apiKeyGroup";
-import { TabColorPicker } from "./TabColorPicker";
+import { TabContextMenu } from "./TabContextMenu";
 import { TabMarkBadge } from "./TabMarkBadge";
-import { TabMarkMenuItems } from "./TabMarkMenuItems";
 import { tabColorCss } from "../../lib/theme/tabColors";
 import { useAddTabMenuData } from "./useAddTabMenuData";
 import { openInMember as openInMemberHelper, startInFlyout, targetHeading, type StartInKind } from "./startIn";
@@ -60,7 +58,7 @@ import { TabHoverCard, shellLaunch } from "./TabHoverCard";
 import { TabMemberChip, tabMemberInfo, tabMemberTitle, useScopeMemberTable } from "./TabMemberChip";
 import { StripChevron } from "./StripChevron";
 import { TabStackChip, type StackMember } from "./TabStackChip";
-import { stackNames, stripItems } from "../../lib/tabStacks";
+import { stripItems } from "../../lib/tabStacks";
 import { useDialogs } from "../common/PromptDialogs";
 import { useFastMode } from "../../lib/agents/fastMode";
 import {
@@ -111,12 +109,10 @@ import {
 } from "../../stores/activity";
 import { UntestedTag } from "../common/UntestedTag";
 import { ContextMenuPortal } from "../common/ContextMenuPortal";
-import { MenuShortcut } from "../common/MenuShortcut";
 import { useT } from "../../lib/i18n";
 import { useChordHint } from "../../lib/shortcuts/shortcutHint";
 import { AgentScheduleDialog } from "../agents/AgentScheduleDialog";
 import { CliHandoffDialog } from "../agents/CliHandoffDialog";
-import { CliHandoffMenuItem } from "../agents/CliHandoffMenuItem";
 import { useTabSchedule } from "../../lib/agents/useTabSchedule";
 import { useStripOverflow } from "../../lib/tabs/stripOverflow";
 import { useHoverAnchorGuard } from "../../lib/useHoverAnchorGuard";
@@ -125,6 +121,7 @@ import { TabLamp } from "../lantern/TabLamp";
 import { wearsTabLamp } from "../lantern/tabLantern";
 import { openPalette, openQuickOpen, openTabSearch } from "../../lib/shortcuts/paletteEvent";
 import { ArchiveIcon, ClockIcon, CloseIcon, GripIcon, PencilIcon, SearchIcon, WindowIcon } from "../common/icons/Icon";
+import { isServerClient } from "../../lib/transport/linkState";
 
 /** Default fly-out card size when no live pane thumbnail is available. */
 const DETACH_CARD_W = 240;
@@ -527,7 +524,6 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
   // group-scoped `setGroupActive`.
   const setActive = useTabsStore((s) => s.setActive);
   const renameTab = useTabsStore((s) => s.renameTab);
-  const setTabColor = useTabsStore((s) => s.setTabColor);
   const setTabStack = useTabsStore((s) => s.setTabStack);
   const storeAddTab = useTabsStore((s) => s.addTab);
   const duplicateTab = useTabsStore((s) => s.duplicateTab);
@@ -1488,7 +1484,6 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
         }
       }
     };
-
     const onCommit = async (shiftKey: boolean) => {
       cleanup();
       if (!dragging) {
@@ -1544,7 +1539,7 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
         };
         // Send-off animation toward the edge the tab exited through, before the
         // drag state (and its ghost) tears down.
-        playDetachFlyOut(lastClient.x, lastClient.y, tab.label, d.previewW, d.previewH);
+        if (!isServerClient()) playDetachFlyOut(lastClient.x, lastClient.y, tab.label, d.previewW, d.previewH);
         detachTab(tab.key, bounds);
         useDragStore.getState().end();
       };
@@ -1753,7 +1748,7 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
       {group?.name && (
         <span className="subwindow-name" title={group.name}>{group.name}</span>
       )}
-      <button
+      {!isServerClient() && <button
         className="tab-scroll-btn tab-popout-btn"
         title={t("tabBar.popOutTitle")}
         aria-label={t("tabBar.popOutTitle")}
@@ -1762,7 +1757,7 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
         onClick={() => detachGroup(groupId, { allowLastGroup: true })}
       >
         ⧉
-      </button>
+      </button>}
       {overflow.canLeft && (
         <StripChevron
           dir="left"
@@ -2269,208 +2264,25 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
         );
       })()}
       {tabMenu && (
-        <ContextMenuPortal
-          x={tabMenu.x}
-          y={tabMenu.y}
+        <TabContextMenu
+          menu={tabMenu}
+          scope={scope}
+          tabs={tabs}
+          closedAgentTabs={closedAgentTabs}
           onClose={() => setTabMenu(null)}
-          className="tab-new-menu"
-        >
-          <button
-            className="tab-new-menu-item"
-            onClick={() => {
-              const key = tabMenu.key;
-              setTabMenu(null);
-              if (tabs.some((tb) => tb.key === key && tb.stack)) void renameHiddenTab(key);
-              else setEditingKey(key);
-            }}
-          >
-            <span className="tab-new-menu-dot tab-new-menu-dot--accent"><PencilIcon /></span>
-            {t("common.rename")}
-            {/* Carries the tab strip redesign's register row: no spot on the
-                strip itself fits a pill. */}
-            <UntestedTag id="tabBar.redesign" />
-          </button>
-          {/* The picker keeps the menu OPEN after a pick: the tab recolours behind
-              it, so trying a second hue is one more click rather than another
-              right-click. Every other row here is a one-shot action and closes. */}
-          <TabColorPicker
-            current={tabs.find((tab) => tab.key === tabMenu.key)?.color}
-            onPick={(color) => setTabColor(tabMenu.key, color)}
-          />
-          {/* Important / Urgent, and the to-do card link. */}
-          {(() => {
-            const menuTab = tabs.find((tb) => tb.key === tabMenu.key);
-            return menuTab ? (
-              <TabMarkMenuItems tab={menuTab} scope={scope} onDone={() => setTabMenu(null)} />
-            ) : null;
-          })()}
-          {/* Tab groups: join one of this bar's groups, start a new one, or
-              leave the one it is in. */}
-          {(() => {
-            const own = tabs.find((tb) => tb.key === tabMenu.key)?.stack;
-            return (
-              <>
-                {stackNames(tabs)
-                  .filter((name) => name !== own)
-                  .map((name) => (
-                    <button
-                      key={`stack:${name}`}
-                      className="tab-new-menu-item"
-                      onClick={() => {
-                        setTabStack(tabMenu.key, name);
-                        setTabMenu(null);
-                      }}
-                    >
-                      <span className="tab-new-menu-dot tab-new-menu-dot--accent">▤</span>
-                      {t("tabStack.addTo", { name })}
-                    </button>
-                  ))}
-                <button
-                  className="tab-new-menu-item"
-                  onClick={() => void newStackFor(tabMenu.key)}
-                >
-                  <span className="tab-new-menu-dot tab-new-menu-dot--accent">▤</span>
-                  {t("tabStack.newGroup")}
-                  <UntestedTag id="tabStack.newGroup" />
-                </button>
-                {own && (
-                  <button
-                    className="tab-new-menu-item"
-                    onClick={() => {
-                      setTabStack(tabMenu.key, undefined);
-                      setTabMenu(null);
-                    }}
-                  >
-                    <span className="tab-new-menu-dot tab-new-menu-dot--accent"><WindowIcon /></span>
-                    {t("tabStack.remove")}
-                  </button>
-                )}
-              </>
-            );
-          })()}
-          {tabs.some((tab) => tab.key === tabMenu.key && canDuplicateTab(tab)) && (
-            <button
-              className="tab-new-menu-item"
-              onClick={() => void handleDuplicate(tabMenu.key)}
-            >
-              <span className="tab-new-menu-dot tab-new-menu-dot--accent">⧉</span>
-              {t("tabBar.duplicate")}
-              <UntestedTag id="tabBar.1" />
-            </button>
-          )}
-          {tabs.some((tab) => tab.key === tabMenu.key && (tab.kind === "agent" || tab.kind === "local_agent")) && (
-            <button
-              className="tab-new-menu-item"
-              onClick={() => {
-                setScheduleDialogKey(tabMenu.key);
-                setTabMenu(null);
-              }}
-            >
-              <span className="tab-new-menu-dot tab-new-menu-dot--accent"><ClockIcon /></span>
-              {t("agentSchedule.menu")}
-              <UntestedTag id="tabBar.2" />
-            </button>
-          )}
-          {(() => {
-            const menuTab = tabs.find((tb) => tb.key === tabMenu.key);
-            return menuTab ? (
-              <CliHandoffMenuItem
-                scope={scope}
-                tab={menuTab}
-                onOpen={() => {
-                  setCliHandoffKey(menuTab.key);
-                  setTabMenu(null);
-                }}
-              />
-            ) : null;
-          })()}
-          {tabs.some((tab) => tab.key === tabMenu.key && canArchiveTab(scope, tab)) && (
-            <button
-              className="tab-new-menu-item"
-              title={t("tabArchive.archiveTitle")}
-              onClick={() => {
-                void archiveTabs(scope, [tabMenu.key]);
-                setTabMenu(null);
-              }}
-            >
-              <span className="tab-new-menu-dot tab-new-menu-dot--accent"><ArchiveIcon /></span>
-              {t("tabArchive.archive")}
-              <UntestedTag id="tabArchive.archive" />
-            </button>
-          )}
-          {tabs.some((tab) => tab.key !== tabMenu.key && canArchiveTab(scope, tab)) && (
-            <button
-              className="tab-new-menu-item"
-              title={t("tabArchive.archiveOthersTitle")}
-              onClick={() => {
-                archiveOthers(tabMenu.key);
-                setTabMenu(null);
-              }}
-            >
-              <span className="tab-new-menu-dot tab-new-menu-dot--accent"><ArchiveIcon /></span>
-              {t("tabArchive.archiveOthers")}
-            </button>
-          )}
-          <button
-            className="tab-new-menu-item"
-            onClick={() => {
-              void closeTabWithConfirm(tabMenu.key);
-              setTabMenu(null);
-            }}
-          >
-            <span className="tab-new-menu-dot tab-new-menu-dot--danger"><CloseIcon /></span>
-            {t("common.close")}
-            <MenuShortcut chord="closeTab" />
-          </button>
-          <button
-            className="tab-new-menu-item"
-            disabled={tabs.length <= 1}
-            onClick={() => {
-              closeOthers(tabMenu.key);
-              setTabMenu(null);
-            }}
-          >
-            <span className="tab-new-menu-dot tab-new-menu-dot--danger"><CloseIcon /></span>
-            {t("tabBar.closeOthers")}
-          </button>
-          <button
-            className="tab-new-menu-item"
-            disabled={tabMenu.index === 0}
-            onClick={() => {
-              closeToLeft(tabMenu.index);
-              setTabMenu(null);
-            }}
-          >
-            <span className="tab-new-menu-dot tab-new-menu-dot--danger"><CloseIcon /></span>
-            {t("tabBar.closeToLeft")}
-          </button>
-          <button
-            className="tab-new-menu-item"
-            disabled={tabMenu.index === tabs.length - 1}
-            onClick={() => {
-              closeToRight(tabMenu.index);
-              setTabMenu(null);
-            }}
-          >
-            <span className="tab-new-menu-dot tab-new-menu-dot--danger"><CloseIcon /></span>
-            {t("tabBar.closeToRight")}
-          </button>
-          {closedAgentTabs.length > 0 && (
-            <button
-              className="tab-new-menu-item"
-              title={t("tabBar.reopenClosedTitle", { label: closedAgentTabs[0].tab.label })}
-              onClick={() => {
-                reopenClosedAgentTab(scope);
-                setTabMenu(null);
-              }}
-            >
-              <span className="tab-new-menu-dot tab-new-menu-dot--accent">↺</span>
-              {t("tabBar.reopenClosed")}
-              <UntestedTag id="tabBar.reopenClosed" />
-              <MenuShortcut chord="reopenClosedTab" />
-            </button>
-          )}
-        </ContextMenuPortal>
+          onRename={(key) => {
+            if (tabs.some((tb) => tb.key === key && tb.stack)) void renameHiddenTab(key);
+            else setEditingKey(key);
+          }}
+          onNewStack={(key) => void newStackFor(key)}
+          onDuplicate={(key) => void handleDuplicate(key)}
+          onSchedule={setScheduleDialogKey}
+          onHandoff={setCliHandoffKey}
+          onArchiveOthers={archiveOthers}
+          onCloseOthers={closeOthers}
+          onCloseLeft={closeToLeft}
+          onCloseRight={closeToRight}
+        />
       )}
       {nameMenu && (
         <ContextMenuPortal

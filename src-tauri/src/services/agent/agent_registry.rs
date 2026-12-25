@@ -5,24 +5,43 @@
 //! install/usage commands and re-exports these names.
 
 use crate::services::agent_auth::{dir as auth_dir, file as auth_file, AuthPath, DirNames};
-#[cfg(not(target_os = "linux"))]
 use crate::services::agent_auth::marker as auth_marker;
 
-/// Antigravity's login. Where `agy` reaches the OS credential store (Windows
-/// Credential Manager, checked 2026-12-15 on 1.5.31; the macOS Keychain) it
-/// keeps the token there, once per user, and writes no token file: only an
-/// empty `~/.gemini/antigravity-unified-session`, and it reads the credential
-/// store only in a home that has that file. Without the marker shared, every
-/// new scope home asked for a sign-in again. Off Linux only: in the bubblewrap
-/// fence `agy` reaches no keyring and keeps the token file, so Linux shares
-/// exactly what it did before.
-#[cfg(not(target_os = "linux"))]
-const ANTIGRAVITY_AUTH: &[AuthPath] = &[
-    auth_file(".gemini/antigravity-cli/antigravity-oauth-token"),
-    auth_marker(".gemini/antigravity-unified-session"),
-];
-#[cfg(target_os = "linux")]
-const ANTIGRAVITY_AUTH: &[AuthPath] = &[auth_file(".gemini/antigravity-cli/antigravity-oauth-token")];
+/// Antigravity's login. On Windows `agy` keeps the token in the Credential
+/// Manager (checked 2026-12-15 on 1.5.31), once per user, and writes no token
+/// file: only an empty `~/.gemini/antigravity-unified-session`, and it reads
+/// the credential store only in a home that has that file. Without the marker
+/// shared, every new scope home asked for a sign-in again.
+///
+/// macOS's login keychain follows `$HOME` instead, one per scope, so there
+/// `agent_auth::fence_env` turns on `agy`'s own file store (1.6.2): the token
+/// file, or `…-unified` where its flag file lies beside it. In the bubblewrap
+/// fence `agy` reaches no keyring and keeps the token file by itself.
+const ANTIGRAVITY_AUTH: &[AuthPath] = if cfg!(target_os = "macos") {
+    &[
+        auth_file(".gemini/antigravity-cli/antigravity-oauth-token"),
+        auth_file(".gemini/antigravity-cli/antigravity-oauth-token-unified"),
+        auth_marker(".gemini/antigravity-cli/antigravity-oauth-token-unified-session"),
+    ]
+} else if cfg!(windows) {
+    &[
+        auth_file(".gemini/antigravity-cli/antigravity-oauth-token"),
+        auth_marker(".gemini/antigravity-unified-session"),
+    ]
+} else {
+    &[auth_file(".gemini/antigravity-cli/antigravity-oauth-token")]
+};
+
+/// Cursor's login file: another folder on each OS (its bundle, 2026.12.15).
+/// macOS keeps it in the keychain unless `agent_auth::fence_env` says file; the
+/// `.config` path stays shared there for a container's Linux CLI.
+const CURSOR_AUTH: &[AuthPath] = if cfg!(target_os = "macos") {
+    &[auth_file(".cursor/auth.json"), auth_file(".config/cursor/auth.json")]
+} else if cfg!(windows) {
+    &[auth_file("AppData/Roaming/Cursor/auth.json")]
+} else {
+    &[auth_file(".config/cursor/auth.json")]
+};
 
 /// A single installable agent CLI.
 #[derive(Clone, Copy)]
@@ -119,6 +138,53 @@ pub fn auth_registry() -> Vec<(&'static str, &'static [AuthPath])> {
     AGENTS.iter().map(|a| (a.id, a.auth_paths)).collect()
 }
 
+/// CLIs whose Unix installer cannot work on a Mac: Kiro's mounts a disk image
+/// and writes into `/Applications`, which the install fence rightly refuses. A
+/// copy the user installed is still detected and launched.
+const NO_MACOS_INSTALLER: &[&str] = &["kiro"];
+
+/// The one-line installer of `spec` on `os`, or `None` where there is none:
+/// no install, update or reinstall is offered, and every install path refuses.
+pub(crate) fn install_cmd_for(spec: &AgentSpec, os: crate::paths::OsKind) -> Option<&'static str> {
+    use crate::paths::OsKind;
+    match os {
+        OsKind::Windows => spec.install_cmd_windows,
+        OsKind::Macos if NO_MACOS_INSTALLER.contains(&spec.id) => None,
+        OsKind::Macos | OsKind::Unix => Some(spec.install_cmd).filter(|cmd| !cmd.is_empty()),
+    }
+}
+
+/// `spec`'s installer on `os`, or the refusal every install, update and
+/// terminal run answers with where there is none.
+pub(crate) fn require_installer(spec: &AgentSpec, os: crate::paths::OsKind) -> Result<&'static str, String> {
+    install_cmd_for(spec, os).ok_or_else(|| {
+        format!("{} has no one-line installer for this system. See {}.", spec.label, spec.docs)
+    })
+}
+
+/// The agent an install on another machine names, whose OS is not known here:
+/// refused only for one with no Unix installer at all.
+pub(crate) fn remote_spec(id: &str) -> Result<&'static AgentSpec, String> {
+    let spec = find_spec(id).ok_or_else(|| format!("unknown agent: {id}"))?;
+    require_installer(spec, crate::paths::OsKind::Unix)?;
+    Ok(spec)
+}
+
+/// A Unix install line that needs `uv`: brought into `~/.local/bin` (in an
+/// install run, the install home's) when none is on PATH, with Astral's
+/// installer, which there edits no profile. In a subshell, so a line run in the
+/// user's own shell leaves its PATH alone.
+macro_rules! with_uv {
+    ($rest:literal) => {
+        concat!(
+            r#"(PATH="$PATH:$HOME/.local/bin"; command -v uv >/dev/null 2>&1 || "#,
+            r#"curl -LsSf https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL="$HOME/.local/bin" sh; "#,
+            $rest,
+            ")"
+        )
+    };
+}
+
 /// The built-in agent registry. The order here is the order the UI lists them.
 pub(crate) const AGENTS: &[AgentSpec] = &[
     AgentSpec {
@@ -158,7 +224,9 @@ pub(crate) const AGENTS: &[AgentSpec] = &[
         // `-c`/`--continue` resumes the most recent conversation.
         resume: Resume::Args(&["--continue"]),
         install_cmd: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
-        install_cmd_windows: Some("irm https://antigravity.google/cli/install.ps1 | iex"),
+        // The script hands its arguments to `agy install`, which otherwise
+        // edits the user's PATH and shell profile.
+        install_cmd_windows: Some("& ([scriptblock]::Create((irm https://antigravity.google/cli/install.ps1))) --skip-path --skip-aliases"),
         extra_paths: &[".local/bin/agy", "AppData/Local/agy/bin/agy"],
         docs: "https://antigravity.google/docs/cli/install/",
         auth_paths: ANTIGRAVITY_AUTH,
@@ -295,7 +363,7 @@ pub(crate) const AGENTS: &[AgentSpec] = &[
         install_cmd_windows: Some("irm 'https://cursor.com/install?win32=true' | iex"),
         extra_paths: &[".local/bin/cursor-agent"],
         docs: "https://cursor.com/docs/cli/installation",
-        auth_paths: &[auth_file(".config/cursor/auth.json")],
+        auth_paths: CURSOR_AUTH,
     },
     AgentSpec {
         id: "copilot",
@@ -446,10 +514,13 @@ pub(crate) const AGENTS: &[AgentSpec] = &[
         bin: "goose",
         mcp: McpWiring::None,
         resume: Resume::No,
-        install_cmd: "curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | bash",
+        install_cmd: "curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | CONFIGURE=false bash",
         // Goose's PowerShell install, as its installation docs give it (2442f):
         // `goose.exe` lands in `%USERPROFILE%\.local\bin`, the install home's.
-        install_cmd_windows: Some("Invoke-WebRequest -Uri \"https://raw.githubusercontent.com/aaif-goose/goose/main/download_cli.ps1\" -OutFile \"download_cli.ps1\"; .\\download_cli.ps1"),
+        // `CONFIGURE=false` here and above: the scripts otherwise end in
+        // `goose configure` (and a PATH question), which nobody can answer in a
+        // headless run; under `set -eu` that reported a good install as failed.
+        install_cmd_windows: Some("$env:CONFIGURE='false'; Invoke-WebRequest -Uri \"https://raw.githubusercontent.com/aaif-goose/goose/main/download_cli.ps1\" -OutFile \"download_cli.ps1\"; .\\download_cli.ps1"),
         extra_paths: &[".local/bin/goose"],
         docs: "https://github.com/aaif-goose/goose",
         auth_paths: &[auth_file(".config/goose/secrets.yaml")],
@@ -472,11 +543,12 @@ pub(crate) const AGENTS: &[AgentSpec] = &[
         bin: "plandex",
         mcp: McpWiring::None,
         resume: Resume::No,
-        install_cmd: "curl -sL https://plandex.ai/install.sh | bash",
-        // Plandex runs on Windows only under WSL (its README).
+        // No installer: `plandex.ai`, which served the script and the version
+        // it downloads, no longer resolves (checked 2026-12-22).
+        install_cmd: "",
         install_cmd_windows: None,
         extra_paths: &[],
-        docs: "https://docs.plandex.ai/docs/cli-reference/",
+        docs: "https://github.com/plandex-ai/plandex",
         auth_paths: &[auth_file(".plandex-home-v2/auth.json")],
     },
     AgentSpec {
@@ -485,8 +557,11 @@ pub(crate) const AGENTS: &[AgentSpec] = &[
         bin: "sweagent",
         mcp: McpWiring::None,
         resume: Resume::No,
-        install_cmd: "pip install swe-agent",
-        install_cmd_windows: Some("pip install swe-agent"),
+        // PyPI has no `swe-agent`, its `sweagent` is a 2024 placeholder, and
+        // the program needs its repository beside it (`config/`, `tools/`): the
+        // documented install is an editable one from a clone.
+        install_cmd: with_uv!(r#"d="$HOME/.local/share/SWE-agent"; if [ -d "$d/.git" ]; then git -C "$d" pull --ff-only; else git clone --depth 1 https://github.com/SWE-agent/SWE-agent.git "$d"; fi && uv tool install --upgrade --python 3.12 --editable "$d""#),
+        install_cmd_windows: None,
         extra_paths: &[".local/bin/sweagent"],
         docs: "https://swe-agent.com/latest/installation/source/",
         auth_paths: &[],
@@ -497,8 +572,12 @@ pub(crate) const AGENTS: &[AgentSpec] = &[
         bin: "mini",
         mcp: McpWiring::None,
         resume: Resume::No,
-        install_cmd: "pip install mini-swe-agent",
-        install_cmd_windows: Some("pip install mini-swe-agent"),
+        install_cmd: with_uv!("uv tool install --upgrade --python 3.12 mini-swe-agent"),
+        // Vibe's Windows route to uv: `pip install --user` puts its scripts in
+        // a `Python3XY` folder no launcher dir covers.
+        install_cmd_windows: Some(
+            r#"$env:UV_UNMANAGED_INSTALL = "$env:USERPROFILE\.local\bin"; irm https://astral.sh/uv/install.ps1 | iex; $uv = "$env:USERPROFILE\.local\bin\uv.exe"; & $uv tool install --upgrade --python 3.12 mini-swe-agent"#,
+        ),
         extra_paths: &[".local/bin/mini"],
         docs: "https://mini-swe-agent.com/latest/quickstart/",
         // `~/.config/mini-swe-agent/.env` is loaded as environment: per scope.
@@ -547,12 +626,18 @@ pub(crate) const AGENTS: &[AgentSpec] = &[
     AgentSpec {
         id: "qoder",
         label: "Qoder",
-        bin: "qoder",
+        // The CLI itself. `qoder` is the vendor's launcher script, which the
+        // installer leaves in `~/.qoder/entry` and which may start the Qoder
+        // IDE instead; typed in a shell tab it gets this CLI's shim
+        // (`agent_bin::VENDOR_ALIASES`).
+        bin: "qodercli",
         mcp: McpWiring::None,
         resume: Resume::No,
         install_cmd: "curl -fsSL https://qoder.com/install | bash",
-        install_cmd_windows: Some("irm https://qoder.com/install.ps1 | iex"),
-        extra_paths: &[".local/bin/qoder"],
+        // The script hands its arguments to `qodercli install`.
+        install_cmd_windows: Some("& ([scriptblock]::Create((irm https://qoder.com/install.ps1))) --skip-path"),
+        // Windows: `qodercli.exe` in a folder of the same name (1.2.5).
+        extra_paths: &[".local/bin/qodercli", ".qoder/bin/qodercli/qodercli"],
         docs: "https://docs.qoder.com/cli/installation",
         auth_paths: &[auth_file(".qoder/.auth")],
     },
@@ -987,3 +1072,6 @@ pub fn installed_source(agent: &str) -> Option<(&'static str, crate::services::a
     let path = resolve_spec_path(spec)?;
     Some((spec.id, crate::services::agent_versions::version_source(&path)?))
 }
+
+#[cfg(test)]
+mod installer_tests;

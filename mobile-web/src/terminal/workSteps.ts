@@ -75,6 +75,8 @@ export interface WorkBlock {
   last: number;
   items: readonly WorkItem[];
   summary: WorkSummary;
+  /** The answers after it that stayed bubbles: the final answer's words. */
+  answers: readonly string[];
 }
 
 /** May sit inside a block: a step run, reasoning, or a plain answer. */
@@ -87,7 +89,9 @@ function joins(turn: TranscriptTurn): boolean {
  * The work blocks of `turns`: each unbroken stretch of step runs, reasoning
  * and plain answers that holds at least one tool call, from its start to its
  * last call or reasoning. Answers after that stay bubbles — the final answer.
- * A prompt, a subagent, an interruption or a question ends a stretch.
+ * A prompt, a subagent, an interruption or a question ends a stretch, and so
+ * does an answer its turn ended with (`ended`): a background job that wakes
+ * the agent starts new work with no prompt, which must not fold that answer.
  */
 export function workBlocks(turns: readonly TranscriptTurn[]): WorkBlock[] {
   const blocks: WorkBlock[] = [];
@@ -102,7 +106,7 @@ export function workBlocks(turns: readonly TranscriptTurn[]): WorkBlock[] {
     }
     const span = last >= 0 ? turns.slice(from, last + 1) : [];
     if (span.some((turn) => turn.kind === "step" && turn.steps?.length)) {
-      blocks.push({ key: `work:${anchor}#${count}`, first: from, last, items: workItems(span), summary: workSummary(span) });
+      blocks.push({ key: `work:${anchor}#${count}`, first: from, last, items: workItems(span), summary: workSummary(span), answers: turns.slice(last + 1, end + 1).map((turn) => turn.text) });
       count += 1;
     }
     from = -1;
@@ -110,6 +114,7 @@ export function workBlocks(turns: readonly TranscriptTurn[]): WorkBlock[] {
   turns.forEach((turn, index) => {
     if (joins(turn)) {
       if (from < 0) from = index;
+      if (turn.ended) close(index);
       return;
     }
     close(index - 1);
@@ -120,6 +125,23 @@ export function workBlocks(turns: readonly TranscriptTurn[]): WorkBlock[] {
   });
   close(turns.length - 1);
   return blocks;
+}
+
+/** The files to preview under a block, so that folding it hides no picture:
+ * one list per text that names any (`leavesOf`, one answer's previews), in
+ * order. A file named again (`keyOf`) shows once, at its last mention, and not
+ * at all when a final answer after the block shows it. */
+export function blockPreviews(block: WorkBlock, leavesOf: (text: string) => readonly string[], keyOf: (leaf: string) => string = (leaf) => leaf): { key: string; leaves: string[] }[] {
+  const seen = new Set(block.answers.flatMap((text) => leavesOf(text).map(keyOf)));
+  const out: { key: string; leaves: string[] }[] = [];
+  for (const item of [...block.items].reverse()) {
+    if (item.kind !== "text") continue;
+    const leaves = leavesOf(item.text).filter((leaf) => !seen.has(keyOf(leaf)));
+    if (leaves.length === 0) continue;
+    for (const leaf of leaves) seen.add(keyOf(leaf));
+    out.unshift({ key: item.key, leaves });
+  }
+  return out;
 }
 
 /** A call's own key: its stamp and tool, which stay put as the run grows. */
@@ -301,10 +323,10 @@ export function blockIndex(blocks: readonly WorkBlock[]): { starts: ReadonlyMap<
 }
 
 /** Whether a block is still at work: the agent works and nothing after the
- * block but answers and prompts it has not taken yet. */
+ * block but answers its turn goes on from and prompts it has not taken yet. */
 export function blockLive(block: WorkBlock, turns: readonly TranscriptTurn[], working: boolean): boolean {
   if (!working) return false;
-  return turns.slice(block.last + 1).every((turn) => turn.kind === "answer" || turn.kind === "thinking" || (turn.kind === "prompt" && turn.pending !== undefined));
+  return turns.slice(block.last + 1).every((turn) => (turn.kind === "answer" && !turn.ended) || turn.kind === "thinking" || (turn.kind === "prompt" && turn.pending !== undefined));
 }
 
 /** What a row says after its verb: a folded run's subjects (the first two

@@ -1897,7 +1897,7 @@ fn rename_dir_no_replace_with(
 /// member links. Refuses anything the plan does not
 /// call `ok`, and refuses an open project — its shells and agents hold the old
 /// path and would write back into a folder that no longer exists. Linked git
-/// worktrees are re-pointed with `git worktree repair`. Returns the new entry.
+/// worktrees are re-pointed (`worktree_links`). Returns the new entry.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn rename_project_dir(
     project_id: String,
@@ -1990,8 +1990,8 @@ fn rename_project_dir_blocking(
         eprintln!("rename_project_dir: agent conversation not carried: {problem}");
     }
     if new.join(".git").exists() {
-        if let Err(e) = repair_moved_worktrees(&new, old_s, new_s) {
-            eprintln!("rename_project_dir: git worktree repair: {e}");
+        for left in repair_moved_worktrees(&new, old_s) {
+            eprintln!("rename_project_dir: {left}");
         }
     }
     // A box's folder links to its members by path.
@@ -2000,51 +2000,13 @@ fn rename_project_dir_blocking(
 }
 
 /// Re-point a repo's linked worktrees after its folder moved from `old` to
-/// `new` (`repo` is the new path). Linked worktrees record absolute paths both
-/// ways. The ones that lived inside the folder (`.tabtivity/worktrees/…`)
-/// moved with it, and repair can only find them when told where they went.
-/// Runs through the hardened git command like every local git spawn.
-fn repair_moved_worktrees(repo: &Path, old: &str, new: &str) -> Result<(), String> {
-    let moved = moved_linked_worktrees(repo, old, new);
-    use crate::services::git_bounded::BoundedOutput;
-    let out = crate::commands::git::hardened_git_command_in(repo, &["worktree", "repair"])
-        .args(&moved)
-        .bounded_output()?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
-    }
-}
-
-/// The new locations of a repo's linked worktrees that sat under the renamed
-/// folder: each `.git/worktrees/<n>/gitdir` still names `<old>/…/<wt>/.git`.
-fn moved_linked_worktrees(repo: &Path, old: &str, new: &str) -> Vec<PathBuf> {
-    let Ok(entries) = fs::read_dir(repo.join(".git").join("worktrees")) else {
-        return Vec::new();
-    };
-    let (old, new) = (git_path_form(old), git_path_form(new));
-    entries
-        .flatten()
-        .filter_map(|e| fs::read_to_string(e.path().join("gitdir")).ok())
-        .filter_map(|gitdir| {
-            let mut v = Value::String(gitdir.trim().to_string());
-            if !storage::rewrite_path_prefix(&mut v, &old, &new) {
-                return None;
-            }
-            let moved = PathBuf::from(v.as_str()?);
-            moved.parent().map(Path::to_path_buf)
-        })
-        .collect()
-}
-
-/// A path as git writes it into a `gitdir` file: `/`-separated on every OS,
-/// while a Windows folder path from `projects.json` uses `\`.
-fn git_path_form(path: &str) -> String {
-    if cfg!(windows) {
-        path.replace('\\', "/")
-    } else {
-        path.to_string()
+/// `repo`, and say which were left alone. Never `git worktree repair`, which
+/// writes into any folder the project's `.git` names (`worktree_links`).
+fn repair_moved_worktrees(repo: &Path, old: &str) -> Vec<String> {
+    use crate::services::worktree_links;
+    match worktree_links::git_common_dir(repo) {
+        Some(common) => worktree_links::relink_moved(&common, Path::new(old), repo).left,
+        None => vec!["the repository could not be read".to_string()],
     }
 }
 

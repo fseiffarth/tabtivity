@@ -16,6 +16,7 @@
         "fullscreen": false,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
+        "backgroundThrottling": "disabled",
         "visible": false
       }
     ]
@@ -26,6 +27,7 @@
     "macOS": {
       "minimumSystemVersion": "10.15",
       "entitlements": "entitlements.plist",
+      "signingIdentity": "-",
       "hardenedRuntime": true,
       "dmg": {
         "appPosition": { "x": 180, "y": 170 },

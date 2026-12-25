@@ -15,7 +15,7 @@
 //! Windows with a gate of their own are left to it: the live browser pages
 //! (`browser-*`, `commands::browser`).
 //!
-//! Pure: the Tauri glue (`nav_gate_plugin`, `app_new_window` in `lib.rs`)
+//! Pure: the Tauri glue (`nav_gate_plugin`, `app_new_window` in `desktop/window.rs`)
 //! only asks these functions.
 
 use url::Url;
@@ -195,8 +195,11 @@ mod tests {
         }
         let lib = include_str!("../lib.rs");
         assert!(lib.contains(".plugin(nav_gate_plugin())"));
-        assert!(lib.contains("create_main_window(_app)?;"));
-        assert!(lib.contains(".on_new_window(app_new_window("));
+        assert!(lib.contains(".setup(move |app| setup(app,"));
+        let startup = include_str!("../desktop/startup.rs");
+        assert!(startup.contains("create_main_window(_app)?;"));
+        let window = include_str!("../desktop/window.rs");
+        assert!(window.contains(".on_new_window(app_new_window("));
         for (file, conf) in [
             ("tauri.conf.json", include_str!("../../tauri.conf.json")),
             ("tauri.macos.conf.json", include_str!("../../tauri.macos.conf.json")),

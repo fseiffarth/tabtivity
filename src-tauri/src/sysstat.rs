@@ -25,6 +25,20 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+#[cfg(any(target_os = "macos", test))]
+mod mach;
+#[cfg(any(target_os = "macos", test))]
+mod mac_proc;
+mod pressure;
+
+pub use pressure::{memory_pressure, MemPressure};
+#[cfg(any(target_os = "macos", test))]
+pub(crate) use mac_proc::procargs2_env;
+#[cfg(any(target_os = "macos", test))]
+use mac_proc::parse_procargs2;
+#[cfg(test)]
+use mac_proc::bsd_process_state;
+
 /// Cumulative CPU jiffies for one core (or the machine aggregate), as read from
 /// `/proc/stat`. `busy = total − idle − iowait`. CPU **percentages** are derived
 /// on the frontend from the delta of two successive snapshots
@@ -96,7 +110,8 @@ pub struct SystemSnapshot {
     pub cpu: CpuTimes,
     pub per_core: Vec<CpuTimes>,
     pub mem_total_kib: u64,
-    pub mem_available_kib: u64,
+    /// `None` when the reading failed: unknown, never "nothing left".
+    pub mem_available_kib: Option<u64>,
     pub swap_total_kib: u64,
     pub swap_free_kib: u64,
     pub load_avg: [f64; 3],
@@ -159,7 +174,8 @@ pub struct MachineLoad {
     pub num_cores: u32,
     pub cpu: CpuTimes,
     pub mem_total_kib: u64,
-    pub mem_available_kib: u64,
+    /// `None` when unknown, as [`SystemSnapshot::mem_available_kib`].
+    pub mem_available_kib: Option<u64>,
     pub swap_total_kib: u64,
     pub swap_free_kib: u64,
     pub load_avg: [f64; 3],
@@ -507,6 +523,19 @@ pub fn process_memory(_pid: u32, _top: usize) -> Option<(RssBreakdown, Vec<(Stri
     None
 }
 
+/// The web view's processes, on macOS alone: WKWebView runs them as launchd
+/// XPC services, outside our process tree. `None` when the system cannot say
+/// whose they are; empty everywhere the web view is a child of ours.
+#[cfg(target_os = "macos")]
+pub fn webview_helper_pids() -> Option<Vec<u32>> {
+    platform::webview_helper_pids()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn webview_helper_pids() -> Option<Vec<u32>> {
+    Some(Vec::new())
+}
+
 /// Parent pid for a live process, if resolvable on this backend.
 pub fn ppid(pid: u32) -> Option<u32> {
     platform::ppid(pid)
@@ -612,22 +641,17 @@ fn parse_cpu_stat(content: &str) -> (CpuTimes, Vec<CpuTimes>) {
 }
 
 /// Extract (MemTotal, MemAvailable, SwapTotal, SwapFree) from `/proc/meminfo`,
-/// all in KiB. Missing keys default to 0.
-fn parse_meminfo(content: &str) -> (u64, u64, u64, u64) {
-    let get = |key: &str| -> u64 {
+/// all in KiB. A missing MemAvailable is `None`, the other keys default to 0.
+fn parse_meminfo(content: &str) -> (u64, Option<u64>, u64, u64) {
+    let get = |key: &str| -> Option<u64> {
         content
             .lines()
             .find_map(|l| l.strip_prefix(key))
             .and_then(|r| r.split_whitespace().next())
             .and_then(|v| v.parse().ok())
-            .unwrap_or(0)
     };
-    (
-        get("MemTotal:"),
-        get("MemAvailable:"),
-        get("SwapTotal:"),
-        get("SwapFree:"),
-    )
+    let or_zero = |key: &str| get(key).unwrap_or(0);
+    (or_zero("MemTotal:"), get("MemAvailable:"), or_zero("SwapTotal:"), or_zero("SwapFree:"))
 }
 
 /// First three floats of `/proc/loadavg` (1/5/15-minute load averages).
@@ -1061,8 +1085,7 @@ pub fn remote_snapshot_script(careful: Option<bool>) -> String {
 
 /// Assemble a [`SystemSnapshot`] from the output of [`REMOTE_SNAPSHOT_SCRIPT`],
 /// reusing the same pure `/proc` parsers the local Linux backend uses. `supported`
-/// is always `true` (the host is assumed Linux; a host with no `/proc` simply
-/// yields zeroed CPU/memory and an empty process table). The `@GPU@` block is fed
+/// is `false` only for a host that answered none of it (no `/proc`). The `@GPU@` block is fed
 /// through the very same `gpustat` parsers as the local read, so a host GPU shows
 /// with the same memory/sensor detail; `gpu_procs` carries the host's per-process
 /// GPU memory (NVIDIA only — the AMD `fdinfo` walk is local-only, too heavy to run
@@ -1398,8 +1421,11 @@ pub fn parse_remote_snapshot(raw: &str) -> SystemSnapshot {
     let cpu_temp_c = pick_cpu_temp(&cpu_temp_channels);
     let sessions = parse_who(&who_buf, &me);
 
+    // A host with no `/proc` (a Mac, say) answers none of it: not zeros.
+    let supported = mem_total_kib > 0 || cpu.total > 0 || !processes.is_empty() || !gpus.is_empty();
+
     SystemSnapshot {
-        supported: true,
+        supported,
         clk_tck: clk,
         num_cores: per_core.len() as u32,
         cpu,
@@ -1481,7 +1507,7 @@ fn decode_utf16_le(raw: &[u8]) -> String {
 /// (`PROCESSOR_CPU_LOAD_INFO`: 4 cumulative `u32` tick counters per core, in
 /// CPU_STATE order user/system/idle/nice) into one [`CpuTimes`] per core, with
 /// ticks scaled to nanoseconds (`ns_per_tick = 1e9 / clk_tck`). The macOS
-/// "tick" unit for per-PROCESS times is already nanoseconds (`clk_tck()` is
+/// "tick" unit for per-PROCESS times is nanoseconds too (`clk_tck()` is
 /// 1e9), so machine times MUST be converted to ns too — the frontend divides
 /// per-process by machine deltas and the units have to match. `busy` is
 /// user+system+nice; `total` adds idle. A trailing partial chunk is ignored.
@@ -1507,65 +1533,6 @@ fn parse_host_processor_ticks(ticks: &[u32], ns_per_tick: u64) -> Vec<CpuTimes> 
         .collect()
 }
 
-/// Split a `KERN_PROCARGS2` buffer into `argc` and the bytes from `argv[0]` on.
-///
-/// Layout: a native-endian `u32` argc, the executable path (NUL-terminated,
-/// then padded with further NULs up to an alignment the kernel chooses), then
-/// `argc` NUL-terminated argv strings, then the environment.
-#[cfg(any(target_os = "macos", test))]
-fn procargs2_args(buf: &[u8]) -> Option<(usize, &[u8])> {
-    let argc = u32::from_ne_bytes(buf.get(0..4)?.try_into().ok()?) as usize;
-    let rest = &buf[4..];
-    // Skip the exec path and its NUL padding.
-    let path_end = rest.iter().position(|&b| b == 0)?;
-    let mut cursor = path_end;
-    while cursor < rest.len() && rest[cursor] == 0 {
-        cursor += 1;
-    }
-    Some((argc, &rest[cursor..]))
-}
-
-/// Decode a `KERN_PROCARGS2` buffer into a space-joined argv.
-///
-/// Only the argv strings are taken — the environment is exactly the part a
-/// monitor must not read (it is where tokens live) — and the exec path is not
-/// repeated, since `argv[0]` already names the program. The one reader of the
-/// environment part is [`procargs2_env`], for a single named variable.
-#[cfg(any(target_os = "macos", test))]
-fn parse_procargs2(buf: &[u8]) -> Option<String> {
-    let (argc, rest) = procargs2_args(buf)?;
-    let mut args: Vec<String> = Vec::with_capacity(argc);
-    for part in rest.split(|&b| b == 0) {
-        if args.len() == argc {
-            break;
-        }
-        args.push(String::from_utf8_lossy(part).into_owned());
-    }
-    let joined = args.join(" ");
-    (!joined.is_empty()).then_some(joined)
-}
-
-/// The environment part of a `KERN_PROCARGS2` buffer: the NUL-separated bytes
-/// after the `argc` argv strings (the kernel's trailing `apple[]` strings
-/// follow it; a caller matching one `NAME=` prefix need not care). Empty for a
-/// short or malformed buffer.
-///
-/// This is the part [`parse_procargs2`] refuses to read, and it stays out of
-/// the monitor: its only caller is `agent_turn`'s background-job scan, which
-/// looks for the tab-id variable alone and never keeps or surfaces anything
-/// else (the macOS twin of its `/proc/<pid>/environ` read).
-#[cfg(any(target_os = "macos", test))]
-pub(crate) fn procargs2_env(buf: &[u8]) -> &[u8] {
-    let Some((argc, mut rest)) = procargs2_args(buf) else { return &[] };
-    for _ in 0..argc {
-        match rest.iter().position(|&b| b == 0) {
-            Some(end) => rest = &rest[end + 1..],
-            None => return &[],
-        }
-    }
-    rest
-}
-
 /// The raw `KERN_PROCARGS2` buffer of one of the user's own processes (argv
 /// **and** environment). Only for [`procargs2_env`]'s one named lookup; every
 /// argv reader goes through [`cmdline`].
@@ -1579,22 +1546,6 @@ pub(crate) fn procargs2_raw(pid: u32) -> Option<Vec<u8>> {
 #[cfg(target_os = "macos")]
 pub(crate) fn comm(pid: u32) -> Option<String> {
     platform::comm(pid)
-}
-
-/// Map a BSD `pbi_status` process state to the Linux-style single letter the
-/// monitor pane already renders: SRUN→R, SSLEEP→S, SSTOP→T, SZOMB→Z (SIDL→I;
-/// anything unknown → empty).
-#[cfg(any(target_os = "macos", test))]
-fn bsd_process_state(status: u32) -> String {
-    match status {
-        1 => "I", // SIDL — process being created
-        2 => "R", // SRUN
-        3 => "S", // SSLEEP
-        4 => "T", // SSTOP
-        5 => "Z", // SZOMB
-        _ => "",
-    }
-    .to_string()
 }
 
 // ── Linux backend (`/proc`) ─────────────────────────────────────────────────
@@ -2212,7 +2163,7 @@ mod platform {
     /// `(mem_total, mem_available, swap_total, swap_free)` in KiB from
     /// `GlobalMemoryStatusEx`; swap ≈ pagefile − physical, since both counters
     /// include RAM.
-    fn memory_kib() -> (u64, u64, u64, u64) {
+    fn memory_kib() -> (u64, Option<u64>, u64, u64) {
         use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
         let mut mem = MEMORYSTATUSEX {
@@ -2223,12 +2174,12 @@ mod platform {
         if unsafe { GlobalMemoryStatusEx(&mut mem) }.is_ok() {
             (
                 mem.ullTotalPhys / 1024,
-                mem.ullAvailPhys / 1024,
+                Some(mem.ullAvailPhys / 1024),
                 mem.ullTotalPageFile.saturating_sub(mem.ullTotalPhys) / 1024,
                 mem.ullAvailPageFile.saturating_sub(mem.ullAvailPhys) / 1024,
             )
         } else {
-            (0, 0, 0, 0)
+            (0, None, 0, 0)
         }
     }
 
@@ -2347,484 +2298,8 @@ mod platform {
 
 // ── macOS backend (libproc) ─────────────────────────────────────────────────
 #[cfg(target_os = "macos")]
-mod platform {
-    use std::collections::HashMap;
-
-    /// Ticks per second for [`proc_ticks`]: macOS task CPU times are nanoseconds,
-    /// so one "tick" is one nanosecond and there are 1e9 per second.
-    pub fn clk_tck() -> u64 {
-        1_000_000_000
-    }
-
-    /// Fill a `proc_taskinfo` for `pid` (CPU time + RSS). `None` if the process is
-    /// gone or the call did not write a full struct.
-    fn task_info(pid: u32) -> Option<libc::proc_taskinfo> {
-        // SAFETY: `proc_pidinfo` writes at most `size` bytes into `info`, which is
-        // a zero-initialized, correctly-sized `proc_taskinfo`. We pass its real
-        // size and accept the result only when the kernel wrote the whole struct,
-        // so we never read uninitialized fields.
-        unsafe {
-            let mut info: libc::proc_taskinfo = std::mem::zeroed();
-            let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
-            let ret = libc::proc_pidinfo(
-                pid as libc::c_int,
-                libc::PROC_PIDTASKINFO,
-                0,
-                &mut info as *mut _ as *mut libc::c_void,
-                size,
-            );
-            if ret == size {
-                Some(info)
-            } else {
-                None
-            }
-        }
-    }
-
-    /// Fill a `proc_bsdinfo` for `pid` (used for the parent pid). Same contract as
-    /// [`task_info`].
-    fn bsd_info(pid: u32) -> Option<libc::proc_bsdinfo> {
-        // SAFETY: identical contract to `task_info` but for the BSD-info flavor:
-        // `info` is zero-initialized and correctly sized, and a short/failed write
-        // (ret != size) is rejected before any field is read.
-        unsafe {
-            let mut info: libc::proc_bsdinfo = std::mem::zeroed();
-            let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
-            let ret = libc::proc_pidinfo(
-                pid as libc::c_int,
-                libc::PROC_PIDTBSDINFO,
-                0,
-                &mut info as *mut _ as *mut libc::c_void,
-                size,
-            );
-            if ret == size {
-                Some(info)
-            } else {
-                None
-            }
-        }
-    }
-
-    /// Total user + system CPU time for `pid`, in nanoseconds (the macOS "tick").
-    pub fn proc_ticks(pid: u32) -> Option<u64> {
-        let info = task_info(pid)?;
-        Some(info.pti_total_user.wrapping_add(info.pti_total_system))
-    }
-
-    /// Resident set size for `pid`, in KiB (`pti_resident_size` is bytes).
-    pub fn rss_kib(pid: u32) -> Option<u64> {
-        let info = task_info(pid)?;
-        Some(info.pti_resident_size / 1024)
-    }
-
-    /// Parent pid for `pid` via the BSD-info flavor.
-    pub fn ppid(pid: u32) -> Option<u32> {
-        Some(bsd_info(pid)?.pbi_ppid)
-    }
-
-    /// Start time in microseconds since the epoch, via the BSD-info flavor.
-    pub fn process_start(pid: u32) -> Option<u64> {
-        let info = bsd_info(pid)?;
-        Some(info.pbi_start_tvsec.saturating_mul(1_000_000).saturating_add(info.pbi_start_tvusec))
-    }
-
-    /// The kernel's short process name via the BSD-info flavor (`pbi_comm`).
-    pub fn comm(pid: u32) -> Option<String> {
-        Some(super::decode_ansi_nul(&bsd_info(pid)?.pbi_comm))
-    }
-
-    /// Command line via `sysctl KERN_PROCARGS2`, the one documented read of
-    /// another process's argv on macOS. Readable for the caller's own processes
-    /// (which is all the process-tree walk ever asks about); a foreign pid
-    /// answers `EPERM` and so `None`.
-    pub fn cmdline(pid: u32) -> Option<String> {
-        super::parse_procargs2(&procargs2_raw(pid)?)
-    }
-
-    /// The whole `KERN_PROCARGS2` buffer (argv and environment) for `pid`.
-    pub fn procargs2_raw(pid: u32) -> Option<Vec<u8>> {
-        let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as libc::c_int];
-        let mut size: libc::size_t = 0;
-        // SAFETY: a null buffer with `size` 0 asks only for the required length;
-        // the second call is bounded by the buffer we sized to that answer, and
-        // `size` is updated to what was actually written.
-        unsafe {
-            if libc::sysctl(
-                mib.as_mut_ptr(),
-                mib.len() as libc::c_uint,
-                std::ptr::null_mut(),
-                &mut size,
-                std::ptr::null_mut(),
-                0,
-            ) != 0
-                || size == 0
-            {
-                return None;
-            }
-            let mut buf = vec![0u8; size];
-            if libc::sysctl(
-                mib.as_mut_ptr(),
-                mib.len() as libc::c_uint,
-                buf.as_mut_ptr() as *mut libc::c_void,
-                &mut size,
-                std::ptr::null_mut(),
-                0,
-            ) != 0
-            {
-                return None;
-            }
-            buf.truncate(size);
-            Some(buf)
-        }
-    }
-
-    /// Resident set + physical footprint via `proc_pid_rusage(RUSAGE_INFO_V0)`,
-    /// for [`super::process_memory`].
-    pub fn memory_breakdown(pid: u32) -> Option<super::RssBreakdown> {
-        // SAFETY: `info` is a zero-initialized `rusage_info_v0`, the layout the
-        // `RUSAGE_INFO_V0` flavor writes; a non-zero return means nothing was
-        // written and the value is discarded.
-        unsafe {
-            let mut info: libc::rusage_info_v0 = std::mem::zeroed();
-            let ret = libc::proc_pid_rusage(
-                pid as libc::c_int,
-                libc::RUSAGE_INFO_V0,
-                &mut info as *mut libc::rusage_info_v0 as *mut libc::rusage_info_t,
-            );
-            if ret != 0 {
-                return None;
-            }
-            let rss = info.ri_resident_size / 1024;
-            let anon = (info.ri_phys_footprint / 1024).min(rss);
-            Some(super::RssBreakdown {
-                rss_kib: rss,
-                anon_kib: anon,
-                file_kib: rss - anon,
-                shmem_kib: 0,
-            })
-        }
-    }
-
-    /// pid → ppid for every live process: enumerate all pids with
-    /// `proc_listallpids`, then resolve each parent via [`ppid`].
-    pub fn parent_map() -> HashMap<u32, u32> {
-        let mut parent: HashMap<u32, u32> = HashMap::new();
-        for pid in all_pids() {
-            if let Some(pp) = ppid(pid) {
-                parent.insert(pid, pp);
-            }
-        }
-        parent
-    }
-
-    /// All live pids via `proc_listallpids`. Empty vec on failure.
-    ///
-    /// `proc_listallpids` returns a *count* of pids (it divides the kernel's
-    /// byte count by `sizeof(pid_t)`): with a null buffer it reports how many
-    /// pids exist, and with a real buffer it reports how many it filled in.
-    fn all_pids() -> Vec<u32> {
-        // SAFETY: the first call passes a null buffer / zero size, so the kernel
-        // only reports the pid count and writes nothing. We then size a buffer to
-        // that count plus slack (covering processes spawned between the two
-        // calls), pass its length in *bytes*, and use the returned pid count to
-        // bound how many entries we read back — never more than we allocated.
-        unsafe {
-            let count = libc::proc_listallpids(std::ptr::null_mut(), 0);
-            if count <= 0 {
-                return Vec::new();
-            }
-            let cap = count as usize + 64;
-            let mut pids = vec![0i32; cap];
-            let filled = libc::proc_listallpids(
-                pids.as_mut_ptr() as *mut libc::c_void,
-                (cap * std::mem::size_of::<i32>()) as libc::c_int,
-            );
-            if filled <= 0 {
-                return Vec::new();
-            }
-            pids.truncate(filled as usize);
-            pids.into_iter()
-                .filter(|&p| p > 0)
-                .map(|p| p as u32)
-                .collect()
-        }
-    }
-
-    // ── whole-system snapshot (mach host FFI) ───────────────────────────────
-    //
-    // The mach host calls below are not in the `libc` crate, so they are
-    // declared manually (same raw-FFI pattern as the libproc calls above; all
-    // live in the always-linked libSystem).
-
-    extern "C" {
-        fn mach_host_self() -> u32;
-        fn host_processor_info(
-            host: u32,
-            flavor: i32,
-            out_processor_count: *mut u32,
-            out_processor_info: *mut *mut u32,
-            out_processor_info_count: *mut u32,
-        ) -> i32;
-        fn host_statistics64(host: u32, flavor: i32, info: *mut i32, count: *mut u32) -> i32;
-        fn vm_deallocate(task: u32, address: usize, size: usize) -> i32;
-        static mach_task_self_: u32;
-    }
-
-    /// `PROCESSOR_CPU_LOAD_INFO`.
-    const CPU_LOAD_INFO: i32 = 2;
-    /// `HOST_VM_INFO64`.
-    const HOST_VM_INFO64: i32 = 4;
-    /// sysctl MIB names (numeric so no reliance on libc exposing each const).
-    const CTL_KERN: i32 = 1;
-    const KERN_BOOTTIME: i32 = 21;
-    const CTL_VM: i32 = 2;
-    const VM_SWAPUSAGE: i32 = 5;
-    const CTL_HW: i32 = 6;
-    const HW_MEMSIZE: i32 = 24;
-
-    /// The head of `struct vm_statistics64` — only the leading fixed-width
-    /// counters this module reads. `host_statistics64` copies out at most the
-    /// count we pass, so declaring a prefix is sound (the kernel truncates to
-    /// the caller's count; it never writes past it).
-    #[repr(C)]
-    #[derive(Default, Clone, Copy)]
-    struct VmStatistics64Head {
-        free_count: u32,
-        active_count: u32,
-        inactive_count: u32,
-        wire_count: u32,
-    }
-
-    /// Generic fixed-size sysctl read. `None` when the kernel rejects the MIB
-    /// or writes a different size than expected.
-    fn sysctl_read<T>(mib: &mut [i32]) -> Option<T> {
-        // SAFETY: every T used here is a plain-old-data sysctl out-struct
-        // (u64 / libc::timeval / libc::xsw_usage), for which an all-zero bit
-        // pattern is a valid value; sysctl writes at most `len` bytes into it
-        // and updates `len`, and the result is used only when the kernel
-        // reported writing the full struct.
-        unsafe {
-            let mut out: T = std::mem::zeroed();
-            let mut len = std::mem::size_of::<T>();
-            let rc = libc::sysctl(
-                mib.as_mut_ptr(),
-                mib.len() as u32,
-                &mut out as *mut T as *mut libc::c_void,
-                &mut len,
-                std::ptr::null_mut(),
-                0,
-            );
-            (rc == 0 && len == std::mem::size_of::<T>()).then_some(out)
-        }
-    }
-
-    /// Per-core cumulative CPU times in nanoseconds, via `host_processor_info`.
-    /// Failure degrades to an empty per-core list. The raw tick decode is the
-    /// pure, unit-tested [`super::parse_host_processor_ticks`].
-    fn per_core_times(ns_per_tick: u64) -> Vec<super::CpuTimes> {
-        let mut cpu_count: u32 = 0;
-        let mut info: *mut u32 = std::ptr::null_mut();
-        let mut info_count: u32 = 0;
-        // SAFETY: all three out-params are valid; on KERN_SUCCESS the kernel
-        // vm_allocates `info` (info_count u32s), which we copy out of and then
-        // vm_deallocate exactly once with the byte size it reported.
-        unsafe {
-            let rc = host_processor_info(
-                mach_host_self(),
-                CPU_LOAD_INFO,
-                &mut cpu_count,
-                &mut info,
-                &mut info_count,
-            );
-            if rc != 0 || info.is_null() {
-                return Vec::new();
-            }
-            let ticks = std::slice::from_raw_parts(info, info_count as usize).to_vec();
-            let _ = vm_deallocate(
-                mach_task_self_,
-                info as usize,
-                info_count as usize * std::mem::size_of::<u32>(),
-            );
-            super::parse_host_processor_ticks(&ticks, ns_per_tick)
-        }
-    }
-
-    /// `(mem_total, mem_available, swap_total, swap_free)` in KiB, from
-    /// `sysctl hw.memsize` + the mach VM statistics + `sysctl vm.swapusage`.
-    fn memory_kib() -> (u64, u64, u64, u64) {
-        let mem_total_kib = sysctl_read::<u64>(&mut [CTL_HW, HW_MEMSIZE])
-            .map(|bytes| bytes / 1024)
-            .unwrap_or(0);
-        // SAFETY: sysconf takes no pointers.
-        let page_kib = {
-            let ps = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-            if ps > 0 {
-                ps as u64 / 1024
-            } else {
-                4
-            }
-        };
-        let mem_available_kib = {
-            let mut head = VmStatistics64Head::default();
-            let mut count =
-                (std::mem::size_of::<VmStatistics64Head>() / std::mem::size_of::<i32>()) as u32;
-            // SAFETY: `head` is a valid prefix buffer and `count` is its exact
-            // size in integer_t units; the kernel copies out at most `count`.
-            let rc = unsafe {
-                host_statistics64(
-                    mach_host_self(),
-                    HOST_VM_INFO64,
-                    &mut head as *mut VmStatistics64Head as *mut i32,
-                    &mut count,
-                )
-            };
-            if rc == 0 {
-                // free + inactive ≈ reclaimable, the usual "available" proxy.
-                (head.free_count as u64 + head.inactive_count as u64) * page_kib
-            } else {
-                0
-            }
-        };
-
-        let (swap_total_kib, swap_free_kib) =
-            sysctl_read::<libc::xsw_usage>(&mut [CTL_VM, VM_SWAPUSAGE])
-                .map(|xsw| (xsw.xsu_total / 1024, xsw.xsu_avail / 1024))
-                .unwrap_or((0, 0));
-
-        (
-            mem_total_kib,
-            mem_available_kib,
-            swap_total_kib,
-            swap_free_kib,
-        )
-    }
-
-    fn load_avg() -> [f64; 3] {
-        let mut load_avg = [0.0f64; 3];
-        // SAFETY: getloadavg writes at most 3 doubles into the array.
-        unsafe {
-            let _ = libc::getloadavg(load_avg.as_mut_ptr(), 3);
-        }
-        load_avg
-    }
-
-    /// Aggregate-only sample (see [`super::MachineLoad`]): the host CPU tick
-    /// counters, memory and load average, and none of the libproc walk. CPU
-    /// counters are nanoseconds, exactly as in the whole snapshot.
-    pub fn machine_load() -> super::MachineLoad {
-        // SAFETY: sysconf takes no pointers.
-        let clk = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
-        let ns_per_tick = if clk > 0 {
-            1_000_000_000 / clk as u64
-        } else {
-            10_000_000
-        };
-        let per_core = per_core_times(ns_per_tick);
-        let (mem_total_kib, mem_available_kib, swap_total_kib, swap_free_kib) = memory_kib();
-
-        super::MachineLoad {
-            supported: true,
-            num_cores: per_core.len() as u32,
-            cpu: super::CpuTimes {
-                busy: per_core.iter().map(|c| c.busy).sum(),
-                total: per_core.iter().map(|c| c.total).sum(),
-            },
-            mem_total_kib,
-            mem_available_kib,
-            swap_total_kib,
-            swap_free_kib,
-            load_avg: load_avg(),
-            cpu_temp_c: None, // no cheap CPU thermal read on this backend
-            mem_temp_c: None, // nor a DIMM one
-        }
-    }
-
-    /// Whole-system sample via mach/sysctl/libproc. All CPU counters are in
-    /// nanoseconds to match `proc_ticks`/`clk_tck` (1e9) — the frontend
-    /// divides per-process by machine deltas, so the units MUST agree; the
-    /// host tick counters are converted via `1e9 / _SC_CLK_TCK`.
-    ///
-    /// Visibility caveat: unprivileged `proc_pidinfo` only inspects the
-    /// calling user's processes, so other users' (and most system) processes
-    /// appear without CPU/RSS detail — they are skipped entirely rather than
-    /// listed as zero rows (TODO 31c).
-    pub fn system_snapshot() -> super::SystemSnapshot {
-        use super::{ProcSample, SystemSnapshot};
-
-        // SAFETY: sysconf takes no pointers.
-        let clk = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
-        let ns_per_tick = if clk > 0 {
-            1_000_000_000 / clk as u64
-        } else {
-            10_000_000
-        };
-
-        let per_core = per_core_times(ns_per_tick);
-        let cpu = super::CpuTimes {
-            busy: per_core.iter().map(|c| c.busy).sum(),
-            total: per_core.iter().map(|c| c.total).sum(),
-        };
-
-        let (mem_total_kib, mem_available_kib, swap_total_kib, swap_free_kib) = memory_kib();
-        let load_avg = load_avg();
-
-        let uptime_secs = sysctl_read::<libc::timeval>(&mut [CTL_KERN, KERN_BOOTTIME])
-            .map(|boot| {
-                let now = crate::clock::now_secs() as i64;
-                (now - boot.tv_sec).max(0) as f64
-            })
-            .unwrap_or(0.0);
-
-        // Process table: pids we can't inspect (other users, most system
-        // daemons — see the visibility caveat above) are skipped.
-        let mut processes = Vec::new();
-        for pid in all_pids() {
-            let Some(task) = task_info(pid) else {
-                continue;
-            };
-            let Some(bsd) = bsd_info(pid) else {
-                continue;
-            };
-            let comm = super::decode_ansi_nul(&bsd.pbi_comm);
-            processes.push(ProcSample {
-                pid,
-                ppid: bsd.pbi_ppid,
-                cmdline: format!("[{comm}]"),
-                comm,
-                state: super::bsd_process_state(bsd.pbi_status),
-                rss_kib: task.pti_resident_size / 1024,
-                cpu_jiffies: task.pti_total_user.wrapping_add(task.pti_total_system),
-                threads: task.pti_threadnum.max(0) as u32,
-                // Owner name isn't resolved here (only the calling user's processes
-                // are visible anyway); the pane hides the per-user section when no
-                // process reports one.
-                user: String::new(),
-                unreadable: false,
-            });
-        }
-
-        SystemSnapshot {
-            supported: true,
-            clk_tck: clk_tck(), // 1e9 — everything above is in ns
-            num_cores: per_core.len() as u32,
-            cpu,
-            per_core,
-            mem_total_kib,
-            mem_available_kib,
-            swap_total_kib,
-            swap_free_kib,
-            load_avg,
-            uptime_secs,
-            processes,
-            gpus: Vec::new(), // filled by `system_snapshot()`, not by this backend
-            gpu_procs: Vec::new(),
-            cpu_temp_c: None,     // no cheap CPU thermal read on this backend
-            mem_temp_c: None,     // nor a memory thermal read
-            sessions: Vec::new(), // remote-only (the pane's "Logged in" panel)
-            careful: false,       // a local sample: this machine is the user's own
-        }
-    }
-}
+#[path = "sysstat/macos.rs"]
+mod platform;
 
 // ── Fallback backend (other OSes) ───────────────────────────────────────────
 // Targets with no `/proc`, no ToolHelp, and no libproc; the readout degrades to
@@ -2916,6 +2391,14 @@ mod tests {
         child.wait().expect("wait for it");
         assert_eq!(super::process_start(pid), None, "exited pid {pid} still has a start time");
         drop(child);
+    }
+
+    #[test]
+    fn a_host_with_no_proc_is_unsupported_not_all_zeros() {
+        let mac = super::parse_remote_snapshot("CAREFUL\t0\nCLK\t100\n@STAT@\n@MEM@\n@PROCS@\n");
+        assert!(!mac.supported);
+        let linux = super::parse_remote_snapshot("@MEM@\nMemTotal: 1024 kB\n");
+        assert!(linux.supported);
     }
 
     #[test]
@@ -3166,17 +2649,24 @@ M\t44000
     #[test]
     fn relaxed_lookup_reuses_an_entry_the_default_would_recompute() {
         let _guard = lock_cache_for_test();
-        let gen = PROC_TREE_GEN.load(Ordering::Relaxed);
-        // Older than CACHE_TTL, younger than CACHE_TTL_RELAXED.
-        let stale = Instant::now() - CACHE_TTL - Duration::from_millis(100);
-        DESCENDANT_CACHE.lock().unwrap().push(DescendantCache {
-            roots: vec![454545u32],
-            pids: vec![454545u32, 777777u32],
-            generation: gen,
-            computed_at: stale,
+        let seeded = vec![454545u32, 777777u32];
+        // A round whose generation moved proves nothing: seed and ask again.
+        let hit = (0..50).any(|_| {
+            let gen = PROC_TREE_GEN.load(Ordering::Relaxed);
+            *DESCENDANT_CACHE.lock().unwrap() = vec![DescendantCache {
+                roots: vec![454545u32],
+                pids: seeded.clone(),
+                generation: gen,
+                // Older than CACHE_TTL, younger than CACHE_TTL_RELAXED.
+                computed_at: Instant::now() - CACHE_TTL - Duration::from_millis(100),
+            }];
+            let (relaxed, default) = (descendant_pids_relaxed(&[454545]), descendant_pids(&[454545]));
+            let held = PROC_TREE_GEN.load(Ordering::Relaxed) == gen;
+            assert!(!held || relaxed == seeded, "relaxed reuse: {relaxed:?}");
+            assert!(!held || default != seeded, "the default recomputes");
+            held
         });
-        assert_eq!(descendant_pids_relaxed(&[454545]), vec![454545, 777777], "relaxed reuse");
-        assert_ne!(descendant_pids(&[454545]), vec![454545, 777777], "the default recomputes");
+        assert!(hit, "the process-tree generation moved on every attempt");
     }
 
     #[test]
@@ -3288,11 +2778,11 @@ SwapFree:        2000000 kB
 ";
         let (total, avail, swap_total, swap_free) = parse_meminfo(mem);
         assert_eq!(total, 16_308_668);
-        assert_eq!(avail, 9_876_543);
+        assert_eq!(avail, Some(9_876_543));
         assert_eq!(swap_total, 2_097_148);
         assert_eq!(swap_free, 2_000_000);
-        // A missing key defaults to 0 rather than panicking.
-        assert_eq!(parse_meminfo("MemTotal: 42 kB").1, 0);
+        // Without the key the reading is unknown, never "nothing left".
+        assert_eq!(parse_meminfo("MemTotal: 42 kB"), (42, None, 0, 0));
     }
 
     #[test]
@@ -3477,7 +2967,7 @@ R\t7\t0\n\
         assert_eq!(snap.cpu.total, 100 + 50 + 800);
         assert_eq!(snap.cpu.busy, 150);
         assert_eq!(snap.mem_total_kib, 8_192_000);
-        assert_eq!(snap.mem_available_kib, 4_096_000);
+        assert_eq!(snap.mem_available_kib, Some(4_096_000));
         assert_eq!(snap.swap_total_kib, 2_048_000);
         assert_eq!(snap.load_avg, [0.50, 0.40, 0.30]);
         assert_eq!(snap.uptime_secs as u64, 123_456);

@@ -1419,8 +1419,8 @@ fn lenient_autocomplete_delays<'de, D: serde::Deserializer<'de>>(
     Ok(if value.is_object() { serde_json::from_value(value).ok() } else { None })
 }
 
-/// Last-known geometry of the MAIN window, in PHYSICAL desktop pixels — the
-/// canonical cross-window coordinate space (see `src/lib/window/coords.ts`). Tauri's
+/// Last-known geometry of the MAIN window, in PHYSICAL desktop pixels (points on
+/// macOS) — the shared space of `src/lib/window/coords.ts`. Tauri's
 /// `outerPosition`/`outerSize`/`set_position`/`set_size` are all physical; only a
 /// *builder*'s `.position()`/`.inner_size()` are logical, which is the trap
 /// `commands::subwindow::detached_position` exists to document.
@@ -1433,7 +1433,7 @@ fn lenient_autocomplete_delays<'de, D: serde::Deserializer<'de>>(
 ///
 /// There is deliberately no `fullscreen` field. Linux must never enter fullscreen
 /// (a `_NET_WM_STATE_FULLSCREEN` window is unmovable under KWin — see the note in
-/// `lib.rs`'s setup), and macOS is unconditionally fullscreen. Persisting the flag
+/// `desktop/window.rs`), and macOS is unconditionally fullscreen. Persisting the flag
 /// could only ever strand the window.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub struct WindowState {

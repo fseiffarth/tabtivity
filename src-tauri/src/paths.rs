@@ -429,6 +429,16 @@ fn fallback_path_dirs() -> Vec<PathBuf> {
 /// shell tab. They lead only an agent's PATH ([`agent_launch_path`]) and the
 /// lookup of an agent CLI's own name ([`with_agent_install_dirs`]).
 pub fn extra_path_dirs() -> Vec<PathBuf> {
+    let dirs = base_path_dirs();
+    match preferred_node_bin() {
+        Some(node_bin) => ahead_of_mac_dirs(dirs, &node_bin),
+        None => dirs,
+    }
+}
+
+/// [`extra_path_dirs`] before the Node preference: the order every name but
+/// the Node toolchain's is still looked up in ([`with_node_preference`]).
+fn base_path_dirs() -> Vec<PathBuf> {
     let mut dirs = vec![crate::services::agent_bin::bin_dir()];
     dirs.extend(supplemental_path_dirs_for(
         OsKind::current(),
@@ -478,6 +488,71 @@ fn version_manager_dirs(home: &Path, env: &dyn Fn(&str) -> Option<std::ffi::OsSt
     dirs.push(var("PYENV_ROOT", home.join(".pyenv")).join("shims"));
     dirs.push(var("RBENV_ROOT", home.join(".rbenv")).join("shims"));
     dirs
+}
+
+/// The names that follow [`preferred_node_bin`] when looked up.
+const NODE_TOOL_NAMES: &[&str] = &["node", "npm", "npx", "corepack"];
+
+/// nvm's `bin` dir when it has to come before the Mac's fixed dirs: its Node is
+/// a newer major than the one Homebrew or nodejs.org left there, which would
+/// otherwise stay the app's Node even after the user installed a newer one.
+fn preferred_node_bin() -> Option<PathBuf> {
+    if OsKind::current() != OsKind::Macos {
+        return None;
+    }
+    let system: Vec<PathBuf> = MACOS_EXTRA_DIRS.iter().map(PathBuf::from).collect();
+    newer_nvm_bin(OsKind::current(), nvm_default_node_bin(), &system)
+}
+
+/// Pure over the file system below `nvm_bin` and `system`: `nvm_bin` on macOS
+/// when the `node` winning among `system` is an older major. A version that
+/// cannot be read changes nothing.
+fn newer_nvm_bin(os: OsKind, nvm_bin: Option<PathBuf>, system: &[PathBuf]) -> Option<PathBuf> {
+    if os != OsKind::Macos {
+        return None;
+    }
+    let nvm_bin = nvm_bin?;
+    let (nvm_major, ..) = parse_node_version(nvm_bin.parent()?.file_name()?.to_str()?)?;
+    (node_major_in(system)? < nvm_major).then_some(nvm_bin)
+}
+
+/// The major of the first `node` in `dirs`, read from the header installed
+/// beside it (Homebrew's Cellar and the nodejs.org package both ship it):
+/// spawning `node --version` here would cost every PATH build a process.
+fn node_major_in(dirs: &[PathBuf]) -> Option<u32> {
+    let node = dirs.iter().map(|dir| dir.join("node")).find(|path| path.is_file())?;
+    let real = node.canonicalize().ok()?;
+    let header = real.parent()?.parent()?.join("include").join("node").join("node_version.h");
+    fs::read_to_string(header).ok()?.lines().find_map(|line| {
+        let mut words = line.split_whitespace();
+        (words.next() == Some("#define") && words.next() == Some("NODE_MAJOR_VERSION"))
+            .then(|| words.next()?.parse().ok())?
+    })
+}
+
+/// `dirs` with `dir` moved ahead of the first of [`MACOS_EXTRA_DIRS`]; the
+/// per-user dirs before them keep winning.
+fn ahead_of_mac_dirs(mut dirs: Vec<PathBuf>, dir: &Path) -> Vec<PathBuf> {
+    let fixed = |d: &PathBuf| MACOS_EXTRA_DIRS.iter().any(|extra| d == Path::new(extra));
+    if let Some(at) = dirs.iter().position(fixed) {
+        dirs.retain(|d| d != dir);
+        dirs.insert(at.min(dirs.len()), dir.to_path_buf());
+    }
+    dirs
+}
+
+/// The lookup order for `bin`: `dirs` as they are, except that a Node tool
+/// follows [`preferred_node_bin`] so it is the one the PATH would run. No agent
+/// CLI or helper name moves, though nvm also holds the user's global npm CLIs.
+fn with_node_preference(bin: &str, dirs: Vec<PathBuf>, node_bin: impl FnOnce() -> Option<PathBuf>) -> Vec<PathBuf> {
+    let stem = bin.rsplit_once('.').map_or(bin, |(stem, _)| stem);
+    if !NODE_TOOL_NAMES.contains(&stem) {
+        return dirs;
+    }
+    match node_bin() {
+        Some(node_bin) => ahead_of_mac_dirs(dirs, &node_bin),
+        None => dirs,
+    }
 }
 
 /// `v24.19.0` / `24.19.0` → `(24, 19, 0)`; a missing minor/patch reads as 0.
@@ -622,7 +697,7 @@ fn with_install_dirs_if(agent: bool, install: impl FnOnce() -> Vec<PathBuf>, dir
 /// which are never the CLI itself (see `resolve_executable`).
 fn launch_search_dirs() -> Vec<PathBuf> {
     let shims = crate::services::agent_bin::bin_dir();
-    extra_path_dirs().into_iter().filter(|d| *d != shims).collect()
+    base_path_dirs().into_iter().filter(|d| *d != shims).collect()
 }
 
 /// Pure resolver: the first existing `bin` across `dirs`, trying each of `exts`
@@ -704,7 +779,7 @@ fn executable_search_dirs() -> Vec<PathBuf> {
     // itself (to probe its version, to bind its install into a fence), and
     // the shim is only a door back to it for shell tabs.
     let shims = crate::services::agent_bin::bin_dir();
-    let mut dirs: Vec<PathBuf> = extra_path_dirs().into_iter().filter(|d| *d != shims).collect();
+    let mut dirs: Vec<PathBuf> = base_path_dirs().into_iter().filter(|d| *d != shims).collect();
     dirs.extend(inherited_path_dirs().into_iter().filter(|d| *d != shims));
     dirs.extend(fallback_path_dirs());
     dirs
@@ -715,7 +790,7 @@ fn executable_search_dirs() -> Vec<PathBuf> {
 pub fn resolve_executable(bin: &str) -> Option<PathBuf> {
     resolve_executable_in_dirs(
         OsKind::current(),
-        &with_agent_install_dirs(bin, &executable_search_dirs()),
+        &with_node_preference(bin, with_agent_install_dirs(bin, &executable_search_dirs()), preferred_node_bin),
         bin,
         std::env::var_os("PATHEXT").as_deref(),
         &|path| path.is_file(),
@@ -758,6 +833,8 @@ pub struct PathLookup {
     /// name only ([`with_agent_install_dirs`]).
     agent_dirs: Vec<PathBuf>,
     pathext: Option<OsString>,
+    /// [`preferred_node_bin`], read once for this lookup.
+    node_bin: Option<PathBuf>,
     /// By directory, its names through [`listed_name`]; `None` when it can't be
     /// listed, which says nothing (a Unix directory can be searchable and
     /// unreadable), so its candidates go to the stat as before.
@@ -768,12 +845,13 @@ impl PathLookup {
     pub fn current() -> Self {
         Self {
             agent_dirs: crate::services::agent_install::bin_dirs(),
+            node_bin: preferred_node_bin(),
             ..Self::over(executable_search_dirs(), std::env::var_os("PATHEXT"))
         }
     }
 
     fn over(dirs: Vec<PathBuf>, pathext: Option<OsString>) -> Self {
-        Self { dirs, agent_dirs: Vec::new(), pathext, listings: RefCell::default() }
+        Self { dirs, agent_dirs: Vec::new(), pathext, node_bin: None, listings: RefCell::default() }
     }
 
     /// [`resolve_executable`], same dirs and precedence.
@@ -788,6 +866,7 @@ impl PathLookup {
         is_file: &impl Fn(&Path) -> bool,
     ) -> Option<PathBuf> {
         let dirs = with_install_dirs_if(is_agent_cli_name(bin), || self.agent_dirs.clone(), &self.dirs);
+        let dirs = with_node_preference(bin, dirs, || self.node_bin.clone());
         resolve_executable_in_dirs(os, &dirs, bin, self.pathext.as_deref(), &|path| {
             self.may_exist(path) && is_file(path)
         })
@@ -903,7 +982,7 @@ pub fn resolve_offpath_binary(bin: &str) -> Option<PathBuf> {
     }
     resolve_executable_in_dirs(
         OsKind::current(),
-        &with_agent_install_dirs(bin, &launch_search_dirs()),
+        &with_node_preference(bin, with_agent_install_dirs(bin, &launch_search_dirs()), preferred_node_bin),
         bin,
         std::env::var_os("PATHEXT").as_deref(),
         &|p| p.is_file(),

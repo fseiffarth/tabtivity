@@ -177,8 +177,13 @@ fn the_seccomp_launcher_hands_bwrap_the_filter_on_fd_9() {
     let argv = vec!["--ro-bind".to_string(), "/a b".to_string(), "--".to_string(), "it's".to_string()];
     let (cmd, args) = seccomp_launcher(&fake.to_string_lossy(), None, &filter, argv.clone());
     assert_eq!(cmd, "/bin/sh");
-    let status = std::process::Command::new(cmd).args(args).env("OUT", dir.path()).status().unwrap();
-    assert!(status.success());
+    let run = |cmd: String, args: Vec<String>| {
+        let mut command = std::process::Command::new(cmd);
+        command.args(args).env("OUT", dir.path());
+        crate::test_util::output_retrying_busy(|| command.output()).unwrap()
+    };
+    let out = run(cmd, args);
+    assert!(out.status.success(), "{out:?}");
     assert_eq!(std::fs::read(dir.path().join("fd9")).unwrap(), b"program bytes");
     assert_eq!(
         std::fs::read_to_string(dir.path().join("args")).unwrap(),
@@ -189,8 +194,8 @@ fn the_seccomp_launcher_hands_bwrap_the_filter_on_fd_9() {
         std::fs::remove_file(dir.path().join("fd9")).unwrap();
         let fake = fake.to_string_lossy();
         let (cmd, args) = seccomp_launcher("/usr/bin/bwrap", Some((&fake, mode)), &filter, argv.clone());
-        let status = std::process::Command::new(cmd).args(args).env("OUT", dir.path()).status().unwrap();
-        assert!(status.success());
+        let out = run(cmd, args);
+        assert!(out.status.success(), "{out:?}");
         assert_eq!(std::fs::read(dir.path().join("fd9")).unwrap(), b"program bytes");
         assert_eq!(
             std::fs::read_to_string(dir.path().join("args")).unwrap(),
@@ -618,7 +623,7 @@ fn seatbelt_profile_denies_writes_then_restores_roots_and_protects_hooks() {
         planted: Default::default(),
     };
     let profile = sandbox_exec_profile(&inputs);
-    let lines: Vec<&str> = profile.lines().collect();
+    let lines = super::seatbelt_tests::before_ssh_tail(&profile);
     assert_eq!(lines[0], "(version 1)");
     assert_eq!(lines[1], "(allow default)");
     let pos = |needle: &str| {
@@ -681,7 +686,7 @@ fn the_one_shot_profile_guards_git_and_hides_state_without_an_agent_home() {
     );
     assert_eq!(inputs.own_home, None);
     let profile = sandbox_exec_profile(&inputs);
-    let lines: Vec<&str> = profile.lines().collect();
+    let lines = super::seatbelt_tests::before_ssh_tail(&profile);
     let pos = |needle: &str| {
         lines
             .iter()
@@ -726,8 +731,8 @@ fn the_one_shot_profile_guards_git_and_hides_state_without_an_agent_home() {
     };
     let profile = sandbox_exec_profile(&tab);
     assert_eq!(
-        profile.lines().last(),
-        Some("(allow file-read* file-write* (subpath \"/Users/a/state/agent-homes/k\"))")
+        super::seatbelt_tests::before_ssh_tail(&profile).last(),
+        Some(&"(allow file-read* file-write* (subpath \"/Users/a/state/agent-homes/k\"))")
     );
 }
 

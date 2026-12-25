@@ -1,3 +1,5 @@
+#[cfg(any(target_os = "macos", test))]
+mod launchd;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -933,25 +935,7 @@ async fn enable_host_service(target: &Path, _config: &HostConfig) -> Result<(), 
     std::fs::create_dir_all(&plist_dir).map_err(|e| e.to_string())?;
     let plist_path = plist_dir.join(format!("{LAUNCHD_LABEL}.plist"));
     std::fs::write(&plist_path, launchd_plist(target)).map_err(|e| e.to_string())?;
-    let uid = unsafe { libc::getuid() };
-    let service_target = format!("gui/{uid}/{LAUNCHD_LABEL}");
-    // Replace any loaded copy; a failure here just means it was not loaded.
-    let _ = crate::paths::command_no_window("launchctl")
-        .args(["bootout", &service_target])
-        .status();
-    // Lift a persisted disable from an earlier launchctl-level opt-out.
-    let _ = crate::paths::command_no_window("launchctl")
-        .args(["enable", &service_target])
-        .status();
-    let bootstrap = crate::paths::command_no_window("launchctl")
-        .args(["bootstrap", &format!("gui/{uid}")])
-        .arg(&plist_path)
-        .status()
-        .map_err(|e| e.to_string())?;
-    if !bootstrap.success() {
-        return Err(concat!("could not start the ", crate::app_name!(), " Mobile launch agent").into());
-    }
-    Ok(())
+    launchd::reload(LAUNCHD_LABEL, &plist_path).await
 }
 
 #[cfg(windows)]
@@ -1173,15 +1157,7 @@ async fn start_installed_host(_config: &HostConfig) -> Result<(), String> {
     if !plist.exists() {
         return Err("launch agent is not installed (Settings → Mobile can reinstall it)".into());
     }
-    let bootstrap = crate::paths::command_no_window("launchctl")
-        .args(["bootstrap", &format!("gui/{uid}")])
-        .arg(&plist)
-        .status()
-        .map_err(|e| e.to_string())?;
-    if !bootstrap.success() {
-        return Err("launchctl bootstrap failed".into());
-    }
-    Ok(())
+    launchd::bootstrap(&plist).await
 }
 
 /// No service manager to ask on Windows: the cooperative shutdown already sent
@@ -1623,7 +1599,7 @@ where
     // The markup asks this process holds are answered here, in Rust: they
     // live in its memory (`services::markup_mcp`), not in the webview's.
     if let DesktopRequest::MarkupAsks { project_ids, markup_id, .. } = request {
-        let response = app_core::rt::spawn_blocking(move || crate::commands::markup_mcp::own_asks(&project_ids, markup_id.as_deref()))
+        let response = app_core::rt::spawn_blocking(move || crate::commands::markup_mcp::own_asks(&storage::state_dir(), &project_ids, markup_id.as_deref()))
             .await
             .unwrap_or(DesktopResponse::Error { code: "desktop_unavailable".into(), message: "The markup asks could not be read".into() });
         let _ = admin::write_desktop_response(&mut stream, &response, false).await;

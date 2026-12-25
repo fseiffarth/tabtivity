@@ -563,6 +563,7 @@ export function DeckStage({
               // Escape leaves the editor without leaving the selection — the
               // stage's own Escape (clear selection) would otherwise fire too.
               if (e.key === "Escape") {
+                e.preventDefault(); // else macOS: Esc leaves fullscreen
                 e.stopPropagation();
                 setEditingId(null);
               }

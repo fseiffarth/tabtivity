@@ -37,8 +37,9 @@ export type QuestionRow = {
 /**
  * The rows of a question the agent asks, as the phone lists them — one tap a
  * row, laid out as the model and mode sheets lay theirs out. Shared by the
- * Focus chat's live dialog (`QuestionList` in `screens/Terminal.tsx`) and the
- * markup view's card of the agent's `markup_ask` (`MarkupQuestionsCard`), so
+ * Focus chat's live dialog (`QuestionList` in
+ * `screens/terminal/QuestionCards.tsx`) and the markup view's card of the
+ * agent's `markup_ask` (`MarkupQuestionsCard`), so
  * the two read alike. It renders what the caller resolved and reports taps
  * back; a free-text row opens a field under it and reports the words. Given
  * `attach`, that field also takes files — the 📎 button's picks and an image

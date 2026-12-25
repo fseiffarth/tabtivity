@@ -1095,12 +1095,12 @@ fn input_tags_with(pre: &Preamble, input: &str, spelling: &Spelling, mut missing
     let Some(name) = target.file_name() else {
         return BTreeSet::new();
     };
-    // Only same-named inputs can match, so only those are resolved: the table
-    // runs to hundreds of TeX tree files, each a `canonicalize` per call.
+    // Only candidate names are resolved: the table runs to hundreds of TeX
+    // tree files, each a `canonicalize` per call.
     let recorded: Vec<(u32, PathBuf)> = pre
         .inputs
         .iter()
-        .filter(|(_, path)| Path::new(path).file_name() == Some(name))
+        .filter(|(_, path)| names::may_be(path, name))
         .filter(|(_, path)| !is_network_path(path))
         .map(|(tag, path)| (*tag, PathBuf::from(spelling.absolutise(path))))
         .collect();
@@ -1509,5 +1509,5 @@ fn page_lines_in(map: &Map, stem: &str) -> Vec<PageLines> {
 
 #[cfg(test)]
 mod tests;
-
+mod names;
 pub(crate) mod remote;

@@ -16,7 +16,7 @@ pub(crate) fn model_flag(cmd: &str) -> Option<&'static str> {
     match cmd {
         "claude" | "codex" | "agy" | "gemini" | "kiro-cli" | "cline" | "aider" | "opencode"
         | "cursor-agent" | "copilot" | "droid" | "grok" | "qwen" | "auggie" | "kilo" | "cn"
-        | "junie" | "codebuddy" | "pi" | "mini" | "kimi" | "qoder" | "muse" => Some("--model"),
+        | "junie" | "codebuddy" | "pi" | "mini" | "kimi" | "qodercli" | "muse" => Some("--model"),
         "sweagent" => Some("--agent.model.name"),
         _ => None,
     }
@@ -25,7 +25,7 @@ pub(crate) fn model_flag(cmd: &str) -> Option<&'static str> {
 fn effort_flag(cmd: &str) -> Option<&'static str> {
     match cmd {
         "claude" | "agy" | "kiro-cli" | "grok" | "junie" => Some("--effort"),
-        "copilot" | "droid" | "qoder" | "muse" | "aider" => Some("--reasoning-effort"),
+        "copilot" | "droid" | "qodercli" | "muse" | "aider" => Some("--reasoning-effort"),
         "cline" | "pi" | "auggie" => Some("--thinking"),
         _ => None,
     }
@@ -43,6 +43,16 @@ fn model_env(cmd: &str) -> Option<&'static str> {
         "vibe" => Some("VIBE_ACTIVE_MODEL"),
         _ => None,
     }
+}
+
+/// Whether an Antigravity model id carries its effort, as `agy models` lists
+/// them (`gemini-3.1-pro-high`). `--effort` beside one that disagrees makes agy
+/// refuse the model and start on its own default (1.6.1 to 1.6.4: `--model …
+/// conflicts with --effort=low`), so the id's effort stands alone.
+fn names_an_effort(model: &str) -> bool {
+    model
+        .rsplit_once('-')
+        .is_some_and(|(_, last)| matches!(last, "low" | "medium" | "high" | "xhigh"))
 }
 
 fn launch_model(cmd: &str, model: &str, effort: Option<&str>) -> String {
@@ -74,7 +84,7 @@ pub fn capabilities(cmd: &str) -> Capabilities {
         "cline" => &["none", "low", "medium", "high", "xhigh"],
         "pi" => &["off", "minimal", "low", "medium", "high", "xhigh"],
         "auggie" | "junie" => &["minimal", "low", "medium", "high", "xhigh", "max"],
-        "qoder" => &["low", "medium", "high", "xhigh", "max"],
+        "qodercli" => &["low", "medium", "high", "xhigh", "max"],
         _ => &[],
     };
     Capabilities {
@@ -255,7 +265,8 @@ fn apply_in(opts: &mut PtyOptions, settings: &Settings) {
     let effort = defaults
         .get("effort")
         .and_then(|v| v.as_str())
-        .filter(|e| cap.efforts.contains(e));
+        .filter(|e| cap.efforts.contains(e))
+        .filter(|_| !(cmd == "agy" && model.is_some_and(names_an_effort)));
     if let Some(model) = model {
         if let Some(flag) = model_flag(cmd) {
             if cmd == "sweagent" && opts.args.first().is_none_or(|a| a != "run") {
@@ -488,6 +499,23 @@ mod tests {
             apply_in(&mut login, &settings);
             assert_eq!(login.args, ["login"]);
         }
+    }
+
+    #[test]
+    fn an_antigravity_model_id_that_names_its_effort_takes_no_effort_flag() {
+        // agy 1.6.1 to 1.6.4 answer the pair with `--model … conflicts with
+        // --effort=low` and start on their own default model.
+        for model in ["gemini-3.1-pro-high", "gemini-4-neon-xhigh", "gemini-3.8-flash-low"] {
+            let mut fresh = opts("agy", &[]);
+            apply_in(&mut fresh, &settings("agy", model, "low"));
+            assert_eq!(fresh.args, ["--model", model]);
+        }
+        let mut fresh = opts("agy", &[]);
+        apply_in(&mut fresh, &settings("agy", "gemini-3.1-pro", "low"));
+        assert_eq!(fresh.args, ["--model", "gemini-3.1-pro", "--effort", "low"]);
+        let mut fresh = opts("agy", &[]);
+        apply_in(&mut fresh, &settings("agy", "", "low"));
+        assert_eq!(fresh.args, ["--effort", "low"]);
     }
 
     #[test]

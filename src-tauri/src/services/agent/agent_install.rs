@@ -74,8 +74,22 @@ pub fn install_env_under(windows: bool, root: &Path) -> Vec<(String, String)> {
         ("PYTHONUSERBASE".into(), s(root.join(".local"))),
     ];
     env.extend(crate::services::agent_home::windows_profile_env(windows, &root));
+    if windows {
+        env.extend(WINDOWS_SWITCHES.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+    }
     env
 }
+
+/// Windows has no fence: the vendors' own switches against editing the user's
+/// `Path` and registry, and against prompts. What has none is cleaned up
+/// afterwards (`services::install_user_path`).
+const WINDOWS_SWITCHES: &[(&str, &str)] = &[
+    ("UV_NO_MODIFY_PATH", "1"),
+    ("UV_PYTHON_INSTALL_REGISTRY", "0"),
+    ("KIMI_NO_MODIFY_PATH", "1"),
+    ("MUSE_NO_MODIFY_PATH", "1"),
+    ("CODEX_NON_INTERACTIVE", "1"),
+];
 
 pub fn install_env() -> Vec<(String, String)> {
     install_env_in(&storage::state_dir())
@@ -116,6 +130,8 @@ pub fn bin_dirs_for(windows: bool, state_dir: &Path) -> Vec<PathBuf> {
         // Cursor's `install?win32=true` and Meta's `install.ps1` (2442f).
         dirs.push(local.join("cursor-agent"));
         dirs.push(local.join("Programs").join("muse"));
+        // Qoder's `qodercli.exe`; on Unix its launcher is in `.local/bin`.
+        dirs.push(root.join(".qoder").join("bin").join("qodercli"));
     }
     dirs
 }
@@ -333,10 +349,11 @@ fn autoupdate_off(bin: &str) -> &'static [(&'static str, &'static str)] {
         // the whole ~470 MB binary once its interval has passed, beside itself
         // in a folder the fence keeps read-only. Manage CLIs' Update is the way.
         "muse" => &[("MUSE_NO_AUTO_UPDATE", "1")],
-        // Named in the binary (1.5.11, 1.5.13, 1.5.14; no documentation). Without it a
-        // Windows copy marked read-only still replaced itself with the newest
-        // release on its first run (2026-11-20).
-        "agy" => &[("AGY_CLI_DISABLE_AUTO_UPDATE", "1")],
+        // Named in the binary (no documentation). Exactly `true`: up to 1.6.1
+        // any other value, `1` included, was ignored and a writable copy
+        // replaced itself (seen on Linux, 1.6.1, 2026-12-22); 1.6.2 takes `1`
+        // and `on` too (1.6.4 logs `1` and `true` as disabled).
+        "agy" => &[("AGY_CLI_DISABLE_AUTO_UPDATE", "true")],
         // A start that finds a newer release in its cache opens on "A new Vibe
         // release is available" with "Update now" selected, ahead of `--resume`
         // too: a prompt sent into the tab lands in that dialog (3.1.5, 3.2.0).
@@ -402,6 +419,42 @@ pub fn apply_fence_args(cmd: &str, exe: Option<&Path>, args: &mut Vec<String>) {
 pub fn apply_fence_env(cmd: &str, env: &mut std::collections::HashMap<String, String>) {
     for (k, v) in autoupdate_off(command_stem(cmd)) {
         env.entry((*k).to_string()).or_insert_with(|| (*v).to_string());
+    }
+    if command_stem(cmd) == "sweagent" && swe_agent_installed(&storage::state_dir()) {
+        // macOS has set `HOME` to the agent home by now; the Linux fence binds
+        // that home over the user's own path.
+        let home = env.get("HOME").map(PathBuf::from).unwrap_or_else(crate::paths::home_dir);
+        let dir = SWE_TRAJECTORIES.iter().fold(home, |p, seg| p.join(seg));
+        env.entry("SWE_AGENT_TRAJECTORY_DIR".to_string())
+            .or_insert_with(|| dir.to_string_lossy().into_owned());
+    }
+}
+
+/// SWE-agent's trajectory folder in the agent home. Its own default is beside
+/// its clone (`sweagent/__init__.py`), which every fence keeps read-only.
+const SWE_TRAJECTORIES: &[&str] = &[".sweagent", "trajectories"];
+
+/// Whether the app's own SWE-agent is installed: only then does a home get the
+/// folder and a spawn the variable.
+fn swe_agent_installed(state_dir: &Path) -> bool {
+    install_root_in(state_dir).join(".local").join("bin").join("sweagent").symlink_metadata().is_ok()
+}
+
+/// The folders a CLI needs in the agent `home` before it starts: SWE-agent
+/// refuses to import when its trajectory folder is missing. The home is the
+/// agent's to write, so nothing is created through a link it left there.
+pub(crate) fn create_cli_home_dirs(state_dir: &Path, home: &Path) {
+    if !swe_agent_installed(state_dir) {
+        return;
+    }
+    let mut dir = home.to_path_buf();
+    for segment in SWE_TRAJECTORIES {
+        dir.push(segment);
+        match dir.symlink_metadata() {
+            Ok(found) if found.is_dir() => {}
+            Err(_) if std::fs::create_dir(&dir).is_ok() => {}
+            _ => return,
+        }
     }
 }
 
@@ -596,6 +649,37 @@ mod tests {
     }
 
     #[test]
+    fn swe_agents_trajectory_folder_is_made_in_the_home_only_when_it_is_installed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (state, home) = (tmp.path().join("state"), tmp.path().join("home"));
+        std::fs::create_dir_all(&home).unwrap();
+        let folder = home.join(".sweagent").join("trajectories");
+        super::create_cli_home_dirs(&state, &home);
+        assert!(!folder.exists());
+        let bin = super::install_root_in(&state).join(".local").join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("sweagent"), "").unwrap();
+        super::create_cli_home_dirs(&state, &home);
+        super::create_cli_home_dirs(&state, &home);
+        assert!(folder.is_dir());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn no_folder_is_made_through_a_link_the_agent_left() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (state, home, outside) = (tmp.path().join("state"), tmp.path().join("home"), tmp.path().join("outside"));
+        let bin = super::install_root_in(&state).join(".local").join("bin");
+        for dir in [&home, &outside, &bin] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(bin.join("sweagent"), "").unwrap();
+        std::os::unix::fs::symlink(&outside, home.join(".sweagent")).unwrap();
+        super::create_cli_home_dirs(&state, &home);
+        assert!(!outside.join("trajectories").exists());
+    }
+
+    #[test]
     fn install_env_points_every_prefix_into_the_install_home() {
         let env = install_env_in(Path::new("/s"));
         let get = |k: &str| env.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone()).unwrap();
@@ -639,7 +723,13 @@ mod tests {
         }
         // Every variable points into the install home (or is a switch).
         for (k, v) in &win {
-            assert!(k == "PIP_USER" || Path::new(v).starts_with(&root), "{k}={v}");
+            let switch = k == "PIP_USER" || super::WINDOWS_SWITCHES.iter().any(|(s, _)| s == k);
+            assert!(switch || Path::new(v).starts_with(&root), "{k}={v}");
+        }
+        // The vendors' switches go to Windows runs alone.
+        for (k, v) in super::WINDOWS_SWITCHES {
+            assert!(win.contains(&(k.to_string(), v.to_string())), "{k}");
+            assert!(!unix.iter().any(|(key, _)| key == k), "{k}");
         }
         // npm's Windows launchers sit in the prefix root; Unix has no such dir.
         assert!(bin_dirs_for(true, state).contains(&root.join("npm")));
@@ -652,6 +742,7 @@ mod tests {
             local.join("Programs").join("OpenAI").join("Codex").join("bin"),
             local.join("cursor-agent"),
             local.join("Programs").join("muse"),
+            root.join(".qoder").join("bin").join("qodercli"),
         ] {
             assert!(bin_dirs_for(true, state).contains(&dir), "{}", dir.display());
             assert!(!bin_dirs_for(false, state).contains(&dir), "{}", dir.display());
@@ -680,14 +771,14 @@ mod tests {
         assert!(env.is_empty());
         let mut env = std::collections::HashMap::new();
         apply_fence_env("/s/agents/install/AppData/Local/agy/bin/agy.exe", &mut env);
-        assert_eq!(env.get("AGY_CLI_DISABLE_AUTO_UPDATE").map(String::as_str), Some("1"));
+        assert_eq!(env.get("AGY_CLI_DISABLE_AUTO_UPDATE").map(String::as_str), Some("true"));
     }
 
     #[test]
     fn an_unfenced_spawn_switches_off_only_agys_updater() {
         let mut env = std::collections::HashMap::new();
         apply_unfenced_env(r"C:\s\agents\install\AppData\Local\agy\bin\agy.exe", &mut env);
-        assert_eq!(env.get("AGY_CLI_DISABLE_AUTO_UPDATE").map(String::as_str), Some("1"));
+        assert_eq!(env.get("AGY_CLI_DISABLE_AUTO_UPDATE").map(String::as_str), Some("true"));
         let mut env = std::collections::HashMap::from([("AGY_CLI_DISABLE_AUTO_UPDATE".to_string(), "0".to_string())]);
         apply_unfenced_env("agy", &mut env);
         assert_eq!(env.get("AGY_CLI_DISABLE_AUTO_UPDATE").map(String::as_str), Some("0"));

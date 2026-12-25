@@ -3,6 +3,7 @@ import { IS_MAC } from "../../lib/platform";
 import { useFullscreenMode } from "../../lib/window/fullscreenMode";
 import { useHeaderHoverMenuStore } from "../../stores/headerHoverMenu";
 import { WindowControls } from "../header/WindowControls";
+import { NeedYouButton } from "../header/NeedYouButton";
 import { headerWidthTier, type HeaderWidthTier } from "../../lib/headerPins";
 import { useSettingsStore } from "../../stores/settings";
 import { useT } from "../../lib/i18n";
@@ -117,6 +118,8 @@ function HeaderBarImpl() {
       <div className="header-center no-drag">
         <ProjectSwitcher open widthTier={widthTier} />
       </div>
+      {/* Lantern: what waits on the user, merged into this bar. */}
+      <NeedYouButton />
       {/* Right of the strip: only the window's own controls. The global apps
           and menus, the machine-state cluster and the clock moved to the
           bottom status bar (`StatusBar`), so the project strip has the whole

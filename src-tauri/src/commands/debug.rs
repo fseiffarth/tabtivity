@@ -16,6 +16,10 @@ pub struct AppResourceUsage {
     /// Every GPU in the machine and its memory, Ollama's models or not. Empty
     /// when no GPU can be read; see [`crate::gpustat`].
     pub gpus: Vec<GpuSample>,
+    /// macOS could not tell which web view processes are ours, so the CPU and
+    /// memory figures leave them out. Left out of the JSON otherwise.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub webview_excluded: bool,
 }
 
 /// The GPU half of [`debug_app_resource_usage`] (a loopback request to the
@@ -61,12 +65,13 @@ fn reuse_within<T: Clone>(
 pub async fn debug_app_resource_usage(gpu: Option<bool>) -> Result<AppResourceUsage, String> {
     use crate::sysstat;
 
-    let (pids, t0) = app_core::rt::blocking("debug", || {
+    let (pids, webview_excluded, t0) = app_core::rt::blocking("debug", || {
         let root = app_process_root(std::process::id());
         // Relaxed reuse: this is polled every 5 s for a header number.
-        let pids = sysstat::descendant_pids_relaxed(&[root]);
+        let mut pids = sysstat::descendant_pids_relaxed(&[root]);
+        let webview_excluded = add_webview_helpers(&mut pids, sysstat::webview_helper_pids());
         let t0 = sysstat::sum_jiffies(&pids);
-        (pids, t0)
+        (pids, webview_excluded, t0)
     })
     .await?;
     let interval = std::time::Duration::from_millis(300);
@@ -92,6 +97,7 @@ pub async fn debug_app_resource_usage(gpu: Option<bool>) -> Result<AppResourceUs
             process_count: pids.len(),
             vram_bytes: gpu.0,
             gpus: gpu.1,
+            webview_excluded,
         }
     })
     .await
@@ -224,11 +230,30 @@ pub async fn webview_rss_kib() -> u64 {
         .unwrap_or(0)
 }
 
+/// Adds the web view processes the tree walk cannot reach (macOS); `true`
+/// when there are none to add on an OS where they are never in the tree.
+fn add_webview_helpers(pids: &mut Vec<u32>, helpers: Option<Vec<u32>>) -> bool {
+    let helpers = helpers.unwrap_or_default();
+    let excluded = cfg!(target_os = "macos") && helpers.is_empty();
+    pids.extend(helpers.into_iter().filter(|h| !pids.contains(h)).collect::<Vec<_>>());
+    excluded
+}
+
+/// This app's renderer processes. macOS looks only among its web view's
+/// launchd services: nothing in the process tree is one, so an agent's command
+/// naming "WebContent" is never taken for a renderer.
+fn webview_renderers() -> Vec<u32> {
+    let candidates = if cfg!(target_os = "macos") {
+        crate::sysstat::webview_helper_pids().unwrap_or_default()
+    } else {
+        crate::sysstat::descendant_pids(&[app_process_root(std::process::id())])
+    };
+    candidates.into_iter().filter(|&pid| is_webview_renderer(pid)).collect()
+}
+
 fn largest_renderer_rss_kib() -> u64 {
-    let root = app_process_root(std::process::id());
-    crate::sysstat::descendant_pids(&[root])
+    webview_renderers()
         .into_iter()
-        .filter(|&pid| is_webview_renderer(pid))
         .map(|pid| crate::sysstat::sum_rss_kib(&[pid]))
         .max()
         .unwrap_or(0)
@@ -287,9 +312,7 @@ pub async fn webview_renderer_memory(pid: u32) -> Option<RendererMemory> {
 }
 
 fn renderer_memory(pid: u32) -> Option<RendererMemory> {
-    let root = app_process_root(std::process::id());
-    let ours = crate::sysstat::descendant_pids(&[root]).contains(&pid) && is_webview_renderer(pid);
-    if !ours {
+    if !webview_renderers().contains(&pid) {
         return None;
     }
     let (b, top) = crate::sysstat::process_memory(pid, 8)?;
@@ -336,11 +359,7 @@ fn renderer_rss(app: &tauri::AppHandle) -> Vec<RendererRss> {
     #[cfg(feature = "desktop")]
     use tauri::Manager;
 
-    let root = app_process_root(std::process::id());
-    let mut pids: Vec<u32> = crate::sysstat::descendant_pids(&[root])
-        .into_iter()
-        .filter(|&pid| is_webview_renderer(pid))
-        .collect();
+    let mut pids = webview_renderers();
     pids.sort_unstable();
 
     let claims: Vec<(u32, String)> = {
@@ -386,11 +405,7 @@ pub async fn webview_renderer_claim(window: tauri::WebviewWindow, pid: u32) -> R
 }
 
 fn claim_renderer(label: String, pid: u32) -> Result<(), String> {
-    let root = app_process_root(std::process::id());
-    let live = crate::sysstat::descendant_pids(&[root])
-        .into_iter()
-        .any(|p| p == pid && is_webview_renderer(p));
-    if !live {
+    if !webview_renderers().contains(&pid) {
         return Err(format!("pid {pid} is not a webview renderer of this app"));
     }
     let mut guard = RENDERER_CLAIMS.lock_ok();
@@ -545,6 +560,14 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn web_view_helpers_are_added_once() {
+        let mut pids = vec![1, 2];
+        assert!(!add_webview_helpers(&mut pids, Some(vec![2, 3])));
+        assert_eq!(pids, [1, 2, 3]);
+        assert_eq!(add_webview_helpers(&mut pids, None), cfg!(target_os = "macos"));
+    }
 
     #[test]
     fn process_root_includes_current_process() {

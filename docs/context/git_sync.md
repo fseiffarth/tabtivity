@@ -22,7 +22,8 @@ the *why*.
   because it happens during background passes nobody triggered. Each site now files a
   warning that `LocalLossDialog` raises. The exception that is **not** recoverable, and is
   labelled as such: a confirmed manual pull overwriting a mirror file that held
-  unsynced local edits (resolving amber by choosing the host). The one opt-in break with
+  unsynced local edits (resolving amber by choosing the host), or one never synced
+  that differs from the host's copy. The one opt-in break with
   "never picks a winner" is the orange view's **take the newer copy** switch
   (`services::sync_take_newer`): it lets the engine resolve a both-sides-changed file on
   an auto path by mtime, the one place byte-sync trusts the two clocks, so it is off by
@@ -188,3 +189,18 @@ the *why*.
   a fast-forward, or a forced reset writes the dest's ref; a dest-ahead branch
   under a plain reconcile is the *other* leg's fast-forward, and blocking it
   reported a red "left alone" for every worktree that was merely ahead.
+
+## Files git tracks nowhere (threat gaps 194, 195)
+
+- `merge` and `checkout` treat an *ignored* file as expendable and replace
+  it with exit 0. Lockstep runs both with `--no-overwrite-ignore`
+  (`git_peer/overwrite_guard.rs`), so an ignored file in the way blocks like
+  an untracked one and takes the same path: identical content is adopted,
+  anything else is named and offered for Back up and replace. `reset --hard`
+  has no such flag; the check before it looks for the files itself.
+- Byte-sync leaves out `.git` and the app's own folder in every spelling
+  some disk resolves to them (`remote/reserved_names.rs`), on every system:
+  a mirror can sit on a case-insensitive disk anywhere.
+- With `--files-from`, rsync does not test a listed path's parent folders
+  against `--exclude`: the `/***` patterns are what hold a listed file below
+  a reserved folder.

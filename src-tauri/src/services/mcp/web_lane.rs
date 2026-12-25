@@ -476,7 +476,7 @@ pub fn render_results(hits: &[Hit]) -> String {
 }
 
 fn search_client() -> Result<reqwest::Client, Category> {
-    crate::services::mail_engine::install_crypto_provider();
+    crate::services::crypto_provider::install_crypto_provider();
     reqwest::Client::builder()
         .user_agent(SEARCH_USER_AGENT)
         // A backend's redirect is never followed: the configured address is

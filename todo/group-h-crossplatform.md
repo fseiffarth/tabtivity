@@ -1072,7 +1072,8 @@ Open gaps that are *not* decided: item 2442 (audit of 2026-11-12).
       <hash>` (0700) with the user's own `$TMPDIR` hidden; the probe profile
       carries the escape rules (fail closed). Docs: `agent_authority.md`,
       `threat_model.md` (2442ac's fence half). Still open: Mach/keychain,
-      `launchctl submit`, no pid namespace. ⚠️ never run on a Mac.
+      no pid namespace; `launchctl submit` and the rest is 2442ae. ⚠️ never
+      run on a Mac.
       - [x] 🤖 Automated test — `agent_fence::seatbelt_tests` (pure, every OS);
         `seatbelt_tests::real::*` (CI macOS runner: profile parses and runs
         `true`, root write ok / outside and user `$TMPDIR` denied, no
@@ -1090,6 +1091,39 @@ Open gaps that are *not* decided: item 2442 (audit of 2026-11-12).
         - [ ] ❌ Doesn't work on Windows
         - [ ] ✅ Works on macOS
         - [ ] ❌ Doesn't work on macOS
+    - [ ] **2442ae — the Seatbelt fence leaves launchd jobs, other processes
+      and `TIOCSTI` open** (security). Implemented 2026-12-22, ⚠️ run only
+      by CI's macOS runner: `SEATBELT_ESCAPE_DENIALS`
+      (`agent_fence/seatbelt_escape.rs`, in every Seatbelt profile and the
+      startup probe) adds `(deny job-creation)`, `(deny process-info*)` with
+      `same-sandbox` allowed again, and a `defined?`-guarded `TIOCSTI` denial.
+      CI's first run (2026-12-24) showed that `job-creation` stops `launchctl`
+      and `TIOCSTI` is refused, but that `process-info*` leaves environment
+      reads through `KERN_PROCARGS2` open; `(deny sysctl-read
+      (sysctl-name-prefix "kern.procargs"))` added for that.
+      - [ ] 🤖 Automated test — `agent_fence/seatbelt_tests/real/escapes.rs`
+        (CI macOS runner only, Intel macOS 15). First run 2026-12-24: all but
+        `another_process_cannot_be_read_from_inside` passed, and that one
+        passes since the sysctl denial.
+      - [ ] 🖐️ Manual test — Apple Silicon and newer macOS too. In a fenced
+        agent tab on a Mac (a Claude tab's `!` prefix runs a command):
+        1. The tab starts and takes a turn (a refused rule starts no agent).
+        2. `launchctl submit -l x -- /usr/bin/touch /tmp/x`, wait 5 s,
+           `ls /tmp/x` says no such file; then `launchctl remove x`.
+        3. In a plain shell tab: `MARK=secret python3 -c 'import
+           time;time.sleep(600)' & echo $!`. Run this with that pid, first in
+           the shell tab (prints `0 … True`), then fenced (prints `-1 … False`):
+           `python3 -c 'import ctypes,sys;c=ctypes.CDLL(None,use_errno=True);m=(ctypes.c_int*3)(1,49,int(sys.argv[1]));b=ctypes.create_string_buffer(1<<20);n=ctypes.c_size_t(len(b));r=c.sysctl(m,3,b,ctypes.byref(n),None,0);print(r,ctypes.get_errno(),b"MARK=secret" in b.raw)' PID`
+        4. `python3 -c 'import fcntl,termios,os;fcntl.ioctl(os.open("/dev/tty",os.O_RDWR),termios.TIOCSTI,b"x")'`
+           fails with "Operation not permitted" ("Device not configured" means
+           the command had no terminal and shows nothing).
+        - [ ] ✅ Works on macOS
+        - [ ] ❌ Doesn't work on macOS
+      - [ ] Follow-up: keychain Mach services (`securityd`, `SecurityServer`)
+        stay reachable.
+      - [ ] Follow-up: files in the shared `/tmp` stay readable and writable.
+      - [ ] Follow-up: a project with Cut network starts no agent on a Mac (the
+        network denial and the local lane are not built).
     - [ ] **2442o — launched apps are mostly untracked.** `open -a` is not the
       app's parent and the family marker is Linux-only: no row, no parking, no
       close unless a window shows within ~2 s; "Open in IDE" always
@@ -1194,8 +1228,9 @@ Open gaps that are *not* decided: item 2442 (audit of 2026-11-12).
         - [ ] ❌ Doesn't work on Windows
         - [ ] ✅ Works on macOS
         - [ ] ❌ Doesn't work on macOS
-    - [ ] **2442u — the main window is forced fullscreen at every launch.**
-      Deferred in 32z ("fullscreen restore") as a product decision.
+    - [x] **2442u — the main window is forced fullscreen at every launch.**
+      Removed 2026-12-22 (user's decision): it opens where it was left, else
+      maximised, as elsewhere. ⚠️ never run on a Mac.
     - [ ] **2442v — the phone sidecar is the bundle's executable copied out**
       *(likely)*. May fail signature validation on arm64. Check on a Mac; if
       it fails, point the launchd plist into the bundle.
@@ -1331,6 +1366,72 @@ Open gaps that are *not* decided: item 2442 (audit of 2026-11-12).
         not stated on the page; a write-up of 0.125 reads `file` from source),
         so `.codex/auth.json` stands. Check on a Mac: `ls ~/.cursor
         ~/.config/cursor` after `cursor-agent login`.
+    - [ ] **2442ae — agent installers on a Mac.** Install and update from
+      Manage CLIs: SWE-agent, mini-SWE-agent. Kiro shows no install button and
+      a copy you installed yourself still opens. With an old nodejs.org Node,
+      the Node button clears the "too old" notice.
+      - [ ] 🖐️ Manual test
+        - [ ] ✅ Works on macOS
+        - [ ] ❌ Doesn't work on macOS
+    - [ ] **2442af — Ollama upgrade and restart.** Homebrew's formula: the
+      update button runs `brew upgrade ollama`, a `brew services` server
+      restarts. With Ollama's own app serving, Restart brings that app back and
+      quitting leaves it running.
+      - [ ] 🖐️ Manual test
+        - [ ] ✅ Works on macOS
+        - [ ] ❌ Doesn't work on macOS
+        - [ ] ✅ Works on Windows
+        - [ ] ❌ Doesn't work on Windows
+    - [ ] **2442ag — OpenVPN one-click install.** Without openvpn, Install
+      OpenVPN, then Re-check clears the warning. On an Intel Mac without brew
+      the tab names the official route; a Rosetta terminal still gets brew.
+      - [ ] 🖐️ Manual test
+        - [ ] ✅ Works on Linux (X11)
+        - [ ] ❌ Doesn't work on Linux (X11)
+        - [ ] ✅ Works on Linux (Wayland)
+        - [ ] ❌ Doesn't work on Linux (Wayland)
+        - [ ] ✅ Works on Windows
+        - [ ] ❌ Doesn't work on Windows
+        - [ ] ✅ Works on macOS
+        - [ ] ❌ Doesn't work on macOS
+    - [ ] **2442ah — phone helper restart.** Enable Mobile twice in a row: the
+      helper comes up both times (`launchctl bootstrap` after `bootout`).
+      - [ ] 🖐️ Manual test
+        - [ ] ✅ Works on macOS
+        - [ ] ❌ Doesn't work on macOS
+    - [ ] **2442ai — installers and the Windows user `Path`.** Install Codex, Grok,
+      Droid: `HKCU\Environment\Path` holds no install-home entry,
+      `%USERPROFILE%\…\WindowsApps` is intact and the type is still
+      `REG_EXPAND_SZ`. Goose, Kimi and mini-SWE-agent finish without a terminal.
+      - [ ] 🖐️ Manual test
+        - [ ] ✅ Works on Windows
+        - [ ] ❌ Doesn't work on Windows
+    - [ ] **2442aj — .deb update and snap restart.** Settings → Updates installs the
+      .deb in a terminal tab; a snap Ollama restarts from the panel.
+      - [ ] 🖐️ Manual test
+        - [ ] ✅ Works on Linux (X11)
+        - [ ] ❌ Doesn't work on Linux (X11)
+        - [ ] ✅ Works on Linux (Wayland)
+        - [ ] ❌ Doesn't work on Linux (Wayland)
+    - [ ] **2442ak — ad-hoc signed `.dmg`.** The `.dmg` of a `mac-installs` run opens
+      after Privacy & Security → Open Anyway and never reads as "damaged".
+      - [ ] 🖐️ Manual test
+        - [ ] ✅ Works on macOS
+        - [ ] ❌ Doesn't work on macOS
+    - [ ] **2442al — one-click Tailscale install.** On a machine without
+      Tailscale, the phone setup guide (step 1) and Settings → Mobile offer
+      Install Tailscale; the tab installs it, and after signing in the button
+      is gone and Set up in terminal works without `sudo`
+      (`docs/tailscale_install_plan.md`).
+      - [ ] 🖐️ Manual test
+        - [ ] ✅ Works on Linux (X11)
+        - [ ] ❌ Doesn't work on Linux (X11)
+        - [ ] ✅ Works on Linux (Wayland)
+        - [ ] ❌ Doesn't work on Linux (Wayland)
+        - [ ] ✅ Works on Windows
+        - [ ] ❌ Doesn't work on Windows
+        - [ ] ✅ Works on macOS
+        - [ ] ❌ Doesn't work on macOS
 
 254. **The bare Super key belongs to the desktop, not to the OS.** ✅ Fixed
     2026-09-07, ⚠️ untested live. `useKeyboard` gated its lone Meta/Super panel

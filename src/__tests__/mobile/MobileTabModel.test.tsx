@@ -72,13 +72,13 @@ async function ask(request: Record<string, unknown>) {
   const listener = vi.mocked(listen).mock.calls.find(([name]) => name === NAMES.mobileDesktopEvent);
   const deliver = listener![1] as (event: { payload: unknown }) => void;
   const invokeMock = vi.mocked(invoke);
+  const answered = () => invokeMock.mock.calls.filter(([command]) => command === "mobile_desktop_respond");
+  const before = answered().length;
   deliver({ payload: request });
-  await vi.waitFor(() => expect(invokeMock.mock.calls.some(
-    ([command]) => command === "mobile_desktop_respond",
-  )).toBe(true));
-  const calls = invokeMock.mock.calls.filter(([command]) => command === "mobile_desktop_respond");
-  const last = calls[calls.length - 1];
-  return (last[1] as { response: Record<string, unknown> }).response;
+  // This request's own answer, not an earlier one's.
+  await vi.waitFor(() => expect(answered().length).toBeGreaterThan(before));
+  const calls = answered();
+  return (calls[calls.length - 1][1] as { response: Record<string, unknown> }).response;
 }
 
 describe("Mobile bridge — the model beside a tab", () => {

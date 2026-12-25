@@ -25,6 +25,8 @@ import { COMMIT_CHOICES, COMMIT_PROMPTS, type CommitChoice } from "../../termina
 import { STASH_KEY, STASH_SETTLE_MS } from "../../terminal/selectPrompt";
 import { sendToSubagent, subagentViewed, viewSession, type SubagentSendFailure } from "../../terminal/subagentInput";
 import { finishSendNow, finishStop, pullQueuedPrompts, queueFamily, queuedHintShown, steerCodexQueue, takenPrompts } from "../../terminal/queuePull";
+import type { MessageEdit } from "../../terminal/rewind/edit";
+import type { TranscriptTurn } from "../../terminal/transcriptTurns";
 import { inWorkflow, type SubagentStep } from "../../terminal/subagents";
 import {
   MAX_PENDING, arrivedPending, pendingPrompt, reworded, type PendingPrompt,
@@ -145,6 +147,10 @@ export function useComposerUploads({
   return { setUploads, uploads, uploading, attached };
 }
 
+/** The prompt being edited in the composer and the draft it pushed aside: a
+ * held one by its pending id, or one the agent already has (`sent`). */
+export interface ComposerEdit { id: number; before: string; sent?: boolean }
+
 /** Everything the composer sends: keys, messages behind a settling command, a
  * subagent's words, held prompts and their edits, and the conversation's Clear
  * and Undo. */
@@ -160,7 +166,7 @@ export function useComposerSend({
   queuePulling, setQueuePulling, setUndoNote, setUndoing, undoRun, setTranscriptReload,
   setClearRefused, liveBusy, setSendNowWaiting, sendNowWaiting, agentAtWork, subagentPath, openStep,
   transcriptCurrent, transcriptVersion, storedEntries, queuedShown, passwordPrompt, onSubagentSent,
-  resumeOffered, openResumeSheet,
+  resumeOffered, openResumeSheet, messageEdit,
 }: {
   tab: TabRow;
   bare: boolean;
@@ -196,9 +202,9 @@ export function useComposerSend({
   setDraft: Dispatch<SetStateAction<string>>;
   draft: string;
   uploadsRef: MutableRefObject<InboxUpload[]>;
-  editing: { id: number; before: string; } | null;
-  setEditing: Dispatch<SetStateAction<{ id: number; before: string; } | null>>;
-  editingRef: MutableRefObject<{ id: number; before: string; } | null>;
+  editing: ComposerEdit | null;
+  setEditing: Dispatch<SetStateAction<ComposerEdit | null>>;
+  editingRef: MutableRefObject<ComposerEdit | null>;
   editSending: boolean;
   setEditSending: Dispatch<SetStateAction<boolean>>;
   liveScreen: ReadableLine[];
@@ -251,6 +257,7 @@ export function useComposerSend({
    * reaching the CLI. */
   resumeOffered: boolean;
   openResumeSheet: (ask: ResumeAsk) => void;
+  messageEdit: MessageEdit;
 }) {
   /** The tab's CLI where its queue can be read off the screen. */
   const queueCli = queueFamily(agentKey);
@@ -276,10 +283,12 @@ export function useComposerSend({
   const later = (delay: number, send: () => void) => {
     sendTimers.current.push(window.setTimeout(send, delay));
   };
-  /** Drops writes still queued behind their gaps. */
+  /** Drops writes still queued behind their gaps. The messages waiting behind a
+   * settling command stay, and so must the timer that types them. */
   const clearPending = () => {
     sendTimers.current.forEach(window.clearTimeout);
     sendTimers.current = [];
+    if (settleQueue.current.length > 0) later(COMMAND_SETTLE_POLL, drainSettled);
   };
   /** Delivers a run of writes one at a time, never as one chunk (see
    * AGENT_KEY_GAP). Only the first can be confirmed synchronously; a later one
@@ -452,7 +461,8 @@ export function useComposerSend({
   };
   const submitText = (text: string, fromComposer: boolean, interrupt: boolean, sessionViewed = false): boolean => {
     if (editing && fromComposer) {
-      submitEdit(editing, text);
+      if (editing.sent) submitSent(editing, text);
+      else submitEdit(editing, text);
       return true;
     }
     if (!connected || !text.trim()) return false;
@@ -797,8 +807,46 @@ export function useComposerSend({
     setDraft(prompt.text);
     composerInput.current?.focus();
   };
+  /** The message menu's Edit on a prompt the agent has: its words come into
+   * the composer, and only Send takes the CLI back to before it. */
+  const editSent = (turn: TranscriptTurn) => {
+    setEditNote("");
+    messageEdit.start(turn);
+    setEditing({ id: 0, before: editing?.before ?? draft, sent: true });
+    setDraft(turn.text);
+    composerInput.current?.focus();
+  };
+  /** Edited words whose way is clear: sent by the render after the edit
+   * ended, as any prompt. */
+  const [edited, setEdited] = useState<{ words: string; before: string } | null>(null);
+  useEffect(() => {
+    if (!edited || editing) return;
+    setEdited(null);
+    if (submitTextRef.current(edited.words, true, false)) setDraft(edited.before);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [edited, editing]);
+  const submitSent = (target: ComposerEdit, words: string) => {
+    if (!connected || !words.trim() || editSending) return;
+    if (aiOffRef.current) {
+      setAiOffAt(Date.now());
+      return;
+    }
+    setEditNote("");
+    setEditSending(true);
+    void messageEdit.rewind({ ...screenDriver, rows: () => viewportRows.current() }, agentAtWork || queuedShown, SUBAGENT_WALK).then((refused) => {
+      if (refused) {
+        setEditNote(refused);
+        // With its files' references: their chips left with the Send.
+        setDraft(words);
+        return;
+      }
+      setEditing(null);
+      setEdited({ words, before: target.before });
+    }).finally(() => setEditSending(false));
+  };
   const cancelEdit = () => {
     if (!editing) return;
+    messageEdit.cancel();
     setDraft(editing.before);
     setEditing(null);
     setEditNote("");
@@ -879,7 +927,7 @@ export function useComposerSend({
   // The agent took the prompt being edited: its words are final. What the
   // reader typed stays in the composer as an ordinary draft.
   useEffect(() => {
-    if (editing && !editSending && arrivedPending(storedEntries, pending).has(editing.id)) {
+    if (editing && !editing.sent && !editSending && arrivedPending(storedEntries, pending).has(editing.id)) {
       setEditing(null);
       setEditNote("mobile.composer.heldGone");
     }
@@ -931,6 +979,19 @@ export function useComposerSend({
     clearShown();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fires on the turn's end, with the transcript as it stands then
   }, [clearQueued, agentAtWork]);
+  /** The timers an Undo sets for its screen: its reads and its settling. */
+  const undoTimers = useRef<number[]>([]);
+  const clearUndoTimers = () => {
+    undoTimers.current.forEach(window.clearTimeout);
+    undoTimers.current = [];
+  };
+  // Its timers, and an answer still on its way, belong to the tab it was
+  // tapped in: they end when the screen closes or shows another tab.
+  useEffect(() => () => {
+    undoRun.current += 1;
+    clearUndoTimers();
+    setUndoing(false);
+  }, [tab.id, undoRun, setUndoing]);
   /** The Undo chip: the desktop brings back the conversation just cleared —
    * in-session for Claude, by relaunching the tab onto it for the others, as a
    * restart of Tabtivity would. Claude's hook records the clear a moment after the
@@ -938,16 +999,18 @@ export function useComposerSend({
   const undoClearConversation = () => {
     const mark = clearedAt;
     const run = ++undoRun.current;
+    clearUndoTimers();
     setUndoable(false);
     setUndoNote("");
     setUndoing("asking");
     const attempt = (retry: boolean): void => {
       undoClear(tab.id)
         .then(() => {
+          if (undoRun.current !== run) return;
           setUndoing({ mark });
-          window.setTimeout(() => {
+          undoTimers.current.push(window.setTimeout(() => {
             if (undoRun.current === run) setUndoing(false);
-          }, UNDO_SETTLE_MAX);
+          }, UNDO_SETTLE_MAX));
           // The cleared conversation is the session read again, all of it:
           // read it afresh now, and again while a relaunched agent comes up.
           setClearedAt(null);
@@ -956,18 +1019,22 @@ export function useComposerSend({
           transcriptVersion.current = undefined;
           setTranscriptReload((count) => count + 1);
           for (const delay of UNDO_RELOADS) {
-            window.setTimeout(() => {
+            undoTimers.current.push(window.setTimeout(() => {
               transcriptVersion.current = undefined;
               setTranscriptReload((count) => count + 1);
-            }, delay);
+            }, delay));
           }
         })
         .catch((error) => {
           const code = error instanceof ApiError ? error.code : "";
+          // The second try is the Undo the user asked for, not a read for this
+          // screen: it goes out even when the chat was left meanwhile (its
+          // answer is then dropped above), so it is not one of `undoTimers`.
           if (code === "nothing_to_undo" && retry) {
             window.setTimeout(() => attempt(false), UNDO_CLEAR_RETRY);
             return;
           }
+          if (undoRun.current !== run) return;
           setUndoing(false);
           setUndoNote(code === "nothing_to_undo" ? "mobile.composer.undoGone"
             : code === "remote_tab" ? "mobile.composer.undoRemote"
@@ -992,13 +1059,14 @@ export function useComposerSend({
   // The bubbles' Edit and Resend go to the memoised transcript: a new closure
   // per render redrew every turn on each keystroke and screen tick, so the two
   // keep one identity and call through to the newest closure.
-  const turnActions = useRef({ startEdit, resendPrompt });
-  turnActions.current = { startEdit, resendPrompt };
+  const turnActions = useRef({ startEdit, editSent, resendPrompt });
+  turnActions.current = { startEdit, editSent, resendPrompt };
   /** A prompt of the chat's own (an answer to a question): the draft stays. */
   const sayPrompt = useCallback((text: string) => submitDraftRef.current(text, false), []);
   const editTurn = useCallback((id: number) => turnActions.current.startEdit(id), []);
+  const editSentTurn = useCallback((turn: TranscriptTurn) => turnActions.current.editSent(turn), []);
   const resendTurn = useCallback((id: number) => turnActions.current.resendPrompt(id), []);
-  return { type, press, clearPending, deliver, sayPrompt, sendAgentText, forgetDictation, endDictation, subagentTarget, submitDraft, submitDraftRef, submitSpokenRef, sendHold, sendHoldHandlers, sendMarkup, refreshOutboxFile, sendQueuedNow, pullQueued, stopTurn, startEdit: editTurn, cancelEdit, resendPrompt: resendTurn, undoClearConversation, clearConversation };
+  return { type, press, clearPending, deliver, sayPrompt, sendAgentText, forgetDictation, endDictation, subagentTarget, submitDraft, submitDraftRef, submitSpokenRef, sendHold, sendHoldHandlers, sendMarkup, refreshOutboxFile, sendQueuedNow, pullQueued, stopTurn, startEdit: editTurn, editSent: editSentTurn, cancelEdit, resendPrompt: resendTurn, undoClearConversation, clearConversation };
 }
 
 /** The composer's chips and menus (Commit, the `/` menu, the Plan/Goal

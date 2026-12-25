@@ -18,13 +18,14 @@ use crate::services::root_mcp_security::{admit_keyed, RollingWindows, HOUR};
 use app_core::sync::LockExt;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use serde_json::{json, Value};
 
 use crate::services::git_push_mcp::{git, redact, tail, Category, Failure};
+use crate::services::github_api::short;
+use crate::services::github_api::{api_token, block_on, client, get_json, status_failure, API};
 
-const API: &str = "https://api.github.com";
 /// Reads per tab per rolling hour — well inside GitHub's own 5000/h.
 const CI_RATE: usize = 60;
 /// How much of a job log is downloaded at most (the tail is kept).
@@ -35,7 +36,6 @@ const LOG_WINDOW: usize = 4 * 1024 * 1024;
 const EXCERPT_CAP: usize = 12 * 1024;
 /// Failed jobs whose logs are read per `ci_run`.
 const LOG_JOBS: usize = 3;
-const TEXT_CAP: usize = 600;
 
 /// `owner/repo` of a github.com remote URL in any of git's spellings.
 pub fn github_repo(url: &str) -> Option<(String, String)> {
@@ -79,12 +79,6 @@ pub fn resolve(dir: &Path) -> Result<CiRepo, Failure> {
     Ok(CiRepo { owner, repo, branch, url })
 }
 
-/// The token for api.github.com: the one the project's git calls would hand
-/// to github.com (its own override, else the github.com host default).
-fn api_token(project: &str) -> Option<String> {
-    crate::services::git_push_mcp::creds(project).token_for("https://github.com").map(str::to_string)
-}
-
 /// Per-tab budget, taken at admission.
 pub fn admit_rate(tab: &str) -> bool {
     static CALLS: OnceLock<Mutex<RollingWindows>> = OnceLock::new();
@@ -100,53 +94,6 @@ fn admit_in(map: &mut RollingWindows, tab: &str, now: Instant) -> bool {
 }
 
 // ── HTTP ────────────────────────────────────────────────────────────────────
-
-fn client() -> Result<reqwest::Client, Failure> {
-    // `reqwest` is built with `rustls-no-provider`; see `app_update::client`.
-    crate::services::mail_engine::install_crypto_provider();
-    reqwest::Client::builder()
-        .user_agent(crate::brand::user_agent())
-        .timeout(Duration::from_secs(60))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| Failure::new(Category::TransportFailed, e.to_string()))
-}
-
-/// Run `fut` to completion from the blocking worker the lane's handler runs
-/// on (`spawn_blocking`), or on a private runtime where there is none.
-fn block_on<F: std::future::Future>(fut: F) -> Result<F::Output, Failure> {
-    match tokio::runtime::Handle::try_current() {
-        Ok(handle) => Ok(handle.block_on(fut)),
-        Err(_) => tokio::runtime::Builder::new_current_thread().enable_all().build()
-            .map(|rt| rt.block_on(fut))
-            .map_err(|e| Failure::new(Category::TransportFailed, e.to_string())),
-    }
-}
-
-fn status_failure(status: reqwest::StatusCode, body: &str, have_token: bool) -> Failure {
-    let lower = body.to_ascii_lowercase();
-    match status.as_u16() {
-        401 => Failure::new(Category::AuthFailed, "GitHub refused the stored token. Ask the user to check it in Settings → Git Hosting."),
-        403 | 429 if lower.contains("rate limit") => Failure::new(Category::RateLimited, "GitHub's API rate limit is used up; try again later."),
-        403 | 404 if !have_token && crate::services::git_push_mcp::keyring_free() => Failure::new(Category::NotAvailable, concat!("GitHub did not show this without a token, and this tab was started by ", crate::app_name!(), " Mobile while no window was open, which reads CI without the stored token. Ask the user to restart this tab from the ", crate::app_name!(), " window to read it with the token.")),
-        403 | 404 if !have_token => Failure::new(Category::NotAvailable, "GitHub did not show this without a token. Ask the user to add a GitHub token in Settings → Git Hosting."),
-        403 => Failure::new(Category::NotAvailable, "GitHub refused this for the stored token (its scopes may not cover it)."),
-        404 => Failure::new(Category::NotFound, "GitHub has no such run, job or feature for this repository."),
-        _ => Failure::new(Category::TransportFailed, format!("GitHub answered {status}.")),
-    }
-}
-
-async fn get_json(client: &reqwest::Client, path: &str, token: Option<&str>) -> Result<Value, Failure> {
-    let mut request = client.get(format!("{API}{path}"))
-        .header("Accept", "application/vnd.github+json")
-        .header("X-GitHub-Api-Version", "2022-11-28");
-    if let Some(token) = token { request = request.bearer_auth(token); }
-    let response = request.send().await.map_err(|_| Failure::new(Category::Network, "GitHub could not be reached; try again later."))?;
-    let status = response.status();
-    let body = response.text().await.unwrap_or_default();
-    if !status.is_success() { return Err(status_failure(status, &body, token.is_some())); }
-    serde_json::from_str(&body).map_err(|_| Failure::new(Category::TransportFailed, "GitHub's answer was not JSON."))
-}
 
 /// A job's raw log: the API answers with a redirect to a short-lived storage
 /// URL, fetched without the token. Only the last [`LOG_WINDOW`] bytes of at
@@ -219,18 +166,6 @@ pub fn log_excerpt(raw: &str, token: Option<&str>) -> String {
     };
     let text = lines[start..end].join("\n");
     tail(&redact(&crate::services::root_mcp_mail::strip_invisible(&text), token.as_slice()), EXCERPT_CAP)
-}
-
-/// Short, single-line, redacted text from GitHub (titles, messages).
-fn short(value: &Value, token: Option<&str>) -> Value {
-    match value.as_str() {
-        Some(s) => {
-            let clean: String = crate::services::root_mcp_mail::strip_invisible(s).split_whitespace().collect::<Vec<_>>().join(" ");
-            let clean = redact(&clean, token.as_slice());
-            Value::String(if clean.chars().count() > TEXT_CAP { format!("{}…", clean.chars().take(TEXT_CAP).collect::<String>()) } else { clean })
-        }
-        None => Value::Null,
-    }
 }
 
 fn run_row(run: &Value, token: Option<&str>) -> Value {
@@ -437,6 +372,8 @@ pub fn dependabot_alerts(target: &CiRepo, project: &str, limit: Option<u64>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::github_api::TEXT_CAP;
+    use std::time::Duration;
 
     #[test]
     fn github_urls_in_every_spelling() {

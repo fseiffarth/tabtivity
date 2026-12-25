@@ -193,7 +193,7 @@ export interface HostNewFile {
   mtime: number | null;
 }
 
-/** What an explicit host scan found; `truncated` when its walk hit the cap. */
+/** What an explicit host scan found; `truncated` when its walk or the list hit its cap. */
 export interface HostNewScan {
   files: HostNewFile[];
   truncated: boolean;
@@ -205,6 +205,12 @@ export interface SyncResolveOutcome {
   failed: number;
   /** The first failure's message, or null when every file went. */
   firstError: string | null;
+  /** Of `failed`: files an unforced push left alone because the host's copy
+   *  moved, or appeared, since the last sync. Absent when there are none. */
+  blocked?: number;
+  /** Beside `failed`: files never started, because they changed between the list
+   *  the user confirmed and the status read before the act. */
+  moved?: number;
 }
 
 /** Why a forced push of named files did not go, or null when it did: a per-file
@@ -242,6 +248,10 @@ interface SyncStore {
 
   /** Re-stat the host for the project's selected files and refresh the cache. */
   refreshStatus: (projectId: string) => Promise<void>;
+  /** The status as it is from now on, for an act that must not run on a stale
+   *  list: the same shared pass as `refreshStatus`, but it rejects when the read
+   *  failed and answers null when it is still out after two minutes. */
+  readStatus: (projectId: string) => Promise<Record<string, SyncEntryStatus> | null>;
   /** Fetch local+host metadata for one file (backs the amber resolve popup). */
   fileMeta: (projectId: string, relPath: string) => Promise<SyncFileMeta>;
   /** Pull one file or a whole folder subtree into the mirror, then refresh. */
@@ -407,10 +417,13 @@ function keepUnchanged(
   return changed ? next : prev;
 }
 
+/** What one status pass read, or why it could not. */
+type StatusRead = { rows: Record<string, SyncEntryStatus> } | { error: unknown };
+
 interface StatusPass {
-  running: Promise<void>;
+  running: Promise<StatusRead>;
   /** The single pass that follows this one, once asked for meanwhile. */
-  next: Promise<void> | null;
+  next: Promise<StatusRead> | null;
   started: number;
 }
 
@@ -420,6 +433,20 @@ const statusPasses = new Map<string, StatusPass>();
 /** A pass still out after this long (queued behind a transfer on the same
  *  session, or hung on a dead one) no longer holds the next ask back. */
 const STATUS_PASS_STALE_MS = 30_000;
+
+/** How long `readStatus` waits: as long as a push waits on one stalled file. */
+const STATUS_READ_LIMIT_MS = 120_000;
+
+/** What `run` answers, or null when it is still out after `limitMs`. */
+export async function answeredWithin<T>(run: Promise<T>, limitMs: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), limitMs); });
+  try {
+    return await Promise.race([run, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** Forget the passes and transfers in flight (tests). */
 export function resetSyncStatusPasses() {
@@ -575,6 +602,42 @@ export function isPathExcluded(
   }
 }
 
+/** Read `sync_status` into the cache. One pass per project at a time: every ask
+ *  that arrives while one runs (each mounted tree's tick and focus, each
+ *  transfer's end, each auto-sync pass) shares the single pass that follows it,
+ *  which reads whatever those asks were about. */
+function statusPass(projectId: string): Promise<StatusRead> {
+  const pass = statusPasses.get(projectId);
+  if (pass && Date.now() - pass.started < STATUS_PASS_STALE_MS) {
+    return (pass.next ??= pass.running.then(() => statusPass(projectId)));
+  }
+  const entry: StatusPass = { running: Promise.resolve({ rows: {} }), next: null, started: Date.now() };
+  entry.running = (async (): Promise<StatusRead> => {
+    try {
+      const rows = indexStatus(await invoke<SyncStatusEntry[]>("sync_status", { projectId }));
+      // A pass given up on as stale that answers after all is older than the
+      // one that replaced it: the cache does not take its rows.
+      if (statusPasses.get(projectId) === entry) {
+        useSyncStore.setState((s) => {
+          const prev = s.byProject[projectId];
+          const next = keepUnchanged(prev, rows);
+          return next === prev ? s : { byProject: { ...s.byProject, [projectId]: next } };
+        });
+      }
+      return { rows };
+    } catch (error) {
+      // A disconnected/local project just has no sync status — only an act that
+      // needs it (`readStatus`) surfaces it.
+      console.debug("sync_status failed", error);
+      return { error };
+    } finally {
+      if (statusPasses.get(projectId) === entry) statusPasses.delete(projectId);
+    }
+  })();
+  statusPasses.set(projectId, entry);
+  return entry.running;
+}
+
 export const useSyncStore = create<SyncStore>((set, get) => ({
   byProject: {},
   progressByProject: {},
@@ -591,36 +654,14 @@ export const useSyncStore = create<SyncStore>((set, get) => ({
     set((s) => ({ takeNewerByProject: { ...s.takeNewerByProject, [projectId]: on } }));
   },
 
-  refreshStatus: (projectId) => {
-    // One pass per project at a time. Every ask that arrives while one runs
-    // (each mounted tree's tick and focus, each transfer's end, each auto-sync
-    // pass) shares the single pass that follows it, which reads whatever those
-    // asks were about.
-    const pass = statusPasses.get(projectId);
-    if (pass && Date.now() - pass.started < STATUS_PASS_STALE_MS) {
-      return (pass.next ??= pass.running.then(() => get().refreshStatus(projectId)));
-    }
-    const entry: StatusPass = { running: Promise.resolve(), next: null, started: Date.now() };
-    entry.running = (async () => {
-      try {
-        const rows = await invoke<SyncStatusEntry[]>("sync_status", { projectId });
-        // A pass given up on as stale that answers after all is older than the
-        // one that replaced it: its rows are dropped.
-        if (statusPasses.get(projectId) !== entry) return;
-        set((s) => {
-          const prev = s.byProject[projectId];
-          const next = keepUnchanged(prev, indexStatus(rows));
-          return next === prev ? s : { byProject: { ...s.byProject, [projectId]: next } };
-        });
-      } catch (e) {
-        // A disconnected/local project just has no sync status — don't surface it.
-        console.debug("sync_status failed", e);
-      } finally {
-        if (statusPasses.get(projectId) === entry) statusPasses.delete(projectId);
-      }
-    })();
-    statusPasses.set(projectId, entry);
-    return entry.running;
+  refreshStatus: async (projectId) => {
+    await statusPass(projectId);
+  },
+
+  readStatus: async (projectId) => {
+    const read = await answeredWithin(statusPass(projectId), STATUS_READ_LIMIT_MS);
+    if (read && "error" in read) throw read.error;
+    return read && read.rows;
   },
 
   fileMeta: async (projectId, relPath) =>
@@ -698,7 +739,7 @@ export const useSyncStore = create<SyncStore>((set, get) => ({
           firstError ??= "changed on the host";
         }
         if (failed > 0) console.error(`resolveAll: ${side} failed for ${failed} file(s)`, firstError);
-        return { failed, firstError };
+        return { failed, firstError, ...(blocked > 0 ? { blocked } : {}) };
       } catch (e) {
         console.error(`resolveAll: ${side} failed`, e);
         return { failed: relPaths.length, firstError: e instanceof Error ? e.message : String(e) };

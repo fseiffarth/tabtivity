@@ -139,6 +139,7 @@ import { ErrorNote } from "../common/ErrorNote";
 import { usePoll, type PollRun } from "../../lib/usePoll";
 import { useCanPark } from "../../lib/workspaceCaps";
 import { openExternalUrl } from "../../lib/externalLinks";
+import { isServerClient } from "../../lib/transport/linkState";
 
 // The workspace-layout help text. The key is the one that works here, from
 // `livePanelToggleLabel` (unless rebound): a lone Super on a Linux desktop that leaves it to the
@@ -1661,13 +1662,12 @@ export function SettingsDialog({
                 {t("settings.minSubwindowHelp", { px: DEFAULT_MIN_SUBWINDOW_PX })}
               </p>
             </SettingsCard>
-
-            <ToggleCard
+            {!isServerClient() && <ToggleCard
               label={<>{t("settings.privacyCurtain")} <UntestedTag id="settings.privacyCurtain" /></>}
               help={t("settings.privacyCurtain.help")}
               checked={settings?.privacy_curtain_on_present ?? true}
               onChange={(e) => void updateSettings({ privacy_curtain_on_present: e.target.checked })}
-            />
+            />}
             </>)}
 
             {section === "clock" && (<>
@@ -2465,12 +2465,12 @@ export function SettingsDialog({
 
             {/* The Chat's hands-free voice loop; its chip appears beside
                 read-aloud only while this is on. */}
-            <ToggleCard
+            {voiceInputOffered() && <ToggleCard
               label={<>{t("settings.voiceHandsFree")} <UntestedTag id="terminal.reader.voice.handsFree" /></>}
               checked={experimentalEnabled(settings, "voice_hands_free")}
               onChange={(e) => void updateSettings({ voice_hands_free: e.target.checked })}
               help={t("settings.voiceHandsFreeHelp")}
-            />
+            />}
 
             {/* Per-turn checkpoints: one switch for the controls and the backend's capture. */}
             <CheckpointsSettings />

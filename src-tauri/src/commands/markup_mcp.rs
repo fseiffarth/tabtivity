@@ -276,15 +276,17 @@ pub const MAX_ASKED_PROJECTS: usize = 512;
 /// (`docs/markup_objects_plan.md` §2.5): the open asks this process holds,
 /// per project asked — on the markup `markup_id`, or every one — never the
 /// peer's (the host asking holds those itself). Answered by the window's
-/// bridge in Rust (`commands::mobile_control`), so no webview is involved.
+/// bridge in Rust (`commands::mobile_control`), so no webview is involved —
+/// nor its reach gate: a project whose Mobile switch is off in `state_dir` by
+/// now is left out here, whatever the host's snapshot still said.
 /// Blocking: a list prunes, and a pruned ask may end its empty markup.
-pub fn own_asks(project_ids: &[String], markup_id: Option<&str>) -> crate::services::mobile_control::protocol::DesktopResponse {
+pub fn own_asks(state_dir: &Path, project_ids: &[String], markup_id: Option<&str>) -> crate::services::mobile_control::protocol::DesktopResponse {
     use crate::services::mobile_control::protocol::DesktopResponse;
     if project_ids.len() > MAX_ASKED_PROJECTS || markup_id.is_some_and(|id| !markups::valid_handle(id)) {
         return DesktopResponse::Error { code: "invalid_request".into(), message: "Not a markup ask listing".into() };
     }
     let mut projects = std::collections::BTreeMap::new();
-    for project in project_ids {
+    for project in &crate::services::mobile_control::phone_origin::open_scopes(state_dir, project_ids) {
         if valid_project(project).is_err() {
             continue;
         }
@@ -508,13 +510,24 @@ mod tests {
         let window_again = test_open_ask("two-window", project, window_tab, state.path(), files.path(), "draft.pdf", questions("Again, window?"));
         // The first markup ended with its last ask: these opened a new one.
         let handle = markups::list(state.path(), project).unwrap()[0].id.clone();
-        let DesktopResponse::MarkupAsks { projects } = own_asks(&[project.to_string(), "p-nothing".into()], Some(&handle)) else { panic!("asks") };
+        let switch = |on: bool| {
+            let entry = serde_json::json!([{ "id": project, "name": "P", "status": "active", "directory": files.path(), crate::brand::MOBILE_ACCESS_KEY: on }]);
+            std::fs::write(state.path().join("projects.json"), entry.to_string()).unwrap();
+        };
+        switch(true);
+        let DesktopResponse::MarkupAsks { projects } = own_asks(state.path(), &[project.to_string(), "p-nothing".into()], Some(&handle)) else { panic!("asks") };
         assert_eq!(projects.keys().collect::<Vec<_>>(), [project], "a project with none is left out");
         assert_eq!(projects[project].iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), [window_again.as_str()]);
-        let DesktopResponse::MarkupAsks { projects } = own_asks(&[project.to_string()], None) else { panic!("asks") };
+        let DesktopResponse::MarkupAsks { projects } = own_asks(state.path(), &[project.to_string()], None) else { panic!("asks") };
         assert_eq!(projects[project].len(), 1);
-        assert!(matches!(own_asks(&[project.to_string()], Some("../x")), DesktopResponse::Error { .. }));
-        assert!(matches!(own_asks(&vec![project.to_string(); MAX_ASKED_PROJECTS + 1], None), DesktopResponse::Error { .. }));
+        // Switched off for the phone a moment ago: the host may still name it.
+        switch(false);
+        for on in [Some(handle.as_str()), None] {
+            let DesktopResponse::MarkupAsks { projects } = own_asks(state.path(), &[project.to_string()], on) else { panic!("asks") };
+            assert!(projects.is_empty(), "{projects:?}");
+        }
+        assert!(matches!(own_asks(state.path(), &[project.to_string()], Some("../x")), DesktopResponse::Error { .. }));
+        assert!(matches!(own_asks(state.path(), &vec![project.to_string(); MAX_ASKED_PROJECTS + 1], None), DesktopResponse::Error { .. }));
         // Finish closes the markup's asks in both processes (plan §1.1).
         dismiss_markup_asks(peer, project.into(), handle.clone()).await;
         assert!(markup_mcp::list(project, &handle).is_empty(), "the window's ask closed");

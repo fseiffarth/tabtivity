@@ -39,6 +39,8 @@ interface Props {
   open: boolean;
   /** Only omit the view tabs when this host supplies its own rail. */
   railViewSwitcher?: boolean;
+  /** The rail offers the Inbox view (Lantern). */
+  inbox?: boolean;
   /** Auto-hide mode: the panel is an overlay that slides in, instead of docked. */
   overlay?: boolean;
   /** Which edge the panel docks against; drives the mirrored slide/border/resize
@@ -172,6 +174,7 @@ function RendererRssDisplay() {
 export function SidePanel({
   open,
   railViewSwitcher,
+  inbox,
   overlay,
   side = "right",
   width,
@@ -501,6 +504,7 @@ export function SidePanel({
       hidden={hidden}
       cover={<ReaderSideChat />}
       railViewSwitcher={railViewSwitcher}
+      inbox={inbox}
       footer={devFooter}
       version={version}
       view={panelView}

@@ -94,7 +94,7 @@ describe("the grouped view strip", () => {
     expect(strip()).toEqual(["projects"]);
     fireEvent.click(screen.getByRole("button", { name: "More views" }));
     const items = screen.getAllByRole("menuitem").map((el) => el.textContent);
-    expect(items).toEqual(["Root", "Now", "Projects", "Tonight", "Agents", "Machines", "Models", "Tabby", "Mail", "To-do", "Calendar"]);
+    expect(items).toEqual(["Root", "Inbox", "Projects", "Tonight", "Agents", "Machines", "Models", "Tabby", "Mail", "To-do", "Calendar"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "Machines" }));
     expect(useRootOverlayStore.getState().view).toBe("machines");
     expect(screen.queryByRole("menu")).toBeNull();

@@ -25,7 +25,7 @@ const FEATURES: Feature[] = ["mail", "calendar", "todo"];
 
 interface Policy {
   schema: number;
-  features: { mail: boolean; calendar: boolean; todo: boolean; calendar_sharing: boolean; project_sharing?: boolean; containers?: boolean };
+  features: { mail: boolean; calendar: boolean; todo: boolean; calendar_sharing: boolean; project_sharing?: boolean; containers?: boolean; copilot?: boolean };
   ollama_allowed_models?: string[];
   ollama_listener_uid?: number;
 }
@@ -102,6 +102,7 @@ export function ServerSettings() {
     <>
       <div className="settings-subheader">
         {t("server.settings.header")} <UntestedTag id="server.settings" />
+        <UntestedTag id="server.phoneBridge" /> <UntestedTag id="server.phoneTurnPush" />
       </div>
       <p className="settings-help">{t("server.settings.help")}</p>
       {FEATURES.map((feature) => (
@@ -148,6 +149,13 @@ export function ServerSettings() {
             onChange={(event) => void save({ ...policy, features: { ...policy.features, containers: event.target.checked } })}
           />
           <p className="settings-help">{t("server.settings.containersHelp")}</p>
+          <ToggleRow
+            label={<>{t("server.settings.copilot")} <UntestedTag id="server.copilotSwitch" /></>}
+            checked={policy.features.copilot !== false}
+            disabled={busy}
+            onChange={(event) => void save({ ...policy, features: { ...policy.features, copilot: event.target.checked } })}
+          />
+          <p className="settings-help">{t("server.settings.copilotHelp")}</p>
           <SettingsCard>
             <label className="settings-card-label" htmlFor="server-allowed-models">{t("server.settings.models")}</label>
             <textarea

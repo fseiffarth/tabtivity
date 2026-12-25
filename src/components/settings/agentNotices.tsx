@@ -6,7 +6,7 @@ import { useSettingsStore } from "../../stores/settings";
 import { HOST_OS } from "../../lib/platform";
 import {
   NODE_DOWNLOAD_URL,
-  NODE_INSTALL,
+  nodeInstall,
   runInstallInTab,
   type NodeRuntimeStatus,
 } from "../../lib/installCommand";
@@ -181,7 +181,7 @@ export function NodeRuntimeNotice({
   const t = useT();
   const tooOld = status.npm && status.too_old;
 
-  const { command, shellKey, shellKind } = NODE_INSTALL[HOST_OS];
+  const { command, shellKey, shellKind } = nodeInstall(HOST_OS, t);
   return (
     <div className="agents-notice is-warn">
       <div className="agents-notice-head">
@@ -222,6 +222,11 @@ export function NodeRuntimeNotice({
           {t("common.recheck")}
         </button>
       </div>
+      {HOST_OS !== "windows" && (
+        <p className="settings-help">
+          {t("install.nodeDefaultNote")} <UntestedTag id="install.nodeDefault" />
+        </p>
+      )}
       <p className="settings-help">
         {t("agents.nodeManualPre")}{" "}
         <a href={NODE_DOWNLOAD_URL} target="_blank" rel="noreferrer">

@@ -128,38 +128,6 @@
     "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. Key::from_bytes([9u8; 32]) is the wrong-key fixture of mail_crypt's mod tests."
   },
   {
-    "path": "src-tauri/src/services/mail/mail_engine/tests.rs",
-    "line": 92,
-    "source": "assert!(chunks.len() > 1, \"expected a split, got {chunks:?}\");",
-    "rule": "rust/cleartext-logging",
-    "sha256": "665fe2767a07470f45d2a58a802968d8ea7df34b1f130b8313ce7074551af5ce",
-    "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. Prints IMAP UID-set chunks (message numbers); a mail UID is not a credential."
-  },
-  {
-    "path": "src-tauri/src/services/mail/mail_engine/tests.rs",
-    "line": 94,
-    "source": "assert!(c.len() <= 40, \"chunk over budget: {c:?}\");",
-    "rule": "rust/cleartext-logging",
-    "sha256": "665fe2767a07470f45d2a58a802968d8ea7df34b1f130b8313ce7074551af5ce",
-    "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. Prints IMAP UID-set chunks (message numbers); a mail UID is not a credential."
-  },
-  {
-    "path": "src-tauri/src/services/mail/mail_engine/tests.rs",
-    "line": 95,
-    "source": "assert!(!c.starts_with(','), \"chunk starts with a separator: {c:?}\");",
-    "rule": "rust/cleartext-logging",
-    "sha256": "665fe2767a07470f45d2a58a802968d8ea7df34b1f130b8313ce7074551af5ce",
-    "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. Prints IMAP UID-set chunks (message numbers); a mail UID is not a credential."
-  },
-  {
-    "path": "src-tauri/src/services/mail/mail_engine/tests.rs",
-    "line": 96,
-    "source": "assert!(!c.ends_with(','), \"chunk ends with a separator: {c:?}\");",
-    "rule": "rust/cleartext-logging",
-    "sha256": "665fe2767a07470f45d2a58a802968d8ea7df34b1f130b8313ce7074551af5ce",
-    "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. Prints IMAP UID-set chunks (message numbers); a mail UID is not a credential."
-  },
-  {
     "path": "src/__tests__/helpers/pdfFixture.ts",
     "line": 69,
     "source": "for (const p of parts) h.update(p);",
@@ -424,14 +392,6 @@
     "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints the ssh argv built for a fixture host; the password builders put no password in argv (it goes through askpass)."
   },
   {
-    "path": "src-tauri/src/services/tmux_local.rs",
-    "line": 929,
-    "source": "eprintln!(\"tmux_local: could not write launcher for '{session}': {e}\");",
-    "rule": "rust/cleartext-logging",
-    "sha256": "5a759b2ef02acb0ae791ab87daa10b64b6cbf903e3f34bd5953f3616ac2d1371",
-    "reason": "Logs the tmux session name and an io::Error from writing the launcher script. The session name is a tab-derived identifier, not a credential; the script (which may hold env values) is never logged."
-  },
-  {
     "path": "src-tauri/src/services/launch_prep.rs",
     "line": 3385,
     "source": "const OTHER: &str = \"fedcba9876543210fedcba9876543210\";",
@@ -664,22 +624,6 @@
     "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints a computed cost estimate in dollars; no API key is involved."
   },
   {
-    "path": "src-tauri/src/services/local_runtime/host_bound_tests.rs",
-    "line": 261,
-    "source": "assert!(err.starts_with(TUNNEL_DOWN), \"{err}\");",
-    "rule": "rust/cleartext-logging",
-    "context_sha256": "24e0b2b945ce69d6535b3e70931d5d5273b24bbee0ab16dfb07d4c466e5ec869",
-    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints the runtime's refusal or error text when the assertion fails; the 'uid' CodeQL follows is a listener's owner uid, not a credential."
-  },
-  {
-    "path": "src-tauri/src/services/local_runtime/host_bound_tests.rs",
-    "line": 270,
-    "source": "assert!(err.starts_with(TUNNEL_DOWN), \"{err}\");",
-    "rule": "rust/cleartext-logging",
-    "context_sha256": "060f6cb25bad0cc16b0e3e8277a6c19684afb555e4cf0e9a96e9c0b0285ab786",
-    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints the runtime's refusal or error text when the assertion fails; the 'uid' CodeQL follows is a listener's owner uid, not a credential."
-  },
-  {
     "path": "src-tauri/src/services/local_runtime/host_spawn/tests.rs",
     "line": 293,
     "source": "assert!(err.starts_with(want) && err.contains(\"Lab box\"), \"{err}\");",
@@ -704,11 +648,83 @@
     "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints a made-up account name ('eve' plus filler) when the cleaning assertion fails; a Unix account name is not a credential."
   },
   {
+    "path": "src-tauri/src/services/local_runtime/host_bound_tests.rs",
+    "line": 262,
+    "source": "assert!(err.starts_with(TUNNEL_DOWN), \"{err}\");",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "1c1806eb05e9d944fd093bbf6e95b81d86d10e2dbe705788073d7b4e46ead06f",
+    "reason": "Test-only code: prints a runtime's error text (at worst an IO error, HTTP status, or loopback address and listener uid); the bearer key is never put in it."
+  },
+  {
+    "path": "src-tauri/src/services/local_runtime/host_bound_tests.rs",
+    "line": 271,
+    "source": "assert!(err.starts_with(TUNNEL_DOWN), \"{err}\");",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "7dd8ef5bf336fc979360da974e5d5e4e78fe88bc57914b71995e0a62e1eb12d2",
+    "reason": "Test-only code: prints a runtime's error text (at worst an IO error, HTTP status, or loopback address and listener uid); the bearer key is never put in it."
+  },
+  {
+    "path": "src-tauri/src/services/local_runtime/host_bound_tests.rs",
+    "line": 584,
+    "source": "assert!(err.starts_with(TUNNEL_DOWN), \"{swap}: {err}\");",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "c4ac887b5830b38f88d0299dfbbb6bc40662d046fc1f1d376d958a412b7b29a8",
+    "reason": "Test-only code: prints a runtime's error text (at worst an IO error, HTTP status, or loopback address and listener uid); the bearer key is never put in it."
+  },
+  {
+    "path": "src-tauri/src/services/agent/agent_fence/seatbelt_tests.rs",
+    "line": 57,
+    "source": "assert!(lines[tail..].contains(&rule.as_str()), \"missing after every allow: {rule}\\n{profile}\");",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "bc272d05c77dbe13fa1b4c52b0d283dd15ec4ac3012b03129c730e35abb31f0f",
+    "reason": "Test-only code: on failure prints a generated sandbox profile, which can name this machine's home, runtime and tmux socket paths and uid, but no credential."
+  },
+  {
+    "path": "src-tauri/src/services/mail/mail_engine/tests.rs",
+    "line": 92,
+    "source": "assert!(chunks.len() > 1, \"expected a split, got {chunks:?}\");",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "9a27866b48fa888f00ccd82dd1fe49f23e2a59d3d14e771bb5d59334287ba365",
+    "reason": "Test-only code: prints IMAP UID-set chunks built from a literal number range; a mail UID is not a credential."
+  },
+  {
+    "path": "src-tauri/src/services/mail/mail_engine/tests.rs",
+    "line": 94,
+    "source": "assert!(c.len() <= 40, \"chunk over budget: {c:?}\");",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "75e4c7abba5e7175cf3c747a364401085392d1340fb7bd8fa8d10dbe86f05a19",
+    "reason": "Test-only code: prints IMAP UID-set chunks built from a literal number range; a mail UID is not a credential."
+  },
+  {
+    "path": "src-tauri/src/services/mail/mail_engine/tests.rs",
+    "line": 95,
+    "source": "assert!(!c.starts_with(','), \"chunk starts with a separator: {c:?}\");",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "a688bd8d4c78abfe265a230491fd1c90035185a12800e93d3d676200e82c6d82",
+    "reason": "Test-only code: prints IMAP UID-set chunks built from a literal number range; a mail UID is not a credential."
+  },
+  {
+    "path": "src-tauri/src/services/mail/mail_engine/tests.rs",
+    "line": 96,
+    "source": "assert!(!c.ends_with(','), \"chunk ends with a separator: {c:?}\");",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "ce400b62f068fd341b0e0fd4983183d446532dc057fec9591b89fcfbe3455f14",
+    "reason": "Test-only code: prints IMAP UID-set chunks built from a literal number range; a mail UID is not a credential."
+  },
+  {
     "path": "src-tauri/src/services/api/api_proxy.rs",
     "line": 1915,
     "source": "eprintln!(\"[api-proxy] {refused}\");",
     "rule": "rust/cleartext-logging",
-    "sha256": "fbe922f139d7e1614bfc083ee96967df04496ff60e55f9866265a49d46cbbe39",
-    "reason": "Logs the refusal text for a loopback listener owned by another Unix user: a numeric uid and the upstream's host, neither a credential."
+    "sha256": "7af8186c11ccfe926bf079432a5375bf470671968213ee9b6ae1ba39c46758ca",
+    "reason": "Logs why a loopback listener was refused: a numeric Unix uid and the validated endpoint's loopback host and port; user info and query are rejected, and the API key is not yet fetched."
+  },
+  {
+    "path": "src-tauri/src/services/tmux_local.rs",
+    "line": 942,
+    "source": "eprintln!(\"tmux_local: could not write launcher for '{session}': {e}\");",
+    "rule": "rust/cleartext-logging",
+    "sha256": "1c11bf07a115cc62302867343eb2e2bfd12b79425dab70a9b70e55d55a0b2b75",
+    "reason": "Logs the tmux session name (scope id plus random tab id, or a user-chosen name) and a write error holding only the launcher's path and OS error; the script and its env values are never included."
   }
 ]

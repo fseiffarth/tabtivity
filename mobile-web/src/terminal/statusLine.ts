@@ -20,7 +20,9 @@
 
 import {
   antigravityFooter,
+  antigravityPlaceholderMode,
   isAntigravityHintRow,
+  isAntigravityIdleHint,
   isAntigravityTab,
   readAntigravityPicker,
 } from "./antigravity";
@@ -57,6 +59,9 @@ export interface SessionStatus {
   effort?: string;
   /** Permission/approval mode (plan, accept edits, bypass permissions, …). */
   mode?: string;
+  /** The frame has no room for its mode (Antigravity's footer on a phone-wide
+   * pane): `mode` missing then says nothing, not "the default mode". */
+  modeHidden?: boolean;
   /** Remaining context, e.g. `85%` — a CLI that prints "used" is flipped. */
   context?: string;
   /** A `/goal` is running: the session keeps taking turns until its condition
@@ -73,6 +78,8 @@ export interface StatusLineLike {
   /** Columns of box edge `readableScreen` took off the row's front: OpenCode
    * 2's `┃` input box is told from the output above it by this. */
   edge?: number;
+  /** A frame-only row (the input box's bottom edge) was dropped right above. */
+  afterRule?: boolean;
 }
 
 /** The input prompt after `readableScreen` stripped the box frame: `>`, `›` or
@@ -156,6 +163,15 @@ export function codexComposerFrame(lines: readonly StatusLineLike[]): { start: n
  * line plus a statusline/shortcut line. */
 const MAX_STATUS_LINES = 3;
 
+/** The first row under the input box whose input line is `inputIndex`: past
+ * the box's bottom edge where the screen shows one, so the rows of a wrapped
+ * draft are never read as status (`…up to 15` / `opus and 15 sonnet…` once
+ * tagged a tab `opus and`). Without an edge, the row after the input line. */
+function belowInputBox(lines: readonly StatusLineLike[], inputIndex: number, bottom: number): number {
+  for (let index = inputIndex + 1; index < bottom; index += 1) if (lines[index].afterRule) return index;
+  return inputIndex + 1;
+}
+
 /** Field separators the CLIs actually print between status facts. */
 const SEGMENT_SPLIT = /\s{2,}|\s[·•|]\s/u;
 
@@ -217,9 +233,10 @@ function codexUpdatedMode(
  * id needs its suffix (`claude-opus-5-5`): bare `claude` is the CLI's own
  * name, which footer notices print (`Try claude doctor`, `claude update`,
  * `@anthropic-ai/claude-code`, a `\.claude\` path), and the chip said
- * `claude` instead of the session's model. */
+ * `claude` instead of the session's model. A family's name takes the word
+ * after it only as a version (`Opus 5.6`), never `opus and`. */
 const MODEL =
-  /\b(claude-(?!code\b)[\w.-]+|(?:opus|sonnet|haiku|fable|mythos)(?:[ -][\w.]+)?|gpt-[\w.-]+|codex(?:-[\w.-]+)?|o[134](?:-mini)?|gemini[\w.-]*|qwen[\w.:-]*|llama[\w.:-]*|deepseek[\w.:-]*|mistral[\w.:-]*)\b/giu;
+  /\b(claude-(?!code\b)[\w.-]+|(?:opus|sonnet|haiku|fable|mythos)(?:[ -]\d[\w.]*)?|gpt-[\w.-]+|codex(?:-[\w.-]+)?|o[134](?:-mini)?|gemini[\w.-]*|qwen[\w.:-]*|llama[\w.:-]*|deepseek[\w.:-]*|mistral[\w.:-]*)\b/giu;
 
 /** An environment variable's name (`CLAUDE_CODE_USE_POWERSHELL_TOOL`, from
  * Claude Code 2.1.337's tip under its box), or a token set like one
@@ -483,6 +500,13 @@ function antigravityFrame(
   if (footer) status.model = footer.model;
   if (footer?.effort) status.effort = footer.effort;
   if (footer?.mode) status.mode = footer.mode;
+  // Without room the footer drops mode and model together; the empty box
+  // still names the mode. An idle box naming none is the default mode.
+  if (!footer) {
+    const mode = antigravityPlaceholderMode(lines, index);
+    if (mode) status.mode = mode;
+    else if (!isAntigravityIdleHint(lines[index].text)) status.modeHidden = true;
+  }
   const picker = readAntigravityPicker(lines);
   return { ...(picker ? { start: picker.frameStart } : {}), footer: index, status };
 }
@@ -560,7 +584,8 @@ export function sessionStatus(
   let codexProfile: string | undefined;
   let codexApproval: string | undefined;
   let read = 0;
-  for (let index = composer?.footer ?? inputIndex + 1; index < bottom && read < MAX_STATUS_LINES; index += 1) {
+  const below = composer?.footer ?? belowInputBox(lines, inputIndex, bottom);
+  for (let index = below; index < bottom && read < MAX_STATUS_LINES; index += 1) {
     const text = lines[index].text.trim();
     if (!text || isClaudeTmuxNotice(text) || (codex && (codexOutputRow(text) || CODEX_BOX_RULE.test(text)))) continue;
     read += 1;
@@ -586,7 +611,7 @@ export function sessionStatus(
   // a custom statusline that can wrap to several rows on a narrow pane — past
   // the rows read above. The phrase is only ever the footer's, so every row of
   // the frame is looked through for it.
-  for (let index = inputIndex + 1; !status.goal && index < bottom; index += 1) {
+  for (let index = below; !status.goal && index < bottom; index += 1) {
     if (lines[index].text.split(SEGMENT_SPLIT).some((segment) => GOAL_ACTIVE.test(segment.trim()))) status.goal = true;
   }
   if (!status.mode) {

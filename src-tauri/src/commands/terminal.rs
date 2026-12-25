@@ -95,6 +95,10 @@ pub async fn pty_spawn(
         crate::services::pty_log::record("attach", &log_id, &[("cmd", log_cmd)]);
         return Ok(PtySpawned { attached: true, ..PtySpawned::default() });
     }
+    // A helper on a server is run by the daemon alone: a page only joins it.
+    if matches!(ctx.caller, app_core::Caller::Client(_)) && crate::services::tab_helpers::session::is_pty_id(&opts.id) {
+        return Err("terminal: this helper is not running".into());
+    }
     let pool = ctx.get::<crate::services::remote::RemotePoolState>();
     // The launch assembly is shared with the Mobile sidecar's headless spawn
     // (`services::launch_prep`); this command keeps what needs the window:
@@ -553,6 +557,46 @@ pub async fn pty_paste_clipboard_image(ctx: Ctx, id: String, agent: bool) -> Res
         .await
         .map_err(|_| "no_clipboard_image")?
         .map_err(|_| "no_clipboard_image")??;
+    store_pasted_image(dir, id, png, agent).await
+}
+
+/// [`pty_paste_clipboard_image`] with the picture handed over instead of read:
+/// the browser client's paste, whose clipboard is the browser's and not this
+/// machine's (`lib/transport/browserClipboard`). `content` is the PNG, base64.
+/// The `Err` is a wire code, as there.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn pty_paste_image(ctx: Ctx, id: String, agent: bool, content: String) -> Result<String, String> {
+    let dir = ctx
+        .get::<RegistryState>()
+        .lock_ok()
+        .drop_dir(&id)
+        .ok_or("no_terminal")?;
+    let png = app_core::rt::blocking("terminal", move || decode_pasted_png(&content)).await?;
+    store_pasted_image(dir, id, png?, agent).await
+}
+
+/// A browser's picture, held to what [`pty_paste_clipboard_image`] can hand
+/// over: a PNG (the file is named one) no bigger than an inbox takes.
+fn decode_pasted_png(content: &str) -> Result<Vec<u8>, String> {
+    use base64::Engine;
+    if content.len() > inbox::MAX_INBOX_FILE.div_ceil(3) * 4 {
+        return Err("file_too_large".into());
+    }
+    let png = base64::engine::general_purpose::STANDARD
+        .decode(content)
+        .map_err(|_| "no_clipboard_image")?;
+    if !png.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Err("no_clipboard_image".into());
+    }
+    if png.len() > inbox::MAX_INBOX_FILE {
+        return Err("file_too_large".into());
+    }
+    Ok(png)
+}
+
+/// Put a pasted PNG where tab `id` can read it: the shared half of the two
+/// image pastes.
+async fn store_pasted_image(dir: DropTarget, id: String, png: Vec<u8>, agent: bool) -> Result<String, String> {
     let state_dir = crate::storage::state_dir();
     let pasted = app_core::rt::blocking("terminal", move || match dir {
         DropTarget::Local(dir) => paste_image(&dir, &state_dir, &png, agent),
@@ -1021,5 +1065,26 @@ mod tests {
         let missing = outside.path().join("c.png").to_string_lossy().into_owned();
         let dropped = drop_files(&DropTarget::Local(tab.path().into()), &[missing], &[Some(1)], false);
         assert_eq!(dropped.error.as_deref(), Some("not_found"));
+    }
+}
+
+#[cfg(test)]
+mod pasted_image_tests {
+    use super::*;
+    use base64::Engine;
+
+    fn b64(bytes: &[u8]) -> String {
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    }
+
+    #[test]
+    fn only_a_png_within_the_inbox_cap_is_taken() {
+        let png = b"\x89PNG\r\n\x1a\nrest".to_vec();
+        assert_eq!(decode_pasted_png(&b64(&png)).unwrap(), png);
+        assert_eq!(decode_pasted_png(&b64(b"<svg/>")).unwrap_err(), "no_clipboard_image");
+        assert_eq!(decode_pasted_png("not base64!").unwrap_err(), "no_clipboard_image");
+        let mut big = png;
+        big.resize(inbox::MAX_INBOX_FILE + 1, 0);
+        assert_eq!(decode_pasted_png(&b64(&big)).unwrap_err(), "file_too_large");
     }
 }

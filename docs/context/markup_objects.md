@@ -90,8 +90,10 @@ project's views re-read. No content rides the event; views re-read.
   (`markup_call`).
 - The old tab-scoped routes (`…/tabs/{id}/markup/questions|answer|dismiss`)
   are adapters (decision 13): the list is read from the objects and both
-  processes' asks; an answer still goes by the route's tab, and a host-held
-  ask another tab made is `gone` there.
+  processes' asks; an answer or a dismissal still goes by the route's tab, and
+  an open ask another tab made, held by either process, is `409 gone` before
+  anything is forwarded (`not_this_tabs`; `markup_here` and the window's
+  bridge check the same again).
 - File rows: the files listing and both outbox listings mark a file with an
   object `markup: "open"`, or `"needs"` while a question or ticked marks wait.
 

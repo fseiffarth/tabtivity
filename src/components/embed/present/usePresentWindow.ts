@@ -22,6 +22,12 @@ import { availableMonitors, getCurrentWindow } from "@tauri-apps/api/window";
 import { useSettingsStore } from "../../../stores/settings";
 import { subscribeTauri, useTauriListener } from "../../../hooks/useTauriListener";
 import { useCrossWindowAppearance } from "../../../hooks/useCrossWindowAppearance";
+import {
+  isMacFullscreenChord,
+  isPresentFullscreen,
+  leaveSimpleFullscreen,
+  setPresentFullscreen,
+} from "./presentFullscreen";
 
 export interface PresentWindowOptions {
   /** Assumed until the first read lands: the PDF window opens as a takeover,
@@ -33,6 +39,10 @@ export interface PresentWindowOptions {
   leaveFullscreenOnUnplug?: boolean;
   /** Awaited before the window goes, by `close()` and by a WM close alike. */
   beforeClose: () => Promise<unknown>;
+  /** Set when this is not a window of its own but an overlay in the app's page
+   *  (the browser client): `close()` calls it instead of destroying, and the
+   *  page's settings are already loaded. */
+  onClose?: () => void;
 }
 
 export interface PresentWindow {
@@ -68,11 +78,13 @@ export function usePresentWindow({
   initialFullscreen,
   leaveFullscreenOnUnplug = false,
   beforeClose,
+  onClose,
 }: PresentWindowOptions): PresentWindow {
   const loadSettings = useSettingsStore((s) => s.load);
+  const overlay = onClose !== undefined;
   useEffect(() => {
-    void loadSettings({ skipZoom: true });
-  }, [loadSettings]);
+    if (!overlay) void loadSettings({ skipZoom: true });
+  }, [loadSettings, overlay]);
   useCrossWindowAppearance();
 
   const [fullscreen, setFullscreenState] = useState(initialFullscreen);
@@ -88,12 +100,12 @@ export function usePresentWindow({
     let seen = 0;
     const sync = async () => {
       try {
-        const [fs, count] = await Promise.all([win.isFullscreen(), countScreens()]);
+        const [fs, count] = await Promise.all([isPresentFullscreen(win), countScreens()]);
         const before = seen;
         if (count) seen = count;
         let now = fs;
         if (fs && leaveOnUnplugRef.current && unpluggedToOne(before, count)) {
-          await win.setFullscreen(false);
+          await setPresentFullscreen(win, false);
           now = false;
         }
         if (!live) return;
@@ -111,22 +123,47 @@ export function usePresentWindow({
     };
   }, []);
 
+  // Esc leaves a browser page's fullscreen on its own, resizing no Tauri window.
+  useEffect(() => {
+    if (!overlay) return;
+    const sync = () => setFullscreenState(document.fullscreenElement !== null);
+    document.addEventListener("fullscreenchange", sync);
+    return () => document.removeEventListener("fullscreenchange", sync);
+  }, [overlay]);
+
   const setFullscreen = useCallback(async (on: boolean) => {
-    await getCurrentWindow().setFullscreen(on).catch(() => {});
+    await setPresentFullscreen(getCurrentWindow(), on).catch(() => {});
     setFullscreenState(on);
   }, []);
 
   const toggleFullscreen = useCallback(() => {
     void (async () => {
-      const fs = await getCurrentWindow().isFullscreen().catch(() => false);
+      const fs = await isPresentFullscreen(getCurrentWindow()).catch(() => false);
       await setFullscreen(!fs);
     })();
   }, [setFullscreen]);
 
+  useEffect(() => {
+    if (overlay) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!isMacFullscreenChord(e)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      toggleFullscreen();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [overlay, toggleFullscreen]);
+
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const beforeCloseRef = useRef(beforeClose);
   beforeCloseRef.current = beforeClose;
   const runBeforeClose = useCallback(
-    () => Promise.resolve().then(() => beforeCloseRef.current()).catch(() => {}),
+    async () => {
+      await Promise.resolve().then(() => beforeCloseRef.current()).catch(() => {});
+      if (!onCloseRef.current) await leaveSimpleFullscreen(getCurrentWindow()).catch(() => {});
+    },
     [],
   );
 
@@ -141,7 +178,8 @@ export function usePresentWindow({
   const close = useCallback(() => {
     void (async () => {
       await runBeforeClose();
-      await getCurrentWindow().destroy().catch(() => {});
+      if (onCloseRef.current) onCloseRef.current();
+      else await getCurrentWindow().destroy().catch(() => {});
     })();
   }, [runBeforeClose]);
 

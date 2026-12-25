@@ -5,16 +5,16 @@
  * Kept out of `AppShell` so the one genuinely subtle rule below — what to store
  * while the window is MAXIMIZED — is unit-tested rather than reasoned about.
  *
- * All rects are PHYSICAL desktop px (`src/lib/window/coords.ts`): `outerPosition()` and
- * `outerSize()` already report physical, and the backend's `set_position` /
- * `set_size` consume physical, so nothing is ever converted.
+ * All rects are in the canonical desktop space (`src/lib/window/coords.ts`):
+ * PHYSICAL px, which `outerPosition()` and the backend's `set_position` speak
+ * already, and points on macOS (`windowRect`, `services::desktop_space`).
  *
  * The consumer is `services::window_state::resolve_startup_geometry` on the Rust
  * side, which decides at startup whether a saved rect is still placeable.
  */
 import type { WindowState } from "../../types";
 
-/** A window's outer rect, physical desktop px. */
+/** A window's outer rect, in the canonical desktop space. */
 export interface OuterRect {
   x: number;
   y: number;

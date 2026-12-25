@@ -22,6 +22,8 @@ export type VoiceErrorCode =
   | "model-failed"
   | "not-active"
   | "no-speech-server"
+  | "no-mac-voice"
+  | "no-windows-voice"
   | "speech-failed";
 
 /** Every code the backend can send, said in the UI language: a code added in
@@ -40,6 +42,8 @@ export const VOICE_ERROR_KEYS: Record<VoiceErrorCode, TranslationKey> = {
   "model-failed": "terminal.reader.voice.err.model",
   "not-active": "terminal.reader.voice.err.failed",
   "no-speech-server": "terminal.reader.voice.err.noSpeechServer",
+  "no-mac-voice": "terminal.reader.voice.err.noMacVoice",
+  "no-windows-voice": "terminal.reader.voice.err.noWindowsVoice",
   "speech-failed": "terminal.reader.voice.err.speech",
 };
 

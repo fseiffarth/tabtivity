@@ -8,6 +8,8 @@ import { useAgentModelsStore } from "../../stores/agents/agentModels";
 import { currentHandoff } from "../../lib/cockpit/agentNotes";
 import { ArrowUpRightIcon } from "../common/icons/Icon";
 import { CockpitDetailPane } from "./CockpitDetailPane";
+import { CockpitContext } from "./CockpitContext";
+import { useUiStyle } from "../../hooks/useUiStyle";
 import { formatAgo, formatClock } from "./cockpitFormat";
 import { jumpToRow, ScopeChip } from "./CockpitRoster";
 import { UntestedTag } from "../common/UntestedTag";
@@ -38,6 +40,7 @@ export function CockpitDetail({
   following?: boolean;
 }) {
   const t = useT();
+  const lantern = useUiStyle() === "lantern";
   const target = row?.tab.scheduleTargetId;
   const schedules = useAgentSchedulesStore((s) => (row && target ? s.byTarget[scheduleCacheKey(row.scope.id, target)] : undefined));
   const recent = useAgentModelsStore((s) => (row ? s.recentByTab[row.ptyId] : undefined)) ?? NO_PROMPTS;
@@ -78,7 +81,18 @@ export function CockpitDetail({
           <UntestedTag id="cockpit.now.follow" />
         </div>
       )}
-      <CockpitDetailPane key={row.ptyId} ptyId={row.ptyId} focused={focused} />
+      {lantern ? (
+        // The Inbox's context column sits beside the chat, or under it where
+        // the pane is too narrow for both (`cockpit.css`).
+        <div className="cockpit-detail-split">
+          <div className="cockpit-detail-columns">
+            <CockpitDetailPane key={row.ptyId} ptyId={row.ptyId} focused={focused} />
+            <CockpitContext key={`context:${row.ptyId}`} row={row} />
+          </div>
+        </div>
+      ) : (
+        <CockpitDetailPane key={row.ptyId} ptyId={row.ptyId} focused={focused} />
+      )}
       <CockpitAttention row={row} now={now} />
       {handoff && (
         <details className="cockpit-detail-fold cockpit-agent-note" open>

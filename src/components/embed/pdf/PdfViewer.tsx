@@ -73,6 +73,7 @@ import { FloatingBanners } from "../../common/FloatingBanners";
 import { PageStrip } from "../../common/PageStrip";
 import { PrinterIcon } from "../../common/PrinterIcon";
 import { UntestedTag } from "../../common/UntestedTag";
+import { isServerClient } from "../../../lib/transport/linkState";
 import { ContextFilePicker } from "../ContextFilePicker";
 import { useProjectsStore } from "../../../stores/projects";
 import { resolveProjectDirectory } from "../../../types";
@@ -92,6 +93,7 @@ import { useUnsavedWork } from "../../../lib/window/unsavedWork";
 import { askPopoutRepaint } from "../../../lib/window/popoutRepaint";
 import { ArrowUpRightIcon, CloseIcon, CommentIcon, PlayIcon, SearchIcon, TagIcon } from "../../common/icons/Icon";
 import { useDiskReloadPoll } from "../../../lib/useDiskReloadPoll";
+import { usePdfZoomInput } from "./usePdfZoomInput";
 import { RELOAD_RETRY_MS, RELOAD_MAX_RETRIES, settledFileSize } from "./reloadSettle";
 import {
   PDF_MIN_SCALE,
@@ -116,6 +118,7 @@ import { usePageJump } from "./usePageJump";
 import { PdfPageTools, usePageTurn } from "./PdfPageTools";
 import { usePdfLinks } from "./usePdfLinks";
 import { usePdfPresent } from "./usePdfPresent";
+import { PdfPresentOverlay } from "./PdfPresentOverlay";
 import { usePdfMetadata } from "./usePdfMetadata";
 import { usePdfReverseSearch } from "./usePdfReverseSearch";
 import { usePdfNotes } from "./usePdfNotes";
@@ -344,6 +347,7 @@ function PdfCanvas({
     makingDeck,
     openAsDeck,
     openPresentWindow,
+    inline: inlinePresent,
   } = usePdfPresent({ path, scope, tabKey, visiblePage, setError });
 
   /**
@@ -1743,9 +1747,7 @@ function PdfCanvas({
   // target that keeps the picture where the preview showed it is derived at the
   // commit from what the first tick measured (`ZoomPreview`), and applied by the
   // ResizeObserver below once the stack has relaid out at the committed size.
-  const onWheel = useCallback((e: WheelEvent) => {
-    if (!(e.ctrlKey || e.metaKey)) return;
-    e.preventDefault();
+  const zoomBy = useCallback((factor: number, clientX: number, clientY: number) => {
     const el = scrollRef.current;
     if (!el) return;
     // A user zoom takes over; abandon any in-flight recompile scroll restore.
@@ -1753,7 +1755,6 @@ function PdfCanvas({
     const committed = scaleRef.current;
     const held = zoomPreviewRef.current;
     const base = held?.scale ?? committed;
-    const factor = e.deltaY < 0 ? PDF_ZOOM_STEP : 1 / PDF_ZOOM_STEP;
     let next = clampPdfScale(base * factor);
     // Wheeled back to where it started (1.2 × 1.2 / 1.2 is not always 1.2 in
     // floating point): nothing to commit, rather than a re-render of every near
@@ -1769,21 +1770,21 @@ function PdfCanvas({
       preview = { ...held, scale: next };
     } else {
       const rect = el.getBoundingClientRect();
-      const cursorX = e.clientX - rect.left - el.clientLeft;
-      const cursorY = e.clientY - rect.top - el.clientTop;
+      const cursorX = clientX - rect.left - el.clientLeft;
+      const cursorY = clientY - rect.top - el.clientTop;
       const content = contentRef.current;
       const cr = content?.getBoundingClientRect();
       preview = {
         scale: next,
-        originX: cr ? e.clientX - cr.left : 0,
-        originY: cr ? e.clientY - cr.top : 0,
+        originX: cr ? clientX - cr.left : 0,
+        originY: cr ? clientY - cr.top : 0,
         cursorX,
         cursorY,
         scrollLeft: el.scrollLeft,
         scrollTop: el.scrollTop,
         stackLeft: cr ? cr.left - rect.left - el.clientLeft + el.scrollLeft : 0,
         stackTop: cr ? cr.top - rect.top - el.clientTop + el.scrollTop : 0,
-        anchor: content ? pageAnchorAt(content, e.clientX, e.clientY) : null,
+        anchor: content ? pageAnchorAt(content, clientX, clientY) : null,
       };
     }
     zoomPreviewRef.current = preview;
@@ -1792,15 +1793,7 @@ function PdfCanvas({
     zoomCommitTimer.current = window.setTimeout(commitZoomPreview, PDF_ZOOM_COMMIT_MS);
   }, [commitZoomPreview]);
 
-  // Bind the zoom wheel non-passively so `preventDefault()` above actually
-  // cancels the native scroll — a React `onWheel` is passive, so Ctrl+wheel
-  // would otherwise scroll the page to its limit before the zoom took hold.
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
-  }, [onWheel]);
+  usePdfZoomInput(scrollRef, zoomBy);
 
   // Settle a same-path reload's saved position the moment the fresh document is
   // up. The ResizeObserver below is the one that used to do this, and it only
@@ -2139,6 +2132,7 @@ function PdfCanvas({
         >
           <PlayIcon /> {t("pdfViewer.fullscreenPresentBtn")}
         </button>
+        {isServerClient() && <UntestedTag id="server.web.present" />}
         <UntestedTag id="pdfViewer.7" />
         {deckEnabled && (
           <button
@@ -2659,6 +2653,7 @@ function PdfCanvas({
           onClose={() => setPickerOpen(false)}
         />
       )}
+      <PdfPresentOverlay inline={inlinePresent} />
     </div>
   );
 }

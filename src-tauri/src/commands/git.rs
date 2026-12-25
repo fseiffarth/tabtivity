@@ -1389,7 +1389,7 @@ pub async fn git_remote_visibility(url: String) -> Result<String, String> {
 
 fn git_remote_visibility_blocking(url: String) -> Result<String, String> {
     validate_clone_url(&url)?;
-    let Some(probe) = https_probe_url(&url) else {
+    let Some(probe) = https_probe_url(&url).filter(|_| !crate::services::git_hardened::mac_stub::would_prompt()) else {
         return Ok("unknown".to_string());
     };
     // Bare on purpose: an anonymous `ls-remote` against a URL, no local repo.

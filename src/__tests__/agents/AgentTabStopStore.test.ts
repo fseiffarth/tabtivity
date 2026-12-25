@@ -107,6 +107,14 @@ describe("stopAgentTab", () => {
     expect(tabNow()?.stopped).toBeUndefined();
   });
 
+  it("refuses while the CLI has a timer of its own pending, whatever the trigger", () => {
+    for (const trigger of ["idle", "memory", "cap"] as const) {
+      expect(stopAgentTab(SCOPE, "agent-1", { ...PINNED, pendingTimer: true }, trigger)).toEqual(["timer"]);
+    }
+    expect(tabNow()?.stopped).toBeUndefined();
+    expect(stopAgentTab(SCOPE, "agent-1", { ...PINNED, pendingTimer: false }, "idle")).toEqual([]);
+  });
+
   it("refuses for a pending print card and a schedule list not loaded yet", () => {
     usePrintRequestsStore.setState({ requests: [{ tab: `${SCOPE}:agent-1` } as never] });
     expect(stopAgentTab(SCOPE, "agent-1", PINNED)).toContain("print");

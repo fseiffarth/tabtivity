@@ -636,7 +636,7 @@ impl AuthStore {
     /// (tests elsewhere in the sidecar that need a signed-in phone). The
     /// device is listed in memory only, with its own shell switch on, so the
     /// host-wide one alone decides.
-    #[cfg(all(test, windows))]
+    #[cfg(test)]
     pub(super) fn insert_test_session(&mut self, token: &str, device_id: &str) {
         if !self.devices.devices.iter().any(|d| d.id == device_id) {
             self.devices.devices.push(Device {

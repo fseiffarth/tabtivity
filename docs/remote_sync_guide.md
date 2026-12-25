@@ -31,7 +31,7 @@ Two independent engines keep them in step. They **split the tree by git**:
 | Reads `.gitignore`? | yes (it is git) | **no** |
 | Trigger | mirror `.git` watcher (800 ms debounce) + a 12 s host poll | mirror watcher (1.5 s debounce) + a 25 s host re-stat, for auto-marked paths only |
 | Conflict policy | fast-forward only; a real divergence is reported, never auto-resolved | safe direction only; a file changed on both sides is skipped and painted orange |
-| Deletes locally? | yes — a fast-forward/checkout/reset drops the tracked files the incoming commit no longer has; each is logged (`local_loss.json`) and raised by the *Files changed on your local copy* dialog | never in the background; a manual pull over a locally edited file is confirmed first and then logged |
+| Deletes locally? | yes — a fast-forward/checkout/reset drops the tracked files the incoming commit no longer has; each is logged (`local_loss.json`) and raised by the *Files changed on your local copy* dialog | never in the background; a manual pull over a locally edited or never-synced file is confirmed first and then logged |
 
 The one rule that makes the two safe together: `sync_auto::drop_tracked` and
 `commands::sync::drop_lockstep_tracked` subtract the tracked set from every
@@ -191,7 +191,21 @@ sits orange until you finish the deletion from the diverged list (its
 Every manual pull or push is priced first (`sync_transfer_preview`) and asks
 (`SyncConfirmDialog`) with direction, scope, file count, size, how many files
 land on an existing one, and **by name** the receiving-side files whose content
-exists nowhere else. "Not now" is always available.
+exists nowhere else. For a pull those are the mirror files edited since their
+base, and the ones never synced that differ from the host's copy (the mirror
+gained a file of the same name on its own). With no base to judge by, a
+never-synced file is compared as the status pass compares (2.2): the same size
+and at most 1 MiB is read on both sides, and identical bytes are not listed; a
+larger file of the same size is listed unread, apart from the others, as one that
+could not be compared (`notCompared`, in the preview and in the `local_loss`
+record): it may be identical. "Not now" is always available.
+A file an unforced push would leave alone (the host's copy changed or appeared)
+is counted as left alone, never as replaced, and where the preview cannot tell a
+blocked file from one deleted on the host the dialog says "up to" how many are
+replaced; only the tree's push says it will ask about each, since *Push all* and
+the diverged list's uploads skip and report
+(`asksPerFile`, `newFiles` in `stores/remote/syncConfirm.ts`; `replacedFiles` in
+`lib/remote/divergedRows.ts`, which the phone's question uses too).
 
 **Pull** (`sync_pull`, *Sync all* in the Remote tree): host bytes over the
 mirror's. For a folder, rsync is used when both ends run rsync 3.0 or later
@@ -207,13 +221,20 @@ or foreign rsync refusing a flag included) falls back to SFTP. The SFTP path
 gives each mirror copy the host file's permission bits through the umask (what
 rsync gives a new file), so a host `0755` script stays executable; with no host
 mode it keeps the mirror copy's own. Never a setuid/setgid/sticky bit, from
-either side. Locally edited
-files it overwrites are logged. A manual pull takes files of any size: SFTP
+either side. The local
+files the preview names as lost are logged. A manual pull takes files of any size: SFTP
 reads one within the 64 MiB RAM cap whole and streams a larger one in 256 KiB
 chunks into the staged mirror file (`remote_sync::pull_file_any_size`), refused
 if it grows past its listed size or the host sends nothing for 120 s. They used
 to stay on the host, so a 9 GB folder of checkpoints landed as 4 GB. Auto-sync
 keeps the cap (its per-file timeout is sized for it), as does every push.
+
+**Pull logs** (`hpc_ws_pull_logs`, the Jobs view of a project with an HPC
+anchor) is not byte-sync: it copies the host's job logs over `<mirror>/logs/`
+unasked, up to 64 MiB a file and 256 MiB a pull. A local log the host's one
+starts with (it grew, or is the same) is replaced silently. Any other (edited
+here, rotated or cut short on the host) is logged in `local_loss` as a pull's
+overwrite before it is replaced.
 
 **Push** (`sync_push`, *Push all* in the Local tree): for each file the host is
 re-stat'd; a host that moved since the base **blocks** that file and returns it
@@ -221,6 +242,17 @@ as a conflict. A file whose transfer stalls for 120 s fails, and no further file
 starts after it; the ones already in flight finish under their own 120 s and are
 reported, and the rest are not attempted. The tree then asks per file — *keep local* (force push), *take
 host* (pull), *skip* — and *skip all* drops the queue, leaving the files orange.
+After *keep local* or *take host* the copy about to be written over is looked at
+again (`useFileTreePushConflicts`): by the same rule (2.6) against the status as the
+push left it, or, for a file the status does not compare (never synced, not
+selected), by its size and time (`sync_file_meta`) against those read when the
+question came up; a host copy missing there counts as gone only if the push
+preview's stat confirms it. If it moved the file is left alone, if it cannot be
+read the file is not touched, and both are reported in the tree's error line. The
+copy taken instead may have moved on: nothing is lost by taking a log as it is by now. The
+push names its conflicts without their stats, so a change to the host's copy
+between the push's own check and that first read (one status pass; for a file the
+status does not compare, until its question comes up) counts as how it stood.
 
 A targeted pull or push whose every candidate was withheld (tracked by git under
 lockstep, or excluded) **errors with the reason** instead of reporting success.
@@ -234,8 +266,40 @@ From the *± diverged* list or the row's context menu:
   open it byte-compares both sides and self-resolves an identical pair.
 - **Take host** for one or all: a confirmed pull.
 - **Keep local** for one or all: a confirmed force push.
+- **Upload** for one or all *new local* files: a confirmed push without force. A
+  file that has appeared on the host since the last status is left alone and
+  counted as skipped; the others transfer.
 - **Delete** when one side is gone: propagates the deletion, after
-  re-verifying live that the side is positively absent.
+  re-verifying live that the side is positively absent. For all files at once it
+  asks once, up front, naming the files on each side; then the host copies go,
+  then the mirror's, and a failure on one side does not stop the other.
+
+Every take-a-side and delete above, one row's as well as "for all", is held to
+what its confirmation described (an upload never forces, so it needs no second
+look): after the yes, and again before the second half of a two-sided one, the
+status is read anew (`readStatus`) and only rows that still stand are touched
+(`splitByStanding` in `lib/remote/divergedRows.ts`). What must be unchanged is what
+the act ends (`rowStamp`, which the phone's preview receipt and the tree's push
+prompt use too): for a take-a-side the time and verdict of the copy **written
+over**, the mirror's for *take host*, the host's for *keep local*. The copy taken may
+have moved on, so a log the host keeps writing can be taken; it only has to be
+there, and to have been there when asked: a confirmation with nothing to take named
+nothing it replaces. A delete needs the row whole: state, both times, both verdicts. A row that
+moved is skipped and counted; a read that fails, does not reach the host or is out for two minutes
+touches nothing in that half and is reported.
+
+A **file only the host holds** (*Find remote-only files*, `sync_scan_host_new`)
+has no status row, so its download and delete are held to the scan instead: after
+the yes the same scan runs again (the HPC question included) and only a file it
+finds is touched (`splitHostOnlyByStanding`). One it does not find is gone,
+tracked or in the mirror by now, so a download never lands on a local copy that
+appeared before the scan. A delete also needs the size and time the list had; a
+download does not, since it writes over nothing, so a log still being written can
+be downloaded but not deleted. Times are whole seconds: a file replaced within the
+same second by one of the same size reads as unchanged. A scan that fails, is
+declined, or is out for ten minutes touches nothing; a file beyond a scan cut short
+is reported as not checked. The list holds 2,000 files at most, and says so when that
+or the walk's 50,000 cut it (`truncated`). The new scan replaces the list.
 
 **Take the newer copy automatically** (checkbox at the top of the diverged
 list; `sync_take_newer_get` / `sync_set_take_newer`, stored per project in

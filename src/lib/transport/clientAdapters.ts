@@ -10,6 +10,9 @@
  */
 import type { WsClient } from "./wsClient";
 import { type TranslationKey, translateNow } from "../i18n";
+import { canReadClipboardImage, fromBase64, pngBytes, readClipboardImage, toBase64 } from "./browserClipboard";
+import { saveToDevice } from "./saveToDevice";
+import { holdWakeLock, releaseWakeLock } from "./wakeLock";
 
 type Args = Record<string, unknown>;
 
@@ -24,6 +27,38 @@ async function openContentUrl(client: WsClient, path: string, download: boolean)
   if (!opened && !download) throw clientError("clientAdapters.newTabBlocked");
 }
 
+/** The browser clipboard's picture as PNG bytes, rejecting with `missing`. */
+async function clipboardPng(missing: unknown): Promise<Uint8Array> {
+  const blob = await readClipboardImage();
+  const png = blob && (await pngBytes(blob));
+  if (!png) throw missing;
+  return png;
+}
+
+/** A pasted picture into a terminal tab: the backend's codes, so the pane says
+ *  what it says on the desktop. */
+async function pasteImage(client: WsClient, args: Args): Promise<unknown> {
+  const png = await clipboardPng("no_clipboard_image");
+  return client.call("pty_paste_image", { id: args.id, agent: args.agent, content: toBase64(png) });
+}
+
+/** The file tree's "Paste screenshot": the desktop command refuses a name that
+ *  is taken, so this asks first and then writes like any upload. */
+async function saveImage(client: WsClient, args: Args): Promise<unknown> {
+  const png = await clipboardPng(clientError("clientAdapters.noClipboardImage"));
+  const target = { projectDir: args.projectDir, relPath: args.relPath };
+  if (await client.call("project_path_exists", target)) throw clientError("clientAdapters.fileExists");
+  await client.call("write_project_file_bytes", { ...target, content: Array.from(png) });
+  return null;
+}
+
+/** An inbox file goes to the device the user sits at: a download. */
+async function downloadInboxFile(client: WsClient, name: string): Promise<unknown> {
+  const content = (await client.call("global_inbox_read", { name })) as string;
+  saveToDevice(name, fromBase64(content));
+  return null;
+}
+
 /**
  * Answer `cmd` in the browser, or `undefined` when it has no browser form.
  * Rejections are the command's own errors, as on the desktop.
@@ -33,8 +68,20 @@ export function adaptClientCommand(client: WsClient, cmd: string, args: Args): P
     // Clipboard: the browser's, which a secure context (https or loopback) allows.
     case "copy_text_to_clipboard":
       return navigator.clipboard.writeText(String(args.text ?? ""));
+    case "read_clipboard_text":
+      return navigator.clipboard?.readText() ?? Promise.resolve("");
+    // Asked as a menu opens, where reading would raise the browser's permission
+    // prompt: the entry shows when a read is possible, and the read itself says
+    // when there is no picture.
     case "clipboard_has_image":
-      return Promise.resolve(false);
+      return Promise.resolve(canReadClipboardImage());
+    case "save_clipboard_image":
+      return saveImage(client, args);
+    case "pty_paste_clipboard_image":
+      return pasteImage(client, args);
+    // A second, system-wide copy beside the in-app one, which works on its own.
+    case "copy_files_to_clipboard":
+      return Promise.resolve(null);
     // The browser's files are not the server's: nothing to paste into a project.
     case "clipboard_file_paths":
       return Promise.resolve([]);
@@ -45,7 +92,30 @@ export function adaptClientCommand(client: WsClient, cmd: string, args: Args): P
       if (args.checkOnly) return Promise.resolve(null);
       return openContentUrl(client, String(args.path ?? ""), false);
     case "open_in_file_manager":
+    case "global_inbox_reveal":
       return Promise.reject(clientError("clientAdapters.noFileManager"));
+    case "global_inbox_open":
+      if (args.checkOnly) return Promise.resolve(null);
+      return downloadInboxFile(client, String(args.name ?? ""));
+    // Presenting happens in this page: it can keep the screen awake, but it
+    // opens no second window and has no screens to move between.
+    case "presenter_inhibit_sleep":
+      return holdWakeLock().then(() => null);
+    case "presenter_release_sleep":
+      releaseWakeLock();
+      return Promise.resolve(null);
+    case "open_presenter_window":
+      return Promise.reject(clientError("clientAdapters.noSecondWindow"));
+    case "close_presenter_window":
+    case "presenter_next_monitor":
+    case "presenter_swap_screens":
+    case "presenter_unpark_talks":
+    case "privacy_curtain_set": // no capture protection a page could set
+      return Promise.resolve(null);
+    case "presenter_park_talks":
+      return Promise.resolve([]);
+    case "presenting_state":
+      return Promise.resolve({ presenting: false, kind: null, curtain: true });
     case "open_external_url": {
       const url = String(args.url ?? "");
       if (!/^https?:\/\//.test(url)) return Promise.reject(clientError("clientAdapters.nonWebUrl"));
@@ -86,6 +156,10 @@ export function adaptClientCommand(client: WsClient, cmd: string, args: Args): P
     case "get_opened_windows":
     case "list_tracked_windows":
       return Promise.resolve([]);
+    case "detached_window_screens":
+      return Promise.resolve({});
+    case "desktop_coordinates_supported":
+      return Promise.resolve(false);
     case "workspace_capabilities":
       return Promise.resolve({});
     case "webview_renderer_claim":

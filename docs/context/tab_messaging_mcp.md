@@ -76,9 +76,9 @@ is keeping it exactly that narrow.
 - **Out of the lane**: root console tabs and the Host session (cross-project
   authority, unfenced), Tabby (pinned tool set), box tabs, cut-network tabs
   (the relay refuses `/mcp/tabs`), remote, worker and VM tabs. A Linux
-  container tab joins through its project's own socket (below). The Mobile
-  host and a server daemon grant nothing (`Runtime::serves_tabs` is the
-  window), so every message is one the window can show.
+  container tab joins through its project's own socket (below). The window
+  and a server daemon grant the lane (`Runtime::serves_tabs`); a desktop's
+  Mobile host grants nothing, so every message is one a view can show.
 - **Local models only** is checked four times (`local_models_only.md`): class
   at grant, the registry re-read on every call, the sender's class stored and
   filtered at read, and `purge_scope` when the switch flips. The re-read
@@ -97,7 +97,7 @@ claim note or anything else an agent chose into a prompt. What may reach a
 prompt is `tabs_mcp::NOTICE`, one fixed host-built sentence asking the tab to
 read its inbox. Four ways carry it:
 
-- **Hook hint** (Claude, Codex, Copilot): `tabs_send` (a direct message or a board
+- **Hook hint** (Claude, Codex, Copilot, Antigravity): `tabs_send` (a direct message or a board
   post) and a host event leave an empty `<live_dir>/<uid>.mail` marker, in the
   root and the project slice, at most once a minute per tab
   (`agent_turn::note_mail`; a message inside the gap leaves no new marker and
@@ -106,12 +106,14 @@ read its inbox. Four ways carry it:
   the next finished tool (`PostToolUse` as a JSON reply:
   `hookSpecificOutput.additionalContext` on Claude and Codex, flat
   `additionalContext` on Copilot; a bare word is not taken there). A
-  subagent's own tool leaves the marker for the tab's agent. The hook removes
+  subagent's own tool leaves the marker for the tab's agent. Antigravity's one
+  `PreInvocation` hook covers both: the notice goes in as an injected system
+  message before the next model call (of a new prompt or mid-turn). The hook removes
   the copy it sees; the host removes both when the tab reads its inbox
   (`agent_turn::clear_mail`). Scripts: the shared hook of
   `agent_session.rs` (Claude and Codex; sh and PowerShell twins print the same
-  bytes), `copilot_session/turn.sh|ps1`. Each CLI is switched on only where
-  its probe passed (`docs/third_party_update_checklist.md` §1.7). Antigravity,
+  bytes), `copilot_session/turn.sh|ps1`, `antigravity_session/hook.sh|ps1`. Each CLI is switched on only where
+  its probe passed (`docs/third_party_update_checklist.md` §1.7).
   OpenCode, Muse and the rest are not: they receive the notice only through
   idle delivery. A forged or deleted marker costs a spurious or missed hint,
   nothing more.
@@ -167,8 +169,26 @@ is in memory: a restart clears both.
   Deliver does; the text is never typed. It always gets through a full inbox
   (it drops the oldest unread `tab` message of that recipient, scope or
   process, then its own oldest; never a host event).
-- All window commands are class `client`. The stores watch a scope only while
-  a visible pane asks (`PaneVisibleContext`) and refetch on `tabs-mcp-changed`.
+- All the user's commands are class `core`; a browser client is answered only
+  where the process serves the lane (a server daemon), so a desktop's Mobile
+  host browser gets an empty view and cannot touch the window's mailboxes. The
+  stores watch a scope only while a visible pane asks (`PaneVisibleContext`)
+  and refetch on `tabs-mcp-changed`.
+- **Several pages, one daemon.** A wake and a Deliver notice are claimed once
+  in the backend. A queued notice is a once-schedule, which only the
+  timer-lease holder (or the daemon's scheduler) delivers. With no page open
+  nothing wakes an idle tab.
+- **Helpers on a server** are the daemon's (`server_bridge/helpers.rs`, user
+  decision 2026-12-22), not a page's: it starts each live one as
+  `Caller::System` in a tmux session of its own (`<slug>-<scope>--helper-<hex>`,
+  whose pane ends with the CLI), runs the pass, types the notice through the
+  scheduler's idle gate, queues the asker's as a once-schedule, and ends the
+  session with the record. tmux because a CLI's terminal queries need an
+  answer with nobody attached. Before its first hook record a CLI may sit on a
+  trust or sign-in dialog, so the notice also waits while the screen shows a
+  choice. A page joins the session like a second page of any tab; `pty_spawn`
+  refuses a client that would start one. Leftovers of a crash are ended at the
+  next start.
 - **Phone**: a read-only Board sheet (`GET /projects/{id}/board`, project
   screen drawer; `mobile_control/host/board.rs`). The sidecar is another
   process than the window, so it reads the mailbox through

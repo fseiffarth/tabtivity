@@ -10,8 +10,9 @@ import { describe, it, expect, vi } from "vitest";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve([])) }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 
-import { mtimeDivergenceCue, splitByDeleteSide, splitByNewerSide, withoutChangedOnBoth } from "../../lib/remote/divergedRows";
+import { mtimeDivergenceCue, splitByDeleteSide, splitByNewerSide, splitByStanding, stillStands, withoutChangedOnBoth } from "../../lib/remote/divergedRows";
 import type { TranslationKey } from "../../lib/i18n";
+import type { SyncEntryStatus } from "../../stores/remote/sync";
 
 // The cue's text is asserted as the raw key — the wording is i18n's business.
 const t = (key: TranslationKey) => key as string;
@@ -133,5 +134,112 @@ describe("splitByDeleteSide", () => {
     const out = splitByDeleteSide(map, [...Object.keys(map), "unknown.txt"]);
     expect(out.host).toEqual(["gone-local.txt"]);
     expect(out.local).toEqual(["gone-host.txt"]);
+  });
+});
+
+describe("what still stands", () => {
+  const entry = (over: Partial<SyncEntryStatus>): SyncEntryStatus => ({
+    state: "amber", selected: true, isDir: false, auto: false, excluded: false,
+    hostMtime: 20, localMtime: 10, hostDiverged: true, localDiverged: false, hostChecked: true, ...over,
+  });
+
+  it.each([
+    ["pull", entry({}), true],
+    ["pull", entry({ hostMtime: null }), false],
+    ["pull", entry({ state: "green" }), false],
+    ["pull", undefined, false],
+    ["push", entry({}), true],
+    ["push", entry({ localMtime: null }), false],
+    ["push", entry({ state: "localnew", hostMtime: null }), true],
+    ["delete_host", entry({ localMtime: null }), true],
+    ["delete_host", entry({}), false],
+    ["delete_local", entry({ hostMtime: null }), true],
+    ["delete_local", entry({ hostMtime: null, hostChecked: false }), false],
+    ["delete_local", entry({}), false],
+    ["forget", entry({ hostMtime: null, localMtime: null }), true],
+    ["forget", entry({}), false],
+  ] as const)("%s over %j is %s", (op, status, expected) => {
+    expect(stillStands(op, status)).toBe(expected);
+  });
+});
+
+describe("splitByStanding", () => {
+  const entry = (over: Partial<SyncEntryStatus>): SyncEntryStatus => ({
+    state: "amber", selected: true, isDir: false, auto: false, excluded: false,
+    hostMtime: 20, localMtime: 10, hostDiverged: true, localDiverged: false, hostChecked: true, ...over,
+  });
+  const before = entry({});
+  const one = (op: Parameters<typeof splitByStanding>[0], was: SyncEntryStatus, now: SyncEntryStatus | undefined) => {
+    const split = splitByStanding(op, ["f"], { f: was }, now ? { f: now } : {});
+    return (["standing", "moved", "unchecked"] as const).filter((k) => split[k].length > 0).join();
+  };
+
+  it.each([
+    ["the same row, read again", entry({}), "standing"],
+    ["a marker that says nothing about the bytes", entry({ auto: true }), "standing"],
+    ["changed on both sides", entry({ hostMtime: 21, localMtime: 11 }), "moved"],
+    ["deleted on the host", entry({ hostMtime: null }), "moved"],
+    ["deleted locally", entry({ localMtime: null, localDiverged: true }), "moved"],
+    ["in step by now", entry({ state: "green", hostDiverged: false }), "moved"],
+    ["no longer listed", undefined, "moved"],
+    ["a host nobody could ask", entry({ hostMtime: null, hostChecked: false }), "unchecked"],
+  ])("%s", (_, now, verdict) => {
+    expect(one("pull", before, now)).toBe(verdict);
+    expect(one("push", before, now)).toBe(verdict);
+  });
+
+  it.each([
+    ["the host's copy changed", { hostMtime: 21 }, "pull", "push"],
+    ["the host's copy left its base with its time kept", { hostDiverged: false }, "pull", "push"],
+    ["the local copy changed", { localMtime: 11 }, "push", "pull"],
+    ["the local copy left its base with its time kept", { localDiverged: true }, "push", "pull"],
+  ] as const)("%s: only the act that writes over it is held back", (_, change, taking, overwriting) => {
+    expect(one(taking, before, entry(change))).toBe("standing");
+    expect(one(overwriting, before, entry(change))).toBe("moved");
+  });
+
+  it.each([
+    ["delete_host", { localMtime: null, localDiverged: true }],
+    ["delete_local", { hostMtime: null }],
+  ] as const)("a %s needs both sides as they were", (op, gone) => {
+    const was = entry(gone);
+    expect(one(op, was, entry(gone))).toBe("standing");
+    for (const change of [{ hostMtime: 21 }, { localMtime: 11 }, { hostDiverged: false }, { localDiverged: !was.localDiverged }]) {
+      expect(one(op, was, entry({ ...gone, ...change }))).toBe("moved");
+    }
+  });
+
+  it("does not delete the mirror copy on a deletion the host did not confirm this time", () => {
+    const gone = entry({ hostMtime: null });
+    expect(one("delete_local", gone, entry({ hostMtime: null }))).toBe("standing");
+    expect(one("delete_local", gone, entry({ hostMtime: null, hostChecked: false }))).toBe("unchecked");
+  });
+
+  it("does not take two reads that both missed the host for an unchanged file", () => {
+    const unread = entry({ hostMtime: null, hostDiverged: false, localDiverged: true, hostChecked: false });
+    expect(one("push", unread, { ...unread })).toBe("unchecked");
+    // A new local file's row never asks the host, and its upload never forces.
+    const fresh = entry({ state: "localnew", hostMtime: null, hostDiverged: false, localDiverged: true, hostChecked: false });
+    expect(one("push", fresh, { ...fresh })).toBe("standing");
+  });
+
+  it("passes on an unchanged row the act never fitted, for the backend to name", () => {
+    const gone = entry({ hostMtime: null });
+    expect(one("pull", gone, entry({ hostMtime: null }))).toBe("standing");
+  });
+
+  // The confirmation prices and names what a transfer replaces: with nothing to
+  // take it named nothing, so a source that is there by now has no yes for it.
+  it.each([
+    ["pull", { hostMtime: null }],
+    ["push", { localMtime: null }],
+  ] as const)("writes over no copy whose twin was missing when a %s was confirmed", (op, gone) => {
+    expect(one(op, entry(gone), entry({}))).toBe("moved");
+  });
+
+  it("keeps each file's place in the list", () => {
+    const was = { a: before, b: before, c: before };
+    expect(splitByStanding("pull", ["a", "b", "c"], was, { ...was, b: entry({ localMtime: 11 }) }))
+      .toEqual({ standing: ["a", "c"], moved: ["b"], unchecked: [] });
   });
 });

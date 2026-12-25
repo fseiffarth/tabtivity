@@ -229,7 +229,7 @@ pub fn scope_home_env(windows: bool, home: &Path, bin: &str) -> Vec<(String, Str
 /// `home`: [`windows_profile_env`] points `APPDATA` and `LOCALAPPDATA` at
 /// them, and nothing else creates them in an agent home. They must exist
 /// before a CLI runs there, for the reasons the installer's home has them
-/// (`commands::agents::into_install_home`): npm and PowerShell write into
+/// (`commands::agents::into_install_fence`): npm and PowerShell write into
 /// `%APPDATA%` without creating it, and for a missing `AppData\Local` .NET
 /// answers "", so PowerShell — which runs every session hook — puts its module
 /// cache relative to the working directory, the user's project. A `home` that
@@ -436,6 +436,7 @@ fn prepare_home_with(
     crate::services::brand_migration::agent_homes::migrate_home_at_spawn(&crate::brand::PAIR, state_dir, home);
     let fresh = !home.join(SEEDED_MARKER).is_file();
     create_private_dir(home)?;
+    crate::services::agent_install::create_cli_home_dirs(state_dir, home);
     if fresh {
         seed_home(state_dir, home, scope_id, roots, seed);
         std::fs::write(home.join(SEEDED_MARKER), b"")?;
@@ -459,6 +460,12 @@ fn prepare_home_with(
     if !matches!(seed, Seed::Assistant | Seed::Probe) {
         if let Err(e) = crate::services::agent_global::apply_to_home(state_dir, home) {
             eprintln!("agent_home: apply the global agent config to {}: {e}", home.display());
+        }
+    }
+    // Codex asks the user unless the layer or this home names another reviewer.
+    if seed != Seed::Probe {
+        if let Err(e) = crate::services::agent_global::default_codex_reviewer(home) {
+            eprintln!("agent_home: name Codex's reviewer in {}: {e}", home.display());
         }
     }
     // Folder trust for the chat, before the hooks are registered: the
@@ -509,9 +516,14 @@ fn prepare_home_with(
     // Copilot signs in through a keyring the fence hides: its home gets the
     // plain-text token setting Tabtivity's keeper collects from (`copilot_auth`).
     // That is the scope's own home; Copilot drives no local model.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     if !matches!(seed, Seed::LocalModel | Seed::Assistant | Seed::Probe) {
         let _ = crate::services::copilot_auth::prepare_home(scope_id);
+    }
+    // Without it Claude asks for a keychain this home does not have.
+    #[cfg(target_os = "macos")]
+    if let Err(e) = crate::services::agent::keychain_shim::install_in(state_dir) {
+        eprintln!("agent_home: install the security shim: {e}");
     }
     crate::services::agent_auth::link_into_home(state_dir, home);
     Ok(PreparedHome {

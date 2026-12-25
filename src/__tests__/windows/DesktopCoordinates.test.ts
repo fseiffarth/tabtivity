@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { cursorPosition, getCurrentWindow } from "@tauri-apps/api/window";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
-vi.mock("../../lib/platform", () => ({ IS_LINUX: true }));
+vi.mock("../../lib/platform", () => ({ IS_LINUX: true, IS_MAC: false }));
 vi.mock("@tauri-apps/api/window", () => ({
   cursorPosition: vi.fn(() => Promise.resolve({ x: 0, y: 0 })),
   getCurrentWindow: vi.fn(() => ({

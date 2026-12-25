@@ -1,4 +1,6 @@
+import { invoke } from "@tauri-apps/api/core";
 import { basename, dirname, fromFileUri, resolvePath } from "../paths";
+import { isMacApp } from "../window/macApp";
 
 /**
  * Reading an OS file drop — which paths it carries. Shared by the file views' import
@@ -81,4 +83,21 @@ export function parseDroppedFiles(dataTransfer: DataTransfer): DroppedFile[] {
   }
   for (const path of leaked) if (!seen.has(basename(path))) dropped.push({ path, size: null });
   return dropped;
+}
+
+/** macOS: the paths of the file drop this window just got. WebKit there shows a
+ *  page neither path nor URL, so the backend keeps them from the native drop
+ *  (`commands::dropped_files`); each drop can be asked for once. */
+export const takeDroppedPaths = (): Promise<string[]> =>
+  invoke<string[]>("take_dropped_paths").then((paths) => paths ?? [], () => []);
+
+/** Every file of an OS drop, or null for a drag that carries none (text). Call
+ *  it inside the event: the drag's data is gone after it. An empty list is a
+ *  file whose path nothing told. */
+export function readDroppedFiles(dataTransfer: DataTransfer): Promise<DroppedFile[]> | null {
+  const files = parseDroppedFiles(dataTransfer);
+  if (files.length > 0) return Promise.resolve(files);
+  if (!Array.from(dataTransfer.types ?? []).includes("Files")) return null;
+  if (!isMacApp()) return Promise.resolve([]);
+  return takeDroppedPaths().then((paths) => paths.map((path) => ({ path, size: null })));
 }

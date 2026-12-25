@@ -7,7 +7,7 @@ import { useBoxesStore } from "../../stores/boxes";
 import { SettingsAdvanced, SettingsCard, SettingsList, ToggleCard, ToggleRow } from "../layout/settingsUi";
 import { UntestedTag } from "../common/UntestedTag";
 import { IS_HOST_WINDOWS } from "../../lib/platform";
-import { runInstallInTab, TMUX_INSTALL_CMD } from "../../lib/installCommand";
+import { runInstallInTab, tailscaleInstall, tailscaleInstallNextKey, tmuxInstallCmd } from "../../lib/installCommand";
 import { useTmuxAvailable } from "../../lib/tmuxAvailable";
 import { ensureMobileSessions } from "./mobileSessionGate";
 import { tailscaleServeCommand } from "../../lib/tailscaleServeCommand";
@@ -203,6 +203,8 @@ export function MobileSettings() {
   const guidePort = Number.isInteger(parsedGuidePort) && parsedGuidePort >= 1024 && parsedGuidePort <= 65535
     ? parsedGuidePort
     : 8742;
+  // Only on a certain "not installed": no answer or an error offers nothing.
+  const offerTailscaleInstall = serveStatus?.installed === false && !isServerClient();
 
   useEffect(() => {
     if (!settings || initialFieldsHydrated.current) return;
@@ -594,9 +596,25 @@ export function MobileSettings() {
           </li>
         </ol>
         <div className="mobile-settings-guide-actions">
+          {offerTailscaleInstall && (
+            <>
+              <button
+                type="button"
+                className="settings-btn sm"
+                onClick={() => {
+                  const { command, shellKind } = tailscaleInstall();
+                  runInstallInTab(t("mobile.installTailscale"), command, shellKind);
+                }}
+              >
+                {t("mobile.installTailscale")}
+              </button>
+              <UntestedTag id="mobile.installTailscale" />
+            </>
+          )}
           <button type="button" className="settings-btn sm" title={t("mobile.setUpInTerminalHelp")} onClick={() => void setUpInTerminal()}>{t("mobile.setUpInTerminal")}</button>
           <a href="https://tailscale.com/docs/features/tailscale-serve" target="_blank" rel="noreferrer" title={t("mobile.guideOutro")}>{t("mobile.serveDocs")}</a>
         </div>
+        {offerTailscaleInstall && <p className="settings-help">{t(tailscaleInstallNextKey())}</p>}
         <div className="settings-card-row">
           <label className="settings-card-label" htmlFor="mobile-display-name">{t("mobile.displayName")}</label>
           <input
@@ -712,7 +730,7 @@ export function MobileSettings() {
             <button
               type="button"
               className="settings-btn sm"
-              onClick={() => runInstallInTab(t("settings.installTmux"), TMUX_INSTALL_CMD, "default")}
+              onClick={() => runInstallInTab(t("settings.installTmux"), tmuxInstallCmd(), "default")}
             >
               {t("settings.installTmux")}
             </button>

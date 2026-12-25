@@ -1,7 +1,7 @@
 ---
 id: lantern
-title: The Lantern interface (lamps, Quay and Beam)
-keywords: [lantern, interface, classic, lamp, quay, tide, beam, bloom, threads, calm motion, reduced motion, night, day, waiting on you, needs you, ctrl+k, palette, restyle, look]
+title: The Lantern interface (lamps, Inbox and Beam)
+keywords: [lantern, interface, classic, lamp, quay, tide, beam, bloom, threads, calm motion, reduced motion, night, day, waiting on you, needs you, need you, inbox, ctrl+k, palette, restyle, look]
 related: [settings-and-appearance, tabs-and-panels, root-console, mobile, assistant]
 ---
 
@@ -16,10 +16,11 @@ once, in a night or day palette that follows your theme; a custom accent,
 corner style or Theme Customizer colour still wins. Back to Classic restores
 the old look. **Calm motion** (shown under Lantern) stills the turning rings,
 breathing halos and flights; reduced motion in your system settings does the
-same. On the phone it is **This device → Interface** (**Same as desktop**,
-**Classic** or **Lantern**, and full or calm motion).
+same. On the phone it is **You → Interface** (in Classic **This device →
+Interface**): **Same as desktop**, **Classic** or **Lantern**, and full or calm
+motion.
 
-**Focus pane** on each tab bar works as in Classic; Focus keeps the Quay in view (see
+**Focus pane** on each tab bar works as in Classic; Focus keeps the top bar in view (see
 `tabs-and-panels`).
 
 ## Lamps
@@ -40,18 +41,32 @@ dimmed. With Calm motion, or from a focused lamp with the context-menu key or
 Shift+F10, the same four rows open as a plain menu. Esc or a click elsewhere
 closes it.
 
-## The Quay
+## Need you, and the Inbox
 
-A thin row under the header lists what waits on you, alerts first: an agent
-asking, an agent-reported question, an interrupted turn, a schedule proposal, a
-finished turn you have not seen, an overdue or due-now alert. Each chip has its
-agent's lamp, one line, its age and one action (**Answer**, **Continue**,
-**Open** or **Review**); clicking the line opens the whole card, as in the
-cockpit's Needs you rail. The count chip and **+N more** open that full rail.
-A ✕ on a chip hides it from the row until its tab asks, is interrupted or
-finishes again (it still counts); **N hidden** brings them back. With nothing
-waiting the row folds to "Nothing waits on you." When an agent starts asking
-while its tab is on screen, its lamp flies into the new card.
+The top bar has one button with the number of agents waiting on you (asking, an
+agent-reported question, an interrupted turn, a schedule proposal) and **need
+you**, followed by the next of them that is not already on screen, with
+**Answer**, **Continue** or **Open**. The button opens the side panel's Inbox;
+with no side panel it opens the Needs you list as a popover. It is gone while
+nothing waits and while an Inbox is open. It takes the place of the earlier row
+of chips under the header.
+
+The **Inbox** view is the first icon on the side panel's rail, with the same
+number on it. It is app-wide: the cockpit's whole Needs you list, over every
+project. It has no number key; the other views keep theirs.
+
+In the cockpit window, the Now page is called **Inbox**. Beside the selected
+agent's chat (under it in a narrow pane) it lists what the agent waits on (the
+command, or the tool and the file), the files its conversation changed and its
+last command. Parts the agent's record does not hold are left out, and tabs on
+a remote host show none of it.
+
+## Menus
+
+Under Lantern these menus list the same entries under headings: the project
+strip's **+** (Add, Import, Export), the project search (Open projects, Tags,
+Boxes, Other projects), Ctrl+K (Agents and tabs, Projects and boxes, Files,
+Settings, Do) and a tab's right-click menu (This tab, Organise, Close).
 
 ## Threads
 
@@ -68,8 +83,7 @@ that side.
 Point at a linked tab to bring its threads forward: the others dim and the
 partner tabs' lamps get a soft ring. Point at a thread itself for a card
 naming the two tabs, the way the messages went, how many and how long ago,
-the newest messages and the newest hand-off. The receiving agent's Quay card
-shows a "from <tab>" chip. Clicking a thread does nothing.
+the newest messages and the newest hand-off. Clicking a thread does nothing.
 
 ## The Beam (Ctrl+K)
 
@@ -82,18 +96,62 @@ palette ignores `>` and `?`.
 
 ## On the phone
 
-Under Lantern the phone's Home replaces the Needs you list with the Quay as a
-**card drum**: the front card whole, the others tilted above and below; swipe
-up or down, or tap a tilted card, to turn it. It rolls with your finger like a
-picker wheel and slows to a stop on the nearest card. **Answer** and **Open** go to
-the tab, **Later** sends a card to the back, **Show all** lays the deck out.
-Each project row shows a lamp per agent tab the desktop reports working,
-asking, cut off or done. The **Tide** pill under the deck names the time and
-what comes next; tap it for a slider through past turns, scheduled prompts,
-meetings and due to-dos, then **Go there** or **Back to now**.
+Under Lantern the phone's bar has four sections:
 
-Tap a lamp (on Home, a Quay card or a chat's header) to bloom it: **Answer**,
-**Open**, **Stop**, **Continue**, each only where the phone offers it. On Home
+- **Inbox** opens first. Four counts at the top jump to their list: **Needs
+  you** (agents asking you something; **Answer** opens the chat at the
+  question), **To review** (marks waiting for you, turns that were cut off,
+  with **Continue**, and finished tabs you have not opened on this phone),
+  **Running**, and **Today** (mail, to-dos and meetings; ✓ resolves one). The
+  number on the Inbox button counts the agents that are asking.
+
+  Where the desktop can read the question, the card shows it, and you can
+  answer without opening the chat: a Claude permission to run a command shows
+  the whole command, and it and a single-choice Claude question get one button
+  per answer. Before typing anything the desktop checks that the session still
+  asks exactly that; if not, the card says the question changed. Everything
+  else (file edits, several questions, tick lists, typed answers, a command
+  too long to show whole or with hidden parts, other agents, an older or closed
+  desktop) offers **Open chat**.
+- **Projects** is your project list. Each row shows a lamp per agent tab the
+  desktop reports working, asking, cut off or done.
+- **Tools** holds Mail, To-do, Calendar, Tabby, Favorites, Agents (every agent
+  tab in one list), the root console if this phone may open it, and
+  **Desktop**: send a file, local models, the agent CLIs' limits.
+- **You** holds this phone's own settings and the app's version.
+
+**New agent** in the Inbox header asks which project, then offers its agents.
+
+**A phone held sideways** puts the four sections on the left edge and
+**Search** and **New agent** on the right edge, with the page between them. A
+chat still takes the whole screen.
+
+**A tablet in landscape** shows the sections, the list and the chat side by
+side: tap a row to open its chat beside the list, tap another to swap it, and
+close the chat to be left with the list. The sections change the list while the
+chat stays; with the chat's overview or files open, the list narrows. Turning
+the tablet keeps the chat and what you have typed.
+
+🔍 finds a project from any section. The phone's back returns to the Inbox
+before it leaves the app. The **Tide** pill at the end of the Inbox names the
+time and what comes next; tap it for a slider through past turns, scheduled
+prompts, meetings and due to-dos, then **Go there** or **Back to now**.
+
+A project's screen has four tabs: **Agents**, **Files** (search, the file
+browser, what agents sent you), **Git** (branch, worktrees and branches, plus the
+Board) and **Markups**. **New agent** and **Shell** stay at the bottom: a tap on
+New agent starts your default agent, a hold lists every choice. A tab card's ⋯
+groups its rows under **This chat**, **This tab** and **End**.
+
+In an agent's chat the header switches between **Chat** and **Terminal**, with
+⋯ for the view menu's other rows. While another agent is asking or working, a row
+of named lamps stands under the header: a tap switches chat, and the ringed lamp
+is the chat you are in. Held sideways, those lamps move to the left edge with
+their state, and while the agent asks, the question stands on the right, over
+**Dictate** and **Send**. Turning the phone keeps what you had typed.
+
+Tap a lamp (under a project or in a chat's header) to bloom it: **Answer**,
+**Open**, **Stop**, **Continue**, each only where the phone offers it. Under a project
 the bloom also names the tab, rings the lamp with the files the tab changed and
 the ones it sent with `tabtivity-send`, and shows the chat's latest turns (scroll
 up and earlier ones load as you go) with a field to message the tab: the words

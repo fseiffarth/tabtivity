@@ -291,6 +291,26 @@ describe("the Agents and Models views", () => {
     expect(page.querySelector(".local-model-stat-note")).toBeNull();
   });
 
+  it("shows no memory use, not a full machine, when the free memory could not be read", async () => {
+    h.machine = {
+      supported: true,
+      cpu_percent: 10,
+      num_cores: 8,
+      load_avg: [0.5, 0.5, 0.5],
+      mem_total_bytes: 16e9,
+      mem_used_bytes: null,
+      swap_total_bytes: 0,
+      swap_used_bytes: 0,
+      cpu_temp_c: null,
+    };
+    useOllamaActivityStore.setState({ installed: true });
+    render(<RootOverlayHost />);
+    open("models");
+    const ram = await screen.findByRole("meter", { name: "RAM" });
+    expect(ram.getAttribute("aria-valuenow")).toBeNull();
+    expect(ram.closest(".local-model-stat")!.textContent).toContain("— free");
+  });
+
   it("offers a model on disk one primary Load button and an immediate load-on-start switch", async () => {
     h.extraModels = [
       { name: "llama:8b", parameter_size: "8B", quantization: "Q4", running: false, size_vram: 0, size: 4e9 },

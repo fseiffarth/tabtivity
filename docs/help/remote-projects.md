@@ -121,11 +121,20 @@ way, because nothing would reach the host on its own.
 
 1. In the project dialog tick **Connect via OpenVPN**, pick your `.ovpn`
    config (Tabtivity copies it into its own store) and enter its credentials.
-2. Click **Connect VPN** (pkexec asks for elevation), then connect SSH.
+2. Click **Connect VPN** (the system asks for elevation: polkit on Linux, the
+   administrator dialog on a Mac), then connect SSH.
 
 The tunnel is machine-wide, not per project: the status bar's OpenVPN button
 brings it up or down and can arm "Connect on launch" once saved credentials
-make the connect silent. Needs `openvpn` and polkit installed.
+make the connect silent. Needs `openvpn` installed, on Linux also polkit.
+Without it the dialog warns once a config is picked, and **Install OpenVPN**
+installs it in a terminal tab (**Re-check** then clears the warning): on Linux
+with your distribution's package manager (also `pkexec`/polkit when missing),
+on Windows with winget's official OpenVPN client. On a Mac it
+runs `brew install openvpn` in a terminal tab, installing Homebrew first where
+it is missing. Homebrew's installer supports only Apple Silicon: on an Intel Mac
+without Homebrew the tab says so, names the tool's own official route and
+installs nothing (the same for tmux, `gh`, `glab`, MacTeX and QEMU).
 
 If a tunnel is gone after the computer sat idle for a long time, the VPN has an
 idle timer. Turn on **Keep connected** for that config in the status bar's OpenVPN

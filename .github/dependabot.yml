@@ -11,9 +11,6 @@
 #   - Tauri and its runtime: the Rust and JS halves move together (`tauri
 #     build` refuses a crate/npm pair on different minors), and the JS half
 #     needs the wsInternals.ts diff below.
-#   - drag: a patched copy (src-tauri/patches/drag, root Cargo.toml
-#     [patch.crates-io]) until drag 2.2.0 is on crates.io; then drop the patch
-#     and this ignore by hand. tauri-plugin-drag is covered by "tauri-*".
 #   - @tauri-apps/*: src/lib/transport/wsInternals.ts re-implements their
 #     internals, to be diffed against each new version.
 #   - webkit2gtk: pinned exactly (`=`), on purpose.
@@ -51,12 +48,11 @@ updates:
       - dependency-name: "wry"
       - dependency-name: "tao"
       - dependency-name: "webkit2gtk"
-      - dependency-name: "drag"
-      # Every rand call hands rand_core 0.6's OsRng to rPGP or the RustCrypto
-      # 0.13 curve crates (p256, elliptic-curve); rand 0.9 is rand_core 0.9, a
-      # type error at each call (src-tauri/Cargo.toml). It moves with the
-      # RustCrypto 0.14 bump pgp has to make first (RUSTSEC-2026-0387 in
-      # security.yml).
+      # Our `rand` 0.8 hands rand_core 0.6's OsRng to our own p256 0.13; a
+      # rand 0.9+ proposal is a type error at each of those calls. It moves
+      # with our RustCrypto 0.14 bump (RUSTSEC-2026-0387 in security.yml).
+      # rPGP's RNG is rand 0.10 under the name `rand010` (src-tauri/Cargo.toml),
+      # which this ignore holds too.
       - dependency-name: "rand"
         versions: [">= 0.9"]
     groups:

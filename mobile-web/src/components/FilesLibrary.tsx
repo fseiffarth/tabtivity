@@ -1,5 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type FormEvent, type ReactNode } from "react";
 import { MarkupDot } from "./MarkupDot";
+import { PathBar } from "./PathBar";
+import { ProjectTabHits } from "./TabSearch";
 import { CloseIcon } from "../glyphs";
 import { ArrowUpRightIcon } from "../../../src/components/common/icons/Icon";
 import { useI18nStore, useT, type Language, type TranslationKey } from "../../../src/lib/i18n";
@@ -7,7 +9,7 @@ import { isUntested } from "../../../src/lib/untested";
 import { STANDARD_PROJECT_FILES } from "../../../src/lib/viewers/fileUtils";
 import { buildDocsGroup, type DocsGroup } from "../../../src/components/files/projectDocsGroup";
 import type { DocState, DocStatus } from "../../../src/lib/projects/docStatus";
-import { ApiError, MAX_UPLOAD_FILE, checkProjectFolderZip, createProjectDoc, makeProjectFolder, markablePicture, listProjectFiles, lookUpFileRow, lookUpProjectFile, projectFolderZipUrl, searchProjectFiles, undoProjectFolder, undoProjectUpload, uploadProjectFile, type FilesSide, type OutboxFile, type ProjectFileEntry, type ProjectFileHit, type ProjectFileListing, type ProjectFileSearch, type ViewerScope } from "../api";
+import { ApiError, MAX_UPLOAD_FILE, checkProjectFolderZip, createProjectDoc, makeProjectFolder, markablePicture, listProjectFiles, lookUpFileRow, lookUpProjectFile, projectFolderZipUrl, searchProjectFiles, undoProjectFolder, undoProjectUpload, uploadProjectFile, type FilesSide, type OutboxFile, type ProjectFileEntry, type ProjectFileHit, type ProjectFileListing, type ProjectFileSearch, type TabHit, type ViewerScope } from "../api";
 import { filesPlaceId, isFavorite, onFavorites, onFolderColors, onRecents, openFileTab, readFavorites, readFilesPlace, readFolderColors, readRecents, recordRecent, rememberFilesPlace, removeFavorite, removeRecent, savedPlace, setFolderColor, toggleFavorite, type FilesCrumb, type FilesRecent, type FilesSaved } from "../filesPlace";
 import { LISTED_CAP, LIBRARY_SORTS, glyphOf, isHiddenRow, kindGroups, readDocsOpen, readLibraryView, sortEntries, writeDocsOpen, writeLibraryView, type Glyph, type LibrarySort, type LibraryView } from "../libraryView";
 import { canShareFiles, shareAs, shareSize, sizeOfMany, useOutboxShare, useShareMany } from "../outboxShare";
@@ -439,7 +441,7 @@ const CHECK = <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 13 4.5 4.5
  * and its PDFs become no cards on the project screen. With the desktop not
  * connected to the host it says so.
  */
-export function FilesLibrary({ projectId, label, onClose, markup: markupOffer, showTab: showTabOffer, linked, side = "here", onSide, hostLabel, focusSearch = false, docked = false }: {
+export function FilesLibrary({ projectId, label, onClose, markup: markupOffer, showTab: showTabOffer, linked, side = "here", onSide, hostLabel, focusSearch = false, onTab, docked = false }: {
   projectId: string;
   /** The project's name: the root's title. */
   label: string;
@@ -463,6 +465,8 @@ export function FilesLibrary({ projectId, label, onClose, markup: markupOffer, s
   hostLabel?: string;
   /** Opened to search: the box takes the focus, so its recents show. */
   focusSearch?: boolean;
+  /** The search finds the project's tabs too, and this opens one. */
+  onTab?: (tab: TabHit) => void;
   /** A pane beside the chat (a landscape tablet's Chat screen), not a modal
    * layer over it: the chat behind stays reachable. */
   docked?: boolean;
@@ -1466,7 +1470,7 @@ export function FilesLibrary({ projectId, label, onClose, markup: markupOffer, s
         <button className={onHost ? "selected" : ""} aria-pressed={onHost} onClick={() => onSide("host")}>{hostLabel || t("mobile.files.side.host")}</button>
       </div>}
       <input ref={searchBox} className="files-search" type="search" value={query} maxLength={MAX_QUERY} enterKeyHint="search" autoFocus={focusSearch}
-        placeholder={t("mobile.files.searchPlaceholder")} aria-label={t("mobile.files.search")}
+        placeholder={t(onTab ? "mobile.search.placeholder" : "mobile.files.searchPlaceholder")} aria-label={t(onTab ? "mobile.search.title" : "mobile.files.search")}
         onChange={(event) => setQuery(event.target.value)} onFocus={() => setSearchFocused(true)} onBlur={() => setSearchFocused(false)} />
       {searching && (!atRoot || !onHost) && <div className="files-search-chips" role="group" aria-label={t("mobile.files.search.scope")}>
         {!atRoot && <button className={searchHere ? "selected" : ""} aria-pressed={searchHere} onClick={() => setSearchHere(!searchHere)}>
@@ -1497,6 +1501,7 @@ export function FilesLibrary({ projectId, label, onClose, markup: markupOffer, s
       {uploads.input}
       {uploads.rows.map(uploadRow)}
       <p className="sheet-note files-note">{t(!searching && listing?.uploads ? "mobile.files.addOnly" : "mobile.files.readOnly")}</p>
+      {searching && onTab && <ProjectTabHits query={query} projectId={projectId} onOpen={onTab} />}
       {savedFailure && <p className="sheet-note error" role="alert">{t(savedFailure)}</p>}
       {atRoot && !searching && !showRecents && favorites.length > 0 && <section className="files-saved" aria-label={t("mobile.files.favorites")}>
         <h3>{t("mobile.files.favorites")}</h3>
@@ -1552,30 +1557,6 @@ export function FilesLibrary({ projectId, label, onClose, markup: markupOffer, s
     {/* Beside the library, not inside it: a corner dragged to the right is
         not the library's "up a folder" swipe, nor its keys the library's. */}
     {scanner.view}</>;
-}
-
-/** The folders from the project root down to the one shown, as a row under
- * the head that scrolls sideways and stands at its end: a tap on one goes
- * there; the last is where the library stands. The path menu (the title)
- * offers the same. */
-function PathBar({ trail, label, onPick }: { trail: Crumb[]; label: string; onPick: (index: number) => void }) {
-  const bar = useRef<HTMLOListElement>(null);
-  useLayoutEffect(() => {
-    const node = bar.current;
-    if (node) node.scrollLeft = node.scrollWidth;
-  }, [trail]);
-  return <nav className="files-path" aria-label={label}>
-    <ol ref={bar}>
-      {trail.map((crumb, index) => {
-        const last = index === trail.length - 1;
-        return <li key={`${index}/${crumb.name}`}>
-          {last
-            ? <span aria-current="location">{crumb.name}</span>
-            : <button onClick={() => onPick(index)}>{crumb.name}</button>}
-        </li>;
-      })}
-    </ol>
-  </nav>;
 }
 
 /** **New folder**: a name, and Create. The desktop's refusal (a taken name,

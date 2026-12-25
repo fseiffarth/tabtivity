@@ -9,6 +9,7 @@ import type { ProgressState, VerificationOutcome } from "../../stores/tabs/types
 import { UntestedTag } from "../common/UntestedTag";
 import { formatAgo, formatClock } from "./cockpitFormat";
 import { useScreenSteps } from "./useScreenSteps";
+import { isServerClient } from "../../lib/transport/linkState";
 
 /*
  * The structured reports an agent publishes about its own tab (cockpit MCP
@@ -163,7 +164,7 @@ export function CockpitAttention({ row, now }: { row: RosterRow; now: number }) 
   return (
     <details className="cockpit-detail-fold cockpit-agent-note cockpit-agent-attention" open>
       <summary>
-        {t("cockpit.notes.attention")} <UntestedTag id="cockpit.mcp.attention" />
+        {t("cockpit.notes.attention")} <UntestedTag id="cockpit.mcp.attention" /> {isServerClient() && <UntestedTag id="server.cockpit" />}
       </summary>
       <p className="cockpit-meta">{t("cockpit.notes.attentionMeta", { ago: formatAgo(ask.setAt, now) })}</p>
       <p className={`cockpit-note-text cockpit-agent-ask-text${ask.dismissed ? " dismissed" : ""}`}>{ask.question}</p>

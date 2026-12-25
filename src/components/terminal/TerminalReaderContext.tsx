@@ -140,8 +140,7 @@ export function TerminalReaderContext({ tab, ptyId, agentLabel, visible, canRefr
     </> : <>
       {lineUsed != null && <>
         <div className="terminal-reader-context-total">
-          <strong>{t("terminal.reader.contextLeft", { percent: contextLeft ?? "" })}</strong>
-          <span className="terminal-reader-context-percent">{t("terminal.reader.context.percent", { percent: Math.round(lineUsed) })}</span>
+          <strong>{t("terminal.reader.context.percent", { percent: Math.round(lineUsed) })}</strong>
         </div>
         <div className="terminal-reader-context-bar" aria-hidden="true">
           <span style={{ width: `${lineUsed}%`, "--context-swatch": SWATCHES[0] } as CSSProperties} />

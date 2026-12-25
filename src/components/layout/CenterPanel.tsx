@@ -73,6 +73,7 @@ import {
   type WindowFrame,
 } from "../../lib/window/coords";
 import { dragPlatform } from "../../lib/window/dragPlatform";
+import { settleSeen } from "../../lib/window/dropCover";
 import { useLocalSessionsAvailable } from "../../lib/terminal/localSessions";
 import { restoreProjectScope, useProjectsStore } from "../../stores/projects";
 import { BOX_SCOPE_PREFIX, boxFolderOfScope, restoreBoxScope, useBoxesStore } from "../../stores/boxes";
@@ -85,6 +86,7 @@ import { UntestedTag } from "../common/UntestedTag";
 import { openProjectDialog } from "../../lib/projects/projectDialogEvent";
 import { sleepTabsAfterMs } from "../../lib/sleepWhenHidden";
 import { mobileAgentTmuxReady } from "../../lib/terminal/mobileTmuxReady";
+import { isServerClient } from "../../lib/transport/linkState";
 
 type Rect = PaneRegionRect;
 
@@ -294,7 +296,6 @@ function CenterPanelImpl() {
         .catch(() => seedBlob());
       return;
     }
-
     // Project context: restore the saved tab layout from disk (first visit this
     // session). `restoreProjectScope` owns every guard — no local_file, a scope
     // already initialized this session (in-memory state wins, so intentionally
@@ -373,7 +374,7 @@ function CenterPanelImpl() {
   // then re-detaches each, reopening the floating window (which attaches to the
   // now-live PTY). consumePendingRespawn clears the queue so it fires once.
   useEffect(() => {
-    if (!pendingRespawn || pendingRespawn.length === 0) return;
+    if (!pendingRespawn?.length || isServerClient()) return; // a browser keeps them docked, still tagged for the window
     const targets = consumePendingRespawn(scope);
     for (const t of targets) {
       // allowLastGroup: a restored popout may be the scope's only group (its
@@ -919,9 +920,8 @@ function CenterPanelImpl() {
         }
         const inMain =
           px >= 0 && py >= 0 && px <= window.innerWidth && py <= window.innerHeight;
-        // The sibling popout under the final cursor (null if none / it's the source).
-        const sibling = siblingAt(phys);
-        settle({
+        const sibling = siblingAt(phys); // null: none, or the source popout
+        settleSeen(win.label, sibling?.label, d, () => session, settle, {
           cancelled: ev.payload.cancelled,
           shift: ev.payload.shift ?? false,
           inMain,

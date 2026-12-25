@@ -8,9 +8,11 @@
 //! - a **contained reader** (`services::mail_reader`) may read, and write drafts;
 //! - a **local-model tab** writes drafts, and with
 //!   `Settings::root_mcp_mail_local_read` also reads — the marked mails only,
-//!   and only while Ollama is loopback. Its only tools are this server's
-//!   (`VIBE_ENABLED_TOOLS`), so it has no shell and no network to carry what
-//!   it read; once it has read, its writes stage (`Session::has_read_mail`).
+//!   and only while Ollama is loopback. The only tools it can run are this
+//!   server's (`VIBE_ENABLED_TOOLS`; Vibe still lists `bash` and the file
+//!   tools and denies every call, `scripts/verify-cli/vibe/mcp.py`), so it has
+//!   no shell and no network to carry what it read; once it has read, its
+//!   writes stage (`Session::has_read_mail`).
 //!
 //! The restriction is enforced by omission: no tool that flags, moves, deletes,
 //! marks read, touches an account or sends is registered. [`TOOLS`] is the

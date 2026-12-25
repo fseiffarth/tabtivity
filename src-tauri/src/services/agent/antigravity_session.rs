@@ -116,8 +116,18 @@ fn hook_command() -> String {
 /// system message injected into the new conversation (1.5.x's documented
 /// `injectSteps`; the probe saw it reach the model's request).
 fn hint_output() -> String {
-    json!({ "injectSteps": [{ "systemMessage": { "systemMessage": crate::services::agent_hint::HOOK_HINT } }] })
-        .to_string()
+    system_message(crate::services::agent_hint::HOOK_HINT)
+}
+
+/// What a `PreInvocation` hook prints when a sibling tab left a message: the
+/// fixed notice, which reaches that model call
+/// (`scripts/verify-cli/antigravity/inject.py`).
+fn mail_output() -> String {
+    system_message(crate::services::tabs_mcp::NOTICE)
+}
+
+fn system_message(text: &str) -> String {
+    json!({ "injectSteps": [{ "systemMessage": { "systemMessage": text } }] }).to_string()
 }
 
 fn fill(template: &str, live_dir: &str, quote: fn(&str) -> String) -> String {
@@ -125,7 +135,10 @@ fn fill(template: &str, live_dir: &str, quote: fn(&str) -> String) -> String {
         .replace("@DISPLAY@", crate::brand::DISPLAY)
         .replace("@ENV@", concat!(crate::app_upper!(), "_"))
         .replace("@LIVE_DIR@", &quote(live_dir))
+        .replace("@LIVE_SLICE@", &crate::services::hook_shell::live_slice_sh())
         .replace("@PROOF@", &quote(PROOF))
+        .replace("@MAIL_SUFFIX@", crate::services::agent_turn::MAIL_SUFFIX)
+        .replace("@MAIL_OUT@", &quote(&mail_output()))
         // Last: the hint's own text is never read for a placeholder.
         .replace("@HINT@", &quote(&hint_output()))
 }
@@ -153,28 +166,12 @@ fn powershell_script_in(live_dir: &str) -> String {
 /// `agent_session::install_session_start_hook`.
 pub fn write_script() -> std::io::Result<()> {
     crate::services::antigravity_line::write_script()?;
-    let path = script_path();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
     let live = live_sessions_dir().to_string_lossy().into_owned();
     #[cfg(windows)]
     let body = powershell_script_in(&live);
     #[cfg(not(windows))]
     let body = posix_script_in(&live);
-    if std::fs::read(&path).ok().as_deref() != Some(body.as_bytes()) {
-        std::fs::write(&path, body)?;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perm = std::fs::metadata(&path)?.permissions();
-        if perm.mode() & 0o777 != 0o755 {
-            perm.set_mode(0o755);
-            std::fs::set_permissions(&path, perm)?;
-        }
-    }
-    Ok(())
+    crate::storage::write_script(&script_path(), body.as_bytes())
 }
 
 /// Register the hook in one agent home, when the installed Antigravity takes
@@ -397,11 +394,16 @@ mod tests {
         assert!(sh.contains(&format!("\"${{{}-}}\" = agy", crate::app_env!("TAB_AGENT"))));
         assert!(sh.contains(&format!("uid=${{{}-}}", crate::app_env!("TAB_UID"))));
         assert!(sh.contains("dir='/state/live o'\\''dir'"));
+        assert!(sh.contains(&crate::services::hook_shell::live_slice_sh()));
         assert!(!sh.contains('@'), "a placeholder left: {sh}");
         let ps = powershell_script_in("C:\\state\\live");
         assert!(ps.contains(&format!("$env:{} -ne 'agy'", crate::app_env!("TAB_AGENT"))));
         assert!(ps.contains("$dir = 'C:\\state\\live'"));
         assert!(!ps.contains('@') && !ps.replace("\r\n", "").contains('\n'));
+        // Both twins print the one fixed mail notice, from the same builder.
+        for body in [&sh, &ps] {
+            assert!(body.contains("Messages are waiting for you") && body.contains("_TABS_MCP_URL"), "{body}");
+        }
     }
 
     #[test]
@@ -624,5 +626,38 @@ mod tests {
         assert_eq!(s.run(&start, &[project[0], project[1], project[2], ("ANTIGRAVITY_AGENT", "1")]), "");
         assert_eq!(s.run(&payload("SessionStart", CONV, r#""lastUserInput":"","#), &project), "");
         assert_eq!(s.run(&start, &[project[0], (crate::app_env!("TAB_AGENT"), "gemini"), project[2]]), "");
+    }
+
+    /// A sibling tab's message leaves an empty `.mail` marker: the next model
+    /// call of the tab's own conversation (tabs lane held) gets the one fixed
+    /// notice and the marker is spent.
+    #[cfg(unix)]
+    #[test]
+    fn a_model_call_carries_the_fixed_mail_notice_once_and_spends_the_marker() {
+        let s = Script::new();
+        let plain = tab();
+        let lane = [plain[0], plain[1], (crate::services::root_mcp::TABS_URL_ENV, "http://127.0.0.1:1/mcp/tabs")];
+        let marker = s.live.join(format!("{UID}{}", crate::services::agent_turn::MAIL_SUFFIX));
+        let call = payload("PreInvocation", CONV, PROMPT);
+        std::fs::create_dir_all(&s.live).unwrap();
+        assert_eq!(s.run(&call, &lane), "", "no marker, no output");
+        std::fs::write(&marker, b"").unwrap();
+        // Not without the lane, not a subagent's call, not the turn's end.
+        assert_eq!(s.run(&call, &plain), "");
+        assert_eq!(s.run(&payload("PreInvocation", CONV, r#""lastUserInput":"","#), &lane), "");
+        assert_eq!(s.run(&payload("Stop", CONV, PROMPT), &lane), "");
+        assert!(marker.is_file());
+        assert_eq!(s.run(&call, &lane), format!("{}\n", mail_output()));
+        assert!(!marker.exists());
+        assert_eq!(s.run(&call, &lane), "");
+        assert_eq!(s.turn().as_deref(), Some("working"));
+        let v: Value = serde_json::from_str(&mail_output()).unwrap();
+        assert_eq!(v["injectSteps"][0]["systemMessage"]["systemMessage"], crate::services::tabs_mcp::NOTICE);
+        // A link at the marker's name is never followed or spent.
+        let target = s.live.join("users-file");
+        std::fs::write(&target, "keep").unwrap();
+        std::os::unix::fs::symlink(&target, &marker).unwrap();
+        assert_eq!(s.run(&call, &lane), "");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
     }
 }

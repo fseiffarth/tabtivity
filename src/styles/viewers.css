@@ -7188,6 +7188,13 @@ select.file-viewer-run-args-input {
   overflow: hidden;
 }
 
+/* The browser client presents over the app's own page. */
+.pdf-present-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100000;
+}
+
 /* Only while actually fullscreen: a window the WM dropped back out of (a display
    unplugged mid-talk) still needs a pointer to be draggable at all. */
 .pdf-present.is-fullscreen {

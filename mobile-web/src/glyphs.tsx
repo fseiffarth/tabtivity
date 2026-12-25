@@ -1,5 +1,6 @@
 import type { ComponentType } from "react";
-import { CalendarIcon, CheckboxIcon, FolderIcon, MailIcon, type IconProps } from "../../src/components/common/icons/Icon";
+import { CalendarIcon, CheckboxIcon, FolderIcon, GridIcon, MailIcon, PersonIcon, TrayIcon, type IconProps } from "../../src/components/common/icons/Icon";
+import type { HomePart } from "./homeParts";
 
 /** The chrome glyphs the phone used to spell as text, drawn from the desktop's
  * icon set so they weigh the same on every phone. Text stays only inside
@@ -23,4 +24,12 @@ export const SECTION_ICON: Record<"projects" | "todo" | "calendar" | "mail", Com
   todo: CheckboxIcon,
   calendar: CalendarIcon,
   mail: MailIcon,
+};
+
+/** The four sections of Lantern's bar (`homeParts.ts`). */
+export const PART_ICON: Record<HomePart, ComponentType<IconProps>> = {
+  inbox: TrayIcon,
+  projects: FolderIcon,
+  tools: GridIcon,
+  you: PersonIcon,
 };

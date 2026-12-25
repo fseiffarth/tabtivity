@@ -8,7 +8,7 @@ probe always loads what the app writes today) in a scratch home, and plays
 two tabs of one folder: each takes a prompt, is relaunched on the session its
 record names and must come back in its own; then a `muse exec` run from a
 tab's `!` shell escape, a tab of another CLI, a `/clear` and a launch with no
-prompt. Also the turn record (`<uid>.turn`: done after a turn, untouched by
+prompt, and a `/rewind`, whose branch is a new session. Also the turn record (`<uid>.turn`: done after a turn, untouched by
 the nested run) and the send hint (tab A is a project tab: its session log
 must hold the hint as context, tab B's must not). The label, when it is a
 version, picks the events registered (`hook::events_for`). Prints PASS/FAIL
@@ -140,6 +140,14 @@ check("a launch with no prompt records nothing", record("D") is None)
 launch("A", ["resume", a or "-"], ["/clear", "sleep:2", "alpha after clear"], name="A-clear")
 after = record("A")
 check("a /clear's new session is the tab's at its first prompt", bool(after and after != a and re.fullmatch(r"[0-9a-f-]{36}", after)), f"A={after}")
+
+# `/rewind`, its newest prompt, its question; the prompt back in the box is sent
+# again with what is typed on.
+launch("B", ["resume", b or "-"], ["beta two", "sleep:1", "/rewind", "", "", " edited"], name="B-rewind")
+branch = record("B")
+check("a /rewind's branch is the tab's at its first prompt", bool(branch and branch != b), f"B={branch}")
+screen = launch("B", ["resume", branch or "-"], ["sleep:1"], name="B-branch")
+check("tab B comes back in the branch", "beta two edited" in screen and "beta one" in screen)
 
 print(f"\n{sum(ok for _, ok in results)}/{len(results)} passed; home {home}")
 sys.exit(0 if all(ok for _, ok in results) else 1)

@@ -112,25 +112,30 @@ def read(label):
     return out
 
 
-reads = {label: read(label) for label in sys.argv[1:]}
-for label, r in reads.items():
-    print(f"== {label}")
-    for cid, chat in r["chats"].items():
-        print(" ", cid, chat if isinstance(chat, str) else chat["workspace"])
-        if isinstance(chat, dict):
-            print(f"    model {chat['model']}")
-            for kind, status, text, at in chat["turns"]:
-                tag = "prompt" if kind == USER else "answer"
-                print(f"    {tag:6} status={status} {at:7} {text!r}" + ("" if status == DONE and text else "  <- not read"))
-if len(reads) > 1:
-    base = next(iter(reads.values()))
+def main():
+    reads = {label: read(label) for label in sys.argv[1:]}
     for label, r in reads.items():
-        for db in ("summaries", "steps"):
-            if r[db] != base[db]:
-                print(f"schema of {db} differs in {label}:")
-                for sql in sorted(set(base[db] or []) - set(r[db] or [])):
-                    print("  -", " ".join(sql.split())[:160])
-                for sql in sorted(set(r[db] or []) - set(base[db] or [])):
-                    print("  +", " ".join(sql.split())[:160])
-    print("schemas", "identical" if all(r["summaries"] == base["summaries"] and r["steps"] == base["steps"]
-                                        for r in reads.values()) else "DIFFER")
+        print(f"== {label}")
+        for cid, chat in r["chats"].items():
+            print(" ", cid, chat if isinstance(chat, str) else chat["workspace"])
+            if isinstance(chat, dict):
+                print(f"    model {chat['model']}")
+                for kind, status, text, at in chat["turns"]:
+                    tag = "prompt" if kind == USER else "answer"
+                    print(f"    {tag:6} status={status} {at:7} {text!r}" + ("" if status == DONE and text else "  <- not read"))
+    if len(reads) > 1:
+        base = next(iter(reads.values()))
+        for label, r in reads.items():
+            for db in ("summaries", "steps"):
+                if r[db] != base[db]:
+                    print(f"schema of {db} differs in {label}:")
+                    for sql in sorted(set(base[db] or []) - set(r[db] or [])):
+                        print("  -", " ".join(sql.split())[:160])
+                    for sql in sorted(set(r[db] or []) - set(base[db] or [])):
+                        print("  +", " ".join(sql.split())[:160])
+        print("schemas", "identical" if all(r["summaries"] == base["summaries"] and r["steps"] == base["steps"]
+                                            for r in reads.values()) else "DIFFER")
+
+
+if __name__ == "__main__":
+    main()

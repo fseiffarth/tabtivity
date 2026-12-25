@@ -52,6 +52,7 @@ import { usePoll } from "../../lib/usePoll";
 import { isHpcHost } from "../../lib/remote/hpc/hpcHost";
 import { CloseIcon } from "../common/icons/Icon";
 import { TagChipsField } from "./CategoryEditor";
+import { isServerClient } from "../../lib/transport/linkState";
 
 /** OS-appropriate command to install git, used by the one-click "Install git"
  *  prompt shown when creating/importing a git-backed project on a machine with
@@ -94,7 +95,6 @@ const CONFLICT_KEY = {
   mirror: "projectDialog.conflictMirror",
   "remote-path": "projectDialog.conflictRemotePath",
 } as const;
-
 export function ProjectDialog({
   kind,
   initialImportSource = "folder",
@@ -451,7 +451,7 @@ export function ProjectDialog({
   // The backend covers a project on this machine, contained or not
   // (`agent_privacy::check_enable` refuses a remote or VM project): a container
   // project's local-model tabs run host-bound, in the agent sandbox.
-  const localOnlyOffered = !isRemoteProject && tier !== "vm";
+  const localOnlyOffered = !isRemoteProject && tier !== "vm" && !isServerClient(); // D4: no setter in a browser
   const localOnly = localOnlyOffered && localModelsOnly;
   // A git repo is created LOCALLY even for a remote (SSH) project — the local
   // mirror scaffolds with `git init` the same way a local project does — so this

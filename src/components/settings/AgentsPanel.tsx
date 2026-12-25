@@ -473,7 +473,7 @@ export function AgentsPanel({
       </>
     ) : null;
     const updateButton =
-      !adminInstalls && update?.latest && (hasUpdate || unreadUpdate) ? (
+      !adminInstalls && a.install_cmd !== "" && update?.latest && (hasUpdate || unreadUpdate) ? (
         <button
           type="button"
           className="settings-btn sm primary"
@@ -768,15 +768,18 @@ export function AgentsPanel({
             {!adminInstalls && (
               <>
                 <span className="agents-spacer" />
-                <button
-                  type="button"
-                  className="settings-btn sm"
-                  disabled={busy}
-                  title={t("agents.reinstallTitle")}
-                  onClick={() => void reinstallAgent(a.id)}
-                >
-                  {removing === a.id ? t("agents.reinstalling") : t("agents.reinstall")}
-                </button>
+                {/* With no installer here, a reinstall would only remove. */}
+                {a.install_cmd !== "" && (
+                  <button
+                    type="button"
+                    className="settings-btn sm"
+                    disabled={busy}
+                    title={t("agents.reinstallTitle")}
+                    onClick={() => void reinstallAgent(a.id)}
+                  >
+                    {removing === a.id ? t("agents.reinstalling") : t("agents.reinstall")}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="settings-btn sm danger"
@@ -792,8 +795,8 @@ export function AgentsPanel({
         )}
         {/* Auto-install runs the official installer via `sh` on Linux/macOS and
             via PowerShell/cmd on Windows. It is only hidden when this platform
-            has no one-line installer at all (install_cmd empty — Windows-only
-            case, see AgentInfo); the docs-link fallback below covers that. */}
+            has no one-line installer at all (install_cmd empty, see
+            AgentInfo); the docs-link fallback below covers that. */}
         {!a.installed && !adminInstalls && a.install_cmd !== "" && (
           <div className="agents-actions">
             <button
@@ -978,7 +981,7 @@ export function AgentsPanel({
         .filter((a) => {
           const update = updates[a.id];
           const current = versions[a.id]?.version ?? update?.current ?? null;
-          return !!(update?.updateAvailable && current && update.latest);
+          return !!(a.install_cmd !== "" && update?.updateAvailable && current && update.latest);
         })
         .map((a) => a.id);
   const anyInstallBusy = installing !== null || removing !== null;

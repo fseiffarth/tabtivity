@@ -245,7 +245,7 @@ pub fn launch_line(agent: &str, model: &str, runtime_id: &str) -> Result<LocalLa
 }
 
 /// The refusal for Mistral (vibe) on a model the runtime says has no tools: Vibe
-/// sends its own tools whatever its config says (3.1.5 to 3.2.7: `enabled_tools`
+/// sends its own tools whatever its config says (3.1.5 to 3.2.9: `enabled_tools`
 /// only denies their calls), so the first request would fail. A runtime that
 /// cannot say (`None`: a generic server) is not second-guessed.
 fn refuse_vibe_without_tools(tools: Option<bool>, model: &str) -> Result<(), String> {

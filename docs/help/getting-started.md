@@ -55,13 +55,29 @@ is the shortest path from a fresh install to a working agent tab.
 ## Learning more inside Tabtivity
 
 - **How to start** — the first-run introduction; reopen it from the Settings
-  menu (gear) or Settings → General → Hints & onboarding. Its second page,
-  "What do you want to do?", takes several answers (code with AI agents, run
-  AI privately, write documents, work on servers, isolate projects, organize
-  your day, continue on your phone, or just look around). The answers decide
-  which setup pages follow and which lessons the "For you" page suggests;
-  picking nothing gives the full tour. The answers are remembered — change
-  them any time from the last page's "Change my answers".
+  menu (gear) or Settings → General → Hints & onboarding. It asks a few
+  questions and prepares the app from the answers, page by page:
+  - **Language & look** — the interface language (a fresh install starts in
+    your computer's language when Tabtivity speaks it) and the theme. Both
+    apply at once.
+  - **Welcome** — what Tabtivity is and the basics of the window.
+  - **Already on this computer** — only on a fresh install that found agent
+    logins or settings here: choose what to bring along.
+  - **Your agents** — tick the agents you already have a plan or login for.
+    They are offered on the `+` menu and get their own install and sign-in
+    steps on the Agent CLIs page.
+  - **Your goals** — "What do you want to do?" takes several answers (code
+    with AI agents, run AI privately, write documents, work on servers,
+    isolate projects, organize your day, continue on your phone, or just look
+    around). They decide which setup pages follow and which lessons the "For
+    you" page suggests; picking nothing gives the full tour.
+  - **Your tools** — switch the VPN control, the SSH machines list and the
+    hints on or off.
+  - Then the setup pages your answers need (Projects, Agent CLIs, Local
+    models), For you, Ask Tabtivity and What next.
+
+  The answers are remembered: go back to any page to change them, or use
+  "Change my answers" on the last page for the goals.
 - **Take a tour / Advanced tour** — guided highlights of the window; the
   advanced tour covers remote hosts, VPN, containers, VMs and the phone.
 - **Lessons** — narrated step-by-step walkthroughs, one per task (add a

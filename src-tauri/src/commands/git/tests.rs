@@ -184,12 +184,13 @@ fn hardened_git_args_pins_config_ahead_of_the_subcommand() {
         ]
     );
     // Then the output-shape pins, each as its own `-c` pair.
-    let output = 6 + OUTPUT_CONFIG.len() * 2;
+    let hardened = HARDENED_CONFIG.len() * 2;
+    let output = hardened + OUTPUT_CONFIG.len() * 2;
     let pairs: Vec<String> = OUTPUT_CONFIG.iter().flat_map(|kv| ["-c".to_string(), kv.to_string()]).collect();
-    assert_eq!(&args[6..output], &pairs[..]);
+    assert_eq!(&args[hardened..output], &pairs[..]);
     // Hooks off by default (#862): a read can fire `post-index-change`.
     assert_eq!(&args[output..output + 2], &["-c", "core.hooksPath="]);
-    assert_eq!(&args[output + 2..], &["status", "--porcelain"]);
+    assert_eq!(&args[output + 2..], &["status", "--ignore-submodules=dirty", "--porcelain"]);
     // A subcommand that takes no diff-driver flags gets none.
     assert!(!args.iter().any(|a| a == "--no-ext-diff"));
 }
@@ -206,7 +207,13 @@ fn hardened_git_args_adds_diff_driver_flags_after_the_subcommand_only() {
         assert_eq!(args[at + 2], "--no-textconv");
         // Everything the caller passed keeps its order behind them — the
         // pathspec separator must not end up before the flags.
-        assert_eq!(&args[at + 3..], &["--", "a file.txt"]);
+        let rest = if *sub == "diff" {
+            assert_eq!(args[at + 3], "--ignore-submodules=dirty");
+            at + 4
+        } else {
+            at + 3
+        };
+        assert_eq!(&args[rest..], &["--", "a file.txt"]);
     }
     // Owned args (the `Vec<String>` call sites) go through the same builder.
     let owned = vec!["log".to_string(), "--numstat".to_string()];
@@ -1270,8 +1277,8 @@ fn a_worktree_verb_pins_hooks_off_and_keeps_its_subcommand() {
     let diff = hardened_git_args(&["-c", "user.name=T", "diff", "HEAD"]);
     assert!(diff.contains(&"--no-ext-diff".to_string()));
     assert_eq!(
-        diff[diff.len() - 4..],
-        ["diff", "--no-ext-diff", "--no-textconv", "HEAD"]
+        diff[diff.len() - 5..],
+        ["diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "HEAD"]
     );
 }
 
@@ -1283,7 +1290,8 @@ fn the_remote_worktree_command_is_quoted_argument_by_argument() {
     use crate::services::ssh_exec::remote_git_command;
     let args = hardened_git_args(&["worktree", "add", concat!("/s/p/.", crate::app_slug!(), "/worktrees/a b"), "feat"]);
     let cmd = remote_git_command("/scratch/proj", &args);
-    let output: String = OUTPUT_CONFIG.iter().map(|kv| format!(" '-c' '{kv}'")).collect();
+    let output: String =
+        HARDENED_CONFIG[3..].iter().chain(OUTPUT_CONFIG).map(|kv| format!(" '-c' '{kv}'")).collect();
     assert_eq!(
         cmd,
         format!(
@@ -1983,7 +1991,8 @@ fn the_common_dir_pin_spares_linked_worktrees() {
             .and_then(|(_, v)| v.map(PathBuf::from))
     };
     let tmp = tempfile::tempdir().expect("tempdir");
-    let main = tmp.path().join("main");
+    // Physical, as git and the pin spell it (macOS' temp folder is a link).
+    let main = tmp.path().canonicalize().expect("canonicalize").join("main");
     fs::create_dir(&main).expect("mkdir");
     init_repo(&main);
     fs::write(main.join("f.txt"), "a\n").expect("write");
@@ -2242,8 +2251,7 @@ fn a_fifo_ignore_file_makes_the_status_polls_fail_fast_not_hang() {
 /// project's repo; each site carries the same reason as a comment.
 const BARE_GIT_ALLOWED: &[(&str, &str, &str)] = &[
     ("services/git/git_hardened.rs", "git_command", "the hardened builder itself"),
-    ("services/git/git_hardened.rs", "surviving_denylisted_key", "`config --file` on one file, no repo"),
-    ("services/git/git_hardened.rs", "sanitize_git_config_file", "`config --file` on one file, no repo"),
+    ("services/git/git_hardened/config_strip.rs", "git_config_file", "`config --file` on one file, no repo"),
     ("services/git/git_bounded.rs", "list_path_values", "`config --file` on one file, no repo"),
     ("services/git/git_hardened.rs", "git_available_blocking", "`--version`, no repo"),
     ("services/git/git_hardened.rs", "local_git_version_blocking", "`--version`, no repo"),

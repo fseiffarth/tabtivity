@@ -6,7 +6,7 @@
  * without leaving the project. It used to switch the whole window to the root
  * scope instead.
  */
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
@@ -23,6 +23,7 @@ import { useSettingsStore } from "../../stores/settings";
 import { useTabsStore } from "../../stores/tabs";
 import type { Settings } from "../../types";
 import { BRAND } from "../../lib/brand";
+import { tailscaleInstall } from "../../lib/installCommand";
 
 describe("Mobile settings — Set up Tailscale Serve in terminal", () => {
   beforeEach(() => {
@@ -71,6 +72,27 @@ describe("Mobile settings — Set up Tailscale Serve in terminal", () => {
     expect(useRootOverlayStore.getState().open).toBe(true);
     // The panel stays where it is — the console is the window onto the install.
     expect(useTabsStore.getState().scope).toBe("project:p1");
+  });
+
+  it("installs a missing Tailscale without asking first", async () => {
+    const user = userEvent.setup();
+    render(<MobileSettings />);
+    await user.click(await screen.findByRole("button", { name: "Install Tailscale" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const rootTabs = useTabsStore.getState().tabsByScope.root ?? [];
+    expect(rootTabs).toHaveLength(1);
+    expect(rootTabs[0].initialInput).toBe(tailscaleInstall().command);
+  });
+
+  it("offers no install where Tailscale is present", async () => {
+    vi.mocked(invoke).mockImplementation((command: string) => {
+      if (command === "mobile_tailscale_serve_status") return Promise.resolve({ installed: true });
+      if (command === "mobile_admin") return Promise.resolve({ status: "devices", devices: [] });
+      return Promise.resolve(undefined);
+    });
+    render(<MobileSettings />);
+    await act(async () => {});
+    expect(screen.queryByRole("button", { name: "Install Tailscale" })).toBeNull();
   });
 
   it("does nothing when the confirmation is declined", async () => {

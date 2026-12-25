@@ -8,6 +8,7 @@ import { disabledViewers } from "../../lib/viewers/fileUtils";
 import { useSettingsStore } from "../../stores/settings";
 import { UntestedTag } from "../common/UntestedTag";
 import { formatAgo } from "./cockpitFormat";
+import { isServerClient } from "../../lib/transport/linkState";
 
 const NOTE: Record<Exclude<ResultOutcome, "opened">, TranslationKey> = {
   unavailable: "cockpit.notes.resultUnavailable",
@@ -40,7 +41,7 @@ export function CockpitResults({ row, now }: { row: RosterRow; now: number }) {
   return (
     <details className="cockpit-detail-fold cockpit-agent-note cockpit-agent-results" open>
       <summary>
-        {t("cockpit.notes.results")} <UntestedTag id="cockpit.mcp.results" />
+        {t("cockpit.notes.results")} <UntestedTag id="cockpit.mcp.results" /> {isServerClient() && <UntestedTag id="server.cockpit" />}
       </summary>
       <p className="cockpit-meta">{t("cockpit.notes.resultsMeta", { ago: formatAgo(list.setAt, now) })}</p>
       <ul className="cockpit-result-list">

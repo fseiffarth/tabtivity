@@ -6,7 +6,7 @@
  * waits for the desktop and then for the catalog to list the new row — and at
  * the default the phone gave up first and said "Your desktop didn't answer"
  * about an action that then completed. Each such route has a named deadline
- * in `api.ts`; this reads the Rust budgets and holds the deadlines above them,
+ * in `api/`; this reads the Rust budgets and holds the deadlines above them,
  * so changing one side without the other fails here.
  */
 // @ts-expect-error node:fs has no type declarations in this project (no @types/node)
@@ -37,6 +37,8 @@ import { BRAND } from "../../lib/brand";
 const read = (path: string): string => readFileSync(path, "utf8");
 const PROTOCOL = read("src-tauri/src/services/mobile_control/protocol.rs");
 const HOST = read("src-tauri/src/services/mobile_control/host.rs");
+const HOST_CREATE = read("src-tauri/src/services/mobile_control/host/create.rs");
+const HOST_PROJECTS = read("src-tauri/src/services/mobile_control/host/projects.rs");
 const ADMIN = read("src-tauri/src/services/mobile_control/admin.rs");
 const SIGN_IN = read("src-tauri/src/services/mobile_control/sign_in.rs");
 
@@ -69,7 +71,7 @@ function connectTimeout(): number {
 
 /** Seconds the sidecar may poll its catalog for a tab the desktop created. */
 function createPoll(): number {
-  const body = between(HOST, "async fn created_through_desktop(", "launch_pending");
+  const body = between(HOST_CREATE, "async fn created_through_desktop(", "launch_pending");
   const rounds = /for _ in 0\.\.(\d+)/.exec(body);
   const pause = /Duration::from_millis\((\d+)\)/.exec(body);
   if (!rounds || !pause) throw new Error("created_through_desktop no longer polls the way this test reads");
@@ -79,9 +81,9 @@ function createPoll(): number {
 /** Seconds the sidecar may poll for a tab the window started on a remote
  * host (`answer_created_on_host`), which waits for the host's tmux too. */
 function hostCreatePoll(): number {
-  const rounds = /const HOST_CREATED_POLLS: u32 = (\d+);/.exec(HOST);
-  const pause = /const HOST_CREATED_PAUSE_MS: u64 = (\d+);/.exec(HOST);
-  if (!rounds || !pause) throw new Error("host.rs no longer defines the host create poll");
+  const rounds = /const HOST_CREATED_POLLS: u32 = (\d+);/.exec(HOST_CREATE);
+  const pause = /const HOST_CREATED_PAUSE_MS: u64 = (\d+);/.exec(HOST_CREATE);
+  if (!rounds || !pause) throw new Error("host/create.rs no longer defines the host create poll");
   return (Number(rounds[1]) * Number(pause[1])) / 1000;
 }
 
@@ -189,7 +191,7 @@ describe(`${BRAND.display} Mobile request deadlines`, () => {
   it("gives every activate the create's deadline: with no window it may launch a Tabby chat", async () => {
     // `activate_project`'s no-window arm runs `headless::start_chat`, the
     // launch a create runs; the default 10 s gave up while it was coming up.
-    expect(between(HOST, "async fn activate_project(", "async fn todo(")).toContain("headless::start_chat(");
+    expect(between(HOST_PROJECTS, "async fn activate_project(", "\n}\n")).toContain("headless::start_chat(");
     expect(ACTIVATE_TIMEOUT).toBe(TAB_CREATE_TIMEOUT);
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ status: "activated" }), { status: 200 })));
     const armed = vi.spyOn(AbortSignal, "timeout");
@@ -203,13 +205,13 @@ describe(`${BRAND.display} Mobile request deadlines`, () => {
   });
 
   it("answers the assistant's launch options inside the phone's default deadline", () => {
-    const api = read("mobile-web/src/api.ts");
+    const api = read("mobile-web/src/api/core.ts");
     const phone = /const REQUEST_TIMEOUT = (\d+)_?(\d*);/.exec(api);
     const host = /const ASSISTANT_OPTIONS_DEADLINE: std::time::Duration = std::time::Duration::from_secs\((\d+)\);/.exec(HOST);
     expect(phone).not.toBeNull();
     expect(host).not.toBeNull();
     expect(Number(host![1]) * 1000).toBeLessThan(Number(`${phone![1]}${phone![2]}`));
-    expect(between(HOST, "async fn launch_options(", "async fn activate_project(")).toContain("tokio::time::timeout(ASSISTANT_OPTIONS_DEADLINE");
+    expect(between(HOST_PROJECTS, "async fn launch_options(", "async fn activate_project(")).toContain("tokio::time::timeout(ASSISTANT_OPTIONS_DEADLINE");
   });
 
   it("outwaits a remote host's search, whose walk the sidecar bounds", () => {

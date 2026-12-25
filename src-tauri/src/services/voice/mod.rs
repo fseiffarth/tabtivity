@@ -87,11 +87,25 @@ pub enum VoiceError {
     NotActive,
     /// No OS voice to read aloud with (no speech-dispatcher answers on Linux).
     NoSpeechServer,
+    /// macOS's own speech would not start.
+    NoMacVoice,
+    /// Windows' own speech would not start.
+    NoWindowsVoice,
     /// The OS voice failed or stopped answering.
     SpeechFailed,
 }
 
 impl VoiceError {
+    /// The "no OS voice" answer on `os`: each names a different remedy.
+    pub fn no_os_voice(os: crate::paths::OsKind) -> Self {
+        use crate::paths::OsKind;
+        match os {
+            OsKind::Macos => Self::NoMacVoice,
+            OsKind::Windows => Self::NoWindowsVoice,
+            OsKind::Unix => Self::NoSpeechServer,
+        }
+    }
+
     pub fn code(self) -> &'static str {
         match self {
             Self::NotBuilt => "not-built",
@@ -107,6 +121,8 @@ impl VoiceError {
             Self::ModelFailed => "model-failed",
             Self::NotActive => "not-active",
             Self::NoSpeechServer => "no-speech-server",
+            Self::NoMacVoice => "no-mac-voice",
+            Self::NoWindowsVoice => "no-windows-voice",
             Self::SpeechFailed => "speech-failed",
         }
     }
@@ -549,10 +565,20 @@ mod tests {
             VoiceError::ModelFailed,
             VoiceError::NotActive,
             VoiceError::NoSpeechServer,
+            VoiceError::NoMacVoice,
+            VoiceError::NoWindowsVoice,
             VoiceError::SpeechFailed,
         ] {
             assert_eq!(serde_json::to_value(e).unwrap(), serde_json::json!(e.code()));
         }
+    }
+
+    #[test]
+    fn a_missing_os_voice_is_named_per_system() {
+        use crate::paths::OsKind;
+        assert_eq!(VoiceError::no_os_voice(OsKind::Unix), VoiceError::NoSpeechServer);
+        assert_eq!(VoiceError::no_os_voice(OsKind::Macos), VoiceError::NoMacVoice);
+        assert_eq!(VoiceError::no_os_voice(OsKind::Windows), VoiceError::NoWindowsVoice);
     }
 
     #[test]

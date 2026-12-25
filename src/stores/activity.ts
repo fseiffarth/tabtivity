@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
 import { looksLikeColdResumeDialogStripped, looksLikeDecisionPromptStripped, stripAnsi } from "../lib/agents/prompt/prompt";
+import { BRAILLE_CELLS, paintsOnlySnow } from "../lib/terminal/idleAnimation";
 import { METRIC, agentPromptLeaf } from "../lib/usageMetrics";
 import { splitPtyId } from "../lib/terminal/ptyId";
 import { allGroups, isPtyTabKind, useTabsStore } from "./tabs";
@@ -401,17 +402,6 @@ const PTY_MAPS: Record<string, unknown>[] = [
   repaintAtByPty,
 ];
 
-/// Braille pattern cells (U+2800–U+28FF), which an agent TUI paints as
-/// decoration, never as content. Codex 0.154 fills the empty rows around its
-/// composer with a drifting field of them — ~1.2 KB of visible cells every
-/// 150ms, for as long as it sits idle, once the terminal answers its
-/// background-colour query (xterm.js does). Counted as text, that animation
-/// kept a commanded Codex tab "working" forever after its turn ended, and
-/// pushed the prompt it was waiting on out of the tail. The cost is a TUI whose
-/// ONLY sign of life is a lone braille spinner cell; every agent Tabtivity knows
-/// repaints a status word or a timer beside its spinner.
-const BRAILLE_CELLS = /[\u2800-\u28ff]/g;
-
 /// Which PTY ids belong to agent tabs, rebuilt from the tabs store whenever
 /// its `tabsByScope` is replaced (an identity check per chunk, a walk per
 /// tab-list change). Only an agent tab's tail is ever read (`attentionFor`,
@@ -446,8 +436,11 @@ function isAgentPty(ptyId: string): boolean {
  *  safe to call often. Asks for a recompute (trailing, coalesced) rather than
  *  leaving it to a clock: see `scheduleRecompute`. */
 export function notePtyOutput(ptyId: string, data = "") {
+  // Not even paint: a turn that ended with no Stop is noticed by its silence
+  // (`HOOK_WORK_SILENCE_MS`), which the snow would fill.
+  if (data && isAgentPty(ptyId) && paintsOnlySnow(data)) return;
   const now = Date.now();
-  // Every frame is paint, whatever it says.
+  // Every other frame is paint, whatever it says.
   lastRawByPty[ptyId] = now;
   scheduleRecompute();
   if (!isAgentPty(ptyId)) {

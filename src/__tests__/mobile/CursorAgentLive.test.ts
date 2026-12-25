@@ -325,7 +325,7 @@ describe("Cursor's gates", () => {
       agent: "cursor-agent", label: "Cursor", version, state: "moved" as const, dismissed: false,
       stale: [{ version: "2026.09.28-64d2043", surface: "tui", direction: "newer" as const }],
     });
-    expect(newerNotice(report("2026.12.15-99da7c2"))).toBeNull();
-    expect(newerNotice(report("2026.12.16-aaaaaaa"))).not.toBeNull();
+    expect(newerNotice(report("2026.12.23-045d656"))).toBeNull();
+    expect(newerNotice(report("2026.12.24-aaaaaaa"))).not.toBeNull();
   });
 });

@@ -122,6 +122,23 @@ describe("a sign-in link the CLI keeps to the desktop", () => {
     expect(readHiddenSignIn(rows(...VIBE_SHORT), "agent")).toBeNull();
   });
 
+  // Vibe 3.2.9 at 42x24 (`scripts/verify-cli/vibe/sign_in.py`): the screen cuts the hint before
+  // its "(press c)"; `c` copies the link and prints it on screen.
+  it("still knows Vibe 3.2.9's copy key where its hint is cut off", () => {
+    const screen = [
+      "  Launch browser",
+      "  Your browser should open automatically",
+      "  │   Open browser                       │",
+      "  │   Browser opened                     │",
+      "> │   Complete sign-in                   │",
+      "  │   Waiting for authentication...      │",
+      "  │   Vibe will start automatically      │",
+      "  If your browser did not open, copy this",
+      "     m enter API key manually  Esc back",
+    ];
+    expect(readHiddenSignIn(rows(...screen), "vibe")).toEqual({ key: "c" });
+  });
+
   it("lets go once the CLI says it is signed in, and ignores a screen with no browser", () => {
     expect(readHiddenSignIn(rows(...VIBE_SHORT, "Signed in successfully."), "vibe")).toBeNull();
     expect(readHiddenSignIn(rows("Copy this URL (press c)."), "vibe")).toBeNull();

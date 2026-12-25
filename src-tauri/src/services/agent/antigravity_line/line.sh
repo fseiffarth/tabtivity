@@ -18,6 +18,7 @@
 # (set at the spawn), ANTIGRAVITY_AGENT marks an `agy -p` the agent started,
 # and the payload's conversation must be the one the hook recorded for the tab.
 dir=@LIVE_DIR@
+@LIVE_SLICE@
 [ "${@ENV@TAB_AGENT-}" = agy ] || exit 0
 [ -z "${ANTIGRAVITY_AGENT-}" ] || exit 0
 uid=${@ENV@TAB_UID-}

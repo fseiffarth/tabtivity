@@ -30,8 +30,8 @@ Settings → Agents → Manage CLIs (see `agent-clis`).
 In Classic and Lantern alike, the **Focus pane** button (four corners pointing
 out) beside the file viewer button on a main window tab bar lets that pane take
 the whole workspace: its tabs and the project header stay visible while the
-other panes and the side panel hide; in Lantern the Quay row
-stays too, as it belongs to the window. While a pane is focused its frame turns
+other panes and the side panel hide; in Lantern the top bar and its
+"need you" button stay. While a pane is focused its frame turns
 the accent colour and its tab bar shows how many panes are hidden and a
 **Restore · Esc** chip. Click the chip or press **Escape** outside an editor or
 dialog to get the same layout back. Switching projects or moving to a different
@@ -146,6 +146,13 @@ limits and context left in the line below it. For Claude, context left is the
 share of the model's whole window; Claude may compact the conversation sooner,
 and a status line of your own can show that nearer mark. Under each answer, the first
 button copies it and **→** continues from it in a new chat.
+
+The coloured marks beside the right scrollbar show where files and links
+appear in the loaded chat. Click a mark to see nearby edits, reads, file
+mentions, attachments, sent files and links. Click a row to jump to its
+message or work card. **Diff** shows a recorded edit. The **→** button opens
+an available file or asks you to confirm a web address. Use **Show earlier
+turns** to bring older events into the strip.
 
 On a wide pane, **In this chat** stands at the right: your prompts in order,
 the one you are reading opened onto the headings of its answer, then its

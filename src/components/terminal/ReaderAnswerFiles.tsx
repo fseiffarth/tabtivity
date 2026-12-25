@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useMemo } from "react";
 
 import type { OutboxFile } from "../../../mobile-web/src/api";
 import { InboxAlbum, type InboxSource } from "../../../mobile-web/src/components/InboxPreview";
+import { blockPreviews, type WorkBlock } from "../../../mobile-web/src/terminal/workSteps";
 import { findPathCandidates } from "../../lib/terminal/pathLinks";
 import { internalViewerFor, type FileEntry, type InternalViewer } from "../../lib/viewers/fileUtils";
 import { UntestedTag } from "../common/UntestedTag";
@@ -123,6 +124,23 @@ export function ReaderAnswerAlbum({ text }: { text: string }) {
   const shown = useContext(ReaderAnswerFilesContext);
   const leaves = useMemo(() => shown?.leaves(text) ?? [], [shown, text]);
   if (!shown || leaves.length === 0) return null;
+  return <Album shown={shown} leaves={leaves} />;
+}
+
+/** What the words inside a work block name, under its card: the card folds,
+ * the pictures stay (`blockPreviews`). */
+export function ReaderWorkAlbums({ block }: { block: WorkBlock }) {
+  const shown = useContext(ReaderAnswerFilesContext);
+  const albums = useMemo(() => (shown ? blockPreviews(block, shown.leaves) : []), [shown, block]);
+  if (!shown || albums.length === 0) return null;
+  return (
+    <div className="terminal-reader-turn agent">
+      {albums.map(({ key, leaves }) => <Album key={key} shown={shown} leaves={leaves} />)}
+    </div>
+  );
+}
+
+function Album({ shown, leaves }: { shown: ReaderAnswerFiles; leaves: readonly string[] }) {
   return (
     <InboxAlbum
       source={shown.source}

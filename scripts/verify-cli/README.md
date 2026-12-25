@@ -58,7 +58,9 @@ gives its usage.
   PowerShell twin's `[regex]::Match` reads). `meta.py <label>…` lists the transcript record types and
   permission modes. `esc_early.py <label> <bin> [queued|alone|pull]` holds a
   turn unanswered with a sleeping hook and presses Esc (or ↑) on it, for
-  where the prompt goes. `send_now.py <label> <bin>
+  where the prompt goes. `esc_picker.py <label> <bin> <port> [open|picked|late]`
+  (offline) lands an Esc on the `/model` picker, or just after it closed, while
+  a turn is unanswered. `send_now.py <label> <bin>
   early|tool|typed|stream esc|chord|chord1` lands Esc or Claude's Ctrl+X
   Ctrl+S on a held, tool-running, typed or streaming turn, for whether the
   queue goes at once and what the turn keeps (Send now). The login home's
@@ -146,6 +148,13 @@ gives its usage.
   pane` line), `closed` the restart baseline, `memory` a MEMORY.md over 200 lines, `effort` the
   footer on `claude-opus-5-6`/`5-5` with Shift+Up/Down; `result.txt` says whether a first prompt
   still reached the stub.
+  `rewind.py <label> <bin> <port> [case…]` (no login, stub model) runs the app's own way back to an
+  earlier prompt (`rewind_walk.mjs` around `rewind/claude.ts`) on `/rewind` in both renderers at
+  120, 60 and 42 columns and in the odd cases, and checks that the agent's file stays, that the box
+  is left empty and that one session file holds it all.
+  `round.py <old> <old-bin> <new> <new-bin> <port>` runs all of these that need no login on both
+  binaries at once (about four minutes, `VERIFY_OUT` outside the repo), compares the masked logs
+  and lays the frames out for the replay. Start a round here.
 - **Hook delivery** (`inject.py` in `claude/`, `codex/`, `copilot/`): `inject.py <label>
   <bin> <port> [case…]` registers a hook that prints `STUBMARK-<WORD>`, runs a `-p`/`exec` turn
   that calls one tool (`STUB:CALL`) against the stub and prints, per model request, the markers it
@@ -153,7 +162,7 @@ gives its usage.
   (post-tool event), one in the first request beside the prompt (prompt event). Cases: the post-tool
   hook printing JSON `additionalContext` or a bare word, the prompt hook likewise. No login, no
   paid turn. It is the evidence for the tab-messages hint (`docs/third_party_update_checklist.md`
-  §1.7); Antigravity has `antigravity/inject.py` (written, never run: it needs a read-only copy of the binary); OpenCode and Muse have none yet.
+  §1.7); Antigravity has `antigravity/inject.py` (a `PreInvocation` hook) and `antigravity/hooks.py mail` (the app's own hook); OpenCode and Muse have none yet.
 - **OpenCode** (`opencode/`): `round.sh <label> <bin> <port>` runs the whole
   set below except `db.py` for one binary into `probe-<label>.log` (eleven
   ports from `<port>`); run old and new at once, ports 100 apart, and diff the
@@ -225,7 +234,13 @@ gives its usage.
   binary under a fresh label, or a stale home reads as a version difference.
   `shelloutput.py <label> <bin> <port>` (no tmux) prints a shell call's env
   (`TERM=dumb`, `NO_COLOR`, pager defaults since 2.6.4) and the head/tail cut a
-  20000-line output is stored with.
+  20000-line output is stored with. `variant.py <label> <bin> <port> [model…]`
+  points the `openai` provider at the stub and captures the `/variants` list,
+  the composer row with its last variant picked (`persistent` where offered),
+  and `mini`. `minishell.py <label> <bin> <port> [cols]` runs `mini`'s own `!`
+  shell mode and prints the scrollback (2.6.7 keeps the command and output
+  there). A probe's stub may not be listening yet on a loaded machine: a run
+  whose `stub.jsonl` is empty is the harness, rerun it.
   `takeback.py <label> <bin> <port> full|mini [case…]` holds an answer
   (`STUB:SLOW`), presses the Chat's Stop on it before the first token and
   reads what 2.4.2 hands back into the box, whether the session still stores
@@ -235,6 +250,12 @@ gives its usage.
   `VERIFY_OC_RESET=line` the line reset alone (the bug), and
   `VERIFY_OC_RESET_LINES` sizes the box reset. Keep its and `chat_send.py`'s
   `RESET` equal to what `agentInputWrites` writes.
+  `rewind.py <label> <bin> <port> [case[@60|@42|@200]…]` plays a conversation in a git folder,
+  runs the app's own `openCodeRewind` over the pane (`parsers/opencodeRewind.probe.ts`: `/timeline`
+  to load the history, `/fork`, the prompt's row), sends an edited prompt and checks the plugin's
+  record, the new session's prompts and the files; `undo` is the control that takes files back.
+  It allows only the stub's provider: a prompt sent before the stub's model is up otherwise
+  opens the free-model picker, and later ones reach a hosted model.
   `headless.py <label> <bin> <port>` is the tmux-free subset for Windows (run it with a real
   `python.exe`, not the WindowsApps alias): two `opencode run` turns (one `write` call) against the stub, then
   the store's tables, columns and row counts, part/message types, the plugin's record and `.turn`
@@ -250,7 +271,7 @@ gives its usage.
   conversation. `signin.py <label> <bin> <cols> <rows>` reaches the sign-in
   link at a width. Copy `<bin>` into a directory you made read-only first:
   agy updates itself in place. On Windows a read-only flag does not stop
-  it, and `AGY_CLI_DISABLE_AUTO_UPDATE=1` does not cover `usage` and `models`:
+  it, and `AGY_CLI_DISABLE_AUTO_UPDATE` did not cover `usage` and `models` there:
   deny write and delete on the copy and its folder with `icacls` and check the
   copy's sha512 a few minutes after. `store.py <label> [<label>…]` reads `main.py`'s
   home the way the phone Chat does (`google_chat`'s queries and protobuf
@@ -273,6 +294,8 @@ gives its usage.
   reached the model; `tabs` two tabs in one folder, each back on its own
   conversation; `format` whether a release runs the hook and sets
   `ANTIGRAVITY_AGENT` for tool commands (run it on every baseline).
+  `hooks.py mail` leaves a `.mail` marker mid-turn and checks the app hook's
+  notice reaches the next model call.
   `hooks.py fast` (1.6.0) sends the Chat's paste the moment the footer shows, on
   a `--conversation`, a `--continue` and a bare launch, for hook discovery that
   no longer blocks startup.
@@ -287,6 +310,15 @@ gives its usage.
   `subagent.py <label> <bin> <port> [cols] [rows]` (1.6.1) holds a subagent with `STUB:SLOW` and prints the footer's
   `· 1 subagent · /agents` count at a width (run at 100, 60, 44), for `antigravityFooter`'s tail cut.
   `stub_gemini.py` forces the tool calls (`STUB:CALL <tool> <json>`).
+  `updater.py <label> <older-bin> <port> [secs]` (1.6.2) gives writable scratch
+  copies of an *older* release and prints which values of
+  `AGY_CLI_DISABLE_AUTO_UPDATE` kept each from replacing itself.
+  `keys.py <label> <bin> <port> [cols] [rows]` (1.6.4, 80 and 44) sends the keys
+  the question cards send (multi-select Space and Enter, both `Write-in...` fields,
+  a digit) and prints each answer row, then an approval whose rows wrap.
+  `ask.py <label> <bin> <port> [cols] [rows]` draws the `ask_question` dialog
+  with long choices (a short pane scrolls it since 1.6.2) and a turn of
+  parallel `read_file` calls (`STUB:PAR`).
   `steps.py <label> <bin> <port> [cols]` forces an `update_steps` call and
   holds the turn, for the step checklist (1.5.16) above the input box, and
   writes the tool declarations to `decls.json`.
@@ -305,6 +337,9 @@ gives its usage.
   `effort.py <label> <bin> <port> [word …]` launches with `--effort <word>`
   (default `none low high`) and prints the footer row and `/model`'s slider,
   for what a new `--effort` word does (1.5.27's `none`).
+  `modes.py <label> <bin> <port> [cols] [agy args…]` presses Shift+Tab eight
+  times and prints the box and footer after each: the mode's word, and at 44
+  columns and less the box placeholder that names it instead (1.6.2).
   `usage.py <label> <bin> <port> [cols] [rows]` runs the same held turn with
   `usageIndicators` unset and set to all three (1.5.28), and prints the footer and
   the `ctx 19k/1M` label in the box's rule, with idle/working/queued/`/model`
@@ -313,6 +348,11 @@ gives its usage.
   `rewind.py <label> <bin> <port> [cols]` presses Esc once and twice on an idle
   box and on a held turn, then the Chat's send, for 1.5.19's rewind picker, and
   runs `agy conversations compact`/`--undo` on the store it leaves.
+  `rewind.py edit <label> <bin> <port> [<cols>x<rows> ...]` runs the app's own
+  way back to an earlier prompt (`rewind_walk.mjs`) on the real screen, case by
+  case, and checks the store, the hook's record and that the agent's files stay.
+  Run it on every release: `/rewind` heads the same list without `(chat only)`
+  and takes the files back.
   `round.sh <label> <bin> <port>` runs every probe but `rewind.py` for one
   binary into `round-<label>.log` (fourteen ports from `<port>`), with the
   binary's sha512 before and after. Run old and new one after the other where
@@ -364,6 +404,9 @@ gives its usage.
   turn held by a command: where Tab and Enter put them, what takes them back,
   what Esc costs and what an async question does beside them (`queue/`,
   `turns.txt` is when the model got what).
+  `rewind.py <label> <bin> <port> [cols] [case...]` goes back to an earlier
+  prompt with the app's own walk (`rewind_walk.mjs`) in sixteen cases, sends an
+  edited one and checks the thread's rollouts, files and id.
   `config_keys.py <label> <bin> [key=value…]` runs each `-c` override the app
   passes through `codex features list` (no model): `ok`, `rejected` (0.175.0's
   `unknown configuration field`, where 0.174.0 ignored the key) or `error`
@@ -388,6 +431,10 @@ gives its usage.
   warnings each adds over a bare launch (0.179.0: `-c/--config is deprecated
   for model_reasoning_effort`, `web_search`, `approvals_reviewer`; the other keys
   stay quiet). Run it for the old and the new label.
+  `default_reviewer.py <label> <bin> <port>` shows who reviews approvals on the
+  built-in `openai` provider with no reviewer key, `user` and `auto_review` (the
+  rollout's `turn_context` and the `/permissions` screen): a made-up API key, all
+  proxies on a closed loopback `<port>`, so nothing is sent and the turn fails.
 
 - **Copilot** (`copilot/`): `round.sh <label> <bin> <port>` runs every probe
   below for one binary into `probe-<label>.log` (five ports from `<port>`);
@@ -420,6 +467,10 @@ gives its usage.
   marker, the store with `COPILOT_HOME` unset and with `XDG_*` set, and a
   second launch on the same `--session-id` (cases `pinned`, `unpinned`,
   `homeonly`, `nested`, `resume`).
+  `rewind.py <label> <bin> [port] [120|60|42|compact…]` runs the Chat's own
+  walk back to an earlier prompt (`mobile-web/src/terminal/rewind/copilot.ts`,
+  bundled with rolldown) over `/rewind` and its `Conversation only`, sends the
+  edited prompt and checks the log, the model's request and the agent's file.
   `stop.py <label> <bin> [port] [case…]` (cases `ctrlc`, `shells`, `esc1`)
   is what stops a turn: Ctrl+C on a running shell call, Ctrl+C on the footer
   that waits for background shells (1.0.123 prints no `ctrl+c interrupt` there,
@@ -469,7 +520,19 @@ gives its usage.
   the store's `CURRENT`. It cannot show a TUI screen or run the app's `sh` session hook.
   `approval.py <label> <bin> <port>` forces two `bash` calls on the stub (one with
   only a `command`, one that also names a `description`, which 3.2.7 shows above the
-  command) and saves each open approval dialog as a frame for `frames.probe.ts`.
+  command), plus a git command that reads a secrets file (3.2.9: only "Allow once / Deny"),
+  and saves each open approval dialog as a frame for `frames.probe.ts`.
+  `sign_in.py <label> <bin> <port>` draws the browser sign-in waiting screen of `vibe --setup`
+  against a stub, presses `c` and prints what reached the clipboard (the phone's sign-in path).
+  `notices.py <label> <bin> <port>` saves the screen a refused model call leaves
+  (402, 429). `update_dialog.py <label> <bin> <port>` checks that
+  `VIBE_ENABLE_UPDATE_CHECKS=false` still keeps a home that knows a newer release
+  off the "new release" dialog. `shared.py <label> <bin> <port>` runs two tabs at
+  once with the experimental shared app server asked for: each hook must see its
+  own tab's variable and nothing may be left after the windows close.
+  `mcp.py <label> <bin> <port>` launches with the root MCP lane's
+  `VIBE_MCP_SERVERS`/`VIBE_ENABLED_TOOLS` and checks the lane's tool is found
+  and that forced shell and file calls do nothing.
 
 - **Muse** (`muse/`): `resume.py <label> <bin>` writes the app's session
   hook (through the ignored test `writes_the_hook_for_a_probe`) into a scratch
@@ -488,6 +551,14 @@ gives its usage.
   processes carrying each tab's launch id, the `session.jsonl` they hold
   open (and across `/clear` and `resume <id>`), the log's `route_facts` pid,
   and the log's growth while a turn writes.
+  `rewind.py <label> <bin> [case…]` runs the app's own way back to an earlier
+  prompt (`rewind_walk.mjs`) on `/rewind`, case by case (about ten minutes), and
+  checks the box, the branch's session log and that a written file stays;
+  `resume.py` also checks that the branch becomes the tab's session.
+  `welcome.py <label> <bin> [older-bin]` sends one pasted prompt into a new
+  home (bare, with the app's hook file, with `tui.welcome_shown` set, as an
+  argument, and after an older release) and says whether 1.5.5's first-run panel
+  was up and took it; the other probes set that key so the panel stays away.
   `turns.py shared` checks one command on all the app's events. The busy row and a
   queued input come from `tui.py muse <label> busy --home <a trusted home> --step
   'enter:slow turn' --step cap:busy --step 'enter:queued' --step cap:queued … -- <bin>
@@ -500,7 +571,7 @@ gives its usage.
   which answers offline. Don't use its `meta` provider from a probe: with
   `--base-url` at the stub, one turn was still answered by something that
   wasn't the stub.
-- **Cursor** (`cursor/`): no stub backend, so these use the real login and
+- **Cursor** (`cursor/`): all but `rewind.py` and `stub_round.py` use the real login and
   small billed turns (budget them). `drive.py <label> <bin> <name> <folder>
   [--step …] [-- args]` drives the TUI against the real `$HOME` in a scratch
   project folder (git-init it, give it a project-level `.cursor/hooks.json`
@@ -524,6 +595,16 @@ gives its usage.
   on the real login (only `XDG_CONFIG_HOME` points at it, nothing is copied,
   `~/.cursor` is never read); `tui_screens.py` runs one scripted launch. `reset.py <label> <bin>` (free) checks
   which key writes clear the input box.
+  `rewind.py <label> <bin> [--only CASE]` needs no login: a loopback stub of
+  Cursor's agent service answers the turns, and the app's own `/rewind` walk
+  (`mobile-web/src/terminal/rewind/cursor.ts`) is played on the CLI, then the
+  files, the next request and the store are checked. `<bin>` is
+  `cursor-agent-sea`.
+  `stub_round.py <label> <bin> [--only CASE]` needs no login either: on the same
+  stub it captures the turn screens (approvals, busy row, follow-ups) and checks
+  the hooks, resume, `/clear` and the app's own record script. `CURSOR_STUB_PORT`
+  keeps both in a port range. Store messages are the stub's own, so a tool
+  result's shape still needs a real account.
 
 ## Traps
 

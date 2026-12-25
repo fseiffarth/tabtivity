@@ -30,6 +30,27 @@ pub(crate) fn wait_until(within: Duration, mut cond: impl FnMut() -> bool) -> bo
     }
 }
 
+/// Run a script this test process just wrote: `run` starts it and waits, and is
+/// tried again while the script is busy. Any other test may fork at the moment
+/// the script's write fd is open; its child holds a copy of that fd until it
+/// execs, and executing a file open for writing fails with ETXTBSY: directly,
+/// or as exit 126 of a shell whose `exec` it was. The last answer is returned
+/// as it is, so an exit 126 that means something else still reaches the test.
+#[cfg(unix)]
+pub(crate) fn output_retrying_busy(
+    mut run: impl FnMut() -> std::io::Result<std::process::Output>,
+) -> std::io::Result<std::process::Output> {
+    for _ in 0..100 {
+        match run() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {}
+            Ok(out) if out.status.code() == Some(126) => {}
+            other => return other,
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    run()
+}
+
 /// A test that needs an external tool skips on a box without it, but fails
 /// where the tool is promised: the Linux CI job sets `CI_REQUIRE_TOOLS` to a
 /// comma list of tool keys (`tex,tmux,isoinfo,python3`), and a skip of a

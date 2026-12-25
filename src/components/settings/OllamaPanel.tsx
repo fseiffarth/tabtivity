@@ -5,7 +5,6 @@ import {
   SettingsAdvanced,
   SettingsCard,
   SettingsHeader,
-  SettingsSection,
   ToggleRow,
 } from "../layout/settingsUi";
 import { formatBytes as fmtBytes } from "../../lib/formatBytes";
@@ -20,13 +19,14 @@ import { ollamaVersionStatus } from "../../lib/agents/localDrivers";
 import { runOllamaUpdateCheck, upgradeOllamaInTab } from "../../lib/agents/ollamaUpdateActions";
 import { askResetOllama, askRestartOllama, OLLAMA_SERVER_DEFAULTS, pullErrorText, restartOllamaServer } from "../../lib/agents/ollamaRestart";
 import { useDialogs } from "../common/PromptDialogs";
+import { OllamaUpgradeButton } from "../models/OllamaUpgradeButton";
 import { OllamaContextCard } from "./OllamaContextCard";
+import { OllamaInstallView, type OllamaInstallStrategy } from "./OllamaInstallView";
 import { OllamaKeepAliveCard, OllamaKvCacheCard } from "./OllamaServiceEnvCard";
 import { runInstallInTab, type InstallShellKind } from "../../lib/installCommand";
 import { useT, type TranslationKey } from "../../lib/i18n";
 import { ErrorNote } from "../common/ErrorNote";
 import { copyText } from "../../lib/terminal/copyText";
-import { runWithProgress } from "../../lib/runWithProgress";
 import { LocalAgentClisList } from "../models/LocalAgentClisList";
 import { useLocalAgentClis } from "../models/useLocalAgentClis";
 import type { SubPanelProps } from "./subPanelProps";
@@ -158,19 +158,6 @@ const SORT_OPTIONS = [
 ] as const satisfies { key: string; labelKey: TranslationKey }[];
 type SortKey = (typeof SORT_OPTIONS)[number]["key"];
 
-// Fallback install command shown before the OS-specific strategy loads from the
-// backend. The real command comes from `ollama_install_strategy` (winget on
-// Windows, the install script on Linux/macOS).
-const OLLAMA_INSTALL_CMD_FALLBACK = "curl -fsSL https://ollama.com/install.sh | sh";
-const OLLAMA_DOWNLOAD_URL = "https://ollama.com/download";
-/** OS-dependent Ollama install guidance (mirrors backend `OllamaInstallStrategy`). */
-interface OllamaInstallStrategy {
-  os: string; // "windows" | "macos" | "linux" | "unknown"
-  command: string;
-  auto: boolean;
-  download_url: string;
-}
-
 /** `ollama_public_key`: the key a gated Hugging Face repo needs on the account. */
 type OllamaPublicKey = { status: "ok" | "missing" | "unreadable" | "remote" | ""; path: string; key: string };
 
@@ -212,11 +199,8 @@ export function OllamaPanel({ onBack, onClose }: SubPanelProps) {
   const t = useT();
   const { settings, updateSettings } = useSettingsStore();
   const [installed, setInstalled] = useState<boolean | null>(null);
-  const [installing, setInstalling] = useState(false);
-  const [installLog, setInstallLog] = useState<string | null>(null);
   // OS-dependent install strategy (command + whether one-click install works).
   const [strategy, setStrategy] = useState<OllamaInstallStrategy | null>(null);
-  const installLogRef = useRef<HTMLPreElement>(null);
   // The CLIs that can drive a local model (OpenCode, Pi, …, Mistral Vibe): one
   // list, each installed through Manage CLIs' installer.
   const localClis = useLocalAgentClis();
@@ -482,35 +466,6 @@ export function OllamaPanel({ onBack, onClose }: SubPanelProps) {
       .catch((e) => setError(String(e)));
   };
 
-  const installOllama = async () => {
-    setInstalling(true);
-    setError(null);
-    setInstallLog("");
-    try {
-      // Stream the installer's output line-by-line so the user sees live progress.
-      await runWithProgress<{ line: string }, string>(
-        "ollama-install-progress",
-        (p) => setInstallLog((prev) => (prev ? `${prev}\n${p.line}` : p.line)),
-        () => invoke<string>("install_ollama"),
-      );
-      setInstalled(true);
-      // Start the server and load the model catalog so the user can immediately
-      // pick what to install next.
-      loadAfterInstall();
-      await startServer();
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setInstalling(false);
-    }
-  };
-
-  // Keep the live install log pinned to the latest line.
-  useEffect(() => {
-    const el = installLogRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [installLog]);
-
   // Restart Ollama, the one way a new context window reaches the server
   // (`lib/agents/ollamaRestart`, shared with the Local models page).
   const { confirmAction, dialogs } = useDialogs();
@@ -525,15 +480,15 @@ export function OllamaPanel({ onBack, onClose }: SubPanelProps) {
       setError(String(e));
       return;
     }
-    await restartNow();
+    await restartNow(true);
   };
   const restartOllama = async () => {
     if (await askRestartOllama(t, confirmAction)) await restartNow();
   };
-  const restartNow = async () => {
+  const restartNow = async (takeOver = false) => {
     setRestarting(true);
     setError(null);
-    const failed = await restartOllamaServer(t);
+    const failed = await restartOllamaServer(t, takeOver);
     setRestarting(false);
     if (failed) setError(failed);
     else await refresh();
@@ -797,97 +752,24 @@ export function OllamaPanel({ onBack, onClose }: SubPanelProps) {
         : t("ollama.noLoadedModel")
       : t("ollama.loadedModels", { names: runningModels.map((m) => m.name).join(", ") });
 
-  // ── Not installed: show the (semi-)automated installer + manual steps ──────
+  // ── Not installed: show the installer (`OllamaInstallView`) ─────────────
   if (installed === false) {
-    // OS-dependent install guidance from the backend (winget on Windows, the
-    // install script on Linux/macOS); fall back to the script until it loads.
-    const installCmd = strategy?.command ?? OLLAMA_INSTALL_CMD_FALLBACK;
-    const downloadUrl = strategy?.download_url ?? OLLAMA_DOWNLOAD_URL;
-    const isWindows = strategy?.os === "windows";
     return (
       <>
-        <SettingsHeader title={t("ollama.installTitle")} onBack={onBack} onClose={onClose} />
-        <div className="dialog-scroll">
-
-        <p className="settings-help">{t("ollama.notInstalledHelp")}</p>
-
-        <SettingsSection
-          title={t("ollama.automaticInstall")}
-          help={isWindows ? t("ollama.autoInstallHelpWindows") : t("ollama.autoInstallHelpOther")}
+        <OllamaInstallView
+          strategy={strategy}
+          localClis={localClis}
+          onBack={onBack}
+          onClose={onClose}
+          onInstalled={(start) => {
+            setInstalled(true);
+            setError(null);
+            // Load the model catalog so the user can pick what to install next.
+            loadAfterInstall();
+            if (start) void startServer();
+          }}
         />
-        <div className="ollama-install-cmd-row">
-          <button
-            type="button"
-            className="ollama-action-btn primary"
-            disabled={installing}
-            onClick={() => void installOllama()}
-          >
-            {installing ? t("ollama.installingEllipsis") : t("ollama.installBtn")}
-          </button>
-          {installing && <span className="ollama-status-text">{t("ollama.runningInstaller")}</span>}
-        </div>
-
-        {error && <ErrorNote className="project-dialog-error" error={error} />}
-        {installLog !== null && (
-          <pre className="ollama-install-log" ref={installLogRef}>
-            {installLog || t("ollama.startingEllipsis")}
-          </pre>
-        )}
-
-        <div className="settings-section-title">{t("ollama.installInTerminalTitle")}</div>
-        <ol className="ollama-install-steps">
-          <li>
-            {t("ollama.runInstallerNewPre")}{" "}
-            {isWindows ? "PowerShell" : "terminal"} {t("ollama.runInstallerNewPost")}
-            <div className="ollama-install-cmd-row">
-              <code className="ollama-install-cmd">{installCmd}</code>
-              <button
-                type="button"
-                className="ollama-action-btn primary"
-                onClick={() =>
-                  runInstallInTab(t("install.ollamaTabLabel"), installCmd, isWindows ? "default" : "bash")
-                }
-              >
-                {t("ollama.runInTerminal")}
-              </button>
-            </div>
-            <span className="settings-help">
-              {t("ollama.alsoDownloadFrom")}{" "}
-              <code>{downloadUrl}</code>.
-            </span>
-          </li>
-          <li>
-            {isWindows ? t("ollama.approveUacPrompt") : t("ollama.enterPasswordSudo")}
-          </li>
-          <li>
-            {t("ollama.onceFinishedClickPre")} <strong>{t("common.recheck")}</strong>{" "}
-            {t("ollama.onceFinishedClickPost")}
-          </li>
-        </ol>
-        <button
-          type="button"
-          className="ollama-action-btn"
-          disabled={installing}
-          onClick={() =>
-            void (async () => {
-              const ok = await invoke<boolean>("ollama_is_installed").catch(() => false);
-              setInstalled(ok);
-              if (ok) {
-                loadAfterInstall();
-                await startServer();
-              } else {
-                setError(t("ollama.stillNotDetected"));
-              }
-            })()
-          }
-        >
-          {t("common.recheck")}
-        </button>
-
-        <SettingsCard>
-          <LocalAgentClisList clis={localClis} />
-        </SettingsCard>
-        </div>
+        {dialogs}
       </>
     );
   }
@@ -1113,25 +995,14 @@ export function OllamaPanel({ onBack, onClose }: SubPanelProps) {
                   {checkResult.ok ? t("localModel.updatesNone") : checkResult.reason}
                 </span>
               )}
-              {ollamaVersion?.update_available && (
-                <button
-                  type="button"
-                  className="ollama-action-btn primary"
-                  title={`${t("localModel.ollamaUpdateSentence", {
-                    latest: ollamaVersion.latest,
-                    current: ollamaVersion.current,
-                  })} — ${t("localModel.ollamaUpgradeTitle", { latest: ollamaVersion.latest })}`}
-                  onClick={() =>
-                    upgradeOllamaInTab(
-                      t,
-                      ollamaVersion,
-                      models.filter((m) => m.running).map((m) => m.name),
-                    )
-                  }
-                >
-                  {t("localModel.ov.upgradeTo", { latest: ollamaVersion.latest })}
-                </button>
-              )}
+              <OllamaUpgradeButton
+                version={ollamaVersion}
+                className="ollama-action-btn primary"
+                onClick={() =>
+                  ollamaVersion &&
+                  upgradeOllamaInTab(t, ollamaVersion, models.filter((m) => m.running).map((m) => m.name))
+                }
+              />
               {models.length > 0 && (
                 <button
                   type="button"

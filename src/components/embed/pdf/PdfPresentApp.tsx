@@ -20,6 +20,9 @@
  *
  * The window plumbing it shares with the deck's audience window (theme,
  * fullscreen, screens, closing, asking for a seed) lives in `../present/`.
+ *
+ * The browser desktop client has one window, so there the same component is an
+ * overlay in the app's own page (`inline`, `PdfPresentOverlay`).
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -30,6 +33,7 @@ import { loadPdf } from "../../../lib/viewers/pdfLoad";
 import { fileMtime, readFileBytes } from "../../../lib/files/fileAccess";
 import { useDiskReloadPoll } from "../../../lib/useDiskReloadPoll";
 import { useT } from "../../../lib/i18n";
+import { forPlatformKeys } from "../../../lib/shortcuts/shortcuts";
 import { basename } from "../../../lib/paths";
 import { osFullscreenChord } from "../../../lib/shortcuts/shortcutHint";
 import { storageKey } from "../../../lib/brand";
@@ -84,9 +88,12 @@ function writeBarShown(shown: boolean) {
 export interface PdfPresentAppProps {
   /** This window's Tauri label, from `?present=`: the seed channel's namespace. */
   label: string;
+  /** Set in the browser client: the seed is handed over rather than asked for,
+   *  and closing hands back to the page. */
+  inline?: { seed: PdfPresentSeed; onClose: () => void };
 }
 
-export function PdfPresentApp({ label }: PdfPresentAppProps) {
+export function PdfPresentApp({ label, inline }: PdfPresentAppProps) {
   const t = useT();
 
   // --- the window ----------------------------------------------------------
@@ -95,7 +102,7 @@ export function PdfPresentApp({ label }: PdfPresentAppProps) {
   // hold FIRST: `destroy()` takes the renderer with it, so the unmount cleanup
   // after it is not guaranteed to run.
   useScreenAwake("Presenting a PDF");
-  const win = usePresentWindow({ initialFullscreen: true, beforeClose: releaseScreenAwake });
+  const win = usePresentWindow({ initialFullscreen: true, beforeClose: releaseScreenAwake, onClose: inline?.onClose });
 
   /** Hop to the next monitor, fullscreen there, and remember it for the next
    *  Present: the fix for "it opened on the wrong screen" (`pdfPresent.ts`). */
@@ -128,7 +135,7 @@ export function PdfPresentApp({ label }: PdfPresentAppProps) {
     },
     // Reopened from the curtain: this window already knows where it left off,
     // and asks no tab (a tab's answer would be its own older page).
-    heldSeed: () => takePresentResume(label),
+    heldSeed: () => inline?.seed ?? takePresentResume(label),
   });
 
   // Kept as it goes, for the curtain's way back (`pdfPresent.ts`).
@@ -334,6 +341,9 @@ export function PdfPresentApp({ label }: PdfPresentAppProps) {
   keysRef.current = keys;
   const toggleFullscreen = win.toggleFullscreen;
 
+  // As an overlay the app's own key handlers are still mounted underneath, so
+  // the keys this takes are claimed ahead of them.
+  const overlay = inline !== undefined;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // The app's fullscreen chord (F11 unless rebound), before the modifier
@@ -355,11 +365,12 @@ export function PdfPresentApp({ label }: PdfPresentAppProps) {
         return;
       }
       e.preventDefault();
+      if (overlay) e.stopImmediatePropagation();
       run();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [toggleFullscreen]);
+    window.addEventListener("keydown", onKey, overlay);
+    return () => window.removeEventListener("keydown", onKey, overlay);
+  }, [toggleFullscreen, overlay]);
 
   // --- render --------------------------------------------------------------
 
@@ -404,7 +415,7 @@ export function PdfPresentApp({ label }: PdfPresentAppProps) {
           {page} / {count}
         </div>
       )}
-      {painted && hint && <div className="pdf-present-hint">{t("pdfPresent.keyHint")}</div>}
+      {painted && hint && <div className="pdf-present-hint">{forPlatformKeys(t("pdfPresent.keyHint"))}</div>}
       {painted && count > 0 && barShown && (
         <PdfPresentBar
           fileName={basename(path)}

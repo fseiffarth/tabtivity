@@ -1,3 +1,4 @@
+import { NAMES } from "../../../src/lib/brand";
 import { basename } from "../../../src/lib/paths";
 import type { ShellRow } from "./shellGroups";
 
@@ -37,6 +38,9 @@ export interface ShellAct {
   /** search: where it looked; run: the arguments; edit (move, copy): the source. */
   more?: string;
   verb?: ShellEditVerb;
+  /** The send helper's individual operands, before joining the display line. */
+  sentFiles?: readonly string[];
+  stdinName?: string;
 }
 
 /** A command's acts, in the order the command line has them. A command that
@@ -474,6 +478,16 @@ function actsOfSegment(segment: Segment, state: { cwd?: string }, acts: ShellAct
   if (!concrete(program)) return;
   let leaf = basename(program) || program;
   const args = words.slice(1);
+  if (leaf === NAMES.sendCli) {
+    const files = args.slice(args[0] === "--phone" || args[0] === "--desktop" ? 1 : 0);
+    const act: ShellAct = { kind: "other", target: words.join(" "), cwd: state.cwd };
+    if (files[0] === "-n") act.stdinName = files[1];
+    else if (files[0] === "--" || !files[0]?.startsWith("-")) {
+      act.sentFiles = (files[0] === "--" ? files.slice(1) : files).filter(openable);
+    }
+    acts.push(act);
+    return;
+  }
   if (leaf === "cd") {
     const to = args.find((arg) => !arg.startsWith("-"));
     if (to && concrete(to)) state.cwd = state.cwd && !to.startsWith("/") ? `${state.cwd}/${to}` : to;

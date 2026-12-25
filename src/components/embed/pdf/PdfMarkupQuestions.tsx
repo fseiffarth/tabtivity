@@ -3,7 +3,7 @@
  * `docs/done/markup_questions_mcp_plan.md` P2): the card under the markup strip
  * (`PdfMarkupBar`) and the numbered pins over the pages.
  *
- * The card is the reader's question card (`TerminalReaderView`'s
+ * The card is the reader's question card (`ReaderQuestions`'
  * `LiveQuestion`: `terminal-reader-question` / `terminal-reader-option`), which
  * is the phone's `QuestionList` look on the desktop — label, description, the
  * `(Recommended)` tag. A click picks a row (checkboxes for multiSelect) and

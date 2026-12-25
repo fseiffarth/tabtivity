@@ -331,6 +331,10 @@ pub trait Runner: Send + Sync {
     fn kill(&self, _tmux: &str) -> Result<(), String> {
         Ok(())
     }
+    /// The visible screen of `tmux`, when it can be read. Blocking.
+    fn screen(&self, _tmux: &str) -> Option<String> {
+        None
+    }
 }
 
 /// The production runner: a thin [`Runner`] over the session mux — the
@@ -381,6 +385,10 @@ impl Runner for TmuxRunner {
     fn probe(&self, tmux: &str) -> Option<SessionProbe> {
         let pane = self.mux.pane(tmux).ok()?;
         Some(SessionProbe { created: pane.created, activity: pane.activity })
+    }
+
+    fn screen(&self, tmux: &str) -> Option<String> {
+        self.mux.screen(tmux).ok()
     }
 
     fn deliver(&self, tmux: &str, submissions: &[Submission]) -> Result<(), String> {

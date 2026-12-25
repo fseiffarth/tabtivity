@@ -137,6 +137,17 @@ pub struct DuDevice {
     pub free_bytes: Option<u64>,
 }
 
+/// macOS shows the data volume twice from `/` (firmlinks: `/Users` is also
+/// under `/System/Volumes/Data`) and mounts other disks under `/Volumes`. A
+/// scan from above them leaves both out; one started inside walks them.
+#[cfg(any(target_os = "macos", test))]
+fn skips_other_volumes(root: &Path, dir: &Path) -> bool {
+    ["/System/Volumes", "/Volumes"]
+        .iter()
+        .map(Path::new)
+        .any(|mounts| dir == mounts && !root.starts_with(mounts))
+}
+
 // ── Local walk ────────────────────────────────────────────────────────────────
 
 struct Walker<'a> {
@@ -147,6 +158,9 @@ struct Walker<'a> {
     /// is billed once. Unused off Unix, which exposes no portable inode identity.
     #[cfg_attr(not(unix), allow(dead_code))]
     seen: HashSet<(u64, u64)>,
+    /// Where the scan started, for [`skips_other_volumes`].
+    #[cfg(target_os = "macos")]
+    root: PathBuf,
     truncated: bool,
     cancelled: bool,
     last_emit: Instant,
@@ -222,6 +236,10 @@ impl Walker<'_> {
                 continue;
             }
             let path = entry.path();
+            #[cfg(target_os = "macos")]
+            if ft.is_dir() && skips_other_volumes(&self.root, &path) {
+                continue;
+            }
             let child_name = entry.file_name().to_string_lossy().into_owned();
 
             let child = if ft.is_dir() {
@@ -288,6 +306,8 @@ pub fn scan_local(
         progress,
         tally: Tally::default(),
         seen: HashSet::new(),
+        #[cfg(target_os = "macos")]
+        root: root_path.clone(),
         truncated: false,
         cancelled: false,
         last_emit: Instant::now(),
@@ -543,6 +563,19 @@ mod tests {
     /// The capacity probe answers for the volume holding the home dir on every
     /// OS we ship (statvfs on Unix, GetDiskFreeSpaceExW on Windows) — this used
     /// to be `None` on Windows, silently dropping the pane's capacity bar.
+    #[test]
+    fn a_scan_from_above_leaves_the_other_volumes_out() {
+        let skips = |root: &str, dir: &str| skips_other_volumes(Path::new(root), Path::new(dir));
+        assert!(skips("/", "/Volumes"));
+        assert!(skips("/", "/System/Volumes"));
+        assert!(skips("/System", "/System/Volumes"));
+        assert!(!skips("/", "/System"));
+        assert!(!skips("/", "/Users/a/Volumes"));
+        assert!(!skips("/Volumes", "/Volumes"));
+        assert!(!skips("/Volumes/Disk", "/Volumes/Disk/Volumes"));
+        assert!(!skips("/System/Volumes/Data", "/System/Volumes/Data/Users"));
+    }
+
     #[test]
     fn capacity_of_home_reports_a_plausible_volume() {
         let (total, free) = capacity_of(&crate::paths::home_dir()).expect("capacity");

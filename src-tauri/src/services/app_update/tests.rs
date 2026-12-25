@@ -490,3 +490,39 @@ fn an_empty_body_is_reported_as_no_notes_rather_than_an_empty_card() {
 fn a_non_json_answer_is_an_error_not_a_panic() {
     assert!(parse_release("<html>502</html>", "0.1.52", InstallKind::Appimage).is_err());
 }
+
+#[test]
+fn a_server_is_offered_no_download() {
+    assert_eq!(install_kind_for(true), InstallKind::Server);
+    let server = concat!(crate::app_slug!(), "-server_0.1.53_amd64.deb");
+    let assets = vec![asset(server), asset("Desktop_0.1.53_amd64.deb"), asset("Desktop_0.1.53_amd64.AppImage")];
+    assert!(pick_asset(&assets, InstallKind::Server).is_none(), "neither a desktop bundle nor the server package");
+}
+
+#[tokio::test]
+async fn a_server_stages_nothing_even_if_asked() {
+    let asset = UpdateAsset {
+        name: "Desktop_0.1.53_amd64.deb".into(),
+        url: format!("https://github.com/{REPO}/releases/download/v0.1.53/Desktop_0.1.53_amd64.deb"),
+        size: 1,
+        signature: None,
+    };
+    let refused = stage_download(&asset, "0.1.53", InstallKind::Server, |_, _| {}).await;
+    assert_eq!(refused.err().as_deref(), Some(SERVER_REFUSAL));
+}
+
+#[test]
+fn a_deb_install_takes_the_deb_and_a_source_build_keeps_the_appimage() {
+    let asset = |name: &str| {
+        (name.to_string(), format!("https://github.com/fseiffarth/x/releases/download/v1/{name}"), 1)
+    };
+    let assets = [asset("Desktop_0.1.53_amd64.AppImage"), asset("Desktop_0.1.53_amd64.deb")];
+    assert_eq!(pick_asset(&assets, InstallKind::Deb).unwrap().name, "Desktop_0.1.53_amd64.deb");
+    assert_eq!(pick_asset(&assets, InstallKind::Manual).unwrap().name, "Desktop_0.1.53_amd64.AppImage");
+    // A release with no `.deb` offers a `.deb` install nothing to hand to apt.
+    assert!(pick_asset(&assets[..1], InstallKind::Deb).is_none());
+
+    assert_eq!(linux_install_kind(true, || true), InstallKind::Appimage);
+    assert_eq!(linux_install_kind(false, || true), InstallKind::Deb);
+    assert_eq!(linux_install_kind(false, || false), InstallKind::Manual);
+}

@@ -1715,8 +1715,8 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
         return;
       }
       if (e.key === "Escape") {
-        setSelection(new Set());
-        return;
+        if (selection.size > 0) e.preventDefault(); // else macOS: Esc leaves fullscreen
+        return setSelection(new Set());
       }
       // Slide navigation: PageUp/PageDown and Home/End always; the arrows only
       // while nothing is selected, since with a selection they nudge it.

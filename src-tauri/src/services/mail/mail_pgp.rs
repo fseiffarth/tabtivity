@@ -1,29 +1,24 @@
 //! The OpenPGP keyring (`docs/mail_encryption_plan.md` §6, Phase 4).
 //!
-//! rPGP (`pgp` 0.20) rather than `sequoia-openpgp`, for two reasons that both
+//! rPGP (`pgp` 0.23) rather than `sequoia-openpgp`, for two reasons that both
 //! survived checking: sequoia is **LGPL-2.0-or-later**, which is a real
 //! constraint for a statically linked binary this project redistributes, and its
 //! pure-Rust backend sits behind `allow-experimental-crypto` +
 //! `allow-variable-time-crypto` while its default backend is Nettle — a C
 //! library, which the no-OpenSSL/no-C-toolchain invariant rules out.
 //!
-//! # Curve25519 by default, and why that is a security decision
+//! # Curve25519 for keys made here, RSA only by import
 //!
-//! `pgp` depends on `rsa` unconditionally, and `rsa` is under
-//! **RUSTSEC-2023-0071** (Marvin timing oracle). `rsa` 0.10 fixes it, but every
-//! `pgp` release so far (0.22.0 included) requires `rsa` ^0.9 and no feature
-//! gates it out, so the `cargo audit` finding stays until `pgp` moves.
+//! [`PgpKeyring::generate`] offers no RSA option: every key made here is
+//! Curve25519. An RSA key someone brings along works in full. A public one is
+//! used to verify and to encrypt, and [`PgpKeyring::decrypt_message`] tries every
+//! private key held, an imported RSA one included, because refusing it would lock
+//! people out of mail encrypted to an older key.
 //!
-//! The oracle is in RSA PKCS#1 v1.5 **decryption**, which needs an RSA *private*
-//! key. Hence [`PgpKeyring::generate`] offers no RSA option at all: a user whose
-//! own keys were all made here never runs that code. A correspondent's public
-//! RSA key does not reach it either, being used only to verify and to encrypt.
-//!
-//! An **imported RSA private key does** reach it:
-//! [`PgpKeyring::decrypt_message`] tries every private key held. That residual
-//! is accepted rather than refused, because refusing would lock people out of
-//! mail encrypted to an older RSA key; the import says so instead
-//! ([`NOTE_IMPORTED_RSA_SECRET`]).
+//! That decryption runs through `rsa` 0.10, where the timing leak of PKCS#1 v1.5
+//! decryption (**RUSTSEC-2023-0071**, the Marvin attack) is fixed. `pgp` 0.23 is
+//! the first release on it and therefore the floor: an older one brings the leak
+//! back.
 //!
 //! The v4 (`Ed25519Legacy` + `ECDH(Curve25519Legacy)`) forms are generated
 //! rather than the RFC 9580 v6 ones, deliberately: interoperating with
@@ -161,8 +156,7 @@ pub struct PgpKeyInfo {
     pub expired: bool,
     /// Machine tokens for what an import or a bind just did to the key's
     /// trust, which the dialog turns into sentences: `identities-changed-
-    /// unverified`, `identities-changed-unbound`, `bound-imported-unverified`,
-    /// and [`NOTE_IMPORTED_RSA_SECRET`], which is about the key itself.
+    /// unverified`, `identities-changed-unbound`, `bound-imported-unverified`.
     /// Only the answer to that one call carries any; a later read has none.
     #[serde(default)]
     pub notes: Vec<String>,
@@ -177,11 +171,6 @@ impl PgpKeyInfo {
         }
     }
 }
-
-/// The note on an imported private key with an RSA part: decrypting with it runs
-/// the timing-leaky code of RUSTSEC-2023-0071 (see the module docs). Drop it once
-/// `pgp` is on `rsa` 0.10.
-const NOTE_IMPORTED_RSA_SECRET: &str = "imported-rsa-secret";
 
 // ── The keyring ─────────────────────────────────────────────────────────────
 
@@ -413,11 +402,7 @@ impl PgpKeyring {
                     .collect(),
             );
             let material = key.to_bytes().map_err(|e| e.to_string())?;
-            let mut info = record_import(&mut file, fingerprint, &key.details, algorithm_label(key.algorithm()), &material, true);
-            if has_rsa_secret(&key) {
-                info.notes.push(NOTE_IMPORTED_RSA_SECRET.to_string());
-            }
-            added.push(info);
+            added.push(record_import(&mut file, fingerprint, &key.details, algorithm_label(key.algorithm()), &material, true));
         }
 
         if added.is_empty() {
@@ -621,14 +606,15 @@ impl PgpKeyring {
     /// Decryption tries all of them, because an OpenPGP message names its
     /// recipients by key id and a key id can be a wildcard (`0`, "hidden
     /// recipient"). Trying each is the only correct behaviour, and the failure
-    /// is the same single indistinguishable one either way.
+    /// is the same single indistinguishable one either way. A stored key the
+    /// library no longer reads is passed over, unless there is no other.
     pub fn secret_keys(&self) -> Result<Vec<SignedSecretKey>, String> {
         let file = self.read()?;
-        file.entries
-            .iter()
-            .filter(|e| e.secret)
-            .map(parse_secret)
-            .collect()
+        let mut keys: Vec<_> = file.entries.iter().filter(|e| e.secret).map(parse_secret).collect();
+        if keys.iter().any(Result::is_ok) {
+            keys.retain(Result::is_ok);
+        }
+        keys.into_iter().collect()
     }
 
     /// A public key by fingerprint (accepts the spaced/lowercase forms users
@@ -694,7 +680,7 @@ impl PgpKeyring {
         let now = now_secs();
         let mut out = Vec::new();
         for entry in &file.entries {
-            let key = parse_public(entry)?;
+            let Ok(key) = parse_public(entry) else { continue };
             let hit = wanted.is_empty()
                 || wanted.iter().any(|w| {
                     let primary = fingerprint_hex(&key.fingerprint());
@@ -902,7 +888,7 @@ impl PgpKeyring {
         // survive an MTA rewriting line endings between CRLF and LF, which is
         // routine and which a binary signature does not tolerate.
         let sig = DetachedSignature::sign_text_data(
-            rand::rngs::OsRng,
+            &mut os_rng(),
             &signer.key,
             &Password::from(""),
             HashAlgorithm::Sha256,
@@ -951,7 +937,7 @@ impl PgpKeyring {
         }
 
         let mut builder = MessageBuilder::from_bytes("", body.to_vec())
-            .seipd_v1(rand::rngs::OsRng, SymmetricKeyAlgorithm::AES256);
+            .seipd_v1(&mut os_rng(), SymmetricKeyAlgorithm::AES256);
         let now = now_secs();
         for key in &keys {
             // The **encryption subkey**. Encrypting to a certify-only primary
@@ -965,14 +951,14 @@ impl PgpKeyring {
                 .find(|s| s.algorithm().can_encrypt() && subkey_usable(&primary, s.key.created_at().as_secs(), &s.signatures, now))
                 .ok_or("a recipient's key has no encryption subkey that is still valid (it has expired or been revoked)")?;
             builder
-                .encrypt_to_key(rand::rngs::OsRng, subkey)
+                .encrypt_to_key(&mut os_rng(), subkey)
                 .map_err(|e| format!("could not encrypt: {e}"))?;
         }
         // Armored straight out of the builder rather than built binary and
         // re-armored: the second form would parse our own output back in, which
         // is a round trip with nothing to gain and a failure mode to add.
         builder
-            .to_armored_string(rand::rngs::OsRng, Default::default())
+            .to_armored_string(&mut os_rng(), Default::default())
             .map_err(|e| format!("could not encrypt: {e}"))
     }
 }
@@ -1623,7 +1609,7 @@ fn addresses_of(entry: &StoredKey) -> Vec<String> {
 
 // ── Revocation and expiry (gap 88) ──────────────────────────────────────────
 //
-// rPGP 0.20 parses all of it and applies none of it: a `SignedPublicKey` keeps
+// rPGP parses all of it and applies none of it: a `SignedPublicKey` keeps
 // the key's revocation signatures (`details.revocation_signatures`), each user
 // id's certifications and revocations (`SignedUser.signatures`) and each
 // subkey's binding and revocation signatures, and `Signature` reads the
@@ -1683,9 +1669,9 @@ fn latest<'a>(
 }
 
 /// The absolute expiry a `KeyExpirationTime` of `d` seconds after `created`
-/// gives. Zero means "never", as the RFC has it.
-fn expiry_after(created: u32, d: pgp::types::Duration) -> Option<u32> {
-    (d.as_secs() != 0).then(|| created.saturating_add(d.as_secs()))
+/// gives. Zero means "never", as the RFC has it: `as_secs` is `None` then.
+fn expiry_after(created: u32, d: pgp::types::ExpirationDuration) -> Option<u32> {
+    d.as_secs().map(|secs| created.saturating_add(secs))
 }
 
 /// The primary key's window. The expiry is read the way OpenPGP implementations
@@ -1861,15 +1847,16 @@ pub fn format_fingerprint(fp: &str) -> String {
         .join(" ")
 }
 
+/// The operating system's random source, in the shape rPGP's calls borrow it.
+/// Panics if the system cannot deliver, as `rand` 0.8's `OsRng` did: a key or a
+/// session key must never come from a weaker fallback.
+fn os_rng() -> impl rand010::CryptoRng {
+    rand010::rand_core::UnwrapErr(rand010::rngs::SysRng)
+}
+
 fn is_rsa(alg: pgp::crypto::public_key::PublicKeyAlgorithm) -> bool {
     use pgp::crypto::public_key::PublicKeyAlgorithm as A;
     matches!(alg, A::RSA | A::RSAEncrypt | A::RSASign)
-}
-
-/// Whether the primary key or any private subkey is RSA. The subkeys count
-/// because decryption normally uses one, whatever the primary's algorithm.
-fn has_rsa_secret(key: &SignedSecretKey) -> bool {
-    is_rsa(key.algorithm()) || key.secret_subkeys.iter().any(|s| is_rsa(s.key.algorithm()))
 }
 
 fn algorithm_label(alg: pgp::crypto::public_key::PublicKeyAlgorithm) -> String {
@@ -1939,7 +1926,7 @@ fn build_curve25519(
     params
         .build()
         .map_err(|e| e.to_string())?
-        .generate(rand::rngs::OsRng)
+        .generate(&mut os_rng())
         .map_err(|e| format!("could not generate a key: {e}"))
 }
 
@@ -2149,11 +2136,11 @@ mod tests {
         (fingerprint_hex(&key.fingerprint()), key.to_bytes().unwrap())
     }
 
-    /// An imported RSA private key is one `decrypt_message` will use, through the
-    /// code RUSTSEC-2023-0071 is about, so the import says so. The RSA part is a
-    /// subkey here: the primary's algorithm alone would miss it.
+    /// An imported RSA private key works like any other: the import warns about
+    /// nothing and mail encrypted to it opens. The RSA part is a subkey, the
+    /// usual shape, and is generated here so that path runs too.
     #[test]
-    fn importing_an_rsa_private_key_says_so_and_its_public_half_does_not() {
+    fn an_imported_rsa_private_key_carries_no_note_and_decrypts() {
         let mut encryption = SubkeyParamsBuilder::default();
         encryption
             .key_type(KeyType::Rsa(2048))
@@ -2168,19 +2155,19 @@ mod tests {
             .can_encrypt(EncryptionCaps::None)
             .primary_user_id("Me <me@corp.example>".to_string())
             .subkeys(vec![encryption.build().unwrap()]);
-        let key = params.build().unwrap().generate(rand::rngs::OsRng).unwrap();
+        let key = params.build().unwrap().generate(&mut os_rng()).unwrap();
 
         let (_d, theirs) = keyring();
-        assert!(import_public(&theirs, &key).notes.is_empty(), "a public RSA key decrypts nothing");
+        theirs.generate("Them", "them@corp.example", "acct").unwrap();
+        assert!(import_public(&theirs, &key).notes.is_empty());
 
         let (_d2, mine) = keyring();
-        let info = import_secret(&mine, &key);
-        assert_eq!(info.notes, vec![NOTE_IMPORTED_RSA_SECRET]);
-        assert!(mine.get(&info.fingerprint).unwrap().unwrap().notes.is_empty(), "only the import's answer");
+        assert!(import_secret(&mine, &key).notes.is_empty());
 
-        let (_d3, other) = keyring();
-        let (_, curve) = foreign_secret("Me <me@corp.example>");
-        assert!(other.import(&curve).unwrap()[0].notes.is_empty(), "Curve25519 is not affected");
+        let armored = theirs
+            .encrypt_to("acct", &["me@corp.example".to_string()], b"for the RSA key")
+            .unwrap();
+        assert_eq!(mine.decrypt_message(armored.as_bytes()).unwrap().as_slice(), b"for the RSA key");
     }
 
     /// Holding the private half proves nothing about whose the user ids are. An
@@ -2388,11 +2375,7 @@ mod tests {
             .can_encrypt(EncryptionCaps::None)
             .primary_user_id("Friend <friend@corp.example>".into())
             .user_ids(vec!["Me <me@example.com>".into()]);
-        let key = params
-            .build()
-            .unwrap()
-            .generate(rand::rngs::OsRng)
-            .unwrap();
+        let key = params.build().unwrap().generate(&mut os_rng()).unwrap();
         let fp = fingerprint_hex(&key.fingerprint());
 
         let (_d, mine) = keyring();
@@ -3142,12 +3125,16 @@ mod tests {
     // ── Re-import with other user ids (gap 76) and revocation / expiry (gap 88) ─
 
     use pgp::packet::{PacketTrait as _, Signature, SignatureConfig, SignatureType, Subpacket, SubpacketData};
-    use pgp::types::{Duration as PgpDuration, Password as Pin, Timestamp};
+    use pgp::types::{ExpirationDuration, Password as Pin, Timestamp};
 
     const DAY: u32 = 86_400;
 
     fn secs_ago(days: u32) -> Timestamp {
         Timestamp::from_secs(now_secs() - days * DAY)
+    }
+
+    fn expiry_days(days: u32) -> ExpirationDuration {
+        ExpirationDuration::from_secs(std::num::NonZero::new(days * DAY).unwrap())
     }
 
     /// `config` with its creation time replaced and a key expiry added (or
@@ -3171,10 +3158,7 @@ mod tests {
         );
         if let Some(days) = key_expiry_days {
             config.hashed_subpackets.push(
-                Subpacket::regular(SubpacketData::KeyExpirationTime(PgpDuration::from_secs(
-                    days * DAY,
-                )))
-                .unwrap(),
+                Subpacket::regular(SubpacketData::KeyExpirationTime(expiry_days(days))).unwrap(),
             );
         }
         config
@@ -3210,12 +3194,8 @@ mod tests {
 
     fn revoke_key(mut key: SignedSecretKey) -> SignedSecretKey {
         let public = key.primary_key.public_key().clone();
-        let mut config = SignatureConfig::from_key(
-            rand::rngs::OsRng,
-            &key.primary_key,
-            SignatureType::KeyRevocation,
-        )
-        .unwrap();
+        let mut config =
+            SignatureConfig::from_key(&mut os_rng(), &key.primary_key, SignatureType::KeyRevocation).unwrap();
         config.hashed_subpackets = vec![
             Subpacket::regular(SubpacketData::SignatureCreationTime(Timestamp::now())).unwrap(),
             Subpacket::regular(SubpacketData::IssuerFingerprint(key.primary_key.fingerprint()))
@@ -3272,8 +3252,7 @@ mod tests {
             .iter()
             .find(|s| s.algorithm().can_sign())
             .unwrap();
-        let mut config = SignatureConfig::from_key(rand::rngs::OsRng, &signer.key, SignatureType::Text)
-            .unwrap();
+        let mut config = SignatureConfig::from_key(&mut os_rng(), &signer.key, SignatureType::Text).unwrap();
         config.hashed_subpackets = vec![
             Subpacket::regular(SubpacketData::SignatureCreationTime(Timestamp::from_secs(when)))
                 .unwrap(),
@@ -3360,6 +3339,26 @@ mod tests {
     }
 
     // 88
+
+    /// A self-certification may carry the subpacket twice. The last one counts,
+    /// which is what `window_of` gets from `key_expiration_time`.
+    #[test]
+    fn the_last_key_expiration_subpacket_wins() {
+        let mut key = build_curve25519("Two <two@example.org>", Some(secs_ago(7))).unwrap();
+        let public = key.primary_key.public_key().clone();
+        let created = key.primary_key.created_at().as_secs();
+        let user = &mut key.details.users[0];
+        let mut config = config_with(&user.signatures[0], created, Some(10));
+        config.hashed_subpackets.push(Subpacket::regular(SubpacketData::KeyExpirationTime(expiry_days(5))).unwrap());
+        let sig = config
+            .sign_certification(&key.primary_key, &public, &Pin::empty(), user.id.tag(), &user.id)
+            .unwrap();
+        user.signatures = vec![sig];
+
+        assert_eq!(window_of(created, &key.details).end, Some(created + 5 * DAY));
+        let (_d, mine) = keyring();
+        assert!(import_public(&mine, &key).expired, "7 days old, valid for 5");
+    }
 
     #[test]
     fn an_expired_key_is_listed_as_expired_and_is_never_a_candidate_or_a_recipient() {

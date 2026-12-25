@@ -81,7 +81,8 @@ export interface SystemSnapshot {
   cpu: CpuTimes;
   per_core: CpuTimes[];
   mem_total_kib: number;
-  mem_available_kib: number;
+  /** `null` when the free memory could not be read. */
+  mem_available_kib: number | null;
   swap_total_kib: number;
   swap_free_kib: number;
   load_avg: [number, number, number];
@@ -403,7 +404,10 @@ function GpuSection({ gpu }: { gpu: GpuSample }) {
     { label: "core", value: formatMhz(gpu.sclk_mhz) },
     { label: "mem", value: formatMhz(gpu.mclk_mhz) },
     { label: "fan", value: formatFan(gpu.fan_percent) },
-  ].map((s) => ({ label: s.label, value: s.value ?? "n/a", present: s.value != null }));
+  ]
+    // No Mac driver reports any of these, so there a missing one is left out.
+    .filter((s) => s.value != null || !(gpu.driver === "iokit" || gpu.driver.startsWith("com.apple.")))
+    .map((s) => ({ label: s.label, value: s.value ?? "n/a", present: s.value != null }));
 
   return (
     <div className="sysmon-gpu">
@@ -756,6 +760,7 @@ export function SystemMonitorPane({ projectId, visible, globalMachine }: Props) 
   }
 
   const snap = pair?.snap;
+  const memUsed = snap?.mem_available_kib == null ? null : snap.mem_total_kib - snap.mem_available_kib;
   const coreUsages = useMemo(
     () => (snap ? snap.per_core.map((c, i) => coreUsagePercent(pair?.prev?.per_core[i], c)) : []),
     [snap, pair],
@@ -1026,10 +1031,8 @@ export function SystemMonitorPane({ projectId, visible, globalMachine }: Props) 
                 <div className="sysmon-group-title">{t("usage.memory")}</div>
                 <Meter
                   label={t("usage.memCol")}
-                  pct={memPercent(snap.mem_total_kib - snap.mem_available_kib, snap.mem_total_kib)}
-                  caption={`${formatKib(snap.mem_total_kib - snap.mem_available_kib)} / ${formatKib(
-                    snap.mem_total_kib,
-                  )}`}
+                  pct={memPercent(memUsed ?? 0, snap.mem_total_kib)}
+                  caption={`${memUsed === null ? "—" : formatKib(memUsed)} / ${formatKib(snap.mem_total_kib)}`}
                 />
                 <Meter
                   label={t("sysmon.swpLabel")}
@@ -1048,17 +1051,11 @@ export function SystemMonitorPane({ projectId, visible, globalMachine }: Props) 
                 />
                 <div className="sysmon-stats">
                   <span>
-                    {t("sysmon.availLabel")} <b>{formatKib(snap.mem_available_kib)}</b>
+                    {t("sysmon.availLabel")} <b>{snap.mem_available_kib === null ? "—" : formatKib(snap.mem_available_kib)}</b>
                   </span>
                   <span>
                     {t("sysmon.usedLabel")}{" "}
-                    <b>
-                      {memPercent(
-                        snap.mem_total_kib - snap.mem_available_kib,
-                        snap.mem_total_kib,
-                      ).toFixed(0)}
-                      %
-                    </b>
+                    <b>{memUsed === null ? "—" : `${memPercent(memUsed, snap.mem_total_kib).toFixed(0)}%`}</b>
                   </span>
                   {snap.swap_total_kib > 0 && (
                     <span>
@@ -1321,7 +1318,7 @@ export function SystemMonitorPane({ projectId, visible, globalMachine }: Props) 
                         <td className={`num ${sortedCls("rss_kib") ?? ""}`}>{formatKib(r.rss_kib)}</td>
                       </>
                     )}
-                    <td className={`num ${sortedCls("threads") ?? ""}`}>{r.threads}</td>
+                    <td className={`num ${sortedCls("threads") ?? ""}`}>{r.unreadable && !r.threads ? "—" : r.threads}</td>
                     <td className="st">{r.state}</td>
                     <td className={`cmd ${sortedCls("comm") ?? ""}`} title={r.cmdline}>
                       {r.cmdline}

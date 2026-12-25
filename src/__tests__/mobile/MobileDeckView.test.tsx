@@ -66,11 +66,14 @@ describe("the deck dispatch", () => {
     vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
       const url = String(input);
       if (url.includes("/files/deck")) return json({ error: "file_too_large" }, 413);
-      raw.push(url);
-      return new Response("{ big }", { status: 200 });
+      // Only the text view's own read counts: the editor's head polls
+      // `/presenting` before the editor has given the file back.
+      if (url.includes("/files/raw")) { raw.push(url); return new Response("{ big }", { status: 200 }); }
+      return json({ error: "not_found" }, 404);
     }));
     show();
-    await waitFor(() => expect(raw.length).toBeGreaterThan(0));
+    expect(await screen.findByText("{ big }")).toBeTruthy();
+    expect(raw.length).toBeGreaterThan(0);
     expect(document.querySelector(".deck-phone")).toBeNull();
   });
 });

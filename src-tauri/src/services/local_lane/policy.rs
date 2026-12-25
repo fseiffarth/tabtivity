@@ -194,6 +194,9 @@ pub fn models_named(route: &Route, body: &[u8]) -> Result<Vec<String>, Refusal> 
     Ok(names)
 }
 
+/// A lane's verdict for a model the server's administrator has not allowed.
+pub const MODEL_NOT_ALLOWED: &str = "model_not_allowed";
+
 /// The verdict of a locality check as a refusal. `verdict` is the string
 /// `ollama_client::model_is_local_at` fails with.
 pub fn model_refusal(model: &str, verdict: &str) -> Refusal {
@@ -203,6 +206,7 @@ pub fn model_refusal(model: &str, verdict: &str) -> Refusal {
             403,
             format!("Local models only: `{model}` is an Ollama cloud model; it runs on ollama.com, so this project's agents cannot use it."),
         ),
+        MODEL_NOT_ALLOWED => Refusal::new(403, format!("This server's administrator does not allow `{model}`.")),
         oc::MODEL_NOT_RUNNING => Refusal::new(503, "Ollama is not running, so the model could not be checked."),
         oc::LISTENER_REFUSED => Refusal::new(503, "The listener on the Ollama port is not Ollama's, so nothing was sent."),
         _ => Refusal::new(404, format!("model '{model}' is not installed here")),

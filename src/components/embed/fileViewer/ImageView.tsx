@@ -19,6 +19,8 @@ import { useViewerState } from "./viewerState";
 import { ViewerHeader } from "./ViewerHeader";
 import { PrintButton } from "./toolbar";
 import { useNonPassiveWheel } from "./fontZoom";
+import { wheelZoomFactor } from "../../../lib/viewers/wheelZoom";
+import { usePinchZoom } from "../../../lib/viewers/usePinchZoom";
 
 /** Pure zoom-to-cursor math for the image viewer (#52): given the current and
  *  next scale, the current top-left offset, and the viewport-local anchor the
@@ -286,7 +288,11 @@ export function ImageView({
     const next = clampScale(target);
     // #52: keep the anchor (cursor) point fixed under the zoom. Math extracted
     // into the pure, tested `zoomOffset` helper.
-    setOffset(zoomOffset(prev, next, offsetRef.current, a));
+    const moved = zoomOffset(prev, next, offsetRef.current, a);
+    // Ahead of the render: a second wheel or pinch event may land first.
+    scaleRef.current = next;
+    offsetRef.current = moved;
+    setOffset(moved);
     setScale(next);
     fittedRef.current = false;
   }, []);
@@ -347,22 +353,27 @@ export function ImageView({
   // Wheel zooms toward the cursor. Bound non-passively (see useNonPassiveWheel)
   // so `preventDefault()` cancels the native scroll instead of the viewport
   // scrolling to its limit before the zoom takes.
+  const zoomAt = (factor: number, at: { clientX: number; clientY: number }) => {
+    if (!natural || factor === 1) return;
+    const rect = viewportRef.current?.getBoundingClientRect();
+    const anchor = rect ? { x: at.clientX - rect.left, y: at.clientY - rect.top } : undefined;
+    zoomTo(scaleRef.current * factor, anchor);
+  };
   const wheelRef = useNonPassiveWheel((e) => {
     if (!natural) return;
     e.preventDefault();
-    const rect = viewportRef.current?.getBoundingClientRect();
-    const anchor = rect ? { x: e.clientX - rect.left, y: e.clientY - rect.top } : undefined;
-    const factor = e.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP;
-    zoomTo(scale * factor, anchor);
+    zoomAt(wheelZoomFactor(e, ZOOM_STEP), e);
   });
+  const pinchRef = usePinchZoom(zoomAt);
   // Feed the same node to both the object ref (used for measuring/panning) and
   // the non-passive wheel binding.
   const setViewport = useCallback(
     (el: HTMLDivElement | null) => {
       viewportRef.current = el;
       wheelRef(el);
+      pinchRef(el);
     },
-    [wheelRef],
+    [wheelRef, pinchRef],
   );
 
   // Pointer-drag panning.

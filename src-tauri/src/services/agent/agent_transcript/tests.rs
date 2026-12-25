@@ -2500,3 +2500,24 @@ fn a_detail_the_budget_drops_still_offers_the_whole_output() {
     let newest = entries.last().unwrap().step.as_ref().unwrap();
     assert!(newest.detail.is_some() && newest.full.is_none());
 }
+
+#[test]
+fn an_answer_its_turn_ended_with_is_marked() {
+    let said = |text: &str, stop: &str| serde_json::json!({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": text}], "stop_reason": stop}}).to_string() + "\n";
+    // A background job's notification starts the next turn with no prompt.
+    let woken = serde_json::json!({"type": "user", "origin": {"kind": "task-notification"}, "message": {"role": "user", "content": "<task-notification>\n<task-id>b1</task-id>\n</task-notification>"}}).to_string() + "\n";
+    let text = probe_prompt("fix it") + &said("Starting the tests.", "tool_use") + &said("Fixed, tests running.", "end_turn") + &woken + &said("Reading the result.", "tool_use") + &said("All pass.", "end_turn");
+    let read = read_claude(text);
+    assert_eq!(
+        read.entries.iter().map(|e| (e.text.as_str(), e.ended)).collect::<Vec<_>>(),
+        vec![("fix it", false), ("Starting the tests.", false), ("Fixed, tests running.", true), ("Reading the result.", false), ("All pass.", true)]
+    );
+
+    let codex = [
+        r#"{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Looking."}]}}"#,
+        r#"{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done."}]}}"#,
+        r#"{"type":"event_msg","payload":{"type":"task_complete","turn_id":"t1"}}"#,
+    ];
+    let (entries, _, _) = parse_entries(&codex, TranscriptKind::Codex, false, None, false);
+    assert_eq!(entries.iter().map(|e| (e.text.as_str(), e.ended)).collect::<Vec<_>>(), vec![("Looking.", false), ("Done.", true)]);
+}

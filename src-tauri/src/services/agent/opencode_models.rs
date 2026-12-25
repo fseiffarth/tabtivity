@@ -317,7 +317,7 @@ async fn refresh_now(providers: &[Provider]) {
 }
 
 async fn fetch_catalog() -> Option<HashMap<String, Vec<CatalogModel>>> {
-    crate::services::mail_engine::install_crypto_provider();
+    crate::services::crypto_provider::install_crypto_provider();
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .https_only(true)

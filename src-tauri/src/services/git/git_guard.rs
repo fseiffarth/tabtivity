@@ -33,6 +33,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::services::git_pointer::{commondir_target, gitfile_target};
 use crate::services::home_io::HomeFile;
 
 /// Where Tabtivity puts agent worktrees inside a project (`commands::git`'s
@@ -112,11 +113,8 @@ pub fn guard_paths(roots: &[PathBuf], cwd: Option<&Path>) -> GuardPaths {
     // A linked worktree's git dir shares its common dir's config and hooks.
     for dir in git_dirs.clone() {
         // Agent-writable (gap 29): a FIFO here must not hang a spawn.
-        if let Some(text) = crate::services::home_io::read_record(&dir.join("commondir")) {
-            let common = text.trim();
-            if !common.is_empty() {
-                git_dirs.push(dir.join(common));
-            }
+        if let Some(common) = read_control(&dir.join("commondir")).and_then(|bytes| commondir_target(&bytes)) {
+            git_dirs.push(dir.join(common));
         }
     }
     for dir in git_dirs {
@@ -140,12 +138,18 @@ pub fn guard_paths(roots: &[PathBuf], cwd: Option<&Path>) -> GuardPaths {
 /// The git dir a `.git` pointer file names (`gitdir: <path>`, relative to the
 /// pointer's folder).
 fn pointer_target(dot_git: &Path) -> Option<PathBuf> {
-    let text = crate::services::home_io::read_record(dot_git)?;
-    let target = text.lines().find_map(|l| l.strip_prefix("gitdir:"))?.trim();
-    if target.is_empty() {
-        return None;
-    }
+    let target = gitfile_target(&read_control(dot_git)?)?;
     Some(dot_git.parent()?.join(target)) // an absolute target replaces the base
+}
+
+/// `home_io::read_record` as bytes: a path in here need not be UTF-8, and git
+/// follows it all the same.
+fn read_control(path: &Path) -> Option<Vec<u8>> {
+    use crate::services::home_io::{open_regular, RECORD_CAP};
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    open_regular(path)?.take(RECORD_CAP + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= RECORD_CAP).then_some(bytes)
 }
 
 fn dedupe(paths: &mut Vec<PathBuf>) {
@@ -369,6 +373,25 @@ mod tests {
         assert!(g.read_only.contains(&root.join(".git")));
         assert!(g.read_only.contains(&root.join(".notgit").join("config")));
         assert!(g.read_only.contains(&root.join(".notgit").join("hooks")));
+    }
+
+    /// Gap 190: the guard follows a pointer and a `commondir` to the folder git
+    /// follows them to, trailing blank included.
+    #[cfg(unix)] // Windows cannot create a folder name ending in a blank.
+    #[test]
+    fn a_pointer_and_commondir_with_a_trailing_blank_guard_what_git_reads() {
+        let (_tmp, root) = repo();
+        let real = root.join(".real ");
+        fs::rename(root.join(".git"), &real).unwrap();
+        fs::write(root.join(".git"), "gitdir: .real \n").unwrap();
+        let common = root.join("common ");
+        fs::create_dir(&common).unwrap();
+        fs::write(common.join("config"), "").unwrap();
+        fs::write(real.join("commondir"), "../common \n").unwrap();
+        let g = guard_paths(std::slice::from_ref(&root), Some(&root));
+        for guarded in [real.join("config"), real.join("commondir"), common.join("config")] {
+            assert!(g.read_only.contains(&guarded), "{}: {g:?}", guarded.display());
+        }
     }
 
     /// Gap 29: `commondir` and the `.git` pointer are agent-writable and read

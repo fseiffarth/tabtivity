@@ -1,0 +1,50 @@
+/* Answering from the Inbox (docs/ui_redesign_plan.md, step 3): the question,
+   the command whole, one button per answer. */
+:root[data-ui="lantern"] .inbox-question {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+:root[data-ui="lantern"] .inbox-question > p {
+  margin: 0;
+  color: var(--ln-text-1);
+  font-size: 1.0625rem;
+  font-weight: 600;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* Never cut, never scrolled away: what a tap approves is all on screen. */
+:root[data-ui="lantern"] .inbox-question > pre {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--ln-hairline);
+  border-radius: var(--ln-r-sm);
+  background: var(--ln-ground);
+  color: var(--ln-text-1);
+  font-family: var(--ln-font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  direction: ltr;
+  text-align: left;
+}
+:root[data-ui="lantern"] .inbox-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+/* Short answers share a line, a long one takes its own. */
+:root[data-ui="lantern"] .inbox-options > button {
+  flex: 1 1 auto;
+  min-width: 72px;
+  max-width: 100%;
+  padding: 10px 14px;
+  overflow-wrap: anywhere;
+}
+:root[data-ui="lantern"] .inbox-ask button:disabled {
+  opacity: 0.5;
+}
+:root[data-ui="lantern"] .inbox-ask-note {
+  font-size: 0.8125rem;
+}

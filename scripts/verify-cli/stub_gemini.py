@@ -4,7 +4,8 @@
 #   stub_gemini.py <port> <log.jsonl>
 # A user turn holding `STUB:CALL <tool> <json>` makes the model call that tool
 # once (a functionCall part), then answer "stub answer done" once the tool's
-# result comes back. Each request's log line lists the tools offered.
+# result comes back. `STUB:PAR <tool> <json> ;; <tool> <json> …` makes one
+# response carry all of those calls. Each request's log line lists the tools offered.
 # `STUB:FAIL` in the last user text answers HTTP 500 instead (a turn that
 # ends in an error), `STUB:FAIL <status>` that status (429 a
 # RESOURCE_EXHAUSTED quota answer); `STUB_FAIL_BODY=<file>` replaces the
@@ -28,7 +29,14 @@ def call(req):
         if c.get('role')=='model': return None
         parts=[p for p in c.get('parts') or [] if isinstance(p,dict)]
         if any('functionResponse' in p or 'function_response' in p for p in parts): return None
-        m=re.search(r'STUB:CALL (\S+) (\{.*\})',' '.join(p.get('text','') for p in parts),re.S)
+        said=' '.join(p.get('text','') for p in parts)
+        if 'STUB:PAR ' in said:
+            calls=[]
+            for m in re.finditer(r'(?:STUB:PAR| ;;)\s+(\S+)\s+(?=\{)',said):
+                try: calls.append({'name':m.group(1),'args':json.JSONDecoder().raw_decode(said,m.end())[0]})
+                except ValueError: return None
+            return calls or None
+        m=re.search(r'STUB:CALL (\S+) (\{.*\})',said,re.S)
         if not m: continue
         try: return {'name':m.group(1),'args':json.loads(m.group(2))}
         except ValueError: return None
@@ -85,7 +93,7 @@ class H(BaseHTTPRequestHandler):
         if slow and not fc: time.sleep(int(slow.group(1)))
         self.send_response(200); self.send_header('content-type','text/event-stream'); self.send_header('connection','close'); self.end_headers()
         if fc:
-            o={'candidates':[{'content':{'role':'model','parts':[{'functionCall':fc}]},'index':0,'finishReason':'STOP'}],
+            o={'candidates':[{'content':{'role':'model','parts':[{'functionCall':c} for c in (fc if isinstance(fc,list) else [fc])]},'index':0,'finishReason':'STOP'}],
                'usageMetadata':{'promptTokenCount':10,'candidatesTokenCount':3,'totalTokenCount':13}}
             self.wfile.write(b'data: '+json.dumps(o).encode()+b'\r\n\r\n'); self.wfile.flush()
             self.close_connection=True

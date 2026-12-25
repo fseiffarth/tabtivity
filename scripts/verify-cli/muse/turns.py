@@ -60,7 +60,9 @@ def dumper(home, name, event, context=False):
 def settings(home, hooks):
     cfg = os.path.join(home, ".config", "muse")
     os.makedirs(cfg, exist_ok=True)
-    common.write_json(os.path.join(cfg, "settings.json"), {"schema_version": 1, "hooks": hooks})
+    # `welcome_shown`: 1.5.5's first-run panel eats the first prompt (welcome.py).
+    common.write_json(os.path.join(cfg, "settings.json"),
+                      {"schema_version": 1, "tui": {"welcome_shown": True}, "hooks": hooks})
 
 
 def read_events(home, start):

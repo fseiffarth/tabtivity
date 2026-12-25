@@ -10,15 +10,19 @@ import { storageKey } from "../../../lib/brand";
 /** Every page the wizard can show, in canonical order. The goals picked on the
  *  Goals page decide which of the setup pages a run actually visits
  *  (`introRoute`); `computer` is on the route only while a fresh install's
- *  import question is open. */
-export const INTRO_PAGES = ["welcome", "computer", "goals", "projects", "agents", "localModels", "forYou", "askApp", "done"] as const;
+ *  import question is open. `language`, `yourAgents` and `tools` are the setup
+ *  questions every run asks. */
+export const INTRO_PAGES = ["language", "welcome", "computer", "yourAgents", "goals", "tools", "projects", "agents", "localModels", "forYou", "askApp", "done"] as const;
 export type IntroPage = (typeof INTRO_PAGES)[number];
 
 /** Each page's title in the step rail, the compact dropdown and the heading. */
 export const INTRO_PAGE_TITLE_KEYS: Record<IntroPage, TranslationKey> = {
+  language: "intro.page.language",
   welcome: "intro.page.welcome",
   computer: "intro.page.computer",
+  yourAgents: "intro.page.yourAgents",
   goals: "intro.page.goals",
+  tools: "intro.page.tools",
   projects: "intro.page.projects",
   agents: "intro.page.agents",
   localModels: "intro.page.localModels",
@@ -34,9 +38,9 @@ const PAGE_KEY = storageKey("intro.page");
 export function readIntroPage(): IntroPage {
   try {
     const raw = localStorage.getItem(PAGE_KEY);
-    return (INTRO_PAGES as readonly string[]).includes(raw ?? "") ? (raw as IntroPage) : "welcome";
+    return (INTRO_PAGES as readonly string[]).includes(raw ?? "") ? (raw as IntroPage) : "language";
   } catch {
-    return "welcome";
+    return "language";
   }
 }
 
@@ -45,13 +49,13 @@ export function writeIntroPage(page: IntroPage): void {
     // The stored value is the table's own literal, never the caller's string:
     // a page name is no secret, whatever it was derived from.
     // `computer` is not remembered either: whether it is on the route is known
-    // only once the backend answered, so the next open starts at Welcome, one
-    // step before it.
+    // only once the backend answered, so the next open starts at the first page, a
+    // step or two before it.
     const known = INTRO_PAGES.find((p) => p === page);
-    if (!known || known === "welcome" || known === "computer") localStorage.removeItem(PAGE_KEY);
+    if (!known || known === "language" || known === "computer") localStorage.removeItem(PAGE_KEY);
     else localStorage.setItem(PAGE_KEY, known);
   } catch {
-    // Private window / blocked storage: the wizard simply starts at Welcome.
+    // Private window / blocked storage: the wizard simply starts at the first page.
   }
 }
 
@@ -134,7 +138,7 @@ export const INTRO_GOAL_DEFS: Record<IntroGoal, IntroGoalDef> = {
 };
 
 /** Pages every route visits, whatever the goals. */
-const ALWAYS_PAGES: readonly IntroPage[] = ["welcome", "goals", "forYou", "askApp", "done"];
+const ALWAYS_PAGES: readonly IntroPage[] = ["language", "welcome", "yourAgents", "goals", "tools", "forYou", "askApp", "done"];
 
 function isIntroGoal(value: unknown): value is IntroGoal {
   return typeof value === "string" && (INTRO_GOALS as readonly string[]).includes(value);
@@ -147,13 +151,15 @@ export function effectiveGoals(goals: readonly IntroGoal[]): IntroGoal[] {
   return picked.length > 0 ? picked : ["explore"];
 }
 
-/** The pages this run visits: welcome and goals, the union of the effective
- *  goals' setup pages, then forYou, askApp and done — no duplicates, always in
- *  INTRO_PAGES order. `computer` (the import question, right after Welcome)
- *  joins only when asked for. */
-export function introRoute(goals: readonly IntroGoal[], opts: { computer?: boolean } = {}): IntroPage[] {
+/** The pages this run visits: the questions every run asks, the union of the
+ *  effective goals' setup pages, then forYou, askApp and done — no duplicates,
+ *  always in INTRO_PAGES order. `computer` (the import question, right after
+ *  Welcome) joins only when asked for; `agents` also joins for a user who named
+ *  an agent they own, whatever the goals. */
+export function introRoute(goals: readonly IntroGoal[], opts: { computer?: boolean; agents?: boolean } = {}): IntroPage[] {
   const wanted = new Set<IntroPage>(ALWAYS_PAGES);
   if (opts.computer) wanted.add("computer");
+  if (opts.agents) wanted.add("agents");
   for (const g of effectiveGoals(goals)) for (const p of INTRO_GOAL_DEFS[g].pages) wanted.add(p);
   return INTRO_PAGES.filter((p) => wanted.has(p));
 }
@@ -210,6 +216,27 @@ export function writeIntroGoals(goals: readonly IntroGoal[]): void {
     else localStorage.setItem(GOALS_KEY, JSON.stringify(picked));
   } catch {
     // Private window / blocked storage: the goals simply aren't remembered.
+  }
+}
+
+/** The agents the user says they own (registry ids), remembered like the goals. */
+const OWNED_AGENTS_KEY = storageKey("intro.ownedAgents");
+
+export function readOwnedAgents(): string[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(OWNED_AGENTS_KEY) ?? "[]");
+    return Array.isArray(parsed) ? [...new Set(parsed.filter((id): id is string => typeof id === "string"))] : [];
+  } catch {
+    return [];
+  }
+}
+
+export function writeOwnedAgents(ids: readonly string[]): void {
+  try {
+    if (ids.length === 0) localStorage.removeItem(OWNED_AGENTS_KEY);
+    else localStorage.setItem(OWNED_AGENTS_KEY, JSON.stringify(ids));
+  } catch {
+    // Private window / blocked storage: the picks simply aren't remembered.
   }
 }
 

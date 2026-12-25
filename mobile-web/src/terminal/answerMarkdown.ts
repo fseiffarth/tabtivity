@@ -2,6 +2,7 @@ import { findPathCandidates } from "../../../src/lib/terminal/pathCandidates";
 import { renderMarkdown } from "../../../src/lib/viewers/markdown";
 import { replaceDelimited, type Delimiters } from "../../../src/lib/viewers/forwardScan";
 import { parseAppLink } from "../../../src/lib/navigation/appLinks";
+import { escapeHtml } from "../../../src/lib/textSafety";
 
 /**
  * An agent's answer in the Focus chat as formatted text: the desktop
@@ -30,7 +31,21 @@ import { parseAppLink } from "../../../src/lib/navigation/appLinks";
  * reach the markup could still not open, load, run or restyle anything.
  */
 export function answerHtml(text: string): string {
-  return inert(renderMarkdown(dollarMath(withoutLoneTags(text))));
+  return orPlain(text, () => inert(renderMarkdown(dollarMath(withoutLoneTags(text)))));
+}
+
+/** `format()`, or `text` as plain escaped text when formatting it throws. An
+ * answer is formatted while a chat renders, on the desktop with no error
+ * boundary around it: a throw there unmounts the whole window (threat model
+ * gap 138). Caught here rather than by a boundary in each chat, so the desktop,
+ * the phone and the export are covered alike. */
+function orPlain(text: string, format: () => string): string {
+  try {
+    return format();
+  } catch (error) {
+    console.error("answer render failed", error);
+    return `<pre class="md-code"><code>${escapeHtml(text)}</code></pre>`;
+  }
 }
 
 /** A line that is nothing but a tag with no text of its own: an agent's stray
@@ -90,7 +105,7 @@ const LATEX_INLINE: Delimiters = { open: "\\(", close: "\\)", barrier: LINE_BREA
  * allowlist), with single line breaks and leading plus signs kept as typed.
  */
 export function promptHtml(text: string): string {
-  return inert(renderMarkdown(dollarMath(text), { breaks: true, literalPlus: true }));
+  return orPlain(text, () => inert(renderMarkdown(dollarMath(text), { breaks: true, literalPlus: true })));
 }
 
 /**

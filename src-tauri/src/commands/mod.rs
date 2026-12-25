@@ -25,6 +25,7 @@ pub mod format;
 pub mod fs;
 pub mod fs_watch;
 pub mod git;
+pub mod git_autopilot;
 pub mod git_fork;
 pub mod git_hosting;
 pub mod git_peer;
@@ -44,6 +45,7 @@ pub mod markdown;
 pub mod markup_mcp;
 pub mod markups;
 pub mod model_speed;
+pub mod inbox_download;
 pub mod mobile_control;
 pub mod monitor;
 pub mod net_usage;
@@ -51,8 +53,6 @@ pub mod network;
 pub mod ollama;
 pub mod openvpn;
 pub mod os_clock;
-// Window/OS-only (`client`): not in the server daemon's build.
-#[cfg(feature = "desktop")]
 pub mod pdf_clip;
 pub mod pdf_markup;
 pub mod persist_lane;
@@ -61,10 +61,13 @@ pub mod power;
 // Window/OS-only (`client`): not in the server daemon's build.
 #[cfg(feature = "desktop")]
 pub mod presenter;
-// Window/OS-only (`client`): agent print requests approved in the preview.
-#[cfg(feature = "desktop")]
+// Agent print requests approved in a print preview (window or browser).
 pub mod print_mcp;
 // Window/OS-only (`client`): not in the server daemon's build.
+#[cfg(feature = "desktop")]
+pub mod dropped_files;
+#[cfg(feature = "desktop")]
+pub mod print_html;
 #[cfg(feature = "desktop")]
 pub mod print_native;
 // Window/OS-only (`client`): not in the server daemon's build.
@@ -101,9 +104,8 @@ pub mod connect;
 pub mod sync;
 pub mod sync_handoff;
 pub mod synctex;
-// Window-only (`client`): tab messaging's window surface; the lane is served
-// by the window alone (`Runtime::serves_tabs`).
-#[cfg(feature = "desktop")]
+// Tab messaging's user surface; the lane is served by the window and a server
+// daemon (`Runtime::serves_tabs`).
 pub mod tabs_mcp;
 pub mod tfevents;
 pub mod terminal;

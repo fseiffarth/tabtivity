@@ -52,12 +52,19 @@ interface SyncConfirmBase {
    *  view's take-this-side actions). That turns what would have been a blocked
    *  conflict into a destroyed file, which is exactly what the dialog must say. */
   force?: boolean;
+  /** An unforced push whose caller asks about each blocked file once it is back
+   *  (the file tree). Without it they are skipped and reported. */
+  asksPerFile?: boolean;
+  /** A push of files never synced: the host blocks one only for a copy it holds,
+   *  so every conflict of the preview is among its overwrites. */
+  newFiles?: boolean;
 }
 
 /** An ordinary transfer (pull or push). */
 export interface SyncTransferRequest extends SyncConfirmBase {
   direction: SyncDirection;
   deleteSide?: undefined;
+  deletes?: undefined;
   newer?: undefined;
 }
 
@@ -70,6 +77,7 @@ export interface SyncNewerRequest extends SyncConfirmBase {
   newer: { host: string[]; local: string[] };
   direction?: undefined;
   deleteSide?: undefined;
+  deletes?: undefined;
 }
 
 /** Propagating a one-sided deletion (the orange view's delete-the-other-copy
@@ -81,14 +89,31 @@ export interface SyncNewerRequest extends SyncConfirmBase {
 export interface SyncDeleteRequest extends SyncConfirmBase {
   deleteSide: "host" | "local";
   direction?: undefined;
+  deletes?: undefined;
   newer?: undefined;
   /** The host copy is the file's only one because it was never synced (the
    *  orange view's remote-only rows), not because the mirror's was deleted. */
   hostOnly?: boolean;
 }
 
+/** The orange view's "delete for all" with deletions on both sides: ONE ask that
+ *  names each side's files, for the reason a take-newer ask is one
+ *  (`SyncNewerRequest`). */
+export interface SyncDeleteBothRequest extends SyncConfirmBase {
+  /** `host`: the host copies to delete; `local`: the mirror copies. */
+  deletes: { host: string[]; local: string[] };
+  hostOnly?: undefined;
+  direction?: undefined;
+  deleteSide?: undefined;
+  newer?: undefined;
+}
+
 /** What the dialog is being asked about. */
-export type SyncConfirmRequest = SyncTransferRequest | SyncDeleteRequest | SyncNewerRequest;
+export type SyncConfirmRequest =
+  | SyncTransferRequest
+  | SyncDeleteRequest
+  | SyncDeleteBothRequest
+  | SyncNewerRequest;
 
 /** One side's metadata from `sync_file_meta` (the doomed copy, for a delete ask). */
 export interface SyncDoomedMeta {
@@ -101,11 +126,18 @@ export interface SyncDoomedMeta {
 export interface SyncTransferPreview {
   files: number;
   bytes: number;
+  /** Files that exist on the receiving side, the `conflicts` it still holds among
+   *  them (`replacedFiles` in `lib/remote/divergedRows` tells them apart). */
   overwrites: number;
   /** Receiving-side paths whose content would be lost (capped list). */
   destructive: string[];
   destructiveTotal: number;
-  /** Push only, non-forced: files that would be blocked as stale instead. */
+  /** Pull only: those of `destructive` that were too large to compare with the
+   *  host's copy, so they may be identical to it, and how many there are in all. */
+  notCompared?: string[];
+  notComparedTotal?: number;
+  /** Push only, non-forced: files that would be blocked as stale instead: the
+   *  host's copy changed, appeared, or was deleted since the last sync. */
   conflicts: number;
   /** Git-tracked files omitted from byte-sync because lockstep owns them. */
   tracked: number;
@@ -149,9 +181,9 @@ export const useSyncConfirmStore = create<SyncConfirmState>((set, get) => ({
         resolve(false);
         return;
       }
-      // A batch delete (`relPaths`) names its files instead of pricing one
-      // copy, so there is nothing to load.
-      const batchDelete = !!req.deleteSide && !!req.relPaths;
+      // A batch delete (`relPaths`, or both sides at once) names its files
+      // instead of pricing one copy, so there is nothing to load.
+      const batchDelete = !!req.deletes || (!!req.deleteSide && !!req.relPaths);
       set({
         pending: {
           ...req,

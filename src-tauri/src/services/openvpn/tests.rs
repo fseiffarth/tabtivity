@@ -14,6 +14,40 @@ fn the_vpn_gate_only_bites_a_gated_account_with_no_tunnel() {
 
 use super::*;
 
+/// The state dir every test's [`runtime_dir`] sits in: a temporary folder, one
+/// for the whole test process like the tunnel registries, and gone when it ends.
+/// The tests used the user's own, so each run that failed (or had no clean-up)
+/// left claims, scripts and login files beside those of real tunnels.
+pub(super) fn state_dir() -> PathBuf {
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    #[cfg(unix)]
+    extern "C" fn remove() {
+        if let Some(dir) = DIR.get() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+    DIR.get_or_init(|| {
+        // SAFETY: registers a plain function; it runs once, at `exit`.
+        #[cfg(unix)]
+        unsafe {
+            libc::atexit(remove);
+        }
+        tempfile::tempdir().unwrap().keep()
+    })
+    .clone()
+}
+
+/// Every path the tests write a tunnel's files to is in that folder.
+#[test]
+fn no_test_writes_beside_the_users_tunnels() {
+    let real = runtime_dir_in(&storage::state_dir());
+    assert_ne!(runtime_dir(), real);
+    let cfg = "/store/test-where.ovpn";
+    for path in [interactive_pidfile(cfg), phone_logfile(cfg), configs_dir()] {
+        assert!(path.starts_with(state_dir()) && !path.starts_with(&real), "{}", path.display());
+    }
+}
+
 #[test]
 fn shell_quote_wraps_and_escapes() {
     assert_eq!(shell_quote("/home/u/a.ovpn"), "'/home/u/a.ovpn'");
@@ -39,9 +73,7 @@ fn unconnected_config_is_never_reported_up() {
 /// through `disconnect_interactive` — which would try to `kill` the pid, and in
 /// these tests that pid is *our own process*.
 ///
-/// Also clears the management endpoint `arm_interactive` now writes, so the suite
-/// leaves nothing behind in the user's real runtime dir (these tests run against
-/// it, not a temp dir).
+/// Also clears the management endpoint `arm_interactive` now writes.
 #[cfg(unix)]
 fn forget_interactive(config: &str) {
     if let Some(pidfile) = interactive_registry().lock().unwrap().remove(config) {
@@ -1150,6 +1182,24 @@ fn wait_for_ready_logfile_reports_death_with_tail() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A wrong key passphrase: OpenVPN daemonized, failed and took its pid file
+/// with it, so nothing recorded a pid to probe. The words are 2.6's.
+#[test]
+fn wait_for_ready_logfile_believes_openvpns_own_goodbye() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("log");
+    for (last, reason) in [
+        ("Error: private key password verification failed\nExiting due to fatal error\n", "passphrase"),
+        ("AUTH: Received control message: AUTH_FAILED\nSIGTERM[soft,auth-failure] received, process exiting\n", "password"),
+    ] {
+        std::fs::write(&log, last).unwrap();
+        let error = wait_for_ready_logfile(&log, Duration::from_secs(20), Duration::from_millis(5), || true, |_| {})
+            .unwrap_err();
+        assert!(error.starts_with("OpenVPN failed: "), "{error}");
+        assert!(explain_openvpn_error(&error).unwrap().contains(reason), "{error}");
+    }
+}
+
 #[test]
 fn wait_for_ready_logfile_times_out_and_holds_partial_lines() {
     let dir = std::env::temp_dir().join(format!(concat!(crate::app_slug!(), "-ovpnlog-c-{}"), std::process::id()));
@@ -1425,15 +1475,19 @@ fn a_phone_connect_script_drops_the_sudo_ticket_on_every_way_out() {
         ("refused", "exit 1", 1),
         ("terminated", "kill -TERM $PPID", 130),
     ] {
-        let _ = std::fs::remove_file(&record);
         let log = dir.path().join(format!("{name}.log"));
         let script = dir.path().join(format!("{name}.sh"));
         std::fs::write(&log, "").unwrap();
         let launch: Vec<String> = [&*sudo.to_string_lossy(), "--", "/bin/sh", "-c", body, "sh", &log.to_string_lossy()]
             .map(str::to_string)
             .to_vec();
-        std::fs::write(&script, phone_script(&sudo, &launch, std::slice::from_ref(&script), &log)).unwrap();
-        let out = std::process::Command::new("/bin/sh").arg(&script).output().unwrap();
+        // The script removes itself, so a try over a busy `sudo` starts afresh.
+        let out = crate::test_util::output_retrying_busy(|| {
+            let _ = std::fs::remove_file(&record);
+            std::fs::write(&script, phone_script(&sudo, &launch, std::slice::from_ref(&script), &log))?;
+            std::process::Command::new("/bin/sh").arg(&script).output()
+        })
+        .unwrap();
         assert_eq!(out.status.code(), Some(code), "{name}: {out:?}");
         let calls = std::fs::read_to_string(&record).unwrap();
         let calls: Vec<&str> = calls.lines().collect();

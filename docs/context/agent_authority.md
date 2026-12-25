@@ -125,7 +125,9 @@ The four items that review left open were closed on 2026-09-26 (tracked in
    On Linux the fence's pid namespace dies with the CLI, so nothing fenced
    can add to the queue after the drain; on macOS a process the agent left
    behind could, which is the limit the pane drain has there too. Denying
-   the injecting ioctls at the fence's seccomp boundary was not done.
+   the injecting ioctls at the fence's seccomp boundary was not done. (Since
+   done on Linux, and written into the macOS profile, not run on a Mac: see
+   "Composition" below.)
 4. **Shared login integrity — mediated.** The per-CLI login store is no
    longer hard-linked into the homes: every home holds a **copy** at the
    CLI's own path, and the keeper (every 5 s, at every spawn and at every
@@ -361,7 +363,8 @@ Settings shows the refusal, and switching accounts is Sign out then log in
 again (the same rule `copilot_auth` had). The fence also sets the per-CLI
 "keep your login in a file" variables (`GEMINI_FORCE_FILE_STORAGE`,
 `FACTORY_DISABLE_KEYRING`, …), since the keyring is not reachable inside
-it. Settings → Manage CLIs → Accounts & keys → Agent logins imports a login this computer
+it (`agent_auth::fence_env`; on macOS also Cursor's and Antigravity's, see
+"Logins on macOS" below). Settings → Manage CLIs → Accounts & keys → Agent logins imports a login this computer
 already holds (the one safe direction) and signs out. An older Tabtivity's
 Claude mirror (`agent-creds/`) is adopted into the store at startup. The
 first start after the upgrade also runs both imports once
@@ -543,7 +546,7 @@ the native Claude installer leaves `~/.local/bin/claude` pointing into
 `~/.local/share/claude/versions/`, and with only `~/.local/bin` restored the
 link dangles inside the sandbox and bubblewrap fails with `execvp claude: No
 such file or directory`. Copilot signs in through the keyring, which the
-fence hides; `services::copilot_auth` holds the sign-in in Tabtivity's own
+fence hides (on macOS the login keychain follows the scope's `$HOME` instead); `services::copilot_auth` holds the sign-in in Tabtivity's own
 keyring entry and hands it to each fenced Copilot as `COPILOT_GITHUB_TOKEN`
 (its `~/.copilot` of the scope home gets Copilot's `storeTokenPlaintext`, the
 keeper moves a `/login` token out of the file within seconds). A harvested
@@ -558,6 +561,16 @@ so a full login always wins, and a token spawn gets no `--remote-control`.
 Unlike an API key it reaches the agent process, as the shared credentials
 file already does. Remote tabs get it over ssh's `SendEnv` channel, used only
 by a host whose own `~/.claude/.credentials.json` holds no token.
+
+`claude -p "/usage"` prints no limits on the token (2.1.355: a cost summary, no
+error), but Claude still hands them to its status-line command after each
+answer. So a local tab that gets the token also gets `--settings` with a
+status-line script of ours (`services::claude_limits`): it records the figures
+in the scope's live-session slice, then runs the user's own status line on the
+same payload. No settings file is changed; a tab on the shared login, a project
+with a status line of its own and Windows get none. The record is
+agent-writable, so it is only displayed; resets, warm-ups and auto-continue
+keep to `agent_usage`.
 
 "No shared login" is read from the file, not from its presence (2026-11-23).
 Claude ends a login whose refresh token was refused by rewriting the record
@@ -768,28 +781,46 @@ Composition is explicit:
   runs in and is fenced to its local mirror.
 - macOS enforces through a `sandbox-exec` Seatbelt profile built from the same
   mount planners as the Linux fence: writes are denied outside the roots and
-  the agent's own state, the rest of `$HOME` is hidden. Seatbelt can deny but
-  not redirect, so the agents' hook-registration files are read-only there
-  (an agent rewriting its own `settings.json` gets `EPERM`) instead of shadowed
-  by a throwaway copy, and `~/.claude.json` is exposed unfiltered rather than
-  as the per-project filtered copy Linux stages. Device writes are denied too,
-  except `/dev/null`, `/dev/zero`, `/dev/tty`, `/dev/dtracehelper` and
-  `/dev/fd`; other terminals' `/dev/ttys*` stay denied, so a fenced agent cannot
+  the agent's own state, the rest of `$HOME` is hidden. Seatbelt cannot
+  redirect a path, so the scope home is the agent's `HOME` by environment rather
+  than bound over the user's. What is in that home is as on Linux: the
+  hook-registration files are writable there and re-registered at every spawn
+  (the hook scripts and `<state_dir>/bin` are write-denied), and `.claude.json`
+  is the copy filtered to the scope's roots, seeded when the home is created;
+  the user's own stays hidden. Device writes are denied too, except
+  `/dev/null`, `/dev/zero`, `/dev/tty`, `/dev/dtracehelper` and `/dev/fd`; other terminals' `/dev/ttys*` stay denied, so a fenced agent cannot
   write into another tab's terminal. The repo's git control files
   (`git_guard`) are write-denied and each `.git` is denied as a `literal`
   (no rename or replace, its contents stay writable) — the Seatbelt form of
   the Linux re-mounts; the agent push preflight gets the same profile shape,
   narrower (`one_shot_command`).
-- Beyond files, the macOS profile (2442n, 2026-11-15, **never run on a
-  Mac**; CI's macOS runner runs `agent_fence::seatbelt_tests::real`) closes
-  what Linux's private `/tmp`/`/run`, empty home and missing display close:
+- Beyond files, the macOS profile (2442n, 2026-11-15, and 2442ae, 2026-12-22;
+  **never run on a Mac**; CI's macOS runner, Intel macOS 15, runs
+  `agent_fence::seatbelt_tests::real`) also closes the following. The
+  `(allow default)` escapes are one list, `SEATBELT_ESCAPE_DENIALS`
+  (`agent_fence/seatbelt_escape.rs`), carried by every Seatbelt profile (agent
+  tabs, CLI installers and probes, the push preflight) and by the startup
+  probe, so a Mac that refuses a rule starts no agent. CI's macOS runner
+  (Intel, macOS 15) runs them for real since 2026-12-24:
   - **No launch outside the sandbox:** `(deny lsopen)` (`open`, `open -a
     Terminal x.command`) and `(deny appleevent-send)` (`osascript`, Terminal's
     `do script`). Linux reaches no display, session bus or portal, so
     `xdg-open` starts nothing there either; on both, a CLI's sign-in prints
     its URL in the tab for the user to click (the localhost callback is TCP
-    and still works). The `sandbox-exec` probe carries both rules, so a Mac
-    that refuses them starts no agent.
+    and still works).
+  - **No launchd job** (`(deny job-creation)`): meant to stop `launchctl
+    submit`/`bootstrap` starting a job outside the sandbox. Shown in CI.
+  - **No looking at other processes** (`(deny process-info*)`, then `(allow
+    process-info* (target same-sandbox))`): there is no pid namespace, and
+    another agent's process can hold a token in its environment. CI showed that
+    this leaves the `KERN_PROCARGS2` sysctl open, which hands out any of the
+    user's processes' arguments and environment: the kernel asks about it as
+    `sysctl-read` of `kern.procargs2.<pid>`. So `(deny sysctl-read
+    (sysctl-name-prefix "kern.procargs"))` closes it. Shown in CI 2026-12-24:
+    processes outside the sandbox are refused, the fence's own stay readable.
+  - **No typed-ahead keystrokes** (`TIOCSTI`, see the tmux bullet below). The
+    rule sits under `(if (defined? 'TIOCSTI) …)`: a macOS whose profile
+    language lacks the name goes without it, silently.
   - **No ssh-agent, no shared-temp sockets:** `SSH_AUTH_SOCK` /
     `SSH_AGENT_PID` are unset by a `/bin/sh` step *inside* the profile (it
     holds whatever a tmux server's `update-environment` adds), and no unix
@@ -799,13 +830,23 @@ Composition is explicit:
     server (an unfenced `tmux new-window` otherwise), Docker. Sockets under
     the roots, the shown support paths, the scope home and the private temp
     stay reachable; `mDNSResponder` and syslog are outside all of these.
+    The connect denial alone was not enough for a socket whose folder the
+    agent may write: moving or linking a socket is a file write, and the
+    connect rule follows the path a socket has at that moment. So the ssh
+    control folder (gap 175) and the tmux socket folder (gap 196) are denied
+    whole, last in the profile (`seatbelt_hidden.rs`). A fenced process gets
+    `TMUX_TMPDIR` in its private temp; a tab gets it from the shell step
+    inside the sandbox, never through `PtyOptions.env`, because the app's
+    own tmux client runs with that env outside the sandbox and would open
+    its server in the agent's folder.
   - **Private temp:** `TMPDIR` is `<user $TMPDIR>/<slug>-tmp/<hash>` (0700,
     per scope), the user's own `$TMPDIR` is hidden, `/tmp` stays writable for
     tools that name it (files only), and the per-user cache dir (`…/C`,
     clang's module cache) stays writable. macOS's `mktemp` never reads
     `$TMPDIR` (it asks `confstr(_CS_DARWIN_USER_TEMP_DIR)`, the hidden dir),
     so a `mktemp` shim in `<state_dir>/bin` gives a fenced call without a
-    template one in `$TMPDIR` (`agent_bin::mktemp_shim_script`). One-shots
+    template one in `$TMPDIR` (`agent_bin::mktemp_shim_script`). An installer's
+    run gets that shim alone, in its own temp dir (`install_fence::RunTmp`). One-shots
     (push preflight) hide the whole state dir and do not see the shim.
   - Every rule is written under each path's resolved spelling too (2442w), so
     a project below a symlink (`~/work` → another volume) or `/var` vs
@@ -823,23 +864,40 @@ Composition is explicit:
     `~/code/app` needs `~/code`, and the private temp dir needs the hidden
     `$TMPDIR` above it. Linux shows the same folders as empty mount parents.
   - **Still open on macOS:** Mach services (keychain below, pasteboard,
-    `trustd`); `launchctl submit`/`bootstrap` into the user's launchd domain
-    (no SBPL rule found that is known to stop it — check on a Mac:
-    `launchctl submit -l x -- /usr/bin/touch /tmp/x` from a fenced tab); no
-    pid namespace; whether `lsopen` is also enforced when a client speaks to
+    `trustd`); no pid namespace as such (the rule above limits what an agent
+    learns about a process, it does not hide the process table the way Linux
+    does); whether `lsopen` is also enforced when a client speaks to
     `launchservicesd` directly rather than through LaunchServices is
     unverified; a socket reached by a relative path or through a symlink
     whose resolved target Seatbelt matches is unverified; other files in
-    `/tmp` stay readable and writable.
-- The macOS fence's other gap is Mach. The profile starts from
+    `/tmp` stay readable and writable. Apple Silicon and macOS versions newer
+    than CI's need a check by hand.
+- The macOS fence's largest gap is Mach. The profile starts from
   `(allow default)`, so mach services stay reachable — `securityd` among them.
   A fenced agent can therefore ask the keychain for any item whose access list
-  trusts the requesting tool (`/usr/bin/security` included), which is how the
-  agents sign in at all. The Linux fence hides the keyring (Secret Service and
-  kernel keyring alike); the macOS one cannot
-  without breaking agent authentication, so treat login-keychain items as
-  reachable from a fenced Mac agent. The keychain *file* itself stays unreadable
+  trusts the requesting tool (`/usr/bin/security` included). The Linux fence
+  hides the keyring (Secret Service and kernel keyring alike); the macOS one
+  does not, so treat login-keychain items as reachable from a fenced Mac agent
+  that names the user's keychain. The keychain *file* itself stays unreadable
   (it sits under the hidden `$HOME`).
+- **Logins on macOS** (2026-12-22, not run on a Mac). The default login keychain
+  follows `$HOME`, and an agent's `$HOME` is its scope's home, where there is
+  none. So the CLIs are kept off it, and one sign-in covers every scope through
+  the shared files as on Linux:
+  - Cursor (`AGENT_CLI_CREDENTIAL_STORE=file`, `~/.cursor/auth.json`) and
+    Antigravity (`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true`, the token file) have a
+    switch.
+  - Claude has none. Its keychain calls go through `security` on PATH, so
+    `keychain_shim` puts one in front in `<state_dir>/bin`: for the
+    `Claude Code-…` items of an agent home a read answers "no such item" and a
+    write fails, and Claude keeps `~/.claude/.credentials.json`. Denying
+    `/usr/bin/security` in the profile would break the sign-in: Claude skips
+    the write after a read that failed any other way. A probe, whose fence
+    hides that folder, is shown a copy alone in `bin/probe`. A Console login's
+    API key (the item `Claude Code`) has no file and still needs a keychain.
+  - Copilot's `/login` token goes through `copilot_auth` as in the Linux fence.
+    With no pid namespace, only the `kern.procargs` denial above keeps another
+    agent from reading the token in that process's environment.
 - Windows has no fence; the status says so rather than presenting a false
   guarantee, and the first local agent spawn is refused
   (`FenceDecision::PlatformUnaccepted`) until the user accepts once that
@@ -866,7 +924,8 @@ Composition is explicit:
   is gone; the trailing shell is plain `exec "$SHELL" -l`). bubblewrap's
   `--new-session` would also block it, but it detaches the agent from its
   controlling terminal, so it never gets `SIGWINCH` and a TUI stops reflowing
-  on resize. macOS has no such filter in the Seatbelt profile.
+  on resize. On macOS the Seatbelt profile denies `TIOCSTI` (2442ae, under a
+  `defined?` guard, not run on a Mac).
 
 Fenced Linux Codex gets no sandbox-backend override. Its own bubblewrap
 cannot nest under the fence on Ubuntu: the outer bwrap runs under the stacked
@@ -916,6 +975,10 @@ Codex raises is not confirmed. Manage CLIs has a switch for it on the Codex card
 only `approvals_reviewer` into the layer's `.codex/config.toml`. The approval
 policy stays Codex's; auto-review needs `on-request`, Codex's default. So this
 is the user's own Codex config reaching every home, not a mode Tabtivity picks.
+Switched off it writes `user`, and a home that names no reviewer gets `user` at
+each preparation (`default_codex_reviewer`; every home but the probe one):
+since 0.180.0 a missing key means automatic review in a signed-in session that
+can write the project, while the switch reads "off".
 
 The fence-tool probe caches success, but retries failure on the next request.
 Installing bubblewrap therefore allows the next tab to start without restarting

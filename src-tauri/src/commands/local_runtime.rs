@@ -14,12 +14,32 @@ use crate::services::local_runtime::process::{self, ProcessState};
 use crate::services::local_runtime::{self as rt, Answer, ModelList, ProbeReport, PullProgress, RuntimeInfo, RuntimeKind, RuntimeRecord};
 use crate::tauri_host::Ctx;
 
+pub mod managed;
+
 /// The refusal every command starts with.
 fn refuse_on_server() -> Result<(), String> {
     if crate::services::server::is_server() {
         return Err(rt::SERVER_REFUSED.to_string());
     }
     Ok(())
+}
+
+/// Only an eligible desktop can offer the separate, app-owned oMLX copy.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn managed_omlx_status() -> Result<Option<managed::Status>, String> {
+    refuse_on_server()?;
+    app_core::rt::try_blocking("managed-omlx-status", managed::status).await
+}
+
+/// The UI can select an operation and a catalog entry. It cannot supply an
+/// endpoint, install path, executable, model source, key or launch arguments.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn manage_omlx(ctx: Ctx, action: managed::Action) -> Result<(), String> {
+    refuse_on_server()?;
+    let ctx = ctx.0;
+    app_core::rt::try_blocking("manage-omlx", move || {
+        managed::execute(action, &|progress| ctx.emit("managed-omlx-progress", progress))
+    }).await
 }
 
 /// Every saved runtime, in the order added, each judged now: `status` is

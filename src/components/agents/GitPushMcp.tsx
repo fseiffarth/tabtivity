@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { subscribeTauri } from "../../hooks/useTauriListener";
+import { GIT_PUSH_MCP_CHANGED } from "../../lib/ciAutopilot";
 import { useT, type TranslationKey } from "../../lib/i18n";
 import { useExecTrustStore } from "../../stores/execTrust";
 import { useProjectsStore } from "../../stores/projects";
@@ -10,9 +11,11 @@ import type { GitPushMcpLevel as Level, GitPushProposal } from "../../types";
 import { Dropdown } from "../common/Dropdown";
 import { UntestedTag } from "../common/UntestedTag";
 import { SettingRow, ToggleRow } from "../layout/settingsUi";
+import { CiAutopilotBar } from "./CiAutopilot";
+import { CiWatchRows } from "./CiWatchRows";
+import { GitPrHead, GitPrText } from "./GitPullRequestParts";
 
-/** The backend's change event (`services::git_push_mcp::CHANGED_EVENT`). */
-export const GIT_PUSH_MCP_CHANGED = "git-push-mcp-changed";
+export { GIT_PUSH_MCP_CHANGED };
 const LEVELS = ["off", "propose", "apply"] as const;
 
 /** Per-project level dropdown plus the protected-branch list, in Manage CLIs. */
@@ -82,6 +85,8 @@ function statusLabel(proposal: GitPushProposal): TranslationKey {
     return status === "allowed" || status === "dismissed" || status === "expired" ? `gitPushMcp.ciStatus.${status}` : "gitPushMcp.ciStatus.pending";
   }
   const shown = status === "allowed" ? "pushed" : status;
+  if (kind === "pull_request") return `gitPushMcp.prStatus.${shown}`;
+  if (kind === "pr_comment") return `gitPushMcp.commentStatus.${shown}`;
   return kind === "release" ? `gitPushMcp.releaseStatus.${shown}` : `gitPushMcp.status.${shown}`;
 }
 
@@ -118,6 +123,8 @@ export function GitPushProposalCard({ proposal, onDecided }: { proposal: GitPush
   const finished = !pending && proposal.status !== "running";
   const release = proposal.kind === "release";
   const ciRepo = proposal.kind === "ci_repo";
+  const comment = proposal.kind === "pr_comment";
+  const pr = proposal.kind === "pull_request" || comment;
   const output = proposal.output || proposal.preflight_output;
   const files = proposal.files ?? [];
   const filesTotal = proposal.files_total ?? files.length;
@@ -127,9 +134,12 @@ export function GitPushProposalCard({ proposal, onDecided }: { proposal: GitPush
   return <div className="git-push-proposal" data-status={proposal.status} onClick={(event) => event.stopPropagation()}>
     <div className="git-push-proposal-head">
       <span className="agent-schedule-pill">{t(statusLabel(proposal))}</span>
-      {ciRepo ? <UntestedTag id="gitPushMcp.ciAllow" /> : <UntestedTag id={release ? "gitRelease" : "gitPushMcp"} />}
+      {ciRepo ? <UntestedTag id="gitPushMcp.ciAllow" />
+        : comment ? <UntestedTag id="gitPushMcp.prComment" />
+        : pr ? <UntestedTag id="gitPushMcp.pr" />
+        : <UntestedTag id={release ? "gitRelease" : "gitPushMcp"} />}
       {(files.length > 0 || systemClosed) && <UntestedTag id="gitPushMcp.settled" />}
-      {ciRepo ? <strong>{t("gitPushMcp.ciAllowTitle", { repo: proposal.repo ?? "…" })}</strong> : release ? <>
+      {pr ? <GitPrHead proposal={proposal} /> : ciRepo ? <strong>{t("gitPushMcp.ciAllowTitle", { repo: proposal.repo ?? "…" })}</strong> : release ? <>
         <strong>{proposal.tag ?? "…"}</strong>
         <small>{t("gitPushMcp.releaseOn", { branch: proposal.branch ?? "…" })}</small>
         <small className="git-push-proposal-sha">{shortSha(proposal.head)}</small>
@@ -141,10 +151,11 @@ export function GitPushProposalCard({ proposal, onDecided }: { proposal: GitPush
     </div>
     {proposal.url && <small className="git-push-proposal-url" title={proposal.url}>{proposal.url}</small>}
     {proposal.needs_url_confirm && pending && <small className="git-push-proposal-confirm">{t("gitPushMcp.confirmUrl")}</small>}
-    {proposal.to_default && pending && <small className="git-push-proposal-confirm">{t("gitPushMcp.toDefault")}{filesTotal > 0 && <> {t("gitPushMcp.filesTouched", { count: filesTotal })}</>} <UntestedTag id="gitPushMcp.toDefault" /></small>}
+    {proposal.to_default && pending && !pr && <small className="git-push-proposal-confirm">{t("gitPushMcp.toDefault")}{filesTotal > 0 && <> {t("gitPushMcp.filesTouched", { count: filesTotal })}</>} <UntestedTag id="gitPushMcp.toDefault" /></small>}
     {ciRepo && pending && <small className="git-push-proposal-confirm">{t("gitPushMcp.ciAllowHelp")}</small>}
     {hooksTrust && pending && <small className="git-push-proposal-confirm">{t(hooksTrust.changed ? "gitPushMcp.hooksChanged" : "gitPushMcp.hooksReview")} <UntestedTag id="gitPushMcp.hooksReview" /></small>}
     {proposal.note && <p className="git-push-proposal-note">{t("gitPushMcp.note", { note: proposal.note })}</p>}
+    {pr && <GitPrText proposal={proposal} />}
     {proposal.commits.length > 0 && <ul className="git-push-proposal-commits">
       {proposal.commits.map((line) => <li key={line}><code>{line}</code></li>)}
     </ul>}
@@ -162,7 +173,7 @@ export function GitPushProposalCard({ proposal, onDecided }: { proposal: GitPush
     </>}
     {pending && <div className="git-push-proposal-actions">
       {hooksTrust ? <button className="settings-btn sm primary" disabled={busy} onClick={() => void reviewHooks()}>{t("gitPushMcp.reviewHooks")}</button>
-      : <button className="settings-btn sm primary" disabled={busy} onClick={() => void decide(true)}>{t(ciRepo ? "gitPushMcp.ciAllow" : release ? "gitPushMcp.release" : proposal.needs_url_confirm ? "gitPushMcp.confirmAndPush" : "gitPushMcp.push")}</button>}
+      : <button className="settings-btn sm primary" disabled={busy} onClick={() => void decide(true)}>{t(comment ? "gitPushMcp.postComment" : pr ? "gitPushMcp.openPr" : ciRepo ? "gitPushMcp.ciAllow" : release ? "gitPushMcp.release" : proposal.needs_url_confirm ? "gitPushMcp.confirmAndPush" : "gitPushMcp.push")}</button>}
       <button className="settings-btn sm" disabled={busy} onClick={() => void decide(false)}>{t("gitPushMcp.dismiss")}</button>
     </div>}
     {finished && <div className="git-push-proposal-actions">
@@ -170,6 +181,14 @@ export function GitPushProposalCard({ proposal, onDecided }: { proposal: GitPush
     </div>}
     {error && <small role="alert">{error}</small>}
   </div>;
+}
+
+/** `projectId` when it names a local project of a window whose agent git lane
+ *  is on, else null. */
+function useCiAutopilotEligible(projectId: string | null | undefined): string | null {
+  const enabled = useSettingsStore((s) => s.settings?.git_push_mcp ?? true);
+  const local = useProjectsStore((s) => s.projects.some((p) => p.id === projectId && !p.remote));
+  return enabled && local && projectId ? projectId : null;
 }
 
 /** Every proposal of a project that is still worth showing: pending and
@@ -181,18 +200,23 @@ export function GitPushProposals({ projectId }: { projectId: string | null | und
   const [overrides, setOverrides] = useState<Record<string, GitPushProposal>>({});
   const shown = rows.map((row) => overrides[row.id] ?? row).filter((row) => !row.cleared && row.status !== "expired" && (row.status !== "dismissed" || row.dismissed_by === "system"));
   // A push or release the user approved here closes its card once it went
-  // through (a failed one stays until dismissed); an agent-applied one stays.
+  // through (a failed one stays until dismissed); an agent-applied one stays,
+  // and so does a pull request or comment: its card holds the GitHub link.
   const [approved, setApproved] = useState<Set<string>>(() => new Set());
-  const doneIds = shown.filter((row) => row.status === "pushed" && approved.has(row.id)).map((row) => row.id).join(",");
+  const doneIds = shown.filter((row) => row.status === "pushed" && row.kind !== "pull_request" && row.kind !== "pr_comment" && approved.has(row.id)).map((row) => row.id).join(",");
   useEffect(() => {
     if (!doneIds) return;
     for (const id of doneIds.split(",")) void invoke("git_push_mcp_clear", { id }).catch(() => {});
   }, [doneIds]);
-  if (shown.length === 0) return null;
+  // The autopilot switch and the CI watches exist for local projects only.
+  const autopilot = useCiAutopilotEligible(projectId);
+  if (shown.length === 0 && !autopilot) return null;
   return <div className="git-push-proposals">
+    {autopilot && <CiAutopilotBar projectId={autopilot} />}
     {shown.map((row) => <GitPushProposalCard key={row.id} proposal={row} onDecided={(next, approve) => {
       setOverrides((prev) => ({ ...prev, [next.id]: next }));
       if (approve) setApproved((prev) => new Set(prev).add(next.id));
     }} />)}
+    {autopilot && <CiWatchRows projectId={autopilot} />}
   </div>;
 }

@@ -815,3 +815,78 @@ fn create_private_atomic_never_replaces_an_existing_file() {
         assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
     }
 }
+
+/// A changed script lands whole and runnable, with no staging file left, and
+/// the shell already reading the old one reads it to its end.
+#[test]
+fn write_script_replaces_a_changed_script_and_never_the_file_being_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("bin").join("shim");
+    super::write_script(&script, b"#!/bin/sh\necho old\nexit 0\n").unwrap();
+    #[cfg(unix)]
+    let mut running = std::fs::File::open(&script).unwrap();
+    super::write_script(&script, b"new").unwrap();
+    assert_eq!(std::fs::read(&script).unwrap(), b"new");
+    assert_eq!(std::fs::read_dir(script.parent().unwrap()).unwrap().count(), 1, "a staging file is left");
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        use std::os::unix::fs::PermissionsExt;
+        let mut rest = String::new();
+        running.read_to_string(&mut rest).unwrap();
+        assert_eq!(rest, "#!/bin/sh\necho old\nexit 0\n");
+        assert_eq!(std::fs::metadata(&script).unwrap().permissions().mode() & 0o777, 0o755);
+    }
+}
+
+/// An unchanged script is left as it is, but for a mode that was lost.
+#[test]
+fn write_script_leaves_an_unchanged_script_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("shim");
+    let writes = || super::durability::steps_under(dir.path()).len();
+    super::write_script(&script, b"same").unwrap();
+    let before = writes();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    super::write_script(&script, b"same").unwrap();
+    assert_eq!(writes(), before);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&script).unwrap().permissions().mode() & 0o777, 0o755);
+    }
+}
+
+/// A write that cannot be staged says so and leaves the old script whole.
+#[cfg(unix)]
+#[test]
+fn write_script_that_fails_leaves_the_old_script() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("shim");
+    super::write_script(&script, b"old").unwrap();
+    let chmod = |mode| std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode)).unwrap();
+    chmod(0o555);
+    let refused = std::fs::write(dir.path().join("probe"), "").is_err(); // root writes anywhere
+    let result = super::write_script(&script, b"new");
+    chmod(0o755);
+    if refused {
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&script).unwrap(), b"old");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+}
+
+/// Every agent shim changes at each start of an AppImage, on the thread the
+/// window waits for: a script is renamed into place and not flushed to disk.
+#[test]
+fn write_script_waits_for_no_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    super::write_script(&dir.path().join("shim"), b"new").unwrap();
+    let steps: Vec<_> = super::durability::steps_under(dir.path()).into_iter().map(|(step, _)| step).collect();
+    assert_eq!(steps, [super::DurabilityStep::Persisted]);
+}

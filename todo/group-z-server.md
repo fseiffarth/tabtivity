@@ -926,7 +926,9 @@ the desktop groundwork the hosted plan's P1 builds on.*
     §5.4 keeper-refreshed, access-token-only replica for the CLIs that pass,
     with the terms quoted in the panel (Q11). (P5, 2026-10-03.)
 
-2384. **Phone push notices for turn edges on a windowless host.** A
+2384. **Phone push notices for turn edges on a windowless host.** ✅ **Built
+    for a server daemon** (2026-12-22, `host/server_bridge/turns.rs`, never
+    live); a desktop with its window closed still sends none. A
     "question"/"done" notice to the phone comes from turn edges the desktop
     window's `MobileBridgeHost` (`mobileAgentTurns.ts`) detects. A server
     daemon — and a desktop whose window is closed — has the turn relay
@@ -1197,6 +1199,24 @@ the desktop groundwork the hosted plan's P1 builds on.*
       and pairing code sign a phone in. `stop`, then `medium --disk 200`:
       the disk grows and `df /` in `ssh` shows it; `small --disk 100` is
       refused. `invite` prints a new code; `reset` and a new run start clean.
+      - [ ] ✅ Works on Linux (X11)
+      - [ ] ❌ Doesn't work on Linux (X11)
+      - [ ] ✅ Works on Linux (Wayland)
+      - [ ] ❌ Doesn't work on Linux (Wayland)
+      - [ ] ✅ Works on Windows
+      - [ ] ❌ Doesn't work on Windows
+      - [ ] ✅ Works on macOS
+      - [ ] ❌ Doesn't work on macOS
+
+2520. **Server parity round of 2026-12-22.** ✅ **Built** (never live;
+    `docs/hosted_handoff.md` § "Server parity"): agent lanes, daemon start-up,
+    browser client and phone brought level with the desktop. The daemon runs the
+    helpers, and an admin switch for Copilot (user, 2026-12-22). Left: download of an exported project bundle, a second
+    presenter screen and the phone clicker in a browser, `pip`-based CLIs on Ubuntu 24.04 (unverified).
+    - [x] 🤖 Automated test — every bridge request kind is declared for a
+      server, every called `client` command is adapted or hidden, the daemon
+      answers every helper mode, lanes are granted by window and daemon only.
+    - [ ] 🖐️ Manual test — the ten live steps in that section.
       - [ ] ✅ Works on Linux (X11)
       - [ ] ❌ Doesn't work on Linux (X11)
       - [ ] ✅ Works on Linux (Wayland)

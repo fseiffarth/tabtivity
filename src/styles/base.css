@@ -339,6 +339,12 @@ body {
   border-bottom: 1px solid var(--border-color);
 }
 
+/* The native traffic lights overlay the strip (title-bar style Overlay), as on
+   the main header (`.app-header.is-mac`). */
+.detached-titlebar.is-mac {
+  padding-left: 78px;
+}
+
 /* The star mark — the ONE place it renders outside the main window's header.
    It marks the popout's frame (an undecorated window has no other identity),
    which is why it is not on the tab bars inside it. Decorative: no pointer

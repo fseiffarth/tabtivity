@@ -653,7 +653,7 @@ pub fn closed_tabs(session: &TerminalSession) -> Vec<ClosedTab> {
         .unwrap_or_default()
 }
 
-fn set_closed_tabs(session: &mut TerminalSession, closed: Vec<ClosedTab>) {
+pub(crate) fn set_closed_tabs(session: &mut TerminalSession, closed: Vec<ClosedTab>) {
     if closed.is_empty() {
         session.extra.remove(CLOSED_TABS_KEY);
     } else {

@@ -457,10 +457,9 @@ pub fn clear_record(uid: &str, project_id: Option<&str>) {
 /// Remove the turn records at `paths` and the background-task record beside each.
 fn clear_paths(paths: &[PathBuf]) {
     for p in paths {
-        let _ = std::fs::remove_file(p.with_extension(&BG_SUFFIX[1..]));
-        let _ = std::fs::remove_file(p.with_extension(&ASK_SUFFIX[1..]));
-        let _ = std::fs::remove_file(p.with_extension(&ASKING_SUFFIX[1..]));
-        let _ = std::fs::remove_file(p.with_extension(&LIVE_WINDOW_SUFFIX[1..]));
+        for suffix in [BG_SUFFIX, ASK_SUFFIX, ASKING_SUFFIX, LIVE_WINDOW_SUFFIX, crate::services::claude_limits::LIMITS_SUFFIX] {
+            let _ = std::fs::remove_file(p.with_extension(&suffix[1..]));
+        }
         let _ = std::fs::remove_file(p);
     }
 }
@@ -1196,7 +1195,7 @@ const CODEX_ROLLOUT_TAIL: u64 = 64 * 1024;
 /// How far a turn record's write may trail the rollout's end of the turn and
 /// still belong to it: the hook's write and Codex's own line race by a few ms.
 const CODEX_END_SLACK_MS: i64 = 2_000;
-/// How often a session id whose rollout was not found is looked up again.
+/// How often a session's rollout is looked up again: a rewind starts another.
 const CODEX_ROLLOUT_RETRY: Duration = Duration::from_secs(30);
 
 /// The epoch milliseconds the last turn in a Codex rollout's `tail` ended, when
@@ -1307,7 +1306,7 @@ pub fn settle_codex_turn(live_root: &Path, uid: &str, project_id: Option<&str>, 
     };
     let path = {
         let mut cache = codex_rollouts().lock_ok();
-        let stale = cache.get(uid).is_none_or(|c| c.sid != sid || (c.path.is_none() && c.looked.elapsed() >= CODEX_ROLLOUT_RETRY));
+        let stale = cache.get(uid).is_none_or(|c| c.sid != sid || c.looked.elapsed() >= CODEX_ROLLOUT_RETRY);
         if stale {
             let path = crate::services::agent_session::codex_session_log(sessions_root, &sid);
             cache.insert(uid.to_string(), CodexRollout { sid: sid.clone(), path, looked: Instant::now(), read_len: None });

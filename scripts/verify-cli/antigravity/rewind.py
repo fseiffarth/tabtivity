@@ -2,6 +2,13 @@
 
     python3 scripts/verify-cli/antigravity/rewind.py <label> <bin> <port> [cols]
     → tmp/verify-cli/antigravity/<label>/rewind<cols>/*.esc, compact.txt
+    python3 scripts/verify-cli/antigravity/rewind.py edit <label> <bin> <port> [<cols>x<rows> ...]
+    → tmp/verify-cli/antigravity/<label>/edit<cols>/*.esc, walk-*.jsonl
+
+`edit` runs the app's own walk back to an earlier prompt (`rewind_walk.mjs`
+over `rewind/antigravity.ts`) at 120x40, 60x24 and 42x16, with the app's
+conversation hook registered: see `main_edit`. The rest of this text is the
+other mode.
 
 Since 1.5.19 Esc Esc on an empty prompt opens a rewind picker (inline) or the
 transcript mode (full screen; only inline is run here). The app's Stop is one
@@ -32,6 +39,166 @@ from agy import Agy, common  # noqa: E402
 
 if len(sys.argv) < 4:
     sys.exit(__doc__)
+
+
+def steps_of(db):
+    """The prompts a conversation's database still records, oldest first."""
+    from store import USER, connect, path  # noqa: E402
+    with connect(db) as c:
+        rows = c.execute("SELECT step_payload FROM steps WHERE step_type = ? ORDER BY idx", (USER,)).fetchall()
+    return [(path(p, 19, 2) or b"").decode() for (p,) in rows]
+
+
+def main_edit(label, binp, port, cols, rows):
+    """Walks back to a prompt, then sends an edited one, case by case. `PASS`
+    needs the walk's answer, the store's prompts (only the kept ones and the
+    edited one), the hook's record on the conversation that holds them, and
+    the file an agent's turn wrote left as the user has it since."""
+    import shutil
+    from hooks import TabAgy, UIDS, prepare, record
+    name = f"edit{cols}"
+    for old in (name, f"h-{name}"):
+        shutil.rmtree(common.out_dir("antigravity", label, old), ignore_errors=True)
+    home = common.out_dir("antigravity", label, f"h-{name}")
+    live, _ = prepare(home)
+    conv = os.path.join(home, ".gemini", "antigravity-cli", "conversations")
+    kept = os.path.join(home, "work", "kept.txt")
+    failed = 0
+    said = []
+
+    def send(t, text, secs=20):
+        """As the Chat sends; the turn is over when the hook says so."""
+        turn = os.path.join(live, UIDS[0] + ".turn")
+        if os.path.exists(turn):
+            os.remove(turn)
+        t.keys("C-a", "C-k", pause=0.05)
+        t.type(f"\x1b[200~{text}\x1b[201~")
+        t.keys("Enter")
+        until = time.time() + secs
+        while time.time() < until and not (os.path.exists(turn) and open(turn).read().startswith("done")):
+            time.sleep(0.1)
+        time.sleep(0.8)
+        said.append(text)
+
+    def walk(t, case, target, want):
+        nonlocal failed
+        t.cap(f"{case}_before")
+        got = json.loads(subprocess.run(
+            ["node", os.path.join(os.path.dirname(os.path.abspath(__file__)), "rewind_walk.mjs"), t.sock,
+             json.dumps(target), os.path.join(t.out, f"walk-{case}.jsonl")],
+            capture_output=True, text=True, check=True).stdout)
+        t.cap(f"{case}_after")
+        ok = (got["ok"] if want == "ok" else got.get("reason") == want)
+        failed += not ok
+        print(f"{'PASS' if ok else 'FAIL'} {cols}x{rows} {case}: {got}")
+        return ok
+
+    def store_is(case, want):
+        nonlocal failed
+        time.sleep(0.5)
+        rec = record(live, UIDS[0])
+        got = steps_of(os.path.join(conv, f"{rec}.db"))
+        ok = got == want
+        failed += not ok
+        print(f"{'PASS' if ok else 'FAIL'} {cols}x{rows} {case}: store of {rec[:8]} has {len(got)} prompts"
+              + ("" if ok else f"\n  got  {got}\n  want {want}"))
+        return rec
+
+    def edit(t, case, at):
+        """Walk to `said[at]`, then send it edited."""
+        at %= len(said)
+        if not walk(t, case, {"text": said[at], "later": said[at + 1:]}, "ok"):
+            return None
+        del said[at:]
+        if said:
+            store_is(f"{case} walked", said)
+        send(t, f"edited {case}")
+        return store_is(f"{case} sent", said)
+
+    t = TabAgy(label, name, port, binp, UIDS[0], home=home)
+    try:
+        t.first_run()
+        t.wait("? for shortcuts")
+        time.sleep(1.5)
+        t.size(cols, rows)
+        send(t, "alpha, the first prompt")
+        send(t, "write STUB:CALL write_file " + json.dumps({"Path": kept, "Content": "by the agent", "Overwrite": True}))
+        print("agent wrote", open(kept).read())
+        with open(kept, "a") as f:
+            f.write(", then by the user")
+        send(t, "same words")
+        send(t, "one line\n\n- a second \u201cquoted\u201d \u65e5\u672c\u8a9e\n\u2500\u2500\u2500\u2500\u2500 and a fourth")
+        send(t, "a long prompt that wraps " * 40 + "\n" + "its end")
+        t.type("/help")
+        t.keys("Enter")
+        time.sleep(1)
+        t.keys("Escape")
+        time.sleep(1)
+        send(t, "same words")
+        send(t, "omega")
+        for i in range(14):
+            send(t, f"filler {i}")
+        walk(t, "missing", {"text": "never said", "later": said[3:]}, "not_found")
+        walk(t, "miscounted", {"text": "same words", "later": said[4:]}, "not_found")
+        store_is("nothing dropped", said)
+        edit(t, "newest", -1)
+        edit(t, "scrolled", 6)
+        edit(t, "second_twin", 5)
+        edit(t, "long", 4)
+        edit(t, "multiline", 3)
+        send(t, "same words")
+        edit(t, "first_twin", 2)
+        t.type("STUB:SLOW 12 held")
+        t.keys("Enter")
+        time.sleep(2)
+        walk(t, "busy", {"text": said[-1], "later": []}, "busy")
+        time.sleep(13)
+        said.append("STUB:SLOW 12 held")
+        t.type("a draft")
+        walk(t, "draft", {"text": said[-1], "later": []}, "busy")
+        t.keys("C-u")
+        rec = store_is("busy left alone", said)
+    finally:
+        t.close()
+    time.sleep(1)
+    t = TabAgy(label, name, port + 1, binp, UIDS[0], args=["--conversation", rec], home=home)
+    try:
+        t.size(cols, rows)
+        t.wait("? for shortcuts")
+        time.sleep(2)
+        edit(t, "resumed", 2)
+        edit(t, "writer", 1)
+        ok = open(kept).read() == "by the agent, then by the user"
+        failed += not ok
+        print(f"{'PASS' if ok else 'FAIL'} {cols}x{rows} the agent's file stays: {open(kept).read()!r}")
+        new = edit(t, "first", 0)
+        print(f"{cols}x{rows} the first prompt edited: new conversation {new != rec}, "
+              f"the old one still has {len(steps_of(os.path.join(conv, f'{rec}.db')))} prompts")
+    finally:
+        t.close()
+    time.sleep(1)
+    settings = os.path.join(home, ".gemini", "antigravity-cli", "settings.json")
+    common.write_json(settings, {**json.load(open(settings)), "altScreenMode": "always"})
+    t = TabAgy(label, name, port + 2, binp, UIDS[0], args=["--conversation", new], home=home)
+    try:
+        t.size(cols, rows)
+        t.wait("? for shortcuts")
+        time.sleep(2)
+        walk(t, "fullscreen", {"text": said[-1], "later": []}, "not_offered")
+        send(t, "after a refused walk")
+        store_is("fullscreen sent", said)
+    finally:
+        t.close()
+    return failed
+
+
+if sys.argv[1] == "edit":
+    if len(sys.argv) < 5:
+        sys.exit(__doc__)
+    bad = 0
+    for at, size in enumerate(sys.argv[5:] or ["120x40", "60x24", "42x16"]):
+        bad += main_edit(sys.argv[2], common.binary(sys.argv[3]), int(sys.argv[4]) + 10 * at, *map(int, size.split("x")))
+    sys.exit(1 if bad else 0)
 label, binp, port = sys.argv[1], common.binary(sys.argv[2]), int(sys.argv[3])
 cols = int(sys.argv[4]) if len(sys.argv) > 4 else 100
 name = f"rewind{cols}"

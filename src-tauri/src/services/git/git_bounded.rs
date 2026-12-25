@@ -46,6 +46,8 @@ use std::process::{Command, Output, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use crate::services::git_pointer::{self, Repo, Unresolved};
+
 /// Reads and quick ref/metadata verbs.
 pub(crate) const READ_TIMEOUT: Duration = Duration::from_secs(120);
 /// Index/history verbs (`add`, `commit`, …) and anything unlisted.
@@ -145,11 +147,11 @@ fn capped(timeout: Duration) -> Duration {
 
 // ── Pre-check ───────────────────────────────────────────────────────────────
 
-/// Read a small control file (`.git` pointer, `commondir`) only if it is a
-/// regular file: opened non-blocking, checked on the opened inode, at most
-/// 64 KiB. `None` for a FIFO, device, folder, missing or unreadable file —
-/// a plain `read_to_string` would block on a FIFO before git even ran.
-pub(crate) fn read_small_regular(path: &Path) -> Option<String> {
+/// Read a small control file (`.git` pointer, `commondir`, `HEAD`) only if it
+/// is a regular file: opened non-blocking, checked on the opened inode, at
+/// most 64 KiB. `None` for a FIFO, device, folder, missing, unreadable or
+/// larger file — a plain `read` would block on a FIFO before git even ran.
+pub(crate) fn read_small_regular(path: &Path) -> Option<Vec<u8>> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -161,15 +163,15 @@ pub(crate) fn read_small_regular(path: &Path) -> Option<String> {
     if !file.metadata().ok()?.is_file() {
         return None;
     }
-    let mut text = String::new();
-    file.take(64 * 1024).read_to_string(&mut text).ok()?;
-    Some(text)
+    let mut bytes = Vec::new();
+    file.take(64 * 1024 + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() <= 64 * 1024).then_some(bytes)
 }
 
 /// Whether `path` (followed, as git follows it) is something git would block
 /// or stall reading: a FIFO, socket or device. A link to `/dev/null` is fine.
 #[cfg(unix)]
-fn special(path: &Path) -> Option<&'static str> {
+pub(crate) fn special(path: &Path) -> Option<&'static str> {
     use std::os::unix::fs::FileTypeExt;
     let kind = std::fs::metadata(path).ok()?.file_type();
     let what = if kind.is_fifo() {
@@ -188,26 +190,7 @@ fn special(path: &Path) -> Option<&'static str> {
 }
 
 #[cfg(not(unix))]
-fn special(_path: &Path) -> Option<&'static str> {
-    None
-}
-
-/// The work-tree top and git dir for `dir`, found the way git's discovery
-/// does (nearest `.git` walking up, one `gitdir:` hop), without running git.
-fn locate(dir: &Path) -> Option<(PathBuf, PathBuf)> {
-    for top in dir.ancestors() {
-        let dot_git = top.join(".git");
-        let Ok(meta) = std::fs::metadata(&dot_git) else { continue };
-        if meta.is_dir() {
-            return Some((top.to_path_buf(), dot_git));
-        }
-        if meta.is_file() {
-            let text = read_small_regular(&dot_git)?;
-            let target = text.lines().find_map(|l| l.strip_prefix("gitdir:"))?.trim().to_string();
-            return (!target.is_empty()).then(|| (top.to_path_buf(), top.join(target)));
-        }
-        return None;
-    }
+pub(crate) fn special(_path: &Path) -> Option<&'static str> {
     None
 }
 
@@ -215,19 +198,18 @@ fn locate(dir: &Path) -> Option<(PathBuf, PathBuf)> {
 /// blocking open is a FIFO, socket or device. `None` when nothing is wrong
 /// (or there is no repo to check).
 pub(crate) fn hazard(dir: &Path) -> Option<String> {
-    let (top, git_dir) = locate(dir)?;
+    let Repo { top, git_dir, common, .. } = match git_pointer::locate(dir) {
+        Ok(Some(repo)) => repo,
+        Err(Unresolved::Blocks(why)) => return Some(why),
+        // Nothing here to block on; the hardened builder refuses a broken one.
+        Ok(None) | Err(Unresolved::Broken(_)) => return None,
+    };
     let mut files = vec![top.join(".gitignore"), top.join(".gitattributes")];
-    let mut dirs = vec![git_dir.clone()];
     let commondir = git_dir.join("commondir");
     if let Some(what) = special(&commondir) {
         return Some(refusal(&commondir, what));
     }
-    if let Some(common) = read_small_regular(&commondir) {
-        let common = common.trim();
-        if !common.is_empty() {
-            dirs.push(git_dir.join(common));
-        }
-    }
+    let dirs = if common == git_dir { vec![git_dir] } else { vec![git_dir, common] };
     for d in &dirs {
         for name in ["HEAD", "index", "config", "config.worktree", "packed-refs", "info/exclude", "info/attributes"]
         {
@@ -273,6 +255,10 @@ fn config_path_values(config: &Path) -> Vec<PathBuf> {
             return values.clone();
         }
     }
+    // Before the cache: a list nobody could read is not "no such key".
+    if crate::services::git_hardened::mac_stub::would_prompt() {
+        return Vec::new();
+    }
     let values = list_path_values(config);
     let mut cache = CACHE.lock_ok();
     let cache = cache.get_or_insert_with(Default::default);
@@ -305,7 +291,7 @@ fn list_path_values(config: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-fn refusal(path: &Path, what: &str) -> String {
+pub(crate) fn refusal(path: &Path, what: &str) -> String {
     format!(
         "git was not run: {} is {what}, and git would block reading it. Replace it with a regular file.",
         path.display()
@@ -313,7 +299,7 @@ fn refusal(path: &Path, what: &str) -> String {
 }
 
 /// Log a refusal once per file, so a 12 s poll does not repeat it forever.
-fn warn_once(why: &str) {
+pub(crate) fn warn_once(why: &str) {
     static SEEN: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
     let mut seen = SEEN.lock_ok();
     if seen.get_or_insert_with(Default::default).insert(why.to_string()) {
@@ -917,8 +903,8 @@ mod tests {
     /// runs through it: the probe of `tabs_files` outlives its call but not the app.
     #[test]
     fn the_exit_arm_ends_registered_runs_and_the_status_probe_registers() {
-        let lib = include_str!("../../lib.rs");
-        let arm = &lib[lib.find("if let tauri::RunEvent::Exit = event").expect("the Exit arm")..];
+        let events = include_str!("../../desktop/run_events.rs");
+        let arm = &events[events.find("if let tauri::RunEvent::Exit = event").expect("the Exit arm")..];
         assert!(arm.contains("services::git_bounded::kill_all_for_exit()"), "Exit must end the registered git reads");
         let probe = include_str!("../mobile_control/chat_uncommitted.rs");
         assert!(

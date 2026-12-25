@@ -315,13 +315,13 @@ pub fn validate_host_record(record: &LocalRuntimeHostSetting, machines: &Machine
 // ── The tunnel's answers (step 1d, `tunnel.rs`) ─────────────────────────────
 
 /// The forward's local socket of the host-bound runtime `record` while its
-/// forward is alive: the registry row exists, its socket file is a socket, its
+/// forward is alive: the registry row exists, its socket is the one ssh bound, its
 /// master answers and is the one that made it, and the remote owner check
 /// accepted who listens there within the last minute or accepts it now
 /// ([`super::tunnel::checked_target`]). Otherwise none, and every request of
 /// the runtime answers `local_runtime_tunnel_down` before dialling. Blocking
 /// (`ssh -O check`, at most one owner check a minute).
-pub fn host_target(record: &super::RuntimeRecord) -> Option<std::path::PathBuf> {
+pub fn host_target(record: &super::RuntimeRecord) -> Option<crate::services::port_forward::BoundSocket> {
     super::tunnel::checked_target(record)
 }
 

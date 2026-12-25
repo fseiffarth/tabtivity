@@ -1350,6 +1350,19 @@ pub enum DesktopRequest {
     Activity {
         request_id: String,
     },
+    /// Press the `option`th button of the question an asking tab's row carried
+    /// (`TabQuestion`). The window reads the pane again and types only while
+    /// `signature` still names what it shows; else `question_changed`.
+    AnswerTab {
+        request_id: String,
+        project_id: String,
+        tmux_session: String,
+        signature: String,
+        option: u32,
+        /// The phone that tapped: the window asks for its access again right
+        /// before the keys.
+        device_id: String,
+    },
     /// The desktop's git dot for every mobile-eligible project — unstaged,
     /// staged-not-committed, committed-not-pushed — for the phone's project
     /// list. Read from what the desktop's own pills already probed, so the
@@ -2056,6 +2069,7 @@ impl DesktopRequest {
         match self {
             Self::Catalog { request_id, .. }
             | Self::Activity { request_id }
+            | Self::AnswerTab { request_id, .. }
             | Self::GitStates { request_id }
             | Self::Activate { request_id, .. }
             | Self::Create { request_id, .. }
@@ -2226,6 +2240,7 @@ impl DesktopRequest {
             | Self::EditHeldPrompt { .. }
             | Self::MarkupAnswer { .. }
             | Self::MarkupDismiss { .. }
+            | Self::AnswerTab { .. }
             // A clicker press changes what the presenter shows.
             | Self::PresentStep { .. }
             | Self::MoveWorktree { .. }
@@ -2331,35 +2346,6 @@ pub struct AgentTabStatus {
 
 pub(crate) fn is_zero(value: &u32) -> bool {
     *value == 0
-}
-
-/// The same two readings for an agent tab with no status to report — one whose
-/// finished turn has since been read. Without them the phone's "last working"
-/// sort had nothing to order that tab by, and a turn just opened fell back to
-/// its tab-bar place instead of keeping its spot among the finished ones.
-/// Another internal desktop-control row keyed by tmux name.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AgentTabTiming {
-    pub tmux_session: String,
-    /// The quiet tab's model, composed as `AgentTabStatus::model`: a session
-    /// with no status still shows which model it will answer with.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    /// The quiet tab's plan / goal marks, as `AgentTabStatus::plan`/`goal`.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub plan: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub goal: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub working_at: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub done_at: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub turn_started_at: Option<u64>,
-    /// The quiet tab's subagents still at work, as `AgentTabStatus::subagents`:
-    /// a background one runs on after the turn is over.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub subagents: u32,
 }
 
 /// An agent tab closed in the project, as the desktop remembers it for a
@@ -2585,7 +2571,13 @@ pub enum DesktopResponse {
         /// answer lists.
         #[serde(default)]
         prompts: Vec<AgentTabPrompts>,
+        /// What the asking tabs ask, where the window could read it; an
+        /// older one sends none.
+        #[serde(default)]
+        questions: Vec<TabQuestion>,
     },
+    /// The keys of a [`DesktopRequest::AnswerTab`] are in the pane.
+    Answered,
     /// Answer to [`DesktopRequest::GitStates`], keyed by the desktop's raw
     /// project id; the sidecar maps each onto its opaque public id.
     GitStates {
@@ -3090,6 +3082,9 @@ impl TerminalEvent {
         serde_json::to_string(self).unwrap_or_else(|_| "{\"type\":\"pong\"}".into())
     }
 }
+
+mod activity;
+pub use activity::{AgentTabTiming, TabQuestion};
 
 #[cfg(test)]
 mod tests;

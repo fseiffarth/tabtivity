@@ -29,6 +29,7 @@ import type { PrintJob, PrintSnapshot, PrinterInfo } from "../../types/printing"
 import { ErrorNote } from "../common/ErrorNote";
 import { CloseIcon } from "../common/icons/Icon";
 import { PrintRequestsCard } from "./PrintRequests";
+import { isServerClient } from "../../lib/transport/linkState";
 
 /**
  * The print manager tab: the machine's printers, what is queued on each, and the
@@ -148,6 +149,18 @@ export function PrintManagerPane({ visible = true }: PrintManagerPaneProps) {
   };
   const savedNetworks = Object.entries(netDefaults ?? {});
   const orphans = snapshot ? orphanJobs(snapshot) : [];
+
+  // A browser has no printers to manage: its own print dialog does the printing.
+  if (isServerClient()) {
+    return (
+      <div className="print-pane">
+        <div className="print-body">
+          <PrintRequestsCard />
+          <div className="print-empty">{t("printing.browser")} <UntestedTag id="server.web.printing" /></div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="print-pane">

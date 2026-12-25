@@ -48,7 +48,7 @@
 
 use std::collections::HashMap;
 use app_core::sync::LockExt;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -57,6 +57,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::schema::project::{RemoteSpec, VmEgress, VmSpec};
 use crate::storage;
+
+mod qmp;
+mod ssh_opts;
+pub use qmp::qmp_endpoint;
+pub use ssh_opts::vm_ssh_opts;
 
 /// The guest account every VM project runs as; its home holds the tree.
 pub const VM_USER: &str = crate::brand::VM_USER;
@@ -341,7 +346,7 @@ pub struct VmRuntime {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proxy_port: Option<u16>,
     /// Windows: the loopback port QMP listens on (no Unix sockets there).
-    /// Absent on Unix, where QMP is `qmp.sock` in the VM dir.
+    /// Absent on Unix, where QMP is a socket (`qmp::socket_for_boot`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qmp_port: Option<u16>,
     pub egress: VmEgress,
@@ -372,53 +377,6 @@ fn boot_lock_for(project_id: &str) -> Arc<Mutex<()>> {
         .entry(project_id.to_string())
         .or_default()
         .clone()
-}
-
-/// Extra `ssh -o` options for a target that is a live project VM: the per-VM
-/// known_hosts + identity. Empty for every other target, so the `ssh_common`
-/// base builders can call this unconditionally. Matching is by (loopback
-/// host, forwarded port) against the in-memory registry — only a VM booted by
-/// this process can match, which is exactly the authorization the bypass
-/// needs (we generated the key and booted the machine ourselves).
-pub fn vm_ssh_opts(host: &str, port: Option<u16>) -> Vec<String> {
-    let Some(port) = port else { return Vec::new() };
-    let host = host.trim().to_ascii_lowercase();
-    if host != "127.0.0.1" && host != "localhost" && host != "::1" {
-        return Vec::new();
-    }
-    let reg = registry().lock_ok();
-    // A **live** claim on the port wins over a stale one. A QEMU killed from
-    // outside (or crashed) leaves its registry entry behind and releases its
-    // port back to the ephemeral pool, so the next VM can be handed exactly it —
-    // and an arbitrary `values()` order would then lend the new VM the dead
-    // one's identity and known_hosts: an ssh authenticating with the wrong key
-    // against a host key recorded for a machine that no longer exists, i.e. a
-    // refusal wearing the wording of a MITM. Liveness only *ranks* the match; a
-    // sole claimant still answers, because coming back empty would send the
-    // connection to the user's real `~/.ssh/known_hosts`, which is the one thing
-    // this injection exists to prevent.
-    let by_port = |vm: &&RunningVm| vm.runtime.ssh_port == port;
-    let Some(vm) = reg
-        .values()
-        .find(|vm| by_port(vm) && pid_is_live_qemu(vm.runtime.pid))
-        .or_else(|| reg.values().find(by_port))
-    else {
-        return Vec::new();
-    };
-    vec![
-        "-o".to_string(),
-        format!(
-            "UserKnownHostsFile={}",
-            vm.dir.join("known_hosts").to_string_lossy()
-        ),
-        "-o".to_string(),
-        format!(
-            "IdentityFile={}",
-            vm.dir.join("id_ed25519").to_string_lossy()
-        ),
-        "-o".to_string(),
-        "IdentitiesOnly=yes".to_string(),
-    ]
 }
 
 /// Whether a `RemoteSpec` is a project VM's synthesized endpoint (the marker
@@ -545,10 +503,14 @@ fn qemu_install_hint() -> &'static str {
 /// convention as the rest of Tabtivity's install buttons; a non-apt distro's user
 /// still has the doctor's sentences above the button.
 /// A `brew …` line that first installs Homebrew where it is missing (2442t):
-/// the twin of `withHomebrew` in `src/lib/installCommand.ts`. Pure.
+/// the twin of `withHomebrew` in `src/lib/installCommand.ts`. Homebrew's
+/// installer aborts on a Mac that is not `arm64`, so an Intel Mac reads why and
+/// stops instead, with QEMU's other official route (qemu.org names Homebrew and
+/// MacPorts). `sysctl` asks the processor, since a shell under Rosetta says
+/// `x86_64`; there the installer and brew run through `arch -arm64`. Pure.
 fn with_homebrew(command: &str) -> String {
     format!(
-        "{{ command -v brew >/dev/null 2>&1 || {{ /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\" && eval \"$(/opt/homebrew/bin/brew shellenv 2>/dev/null || /usr/local/bin/brew shellenv)\"; }}; }} && {command}"
+        "{{ command -v brew >/dev/null 2>&1 || {{ if [ \"$(sysctl -n hw.optional.arm64 2>/dev/null)\" = 1 ]; then arch -arm64 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\" && eval \"$(/opt/homebrew/bin/brew shellenv 2>/dev/null || /usr/local/bin/brew shellenv)\"; else echo 'Homebrew installs itself only on Apple Silicon Macs, and none was found: nothing was installed. QEMU has no installer of its own for macOS; qemu.org also lists MacPorts: https://www.qemu.org/download/'; false; fi; }}; }} && {{ if [ \"$(sysctl -n sysctl.proc_translated 2>/dev/null)\" = 1 ] && [ \"$(command -v brew)\" = /opt/homebrew/bin/brew ]; then brew() {{ arch -arm64 /opt/homebrew/bin/brew \"$@\"; }}; fi; {command}; }}"
     )
 }
 
@@ -1271,15 +1233,6 @@ pub fn netdev_arg(egress: VmEgress, ssh_port: u16, proxy_port: Option<u16>, mcp_
     }
 }
 
-/// The `-qmp` endpoint: a Unix socket in the VM dir, or on Windows a loopback
-/// TCP port (no `AF_UNIX` in Windows QEMU).
-pub fn qmp_endpoint(qmp_sock: &Path, qmp_port: Option<u16>) -> String {
-    match qmp_port {
-        Some(port) => format!("tcp:127.0.0.1:{port},server=on,wait=off"),
-        None => format!("unix:{},server=on,wait=off", qmp_sock.display()),
-    }
-}
-
 /// Full QEMU argv (after the binary) for a project VM boot. Pure. `machine` is
 /// [`machine_args_for`]'s accelerator/machine/CPU triple; `daemonize` is false
 /// on Windows, whose QEMU refuses `-daemonize` (the caller spawns detached and
@@ -1576,14 +1529,13 @@ pub fn ensure_booted(project_id: &str, project_name: &str) -> Result<VmRuntime, 
 
     let ssh_port = alloc_loopback_port()?;
     let pidfile = dir.join("qemu.pid");
-    let qmp_sock = dir.join("qmp.sock");
     let serial_log = dir.join("serial.log");
     let _ = std::fs::remove_file(&pidfile);
-    let _ = std::fs::remove_file(&qmp_sock);
-    let qmp_port = if cfg!(windows) {
-        Some(alloc_loopback_port()?)
+    qmp::remove_sockets(&dir);
+    let (qmp_sock, qmp_port) = if cfg!(windows) {
+        (PathBuf::new(), Some(alloc_loopback_port()?))
     } else {
-        None
+        (qmp::socket_for_boot(&dir)?, None)
     };
 
     // Only a flagged reader gets the channel to the root MCP port, and only
@@ -1728,51 +1680,6 @@ fn terminate_pid(pid: u32) {
         .output();
 }
 
-/// Greeting → capabilities negotiation → `system_powerdown`, over any QMP
-/// stream. Replies are read loosely; only acceptance of the command matters.
-fn qmp_session<S: Read + Write>(conn: &mut S) -> Result<(), String> {
-    let mut buf = [0u8; 1024];
-    let _ = conn.read(&mut buf);
-    conn.write_all(b"{\"execute\":\"qmp_capabilities\"}\n")
-        .map_err(|e| e.to_string())?;
-    let _ = conn.read(&mut buf);
-    conn.write_all(b"{\"execute\":\"system_powerdown\"}\n")
-        .map_err(|e| e.to_string())?;
-    let _ = conn.read(&mut buf);
-    Ok(())
-}
-
-/// Ask QEMU for an ACPI powerdown over its QMP endpoint — the Unix socket in
-/// the VM dir, or the loopback port `vm.json` recorded on Windows. Best-effort:
-/// any failure falls through to the process escalation.
-fn qmp_powerdown(sock: &Path, qmp_port: Option<u16>) -> Result<(), String> {
-    if let Some(port) = qmp_port {
-        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-        let mut conn = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(3))
-            .map_err(|e| e.to_string())?;
-        conn.set_read_timeout(Some(Duration::from_secs(3)))
-            .map_err(|e| e.to_string())?;
-        conn.set_write_timeout(Some(Duration::from_secs(3)))
-            .map_err(|e| e.to_string())?;
-        return qmp_session(&mut conn);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::net::UnixStream;
-        let mut conn = UnixStream::connect(sock).map_err(|e| e.to_string())?;
-        conn.set_read_timeout(Some(Duration::from_secs(3)))
-            .map_err(|e| e.to_string())?;
-        conn.set_write_timeout(Some(Duration::from_secs(3)))
-            .map_err(|e| e.to_string())?;
-        qmp_session(&mut conn)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = sock;
-        Err("no QMP endpoint recorded".to_string())
-    }
-}
-
 fn wait_pid_gone(pid: u32, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
@@ -1785,9 +1692,10 @@ fn wait_pid_gone(pid: u32, timeout: Duration) -> bool {
 }
 
 fn teardown_runtime_files(dir: &Path) {
-    for name in ["qemu.pid", "qmp.sock", "vm.json"] {
+    for name in ["qemu.pid", "vm.json"] {
         let _ = std::fs::remove_file(dir.join(name));
     }
+    qmp::remove_sockets(dir);
 }
 
 /// Shut the project's VM down: ACPI powerdown via QMP, escalate to SIGTERM
@@ -1826,7 +1734,7 @@ pub fn shutdown(project_id: &str) {
     // something innocent. `sweep_orphans` has always checked; a deactivate,
     // archive or project delete signalled whatever the file said.
     if let Some(pid) = pid.filter(|&p| pid_is_live_qemu(p)) {
-        let clean = qmp_powerdown(&dir.join("qmp.sock"), qmp_port).is_ok()
+        let clean = qmp::qmp_powerdown(&dir, qmp_port).is_ok()
             && wait_pid_gone(pid, Duration::from_secs(15));
         #[cfg(unix)]
         if !clean {
@@ -2048,8 +1956,9 @@ mod tests {
         );
         // 2442t: a Mac without Homebrew gets its installer first.
         let mac = install_command_for(HostOs::Macos, GuestArch::Aarch64, &probes).unwrap();
-        assert!(mac.starts_with("{ command -v brew >/dev/null 2>&1 || { /bin/bash -c "), "{mac}");
-        assert!(mac.ends_with("; }; } && brew install qemu xorriso"), "{mac}");
+        assert!(mac.starts_with("{ command -v brew >/dev/null 2>&1 || { if [ \"$(sysctl -n hw.optional.arm64 2>/dev/null)\" = 1 ]; then arch -arm64 /bin/bash -c "), "{mac}");
+        assert!(mac.ends_with("fi; brew install qemu xorriso; }"), "{mac}");
+        assert!(!mac.contains('!'), "typed into bash, which expands it: {mac}");
         assert!(install_command_for(HostOs::Windows, GuestArch::X86_64, &probes)
             .is_some_and(|c| c.contains("winget install")));
     }
@@ -2114,18 +2023,6 @@ mod tests {
         assert_eq!(GuestArch::Aarch64.qemu_binary(), "qemu-system-aarch64");
         assert!(GuestArch::Aarch64.stock_image_name().contains("arm64"));
         assert_eq!(GuestArch::X86_64.baked_image_name(), format!("{}{BASE_VERSION}.qcow2", crate::brand::VM_BASE_IMAGE_PREFIX));
-    }
-
-    #[test]
-    fn qmp_endpoint_is_a_socket_on_unix_and_a_port_on_windows() {
-        assert_eq!(
-            qmp_endpoint(Path::new("/state/vm/p1/qmp.sock"), None),
-            "unix:/state/vm/p1/qmp.sock,server=on,wait=off"
-        );
-        assert_eq!(
-            qmp_endpoint(Path::new("ignored"), Some(4444)),
-            "tcp:127.0.0.1:4444,server=on,wait=off"
-        );
     }
 
     #[test]
@@ -2370,35 +2267,5 @@ mod tests {
             seed_iso_args("cloud-localds"),
             ["seed.iso", "user-data", "meta-data"]
         );
-    }
-
-    // ── vm_ssh_opts ────────────────────────────────────────────────────────
-
-    #[test]
-    fn ssh_opts_only_for_registered_loopback_ports() {
-        // Nothing registered → no opts, whoever asks.
-        assert!(vm_ssh_opts("127.0.0.1", Some(45999)).is_empty());
-        registry().lock().unwrap().insert(
-            "test-ssh-opts".to_string(),
-            RunningVm {
-                dir: PathBuf::from("/state/vm/test-ssh-opts"),
-                runtime: VmRuntime {
-                    pid: u32::MAX, // never alive, but opts don't require liveness
-                    ssh_port: 45998,
-                    proxy_port: None,
-                    qmp_port: None,
-                    egress: VmEgress::Proxy,
-                    base_image: String::new(),
-                },
-            },
-        );
-        let opts = vm_ssh_opts("127.0.0.1", Some(45998));
-        assert!(opts
-            .iter()
-            .any(|o| o == "/state/vm/test-ssh-opts/known_hosts" || o.ends_with("known_hosts")));
-        assert!(opts.iter().any(|o| o == "IdentitiesOnly=yes"));
-        // A real (non-loopback) host on the same port must never match.
-        assert!(vm_ssh_opts("build.example.com", Some(45998)).is_empty());
-        registry().lock().unwrap().remove("test-ssh-opts");
     }
 }

@@ -218,7 +218,7 @@ jobs:
             printf 'Artifacts:\n'
             printf -- '- Linux: `.AppImage` (portable) and `.deb`\n'
             printf -- '- Windows: NSIS `.exe` installer\n'
-            printf -- '- macOS: universal Intel/Apple Silicon `.dmg` (unsigned — right-click → Open, or run '
+            printf -- '- macOS: universal Intel/Apple Silicon `.dmg` (not notarized by Apple — if macOS blocks it, System Settings → Privacy & Security → Open Anyway, or run '
             printf '`xattr -dr com.apple.quarantine /Applications/Tabtivity.app`)\n'
             printf -- '- Linux server (preview, x86_64, never run in production): `tabtivity-server_*.deb` — '
             printf 'set it up with the [server guide](https://github.com/%s/blob/main/docs/guide/server.md); ' "$GH_REPO"

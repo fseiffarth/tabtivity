@@ -153,7 +153,7 @@ describe("expanded built-in agents", () => {
     const cmds = new Set(AGENT_ITEMS.map((item) => item.cmd));
     expect([
       "kiro-cli", "cline", "goose", "pi", "plandex", "sweagent",
-      "mini", "crush", "amp", "kimi", "qoder", "muse",
+      "mini", "crush", "amp", "kimi", "qodercli", "muse",
       "droid", "auggie", "kilo", "cn", "junie", "codebuddy",
     ].every((cmd) => cmds.has(cmd))).toBe(true);
   });

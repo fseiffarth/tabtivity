@@ -14,7 +14,7 @@
 //! (`steps`, the chats') carries any: the handoff, the next-prompt
 //! suggestion and the helpers' reads stay prompts and answers.
 
-use super::{clean_text, tool_name_ok, transcript_entry, StepFacts, TranscriptEntry};
+use super::{clean_text, tool_name_ok, transcript_entry, StepFacts, TranscriptEntry, TranscriptKind};
 use serde_json::Value;
 
 /// The longest command line a step keeps.
@@ -152,6 +152,27 @@ pub(super) fn claude_calls(value: &Value, at: Option<&str>) -> Vec<(String, Tran
             Some((call, entry))
         })
         .collect()
+}
+
+/// Mark the answer the agent's turn ended with ([`TranscriptEntry::ended`]).
+/// Claude says it on the answer's own record (`stop_reason`; its notices, a
+/// hit limit among them, stop on `stop_sequence`), whose entries start at
+/// `from`; Codex in a `task_complete` event after its last message.
+pub(super) fn mark_ended(entries: &mut [TranscriptEntry], from: usize, value: &Value, kind: TranscriptKind) {
+    let said = match kind {
+        TranscriptKind::Claude if is_assistant(value) => {
+            let stop = value.pointer("/message/stop_reason").and_then(Value::as_str);
+            matches!(stop, Some("end_turn" | "stop_sequence")).then(|| &mut entries[from..])
+        }
+        TranscriptKind::Codex if value["type"] == "event_msg" && value["payload"]["type"] == "task_complete" => {
+            let last = entries.len().saturating_sub(1);
+            Some(&mut entries[last..])
+        }
+        _ => None,
+    };
+    for entry in said.into_iter().flatten().filter(|entry| entry.kind == "answer") {
+        entry.ended = true;
+    }
 }
 
 /// The reasoning of a Claude `assistant` record, where it is written out
@@ -527,6 +548,15 @@ pub(crate) fn call_id_ok(call: &str) -> bool {
 /// The longest output [`step_output`] answers, from the end.
 pub(crate) const FULL_OUTPUT_CHARS: usize = 512 * 1024;
 
+/// How much of a transcript's end [`step_output`] reads. The chat on screen is
+/// built from the last 6 MiB, so a call asked about lies near the end; this is
+/// ten times that, for a long session that has grown on since, and bounds the
+/// time a file made huge on purpose costs (the agent writes it, gap 186).
+const OUTPUT_SCAN_BYTES: u64 = 64 * 1024 * 1024;
+/// The longest record read; a longer line is skipped without being held. A
+/// genuine result can be several MiB of JSON.
+const MAX_RECORD_BYTES: usize = 16 * 1024 * 1024;
+
 /// What one call gave back, whole ([`step_output`]).
 #[derive(Debug, Clone, Default, serde::Serialize, PartialEq, Eq)]
 pub struct StepOutput {
@@ -538,17 +568,38 @@ pub struct StepOutput {
 /// The whole output of the call `call` in the transcript at `path`: a
 /// Claude `tool_result`'s text or a Codex command's `aggregated_output`,
 /// without terminal escapes, its last [`FULL_OUTPUT_CHARS`] at most. `None`
-/// when the file holds no such call. Reads line by line and parses only the
-/// lines that name the id.
+/// when the file holds no such call. Reads the last [`OUTPUT_SCAN_BYTES`] line
+/// by line, never through a link or from a FIFO, and parses only the lines that
+/// name the id.
 pub fn step_output(path: &std::path::Path, kind: super::TranscriptKind, call: &str) -> Option<StepOutput> {
-    use std::io::BufRead;
+    use std::io::{BufRead, Read, Seek, SeekFrom};
     if !call_id_ok(call) {
         return None;
     }
-    let file = std::fs::File::open(path).ok()?;
+    let mut file = crate::services::home_io::open_regular(path)?;
+    let len = file.metadata().ok()?.len();
+    let start = len.saturating_sub(OUTPUT_SCAN_BYTES);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut reader = std::io::BufReader::new(file.take(len - start));
+    // Past the start, the first line is only the end of one.
+    if start > 0 {
+        reader.skip_until(b'\n').ok()?;
+    }
     let mut found = None;
-    for line in std::io::BufReader::new(file).lines() {
-        let Ok(line) = line else { break };
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match Read::by_ref(&mut reader).take(MAX_RECORD_BYTES as u64 + 1).read_until(b'\n', &mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        if line.len() > MAX_RECORD_BYTES && !line.ends_with(b"\n") {
+            if reader.skip_until(b'\n').is_err() {
+                break;
+            }
+            continue;
+        }
+        let Ok(line) = std::str::from_utf8(&line) else { continue };
         if !line.contains(call) {
             continue;
         }
@@ -681,3 +732,6 @@ pub(super) fn copilot_result(entry: &mut TranscriptEntry, value: &Value) {
     entry.running = false;
     with_facts(entry, facts);
 }
+
+#[cfg(test)]
+mod tests;

@@ -200,7 +200,9 @@ describe("the capability boundary: no command names a path", () => {
           if (entry.name !== "__tests__") walk(full);
         } else if (/\.tsx?$/.test(entry.name) && full !== "src/lib/browser.ts") {
           const src: string = readFileSync(full, "utf8");
-          if (/invoke(?:<[^>]*>)?\(\s*"browser_/.test(codeOnly(src))) offenders.push(full);
+          // The plain search first: stripping every file's comments is the
+          // slow part, and only a file that has the text can offend.
+          if (src.includes('"browser_') && /invoke(?:<[^>]*>)?\(\s*"browser_/.test(codeOnly(src))) offenders.push(full);
         }
       }
     };

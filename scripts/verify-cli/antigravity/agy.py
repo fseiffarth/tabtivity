@@ -38,7 +38,9 @@ class Agy(common.Tui):
         self.keys("Enter")
         time.sleep(1.2)
         self.cap("fr_terms")
-        self.keys("Space", "Down", "Right")
+        # Drawn ticked up to 1.6.1, unticked from 1.6.2 (until the account's
+        # setting loads): Space only where there is a tick to take out.
+        self.keys(*(["Space"] if "[x]" in self.plain() else []), "Down", "Right")
         time.sleep(0.5)
         self.cap("fr_terms_done")
         self.keys("Enter")

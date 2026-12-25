@@ -3,7 +3,7 @@ import { CloseIcon } from "../glyphs";
 import { ArrowDownIcon, ArrowsHorizontalIcon, ArrowUpIcon, TrashIcon } from "../../../src/components/common/icons/Icon";
 import { formatBytes } from "../../../src/lib/formatBytes";
 import { useT, type TranslationKey } from "../../../src/lib/i18n";
-import { deleteSideOf, mtimeDivergenceCue, splitByDeleteSide, splitByNewerSide, withoutChangedOnBoth } from "../../../src/lib/remote/divergedRows";
+import { deleteSideOf, mtimeDivergenceCue, replacedFiles, splitByDeleteSide, splitByNewerSide, withoutChangedOnBoth } from "../../../src/lib/remote/divergedRows";
 import { isUntested } from "../../../src/lib/untested";
 import { parseUnifiedDiff } from "../../../src/lib/viewers/diff";
 import type { SyncEntryStatus } from "../../../src/stores/remote/sync";
@@ -47,8 +47,12 @@ function statusOf(row: DivergedRow): SyncEntryStatus {
 function previewLines(t: Translate, direction: SyncDirection, preview: SyncPreview): string[] {
   const lines = [t("syncConfirm.willTransfer", { count: preview.files, size: formatBytes(preview.bytes) })];
   if (preview.tracked > 0) lines.push(t("syncConfirm.trackedAsCommits", { count: preview.tracked }));
-  if (!preview.exact) lines.push(t("syncConfirm.notInspected"));
-  else if (preview.overwrites > 0) lines.push(t(direction === "pull" ? "syncConfirm.overwritesLocal" : "syncConfirm.overwritesHost", { count: preview.overwrites }));
+  if (!preview.exact) return [...lines, t("syncConfirm.notInspected")];
+  // Only an upload of new files is unforced, so only it can be blocked: by a copy
+  // the host holds, which is left alone and not replaced.
+  const replaced = replacedFiles(preview, true).most;
+  if (replaced > 0) lines.push(t(direction === "pull" ? "syncConfirm.overwritesLocal" : "syncConfirm.overwritesHost", { count: replaced }));
+  if (preview.conflicts > 0) lines.push(t("syncConfirm.blockedSkipped", { count: preview.conflicts }));
   return lines;
 }
 
@@ -198,10 +202,12 @@ export function DivergedSheet({ projectId, label, onClose, onChanged }: { projec
       : isNew
         ? (single ? "syncConfirm.pushFileNew" : "syncConfirm.pushSelectedNew")
         : (single ? "syncConfirm.pushFile" : "syncConfirm.pushSelected");
+    // Every file blocked: nothing is copied, and the lines below say why.
+    const allBlocked = preview.exact && preview.conflicts > 0 && preview.conflicts >= preview.files;
     setAsk({
       title: t(direction === "pull" ? "syncConfirm.pullTitle" : "syncConfirm.pushTitle"),
       lines: [
-        t(body, { name, count: paths.length }),
+        ...(allBlocked ? [] : [t(body, { name, count: paths.length })]),
         ...(isNew ? [] : [t("syncConfirm.forceNote")]),
         ...previewLines(t, direction, preview),
       ],
@@ -258,7 +264,7 @@ export function DivergedSheet({ projectId, label, onClose, onChanged }: { projec
     }
     setWorking(false);
     setAsk({
-      title: t(present[0]?.[0] === "host" ? "syncConfirm.deleteHostTitle" : "syncConfirm.deleteLocalTitle"),
+      title: t(present.length > 1 ? "syncConfirm.deleteBothTitle" : present[0]?.[0] === "host" ? "syncConfirm.deleteHostTitle" : "syncConfirm.deleteLocalTitle"),
       lines: only ? [t(only[0] === "host" ? "syncConfirm.deleteHostBody" : "syncConfirm.deleteLocalBody", { name: only[1][0] })] : [],
       lists: only ? [] : present.map(([side, paths]) => ({
         heading: t(side === "host" ? "syncConfirm.deleteHostSelectedBody" : "syncConfirm.deleteLocalSelectedBody", { count: paths.length }),

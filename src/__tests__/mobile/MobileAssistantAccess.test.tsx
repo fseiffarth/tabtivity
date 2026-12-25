@@ -208,6 +208,21 @@ describe("Mobile bridge — the chat assistant", () => {
     expect(made[made.length - 1]).toEqual({ cli: "claude", model: null, device: "phoneAAAAAAAAAAAAAAAAAAAAAA" });
   });
 
+  it("starts no chat once Tabby is switched off for the phone while its launches are read", async () => {
+    await mount(open, []);
+    const answers = vi.mocked(invoke).getMockImplementation()!;
+    let release: () => void = () => {};
+    vi.mocked(invoke).mockImplementation((command: string, args?: unknown) =>
+      command === "assistant_options" ? new Promise((done) => { release = () => done(options); }) : answers(command, args as never));
+    const created = create();
+    await vi.waitFor(() => expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "assistant_options")).toBe(true));
+    useSettingsStore.setState({ settings: { assistant: true, [MOBILE_HOST_KEY]: host(false) } as Settings });
+    release();
+    expect(await created).toMatchObject({ status: "error", code: "project_ineligible" });
+    expect(made).toEqual([]);
+    expect(started()).toEqual([]);
+  });
+
   it("refuses a launch id it did not derive, and a create that names anything else", async () => {
     await mount(open, []);
     for (const handle of ["claude", "assistant-claude_local:qwen3:8b", "assistant-opencode_local:other", "../../x"]) {
@@ -293,6 +308,22 @@ describe("Mobile bridge — the chat assistant", () => {
       expect(useTabsStore.getState().tabsByScope[ASSISTANT_SCOPE]?.[0]).toMatchObject({ assistant: { cli: "claude", model: "opus" } });
       // The same model again changes nothing.
       expect(await pick("opus")).toEqual({ status: "seen" });
+    });
+
+    it("leaves the chat running once Tabby is switched off for the phone while the models are read", async () => {
+      await mount(open);
+      useActivityStore.setState({ busyByTab: {} });
+      const answers = vi.mocked(invoke).getMockImplementation()!;
+      let release: (screens: unknown) => void = () => {};
+      vi.mocked(invoke).mockImplementation((command: string, args?: unknown) =>
+        command === "assistant_claude_models" ? new Promise((done) => { release = done; }) : answers(command, args as never));
+      const picked = pick("opus");
+      await vi.waitFor(() => expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "assistant_claude_models")).toBe(true));
+      useSettingsStore.setState({ settings: { assistant: true, [MOBILE_HOST_KEY]: host(false) } as Settings });
+      release([]);
+      expect(await picked).toMatchObject({ status: "error", code: "project_ineligible" });
+      expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "local_tmux_kill")).toBe(false);
+      expect(useTabsStore.getState().tabsByScope[ASSISTANT_SCOPE]).toEqual([CHAT]);
     });
   });
 

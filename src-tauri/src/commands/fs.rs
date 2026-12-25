@@ -1792,7 +1792,7 @@ fn file_source_blocking(path: String, project_id: Option<String>) -> String {
 
 /// Largest text file we will load into an in-app viewer (8 MiB). Larger files
 /// are refused rather than risking a multi-MB string crossing the IPC bridge.
-const MAX_TEXT_VIEW_BYTES: u64 = 8 * 1024 * 1024;
+pub(crate) const MAX_TEXT_VIEW_BYTES: u64 = 8 * 1024 * 1024;
 /// Largest binary (PDF) we will load into the in-app viewer.
 ///
 /// This used to be 64 MiB, and the number was doing two jobs at once: it bounded

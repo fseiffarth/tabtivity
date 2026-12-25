@@ -1,6 +1,7 @@
 import type { TranslationKey } from "../i18n";
 import { fmtModified } from "../viewers/fileUtils";
-import type { SyncEntryStatus } from "../../stores/remote/sync";
+import type { HostNewFile, HostNewScan, SyncEntryStatus, SyncResolveOutcome } from "../../stores/remote/sync";
+import type { SyncTransferPreview } from "../../stores/remote/syncConfirm";
 import { newerFileSide } from "../viewers/syncSideTimes";
 
 /**
@@ -152,4 +153,130 @@ export function bothChangedPaths(
     const e = byPath?.[rel];
     return !!(e && e.hostMtime != null && e.localMtime != null && e.hostDiverged && e.localDiverged);
   });
+}
+
+/** What can be done to one row: take the host's copy, take the mirror's,
+ *  finish a deletion on the side named, or stop tracking it. */
+export type DivergedOp = "pull" | "push" | "delete_host" | "delete_local" | "forget";
+
+/** Whether `op` still does what the row offered. A list can be minutes old by
+ *  the time its confirmation is answered, and the row's side may have changed
+ *  since: a file both sides hold again must not lose its copy to a deletion
+ *  asked about before. */
+export function stillStands(op: DivergedOp, entry: SyncEntryStatus | undefined): boolean {
+  if (!entry) return false;
+  if (op === "push" && entry.state === "localnew") return true;
+  if (entry.state !== "amber") return false;
+  switch (op) {
+    case "pull": return entry.hostMtime != null;
+    case "push": return entry.localMtime != null;
+    case "delete_host": return deleteSideOf(entry) === "host";
+    case "delete_local": return deleteSideOf(entry) === "local";
+    case "forget": return entry.hostMtime == null && entry.localMtime == null;
+  }
+}
+
+/** What of a row a confirmation of `op` binds itself to. Taking a side ends one
+ *  copy, the one written over, so only that side is held: the copy taken may have
+ *  moved on (a log a job is writing) and goes as it is by then. Whether there was
+ *  one to take is held too: a confirmation without it named no file it replaces.
+ *  Everything else rests on both sides. A side is its modification time and whether it left its
+ *  recorded base (a copy that kept its time but not its size shows only there).
+ *  Two equal stamps are the same row to `op`. */
+export function rowStamp(op: DivergedOp, entry: SyncEntryStatus | undefined): (string | number | boolean | null)[] {
+  if (op === "pull") return entry ? [entry.localMtime, entry.localDiverged, entry.hostMtime != null] : [null, null, null];
+  if (op === "push") return entry ? [entry.hostMtime, entry.hostDiverged, entry.localMtime != null] : [null, null, null];
+  if (!entry) return [null, null, null, null, null];
+  return [entry.state, entry.hostMtime, entry.localMtime, entry.hostDiverged, entry.localDiverged];
+}
+
+/** Whether the status read behind this row could not look at the host's copy, so
+ *  the row is no evidence about it. A new local file's row never asks. */
+export function hostUnread(entry: SyncEntryStatus | undefined): boolean {
+  return !!entry && entry.state !== "localnew" && !entry.hostChecked;
+}
+
+/**
+ * The confirmed files, sorted by what a status read after the yes says of them:
+ * `standing` are still the rows the confirmation was asked over (`before`), as
+ * far as `op` ends anything (`rowStamp`), `moved` changed there since or no longer
+ * fit `op`, and `unchecked` are ones whose host copy that read could not look at,
+ * which is no evidence of either. Only `standing` may be acted on. A row `op`
+ * never fitted (taking a host copy that is gone) stands as long as it is
+ * unchanged: the backend says why it does not go.
+ */
+export function splitByStanding(
+  op: DivergedOp,
+  relPaths: string[],
+  before: Record<string, SyncEntryStatus> | undefined,
+  now: Record<string, SyncEntryStatus>,
+): { standing: string[]; moved: string[]; unchecked: string[] } {
+  const split = { standing: [] as string[], moved: [] as string[], unchecked: [] as string[] };
+  for (const rel of relPaths) {
+    const was = before?.[rel];
+    const is = now[rel];
+    const stamp = rowStamp(op, is);
+    if (hostUnread(is)) split.unchecked.push(rel);
+    else if (rowStamp(op, was).every((v, i) => v === stamp[i]) && (stillStands(op, is) || !stillStands(op, was)))
+      split.standing.push(rel);
+    else split.moved.push(rel);
+  }
+  return split;
+}
+
+/**
+ * `splitByStanding` for files only the host holds, which have no status row: what
+ * a host scan after the yes says of the files as the list had them (`shown`). It
+ * must find each again; one it does not list is gone, in the mirror or tracked by
+ * now, unless the scan stopped short of the whole tree. A deletion ends the host's
+ * copy, so that must also have kept its size and time. A download writes over
+ * nothing while the scan still lists the file, so it takes a grown log as it is.
+ */
+export function splitHostOnlyByStanding(
+  op: "pull" | "delete_host",
+  shown: HostNewFile[],
+  now: HostNewScan,
+): { standing: string[]; moved: string[]; unchecked: string[] } {
+  const split = { standing: [] as string[], moved: [] as string[], unchecked: [] as string[] };
+  const found = new Map(now.files.map((f) => [f.relPath, f]));
+  for (const was of shown) {
+    const is = found.get(was.relPath);
+    if (is && (op === "pull" || (is.size === was.size && is.mtime === was.mtime))) split.standing.push(was.relPath);
+    else if (!is && now.truncated) split.unchecked.push(was.relPath);
+    else split.moved.push(was.relPath);
+  }
+  return split;
+}
+
+/** What a confirmed act left undone, in one line; null when nothing was. `movedKey`
+ *  says of the files that moved since when, where no list was read. */
+export function outcomeText(
+  t: (key: TranslationKey, params?: Record<string, string | number>) => string,
+  outcomes: SyncResolveOutcome[],
+  movedKey: TranslationKey = "projectFilesView.changedSinceRead",
+): string | null {
+  // A file the host's own copy blocked is a skip, not a failure: named as the
+  // single-row upload names it.
+  const blocked = outcomes.reduce((n, o) => n + (o.blocked ?? 0), 0);
+  const failed = outcomes.reduce((n, o) => n + o.failed, 0) - blocked;
+  const moved = outcomes.reduce((n, o) => n + (o.moved ?? 0), 0);
+  const parts: string[] = [];
+  if (failed > 0) {
+    const error = outcomes.find((o) => o.firstError)?.firstError ?? "";
+    parts.push(t("projectFilesView.resolveFailed", { count: failed, error }));
+  }
+  if (blocked > 0) parts.push(t("projectFilesPane.syncSkipped", { count: blocked }));
+  if (moved > 0) parts.push(t(movedKey, { count: moved }));
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+/**
+ * How many receiving-side files a transfer replaces, as far as its preview tells:
+ * a blocked file is left alone, so it is not one of them. `sure` is what the
+ * counts prove. A blocked file whose host copy was deleted is no overwrite, so up
+ * to `most` can be meant, unless the files are new (`newFiles`).
+ */
+export function replacedFiles(preview: Pick<SyncTransferPreview, "files" | "overwrites" | "conflicts">, newFiles = false): { sure: number; most: number } {
+  const sure = Math.max(0, preview.overwrites - preview.conflicts);
+  return { sure, most: newFiles ? sure : Math.min(preview.overwrites, preview.files - preview.conflicts) };
 }

@@ -94,7 +94,7 @@ export function textScreenModelTag(screen: string, agentLabel?: string): string 
 }
 
 /** A `capture-pane -p` screen as the buffer shape the parsers read. */
-function textBuffer(screen: string): ReadableBufferLike {
+export function textBuffer(screen: string): ReadableBufferLike {
   const rows = screen.replace(/\r/g, "").replace(/\n$/, "").split("\n");
   return {
     length: rows.length,

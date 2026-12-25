@@ -9,7 +9,7 @@ stub_gemini.py (a dummy key, GOOGLE_GEMINI_BASE_URL) a `-p` turn and a
 rebuilt here only as a dumper) and a user hook of every event dumping its stdin.
 Prints, per event, the payload keys in order, the conversation id's reuse and the
 turn record. Compare two labels with `diff -ru`. <bin> must be a read-only copy
-with AGY_CLI_DISABLE_AUTO_UPDATE=1 (agy.py says why); `models` and `usage`
+with AGY_CLI_DISABLE_AUTO_UPDATE=true (agy.py says why); `models` and `usage`
 still spawn a detached updater on Windows, so run them on a held copy.
 """
 import json
@@ -43,7 +43,7 @@ def main():
     common.write_json(os.path.join(home, ".gemini", "config", "hooks.json"), hooks)
     stub = common.start_stub("stub_gemini.py", port, os.path.join(out, "stub.jsonl"))
     env = common.clean_environ(common.scratch_env(home, {
-        "AGY_CLI_DISABLE_AUTO_UPDATE": "1", "GEMINI_API_KEY": "dummy",
+        "AGY_CLI_DISABLE_AUTO_UPDATE": "true", "GEMINI_API_KEY": "dummy",
         "GOOGLE_GEMINI_BASE_URL": f"http://127.0.0.1:{port}"}))
 
     def run(name, *args):

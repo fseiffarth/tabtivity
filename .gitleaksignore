@@ -136,3 +136,16 @@ d3a111d45808625b32d0af81a910f48f54871dd1:src-tauri/src/services/local_runtime/la
 # tests moved into tests.rs files (6cd5836b): the made-up "…-s3cret" token values the
 # tmux argv test asserts never reach an argument
 6cd5836bc35ad783e927635490b1489fa79f664b:src-tauri/src/services/tmux_local/tests.rs:generic-api-key:412
+# the "0123456789abcdef" idempotency_key fixture (one prefixed "reach-") in mobile host,
+# headless and phone bridge tests, not a secret
+ec8522ab257a858cabc200e028fe603c6f1ee887:src-tauri/src/services/mobile_control/host/tests/reach.rs:generic-api-key:246
+ec8522ab257a858cabc200e028fe603c6f1ee887:src-tauri/src/services/mobile_control/host/tests/reach.rs:generic-api-key:330
+797aa52511fa5b5dd33da363d82c1a57a09beb89:src-tauri/src/services/mobile_control/headless/tests.rs:generic-api-key:939
+ca76c5732123ec8b81d6f2f33b0dc3e333013426:src/__tests__/mobile/MobileBridgeSlowWaits.test.tsx:generic-api-key:167
+167f64d11692807c11d51b6cc1320204eb645999:src/__tests__/mobile/MobileBridgeSlowWaits.test.tsx:generic-api-key:102
+# a made-up bearer header ("abcdefgh12345678", example.com) the phone's shell masker must hide
+daa508dfe7f19a3db134a504806a820541ec1f59:src-tauri/src/services/mobile_control/host/tests.rs:curl-auth-header:10035
+# a placeholder login in a masking table of the 12-23 threat recheck, and in this
+# file's own first comment about it
+8257e942193c9d7da8f2f8c5f746f2366bb8c140:docs/threat_recheck_2026_12_23_reports/16_phone_data_surface.md:curl-auth-user:466
+e320431c9525c967c75142272194b304a97e4bf6:.gitleaksignore:curl-auth-user:147

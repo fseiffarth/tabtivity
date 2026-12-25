@@ -26,7 +26,7 @@ fn binding() -> HostBinding {
 
 fn row(socket: std::path::PathBuf) -> RuntimeRow {
     RuntimeRow {
-        socket,
+        socket: crate::services::port_forward::BoundSocket::record(&socket),
         master_pid: None,
         control_path: std::path::PathBuf::from("ctl"),
         target_key: "bob@lab.example:22".into(),
@@ -540,7 +540,10 @@ mod relay {
         let _ = ok.bytes().await;
         assert_eq!(Fixed::n(&fixed.checks), 1);
         // The socket goes away (the server restarted, say); its owner still passes.
-        *fixed.row.lock_ok() = Some(row(server.socket.with_file_name("gone.sock")));
+        // (A socket nobody listens on any more: the same file ssh bound.)
+        let stale = server.socket.with_file_name("stale.sock");
+        drop(std::os::unix::net::UnixListener::bind(&stale).unwrap());
+        *fixed.row.lock_ok() = Some(row(stale));
         let (status, code) = code_of(client().get(url(port, ID, "/v1/models")).bearer_auth(&token).send().await.unwrap()).await;
         assert_eq!((status, code.as_str()), (StatusCode::BAD_GATEWAY, "local_runtime_not_answering"));
         assert_eq!(Fixed::n(&fixed.checks), 2, "asked again after the failure, inside the minute");
@@ -550,6 +553,34 @@ mod relay {
         let (_, code) = code_of(client().get(url(port, ID, "/v1/models")).bearer_auth(&token).send().await.unwrap()).await;
         assert_eq!(code, "local_runtime_owner_unknown");
         assert_eq!((Fixed::n(&fixed.checks), Fixed::n(&fixed.closes)), (3, 1));
+    }
+
+    /// Gap 176: a socket renamed onto the forward's path, a link there and a
+    /// plain file there get no request and no key, and the forward is closed.
+    #[tokio::test]
+    async fn a_replaced_socket_gets_no_request_and_no_key() {
+        for swap in ["rename", "link", "file"] {
+            let server = stub(StatusCode::OK).await;
+            let rogue = stub(StatusCode::OK).await;
+            // So that a request that did get through ends, and fails the test.
+            server.release.add_permits(1);
+            rogue.release.add_permits(1);
+            let fixed = Fixed::new(Some(row(server.socket.clone())));
+            let (port, _) = proxy(fixed.clone()).await;
+            let token = runtime_token(ID, &format!("rr:swap-{swap}"));
+            // The original stays alive, as the master's listener would.
+            std::fs::rename(&server.socket, server.socket.with_file_name("moved.sock")).unwrap();
+            match swap {
+                "rename" => std::fs::rename(&rogue.socket, &server.socket).unwrap(),
+                "link" => std::os::unix::fs::symlink(&rogue.socket, &server.socket).unwrap(),
+                _ => std::fs::write(&server.socket, b"x").unwrap(),
+            }
+            let (_, code) = code_of(client().post(url(port, ID, "/v1/messages")).bearer_auth(&token).body("{}").send().await.unwrap()).await;
+            assert_eq!(code, crate::services::local_runtime::TUNNEL_DOWN, "{swap}");
+            assert!(rogue.seen.lock_ok().is_empty(), "{swap}: no request, so no key");
+            assert!(server.seen.lock_ok().is_empty(), "{swap}");
+            assert_eq!(Fixed::n(&fixed.closes), 1, "{swap}: the forward is closed");
+        }
     }
 
     /// A forward the record no longer names is never used.

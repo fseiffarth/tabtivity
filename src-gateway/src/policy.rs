@@ -35,11 +35,14 @@ pub struct Features {
     /// default**: it needs Podman and a subordinate uid range per user,
     /// which the administrator sets up first (`<slug>-admin-helper check`).
     pub containers: bool,
+    /// Copilot code completion, which sends file content to GitHub. A user
+    /// still consents per project; off, no server of it starts.
+    pub copilot: bool,
 }
 
 impl Default for Features {
     fn default() -> Self {
-        Self { mail: true, calendar: true, todo: true, calendar_sharing: true, project_sharing: true, containers: false }
+        Self { mail: true, calendar: true, todo: true, calendar_sharing: true, project_sharing: true, containers: false, copilot: true }
     }
 }
 
@@ -82,7 +85,7 @@ impl Policy {
     pub fn fail_closed() -> Policy {
         Policy {
             schema: 1,
-            features: Features { mail: false, calendar: false, todo: false, calendar_sharing: false, project_sharing: false, containers: false },
+            features: Features { mail: false, calendar: false, todo: false, calendar_sharing: false, project_sharing: false, containers: false, copilot: false },
             ollama_allowed_models: Some(Vec::new()),
             ollama_listener_uid: None,
         }
@@ -123,6 +126,7 @@ mod tests {
         assert!(Policy::load(&path).is_err());
         assert!(!Policy::fail_closed().features.todo && !Policy::fail_closed().features.project_sharing);
         assert!(policy.features.project_sharing, "a policy written before project sharing existed allows it");
+        assert!(policy.features.copilot && !Policy::fail_closed().features.copilot, "an older policy allows Copilot; an unreadable one does not");
         assert!(!policy.features.containers && !Policy::default().features.containers, "containers wait for the administrator");
         let mut p = Policy { ollama_allowed_models: Some(vec!["llama3:8b".into(), "hf.co/x/y".into()]), ..Policy::default() };
         assert!(p.validate().is_ok());

@@ -3,13 +3,14 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
-import { cursorPosition, getCurrentWindow } from "@tauri-apps/api/window";
-import { PhysicalPosition } from "@tauri-apps/api/dpi";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   snapshotFrame,
   physToClient,
   clientToPhys,
+  cursorScale,
   desktopCursor,
+  desktopPosition,
   type PhysPoint,
   type WindowFrame,
 } from "../../lib/window/coords";
@@ -988,8 +989,9 @@ export function DetachedCenterPanel({
     }
 
     const startPoll = () => {
+      const scale = cursorScale();
       pollId = window.setInterval(() => {
-        void cursorPosition()
+        void desktopCursor(scale)
           .then((p) => {
             if (done) return;
             last = { x: p.x, y: p.y };
@@ -1002,12 +1004,7 @@ export function DetachedCenterPanel({
             if (moveWindow && dragPlatform.followWindowOnDockDrag && grab && !moving) {
               moving = true;
               void win
-                .setPosition(
-                  new PhysicalPosition(
-                    Math.round(p.x - grab.x),
-                    Math.round(p.y - grab.y),
-                  ),
-                )
+                .setPosition(desktopPosition({ x: p.x - grab.x, y: p.y - grab.y }))
                 .catch(() => {})
                 .finally(() => {
                   moving = false;
@@ -1063,7 +1060,7 @@ export function DetachedCenterPanel({
           // free-space release lands the popout where it was dropped instead of
           // leaving it frozen at its start position (the Windows regression).
           try {
-            const cur = await cursorPosition();
+            const cur = await desktopCursor();
             grab = { x: cur.x - f.outerPhys.x, y: cur.y - f.outerPhys.y };
           } catch {
             grab = null;
@@ -1105,12 +1102,7 @@ export function DetachedCenterPanel({
       // this window an instant later, so a stray setPosition has no effect.
       if (!cancelled && moveWindow && !dragPlatform.followWindowOnDockDrag && grab) {
         void win
-          .setPosition(
-            new PhysicalPosition(
-              Math.round(last.x - grab.x),
-              Math.round(last.y - grab.y),
-            ),
-          )
+          .setPosition(desktopPosition({ x: last.x - grab.x, y: last.y - grab.y }))
           .catch(() => {});
       }
       const end = {
@@ -1910,7 +1902,8 @@ export function DetachedCenterPanel({
           the popout was split; an outer frame keeps them pinned. The empty strip
           is a drag handle for moving / docking the whole window. */}
       <div
-        className="detached-titlebar detached-drag-handle"
+        // macOS: the traffic lights lie over the left end, as on the main header.
+        className={`detached-titlebar detached-drag-handle${PLATFORM === "macos" ? " is-mac" : ""}`}
         onPointerDown={onTitlebarPointerDown}
         onContextMenu={(e) => openNameMenu(e)}
       >

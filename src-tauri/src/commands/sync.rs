@@ -31,6 +31,9 @@ use crate::services::sftp;
 use crate::tauri_host::Ctx;
 use app_core::CoreCtx;
 
+mod local_edits;
+use local_edits::unsynced_local_edits;
+
 /// The mirror copy's metadata when it is a regular file, by lstat: a link (at
 /// the file or a folder above it), a special file, a missing file and an error
 /// are all `None`, so a planted link never reads as the file it replaced.
@@ -480,7 +483,7 @@ pub struct HostNewFile {
 #[serde(rename_all = "camelCase")]
 pub struct HostNewScan {
     pub files: Vec<HostNewFile>,
-    /// The walk stopped at its cap, so the list may be missing files.
+    /// The walk or the list stopped at its cap, so files may be missing here.
     pub truncated: bool,
 }
 
@@ -515,7 +518,7 @@ pub async fn sync_scan_host_new(
         ensure_loaded(&mut guard, &project_id).clone()
     };
     let skip = |rel: &str| remote_sync::is_excluded(&snapshot, rel, "");
-    let (host, truncated) = remote_sync::walk_host_files_bounded(
+    let (host, walk_cut) = remote_sync::walk_host_files_bounded(
         &sftp,
         &target.spec.remote_path,
         "",
@@ -524,7 +527,7 @@ pub async fn sync_scan_host_new(
     )
     .await?;
     let pid = project_id.clone();
-    let files = app_core::rt::spawn_blocking(move || {
+    let (files, list_cut) = app_core::rt::spawn_blocking(move || {
         // Display only, as in the local-new pass: an unlisted set hides nothing.
         let (lockstep, tracked) = crate::services::git_peer::lockstep_tracked(&pid);
         let tracked = tracked.unwrap_or_default();
@@ -547,7 +550,7 @@ pub async fn sync_scan_host_new(
                 mtime: f.mtime,
             })
             .collect(),
-        truncated,
+        truncated: walk_cut || list_cut,
     })
 }
 
@@ -1322,11 +1325,15 @@ pub struct SyncTransferPreview {
     /// replaced rather than created).
     pub overwrites: usize,
     /// Receiving-side paths whose current content would be **lost**: for a pull,
-    /// mirror files edited since the last sync; for a forced push, host files that
-    /// moved since the last sync. Capped at [`PREVIEW_NAME_CAP`] entries.
+    /// mirror files edited since the last sync, or never synced and not proven the
+    /// host's bytes; for a forced push, host files that moved since the last sync.
+    /// Capped at [`PREVIEW_NAME_CAP`] entries.
     pub destructive: Vec<String>,
     /// The full count behind `destructive` (which is only the shown prefix).
     pub destructive_total: usize,
+    /// Pull only: those of them that were too large to compare.
+    #[serde(flatten)]
+    pub not_compared: local_loss::NotCompared,
     /// Push only, non-forced: files that would be BLOCKED as stale and queued for
     /// per-file resolution instead of written.
     pub conflicts: usize,
@@ -1595,20 +1602,12 @@ async fn preview_pull(
         .iter()
         .filter(|f| mirror_local_path(project_id, &f.rel).is_file())
         .count();
-    let rels: Vec<String> = files.iter().map(|f| f.rel.clone()).collect();
     // The same rule `pull_subtree` files a local-loss warning for, asked *before*
     // the transfer instead of reported after it.
-    let doomed = unsynced_local_edits(project_id, manifest, &rels).await;
-    Ok(SyncTransferPreview {
-        files: files.len(),
-        bytes,
-        overwrites,
-        destructive_total: doomed.len(),
-        destructive: doomed.into_iter().take(PREVIEW_NAME_CAP).collect(),
-        conflicts: 0,
-        tracked,
-        exact: true,
-    })
+    let doomed = unsynced_local_edits(sftp, root, project_id, manifest, &files).await;
+    let (destructive, destructive_total, not_compared) = doomed.named(PREVIEW_NAME_CAP);
+    let (files, conflicts, exact) = (files.len(), 0, true);
+    Ok(SyncTransferPreview { files, bytes, overwrites, destructive, destructive_total, not_compared, conflicts, tracked, exact })
 }
 
 /// The push half of [`sync_transfer_preview`]: walk the mirror, then re-stat the
@@ -1695,6 +1694,7 @@ async fn preview_push(
         overwrites,
         destructive_total: doomed.len(),
         destructive: doomed.into_iter().take(PREVIEW_NAME_CAP).collect(),
+        not_compared: Default::default(),
         conflicts,
         tracked,
         exact: unchecked == 0,
@@ -1986,58 +1986,15 @@ pub async fn sync_diff(
 
 // ── Internals ──────────────────────────────────────────────────────────────
 
-/// The paths, among `rels`, whose mirror copy holds edits that exist **nowhere else**,
-/// and which the pull about to run will therefore overwrite and lose (#28q).
-///
-/// A pull is the one byte-sync operation that destroys something: it writes the host's
-/// bytes over the mirror's, including the per-file and whole-project pull actions that
-/// resolve amber by choosing the host. Which reads as bringing things
-/// in step, and is also, silently, choosing the host and discarding the local edit. The
-/// auto-sync engine never does this (it skips an amber file rather than pick a winner);
-/// only the manual commands do, and only because the user asked. So: not blocked, but
-/// no longer silent.
-///
-/// A path qualifies only when we can be sure there was something to lose: it has a
-/// recorded base (byte-sync has synced it before — so the base is a real "as of" mark,
-/// not a zeroed default), its mirror file is still there (a pull that *creates* a file
-/// destroys nothing), and its current size/mtime differ from that base. That is the same
-/// local-divergence rule the file tree already paints amber, so the warning names
-/// exactly the files the user was already being shown as locally changed.
-async fn unsynced_local_edits(
-    project_id: &str,
-    manifest: &SyncManifestState,
-    rels: &[String],
-) -> Vec<String> {
-    let mirror = remote_sync::mirror_dir(project_id);
-    let mut guard = manifest.lock().await;
-    let m = ensure_loaded(&mut guard, project_id);
-    rels.iter()
-        .filter(|rel| {
-            let Some(entry) = m.get(rel.as_str()) else {
-                return false; // never synced → no base to have diverged from
-            };
-            if !entry.ever_synced() {
-                return false;
-            }
-            let Some(meta) = mirror_file_meta(&mirror, rel) else {
-                return false; // no mirror file → the pull only creates
-            };
-            let (_, local_changed) = remote_sync::divergence(entry, None, Some(local_meta(&meta)));
-            local_changed
-        })
-        .cloned()
-        .collect()
-}
-
 /// File the warning for the local edits a pull just overwrote. Called with the list
 /// captured *before* the transfer — afterwards the evidence is, by definition, gone.
-fn warn_overwritten(project_id: &str, op: &str, paths: Vec<String>) {
+fn warn_overwritten(project_id: &str, op: &str, lost: local_loss::Lost) {
     local_loss::record_paths(
         project_id,
         local_loss::LossSource::Sync,
         local_loss::LossKind::Overwritten,
         op,
-        paths,
+        lost,
         None, // the edits were only ever in the mirror — there is nowhere to get them back from
     );
 }
@@ -2127,8 +2084,8 @@ async fn pull_subtree(
     // mirror's. Name the local edits that destroys before either of them runs — after the
     // transfer the evidence is gone (rsync's fast path in particular leaves nothing to
     // compare a base against).
-    let rels: Vec<String> = files.iter().map(|f| f.rel.clone()).collect();
-    let doomed = unsynced_local_edits(project_id, manifest, &rels).await;
+    let root = target.spec.remote_path.as_str();
+    let doomed = unsynced_local_edits(sftp, root, project_id, manifest, &files).await;
     warn_overwritten(project_id, "Pull from the host", doomed);
 
     // rsync fast-path for a directory pull: transfer the bytes in one shot, then
@@ -2159,7 +2116,7 @@ async fn pull_subtree(
     };
     // The remote half of each file runs a few at a time (`sync_pool`); the
     // recording below takes the outcomes one by one, in file order.
-    let (files, root, mirror) = (&files, target.spec.remote_path.as_str(), &mirror_root);
+    let (files, mirror) = (&files, &mirror_root);
     let (transfers, mut landed) = sync_pool::run_ordered(
         files.len(),
         sync_pool::Limits::TRANSFERS,
@@ -2489,8 +2446,10 @@ mod tests {
 
         let pull = body("async fn pull_subtree(");
         let warned = pull.find("warn_overwritten(project_id, \"Pull from the host\", doomed)").expect("a pull files the edits it overwrites");
-        let doomed = pull.find("unsynced_local_edits(project_id, manifest, &rels)").expect("the edits are collected first");
+        let collect = "unsynced_local_edits(sftp, root, project_id, manifest, &files)";
+        let doomed = pull.find(collect).expect("the edits are collected first");
         assert!(doomed < warned, "collected before the write");
+        assert!(body("async fn preview_pull(").contains(collect), "the preview names what the pull files");
         for write in ["try_rsync_pull(", "pull_file("] {
             if let Some(at) = pull.find(write) {
                 assert!(warned < at, "{write} runs after the record, not before");
@@ -2619,7 +2578,7 @@ index 3367afd..3e75765 100644
         let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         let at = args.iter().position(|a| a == "diff").expect("the diff subcommand");
         assert_eq!(&args[at + 1..at + 3], ["--no-ext-diff", "--no-textconv"]);
-        assert_eq!(args[at + 3..], ["--no-index", "--", "old", "new"]);
+        assert_eq!(args[at + 3..], ["--ignore-submodules=dirty", "--no-index", "--", "old", "new"]);
         assert_eq!(cmd.get_current_dir(), Some(cwd.path()));
         let env = |key: &str| cmd.get_envs().find(|(k, _)| *k == key).and_then(|(_, v)| v.map(|v| v.to_owned()));
         assert_eq!(env("GIT_CONFIG_NOSYSTEM").as_deref(), Some(std::ffi::OsStr::new("1")));

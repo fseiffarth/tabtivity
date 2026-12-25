@@ -14,6 +14,7 @@ import {
   type TonightBucket,
 } from "../../lib/cockpit/tonight";
 import { useT, type TranslationKey } from "../../lib/i18n";
+import { gitProposalLabel } from "../../lib/gitProposalLabel";
 import { openPromptChartTab } from "../../lib/shortcuts/tabJump";
 import { useFrameBandValue } from "../../lib/window/frameBand";
 import { subscribeTauri } from "../../hooks/useTauriListener";
@@ -255,7 +256,7 @@ export function CockpitTonight() {
               {away.pushes.map(({ projectId, proposal }) => (
                 <div key={proposal.id} className="cockpit-tonight-row">
                   <span className="cockpit-rail-scope">{scopes.find((s) => s.scope.id === projectId)?.scope.name ?? projectId}</span>
-                  <span className="cockpit-rail-text">{proposal.tag ?? proposal.branch ?? ""}</span>
+                  <span className="cockpit-rail-text">{gitProposalLabel(t, proposal)}</span>
                 </div>
               ))}
             </div>

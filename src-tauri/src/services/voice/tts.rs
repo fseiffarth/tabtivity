@@ -257,7 +257,7 @@ impl OsEngine {
         unsafe {
             let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
         }
-        let tts = tts::Tts::default().map_err(|_| VoiceError::NoSpeechServer)?;
+        let tts = tts::Tts::default().map_err(|_| VoiceError::no_os_voice(crate::paths::OsKind::current()))?;
         Ok(Self { tts, lang: None })
     }
 

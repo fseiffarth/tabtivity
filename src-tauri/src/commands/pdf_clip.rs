@@ -18,7 +18,9 @@
 //! long session can accumulate.
 
 use std::collections::VecDeque;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+
+use crate::tauri_host::Ctx;
 
 /// The ceiling on one transfer, so a drag cannot become an unbounded allocation.
 ///
@@ -34,7 +36,10 @@ const MAX_CLIP_BYTES: usize = 64 * 1024 * 1024;
 /// another drag started meanwhile, but small enough to bound memory.
 const MAX_ENTRIES: usize = 4;
 
-/// The page-transfer buffer. Registered as Tauri managed state in `lib.rs`.
+/// The page-transfer buffer as the core state holds it (`core_state::Singletons`).
+pub type PdfClipboardState = Arc<PdfClipboard>;
+
+/// The page-transfer buffer: one per process, so on a server one per user.
 #[derive(Default)]
 pub struct PdfClipboard {
     inner: Mutex<PdfClipState>,
@@ -80,21 +85,15 @@ impl PdfClipboard {
 
 /// Park a one-off PDF (the dragged/copied pages) and return the token naming it.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub fn pdf_clip_set(
-    clipboard: tauri::State<'_, PdfClipboard>,
-    bytes: Vec<u8>,
-) -> Result<String, String> {
-    clipboard.set(bytes)
+pub fn pdf_clip_set(ctx: Ctx, bytes: Vec<u8>) -> Result<String, String> {
+    ctx.get::<PdfClipboardState>().set(bytes)
 }
 
 /// Fetch a parked PDF by token. The entry is left in place, so the same transfer can
 /// be dropped or pasted more than once (a copy is not consumed by its first use).
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub fn pdf_clip_get(
-    clipboard: tauri::State<'_, PdfClipboard>,
-    token: String,
-) -> Result<Vec<u8>, String> {
-    clipboard.get(&token)
+pub fn pdf_clip_get(ctx: Ctx, token: String) -> Result<Vec<u8>, String> {
+    ctx.get::<PdfClipboardState>().get(&token)
 }
 
 #[cfg(test)]

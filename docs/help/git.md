@@ -1,7 +1,7 @@
 ---
 id: git
 title: Git — commit, push, branches, worktrees and agent pushes
-keywords: [git, commit, push, pull, fetch, merge, stage, branch, checkout, worktree, history, graph, amend, commit message, github, gitlab, publish, token, access token, git hosting, release, tag, ci, actions, code scanning, git_push, git_release, tabtivity-git, hooks, pre-push]
+keywords: [pull request, autopilot, git, commit, push, pull, fetch, merge, stage, branch, checkout, worktree, history, graph, amend, commit message, github, gitlab, publish, token, access token, git hosting, release, tag, ci, actions, code scanning, git_push, git_release, tabtivity-git, hooks, pre-push]
 related: [sync, projects, remote-projects, agent-clis, server-sharing]
 ---
 
@@ -125,7 +125,40 @@ CLIs** (under Advanced): **Let project agents ask Tabtivity to push, tag
 releases and read CI**.
 
 Not available in remote, VM or container tabs. Limits: six push or release
-requests per hour and two pending per tab; sixty CI reads per tab per hour.
+requests and ten pull requests or comments per hour, and two pending per tab;
+sixty CI and pull-request reads per tab per hour.
+
+### Pull requests and comments
+
+On a github.com project the agent can also list and read pull requests
+(**pr_list**, **pr_view**), open one (**pr_create**) and comment on one
+(**pr_comment**). Writing needs a fine-grained token with
+"Pull requests: Read and write" (a classic token: `repo` or `public_repo`).
+
+At **Propose for approval** every one is a card; at **Push immediately** it
+goes out at once, except when it always waits for you: a pull request into the
+default branch, `main`, `master` or a protected branch; a repository you only
+allowed for CI reads; text with `@mentions`, links into other repositories or a
+line starting with `/`; and a comment on a fork's or another person's pull
+request. The card shows the whole text, which is posted under your GitHub
+account: read it, then **Open PR**, **Post comment** or **Dismiss**.
+**View on GitHub** shows the address and asks before opening it. Text that
+looks like a token is refused.
+
+### Fix CI while I'm away
+
+Turn it on from the project pill's menu or the git bar, **until 08:00** or
+**for 12 h**. While the **CI autopilot on** chip shows, this project's agent
+tabs can watch a CI run (**ci_watch**) and are sent a fixed notice once it has
+finished and the tab is idle, and a push to a feature branch goes out without
+a card. It never pushes the default branch, `main`, `master` or a release-workflow
+branch without your click, never pushes a protected branch at all, never
+releases and never merges. It changes nothing for pull requests and comments:
+they follow the project's **Agent pushes** level as above. At most two
+watches per tab and six wakes per tab a day. Watched runs stay listed under
+the cards (**Cancel** while watching). It turns itself off at the time you
+chose; turning it off drops the watches. Watches are not kept across a
+restart.
 
 ## Sharing a project with others on a server
 

@@ -64,6 +64,14 @@ impl ProbeRun {
         }
     }
 
+    /// The folder of Claude's `security` shim, for a probe of an agent CLI; a
+    /// local runtime's has no login.
+    #[cfg(any(target_os = "macos", test))]
+    fn keychain_shim(&self) -> Option<PathBuf> {
+        (self.root == crate::services::agent_install::install_root_in(&self.state_dir))
+            .then(|| crate::services::agent::keychain_shim::probe_dir_in(&self.state_dir))
+    }
+
     /// The mounts of the run: the probe home and the work folder (unless the
     /// home holds it) read-write, the install root read-only.
     #[cfg(any(target_os = "linux", test))]
@@ -222,7 +230,8 @@ fn wrap_linux(cmd: &Command, run: &ProbeRun) -> Result<Command, String> {
 /// Writes: the probe home and the work folder, nothing else, `/tmp` included.
 /// Reads: the user's home is denied but for the toolchain allowlist; the whole
 /// state dir and the user's own `$TMPDIR` are hidden, then the probe home and
-/// work folder allowed again, and the install root read-only.
+/// work folder allowed again, and the install root and Claude's `security`
+/// shim read-only.
 #[cfg(any(target_os = "macos", test))]
 pub(crate) fn seatbelt_inputs(
     run: &ProbeRun,
@@ -248,7 +257,7 @@ pub(crate) fn seatbelt_inputs(
         // `/tmp` as the agent fence has it, for a CLI that names it outright
         // (its sockets stay out of reach); the user's own `$TMPDIR` is hidden.
         writable: fence::seatbelt_temp_dirs(None),
-        restored_ro: vec![text(&run.root)],
+        restored_ro: std::iter::once(text(&run.root)).chain(run.keychain_shim().map(|p| text(&p))).collect(),
         restored_rw,
         ..Default::default()
     }
@@ -277,7 +286,10 @@ fn wrap_macos(cmd: &Command, run: &ProbeRun) -> Result<Command, String> {
     // The user's `$TMPDIR` is hidden: the probe's is a folder of its home.
     let tmp = run.home.join(".tmp");
     std::fs::create_dir_all(&tmp).map_err(|e| format!("create {}: {e}", tmp.display()))?;
-    command.env("TMPDIR", tmp);
+    command.envs(fence::seatbelt_temp_env(&tmp));
+    if let Some(shim) = run.keychain_shim() {
+        command.env("PATH", crate::services::agent::keychain_shim::in_front_of(&shim, &path_of(cmd)));
+    }
     Ok(command)
 }
 

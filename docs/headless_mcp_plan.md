@@ -75,8 +75,13 @@ attaches (a CLI reads its MCP config only at startup).
   - `git_push` / `git_release` answer a fixed category `window_required`,
     saying the tab was started with no window open and how to get pushes back
     (restart the tab from the window). Phase 2 replaces this with a queue.
-  - `ci_runs` / `ci_run` / `ci_security_alerts` run without the token (public
-    repos work; a private one answers `not_available` naming why).
+  - `ci_runs` / `ci_run` / `ci_security_alerts` (and `pr_list` / `pr_view`)
+    run without the token (public repos work; a private one answers
+    `not_available` naming why). No card can be shown, so an unconfirmed repo
+    stays `ci_repo_unconfirmed`.
+  - `pr_create` / `pr_comment` / `ci_watch` answer `window_required` like a
+    push: the cards, the token and the window's prompt queue live there.
+    Phone approval cards and headless watches stay phase 2.
   - `git_push_status` / `git_push_cancel` work on the sidecar's own (empty)
     proposal list.
 

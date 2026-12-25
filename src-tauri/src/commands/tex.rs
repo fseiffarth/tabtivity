@@ -6,7 +6,8 @@
 //! the `.aux`/`.pdf`/log artefacts land beside the source, and prefers
 //! `latexmk` (which drives bibtex + the needed reruns itself) when present.
 //! Without `latexmk` it falls back to running the engine directly, slotting a
-//! `bibtex` pass in between runs when the generated `.aux` shows citations.
+//! `biber` pass in between runs when the run wrote a `.bcf` (biblatex), else a
+//! `bibtex` one when the generated `.aux` shows citations.
 //!
 //! On pdflatex, both paths ride the cached-preamble fast path: the document's
 //! preamble is dumped once into a `.fmt` (`mylatexformat`, the same trick the
@@ -20,6 +21,8 @@ use std::path::Path;
 
 use base64::Engine as _;
 use serde::Serialize;
+
+use source::{magic_root, read_regular, read_regular_text, scan_tex_includes, NextByte, SourceRoots};
 
 /// Engines we know how to drive, in preference order. Each is a `pdf`-producing
 /// LaTeX engine invoked the same way (`<engine> -interaction=nonstopmode …`).
@@ -237,6 +240,7 @@ fn engine_hint_in(text: &str) -> Option<EngineHint> {
     let mut xe = false;
     let mut unicode = false;
     let bytes = text.as_bytes();
+    let (mut brackets, mut braces) = (NextByte::new(text, b']'), NextByte::new(text, b'}'));
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] != b'\\' {
@@ -256,14 +260,14 @@ fn engine_hint_in(text: &str) -> Option<EngineHint> {
                     k += 1;
                 }
                 if k < bytes.len() && bytes[k] == b'[' {
-                    k = text[k..].find(']').map_or(bytes.len(), |c| k + c + 1);
+                    k = brackets.at(k).map_or(bytes.len(), |c| c + 1);
                     while k < bytes.len() && (bytes[k] as char).is_ascii_whitespace() {
                         k += 1;
                     }
                 }
                 if k < bytes.len() && bytes[k] == b'{' {
-                    if let Some(close) = text[k + 1..].find('}') {
-                        for name in text[k + 1..k + 1 + close].split(',') {
+                    if let Some(close) = braces.at(k + 1) {
+                        for name in text[k + 1..close].split(',') {
                             let name = name.trim().to_ascii_lowercase();
                             // `luatex85` is the exception: a shim classes load
                             // under every engine, a no-op off LuaTeX.
@@ -278,7 +282,7 @@ fn engine_hint_in(text: &str) -> Option<EngineHint> {
                                 unicode = true;
                             }
                         }
-                        i = k + 1 + close + 1;
+                        i = close + 1;
                         continue;
                     }
                 }
@@ -307,7 +311,7 @@ fn engine_hint_in(text: &str) -> Option<EngineHint> {
 /// What `source` (a document, or a hover preview's preamble) asks for, reading
 /// the local files its preamble pulls in from `dir` too — a `\input{preamble}`
 /// or a project `.sty` is where `fontspec` usually lives. Bounded: at most
-/// {@link ENGINE_SCAN_MAX_FILES} files, each read up to its first MiB, so a
+/// {@link ENGINE_SCAN_MAX_FILES} files, each scanned up to its first MiB, so a
 /// pathological project cannot turn a compile into a filesystem walk.
 fn detect_engine_hint(source: &str, dir: &Path) -> Option<EngineHint> {
     const ENGINE_SCAN_MAX_FILES: usize = 32;
@@ -322,6 +326,7 @@ fn detect_engine_hint(source: &str, dir: &Path) -> Option<EngineHint> {
         Some(EngineHint::Unicode) => 1,
         _ => 0,
     };
+    let roots = SourceRoots::for_source(&dir.join("main.tex"));
     let mut seen = std::collections::HashSet::new();
     let mut queue: Vec<String> = vec![strip_tex_comments(source)];
     let mut read = 0;
@@ -335,11 +340,11 @@ fn detect_engine_hint(source: &str, dir: &Path) -> Option<EngineHint> {
         }
         for name in preamble_local_dep_names(&text) {
             let p = dir.join(&name);
-            if read >= ENGINE_SCAN_MAX_FILES || !seen.insert(p.clone()) || !p.is_file() {
+            if read >= ENGINE_SCAN_MAX_FILES || !seen.insert(p.clone()) {
                 continue;
             }
+            let Some(bytes) = roots.read(&p) else { continue };
             read += 1;
-            let Ok(bytes) = fs::read(&p) else { continue };
             let bytes = &bytes[..bytes.len().min(MAX_READ)];
             queue.push(strip_tex_comments(&String::from_utf8_lossy(bytes)));
         }
@@ -368,8 +373,8 @@ fn engine_for_hint(hint: Option<EngineHint>, installed: &[String]) -> Option<Str
 /// (the {@link ENGINES} order). `None` only with no engine on `PATH` at all.
 fn auto_engine(src: &Path, installed: &[String]) -> Option<String> {
     let dir = src.parent().unwrap_or_else(|| Path::new("."));
-    fs::read_to_string(src)
-        .ok()
+    SourceRoots::for_source(src)
+        .read_text(src)
         .and_then(|text| engine_for_hint(detect_engine_hint(&text, dir), installed))
         .or_else(|| installed.first().cloned())
 }
@@ -515,9 +520,8 @@ fn run_tex(
 
 /// True when the `.aux` references a bibliography (so a `bibtex` pass is wanted).
 fn aux_needs_bibtex(aux: &Path) -> bool {
-    fs::read_to_string(aux)
-        .map(|s| s.contains("\\citation") || s.contains("\\bibdata"))
-        .unwrap_or(false)
+    read_regular_text(aux, aux.parent().unwrap_or(aux))
+        .is_some_and(|s| s.contains("\\citation") || s.contains("\\bibdata"))
 }
 
 /// Keep only the last `MAX` bytes of the build log (on a char boundary), so the
@@ -973,6 +977,7 @@ fn preamble_local_dep_names(head: &str) -> Vec<String> {
     const MAX_DEPS: usize = 64;
     let mut out: Vec<String> = Vec::new();
     let bytes = head.as_bytes();
+    let (mut brackets, mut braces) = (NextByte::new(head, b']'), NextByte::new(head, b'}'));
     let mut i = 0;
     while i < bytes.len() && out.len() < MAX_DEPS {
         if bytes[i] != b'\\' {
@@ -1000,8 +1005,8 @@ fn preamble_local_dep_names(head: &str) -> Vec<String> {
             k += 1;
         }
         if k < bytes.len() && bytes[k] == b'[' {
-            match head[k..].find(']') {
-                Some(close) => k += close + 1,
+            match brackets.at(k) {
+                Some(close) => k = close + 1,
                 None => {
                     i = j.max(i + 1);
                     continue;
@@ -1009,8 +1014,8 @@ fn preamble_local_dep_names(head: &str) -> Vec<String> {
             }
         }
         if k < bytes.len() && bytes[k] == b'{' {
-            if let Some(close) = head[k + 1..].find('}') {
-                for arg in head[k + 1..k + 1 + close].split(',') {
+            if let Some(close) = braces.at(k + 1) {
+                for arg in head[k + 1..close].split(',') {
                     let arg = arg.trim();
                     if arg.is_empty() || out.len() >= MAX_DEPS {
                         continue;
@@ -1021,7 +1026,7 @@ fn preamble_local_dep_names(head: &str) -> Vec<String> {
                         out.push(format!("{arg}.{ext}"));
                     }
                 }
-                i = k + 1 + close + 1;
+                i = close + 1;
                 continue;
             }
         }
@@ -1040,13 +1045,11 @@ fn doc_fmt_key(engine: &str, head: &str, dir: &Path) -> String {
     let mut h = fnv64(head);
     for name in preamble_local_dep_names(head) {
         let p = dir.join(&name);
-        // `is_file` first: a name like `article.sty` that only resolves in the
-        // TeX tree simply isn't here, and that absence must not be an error.
-        if p.is_file() {
-            if let Ok(bytes) = fs::read(&p) {
-                h = h.rotate_left(7) ^ fnv64(&name);
-                h = h.rotate_left(7) ^ fnv64_bytes(&bytes);
-            }
+        // A name like `article.sty` that only resolves in the TeX tree simply
+        // isn't here, and that absence must not be an error.
+        if let Some(bytes) = read_regular(&p, dir) {
+            h = h.rotate_left(7) ^ fnv64(&name);
+            h = h.rotate_left(7) ^ fnv64_bytes(&bytes);
         }
     }
     format!("doc-{engine}-{h:016x}-{}", head.len())
@@ -1381,7 +1384,7 @@ fn compile_tex_blocking(
     let mut fmt_key: Option<String> = None;
     // Never for a fenced build: the dump runs the preamble on the host.
     if wants_pdflatex && fence.is_none() {
-        if let Ok(text) = fs::read_to_string(&src) {
+        if let Some(text) = read_regular_text(&src, dir) {
             if let Some(head) = doc_preamble_head(&text) {
                 fmt_key = ensure_doc_fmt(dir, &src, head);
             }
@@ -1482,6 +1485,9 @@ fn compile_tex_blocking(
     // hands back an earlier build's PDF as this build's output whenever the
     // engine bailed out. See {@link build_succeeded}.
     let pdf_before = pdf_stamp(&pdf);
+    // Written by biblatex on every run; an earlier build's stays unchanged.
+    let bcf = build_dir.join(format!("{stem}.bcf"));
+    let bcf_before = pdf_stamp(&bcf);
 
     let mut first = run_in(dir, &eng, &engine_args)?;
     // Same retry rule as the latexmk path: only a *format* failure earns a
@@ -1510,7 +1516,19 @@ fn compile_tex_blocking(
         log.push_str(&out.text);
         Ok(())
     };
-    if cap.bibtex && aux_needs_bibtex(&aux) {
+    let needs_biber = pdf_is_fresh(&bcf, bcf_before);
+    let mut biber_missing = false;
+    if needs_biber && on_path("biber") {
+        let out = out_path.as_ref().and(out_arg.as_deref());
+        let bib = run_in(dir, "biber", &biber::biber_args(&stem, out))?;
+        log.push_str(&bib.text);
+        for _ in 0..2 {
+            pass(&mut log)?;
+        }
+    } else if needs_biber {
+        biber_missing = true;
+        pass(&mut log)?;
+    } else if cap.bibtex && aux_needs_bibtex(&aux) {
         // bibtex resolves its aux relative to its own CWD, so it runs where the
         // aux was written.
         let bib = run_in(build_dir, "bibtex", std::slice::from_ref(&stem))?;
@@ -1537,10 +1555,13 @@ fn compile_tex_blocking(
         },
         shell_escape: log_shows_shell_escape(&log),
         log: tail(&log),
-        // Nothing to explain: there is no driver between Tabtivity and the engine,
-        // so a failure here is the engine's own and the log already says it —
-        // except why latexmk was passed over, when it was (2442m).
-        driver_note: cap.latexmk_needs_perl.then(|| MIKTEX_PERL_NOTE.to_string()),
+        // There is no driver between Tabtivity and the engine, so a failure here
+        // is the engine's own and the log already says it. What the log does not:
+        // why latexmk was passed over (2442m), and a missing biber.
+        driver_note: biber::driver_note([
+            cap.latexmk_needs_perl.then_some(MIKTEX_PERL_NOTE),
+            biber_missing.then_some(biber::BIBER_MISSING_NOTE),
+        ]),
     })
 }
 
@@ -2317,6 +2338,7 @@ fn tex_roots_path() -> std::path::PathBuf {
 fn parse_includes(source: &str) -> Vec<String> {
     let mut out = Vec::new();
     let bytes = source.as_bytes();
+    let mut braces = NextByte::new(source, b'}');
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] != b'\\' {
@@ -2331,8 +2353,8 @@ fn parse_includes(source: &str) -> Vec<String> {
         let cmd = &source[i + 1..j];
         if INCLUDE_COMMANDS.contains(&cmd) && j < bytes.len() && bytes[j] == b'{' {
             // Read the brace argument.
-            if let Some(close) = source[j + 1..].find('}') {
-                let arg = source[j + 1..j + 1 + close].trim().to_string();
+            if let Some(close) = braces.at(j + 1) {
+                let arg = source[j + 1..close].trim().to_string();
                 if !arg.is_empty() {
                     let with_ext = if Path::new(&arg).extension().is_some() {
                         arg
@@ -2341,51 +2363,12 @@ fn parse_includes(source: &str) -> Vec<String> {
                     };
                     out.push(with_ext);
                 }
-                i = j + 1 + close + 1;
+                i = close + 1;
                 continue;
             }
         }
         i = j.max(i + 1);
     }
-    out
-}
-
-/// Recursively collect every `.tex` file reachable from `root` via include
-/// commands, as canonicalized absolute paths (excluding `root` itself). Bounded
-/// by a visited set and a depth cap so a cyclic `\input` can't loop forever.
-fn scan_tex_includes(root: &Path) -> Vec<std::path::PathBuf> {
-    fn walk(
-        file: &Path,
-        depth: usize,
-        seen: &mut std::collections::HashSet<std::path::PathBuf>,
-        out: &mut Vec<std::path::PathBuf>,
-    ) {
-        if depth > 32 {
-            return;
-        }
-        let Ok(text) = fs::read_to_string(file) else {
-            return;
-        };
-        let dir = file.parent().unwrap_or_else(|| Path::new("."));
-        for rel in parse_includes(&text) {
-            let p = Path::new(&rel);
-            let abs = if p.is_absolute() {
-                p.to_path_buf()
-            } else {
-                dir.join(p)
-            };
-            let abs = canonical(&abs).unwrap_or(abs);
-            if seen.insert(abs.clone()) {
-                out.push(abs.clone());
-                walk(&abs, depth + 1, seen, out);
-            }
-        }
-    }
-    let mut seen = std::collections::HashSet::new();
-    let root = canonical(root).unwrap_or_else(|_| root.to_path_buf());
-    seen.insert(root.clone());
-    let mut out = Vec::new();
-    walk(&root, 0, &mut seen, &mut out);
     out
 }
 
@@ -2422,38 +2405,6 @@ fn record_root_mappings_in(path: &Path, root: &Path) {
     );
 }
 
-/// Read the `% !TEX root = …` magic comment from the head of `source`, resolved
-/// against `dir`. Matches the de-facto editor convention (TeXShop/TeXstudio/…).
-fn magic_root(source: &str, dir: &Path) -> Option<std::path::PathBuf> {
-    for raw in source.lines().take(20) {
-        let l = raw.trim_start();
-        if !l.starts_with('%') {
-            continue;
-        }
-        let body = l.trim_start_matches('%').trim();
-        // Case-insensitive "!TEX root =" / "!TEX root:".
-        let lower = body.to_ascii_lowercase();
-        if let Some(rest) = lower.strip_prefix("!tex root") {
-            let rest = rest.trim_start();
-            let rest = rest.strip_prefix('=').or_else(|| rest.strip_prefix(':'))?;
-            // Map back to the original-cased slice for the path value.
-            let val = &body[body.len() - rest.len()..];
-            let val = val.trim();
-            if val.is_empty() {
-                return None;
-            }
-            let p = Path::new(val);
-            let abs = if p.is_absolute() {
-                p.to_path_buf()
-            } else {
-                dir.join(p)
-            };
-            return Some(canonical(&abs).unwrap_or(abs));
-        }
-    }
-    None
-}
-
 /// Resolve the file that should actually be compiled for `path`:
 ///   1. an explicit `% !TEX root = …` magic comment, else
 ///   2. the stored child→root map (if the root still exists and still includes
@@ -2468,15 +2419,18 @@ pub async fn resolve_tex_root(path: String) -> Result<String, String> {
 }
 
 fn resolve_tex_root_blocking(path: String) -> Result<String, String> {
-    let src = canonical(&path).unwrap_or_else(|_| Path::new(&path).to_path_buf());
+    let roots = SourceRoots::for_source(Path::new(&path));
+    // Nothing to read here (no regular file inside the roots): its own root,
+    // as asked for.
+    let Some(src) = roots.locate(Path::new(&path)) else {
+        return Ok(path);
+    };
     let dir = src.parent().unwrap_or_else(|| Path::new("."));
 
     // 1. Magic comment wins.
-    if let Ok(text) = fs::read_to_string(&src) {
-        if let Some(root) = magic_root(&text, dir) {
-            if root.exists() {
-                return Ok(root.to_string_lossy().into_owned());
-            }
+    if let Some(text) = roots.read_text(&src) {
+        if let Some(root) = magic_root(&text, dir).and_then(|r| roots.locate(&r)) {
+            return Ok(root.to_string_lossy().into_owned());
         }
     }
 
@@ -2487,7 +2441,7 @@ fn resolve_tex_root_blocking(path: String) -> Result<String, String> {
     {
         if let Some(root) = map.get(&src_str) {
             let root_path = Path::new(root);
-            if root_path.exists()
+            if roots.locate(root_path).is_some()
                 && scan_tex_includes(root_path)
                     .iter()
                     .any(|c| c.to_string_lossy() == *src_str)
@@ -2501,7 +2455,9 @@ fn resolve_tex_root_blocking(path: String) -> Result<String, String> {
     Ok(src_str)
 }
 
+mod biber;
 mod host;
+mod source;
 
 // ── Tests ───────────────────────────────────────────────────────────────────
 

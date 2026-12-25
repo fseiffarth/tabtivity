@@ -1,4 +1,4 @@
-//! GitHub Copilot CLI sign-in for **fenced** tabs (Linux).
+//! GitHub Copilot CLI sign-in for **fenced** tabs (Linux, macOS).
 //!
 //! Copilot keeps its GitHub token in the OS keyring, which it reaches over the
 //! D-Bus session bus. The fence hides that bus, and the keyring with it
@@ -6,6 +6,8 @@
 //! vault not available" and offered to write the token into
 //! `~/.copilot/config.json` as plain text — inside the fence's throwaway home,
 //! which is gone at the next respawn. Every fenced tab asked for a new login.
+//! On macOS the login keychain follows `$HOME`, so it was one login per scope
+//! at best.
 //!
 //! Tabtivity runs outside the fence, so it keeps the token instead, in its **own**
 //! keyring entry, and hands it to every fenced Copilot as [`TOKEN_ENV`], which
@@ -35,7 +37,7 @@
 //! `lastLoggedInUser`; later 1.0.88 runtimes renamed the token map
 //! `authTokens`). Every spelling is read. If a release moves the token, nothing
 //! breaks: the tab asks for a login again, as it did before this.
-#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#![cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 
 use std::collections::{HashMap, HashSet};
 use app_core::sync::LockExt;
@@ -219,9 +221,13 @@ fn stored_token() -> Option<String> {
     crate::services::remote_credentials::get(ACCOUNT).filter(|t| token_shape_ok(t))
 }
 
-/// Give a fenced Copilot spawn the stored token. A token the user set up
-/// themselves (in Tabtivity's environment or the tab's) is left to win.
-pub(crate) fn inject_env(env: &mut HashMap<String, String>) {
+/// Give a fenced spawn of `cmd` the stored token, when that is Copilot. A token
+/// the user set up themselves (in Tabtivity's environment or the tab's) is left
+/// to win.
+pub(crate) fn inject_env(cmd: &str, env: &mut HashMap<String, String>) {
+    if crate::services::agent_fence::basename(cmd) != "copilot" {
+        return;
+    }
     let user_set = USER_TOKEN_ENVS
         .iter()
         .any(|k| env.contains_key(*k) || std::env::var_os(k).is_some_and(|v| !v.is_empty()));
@@ -235,7 +241,7 @@ pub(crate) fn inject_env(env: &mut HashMap<String, String>) {
 
 fn client() -> Result<reqwest::Client, String> {
     // `reqwest` is built with `rustls-no-provider`; see `app_update::client`.
-    crate::services::mail_engine::install_crypto_provider();
+    crate::services::crypto_provider::install_crypto_provider();
     reqwest::Client::builder()
         .user_agent(crate::brand::user_agent())
         .timeout(Duration::from_secs(10))
@@ -282,6 +288,12 @@ fn process_config(file: &HomeFile) -> bool {
     let Some(found) = preferred_token(&config) else {
         return true;
     };
+    // A server user's store is sealed until a paired device releases the key,
+    // and may never be set up: leave the file and try again later, silently —
+    // this runs every few seconds for as long as the daemon does.
+    if store_closed(crate::services::server::vault::vault()) {
+        return false;
+    }
     let stored = stored_token();
     let refused = signed_out().lock_ok().clone();
     let adopt = should_adopt(stored.as_deref(), &found, &refused, |s| {
@@ -303,6 +315,12 @@ fn process_config(file: &HomeFile) -> bool {
         return false;
     }
     true
+}
+
+/// This process is a server daemon (`vault` is its sealed store) that cannot
+/// write it now. Never on the desktop, which has no vault.
+pub(crate) fn store_closed(vault: Option<&crate::services::server::vault::Vault>) -> bool {
+    vault.is_some_and(|vault| vault.key().is_none())
 }
 
 /// The regular file's modification time, read off the opened inode.
@@ -351,7 +369,7 @@ pub fn start() {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CopilotFenceAuth {
-    /// Only the Linux fence hides the keyring; elsewhere there is nothing to do.
+    /// Windows has no fence, and Copilot's own keyring entry is one per user.
     pub supported: bool,
     pub signed_in: bool,
     /// The GitHub login, when GitHub could be asked.
@@ -362,7 +380,7 @@ pub struct CopilotFenceAuth {
 }
 
 pub async fn status() -> CopilotFenceAuth {
-    let supported = cfg!(target_os = "linux");
+    let supported = cfg!(any(target_os = "linux", target_os = "macos"));
     let token = if supported {
         app_core::rt::spawn_blocking(stored_token).await.ok().flatten()
     } else {

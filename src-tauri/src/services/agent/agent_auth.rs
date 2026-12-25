@@ -68,6 +68,9 @@ use serde::{Deserialize, Serialize};
 use crate::services::home_io::{HomeDir, HomeFile};
 use crate::storage;
 
+mod file_store_env;
+pub use file_store_env::{apply_fence_env, fence_env};
+
 /// The directory under the state dir holding every CLI's login.
 pub const STORE_DIR: &str = "agent-auth";
 /// The keeper's cadence: a login or refresh done in a tab reaches the other
@@ -90,12 +93,13 @@ pub enum AuthKind {
     /// A directory holding the login; the files in it whose names
     /// [`DirNames`] admits are copied into every home, nothing else.
     Dir(DirNames),
-    /// An empty file whose presence is the login: the CLI keeps its token in
-    /// the OS credential store, which is one per user and does not follow
-    /// `$HOME`, and reads it only in a home holding this file (Antigravity's
-    /// `antigravity-unified-session`). Only whether it exists is shared,
-    /// never bytes: the store and every home get an empty file
-    /// ([`reconcile_marker`]).
+    /// An empty file whose presence is what counts. On Windows it is the
+    /// login: Antigravity keeps its token in the Credential Manager, which is
+    /// one per user and does not follow `$HOME`, and reads it only in a home
+    /// holding this file (`antigravity-unified-session`). On macOS it says
+    /// which of Antigravity's token files counts ([`holds_a_login`]). Only
+    /// whether it exists is shared, never bytes: the store and every home get
+    /// an empty file ([`reconcile_marker`]).
     Marker,
 }
 
@@ -1048,32 +1052,6 @@ pub fn link_into_home(state_dir: &Path, home: &Path) {
     reconcile_home_in(state_dir, home);
 }
 
-/// Environment that makes a CLI keep its login in its file instead of a
-/// keyring the fence hides (or that fails inside it), by command basename.
-pub fn fence_env(bin: &str) -> &'static [(&'static str, &'static str)] {
-    match bin {
-        "muse" => &[("TBH_CREDENTIAL_BACKEND", "file")],
-        "droid" => &[("FACTORY_DISABLE_KEYRING", "1")],
-        "goose" => &[("GOOSE_DISABLE_KEYRING", "1")],
-        "gemini" => &[("GEMINI_FORCE_FILE_STORAGE", "true")],
-        "qwen" => &[("QWEN_CODE_FORCE_FILE_STORAGE", "true")],
-        "qoder" => &[("QODER_FORCE_FILE_STORAGE", "true")],
-        // `fail`, not `null`: the null backend drops writes silently.
-        "vibe" => &[("PYTHON_KEYRING_BACKEND", "keyring.backends.fail.Keyring")],
-        _ => &[],
-    }
-}
-
-/// Apply [`fence_env`] for the spawn's command to its environment. A value
-/// the user already set wins.
-pub fn apply_fence_env(cmd: &str, env: &mut std::collections::HashMap<String, String>) {
-    let bin = cmd.rsplit(['/', '\\']).next().unwrap_or(cmd);
-    let bin = bin.strip_suffix(".exe").unwrap_or(bin);
-    for (k, v) in fence_env(bin) {
-        env.entry((*k).to_string()).or_insert_with(|| (*v).to_string());
-    }
-}
-
 /// One CLI's login as the Agents view shows it.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct LoginStatus {
@@ -1135,9 +1113,11 @@ pub struct WellknownHome {
 /// Whether `path` is itself a login of `cli`, not a file that rides with one:
 /// Vibe's `auth_mechanism.json` is written for an API key too, so it alone is
 /// no login (it is shared so a tab that receives the OIDC tokens also learns
-/// that OIDC is the mechanism).
+/// that OIDC is the mechanism). Antigravity's flag file beside its token files
+/// (macOS) names the one to read and is no login without it.
 fn holds_a_login(cli: &str, path: &AuthPath) -> bool {
-    !(cli == "vibe" && path.rel.ends_with("/auth_mechanism.json"))
+    !(cli == "vibe" && path.rel.ends_with("/auth_mechanism.json")
+        || cli == "antigravity" && path.rel.ends_with("-token-unified-session"))
 }
 
 /// Whether the store holds a login for `cli` under `paths` (a row's

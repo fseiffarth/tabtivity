@@ -91,6 +91,15 @@ export async function listTabMarkupAsks(projectId: string, scheduleTargetId: str
   return asks.flat().filter((ask) => ask.asker?.scheduleTargetId === scheduleTargetId);
 }
 
+/** Whether the open ask `askId` of the project was made by a tab other than
+ *  `scheduleTargetId`. One that is not open is nobody's, for the answer's own
+ *  code to name; a list that cannot be read throws. */
+export async function askedByAnotherTab(projectId: string, scheduleTargetId: string, askId: string): Promise<boolean> {
+  const rows = await markupsOf(projectId);
+  const asks = await Promise.all(rows.map((row) => listMarkupAsks(projectId, row.id)));
+  return asks.flat().some((ask) => ask.id === askId && ask.asker?.scheduleTargetId !== scheduleTargetId);
+}
+
 /** The marks the tab's agent ticked off on the project's markups — on the
  *  file `file` when given — read off each object (`Tick.by` is the tab). */
 export async function listTabMarkupTicks(projectId: string, scheduleTargetId: string, file?: string): Promise<MarkupTick[]> {

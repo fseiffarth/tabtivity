@@ -5,6 +5,7 @@ import { useLocalRuntimesStore } from "../../stores/localRuntimes";
 import { useMachineConnectionsStore } from "../../stores/remote/machineConnections";
 import { UntestedTag } from "../common/UntestedTag";
 import { hostErrorText, MachineConnectButton } from "../models/RuntimeHostControls";
+import { isServerClient } from "../../lib/transport/linkState";
 
 /**
  * A Machines entry's **machine connection** (`stores/remote/machineConnections`):
@@ -26,7 +27,8 @@ export function MachineRuntimeConnection({ machineId, label }: { machineId: stri
     if (named) void useMachineConnectionsStore.getState().refresh();
   }, [named]);
 
-  if (!named || (!runtimesOn && !live)) return null;
+  // `off` on a server: the tunnel would listen on the server's own loopback.
+  if (isServerClient() || !named || (!runtimesOn && !live)) return null;
 
   const disconnect = async () => {
     setError(null);

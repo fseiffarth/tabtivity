@@ -121,37 +121,37 @@ pub struct Verified {
 const VERIFIED: &[Verified] = &[
     Verified {
         agent: "opencode",
-        version: "2.6.6",
+        version: "2.6.7",
         surface: "§1.5 — launch flags, session plugin, stored messages and tools, TUI screens, Tabby's tool pin",
     },
     Verified {
         agent: "claude",
-        version: "2.1.354",
+        version: "2.1.358",
         surface: "§1.1 — SessionStart/Stop hook payload, --resume, /usage envelope",
     },
     Verified {
         agent: "codex",
-        version: "0.179.0",
+        version: "0.180.0",
         surface: "§1.2 — mobile mode lines and Shift+Tab (agentModes.ts)",
     },
     Verified {
         agent: "codex",
-        version: "0.179.0",
+        version: "0.180.0",
         surface: "§1.2 — decision lamp: title repaints, numbered approval rows",
     },
     Verified {
         agent: "codex",
-        version: "0.179.0",
+        version: "0.180.0",
         surface: "§1.2 — the two-step /model sheet read off the screen",
     },
     Verified {
         agent: "codex",
-        version: "0.179.0",
+        version: "0.180.0",
         surface: "§1.2 — resume writer lock: a second writer refused, a killed one released",
     },
     Verified {
         agent: "antigravity",
-        version: "1.6.1",
+        version: "1.6.4",
         surface: "§1.5 — footer model/effort and the /model dialog (antigravity.ts)",
     },
     Verified {
@@ -161,17 +161,23 @@ const VERIFIED: &[Verified] = &[
     },
     Verified {
         agent: "muse",
-        version: "1.5.1",
+        version: "1.5.5",
         surface: "§1.5 — launcher's no-update switch, --model/--reasoning-effort, login file, the ⟩ menu lamp",
     },
     Verified {
         agent: "cursor-agent",
-        version: "2026.12.15-99da7c2",
-        surface: "§1.5 — --disable-auto-update, --continue/--resume <id>, chat store (store.db), beforeSubmitPrompt hook, Write/StrReplace diffs",
+        version: "2026.12.23-045d656",
+        surface: "§1.5 — --disable-auto-update, --continue/--resume <id>, chat store (store.db), beforeSubmitPrompt hook",
+    },
+    // Cursor's server writes a tool call's result, so only a signed-in turn shows it.
+    Verified {
+        agent: "cursor-agent",
+        version: "2026.12.04-3564be9",
+        surface: "§1.5 — Write/StrReplace diffs and the Chat's tool steps",
     },
     Verified {
         agent: "vibe",
-        version: "3.2.7",
+        version: "3.2.9",
         surface: "§1.5 — hooks.toml session hooks, --resume <id> and the unified store, VIBE_ACTIVE_MODEL, .vibe/AGENTS.md",
     },
 ];
@@ -896,13 +902,13 @@ mod tests {
         assert_eq!(state, DriftState::Moved);
         assert_eq!(stale.len(), 4);
         assert!(stale.iter().all(|note| note.direction == Direction::Older));
-        let (state, stale) = drift("codex", Some("0.179.0"));
+        let (state, stale) = drift("codex", Some("0.180.0"));
         assert_eq!(state, DriftState::Match);
         assert!(stale.is_empty());
-        let (state, stale) = drift("codex", Some("0.179.1"));
+        let (state, stale) = drift("codex", Some("0.180.1"));
         assert_eq!(state, DriftState::Moved);
         assert_eq!(stale.len(), 4);
-        assert!(stale.iter().all(|note| note.version == "0.179.0" && note.direction == Direction::Newer));
+        assert!(stale.iter().all(|note| note.version == "0.180.0" && note.direction == Direction::Newer));
     }
 
     #[test]
@@ -914,17 +920,22 @@ mod tests {
 
     #[test]
     fn matching_every_note_is_a_match_and_no_notes_is_unverified() {
-        assert_eq!(drift("claude", Some("2.1.354")).0, DriftState::Match);
+        assert_eq!(drift("claude", Some("2.1.358")).0, DriftState::Match);
         // A recipe with no recorded check — the honest answer is "nobody has
         // verified this", not a tick.
         assert_eq!(drift_in(&[], "muse", Some("1.3.0")).0, DriftState::Unverified);
-        // Muse's first check was 1.4.15 (now 1.5.1); the 1.3.0 many still run is older.
+        // Muse's first check was 1.4.15 (now 1.5.5); the 1.3.0 many still run is older.
         let (state, stale) = drift("muse", Some("1.3.0"));
         assert_eq!(state, DriftState::Moved);
         assert!(stale.iter().all(|note| note.direction == Direction::Older));
         assert_eq!(drift("claude", None).0, DriftState::Unknown);
         // Cursor's first check: its dated builds, `<year>.<month>.<day>-<hash>`.
-        assert_eq!(drift("cursor-agent", Some("2026.12.15-99da7c2")).0, DriftState::Match);
+        // Its diffs need a signed-in turn and were last seen on an older build,
+        // so the current one still names that one surface.
+        let (state, stale) = drift("cursor-agent", Some("2026.12.23-045d656"));
+        assert_eq!(state, DriftState::Moved);
+        assert_eq!(stale.len(), 1);
+        assert_eq!((stale[0].version.as_str(), stale[0].direction), ("2026.12.04-3564be9", Direction::Newer));
         let (state, stale) = drift("cursor-agent", Some("2026.09.28-64d2043"));
         assert_eq!(state, DriftState::Moved);
         assert!(stale.iter().all(|note| note.direction == Direction::Older));

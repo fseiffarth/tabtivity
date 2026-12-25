@@ -225,7 +225,7 @@ where
     if on_disk.as_deref().map(str::as_bytes) == Some(bytes.as_slice()) {
         return Ok(result);
     }
-    write_atomic(path, &bytes, private, Landing::Replace).map_err(|e| e.to_string())?;
+    write_atomic(path, &bytes, private.map_or(Access::AsStaged, Access::Private), Landing::Replace).map_err(|e| e.to_string())?;
     Ok(result)
 }
 
@@ -253,7 +253,7 @@ where
 }
 
 fn write_bytes_atomic_unlocked(path: &Path, bytes: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
-    write_atomic(path, bytes, None, Landing::Replace)?;
+    write_atomic(path, bytes, Access::AsStaged, Landing::Replace)?;
     Ok(())
 }
 
@@ -275,9 +275,32 @@ pub fn write_private_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
 /// caller's owner-only spelling, e.g. `0o400`). Unused on Windows, where the
 /// file is restricted to its owner either way.
 pub fn write_private_atomic_mode(path: &Path, bytes: &[u8], mode: u32) -> Result<(), String> {
-    write_atomic(path, bytes, Some(mode), Landing::Replace)
+    write_atomic(path, bytes, Access::Private(mode), Landing::Replace)
         .map(|_| ())
         .map_err(|e| format!("write {}: {e}", path.display()))
+}
+
+/// Bring the script `path`, which other programs run, up to `bytes`: mode `0755`
+/// on Unix; on Windows it keeps the folder's own ACL, as another account (a
+/// CLI's sandbox user) may be the one that runs it. A file that holds `bytes`
+/// already is not rewritten. A changed one is replaced by rename, never written
+/// in place: a shell reads its script as it goes, so one that is running keeps
+/// the old file to its end instead of a cut or mixed one. Nothing is flushed to
+/// disk: an AppImage runs from a new path at every start, which changes every
+/// agent shim (some 35) while the window waits, and what a power cut spoils is
+/// written again at the next start.
+pub fn write_script(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if fs::read(path).ok().as_deref() != Some(bytes) {
+        write_atomic(path, bytes, Access::Shared(0o755), Landing::Replace)?;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if fs::metadata(path)?.permissions().mode() & 0o777 != 0o755 {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+        }
+    }
+    Ok(())
 }
 
 /// [`write_private_atomic`] that never replaces an existing file: `Ok(false)`
@@ -285,8 +308,20 @@ pub fn write_private_atomic_mode(path: &Path, bytes: &[u8], mode: u32) -> Result
 /// left behind). Two processes minting the same secret at once then agree on
 /// whichever landed first instead of each keeping its own.
 pub fn create_private_atomic(path: &Path, bytes: &[u8]) -> Result<bool, String> {
-    write_atomic(path, bytes, Some(0o600), Landing::NoClobber)
+    write_atomic(path, bytes, Access::Private(0o600), Landing::NoClobber)
         .map_err(|e| format!("write {}: {e}", path.display()))
+}
+
+/// Who may open the file [`write_atomic`] lands.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Access {
+    /// The staging file's own mode (`0600` from `tempfile` on Unix) and ACL.
+    AsStaged,
+    /// This Unix mode, and the owner-only ACL on Windows.
+    Private(u32),
+    /// This Unix mode, and the folder's own ACL on Windows; not flushed to disk
+    /// ([`write_script`]).
+    Shared(u32),
 }
 
 /// How [`write_atomic`] lands its staged file on the target.
@@ -307,11 +342,9 @@ fn is_transient_sharing_error(e: &std::io::Error) -> bool {
             || matches!(e.raw_os_error(), Some(5 | 32 | 33)))
 }
 
-/// The one staged-write path. `private` is the file's Unix mode and asks for
-/// the Windows owner-only ACL; `None` keeps the staging file's own mode
-/// (`0600` from `tempfile` on Unix) and ACL. `Ok(false)` only for a
-/// [`Landing::NoClobber`] write that found `path` taken.
-fn write_atomic(path: &Path, bytes: &[u8], private: Option<u32>, landing: Landing) -> std::io::Result<bool> {
+/// The one staged-write path; `access` is set before a byte is written.
+/// `Ok(false)` only for a [`Landing::NoClobber`] write that found `path` taken.
+fn write_atomic(path: &Path, bytes: &[u8], access: Access, landing: Landing) -> std::io::Result<bool> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -324,7 +357,7 @@ fn write_atomic(path: &Path, bytes: &[u8], private: Option<u32>, landing: Landin
         _ => Path::new("."),
     };
     let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-    if let Some(mode) = private {
+    if let Access::Private(mode) | Access::Shared(mode) = access {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -333,14 +366,19 @@ fn write_atomic(path: &Path, bytes: &[u8], private: Option<u32>, landing: Landin
         #[cfg(windows)]
         {
             let _ = mode;
-            crate::services::private_file::restrict_to_owner(staged.path());
+            if matches!(access, Access::Private(_)) {
+                crate::services::private_file::restrict_to_owner(staged.path());
+            }
         }
         #[cfg(not(any(unix, windows)))]
         let _ = mode;
     }
+    let durable = !matches!(access, Access::Shared(_));
     staged.as_file_mut().write_all(bytes)?;
-    staged.as_file_mut().sync_all()?;
-    durability::record(DurabilityStep::FileSynced, staged.path());
+    if durable {
+        staged.as_file_mut().sync_all()?;
+        durability::record(DurabilityStep::FileSynced, staged.path());
+    }
     match landing {
         Landing::Replace => {
             let mut staged = staged;
@@ -368,6 +406,9 @@ fn write_atomic(path: &Path, bytes: &[u8], private: Option<u32>, landing: Landin
         },
     }
     durability::record(DurabilityStep::Persisted, path);
+    if !durable {
+        return Ok(true);
+    }
     // The data is durable, but the directory entry pointing at it is not until
     // the parent directory is flushed too: a crash after the rename can
     // otherwise roll the directory back to the old (or no) file (#172). Best

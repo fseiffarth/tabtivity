@@ -1,6 +1,6 @@
 [package]
 name = "tabtivity"
-version = "0.2.169"
+version = "0.2.180"
 edition = "2021"
 description = "A tab for each project. A tab for everything in it."
 license = "MIT OR Apache-2.0"
@@ -120,10 +120,12 @@ tauri-plugin-dialog = { version = "2", optional = true }
 tauri-plugin-notification = { version = "2", optional = true }
 # Native OS drag-OUT of files on Windows (OLE) and macOS (NSDraggingSession):
 # a file dragged out of the window is exported to the app it is dropped on.
-# Linux does not call it: its GTK backend hands external targets an empty
-# payload, so the export there is our own GTK drag (`start_file_drag` in
-# commands/apps.rs). The plugin is still registered on every OS.
-tauri-plugin-drag = { version = "2", optional = true }
+# Linux does not call it: the export there is our own GTK drag
+# (`start_file_drag` in commands/apps.rs), written around faults of plugin 2.1
+# and kept because going back to the plugin needs its own live check. The
+# plugin is still registered on every OS. 2.2 is the floor: 2.1's `drag` is on
+# gtk 0.18, which cannot share a graph with Tauri 2.13's gtk 0.19.
+tauri-plugin-drag = { version = "2.2", optional = true }
 # Encode the drag-preview PNG as a base64 data URL for tauri-plugin-drag's icon
 # field (it only accepts `data:image/png;base64,…`, not a file path).
 base64 = "0.22"
@@ -289,11 +291,12 @@ hkdf = "0.12"
 # listing) and the cleartext `UNIQUE` columns that randomized AEAD would
 # otherwise destroy.
 hmac = "0.12"
-# Passphrase unlock. Pinned to the **0.5 stable line** deliberately — 0.6 is an
-# rc — and it is the version `pgp` resolves too, so this adds no second copy.
+# Passphrase unlock. On the **0.5 stable line**, beside the 0.6 `pgp` resolves:
+# ours moves together with the other RustCrypto crates we name, not on its own.
 # Parameters are recorded *in* the key file so they can be raised later without
-# stranding an existing store.
-argon2 = "0.5"
+# stranding an existing store. `zeroize` wipes its hash buffers; until 0.23
+# `pgp` switched that on for us.
+argon2 = { version = "0.5", features = ["zeroize"] }
 # Nonces, salts and the master key itself. Already in the tree transitively;
 # named directly so the one place randomness enters the crypto path is explicit.
 getrandom = "0.3"
@@ -304,22 +307,27 @@ getrandom = "0.3"
 # statically linked, publicly redistributed binary) and whose pure-Rust backend
 # is gated behind `allow-experimental-crypto` + `allow-variable-time-crypto`.
 #
-# KNOWN, ACCEPTED ADVISORY: `pgp` depends on `rsa` unconditionally, and `rsa` is
-# under RUSTSEC-2023-0071 (Marvin timing oracle). The fix is `rsa` 0.10, but
-# every `pgp` release so far (0.22.0 included) requires `rsa` ^0.9 and no
-# feature gates it out, so `cargo audit` reports it until `pgp` moves to 0.10
-# (`security.yml` ignores it with the same reason). The mitigation is a key-algorithm choice, not a crate
-# choice: key generation is **Curve25519** only (Ed25519 signing, X25519
-# encryption), so a key made here never reaches the vulnerable PKCS#1 v1.5
-# decryption path. An RSA private key the user *imports* does reach it; that is
-# accepted, and the import warns (`mail_pgp::NOTE_IMPORTED_RSA_SECRET`).
-pgp = { version = "0.20", default-features = false }
-# rPGP's key-generation and encryption APIs take an RNG by value. Pinned to
-# **0.8**, which is the line `pgp` itself resolves — `rand` 0.9 is a different
-# `rand_core`, so passing its `OsRng` is a type error rather than a version
-# nit. The tree already carries both lines transitively; this names the one the
-# OpenPGP calls need.
+# 0.23 is the floor: the first release on `rsa` 0.10 (RUSTSEC-2023-0071, the
+# Marvin timing attack) and `curve25519-dalek` 5.1 (RUSTSEC-2026-0620). Below
+# it both `cargo audit` findings come back. Keys generated here are Curve25519
+# only; an RSA key can be imported.
+#
+# ACCEPTED PRE-RELEASES (user, 2026-12-20): `pgp` 0.23 pins three RustCrypto
+# pre-releases with `=`, and no release has `rsa` 0.10 without them:
+# `sha1-checked` 0.11.0-rc.0 (v4 fingerprints, SHA-1 signatures),
+# `ed448-goldilocks` 0.14.0-pre.15 and `x448` 0.14.0-pre.12 (only a
+# correspondent's Ed448/X448 key reaches those two). They come in through `pgp`
+# alone; a crate we name ourselves still has to be a stable release.
+pgp = { version = "0.23", default-features = false }
+# Pinned to **0.8**: `p256` 0.13 (server secrets, phone pairing) takes an RNG of
+# `rand_core` 0.6, which is this line. A newer `rand` is a type error there
+# rather than a version nit.
 rand = "0.8"
+# The same crate a second time, for rPGP: its key-generation, signing and
+# encryption calls take `&mut impl CryptoRng` of `rand_core` 0.10. Only the
+# operating system's source (`SysRng`) is switched on; `mail_pgp::os_rng` is
+# the one user.
+rand010 = { package = "rand", version = "0.10", default-features = false, features = ["sys_rng"] }
 
 # ── In-app browser (see docs/browser_plan_b.md, docs/browser_plan_c.md) ──────
 # The URL parser the navigation gate runs on. Named directly rather than reached
@@ -354,7 +362,7 @@ vt100 = "0.18.1"
 # `default-features = false` drops native-tls (no OpenSSL anywhere in the bundle,
 # same as mail). `rustls-no-provider` is the load-bearing spelling: it takes the
 # crypto provider from the process default that
-# `mail_engine::install_crypto_provider()` already installs, so this crate never
+# `crypto_provider::install_crypto_provider()` already installs, so this crate never
 # compiles a second `CryptoProvider` in — rustls 0.23 PANICS at first use when two
 # are present and none is installed. Roots come from `rustls-native-certs`, i.e.
 # the OS trust store, so a private CA is added by the system administrator rather
@@ -429,6 +437,8 @@ windows = { version = "0.62", features = [
     # peer SIDs (`services::local_pipe`).
     "Win32_Security_Authorization",
     "Win32_System_Com",
+    # The user's own `Path`, cleaned of installer entries (`services::install_user_path`).
+    "Win32_System_Registry",
     # The session host's own ConPTY spawn (`session_host/win/conpty.rs`).
     "Win32_System_Console",
     # SEH unhandled-exception filter → crash.log line (`install_seh_filter`).
@@ -467,10 +477,15 @@ windows = { version = "0.62", features = [
 plist = "1"
 # Native PDF printing (`commands/print_native.rs`): PDFKit's own print
 # operation, the one Preview runs. Same objc2 0.6 / 0.3 line tao already pulls
-# in, so only the PDFKit bindings are new.
+# in, so only the PDFKit bindings are new. `NSProcessInfo` is for
+# `prevent_app_nap` (`desktop/window.rs`); WebKit for `commands/print_html.rs`, the drag
+# and notification bindings for `platform/macos_drop.rs` and `macos_window.rs`.
+# All of these are already in the tree through wry.
+block2 = "0.6"
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSString"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSArray", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSNotification", "NSObject", "NSOperation", "NSProcessInfo", "NSString", "NSURL"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSDragging", "NSPasteboard", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSView", "NSWindow"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKWebView", "WKWebViewConfiguration", "WKWebpagePreferences", "WKWebsiteDataStore"] }
 objc2-pdf-kit = { version = "0.3", default-features = false, features = ["std", "PDFDocument", "objc2-app-kit"] }
 
 # The OS voice on Windows (WinRT) and macOS (AVFoundation) for read-aloud. Not

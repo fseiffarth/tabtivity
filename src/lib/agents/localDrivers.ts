@@ -20,7 +20,7 @@ export interface LocalDriverInfo {
   /**
    * The model is known to lack tool calling (on every row, installed or not).
    * Mistral has no row of its own on an Ollama model, so this is what withholds
-   * it: Vibe sends its own tools whatever its config says (3.1.5 to 3.2.7).
+   * it: Vibe sends its own tools whatever its config says (3.1.5 to 3.2.9).
    */
   model_lacks_tools?: boolean;
   /**
@@ -64,7 +64,7 @@ export interface LocalDriverInfo {
  * Claude Code … Launch anyway?" prompt in the tab. That prompt is deliberately
  * left to the user (it is a real PTY, and suppressing it means a blanket `-y`
  * that would also auto-accept an agent-CLI upgrade); see `list_local_drivers`
- * in `commands/ollama.rs` for why the list is not mirrored here.
+ * in `commands/ollama/local_agents.rs` for why the list is not mirrored here.
  *
  * `model` may be null — the backend then skips the filter rather than guessing,
  * and so does a build whose Ollama is down or too old to report capabilities.
@@ -124,6 +124,9 @@ export interface OllamaVersionStatus {
   update_available: boolean;
   /** The one-click upgrade command — the install command, which upgrades in place. */
   install_cmd: string;
+  /** The program in use when no upgrade would change it (Linux); `install_cmd`
+   *  is then empty. Optional for the same reason as `server`. */
+  shadowing_copy?: string;
   shell_kind: string;
   error: string | null;
 }

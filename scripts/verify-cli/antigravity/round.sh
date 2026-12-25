@@ -17,7 +17,7 @@ S="$ROOT/scripts/verify-cli/antigravity"
 out="${VERIFY_OUT:-$ROOT/tmp/verify-cli}/antigravity"
 mkdir -p "$out"
 log="$out/round-$label.log"
-export AGY_CLI_DISABLE_AUTO_UPDATE=1
+export AGY_CLI_DISABLE_AUTO_UPDATE=true
 cd "$ROOT" || exit 1
 : > "$log"
 n=0

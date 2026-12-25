@@ -46,7 +46,9 @@ pub mod agent_import_offer;
 pub mod agent_install;
 // The sandbox an agent CLI's installer, update and uninstall run in: writes only the
 // install root, sees neither the home nor the state dir (docs/install_fence_plan.md).
+pub mod hook_shell;
 pub mod install_fence;
+pub mod install_user_path;
 pub mod agent_latest;
 pub mod agent_privacy;
 pub mod agent_prompts;
@@ -58,6 +60,9 @@ pub mod agent_relocate;
 // Whether a respawn would resume an agent tab's own conversation: the stop
 // sweep's check before it ends an idle tab (docs/done/agent_tab_stop_plan.md).
 pub mod agent_resume_pinned;
+// Whether an agent tab's CLI holds a timer of its own that has yet to fire:
+// the stop sweep leaves such a tab running.
+pub mod agent_pending_timers;
 pub mod agent_session;
 pub mod agent_shim;
 pub mod agent_sqlite;
@@ -82,6 +87,8 @@ pub mod claude_otel;
 // Claude's long-lived token (`claude setup-token`): kept in the keyring,
 // the fallback login of every Claude tab with no shared login, local and remote.
 pub mod claude_token;
+// The 5-hour and weekly limits of a Claude tab on that token, off its status line.
+pub mod claude_limits;
 // `claude doctor`'s API connectivity section (2.1.331+): the Check API
 // connection action in Manage CLIs runs it in the probe home and parses it.
 pub mod claude_doctor;
@@ -89,6 +96,8 @@ pub mod claude_doctor;
 // (docs/done/cli_overview_plan.md).
 pub mod cli_overview;
 pub mod codex_bind;
+// A thread kept in several rollouts, after a way back to an earlier prompt.
+pub mod codex_segments;
 // Codex's release package, fetched ahead of its installer with no deadline and
 // a resumable `.part`; the installer's own download has neither.
 #[cfg(unix)]
@@ -101,6 +110,9 @@ pub mod codex_store;
 // keyring entry (the fence hides the keyring) and hands it to each fenced
 // Copilot as COPILOT_GITHUB_TOKEN.
 pub mod copilot_auth;
+// macOS: the `security` in front of the system's that keeps Claude's login in its file.
+#[cfg(any(target_os = "macos", test))]
+pub mod keychain_shim;
 // Copilot CLI's own session store: the tab's pinned session, its events, its
 // folder's chats (the Reader's chat, Diffs and Resume menu).
 pub mod copilot_session;

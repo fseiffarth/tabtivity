@@ -281,6 +281,7 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("agent_transcript_unwatch", Core),
     ("agent_tab_undo_clear", Core),
     ("agent_tab_resume_pinned", Core),
+    ("agent_tab_pending_timer", Core),
     ("agent_tab_chats", Core),
     ("agent_tab_resume_chat", Core),
     ("agent_tab_move_session", Core),
@@ -411,12 +412,13 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("copy_text_to_clipboard", Client),
     ("read_clipboard_text", Client),
     ("save_clipboard_image", Client),
-    // commands/cockpit_results.rs — `client` (plan decision 12): the click of the
-    // window the agent's tab is shown in, judged against this machine's registry.
-    ("cockpit_result_target", Client),
+    // commands/cockpit_results.rs — the user's click in whichever client shows
+    // the agent's tab (window or browser), judged against the registry of the
+    // machine the agent runs on (plan decision 12).
+    ("cockpit_result_target", Core),
     // — and the dismissal of an agent's reported question (decision 20): the user's
     // own click, one compare-and-swap on the attention id, nothing else written.
-    ("cockpit_attention_dismiss", Client),
+    ("cockpit_attention_dismiss", Core),
     // commands/connect.rs — this desktop as a server's client (plan §7.2):
     // the machine the user sits at, never exposed.
     ("connect_forget", Client),
@@ -654,6 +656,8 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("unload_runtime_model", Admin),
     ("update_local_runtime", Admin),
     ("local_runtime_update_offer", Core),
+    ("managed_omlx_status", Off(OffReason::DaemonLoopback)),
+    ("manage_omlx", Off(OffReason::DaemonLoopback)),
     // commands/model_speed.rs — a test may load a model into the shared
     // memory and holds the GPU while it runs; the kept results are a read.
     ("test_local_model_speed", Admin),
@@ -759,6 +763,8 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("global_inbox_delete", Core),
     ("global_inbox_list", Core),
     ("global_inbox_open", Client),
+    // The same file as a download, for a browser client (`commands/mobile_control.rs`).
+    ("global_inbox_read", Core),
     ("global_inbox_reveal", Client),
     ("mobile_admin", Core),
     ("mobile_attach_desktop_image", Client),
@@ -881,30 +887,36 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("print_test_page", Client),
     // commands/print_native.rs
     ("print_pdf_native", Client),
-    // commands/print_mcp.rs — agent print requests are approved in the
-    // window's own preview and printed on this machine.
-    ("print_mcp_decide", Client),
-    ("print_mcp_pdf", Client),
-    ("print_mcp_requests", Client),
-    // commands/tabs_mcp.rs — tab messaging is served by the window alone
-    // (`Runtime::serves_tabs`); its state, the Deliver button and the idle
-    // wake live where the window runs. Nothing crosses the phone.
-    ("set_project_tab_helpers_auto", Client),
-    ("set_project_tab_messages_wake", Client),
-    ("tabs_mcp_board", Client),
-    ("tabs_mcp_changed", Client),
-    ("tabs_mcp_clear", Client),
-    ("tabs_mcp_deliver", Client),
-    ("tabs_mcp_helper_decide", Client),
-    ("tabs_mcp_helper_end", Client),
-    ("tabs_mcp_helper_launch", Client),
-    ("tabs_mcp_helper_tick", Client),
-    ("tabs_mcp_helper_requests", Client),
-    ("tabs_mcp_hold", Client),
-    ("tabs_mcp_human_input", Client),
-    ("tabs_mcp_post", Client),
-    ("tabs_mcp_traffic", Client),
-    ("tabs_mcp_wake_claim", Client),
+    // commands/print_html.rs
+    ("print_html_native", Client),
+    // commands/dropped_files.rs
+    ("take_dropped_paths", Client),
+    // commands/print_mcp.rs — agent print requests are approved in the user's
+    // own preview (window or browser) and printed on the machine they sit at;
+    // the request and its snapshot live where the lane is served.
+    ("print_mcp_decide", Core),
+    ("print_mcp_pdf", Core),
+    ("print_mcp_requests", Core),
+    // commands/tabs_mcp.rs — tab messaging lives where the lane is served: the
+    // window, or a server daemon (`Runtime::serves_tabs`), whose browser client
+    // shows and drives it. A browser on a desktop's Mobile host gets nothing
+    // (the command checks). Nothing crosses the phone.
+    ("set_project_tab_helpers_auto", Core),
+    ("set_project_tab_messages_wake", Core),
+    ("tabs_mcp_board", Core),
+    ("tabs_mcp_changed", Core),
+    ("tabs_mcp_clear", Core),
+    ("tabs_mcp_deliver", Core),
+    ("tabs_mcp_helper_decide", Core),
+    ("tabs_mcp_helper_end", Core),
+    ("tabs_mcp_helper_launch", Core),
+    ("tabs_mcp_helper_tick", Core),
+    ("tabs_mcp_helper_requests", Core),
+    ("tabs_mcp_hold", Core),
+    ("tabs_mcp_human_input", Core),
+    ("tabs_mcp_post", Core),
+    ("tabs_mcp_traffic", Core),
+    ("tabs_mcp_wake_claim", Core),
     // commands/project_runtime.rs
     ("load_side_panel_folder", Core),
     ("save_side_panel_folder", Core),
@@ -1033,6 +1045,12 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("git_push_mcp_clear", Core),
     ("git_push_mcp_decide", Core),
     ("git_push_mcp_proposals", Core),
+    // commands/git_autopilot.rs
+    ("git_autopilot_get", Core),
+    ("git_autopilot_set", Core),
+    ("git_ci_watch_cancel", Core),
+    ("git_ci_watch_wake_claim", Core),
+    ("git_ci_watches", Core),
     ("help_read", Core),
     ("help_search", Core),
     ("help_topics", Core),
@@ -1158,6 +1176,8 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("pty_kill_scope", Core),
     ("pty_leave_copy_mode", Core),
     ("pty_paste_clipboard_image", Client),
+    // The browser client's half of it: the picture comes with the call.
+    ("pty_paste_image", Core),
     ("pty_remove_view", Core),
     ("pty_resize", Core),
     ("pty_scrollback", Core),
@@ -1327,12 +1347,13 @@ mod tests {
     }
 
     #[test]
-    fn the_cockpit_commands_are_client_class() {
-        // The window's own clicks on an agent's notes (plan decisions 12 and 20):
-        // a browser shim may forward them, nothing here is core or admin.
-        assert_eq!(class_of("cockpit_result_target"), Some(Client));
-        assert_eq!(class_of("cockpit_attention_dismiss"), Some(Client));
-        assert!(names_in(Client).any(|name| name == "cockpit_attention_dismiss"));
+    fn the_cockpit_and_lane_commands_are_core() {
+        // The user's own clicks on an agent's notes, messages and print
+        // requests: a server's browser client reaches them in the daemon.
+        for name in ["cockpit_result_target", "cockpit_attention_dismiss", "print_mcp_requests", "print_mcp_pdf",
+            "print_mcp_decide", "tabs_mcp_traffic", "tabs_mcp_wake_claim", "set_project_tab_helpers_auto"] {
+            assert_eq!(class_of(name), Some(Core), "{name}");
+        }
     }
 
     #[test]

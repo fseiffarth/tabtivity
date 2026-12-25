@@ -16,6 +16,7 @@ import {
   type StopPlace,
   type StopSignals,
   type StopTab,
+  isMemoryLow,
 } from "../../lib/agents/agentTabStop";
 import { AGENT_CLI_ROWS } from "../../lib/agents/agentClis";
 
@@ -113,6 +114,7 @@ describe("stopBlockers", () => {
     ["recent", tab(), quiet({ lastUsedAt: NOW - RECENT_USE_GRACE_MS + 1000 })],
     ["subagents", tab(), quiet({ runningSubagents: 2 })],
     ["markup", tab(), quiet({ markupAsk: true })],
+    ["timer", tab(), quiet({ pendingTimer: true })],
     ["no_conversation", tab(), quiet({ resumePinned: false })],
     ["auto_continue", tab({ autoContinue: true }), quiet({ continueNeedsScreen: true })],
   ] as const)("the moment: %s", (blocker, t, s) => {
@@ -223,6 +225,7 @@ describe("freeMemoryBytes", () => {
     expect(freeMemoryBytes(null)).toBeNull();
     expect(freeMemoryBytes({ supported: false, mem_total_bytes: 32, mem_used_bytes: 32 })).toBeNull();
     expect(freeMemoryBytes({ supported: true, mem_total_bytes: null, mem_used_bytes: 3 })).toBeNull();
+    expect(freeMemoryBytes({ supported: true, mem_total_bytes: 32, mem_used_bytes: null })).toBeNull();
     expect(freeMemoryBytes({ supported: true, mem_total_bytes: 0, mem_used_bytes: 0 })).toBeNull();
   });
 });
@@ -245,5 +248,34 @@ describe("pickRestoreWakes", () => {
     ];
     expect(pickRestoreWakes({ live: 0, cap: 10, memLow: true, stopped })).toEqual(["b"]);
     expect(pickRestoreWakes({ live: 10, cap: 10, memLow: false, stopped })).toEqual(["b"]);
+  });
+});
+
+describe("isMemoryLow", () => {
+  const GIB = 1024 ** 3;
+  const snap = (freeGib: number, level?: number | null) => ({
+    mem_total_bytes: 8 * GIB,
+    mem_used_bytes: (8 - freeGib) * GIB,
+    ...(level === undefined ? {} : { mem_pressure: { level } }),
+  });
+
+  it("is the floor alone where there is no pressure level", () => {
+    expect(isMemoryLow(snap(3), 4 * GIB)).toBe(true);
+    expect(isMemoryLow(snap(5), 4 * GIB)).toBe(false);
+    expect(isMemoryLow(snap(3), null)).toBe(false);
+    expect(isMemoryLow({ mem_total_bytes: 8 * GIB, mem_used_bytes: null }, 4 * GIB)).toBe(false);
+  });
+
+  it("on macOS also needs the kernel to report pressure", () => {
+    expect(isMemoryLow(snap(3, 1), 4 * GIB)).toBe(false);
+    expect(isMemoryLow(snap(3, 2), 4 * GIB)).toBe(true);
+    expect(isMemoryLow(snap(3, 4), 4 * GIB)).toBe(true);
+    expect(isMemoryLow(snap(5, 4), 4 * GIB)).toBe(false);
+  });
+
+  it("scales the floor to the RAM when the level is unreadable", () => {
+    expect(isMemoryLow(snap(3, null), 4 * GIB)).toBe(false);
+    expect(isMemoryLow(snap(0.5, null), 4 * GIB)).toBe(true);
+    expect(isMemoryLow(snap(0.5, null), 0.25 * GIB)).toBe(false);
   });
 });

@@ -140,11 +140,15 @@ export interface AlertsFeedOptions {
    * lookahead, the mutes) still applies.
    */
   ignoreVisibility?: boolean;
+  /** Read no source at all: for a rail that does not list alerts, so it asks
+   *  the calendar and the mail index for nothing. */
+  skip?: boolean;
 }
 
 export function useAlertsFeed(options?: AlertsFeedOptions): AlertsFeed {
   // ── The gates ─────────────────────────────────────────────────────────────
   const ignoreVisibility = options?.ignoreVisibility === true;
+  const skip = options?.skip === true;
   const groupVisible = useSettingsStore((s) => s.settings?.files_alerts ?? true);
   const rawDays = useSettingsStore(
     (s) => s.settings?.files_alerts_days ?? DEFAULT_LOOKAHEAD_DAYS,
@@ -162,8 +166,8 @@ export function useAlertsFeed(options?: AlertsFeedOptions): AlertsFeed {
   const mutedIds = useSettingsStore((s) => s.settings?.files_alerts_muted);
 
   const { wantMail, wantEvents, wantTasks, enabled } = alertGates({
-    visible: groupVisible,
-    ignoreVisible: ignoreVisibility,
+    visible: !skip && groupVisible,
+    ignoreVisible: !skip && ignoreVisibility,
     mail: sourceMail,
     events: sourceEvents,
     tasks: sourceTasks,

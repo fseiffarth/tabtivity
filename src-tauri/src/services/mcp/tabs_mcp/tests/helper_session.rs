@@ -161,6 +161,20 @@ fn the_task_is_stored_once_for_a_session_that_enrolled_in_the_askers_scope_and_c
 }
 
 #[test]
+fn a_helpers_notice_is_claimed_once() {
+    let _s = serial();
+    let st = tempfile::tempdir().unwrap();
+    let a = grant(st.path(), "p", "tab-a", Class::Cloud);
+    let (id, _) = live_helper(st.path(), "tab-a", "codex");
+    let h = grant_helper(st.path(), &id, "tab-a", Class::Cloud);
+    let now = World2::new().now;
+    let pass = || helper::tick_in(st.path(), "p", now, &session_alive, &|_| None, &|_| {}, &|_| true);
+    assert_eq!(pass().deliveries, vec![HelperDelivery { tab: id.clone(), helper: true }]);
+    assert!(pass().deliveries.is_empty(), "claimed once");
+    cleanup(st.path(), &[&a, &h]);
+}
+
+#[test]
 fn a_helper_that_enrolled_in_the_wrong_class_gets_nothing_and_the_asker_hears_failed() {
     let _s = serial();
     let st = tempfile::tempdir().unwrap();

@@ -174,3 +174,14 @@ has changed.
 install without the app (`brand_migration::copy_run`, an ignored test). It
 builds a home of its own rather than setting the state-dir override, because
 an overridden state dir is a sandboxed instance and skips the move.
+
+## Worktree links after the folder rename
+
+The migration never calls `git worktree repair`: whatever paths it is given,
+git walks every `.git/worktrees/*/gitdir` entry and writes a `.git` pointer
+into the folder each one names, and those entries are the project's own text
+(threat gap 193). `services::worktree_links::relink_moved` rewrites a link
+only where the folder an entry names already holds a regular `.git` file
+that points back at that entry; the script for a connected machine applies
+the same rule in POSIX sh. A link that was broken before the rename stays
+broken and is named in the report's `left` list.

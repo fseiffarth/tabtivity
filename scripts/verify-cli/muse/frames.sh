@@ -2,7 +2,8 @@
 # Muse's screens on the echo provider (no login, no model), for the frame replay.
 #
 #   frames.sh <label> <bin>
-#   → tmp/verify-cli/muse/<label>/ui/   trust, idle, a reply, the `/` menu, /model,
+#   → tmp/verify-cli/muse/<label>/ui/   trust, idle (1.5.5: the first-run panel,
+#                                       skipped with Esc), a reply, the `/` menu, /model,
 #                                       /settings, /help, /permissions, a `!` escape,
 #                                       the reply at 60 and 42 columns
 #   → tmp/verify-cli/muse/<label>/busy/ a slow turn (`--echo-delay-ms 6000`): the busy
@@ -19,7 +20,7 @@ T="python3 -I $ROOT/scripts/verify-cli/tui.py"
 H="${VERIFY_OUT:-$ROOT/tmp/verify-cli}/muse/$v/h-ui"
 cd "$ROOT"
 $T muse "$v" ui --home "$H" --env MUSE_NO_AUTO_UPDATE=1 --size 110x34 \
-  --step sleep:7 --step cap:trust --step key:Enter --step sleep:4 --step cap:idle \
+  --step sleep:7 --step cap:trust --step key:Enter --step sleep:4 --step cap:idle --step key:Escape --step sleep:1 \
   --step 'enter:hello there' --step sleep:5 --step cap:reply \
   --step 'type:/' --step sleep:2 --step cap:slash --step key:Escape --step key:C-u --step sleep:1 \
   --step 'enter:/model' --step sleep:3 --step cap:model --step key:Escape --step sleep:1 \

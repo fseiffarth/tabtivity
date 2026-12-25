@@ -1,6 +1,6 @@
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { useState } from "react";
-import { Toggle } from "../common/Toggle";
+import { FeatureCard } from "../common/FeatureCard";
 import { useSettingsStore } from "../../stores/settings";
 import { useT } from "../../lib/i18n";
 import { CloseIcon } from "../common/icons/Icon";
@@ -12,7 +12,8 @@ import { CloseIcon } from "../common/icons/Icon";
  * off once instead of hunting for the toggles in Settings. Each switch is a
  * `toggle-card` with a worked example, so the choice can be made without
  * knowing what "global machines" means. Shown once (`Settings.remote_features_prompted`, marked seen
- * by the caller before this ever mounts); re-toggleable any time from
+ * by the caller before this ever mounts), and not at all after a first-run
+ * wizard whose Your tools page asked the same; re-toggleable any time from
  * Settings' main panel. Reuses the `.modal-backdrop` + `.settings-dialog`
  * chrome, like `HowToStart`.
  */
@@ -70,23 +71,5 @@ export function RemoteFeaturesPrompt({ onClose }: { onClose: () => void }) {
         </div>
       </div>
     </div>
-  );
-}
-
-/** One switch as a `toggle-card`: what it is, an example of who wants it. */
-function FeatureCard({ title, desc, checked, onChange }: {
-  title: string;
-  desc: string;
-  checked: boolean;
-  onChange: (on: boolean) => void;
-}) {
-  return (
-    <label className={`toggle-card${checked ? " is-on" : ""}`}>
-      <span className="toggle-card-body">
-        <span className="toggle-card-title">{title}</span>
-        <span className="toggle-card-desc">{desc}</span>
-      </span>
-      <Toggle checked={checked} onChange={(e) => onChange(e.target.checked)} />
-    </label>
   );
 }

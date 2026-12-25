@@ -360,7 +360,9 @@ fn posix_script_body_in(live_dir: &str) -> String {
          if [ \"$1\" = copilot ] && [ \"${UPPER}_TAB_AGENT\" = copilot ] && [ -n \"${UPPER}_TAB_UID\" ] && [ -z \"$COPILOT_AGENT_SESSION_ID\" ]; then\n\
          \x20 case \"${UPPER}_TAB_UID\" in *[!a-zA-Z0-9-]*) ;; *)\n\
          \x20   sid=$(cat | tr '\\n' ' ' | sed -n 's/.*\"sessionId\"[[:space:]]*:[[:space:]]*\"\\([0-9a-fA-F-]*\\)\".*/\\1/p')\n\
-         \x20   if [ -n \"$sid\" ] && mkdir -p \"{live_dir}\" 2>/dev/null; then printf '%s' \"$sid\" > \"{live_dir}/${UPPER}_TAB_UID\"; fi ;;\n\
+         \x20   dir=\"{live_dir}\"\n\
+         \x20   {live_slice}\n\
+         \x20   if [ -n \"$sid\" ] && mkdir -p \"$dir\" 2>/dev/null; then printf '%s' \"$sid\" > \"$dir/${UPPER}_TAB_UID\"; fi ;;\n\
          \x20 esac\n\
          fi\n\
          if [ -z \"${UPPER}_TAB_UID\" ] || [ -z \"${UPPER}_PROJECT_DIR\" ]; then\n\
@@ -374,6 +376,7 @@ fn posix_script_body_in(live_dir: &str) -> String {
          case \"$1\" in\n{cases}esac\n",
         legacy_env = crate::services::brand_migration::compat::script_preamble_sh(HINT_ENV),
         live_dir = live_dir,
+        live_slice = crate::services::hook_shell::live_slice_sh(),
     )
 }
 
@@ -429,16 +432,10 @@ pub fn write_script() -> io::Result<()> {
     }
     std::fs::write(instructions_path(), format!("{HOOK_HINT}\n"))?;
     #[cfg(windows)]
-    std::fs::write(&path, powershell_script_body())?;
+    let body = powershell_script_body();
     #[cfg(not(windows))]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::write(&path, posix_script_body())?;
-        let mut perm = std::fs::metadata(&path)?.permissions();
-        perm.set_mode(0o755);
-        std::fs::set_permissions(&path, perm)?;
-    }
-    Ok(())
+    let body = posix_script_body();
+    crate::storage::write_script(&path, body.as_bytes())
 }
 
 /// Register the hint in one Tabtivity agent home. Best effort per file, logged; a

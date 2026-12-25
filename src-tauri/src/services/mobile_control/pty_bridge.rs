@@ -24,7 +24,7 @@ use crate::terminal::host_pty::StreamHandle;
 
 use super::{
     auth::AuthStore,
-    discovery::{Catalog, CatalogCache},
+    discovery::CatalogCache,
     host_live::{HostSsh, PROBE_TIMEOUT},
 };
 
@@ -1277,6 +1277,15 @@ where
     let touch = |auth: &Arc<Mutex<AuthStore>>| {
         auth.lock_ok().touch(&token);
     };
+    let mut reach = reach::Reach {
+        auth: auth.clone(),
+        token: token.clone(),
+        catalog,
+        state_dir: state_dir.clone(),
+        tab_id,
+        tmux_name: tmux_name.clone(),
+        looked: None,
+    };
     let result: Result<(), String> = loop {
         tokio::select! {
             _ = authorization_tick.tick() => {
@@ -1291,40 +1300,7 @@ where
                 if last_client_message.elapsed() > IDLE_TIMEOUT {
                     break Err("idle_timeout".into());
                 }
-                // Eviction and idling stay on the 1-second tick above. The
-                // session/catalog re-check forks `tmux ls` (through the 1s-TTL
-                // cache) and walks the session snapshots, so it runs on every
-                // fifth tick: revocation — a rare, deliberate act — is enforced
-                // within 5 seconds instead of 1, for a fifth of the steady
-                // per-viewer fork rate.
-                if tick.is_multiple_of(5) {
-                    // The session's phone: a session never changes device, so
-                    // this is the phone the upgrade route checked, and the
-                    // per-phone list is re-read for it below.
-                    let (device, key, shells) = {
-                        let mut auth = auth.lock_ok();
-                        let device = auth.authenticate(&token);
-                        let shells = device.as_deref().is_some_and(|device| auth.shells_for(device));
-                        (device, auth.host_key().to_vec(), shells)
-                    };
-                    // Two different facts, told apart on the wire: a session
-                    // that ran out (a sidecar restart, the idle window) is the
-                    // phone's to renew silently and come back; a tab the
-                    // catalog no longer grants is not.
-                    let Some(device) = device else { break Err("session_expired".into()); };
-                    // Off the async workers: a load past the TTL forks `tmux ls`
-                    // and waits on the catalog mutex behind whoever else does.
-                    let loaded = {
-                        let (catalog, state_dir) = (catalog.clone(), state_dir.clone());
-                        tokio::task::spawn_blocking(move || {
-                            catalog.lock_ok().load(&state_dir, &key)
-                        })
-                        .await
-                    };
-                    if let Err(reason) = recheck(loaded.ok().and_then(Result::ok), &device, shells, &tab_id, &tmux_name) {
-                        break Err(reason.into());
-                    }
-                }
+                if let Err(reason) = reach.look(tick.is_multiple_of(5)).await { break Err(reason.into()); }
                 tick = tick.wrapping_add(1);
             }
             _ = async {
@@ -1365,6 +1341,7 @@ where
                     last_client_message = std::time::Instant::now();
                     touch(&auth);
                     if bytes.len() > MAX_INPUT_FRAME { break Err("input_frame_too_large".into()); }
+                    if let Err(reason) = reach.before_input().await { break Err(reason.into()); }
                     let interrupt = is_interrupt_frame(&bytes);
                     // Before anything else reads the frame: a mouse report is
                     // dropped here (acked, as the AI switch's drops are), so it
@@ -1452,6 +1429,7 @@ where
                         // Nothing goes in while the AI switch is off: the
                         // queue Esc would release is the agent's work.
                         TerminalControl::SendNow { family } => {
+                            if let Err(reason) = reach.before_input().await { break Err(reason.into()); }
                             let sent = match queue_hint(&family) {
                                 Some(hint) if !ai_off => {
                                     let (target, mux, full) = (target.clone(), mux.clone(), queue_hint_full(&family));
@@ -1499,31 +1477,9 @@ where
     result
 }
 
-/// The periodic re-check's verdict on one catalog load, for the phone paired
-/// as `device`: the tab is still granted to it, or the close reason. A catalog
-/// that could not be read at all is not a revocation: that close retries
-/// (`closing_retries`). A tmux that merely could not be asked never gets this
-/// far — the cache carries its last answer forward — so a tab the catalog no
-/// longer lists for this phone (its switch off, or a per-phone list narrowed
-/// past it) is the catalog saying no. A host tab it still lists, on the same
-/// session, that has gone unavailable closes as `host_offline` when the last
-/// round found no master for its host, and as `session_gone` when it found
-/// the master but the host's tmux no longer lists the session.
-fn recheck(loaded: Option<Catalog>, device: &str, shells: bool, tab_id: &str, tmux_name: &str) -> Result<(), &'static str> {
-    let Some(catalog) = loaded.map(|catalog| catalog.for_device(device, shells)) else {
-        return Err("catalog_unavailable");
-    };
-    if catalog.grants(tab_id, tmux_name) {
-        return Ok(());
-    }
-    match catalog.tab(tab_id) {
-        Some((_, tab)) if tab.place.on_host() && tab.tmux_name == tmux_name => {
-            Err(if tab.place.host_ssh().is_some() { "session_gone" } else { "host_offline" })
-        }
-        _ => Err("access_revoked"),
-    }
-}
-
+mod reach;
+#[cfg(test)]
+use reach::recheck;
 #[cfg(all(test, windows))]
 mod winhost_tests;
 

@@ -30,7 +30,7 @@ import { filterModelOptions } from "../../../mobile-web/src/terminal/modelRows";
 import type { TabEntry } from "../../stores/tabs";
 import type { SessionUsage } from "../../../mobile-web/src/api";
 import { resetCountdown, resetText } from "../../../mobile-web/src/terminal/limitResets";
-import { currentMode, modeChoices, modeFixed, modeOffered, shiftTabKey } from "../../../mobile-web/src/terminal/agentModes";
+import { modeChoices, modeFixed, modeOffered, shiftTabKey, shownMode, walkToMode } from "../../../mobile-web/src/terminal/agentModes";
 import { readableScreen } from "../../../mobile-web/src/terminal/readableScreen";
 import { CODEX_BOX_RULE, codexComposerFrame, sessionStatus } from "../../../mobile-web/src/terminal/statusLine";
 import { sessionLimits } from "../../../mobile-web/src/terminal/sessionUsage";
@@ -61,11 +61,6 @@ function readLimitBars(): boolean {
 const CLOCK_MS = 30_000;
 /** More rows than this and the model sheet gets its search field. */
 const MODEL_SEARCH_FROM = 8;
-/** The phone's mode walk (`mobile-web` `Terminal.tsx` `applyMode`): how long a
- * Shift+Tab is given to redraw the mode line, and how many presses a lap may
- * take before the walk gives up. */
-const MODE_SETTLE_MS = 340;
-const MODE_CYCLE_LIMIT = 6;
 const CODEX_PERMISSIONS_TITLE = "Update Model Permissions";
 
 function emptyCodexComposer(ptyId: string): boolean {
@@ -254,7 +249,7 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
   };
   const modeWalk = useRef(0);
   const modes = modeChoices(status?.mode, agentLabel);
-  const activeMode = currentMode(modes, status?.mode, status != null);
+  const activeMode = shownMode(modes, status);
   const fixedMode = modeFixed(agentLabel);
   const shiftTab = shiftTabKey(agentLabel);
   useEffect(() => () => { modeWalk.current += 1; }, []);
@@ -287,38 +282,24 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
     setSwitchFailed("");
     setModeOpen(true);
   };
-  /** Walks the Shift+Tab cycle to `value`, reading the redrawn status line
-   * after every press — the phone's walk: no cycle order is assumed, and a
-   * full lap back to the start ends it as a failed switch. */
+  /** Walks the Shift+Tab cycle to `value`, as the phone does (`walkToMode`). */
   const applyMode = async (value: string) => {
     if (switching || fixedMode) return;
-    const before = readStatus();
-    const start = before?.mode;
-    if (currentMode(modes, start, before != null) === value) {
-      setModeOpen(false);
-      return;
-    }
     const walk = modeWalk.current + 1;
     modeWalk.current = walk;
     setSwitchFailed("");
     setSwitching(value);
-    for (let step = 0; step < MODE_CYCLE_LIMIT; step += 1) {
-      const pressed = await typeKeys([shiftTab]).then(() => true, () => false);
-      if (!pressed) break;
-      await new Promise((resolve) => { setTimeout(resolve, MODE_SETTLE_MS); });
-      if (modeWalk.current !== walk) return;
-      const after = readStatus();
-      const now = after?.mode;
-      if (currentMode(modes, now, after != null) === value) {
-        setSwitching("");
-        setModeOpen(false);
-        return;
-      }
-      if (step > 0 && now !== undefined && now === start) break;
-    }
-    if (modeWalk.current !== walk) return;
+    const outcome = await walkToMode({
+      choices: modes,
+      value,
+      read: readStatus,
+      press: () => typeKeys([shiftTab]).then(() => true, () => false),
+      live: () => modeWalk.current === walk,
+    });
+    if (outcome === "stopped" || modeWalk.current !== walk) return;
     setSwitching("");
-    setSwitchFailed(value);
+    if (outcome === "reached") setModeOpen(false);
+    else setSwitchFailed(value);
   };
 
   // --- The reasoning effort ------------------------------------------------
@@ -425,6 +406,11 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
 
   const contextLeft = shownContextLeft(agentFamily(agentLabel), status?.context, usage?.contextLeft);
   const contextMeter = contextMeterPercent(contextLeft);
+  const contextWords = contextLeft ? t("terminal.reader.contextLeft", { percent: contextLeft }) : undefined;
+  const contextBar = <>
+    {t("terminal.reader.contextLabel")}
+    <span className="terminal-reader-limit-bar" aria-hidden="true"><span style={{ width: `${contextMeter ?? 0}%` }} /></span>
+  </>;
   // Claude's resume figures win (they carry its cost estimate); this covers
   // an open tab left idle past its cache's lifetime, and Codex. Gone while a
   // turn runs: the prompt that went in is what re-caches it.
@@ -676,11 +662,6 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
           aria-haspopup="dialog" aria-expanded={statusOpen === "status"} title={t("terminal.reader.status.hint", { agent: agentLabel })}>
           {t("terminal.reader.status.button")} {tab.cmd === "claude" ? <UntestedTag id="terminal.reader.claudeStatus" /> : <UntestedTag id="terminal.reader.codexStatus" />}
         </button>}
-        {CONTEXT_AGENTS[tab.cmd] && <button type="button" className="terminal-reader-fact-model"
-          onClick={statusOpen === "context" ? onStatusClose : () => { close(); closeModes(); closeEffort(); closeWorktrees(); onStatusRequest("context"); }}
-          aria-haspopup="dialog" aria-expanded={statusOpen === "context"} title={t("terminal.reader.context.hint", { agent: agentLabel })}>
-          {t("terminal.reader.context.button")} <UntestedTag id="terminal.reader.context" />
-        </button>}
         {modelPickable ? (
           <button
             type="button"
@@ -752,21 +733,35 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
         ) : status?.branch && <span className="terminal-reader-fact">⎇ {status.branch}</span>}
         {/* Context left reads as the limits do: its words, or with the
             limits' bar toggle on a bar of what is left. A reading that is
-            not a percentage stays words and has nothing to toggle. */}
-        {contextLeft && (contextMeter == null
-          ? <span className="terminal-reader-fact terminal-reader-context-fact">{t("terminal.reader.contextLeft", { percent: contextLeft })}</span>
+            not a percentage stays words and has nothing to toggle. Where the
+            CLI has a /context card the fact is also the button that opens it,
+            so the row names the context once ("Context" until a figure is
+            known); the limits' toggle then still flips it. */}
+        {CONTEXT_AGENTS[tab.cmd] ? (
+          <button
+            type="button"
+            className={`terminal-reader-fact terminal-reader-limit terminal-reader-context-fact${contextMeter != null && contextMeter <= CONTEXT_LOW_PERCENT ? " high" : ""}`}
+            onClick={statusOpen === "context" ? onStatusClose : () => { close(); closeModes(); closeEffort(); closeWorktrees(); onStatusRequest("context"); }}
+            aria-haspopup="dialog"
+            aria-expanded={statusOpen === "context"}
+            aria-label={contextMeter != null && limitBars ? contextWords : undefined}
+            title={t("terminal.reader.context.hint", { agent: agentLabel })}
+          >
+            {contextMeter != null && limitBars ? contextBar : contextWords ?? t("terminal.reader.context.button")}
+            <UntestedTag id="terminal.reader.context" />
+            {contextMeter != null && <UntestedTag id="terminal.reader.contextMeter" />}
+          </button>
+        ) : contextLeft && (contextMeter == null
+          ? <span className="terminal-reader-fact terminal-reader-context-fact">{contextWords}</span>
           : <button
             type="button"
             className={`terminal-reader-fact terminal-reader-limit terminal-reader-context-fact${contextMeter <= CONTEXT_LOW_PERCENT ? " high" : ""}`}
             onClick={toggleLimitBars}
             aria-pressed={limitBars}
-            aria-label={limitBars ? t("terminal.reader.contextLeft", { percent: contextLeft }) : undefined}
+            aria-label={limitBars ? contextWords : undefined}
             title={t("mobile.facts.limitToggle")}
           >
-            {limitBars ? <>
-              {t("terminal.reader.contextLabel")}
-              <span className="terminal-reader-limit-bar" aria-hidden="true"><span style={{ width: `${contextMeter}%` }} /></span>
-            </> : t("terminal.reader.contextLeft", { percent: contextLeft })}
+            {limitBars ? contextBar : contextWords}
             <UntestedTag id="terminal.reader.contextMeter" />
           </button>)}
         {resumeCost && (
@@ -798,6 +793,7 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
         {limitFact(shown.week, "week")}
         {limitFact(shown.fable, "fable")}
         {(shown.session || shown.week || shown.fable) && <UntestedTag id="terminal.reader.limitBars" />}
+        {claude && !fromPanel && (shown.session || shown.week) && <UntestedTag id="terminal.reader.tokenLimits" />}
       </div>
       <div className="terminal-reader-facts-chips" ref={chipSlot} />
     </div>

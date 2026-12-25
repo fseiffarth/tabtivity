@@ -1,6 +1,6 @@
 # Agent fence on Windows and macOS: match the Linux fence
 
-> **Status (screened against code 2026-11-22):** PARTIAL (macOS hardening only; Windows NOT-STARTED). Windows: no `agent_fence_win`, `--fence-setup`/`--fence-runner` or `FenceDecision::SetupNeeded` exists; `platform_fenceable()` is still false there and the accept-once path (`PlatformUnaccepted`) is the only gate. macOS: the Seatbelt profile is still `(allow default)` (`sandbox_exec_profile`, `SEATBELT_ESCAPE_DENIALS` in `src-tauri/src/services/agent/agent_fence.rs`), not §5's deny-default base, but it denies `lsopen`/`appleevent-send`, unix sockets in the shared temps, home and Docker, unsets `SSH_AUTH_SOCK` and gives each scope a private `TMPDIR` (2442n, 2026-11-15); Mach/keychain and `launchctl` stay open (`docs/context/agent_authority.md`). The fence now lives in `services/agent/agent_fence.rs` (the body says `services/agent_fence.rs`). Never run on a Mac. Not live-tested.
+> **Status (2026-12-22):** PARTIAL (macOS hardening only; Windows NOT-STARTED). Windows: no `agent_fence_win`, `--fence-setup`/`--fence-runner` or `FenceDecision::SetupNeeded` exists; `platform_fenceable()` is still false there and the accept-once path (`PlatformUnaccepted`) is the only gate. macOS: the Seatbelt profile is still `(allow default)`, not §5's deny-default base, which remains the open, stronger option. It denies `lsopen`/`appleevent-send`, unix sockets in the shared temps, home and Docker, unsets `SSH_AUTH_SOCK` and gives each scope a private `TMPDIR` (2442n), and denies `job-creation`, `process-info*` outside its own sandbox and `TIOCSTI` (2442ae, `services/agent/agent_fence/seatbelt_escape.rs`; implemented, not yet run on any Mac or in CI). Mach services (the keychain among them) stay open (`docs/context/agent_authority.md`). CLI logins are kept off the keychain where the CLI allows it ("Logins on macOS" there). The fence now lives in `services/agent/agent_fence.rs` (the body says `services/agent_fence.rs`). Never run on a Mac. Not live-tested.
 
 Decisions the user made when this plan was written: **Windows = native sandbox accounts first, WSL2
 as a later second backend**; **macOS = deny-default Seatbelt profile**.
@@ -25,18 +25,15 @@ Tabtivity's main agent boundary. It gives:
 
 Where the other two platforms stand today:
 
-- **macOS** has a Seatbelt fence (`sandbox_exec_profile`, `:1278`). It starts
-  from `(allow default)`, which leaves three gaps against Linux:
+- **macOS** has a Seatbelt fence (`sandbox_exec_profile`). It starts from
+  `(allow default)`, which against Linux leaves (as of 2026-12-22):
   - Mach services stay reachable, so login-keychain items that trust
-    `/usr/bin/security` can be read (L4). This is documented in
-    `docs/context/agent_authority.md:366`.
-  - `lsopen` and `appleevent-send` are allowed. `open -a Terminal x.command`
-    or `osascript … do script` starts a program **outside the sandbox**. This
-    is a real escape, and it is not documented yet.
-  - `/private/tmp` is shared with the user and `SSH_AUTH_SOCK` stays usable,
-    so the ssh-agent can sign for the agent (L5).
+    `/usr/bin/security` can be read (L4);
+  - `/private/tmp` files are shared with the user (L5; its sockets are denied);
+  - no pid namespace (L6).
 
-  It has never run on a Mac.
+  The launch, ssh-agent and process escapes are written as denials (status
+  above). It has never run on a Mac.
 - **Windows** has no fence. `platform_fenceable()` is false, and the user
   accepts once that agents run with their full rights (`PlatformUnaccepted`,
   todo `group-o-security.md` #2327). AppContainer was rejected: it cuts
@@ -50,7 +47,7 @@ closed, and document every gap that remains.
 | Project | macOS | Windows | Linux |
 |---|---|---|---|
 | **OpenAI Codex** (Apache-2.0) | `sandbox-exec`, `(deny default)` base policy in the style of Chromium, a mach-lookup allowlist, `.git`/`.codex` read-only | **Elevated:** one-time UAC setup creates `CodexSandboxOffline`/`CodexSandboxOnline` local users. The runner starts as that user and spawns children with a restricted token, and write ACEs are stamped on the workspace. Outbound traffic is blocked by firewall rules for the offline user. A private desktop is used by default. **Unelevated fallback:** a write-restricted token with a synthetic "sandbox-write" SID. There are 4 binaries (cli / setup / command-runner / child). | bwrap + Landlock/seccomp |
-| **Anthropic sandbox-runtime** (`srt`) | `sandbox-exec`, deny default; mach lookups and the keychain denied; unix sockets allowlisted; violations read from `log stream` | Alpha. Setup creates one `srt-sandbox` user (DPAPI-encrypted password in HKLM) and a WFP egress filter keyed on its SID. There are two hops: `CreateProcessWithLogonW` starts a runner, and the runner starts the child with a restricted token in a job. **Additive, refcounted** ACEs are removed on `reset()`. Known gap: per-user tool installs (nvm, Scoop, `pip --user`) cannot be reached. Claude Code itself still requires WSL2. | bwrap + seccomp (AF_UNIX), netns + proxy |
+| **Anthropic sandbox-runtime** (`srt`) | `sandbox-exec`, deny default; mach lookups allowlisted, the keychain's among them (`com.apple.SecurityServer`, `com.apple.securityd.xpc`); unix sockets allowlisted; violations read from `log stream` | Alpha. Setup creates one `srt-sandbox` user (DPAPI-encrypted password in HKLM) and a WFP egress filter keyed on its SID. There are two hops: `CreateProcessWithLogonW` starts a runner, and the runner starts the child with a restricted token in a job. **Additive, refcounted** ACEs are removed on `reset()`. Known gap: per-user tool installs (nvm, Scoop, `pip --user`) cannot be reached. Claude Code itself still requires WSL2. | bwrap + seccomp (AF_UNIX), netns + proxy |
 | **Cursor** | Seatbelt | **Linux sandbox inside WSL2**. Their reason: native primitives "tailored to browsers". | Landlock + seccomp |
 | **Microsoft MXC** (MIT, Build 2026) | `sandbox_init` SBPL, deny default | AppContainer in 3 tiers (the new OS `CreateProcessInSandbox`, Brokered File System, DACL), job UI limits, Win32k lockdown, firewall rules per package SID. The README says it is "not a security boundary" yet. | bwrap/LXC |
 | **SandVault** | A separate macOS user (`sudo -u`) **plus** `sandbox-exec` | — | — |
@@ -264,6 +261,10 @@ Tabtivity ConPTY (portable-pty, as you)
 
 ## 5. macOS: deny-default Seatbelt
 
+Not started. The `(allow default)` profile has meanwhile taken the launch,
+socket, temp-dir and process denials and the file logins (status above); the
+sketch below is what would also close Mach.
+
 Rewrite `sandbox_exec_profile` (`agent_fence.rs:1278`). It stays a pure
 function with the same `SeatbeltInputs` plus a few new fields. The base is
 written fresh after Chromium/Codex. If any lines are copied from Codex's
@@ -276,6 +277,7 @@ written fresh after Chromium/Codex. If any lines are copied from Codex's
 (allow signal (target same-sandbox))
 (allow process-info* (target same-sandbox))
 (allow sysctl-read)  (allow ipc-posix-sem ipc-posix-shm)
+(deny sysctl-read (sysctl-name-prefix "kern.procargs"))  ; other processes' environment; process-info* misses it
 (allow pseudo-tty) (allow file-ioctl (literal "/dev/tty") (regex #"^/dev/ttys[0-9]+$"))
 (allow file-read*)                         ; then today's $HOME hide/restores, as now
 (allow file-write* …roots, writable…)      ; today's write rules, unchanged order

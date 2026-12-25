@@ -380,7 +380,7 @@ fn gemini_step(call: &Value, at: Option<&str>) -> Option<(TranscriptEntry, bool)
 fn gemini_record(raw: &str, jsonl: bool) -> Option<Value> {
     if !jsonl { return serde_json::from_str(raw).ok(); }
     let mut record = serde_json::Map::new();
-    let mut messages: Vec<Value> = Vec::new();
+    let mut messages = replay::Messages::default();
     for line in raw.lines().filter(|line| !line.trim().is_empty()) {
         // A partial last append is retried on the next read; earlier damage
         // must not manufacture a different conversation.
@@ -389,45 +389,28 @@ fn gemini_record(raw: &str, jsonl: bool) -> Option<Value> {
             return None;
         };
         if let Some(rewind) = value.get("$rewindTo").and_then(Value::as_str) {
-            messages.truncate(messages.iter().position(|message| message.get("id").and_then(Value::as_str) == Some(rewind)).unwrap_or(0));
+            messages.rewind(rewind);
         } else if let Some(patch) = value.get("$patch") {
-            let updates: Vec<&Value> = std::iter::once(patch).chain(patch.get("updates").and_then(Value::as_array).into_iter().flatten()).collect();
+            let updates = std::iter::once(patch).chain(patch.get("updates").and_then(Value::as_array).into_iter().flatten());
             for update in updates {
-                if let (Some(id), Some(content)) = (update.get("id").and_then(Value::as_str), update.get("content")) {
-                    if let Some(message) = messages.iter_mut().find(|message| message.get("id").and_then(Value::as_str) == Some(id)) { message["content"] = content.clone(); }
-                }
+                let Some(id) = update.get("id").and_then(Value::as_str) else { continue };
+                if let Some(content) = update.get("content") { messages.set_content(id, content); }
                 // A call's result patched in by id (`MessagePatch.toolCalls`).
-                if let (Some(id), Some(calls)) = (update.get("id").and_then(Value::as_str), update.get("toolCalls").and_then(Value::as_array)) {
-                    let Some(message) = messages.iter_mut().find(|message| message.get("id").and_then(Value::as_str) == Some(id)) else { continue };
-                    for patch in calls {
-                        let (Some(call), Some(result)) = (patch.get("id"), patch.get("result")) else { continue };
-                        let recorded = message.get_mut("toolCalls").and_then(Value::as_array_mut).and_then(|recorded| recorded.iter_mut().find(|known| known.get("id") == Some(call)));
-                        if let Some(recorded) = recorded { recorded["result"] = result.clone(); }
-                    }
-                }
+                if let Some(calls) = update.get("toolCalls").and_then(Value::as_array) { messages.set_results(id, calls); }
             }
-            if let Some(ids) = patch.get("removeIds").and_then(Value::as_array) {
-                messages.retain(|message| !ids.contains(&message["id"]));
-            }
-            if let Some(ids) = patch.get("orderIds").and_then(Value::as_array) {
-                let mut ordered = Vec::new();
-                for id in ids {
-                    if let Some(index) = messages.iter().position(|message| message.get("id") == Some(id)) { ordered.push(messages.remove(index)); }
-                }
-                messages.extend(ordered);
-            }
+            if let Some(ids) = patch.get("removeIds").and_then(Value::as_array) { messages.remove(ids); }
+            if let Some(ids) = patch.get("orderIds").and_then(Value::as_array) { messages.order(ids); }
         } else if value.get("sessionId").is_some() || value.get("$set").is_some() {
             let metadata = value.get("$set").unwrap_or(&value).as_object()?;
             for (key, value) in metadata {
-                if key == "messages" { messages = value.as_array()?.clone(); }
+                if key == "messages" { messages.replace_all(value.as_array()?); }
                 else { record.insert(key.clone(), value.clone()); }
             }
         } else if value.get("id").and_then(Value::as_str).is_some() {
-            if let Some(old) = messages.iter_mut().find(|message| message.get("id") == value.get("id")) { *old = value; }
-            else { messages.push(value); }
+            messages.record(value);
         }
     }
-    record.insert("messages".into(), Value::Array(messages));
+    record.insert("messages".into(), Value::Array(messages.into_vec()));
     Some(Value::Object(record))
 }
 
@@ -980,6 +963,36 @@ pub fn recorded_conversation(project_id: Option<&str>, uid: &str) -> Option<(Str
     Some((id, i64::try_from(at.as_millis()).ok()?))
 }
 
+/// The `schedule` calls of conversation `id` as when each went (epoch ms) and
+/// its arguments (`agent_pending_timers`). Empty with no such conversation.
+pub(crate) fn antigravity_schedule_calls(home: &Path, id: &str) -> std::io::Result<Vec<(i64, Value)>> {
+    let failed = || std::io::Error::other("unreadable conversation store");
+    // Resolved once, as in [`agy_store`].
+    #[cfg(unix)]
+    let home = &std::fs::canonicalize(home)?;
+    let Some(conversations) = HomeDir::open_existing(home, ".gemini/antigravity-cli/conversations") else { return Ok(Vec::new()) };
+    let Some(file) = conversations.file(&format!("{id}.db")).filter(|file| file.exists()) else { return Ok(Vec::new()) };
+    let written = file.open_read().and_then(|f| f.metadata().ok()?.modified().ok()).ok_or_else(failed)?;
+    let written = written.duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_millis() as i64);
+    let conn = open_read(&file, Limits::STORE, &["steps"]).ok_or_else(failed)?;
+    let mut query = conn
+        .prepare("SELECT step_payload FROM steps WHERE step_type = 15 AND length(step_payload) <= ?1 ORDER BY idx DESC LIMIT 4000")
+        .map_err(|_| failed())?;
+    let rows = query.query_map([MAX_STEP_BYTES as i64], |row| row.get::<_, Vec<u8>>(0)).map_err(|_| failed())?;
+    let mut calls = Vec::new();
+    for row in rows {
+        let payload = row.map_err(|_| failed())?;
+        let Some(response) = proto_bytes(&payload, 20) else { continue };
+        for call in proto_all(response, 7) {
+            if proto_str(call, 2) == Some("schedule") {
+                let args = proto_str(call, 3).and_then(|raw| serde_json::from_str(raw).ok()).unwrap_or(Value::Null);
+                calls.push((step_time(&payload).unwrap_or(written), args));
+            }
+        }
+    }
+    Ok(calls)
+}
+
 /// The conversation the tab `uid` in `directory` is in by its record (see
 /// [`tab_choice`]), for the Resume menu's This chat mark.
 pub fn recorded_tab_conversation(home: &Path, directory: &str, project_id: Option<&str>, uid: &str) -> Option<String> {
@@ -1177,3 +1190,7 @@ fn proto_uint(bytes: &[u8], field: u64) -> Option<u64> {
 
 #[cfg(test)]
 mod tests;
+mod replay;
+
+#[cfg(test)]
+mod replay_tests;

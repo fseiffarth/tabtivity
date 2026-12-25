@@ -95,13 +95,23 @@ describe("revoked and expired keys (gap 88)", () => {
 });
 
 describe("importing an RSA private key", () => {
-  it("warns about the timing weakness", async () => {
-    serve([], { mail_pgp_import: [key({ algorithm: "RSA", notes: ["imported-rsa-secret"] })] });
+  // A backend not yet relaunched still answers with the retired token.
+  it("lists the key and shows nothing for an older backend's RSA note", async () => {
+    const stored: PgpKeyInfo[] = [];
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "mail_pgp_import") {
+        stored.push(key({ algorithm: "RSA" }));
+        return Promise.resolve([key({ algorithm: "RSA", notes: ["imported-rsa-secret"] })]);
+      }
+      return Promise.resolve(cmd === "mail_pgp_keys" ? [...stored] : null);
+    });
     render(<MailKeysDialog account={account} onClose={() => {}} />);
     const box = await screen.findByPlaceholderText("-----BEGIN PGP PUBLIC KEY BLOCK-----");
     fireEvent.change(box, { target: { value: "an RSA private key" } });
     fireEvent.click(screen.getByRole("button", { name: "Add pasted key" }));
-    expect(await screen.findByText(/known timing weakness/)).toBeTruthy();
+    expect(await screen.findByText("RSA")).toBeTruthy();
+    expect(screen.queryByText(/timing/i)).toBeNull();
+    expect(screen.queryByText(/imported-rsa-secret|noteImportedRsaSecret/)).toBeNull();
   });
 });
 

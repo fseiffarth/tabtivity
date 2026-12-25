@@ -173,11 +173,12 @@ const NO_EXTRAS: DecisionExtras = { push: [], schedules: [], markup: [] };
 export function useDecisionsFor(
   scopes: readonly CockpitScopeTabs[],
   extras: DecisionExtras = NO_EXTRAS,
+  options?: { withoutAlerts?: boolean },
 ): { decisions: Decisions; alerts: AlertsFeed } {
   const sort = useCockpitStore((s) => s.sort);
   const minute = Math.floor(Date.now() / 60_000) * 60_000;
   const inputs = useRosterInputs(scopes, minute, { refresh: false });
-  const alerts = useAlertsFeed();
+  const alerts = useAlertsFeed({ skip: options?.withoutAlerts });
   const rows = useMemo(
     () => buildRoster(inputs, { stateFilter: "all", sort, mode: "flat", query: "", boxFilter: null, scopeFilter: null }).rows,
     [inputs, sort],

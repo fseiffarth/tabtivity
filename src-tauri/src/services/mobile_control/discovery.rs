@@ -962,8 +962,8 @@ pub struct Catalog {
 /// second forever. At 1 s nearly every phone request still missed (its polls
 /// run every 5 s and 8 s, the re-check every 5 s), so each paid a fork and the
 /// session-file reads; 3 s lets a poll's burst of requests share one load.
-/// The cost is staleness: a change made on the desktop (a tab opened or
-/// closed there, phone access switched off) reaches the phone up to 3 s later.
+/// The cost is staleness: a tab opened or closed on the desktop reaches the
+/// phone up to 3 s later. Who reaches what does not wait for it ([`stamp`]).
 /// Changes the phone makes itself go through `load_fresh` / `invalidate`.
 const CATALOG_TTL: Duration = Duration::from_millis(3_000);
 
@@ -979,6 +979,10 @@ const TMUX_RETRY: Duration = Duration::from_secs(5);
 pub struct CatalogCache {
     last_valid: Option<Catalog>,
     loaded_at: Option<Instant>,
+    /// A caller knows `last_valid` is behind (`invalidate`).
+    stale: bool,
+    /// The access files `last_valid` was built from; `None`: build anew.
+    stamp: Option<stamp::AccessStamp>,
     /// What tmux last *answered*. Carried forward while it cannot be asked
     /// (see `live`), so a failed or hung `tmux ls` changes no tab's
     /// availability.
@@ -990,14 +994,14 @@ pub struct CatalogCache {
     /// touches a socket. Absent: no host tab is reachable.
     host_live: Option<SharedHostLive>,
     /// A test's own live sessions, in place of this machine's mux.
-    #[cfg(all(test, windows))]
+    #[cfg(test)]
     pinned_live: Option<HashMap<String, LiveTmux>>,
 }
 
 impl CatalogCache {
     /// A cache whose every load joins against `live` instead of asking this
     /// machine's mux (tests elsewhere in the sidecar with a mux of their own).
-    #[cfg(all(test, windows))]
+    #[cfg(test)]
     pub(super) fn with_live(live: HashMap<String, LiveTmux>) -> Self {
         Self { pinned_live: Some(live), ..Self::default() }
     }
@@ -1014,20 +1018,19 @@ impl CatalogCache {
         self.host_live.as_ref()?.lock_ok().reach(spec).map(|reach| reach.control_path.clone())
     }
 
-    /// Serves a snapshot up to `CATALOG_TTL` old.
+    /// Serves a snapshot up to `CATALOG_TTL` old, while the access files read
+    /// as they did when it was built, or cannot be read ([`stamp`]).
     pub fn load(&mut self, state_dir: &Path, host_key: &[u8]) -> Result<Catalog, String> {
-        if let (Some(catalog), Some(at)) = (self.last_valid.as_ref(), self.loaded_at) {
-            if at.elapsed() < CATALOG_TTL {
-                return Ok(catalog.clone());
-            }
+        match self.snapshot(state_dir, false) {
+            Some(catalog) => Ok(catalog),
+            None => self.load_fresh(state_dir, host_key),
         }
-        self.load_fresh(state_dir, host_key)
     }
 
     /// Bypasses the TTL, for the one caller that is waiting on a change it knows
     /// is not in the snapshot yet (a tab the desktop has just been told to open).
     pub fn load_fresh(&mut self, state_dir: &Path, host_key: &[u8]) -> Result<Catalog, String> {
-        #[cfg(all(test, windows))]
+        #[cfg(test)]
         if let Some(live) = self.pinned_live.clone() {
             return self.load_fresh_with(state_dir, host_key, move || Ok(live));
         }
@@ -1081,29 +1084,27 @@ impl CatalogCache {
             .as_ref()
             .map(|slot| slot.lock_ok().clone())
             .unwrap_or_default();
-        let loaded = self
-            .live(ask_tmux)
-            .and_then(|live| Catalog::load_with(state_dir, host_key, &RootEnv::live(), &live, &hosts, host_tabs_here()));
-        match loaded {
-            Ok(next) => {
-                self.last_valid = Some(next.clone());
-                self.loaded_at = Some(Instant::now());
-                Ok(next)
-            }
-            // A failed read leaves `loaded_at` alone so the next call retries
-            // rather than pinning a stale snapshot for the whole TTL.
-            Err(error) => self.last_valid.clone().ok_or(error),
-        }
+        let live = self.live(ask_tmux)?;
+        // Before the build reads the same files (`AccessStamp::read`).
+        let built = stamp::AccessStamp::read(state_dir).and_then(|stamp| {
+            Catalog::load_with(state_dir, host_key, &RootEnv::live(), &live, &hosts, host_tabs_here()).map(|next| (next, stamp))
+        });
+        let (next, stamp) = match built {
+            Ok(built) => built,
+            Err(error) => return self.snapshot(state_dir, false).ok_or(error),
+        };
+        (self.last_valid, self.loaded_at, self.stamp) = (Some(next.clone()), Some(Instant::now()), stamp.kept(state_dir));
+        self.stale = false;
+        Ok(next)
     }
 
-    /// Forget how old the snapshot is, so the next read goes to disk. For the
+    /// Take the snapshot for an old one, so the next read goes to disk. For the
     /// caller that has just changed what the snapshot describes and knows the
     /// change is already written: a tab closed from the phone is out of the
     /// session file by the time the desktop answers, and serving the rest of
-    /// the TTL from the pre-close snapshot puts the row back under the reader's
-    /// thumb. The snapshot itself is kept as the fallback for a failed read.
+    /// the TTL from the pre-close snapshot puts the row back under a thumb.
     pub fn invalidate(&mut self) {
-        self.loaded_at = None;
+        self.stale = true;
     }
 }
 
@@ -1268,10 +1269,9 @@ pub(super) fn is_assistant_scope_id(id: &str) -> bool {
 /// typed settings and a test holds the two together. The flag is on by
 /// default (unset → on). Missing or unreadable settings refuse.
 pub fn assistant_open(state_dir: &Path) -> bool {
-    let Some(settings) = fs::read(state_dir.join("settings.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-    else {
+    // Never offered on a server (`docs/server.md`), whatever the settings say.
+    let read = if crate::services::server::is_server() { None } else { fs::read(state_dir.join("settings.json")).ok() };
+    let Some(settings) = read.and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()) else {
         return false;
     };
     // A value that is not a boolean would fail the typed settings' parse (and
@@ -1971,8 +1971,7 @@ fn scope_sources(state_dir: &Path, root: &RootEnv) -> Result<Vec<ScopeSource>, S
     let projects: Vec<ProjectRecord> =
         serde_json::from_slice(&bytes).map_err(|e| format!("parse projects: {e}"))?;
     // Boxes are optional: no file, or one this build cannot read, costs the
-    // boxes and never the projects — a corrupt `boxes.json` must not take
-    // the whole catalog with it (see the session-file rule below).
+    // boxes only. (The cache builds nothing from a torn one: `stamp`.)
     let boxes: Vec<BoxRecord> = fs::read(state_dir.join("boxes.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -2185,7 +2184,7 @@ fn device_listed(devices: Option<&[String]>, device_id: &str) -> bool {
 /// is checked against before it is typed (`phone_origin`), so an access a
 /// phone lost also stops what it left behind.
 pub struct ScopeAccess {
-    scopes: HashMap<String, Option<Vec<String>>>,
+    pub(super) scopes: HashMap<String, Option<Vec<String>>>,
     /// `boxes.json` / `settings.json` is there but cannot be read. The
     /// catalog lists no box (no root) then, which is right for what it
     /// shows; for a rule that answer would *remove*, it is unknown instead.
@@ -2715,5 +2714,6 @@ fn tab_home(root: &Path, members: &[ResolvedMember], cwd: &Path) -> (PathBuf, Op
     best.map_or_else(|| (root.to_path_buf(), None), |(home, member, _)| (home, member))
 }
 
+mod stamp;
 #[cfg(test)]
 mod tests;

@@ -42,6 +42,10 @@ No Node.js needed; Claude uses its own native installer.
    with a login of its own keeps it. **Remove** deletes the token. When a
    login has expired, the Chat offers **Sign in** under the last answer, and
    **Continue on saved token** (restarts the tab on the token) when one is saved.
+   On the token, the 5-hour and weekly limits under the chat come from Claude's
+   answers instead of the account: they appear after the first answer in the
+   project (not on Windows). Your own Claude status line stays as it is; one you
+   change with `/statusline` shows once the tab is opened again.
 
 ## First use
 

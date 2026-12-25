@@ -17,6 +17,9 @@ let link: boolean | null;
 let silent: boolean;
 let restartError: string | null;
 
+/** The root console stays the phone's; the switch turned off mid-way is
+ *  `MobileBridgeSlowWaits.test.tsx`. */
+const open = () => undefined;
 const called = (command: string) => vi.mocked(invoke).mock.calls.filter(([name]) => name === command);
 
 beforeEach(() => {
@@ -68,21 +71,21 @@ describe("mobile VPN", () => {
   it("connects directly only with every credential saved", async () => {
     way = "direct";
     silent = false;
-    expect(await vpnConnectDirect(WORK)).toMatchObject({ status: "error", code: "needs_login" });
+    expect(await vpnConnectDirect(WORK, open)).toMatchObject({ status: "error", code: "needs_login" });
     expect(called("openvpn_connect")).toHaveLength(0);
     silent = true;
-    expect(await vpnConnectDirect(WORK)).toMatchObject({ status: "vpn" });
+    expect(await vpnConnectDirect(WORK, open)).toMatchObject({ status: "vpn" });
     expect(called("openvpn_connect")[0][1]).toMatchObject({ config: WORK, password: null, remember: null });
   });
 
   it("restarts over the socket, never through a connect or an elevated stop", async () => {
     active = [WORK];
-    expect(await vpnRestart(WORK)).toMatchObject({ status: "vpn" });
+    expect(await vpnRestart(WORK, open)).toMatchObject({ status: "vpn" });
     restartError = "reconnecting";
-    expect(await vpnRestart(WORK)).toMatchObject({ code: "reconnecting" });
+    expect(await vpnRestart(WORK, open)).toMatchObject({ code: "reconnecting" });
     restartError = "some prose with /a/path";
-    expect(await vpnRestart(WORK)).toMatchObject({ code: "restart_unavailable" });
-    expect(await vpnRestart(HOME)).toMatchObject({ code: "not_up" });
+    expect(await vpnRestart(WORK, open)).toMatchObject({ code: "restart_unavailable" });
+    expect(await vpnRestart(HOME, open)).toMatchObject({ code: "not_up" });
     expect(called("openvpn_connect")).toHaveLength(0);
     expect(called("openvpn_disconnect")).toHaveLength(0);
   });
@@ -91,11 +94,11 @@ describe("mobile VPN", () => {
     way = "direct";
     active = [WORK];
     link = null;
-    expect(await vpnRestart(WORK)).toMatchObject({ status: "vpn" });
+    expect(await vpnRestart(WORK, open)).toMatchObject({ status: "vpn" });
     await vi.waitFor(() => expect(called("openvpn_connect")).toHaveLength(1));
     expect(called("openvpn_disconnect")).toHaveLength(1);
     silent = false;
     useVpnStatusStore.setState({ byConfig: {} });
-    expect(await vpnRestart(WORK)).toMatchObject({ code: "needs_login" });
+    expect(await vpnRestart(WORK, open)).toMatchObject({ code: "needs_login" });
   });
 });

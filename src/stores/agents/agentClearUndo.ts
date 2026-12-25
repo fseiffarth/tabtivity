@@ -166,9 +166,12 @@ export async function relaunch(scope: string, tab: TabEntry): Promise<UndoClearR
 
 /**
  * Take back the tab's last `/clear` (see the file header). The session id never
- * leaves the desktop — the phone's Undo lands here too.
+ * leaves the desktop — the phone's Undo lands here too. `closed` is the
+ * phone's switch, asked again once the plan is there (Claude's can wait for
+ * `PLAN_RETRY_MS`) and before the tab is touched; not for a `relaunch` plan,
+ * which has moved Codex's record already: the tab follows it.
  */
-export async function undoAgentClear(scope: string, tab: TabEntry): Promise<UndoClearResult> {
+export async function undoAgentClear(scope: string, tab: TabEntry, closed: () => boolean = () => false): Promise<UndoClearResult | "closed"> {
   const ptyId = `${scope}:${tab.key}`;
   if (!canUndoClear(tab)) {
     useAgentClearUndoStore.getState().dismiss(ptyId);
@@ -179,6 +182,7 @@ export async function undoAgentClear(scope: string, tab: TabEntry): Promise<Undo
     await new Promise((resolve) => setTimeout(resolve, PLAN_RETRY_MS));
     plan = await askPlan(scope, tab);
   }
+  if (plan?.kind !== "relaunch" && closed()) return "closed";
   let result: UndoClearResult;
   if (plan?.kind === "type") {
     if (!tab.scheduleTargetId) return "tab_not_ready";

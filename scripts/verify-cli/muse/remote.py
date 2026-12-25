@@ -122,6 +122,10 @@ def main(label, binp):
     home = os.path.join(base, "home")
     work = os.path.join(home, "work")
     os.makedirs(work, exist_ok=True)
+    # 1.5.5's first-run panel would take the first keys (welcome.py).
+    os.makedirs(os.path.join(home, ".config", "muse"), exist_ok=True)
+    common.write_json(os.path.join(home, ".config", "muse", "settings.json"),
+                      {"schema_version": 1, "tui": {"welcome_shown": True}})
     log = open(os.path.join(base, "remote.log"), "w")
 
     def say(*a):

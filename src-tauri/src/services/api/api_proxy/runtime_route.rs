@@ -338,7 +338,9 @@ impl Backend for Live {
         crate::services::local_runtime::runtime_for(id).ok()?.host
     }
     fn row(&self, id: &str) -> Option<RuntimeRow> {
-        crate::services::port_forward::row_for_runtime(id)
+        // The tunnel's live row, not the registry's: a swapped socket or a
+        // replaced master is no forward.
+        crate::services::local_runtime::tunnel::live_row(&crate::services::local_runtime::tunnel::Real, id)
     }
     fn key(&self, id: &str) -> Option<String> {
         crate::services::local_runtime::runtime_key::get(id)
@@ -544,7 +546,7 @@ pub(super) async fn handle(state: &ProxyState, parts: Parts, body: Body, busy: O
 /// proxy's connect and read bounds.
 #[cfg(unix)]
 fn socket_client(socket: &std::path::Path) -> Result<reqwest::Client, reqwest::Error> {
-    crate::services::mail_engine::install_crypto_provider();
+    crate::services::crypto_provider::install_crypto_provider();
     reqwest::Client::builder()
         .unix_socket(socket.to_path_buf())
         .redirect(reqwest::redirect::Policy::none())
@@ -609,10 +611,19 @@ async fn forward(state: &ProxyState, parts: Parts, body: Body, busy: Option<Busy
         headers.insert(header::AUTHORIZATION, value);
     }
     headers.insert(header::ACCEPT_ENCODING, HeaderValue::from_static("identity"));
-    let Ok(client) = socket_client(&row.socket) else {
+    let Ok(client) = socket_client(row.socket.path()) else {
         return refuse(Refusal::TunnelDown);
     };
     let url = upstream_url(&row, &binding.remote_prefix, &rest);
+    // Last thing before the dial (the key is in `headers`): the socket ssh
+    // bound, or nothing is sent. The client cannot check again between its
+    // connect and its write, so a swap inside this gap is not seen; the
+    // folder is also hidden from every fence.
+    if !row.socket.intact() {
+        let backend = state.runtimes.clone();
+        let _ = app_core::rt::spawn_blocking(move || backend.close(&id)).await;
+        return refuse(Refusal::TunnelDown);
+    }
     let sent = client.request(parts.method, url).headers(headers).body(body).send().await;
     drop(held);
     let upstream = match sent {

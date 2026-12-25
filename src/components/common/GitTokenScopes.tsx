@@ -34,6 +34,7 @@ const GITHUB_FINE: Scope[] = [
   { name: "Contents: Read and write", descKey: "gitScopes.ghf.contents" },
   { name: "Metadata: Read-only", descKey: "gitScopes.ghf.metadata" },
   { name: "Administration: Read and write", descKey: "gitScopes.ghf.administration" },
+  { name: "Pull requests: Read and write", descKey: "gitScopes.ghf.pullRequests" },
   { name: "Workflows: Read and write", descKey: "gitScopes.ghf.workflows" },
   { name: "Code scanning alerts: Read-only", descKey: "gitScopes.ghf.codeScanning" },
   { name: "Dependabot alerts: Read-only", descKey: "gitScopes.ghf.dependabot" },
@@ -53,7 +54,8 @@ const GITLAB: Scope[] = [
  * repo on publish, flip its visibility, fork) are what the lists are derived
  * from, plus the two read-only alert permissions the agent git lane's
  * `ci_security_alerts` / `ci_dependabot_alerts` need on a fine-grained token (a
- * classic token's `repo` already covers them). Deleting a hosted repo is
+ * classic token's `repo` already covers them). Its `pr_create` / `pr_comment`
+ * need "Pull requests" on a fine-grained one. Deleting a hosted repo is
  * deliberately absent — unpublishing only drops the `origin` remote.
  */
 export function GitTokenScopes({ provider }: { provider: GitProvider }) {

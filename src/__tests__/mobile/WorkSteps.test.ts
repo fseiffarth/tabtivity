@@ -55,6 +55,27 @@ describe("a local-model turn's work block", () => {
     expect(block.items[0]).toMatchObject({ thought: { text: "First.\n\nSecond." } });
   });
 
+  it("leaves an answer its turn ended with a bubble when a background job wakes the agent", () => {
+    const entries = [
+      prompt("fix it", 0),
+      step("edit", "a.ts", 1),
+      answer("Let me start the tests.", 2),
+      step("shell", "Start the tests", 3),
+      answer("Fixed; the tests are still running.", 4, { ended: true }),
+    ];
+    // Woken, nothing done yet: the finished block is not at work again.
+    const woken = transcriptTurns(entries);
+    expect(blockLive(workBlocks(woken)[0], woken, true)).toBe(false);
+    const turns = transcriptTurns([...entries, step("shell", "Read the result", 5), answer("All pass.", 6, { ended: true })]);
+    const blocks = workBlocks(turns);
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0].items.map((item) => item.kind)).toEqual(["calls", "text", "calls"]);
+    expect(blocks[1].items.map((item) => item.kind)).toEqual(["calls"]);
+    expect(new Set(blocks.map((block) => block.key)).size).toBe(2);
+    const covered = new Set(blocks.flatMap((block) => turns.slice(block.first, block.last + 1)));
+    expect(turns.filter((turn) => !covered.has(turn)).map((turn) => turn.text)).toEqual(["fix it", "Fixed; the tests are still running.", "All pass."]);
+  });
+
     it("keeps its key while calls join it and its oldest are left out", () => {
     const early = workBlocks(transcriptTurns([prompt("go", 0), step("read", "a", 1), step("read", "b", 2)]));
     const later = workBlocks(transcriptTurns([prompt("go", 0), step("read", "b", 2, { step: { dropped: 1 } }), step("grep", "x", 3, { running: true })]));

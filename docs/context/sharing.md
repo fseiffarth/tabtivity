@@ -156,8 +156,8 @@ pair mode's hazards. What the gates needed:
   every checked-out commit.
 - **Gate 1 already held**: `is_shared_dir` is a prefix test on the project
   root, so a worktree under it runs hookless with strict config, and
-  `repo_config_files` reads a worktree's own `config.worktree` and its
-  common dir's config.
+  `config_strip::config_files` reads a worktree's own `config.worktree` and
+  its common dir's config.
 - **Not built**: pushing a worktree's branch through the app (the Push
   button pushes the main checkout's branch; a terminal `git push` to the hub
   is impossible anyway) and merging into a worktree through the app.

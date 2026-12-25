@@ -36,6 +36,13 @@ try {
     $tmp = Join-Path $dir ".$uid.agy.$PID"
     [IO.File]::WriteAllText($tmp, $id)
     Move-Item -LiteralPath $tmp -Destination $record -Force
+    # The fixed mail notice before a model call (see the POSIX twin).
+    $mail = Join-Path $dir ($uid + '@MAIL_SUFFIX@')
+    $mi = Get-Item -LiteralPath $mail -ErrorAction SilentlyContinue
+    if ($env:@ENV@TABS_MCP_URL -and $mi -and -not $mi.PSIsContainer -and -not ($mi.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      Remove-Item -LiteralPath $mail -Force -ErrorAction SilentlyContinue
+      [Console]::Out.WriteLine(@MAIL_OUT@)
+    }
   } elseif (-not (Test-Path -LiteralPath $record -PathType Leaf) -or [IO.File]::ReadAllText($record) -ne $id) {
     exit 0
   }

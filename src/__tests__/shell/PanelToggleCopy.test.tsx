@@ -8,7 +8,7 @@
  * wrong key first. The test environment reports Linux.
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { render, cleanup, act } from "@testing-library/react";
+import { render, cleanup, act, fireEvent, screen } from "@testing-library/react";
 
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
@@ -51,6 +51,8 @@ describe("panel-toggle copy", () => {
         : Promise.reject(new Error(`unmocked ${cmd}`)),
     );
     const { container } = render(<HowToStart onClose={() => {}} />);
+    // Welcome, which carries the tip, follows the language question.
+    fireEvent.click(screen.getByRole("button", { name: /^Next/ }));
     expect(container.textContent).not.toContain("Super");
     expect(container.textContent).not.toContain("F9");
 

@@ -340,12 +340,13 @@ fn the_macos_bundle_declares_no_capture_usage_descriptions() {
             // The OS no longer keeps pages off the mic: the macOS deny-all
             // permission handler must be what does (wry grants without one).
             let lib = std::fs::read_to_string(dir.join("src").join("lib.rs")).expect("lib.rs");
+            let window = std::fs::read_to_string(dir.join("src").join("desktop").join("window.rs")).expect("desktop/window.rs");
             assert!(
-                lib.contains(".on_permission_request(|_, _| tauri::webview::PermissionResponse::Deny)")
+                window.contains(".on_permission_request(|_, _| tauri::webview::PermissionResponse::Deny)")
                     && lib.contains("with_macos_permission_deny(with_macos_menu("),
                 "`{file}` declares the microphone, so every macOS webview's permission \
-                 request must be denied by the app-level handler in lib.rs \
-                 (`with_macos_permission_deny`): wry's WKUIDelegate grants media \
+                 request must be denied by the app-level handler in desktop/window.rs \
+                 (`with_macos_permission_deny`, wired by lib.rs): wry's WKUIDelegate grants media \
                  capture when no handler is set. See docs/browser_plan_b.md §5.2."
             );
         }

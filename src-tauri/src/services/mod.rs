@@ -5,9 +5,9 @@ pub mod agent;
 pub use agent::{
     agent_api_keys, agent_artifacts, agent_auth, agent_bin, agent_changes, agent_cli_handoff, agent_chats, agent_defaults, agent_exec,
     agent_features, agent_fence, agent_global, agent_hint, agent_history, agent_home, agent_storage,
-    agent_import_offer, agent_install, install_fence, agent_latest, agent_privacy, agent_prompts, agent_registry, agent_relocate, agent_resume_pinned, agent_session, agent_shim,
+    agent_import_offer, agent_install, agent_pending_timers, hook_shell, install_fence, install_user_path, agent_latest, agent_privacy, agent_prompts, agent_registry, agent_relocate, agent_resume_pinned, agent_session, agent_shim,
     agent_sqlite, agent_tasks, agent_transcript, agent_turn, agent_versions, antigravity_line, antigravity_login, antigravity_session, assistant,
-    assistant_attach, assistant_model_probe, claude_doctor, claude_otel, claude_token, cli_overview, codex_bind, codex_store, copilot_auth, copilot_session, cursor_session, google_chat,
+    assistant_attach, assistant_model_probe, claude_doctor, claude_limits, claude_otel, claude_token, cli_overview, codex_bind, codex_segments, codex_store, copilot_auth, copilot_session, cursor_session, google_chat,
     model_catalog, model_rows, muse_session, next_prompt, opencode_models, opencode_session, opencode_store, transcript_watch, warmup_watch,
 };
 #[cfg(unix)]
@@ -17,7 +17,8 @@ pub use api::{api_meter, api_prices, api_proxy, api_proxy_port, api_usage};
 pub mod calendar;
 pub use calendar::{caldav, calendar_alarms, calendar_recurrence, calendar_store, todo_board};
 pub mod git;
-pub use git::{git_bounded, git_ci, git_credentials, git_guard, git_hardened, git_hosting, git_init, git_peer, git_release, git_worktrees};
+pub use git::{ci_watch, git_bounded, git_ci, git_credentials, git_guard, git_hardened, git_hosting, git_init, git_peer, git_pr, git_release, git_worktrees, github_api, worktree_links};
+pub(crate) use git::git_pointer;
 pub mod mail;
 pub use mail::{
     mail_ai, mail_attach, mail_authres, mail_complete, mail_contacts, mail_crypt, mail_crypto, mail_engine,
@@ -26,6 +27,8 @@ pub use mail::{
 };
 pub mod mcp;
 pub use mcp::{cockpit_mcp, git_push_mcp, help_mcp, markup_mcp, print_mcp, project_lanes, schedule_mcp, tab_helpers, tabs_mcp, web_lane};
+// The process-wide rustls provider every TLS client in the app relies on.
+pub mod crypto_provider;
 // One shared, at-most-a-second-old reading of the process table for the
 // background loops that each walked `/proc` on their own timer.
 pub mod proc_table;
@@ -185,6 +188,7 @@ pub mod session_host;
 // Same-user named-pipe IPC on Windows (protected DACL, peer SID checks, token
 // file): the admin pipe and the session host.
 pub mod local_pipe;
+pub mod terminal_locale;
 pub mod tmux_local;
 // The session mux: one seam in front of every local persistent-session use
 // (tmux on Unix, the native session host on Windows).
@@ -234,6 +238,7 @@ pub mod webkit_gpu;
 // shared by box member links, the state-dir migration and project import.
 pub mod win_links;
 pub mod window_service;
+pub mod desktop_space;
 pub mod window_state;
 // Which screen a native-Wayland popout was last truly shown on, and when a
 // toolkit reading may become that record (kept across a crash in a small file).

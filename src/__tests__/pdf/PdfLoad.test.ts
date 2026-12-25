@@ -89,7 +89,11 @@ describe("BundledPdfData (the standard fonts pdf.js asks for)", () => {
       const data = new BundledPdfData();
       for (const filename of names) {
         const bytes = await data.fetch({ kind: "standardFontDataUrl", filename });
-        expect(bytes).toEqual(new Uint8Array(readFileSync(FONT_DIR + filename) as Uint8Array));
+        // Not `toEqual`: over 800 KB of fonts it takes a second here, and a
+        // loaded CI Mac many times that.
+        const onDisk = readFileSync(FONT_DIR + filename) as Uint8Array;
+        expect(bytes.length, filename).toBe(onDisk.length);
+        expect(bytes.findIndex((b, i) => b !== onDisk[i]), `${filename}: first differing byte`).toBe(-1);
       }
     } finally {
       vi.unstubAllGlobals();
@@ -101,6 +105,17 @@ describe("BundledPdfData (the standard fonts pdf.js asks for)", () => {
     await expect(data.fetch({ kind: "cMapUrl", filename: "UniJIS-UCS2-H.bcmap" })).rejects.toThrow();
     await expect(data.fetch({ kind: "wasmUrl", filename: "openjpeg.wasm" })).rejects.toThrow();
     await expect(data.fetch({ kind: "standardFontDataUrl", filename: "../secret.ttf" })).rejects.toThrow();
+  });
+});
+
+describe("the bundled pdf.js build", () => {
+  it("is the legacy one for the main module and the worker, in every bundle", () => {
+    // The modern build has no polyfills for WebKit older than Safari 26.2.
+    const read = (path: string): string => readFileSync(path, "utf8");
+    for (const config of ["vite.config.ts", "vite.web.config.ts"]) {
+      expect(read(config), config).toContain('"./node_modules/pdfjs-dist/legacy/build/pdf.mjs"');
+    }
+    expect(read("src/lib/viewers/pdfLoad.ts")).toContain('"pdfjs-dist/legacy/build/pdf.worker.min.mjs?url"');
   });
 });
 

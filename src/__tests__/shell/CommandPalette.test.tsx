@@ -134,7 +134,7 @@ describe("CommandPalette", () => {
       type("machines");
       expect(rows().some((el) => el.textContent?.includes("Open the Machines view"))).toBe(false);
       type("cockpit");
-      expect(rows().some((el) => el.textContent?.startsWith("Open the Now view"))).toBe(true);
+      expect(rows().some((el) => el.textContent?.startsWith("Open the Inbox view"))).toBe(true);
       type("agents view");
       const row = rows().find((el) => el.textContent?.includes("Open the Agents view"));
       expect(row).toBeDefined();

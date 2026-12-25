@@ -163,8 +163,12 @@ impl TmuxMux {
         self.command_with(tmux_local::local_tmux_screen_args(name))
     }
 
+    /// `-u` as for the reads above: the listing carries each pane's folder,
+    /// and outside a UTF-8 locale tmux prints `_` for an `ü` in it.
     pub fn list_command(&self) -> Command {
-        self.command_with(tmux_local::local_tmux_ls_args())
+        let mut command = self.command_with(["-u"]);
+        command.args(tmux_local::local_tmux_ls_args());
+        command
     }
 
     pub fn has_command(&self, name: &str) -> Command {
@@ -684,7 +688,7 @@ mod tests {
         assert_eq!(mux.desktop_attach(NAME).args, tmux_local::attach_argv(NAME));
         assert_eq!(mux.desktop_attach(NAME).program, PathBuf::from("tmux"));
         assert_eq!(args_of(&mux.screen_command(NAME)), on_app_server(tmux_local::local_tmux_screen_args(NAME)));
-        assert_eq!(args_of(&mux.list_command()), on_app_server(tmux_local::local_tmux_ls_args()));
+        assert_eq!(args_of(&mux.list_command()), on_app_server([vec!["-u".to_string()], tmux_local::local_tmux_ls_args()].concat()));
         assert_eq!(args_of(&mux.kill_command(NAME)), on_app_server(tmux_local::local_tmux_kill_args(NAME)));
         assert_eq!(args_of(&mux.rename_command(NAME, "b")), on_app_server(tmux_local::local_tmux_rename_args(NAME, "b")));
         assert_eq!(args_of(&mux.has_command(NAME)), on_app_server(vec!["has-session".into(), "-t".into(), format!("={NAME}")]));

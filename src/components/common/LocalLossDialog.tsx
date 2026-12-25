@@ -49,9 +49,24 @@ function timeLabel(ts: number): string {
   });
 }
 
+function LossPaths({ paths, total }: { paths: string[]; total: number }) {
+  const t = useT();
+  const hidden = total - paths.length;
+  return (
+    <ul className="local-loss-paths">
+      {paths.map((p) => (
+        <li key={p}>{p}</li>
+      ))}
+      {hidden > 0 && <li className="local-loss-more">{t("localLoss.moreCount", { count: hidden })}</li>}
+    </ul>
+  );
+}
+
 function LossEntry({ loss }: { loss: LocalLoss }) {
   const t = useT();
-  const hidden = loss.total - loss.paths.length;
+  const notCompared = loss.notCompared ?? [];
+  const unread = loss.notComparedTotal ?? 0;
+  const changed = loss.total - unread;
   return (
     <div className="local-loss-entry">
       <div className="local-loss-entry-head">
@@ -66,15 +81,21 @@ function LossEntry({ loss }: { loss: LocalLoss }) {
         </span>
       </div>
       <div className="local-loss-op">{loss.op}</div>
-      <ul className="local-loss-paths">
-        {loss.paths.map((p) => (
-          <li key={p}>{p}</li>
-        ))}
-        {hidden > 0 && <li className="local-loss-more">{t("localLoss.moreCount", { count: hidden })}</li>}
-      </ul>
-      <div className={`local-loss-recovery${loss.recovery ? "" : " local-loss-gone"}`}>
-        {loss.recovery ?? t("localLoss.unrecoverable")}
-      </div>
+      {changed > 0 && (
+        <>
+          <LossPaths paths={loss.paths.filter((p) => !notCompared.includes(p))} total={changed} />
+          <div className={`local-loss-recovery${loss.recovery ? "" : " local-loss-gone"}`}>
+            {loss.recovery ?? t("localLoss.unrecoverable")}
+          </div>
+        </>
+      )}
+      {/* May have been the host's own copy: not said to be lost for good. */}
+      {unread > 0 && (
+        <>
+          <div className="local-loss-recovery">{t("syncConfirm.lossNotCompared", { count: unread })}</div>
+          <LossPaths paths={notCompared} total={unread} />
+        </>
+      )}
     </div>
   );
 }

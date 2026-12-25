@@ -190,8 +190,10 @@ export default tseslint.config(
     files: [
       'src/components/embed/pdf/PdfMarkupBar.tsx',
       'src/components/layout/RootReviewStrip.tsx',
+      'src/components/terminal/ReaderEarlierChat.tsx',
+      'src/components/terminal/ReaderQuestions.tsx',
+      'src/components/terminal/ReaderTurn.tsx',
       'src/components/terminal/TerminalReaderFacts.tsx',
-      'src/components/terminal/TerminalReaderView.tsx',
     ],
     rules: {
       'no-restricted-syntax': ['error', ...GUARD_SYNTAX],

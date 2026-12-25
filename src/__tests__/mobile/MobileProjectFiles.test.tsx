@@ -311,7 +311,7 @@ describe("Mobile project — read-only file browser", () => {
     render(<Project id="p1" back={() => {}} terminal={() => {}} />);
     const library = await openLibrary();
     await within(library).findByRole("button", { name: "Open the folder src" });
-    const box = within(library).getByRole("searchbox", { name: "Search the project's files" });
+    const box = within(library).getByRole("searchbox", { name: "Search tabs and files" });
 
     // A hit names its folder.
     fireEvent.change(box, { target: { value: "  main " } });
@@ -326,35 +326,35 @@ describe("Mobile project — read-only file browser", () => {
     await within(viewer).findByText("fn main() {}");
     fireEvent.click(within(viewer).getByRole("button", { name: "Close" }));
     await within(screen.getByRole("dialog", { name: "Files" })).findByRole("button", { name: "Open main.rs" });
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search the project's files" }), { target: { value: "" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search tabs and files" }), { target: { value: "" } });
     expect(pathOf(screen.getByRole("dialog", { name: "Files" })).names).toEqual(["Alpha", "src"]);
 
     // A folder hit at the root is walked into, and the search ends there.
     fireEvent.click(screen.getByRole("button", { name: "Up to Alpha" }));
     await screen.findByRole("button", { name: "Open notes.md" });
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search the project's files" }), { target: { value: "src" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search tabs and files" }), { target: { value: "src" } });
     const folder = await screen.findByRole("button", { name: "Open the folder src" });
     expect(folder.querySelector(".files-hit-place")?.textContent).toBe("Project folder");
     fireEvent.click(folder);
     await screen.findByRole("button", { name: "Open main.rs" });
-    expect((screen.getByRole("searchbox", { name: "Search the project's files" }) as HTMLInputElement).value).toBe("");
+    expect((screen.getByRole("searchbox", { name: "Search tabs and files" }) as HTMLInputElement).value).toBe("");
     expect(pathOf(screen.getByRole("dialog", { name: "Files" })).names).toEqual(["Alpha", "src"]);
 
     // Show in folder, from a hit's item menu: the library stands there, nothing opens.
     fireEvent.click(screen.getByRole("button", { name: "Up to Alpha" }));
     await screen.findByRole("button", { name: "Open notes.md" });
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search the project's files" }), { target: { value: "main" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search tabs and files" }), { target: { value: "main" } });
     fireEvent.click(await screen.findByRole("button", { name: "More for main.rs" }));
     const menu = screen.getByRole("dialog", { name: "main.rs" });
     expect(within(menu).getAllByRole("button").map((button) => button.textContent).filter((text) => text !== ""))
       .toEqual(["Open", "Favorite", "Show in folder"]);
     fireEvent.click(within(menu).getByRole("button", { name: "Show in folder" }));
     await screen.findByRole("button", { name: "Open the folder deep" });
-    expect((screen.getByRole("searchbox", { name: "Search the project's files" }) as HTMLInputElement).value).toBe("");
+    expect((screen.getByRole("searchbox", { name: "Search tabs and files" }) as HTMLInputElement).value).toBe("");
     expect(screen.queryByRole("dialog", { name: "main.rs" })).toBeNull();
 
     // Nothing named so: one line says it.
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search the project's files" }), { target: { value: "zzz" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search tabs and files" }), { target: { value: "zzz" } });
     await screen.findByText(/^No file or folder has that in its name\. Search skips what git ignores/);
   });
 
@@ -964,7 +964,7 @@ describe("Mobile project — favorites, recent files, folder colours, thumbnails
     vi.stubGlobal("fetch", hostWith(true));
     render(<Project id="p1" back={() => {}} terminal={() => {}} />);
     const library = await openLibrary();
-    const search = within(library).getByRole("searchbox", { name: "Search the project's files" });
+    const search = within(library).getByRole("searchbox", { name: "Search tabs and files" });
     fireEvent.focus(search);
     expect(within(library).getByRole("region", { name: "Recent" }).textContent).toContain("No files opened here yet.");
     fireEvent.blur(search);
@@ -977,7 +977,7 @@ describe("Mobile project — favorites, recent files, folder colours, thumbnails
     // A folder walked into is not a recent.
     await screen.findByRole("button", { name: "Open the folder deep" });
 
-    const box = screen.getByRole("searchbox", { name: "Search the project's files" });
+    const box = screen.getByRole("searchbox", { name: "Search tabs and files" });
     fireEvent.focus(box);
     const recent = screen.getByRole("region", { name: "Recent" });
     expect(Array.from(recent.querySelectorAll(".files-tile-open strong")).map((name) => name.textContent)).toEqual(["main.rs", "notes.md"]);

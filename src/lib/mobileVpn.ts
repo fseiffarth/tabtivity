@@ -47,6 +47,11 @@ export function vpnRefusal(code: string): { status: "error"; code: string; messa
   return { status: "error", code: known, message: MESSAGES[known] };
 }
 
+/** Why the VPN is the phone's no longer, or undefined while it is. Asked again
+ *  after the last slow read (a keychain can wait on an unlock) and before the
+ *  tunnel is touched: it reroutes the whole computer. */
+export type VpnClosed = () => { status: "error"; code: string; message: string } | undefined;
+
 export async function vpnConnectWay(): Promise<VpnConnectWay> {
   const way = await invoke<string>("openvpn_unattended_way").catch(() => "unavailable");
   return way === "direct" || way === "terminal" ? way : "unavailable";
@@ -104,21 +109,53 @@ function startDirect(config: string, before: Promise<unknown>): void {
     });
 }
 
+/** The newest terminal connect prepared per config: only that one's files and
+ *  claim are on disk, so an older one that failed takes nothing back. */
+const prepared = new Map<string, symbol>();
+
+/** Prepare a `terminal` connect: its command line, and `discard` for a caller
+ *  that will not run it. Preparing claims the tunnel and writes the saved login
+ *  to a file, which only the script itself, or `discard`, removes again. */
+export async function vpnPrepareTerminal(config: string): Promise<{ command: string; discard: () => Promise<void> }> {
+  const mine = Symbol();
+  const before = prepared.get(config);
+  prepared.set(config, mine);
+  const command = await invoke<string>("openvpn_phone_connect_command", { config, username: vpnUsernameFor(config) ?? null })
+    .catch((error: unknown) => {
+      // Nothing was prepared: what is on disk is still the one before's to take back.
+      if (before && prepared.get(config) === mine) prepared.set(config, before);
+      throw error;
+    });
+  const discard = async () => {
+    if (prepared.get(config) !== mine) return;
+    await invoke("openvpn_phone_connect_command", { config, unused: true })
+      .catch((error: unknown) => console.warn("An unused VPN connect could not be taken back", error));
+  };
+  return { command, discard };
+}
+
 /** A `direct` connect (Windows): only with every credential saved. */
-export async function vpnConnectDirect(config: string): Promise<MobileVpnResponse> {
-  if (!(await canConnectVpnSilently(config, vpnUsernameFor(config)))) return vpnRefusal("needs_login");
+export async function vpnConnectDirect(config: string, closed: VpnClosed): Promise<MobileVpnResponse> {
+  const silent = await canConnectVpnSilently(config, vpnUsernameFor(config));
+  const off = closed();
+  if (off) return off;
+  if (!silent) return vpnRefusal("needs_login");
   startDirect(config, Promise.resolve());
   return vpnList();
 }
 
 /** Reconnect a tunnel that is up but stuck, without elevating. */
-export async function vpnRestart(config: string): Promise<MobileVpnResponse> {
+export async function vpnRestart(config: string, closed: VpnClosed): Promise<MobileVpnResponse> {
   await useVpnStatusStore.getState().refresh();
   if (useVpnStatusStore.getState().byConfig[config] !== "connected") return vpnRefusal("not_up");
-  if ((await vpnConnectWay()) === "direct") {
+  const direct = (await vpnConnectWay()) === "direct";
+  const silent = !direct || (await canConnectVpnSilently(config, vpnUsernameFor(config)));
+  const off = closed();
+  if (off) return off;
+  if (direct) {
     // Windows' service tunnels have no management socket, and stopping one
     // costs no password: down, then up on the saved login.
-    if (!(await canConnectVpnSilently(config, vpnUsernameFor(config)))) return vpnRefusal("needs_login");
+    if (!silent) return vpnRefusal("needs_login");
     startDirect(config, invoke("openvpn_disconnect", { config }));
     return vpnList();
   }

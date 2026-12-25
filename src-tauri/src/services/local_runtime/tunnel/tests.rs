@@ -89,9 +89,14 @@ impl Fake {
     }
 }
 
+/// A fixture's socket: nothing is on disk at the relative path.
+fn unbound(path: PathBuf) -> BoundSocket {
+    BoundSocket::record(&path)
+}
+
 fn row(id: &str, pid: Option<u32>) -> RuntimeRow {
     RuntimeRow {
-        socket: Path::new("rt").join(format!("{id}.sock")),
+        socket: unbound(Path::new("rt").join(format!("{id}.sock"))),
         master_pid: pid,
         control_path: Path::new("ctl").join("cm-lab"),
         target_key: KEY.into(),
@@ -136,9 +141,10 @@ impl Env for Fake {
         self.rows.borrow_mut().remove(runtime_id).is_some()
     }
 
-    fn is_socket(&self, path: &Path) -> bool {
-        self.calls.borrow_mut().push(format!("socket {}", path.display()));
-        *self.sockets.borrow()
+    fn intact(&self, socket: &BoundSocket) -> bool {
+        self.calls.borrow_mut().push(format!("socket {}", socket.path().display()));
+        // A row planted with a socket really bound is judged as `Real` does.
+        *self.sockets.borrow() && (socket.intact() || !socket.path().is_absolute())
     }
 }
 
@@ -247,7 +253,7 @@ fn an_accepted_owner_gets_the_forward_and_the_runtime_is_wanted() {
     );
     assert_eq!(wanted_on_in(&s, KEY), [("rt-tunok01".to_string(), vec!["runtime:rt-tunok01".to_string()])]);
     assert_eq!(status_in(&s, &env, &rec.id), HostState::Ok);
-    assert_eq!(host_target_in(&env, &rec.id), Some(Path::new("rt").join("rt-tunok01.sock")));
+    assert_eq!(host_target_in(&env, &rec.id), Some(unbound(Path::new("rt").join("rt-tunok01.sock"))));
     // A tab joins as a second owner.
     assert_eq!(open_in(&s, &env, &rec, "proj:tab-1", Some(&live())), Ok(HostState::Ok));
     assert_eq!(wanted_on_in(&s, KEY)[0].1, ["proj:tab-1", "runtime:rt-tunok01"]);
@@ -290,7 +296,7 @@ fn host_target_needs_a_row_a_socket_and_the_recorded_master() {
     let id = "rt-tuntarget";
     assert_eq!(host_target_in(&env, id), None, "no row");
     env.plant_row(id, Some(41));
-    assert_eq!(host_target_in(&env, id), Some(Path::new("rt").join("rt-tuntarget.sock")));
+    assert_eq!(host_target_in(&env, id), Some(unbound(Path::new("rt").join("rt-tuntarget.sock"))));
     *env.master.borrow_mut() = Master::Dead;
     assert_eq!(host_target_in(&env, id), None, "a dead master");
     *env.master.borrow_mut() = Master::Alive(Some(77));
@@ -308,7 +314,7 @@ fn host_target_needs_a_row_a_socket_and_the_recorded_master() {
 fn the_apps_own_requests_recheck_an_idle_forwards_owner_and_a_refusal_closes_it() {
     let (s, env) = (session(), Fake::new());
     let rec = record_on("rt-tunidle", KEY, Some(2001));
-    let sock = Some(Path::new("rt").join("rt-tunidle.sock"));
+    let sock = Some(unbound(Path::new("rt").join("rt-tunidle.sock")));
     assert_eq!(checked_target_in(&s, &env, &rec, Instant::now()), None, "no forward");
     assert!(env.ssh_calls().is_empty(), "nothing is asked of the machine without one");
     open_in(&s, &env, &rec, "runtime:rt-tunidle", Some(&live())).unwrap();
@@ -414,9 +420,18 @@ fn nothing_is_wanted_at_launch() {
     // The app's own session starts empty, and no launch code opens a tunnel.
     let source = include_str!("../tunnel.rs");
     assert!(source.contains("static SESSION: Mutex<Session> = Mutex::new(Session::new());"));
-    let lib = include_str!("../../../lib.rs");
-    for call in ["tunnel::open", "tunnel::reopen", "tunnel::open_accepted"] {
-        assert!(!lib.contains(call), "lib.rs must not call {call}");
+    for (file, launch) in [
+        ("lib.rs", include_str!("../../../lib.rs")),
+        ("core_state.rs", include_str!("../../../core_state.rs")),
+        ("desktop/startup.rs", include_str!("../../../desktop/startup.rs")),
+        ("desktop/run_events.rs", include_str!("../../../desktop/run_events.rs")),
+        ("desktop/window.rs", include_str!("../../../desktop/window.rs")),
+        ("desktop/webview_crash.rs", include_str!("../../../desktop/webview_crash.rs")),
+        ("desktop/macos_menu.rs", include_str!("../../../desktop/macos_menu.rs")),
+    ] {
+        for call in ["tunnel::open", "tunnel::reopen", "tunnel::open_accepted"] {
+            assert!(!launch.contains(call), "{file} must not call {call}");
+        }
     }
 }
 
@@ -509,18 +524,57 @@ fn only_a_user_started_window_spawn_on_a_saved_runtime_opens() {
 
 #[cfg(unix)]
 #[test]
-fn a_socket_file_is_told_from_a_file_and_a_link() {
+fn a_bound_socket_is_told_from_a_file_a_link_and_another_socket() {
+    use std::os::unix::net::UnixListener;
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("s.sock");
-    let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
-    assert!(is_socket_file(&socket));
+    let _listener = UnixListener::bind(&socket).unwrap();
+    let bound = BoundSocket::record(&socket);
+    assert!(bound.intact() && !bound.replaced());
     let plain = dir.path().join("plain");
     std::fs::write(&plain, b"x").unwrap();
-    assert!(!is_socket_file(&plain));
+    assert!(!BoundSocket::record(&plain).intact());
+    assert!(!BoundSocket::record(&dir.path().join("missing")).intact());
     let link = dir.path().join("link");
     std::os::unix::fs::symlink(&socket, &link).unwrap();
-    assert!(!is_socket_file(&link), "a link to a socket is not the socket");
-    assert!(!is_socket_file(&dir.path().join("missing")));
+    assert!(!BoundSocket::record(&link).intact(), "a link to a socket is not the socket");
+    // Moved away, a link to it in its place: the same inode behind a link.
+    let moved = dir.path().join("moved.sock");
+    std::fs::rename(&socket, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &socket).unwrap();
+    assert!(bound.replaced(), "a link");
+    std::fs::remove_file(&socket).unwrap();
+    std::fs::write(&socket, b"x").unwrap();
+    assert!(bound.replaced(), "a plain file");
+    let rogue = dir.path().join("rogue.sock");
+    let _rogue = UnixListener::bind(&rogue).unwrap();
+    std::fs::rename(&rogue, &socket).unwrap();
+    assert!(bound.replaced(), "another socket");
+    std::fs::rename(&moved, &socket).unwrap();
+    assert!(bound.intact(), "the bound one again");
+}
+
+/// The live row every dial takes: a swapped socket is no row, and its forward
+/// is closed so that it can be set up again.
+#[cfg(unix)]
+#[test]
+fn a_swapped_socket_is_no_live_row_and_closes_the_forward() {
+    use std::os::unix::net::UnixListener;
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("s.sock");
+    let _listener = UnixListener::bind(&socket).unwrap();
+    let env = Fake::new();
+    let id = "rt-tunswap";
+    let planted = RuntimeRow { socket: BoundSocket::record(&socket), ..row(id, Some(41)) };
+    env.rows.borrow_mut().insert(id.to_string(), planted.clone());
+    assert_eq!(live_row(&env, id), Some(planted));
+    let rogue = dir.path().join("rogue.sock");
+    let _rogue = UnixListener::bind(&rogue).unwrap();
+    std::fs::rename(&rogue, &socket).unwrap();
+    env.calls.borrow_mut().clear();
+    assert_eq!(live_row(&env, id), None);
+    assert_eq!(env.ssh_calls(), ["close rt-tunswap"]);
+    assert!(env.rows.borrow().is_empty());
 }
 
 // ── The last listing ────────────────────────────────────────────────────────

@@ -1,11 +1,11 @@
 # pgp 0.23 and upstream drag 2.2.0 — plan
 
-**Status: plan only** (2026-12-20, written against develop `bdcc8da5d`).
-Nothing is implemented and nothing was run live. Results go to
+**Status: landed on develop 2026-12-22, not live-tested** (plan of 2026-12-20,
+written against develop `bdcc8da5d`). The user's checks are at the end. Results go to
 `docs/pgp_drag_bump_handoff.md`. Line numbers below are for `bdcc8da5d`; if a
 file moved, find the quoted text.
 
-The user answered both blocking questions on 2026-12-20: land pgp 0.23 now, and accept its pre-release pins (see "Blocking questions for the user"). Implementation waits for the user's go.
+The user answered both blocking questions on 2026-12-20: land pgp 0.23 now, and accept its pre-release pins (see "Blocking questions for the user"). The user gave the go on 2026-12-22.
 
 ## Why
 
@@ -448,6 +448,10 @@ All Rust tests are cross-OS: paths joined per component, no absolute path, no
 spawned program, CRLF kept in a constant.
 
 ## Organisation
+
+Five Opus agents (user, 2026-12-22): the three implementers below, then two
+independent reviewers after B and D (R1: the crypto port and the lock; R2: the
+whole range). Reviewers fix confirmed bugs only.
 
 Three Opus implementers, each in its own worktree that it resets to develop
 (`git reset --hard develop`, then its branch). Small and coupled through the

@@ -29,6 +29,11 @@ Tailscale command.
 
 1. **Install Tailscale on this computer** and sign in. Tabtivity itself only
    ever listens on loopback; Tailscale carries the phone's connection.
+   Where Tailscale is missing, **Install Tailscale** (in the guide and in the
+   setup fold of Settings → Mobile) installs it in a terminal tab: on Linux it
+   runs Tailscale's install script and shows a sign-in link, on macOS it
+   installs Tailscale's package and opens the app (allow its network
+   extension), on Windows it installs through winget. Signing in is up to you.
 2. **Install the Tailscale app on the phone** (or tablet) and sign in to the
    same tailnet.
 3. **Publish Tabtivity privately with Tailscale Serve.** On this computer run
@@ -171,6 +176,16 @@ projects carrying it, tap it again for all of them. The filter is this
 phone's and lasts until you leave Home. Home's search finds a project by a
 tag as well as by its name; start the query with `#` to search tags only.
 
+### Finding a tab
+
+🔍 finds tabs as well: on the start page in every project the phone may open,
+in a project in that project alone, where they stand above the files. Type
+part of the tab's name, or its agent's session id (the first eight characters
+are enough; the id of the conversation the tab is in now works, and so does
+the one it was opened with). Tap a result to open the tab. Only open tabs are
+found, not closed or archived ones. The ids are compared on your computer and
+are never sent to the phone.
+
 ### A new project from the phone
 
 Tap **＋** beside **Projects** on the start page and give the project a name.
@@ -195,6 +210,9 @@ opens that fold for you.
 
 ## Using it
 
+This describes the Classic interface. Under Lantern the same things are spread
+over four sections, Inbox, Projects, Tools and You (see `lantern`).
+
 - At the top of the start page, three tiles count your agent tabs: **Waiting**
   (asking you something or cut off), **Working**, and **Done** (finished, not
   yet opened on this phone). Any tile opens the **Agents** view, every agent
@@ -202,7 +220,8 @@ opens that fold for you.
   then your mail, to-do and calendar alerts (✓ resolves one); **Show all**
   opens the rest in place. Your active projects follow — drag ⠿ to arrange
   them; the button beside **Projects** switches between a list, a grid and
-  boxes. In the header, 🔍 finds any project with Mobile access and ☆ opens
+  boxes. In the header, 🔍 finds any project with Mobile access, and their
+  tabs by name or session id, and ☆ opens
   your Favorites; ‹ or the phone's back comes home. **Desktop** at the bottom
   sends a file to the desktop and manages local models. The phone's own
   settings, and the version of the phone app, are behind ⚙ (**This device**).

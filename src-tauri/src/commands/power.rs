@@ -13,7 +13,8 @@ use starship_battery::State;
 
 #[derive(serde::Serialize)]
 pub struct PowerState {
-    /// True only when every present battery is discharging (i.e. unplugged).
+    /// True when a battery is draining (i.e. unplugged) and none is charging
+    /// or full.
     pub on_battery: bool,
     /// False when the battery manager could not be queried at all.
     pub supported: bool,
@@ -25,16 +26,18 @@ pub struct PowerState {
 /// Decide whether we are running on battery from the states of all present
 /// batteries. Pure so it can be tested without OS battery devices.
 ///
-/// - No batteries (a desktop) → `false` (treated as AC).
 /// - Any battery charging or full → `false` (a charger is attached).
-/// - Otherwise (all discharging/empty/unknown) → `true`.
+/// - Else any battery discharging or empty → `true`.
+/// - Else (no batteries, or only unknown) → `false`. "Unknown" is what a
+///   plugged-in battery held below full reads as: macOS at a charge limit, and
+///   Linux's "Not charging", which the crate does not parse.
 fn classify(states: &[State]) -> bool {
-    if states.is_empty() {
-        return false;
-    }
     !states
         .iter()
         .any(|s| matches!(s, State::Charging | State::Full))
+        && states
+            .iter()
+            .any(|s| matches!(s, State::Discharging | State::Empty))
 }
 
 /// Average state-of-charge across every present battery, or `None` if there
@@ -105,6 +108,18 @@ mod tests {
     fn all_discharging_is_on_battery() {
         assert!(classify(&[State::Discharging]));
         assert!(classify(&[State::Discharging, State::Discharging]));
+    }
+
+    #[test]
+    fn plugged_in_but_not_charging_is_ac() {
+        assert!(!classify(&[State::Unknown]));
+        assert!(!classify(&[State::Unknown, State::Unknown]));
+    }
+
+    #[test]
+    fn a_draining_battery_beside_an_unknown_one_is_on_battery() {
+        assert!(classify(&[State::Unknown, State::Discharging]));
+        assert!(classify(&[State::Empty]));
     }
 
     #[test]

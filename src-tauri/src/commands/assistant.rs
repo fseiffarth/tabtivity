@@ -35,9 +35,14 @@ fn gate(enabled: bool) -> Result<(), String> {
 }
 
 /// The experimental flag, read from `settings.json` (a missing or unreadable
-/// file is the defaults: off).
+/// file is the defaults: off). Never on a server: the assistant is not offered
+/// there (`docs/server.md`), whatever a client asks for.
 fn enabled_now() -> bool {
-    storage::load_settings().unwrap_or_default().assistant_enabled()
+    enabled_for(crate::services::server::is_server(), &storage::load_settings().unwrap_or_default())
+}
+
+fn enabled_for(server: bool, settings: &Settings) -> bool {
+    !server && settings.assistant_enabled()
 }
 
 fn refused(refusal: Refusal) -> String {
@@ -414,6 +419,9 @@ mod tests {
         // An absent settings block is on: the assistant ships switched on.
         assert!(Settings::default().assistant_enabled());
         assert!(!settings_with(r#"{"assistant": false}"#).assistant_enabled());
+        // A server offers none, whatever its user's settings say.
+        assert!(enabled_for(false, &Settings::default()));
+        assert!(!enabled_for(true, &Settings::default()));
     }
 
     #[test]

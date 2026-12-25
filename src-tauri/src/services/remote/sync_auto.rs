@@ -350,7 +350,7 @@ fn event_touches_synced_bytes(mirror: &std::path::Path, paths: &[std::path::Path
         };
         !matches!(
             rel.components().next(),
-            Some(std::path::Component::Normal(first)) if first == ".git" || first.to_str().is_some_and(crate::brand::is_project_dir)
+            Some(std::path::Component::Normal(first)) if crate::services::remote::reserved_names::is_reserved(&first.to_string_lossy())
         )
     })
 }
@@ -1237,6 +1237,8 @@ mod tests {
         // A file merely *named* like the dirs is not inside them.
         assert!(event_touches_synced_bytes(mirror, &[p("/m/mirror/.gitignore")]));
         assert!(event_touches_synced_bytes(mirror, &[p("/m/mirror/sub/.git/config")]));
+        assert!(!event_touches_synced_bytes(mirror, &[p("/m/mirror/.GIT/index")]), "any spelling of it");
+        assert!(event_touches_synced_bytes(mirror, &[p("/m/mirror/.github/ci.yml")]));
         // No paths (a rescan/overflow notice) and a path outside the mirror both
         // err toward running the pass rather than skipping it.
         assert!(event_touches_synced_bytes(mirror, &[]));

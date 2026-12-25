@@ -34,7 +34,12 @@ import { Todo } from "./screens/Todo";
 import { Mail } from "./screens/Mail";
 import { Calendar } from "./screens/Calendar";
 import { DiamondIcon, SECTION_ICON } from "./glyphs";
-import { useTier } from "./useTier";
+import { PHONE_LANDSCAPE_QUERY, useTier } from "./useTier";
+import { useMediaQuery } from "./useMediaQuery";
+import { ActionRail } from "./components/lantern/ActionRail";
+import { NewAgentSheet } from "./components/lantern/NewAgentSheet";
+import { SelectedTab } from "./components/lantern/selectedTab";
+import { requestNewAgent } from "./newAgentRequest";
 import { readFlag, writeFlag } from "./prefs";
 import type { SubagentStep } from "./terminal/subagents";
 import type { MarkupBack } from "./components/OutboxViewer";
@@ -42,6 +47,9 @@ import type { MarkupBack } from "./components/OutboxViewer";
  * fails is exactly when the reader needs to know whether the phone picked up
  * the desktop's current bundle or is booting a stale one out of the cache. */
 import { BUNDLE_VERSION as SPLASH_VERSION } from "./buildInfo";
+import { HOME_PARTS, type HomePart } from "./homeParts";
+import { usePhoneLantern } from "./components/lantern/phoneLantern";
+import { PART_ICON } from "./glyphs";
 import { BackNest, useBackLayer } from "./backStack";
 import { markDoneSeen } from "./seenDone";
 import { ProjectWheel, type ProjectWheelHandle } from "./components/ProjectWheel";
@@ -154,7 +162,7 @@ const ACTIVITY_EVENTS = ["pointerdown", "keydown", "input", "touchstart", "touch
 
 /**
  * The launch curtain, and the same one the desktop app draws while its settings
- * and project reads are in flight (`AppShell`'s `StartupSplash`): the Tabtivity
+ * and project reads are in flight (the desktop's `StartupSplash`): the Tabtivity
  * mark inside two counter-rotating orbit rings. It stood in as a `✦` glyph,
  * which is the one screen a phone reliably sees on every cold open — every cold
  * open asks for the PIN or fingerprint first, and re-authenticates from scratch
@@ -264,6 +272,27 @@ function TabBar({ active, open, hidden }: { active: Tab; open: (tab: Tab) => voi
   </nav>;
 }
 
+const PART_LABEL: Record<HomePart, TranslationKey> = { inbox: "mobile.part.inbox", projects: "mobile.tabs.projects", tools: "mobile.part.tools", you: "mobile.part.you" };
+/** Lantern's bar (`homeParts.ts`): To-do, Calendar and Mail stand under Tools.
+ * `needs` is null while no Home is mounted to count: a badge that can no
+ * longer change would go on calling after the question was answered. */
+function PartBar({ active, open, needs }: { active: HomePart; open: (part: HomePart) => void; needs: number | null }) {
+  const t = useT();
+  return <nav className="mobile-tabbar" aria-label={t("mobile.tabs.sections")}>
+    {HOME_PARTS.map((part) => {
+      const Icon = PART_ICON[part];
+      const count = part === "inbox" ? needs ?? 0 : 0;
+      return <button
+        key={part}
+        className={`mobile-tab${active === part ? " active" : ""}`}
+        aria-current={active === part ? "page" : undefined}
+        aria-label={count > 0 ? t("mobile.part.inboxCount", { count }) : undefined}
+        onClick={() => open(part)}
+      ><span aria-hidden="true"><Icon />{count > 0 && <em className="mobile-tab-badge">{count}</em>}</span>{t(PART_LABEL[part])}</button>;
+    })}
+  </nav>;
+}
+
 export function App() {
   const t = useT();
   const [auth, setAuth] = useState<"loading" | "paired" | "unpaired" | "setup" | "locked" | "unavailable">("loading");
@@ -312,11 +341,20 @@ export function App() {
   const [projectView, setProjectView] = useState<ProjectView>({ kind: "home" });
   /** A tablet in landscape keeps Home's list on the left and the chosen
    * project on the right (`useTier.ts`); only the Projects section does — the
-   * others, the terminal and Tabby stay full-window. The route is the same
+   * others, the terminal and Tabby stay full-window. Lantern's four sections
+   * are all that section, and a chat stands beside their list too (`beside`,
+   * below). The route is the same
    * `projectView`: the list is simply not unmounted by a project being chosen.
    * The project header's sidebar button folds the list away (`splitListHidden`,
    * kept per device): the project then takes the window as on a portrait
    * tablet, and with no project chosen Home stands alone as usual. */
+  const { lantern } = usePhoneLantern();
+  /** Lantern's section while `tab` is `projects` (`homeParts.ts`); an open
+   * project stands in Projects whichever part it was opened from. */
+  const [homePart, setHomePart] = useState<HomePart>("inbox");
+  const [partSeq, setPartSeq] = useState(0);
+  const [needs, setNeeds] = useState(0);
+  const part: HomePart = projectView.kind === "project" ? "projects" : homePart;
   const splitTier = useTier() === "split" && tab === "projects";
   const [splitListHidden, setSplitListHidden] = useState(() => readFlag("splitListHidden"));
   const toggleSplitList = () => {
@@ -326,6 +364,18 @@ export function App() {
   const splitProjects = splitTier && !(splitListHidden && projectView.kind === "project");
   const [terminal, setTerminal] = useState<{ project: string; tab: TabRow; pickModel?: boolean; signIn?: boolean; subagent?: SubagentStep; markupBack?: MarkupBack } | null>(null);
   const [todoCard, setTodoCard] = useState<string | undefined>(undefined);
+  /** Two panes under Lantern: the open chat is the detail beside Home's list. */
+  const beside = lantern && splitTier && terminal !== null && !(splitListHidden && projectView.kind === "project");
+  /** Once the list has stood beside a chat it stays mounted behind it, so a
+   * turn to portrait and back keeps it, its polls and an upload in it. */
+  const [listKept, setListKept] = useState(false);
+  if (beside && !listKept) setListKept(true);
+  else if (listKept && terminal === null) setListKept(false);
+  /** A phone held sideways: the sections take the left edge, Search and New
+   * agent the right one (`lantern-sideways.css`). */
+  const sideways = useMediaQuery(PHONE_LANDSCAPE_QUERY);
+  /** New agent's project picker is up (`NewAgentSheet`). */
+  const [pickingAgent, setPickingAgent] = useState(false);
   /** Home's Tabby FAB was tapped: the assistant scope's id while its one chat
    * comes up (`TabbyOpen`), which then hands over to the Focus chat. */
   const [tabby, setTabby] = useState<string | null>(null);
@@ -376,10 +426,12 @@ export function App() {
   // stale board or a detached terminal.
   const reset = useCallback(() => {
     setTab("projects");
+    setHomePart("inbox");
     setProjectView({ kind: "home" });
     setTerminal(null);
     setTabby(null);
     setTodoCard(undefined);
+    setPickingAgent(false);
   }, []);
   /** Stand where `place` says, from the section's root. */
   const goTo = useCallback((place: RestoredPlace) => {
@@ -720,6 +772,7 @@ export function App() {
   const leftProject = useRef<string | null>(null);
   const leaveProject = () => {
     if (splitProjects && projectView.kind === "project" && getSteering().active) leftProject.current = projectView.id;
+    setHomePart("projects");
     setProjectView({ kind: "home" });
   };
   useEffect(() => {
@@ -736,8 +789,9 @@ export function App() {
     if (terminal) setTerminal(null);
     else if (tabby) setTabby(null);
     else if (tab !== "projects") { setTodoCard(undefined); setTab("projects"); }
-    else leaveProject();
-  }, auth === "paired" && !framedShown && (terminal !== null || tabby !== null || tab !== "projects" || projectView.kind === "project"));
+    else if (projectView.kind === "project") leaveProject();
+    else setHomePart("inbox");
+  }, auth === "paired" && !framedShown && (terminal !== null || tabby !== null || tab !== "projects" || projectView.kind === "project" || (lantern && homePart !== "inbox")));
   const openTerminal = (project: string, next: TabRow, pickModel = false, signIn = false, subagent?: SubagentStep, markupBack?: MarkupBack) => {
     // Only from a list on screen: a switch between tabs inside a terminal (or a
     // Tabby chat opening one) has the terminal's offset, not the list's.
@@ -755,12 +809,25 @@ export function App() {
   // from out here.
   const [reseed, setReseed] = useState(0);
   const openSection = (next: Tab) => {
+    // Beside a chat the sections are full screens: the chat is left.
+    if (beside) setTerminal(null);
     setTodoCard(undefined);
+    if (next === "projects") setHomePart("projects");
     if (next === tab) {
       if (next === "projects") setProjectView({ kind: "home" });
       else setReseed((seed) => seed + 1);
     }
     setTab(next);
+  };
+  /** A tap on Lantern's bar. Tools holds To-do, Calendar and Mail, so from one
+   * of those it leads back to the Tools page. */
+  const openPart = (next: HomePart) => {
+    setTodoCard(undefined);
+    // A chat beside the list stays: the bar changes the list, not the detail.
+    if (tab === "projects" && (projectView.kind === "home" || beside) && homePart === next) setPartSeq((seq) => seq + 1);
+    setTab("projects");
+    setProjectView({ kind: "home" });
+    setHomePart(next);
   };
   /** Home, at its search: the wheel's All projects and steering's `/`. */
   const findProject = () => {
@@ -769,6 +836,7 @@ export function App() {
     setTabby(null);
     setTodoCard(undefined);
     setTab("projects");
+    setHomePart("projects");
     setProjectView({ kind: "home" });
   };
   // Keyboard steering (a Bluetooth keyboard on the phone). Called here, before
@@ -792,7 +860,7 @@ export function App() {
     openSection: (next) => {
       if (hiddenSections.includes(next)) return;
       // Already there: the tab bar would reseed the section, a key should not.
-      if (next === tab && !terminal && !tabby) return;
+      if (next === tab && !terminal && !tabby && !(lantern && next === "projects" && part !== "projects")) return;
       setTerminal(null);
       setTabby(null);
       openSection(next);
@@ -868,10 +936,12 @@ export function App() {
     {floatingSwitch}
   </>;
   // A terminal is the one full-bleed screen: it owns every pixel it can get,
-  // and the tab bar would sit on the keyboard toolbar besides.
+  // and the tab bar would sit on the keyboard toolbar besides. Under Lantern in
+  // two panes it is the detail beside the list instead. Either way it is the
+  // first of the same siblings, so a turn or a resize never remounts it.
   // Each screen nests its sheets above the App's own step back
   // (`backStack.ts`): one opening on arrival registers before the App does.
-  if (terminal) return <><BackNest><Terminal
+  const chat = terminal ? <BackNest><Terminal
     key={terminal.tab.id}
     tab={terminal.tab}
     project={terminal.project}
@@ -884,8 +954,8 @@ export function App() {
     openProject={(id) => { setTerminal(null); setTab("projects"); setProjectView({ kind: "project", id }); }}
     switchProject={openWheel}
     back={() => setTerminal(null)}
-  />{projectWheel}</BackNest><SteeringBar /></>;
-  if (tabby) return <><BackNest><TabbyOpen
+  />{projectWheel}</BackNest> : null;
+  if (tabby && !terminal) return <><BackNest><TabbyOpen
     key={tabby}
     id={tabby}
     ready={(row) => { setTabby(null); openTerminal(tabby, row); }}
@@ -893,23 +963,40 @@ export function App() {
   /></BackNest><SteeringBar /></>;
   const home = <Home
     key="home"
-    selectedId={splitProjects && projectView.kind === "project" ? projectView.id : undefined}
-    open={(id) => setProjectView({ kind: "project", id })}
+    selectedId={beside ? terminal?.project : splitProjects && projectView.kind === "project" ? projectView.id : undefined}
+    open={(id) => { if (beside) setTerminal(null); setProjectView({ kind: "project", id }); }}
     // Straight into the session, leaving the Projects tab on its
     // list: the agents mode is a triage list, and its loop is
     // list → tab → back to the list, not a detour through the
     // project the tab happens to live in.
     openTab={(projectId, row) => openTerminal(projectId, row)}
-    tabby={setTabby}
-    todo={openTodo}
-    mail={() => setTab("mail")}
+    tabby={(id) => { if (beside) setTerminal(null); setTabby(id); }}
+    todo={(card) => { if (beside) setTerminal(null); openTodo(card); }}
+    mail={() => { if (beside) setTerminal(null); setTab("mail"); }}
     calendar={() => openSection("calendar")}
     vpn={vpn}
+    {...(lantern ? { part, onPart: setHomePart, partSeq, onNeeds: setNeeds, hiddenSections, newAgent: sideways ? undefined : () => setPickingAgent(true) } : {})}
   />;
   const project = projectView.kind === "project"
     ? <Project key={`project:${projectView.id}`} id={projectView.id} back={leaveProject} switchProject={openWheel} splitList={splitTier ? { hidden: splitListHidden, toggle: toggleSplitList } : undefined} terminal={(row, opts) => openTerminal(projectView.id, row, opts?.pickModel, opts?.signIn, opts?.subagent, opts?.markupBack)} />
     : null;
-  return <div className={splitProjects ? "tabbed split" : "tabbed"}><BackNest>
+  /** The picked project's screen, which opens its own New agent sheet. */
+  const startAgentIn = (id: string) => {
+    setPickingAgent(false);
+    requestNewAgent(id);
+    setTerminal(null);
+    setTab("projects");
+    setHomePart("projects");
+    setProjectView({ kind: "project", id });
+  };
+  const covered = terminal !== null && !beside;
+  const shellShown = terminal === null || (tab === "projects" && (beside || (lantern && listKept)));
+  const actions = lantern && sideways && tab === "projects" && project === null && terminal === null;
+  const shellClass = `tabbed${splitProjects ? " split" : ""}${beside ? " ln-beside-chat" : ""}${actions ? " ln-actions" : ""}`;
+  /** The right pane with nothing chosen: a project, or under the other
+   * sections a row whose chat would open there. */
+  const emptyChat = lantern && part !== "projects";
+  const shellView = !shellShown ? null : <div className={shellClass} hidden={covered}><SelectedTab.Provider value={beside ? terminal?.tab.id : undefined}><BackNest off={covered}>
     {tab === "todo" ? <Todo key={reseed} card={todoCard} />
       : tab === "mail" ? <Mail key={reseed} />
         : tab === "calendar" ? <Calendar key={reseed} />
@@ -919,20 +1006,30 @@ export function App() {
           // split and instead of it elsewhere; a chosen project is the same
           // element in all of them.
           : <>
-            {splitProjects || project === null ? home : null}
-            {project ?? (splitProjects ? <div key="empty" className="home-empty split-empty" data-steer-pane="detail">
+            {splitProjects || project === null || terminal ? home : null}
+            {terminal ? null : project ?? (splitProjects ? <div key="empty" className="home-empty split-empty" data-steer-pane="detail">
               <span className="home-empty-glyph" aria-hidden="true"><DiamondIcon size="1em" /></span>
-              <strong>{t("mobile.split.emptyTitle")}</strong>
-              <p>{t("mobile.split.emptyHint")}</p>
+              <strong>{t(emptyChat ? "mobile.split.emptyChatTitle" : "mobile.split.emptyTitle")}</strong>
+              <p>{t(emptyChat ? "mobile.split.emptyChatHint" : "mobile.split.emptyHint")}</p>
+              {lantern && isUntested("mobile.twoPanes") && <span className="untested">{t("mobile.newTab.untested")}</span>}
             </div> : null)}
           </>}
-    {projectWheel}
+    {terminal ? null : projectWheel}
     {/* Inside the same nest as the screen, so its back layer wins over the screen's. */}
-    <SteeringConfirm />
-    </BackNest>
-    <TabBar active={tab} open={openSection} hidden={hiddenSections} />
-    <SteeringBar />
+    {!terminal && <SteeringConfirm />}
+    {lantern && pickingAgent && <NewAgentSheet onPick={startAgentIn} onClose={() => setPickingAgent(false)} />}
+    </BackNest></SelectedTab.Provider>
+    {lantern
+      ? <PartBar active={tab === "projects" ? part : "tools"} open={openPart} needs={tab === "projects" && (splitProjects || project === null || terminal) ? needs : null} />
+      : <TabBar active={tab} open={openSection} hidden={hiddenSections} />}
+    {actions && <ActionRail search={() => { requestFind(); setHomePart("projects"); }} newAgent={() => setPickingAgent(true)} />}
+    {!terminal && <SteeringBar />}
     {secretsUntrusted && <SecretsRepinSheet onClose={() => setSecretsUntrusted(false)} />}
     {!secretsUntrusted && secretsNewCode && <SecretsNewCodeSheet onClose={() => setSecretsNewCode(false)} />}
   </div>;
+  return <>
+    {chat}
+    {shellView}
+    {terminal && <SteeringBar />}
+  </>;
 }

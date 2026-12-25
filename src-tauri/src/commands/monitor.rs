@@ -8,7 +8,7 @@
 //! [`crate::sysstat`]; this is just the Tauri surface.
 
 use crate::gpustat::{self, GpuProc, GpuSample};
-use crate::sysstat::{self, SystemSnapshot};
+use crate::sysstat::{self, MemPressure, SystemSnapshot};
 use serde::Serialize;
 
 /// One whole-system sample. `supported` is `false` on every non-Linux target
@@ -99,9 +99,13 @@ pub struct MachineLoadSample {
     /// 1/5/15-minute load average; all zero on Windows, which has none.
     pub load_avg: [f64; 3],
     pub mem_total_bytes: u64,
-    pub mem_used_bytes: u64,
+    /// `None` when the free memory could not be read: never "all of it".
+    pub mem_used_bytes: Option<u64>,
     pub swap_total_bytes: u64,
     pub swap_used_bytes: u64,
+    /// macOS only (see [`MemPressure`]); left out of the JSON elsewhere.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mem_pressure: Option<MemPressure>,
     /// Whole-package CPU temperature, or `None` where no sensor is readable.
     pub cpu_temp_c: Option<f64>,
     /// Hottest DIMM temperature, or `None` — which is the *usual* answer: an
@@ -120,9 +124,10 @@ pub async fn machine_load_snapshot() -> Result<MachineLoadSample, String> {
             num_cores: 0,
             load_avg: [0.0; 3],
             mem_total_bytes: 0,
-            mem_used_bytes: 0,
+            mem_used_bytes: None,
             swap_total_bytes: 0,
             swap_used_bytes: 0,
+            mem_pressure: None,
             cpu_temp_c: None,
             mem_temp_c: None,
         });
@@ -149,9 +154,10 @@ pub async fn machine_load_snapshot() -> Result<MachineLoadSample, String> {
         num_cores: now.num_cores,
         load_avg: now.load_avg,
         mem_total_bytes: now.mem_total_kib * 1024,
-        mem_used_bytes: now.mem_total_kib.saturating_sub(now.mem_available_kib) * 1024,
+        mem_used_bytes: now.mem_available_kib.map(|available| now.mem_total_kib.saturating_sub(available) * 1024),
         swap_total_bytes: now.swap_total_kib * 1024,
         swap_used_bytes: now.swap_total_kib.saturating_sub(now.swap_free_kib) * 1024,
+        mem_pressure: sysstat::memory_pressure(),
         cpu_temp_c: now.cpu_temp_c,
         mem_temp_c: now.mem_temp_c,
     })

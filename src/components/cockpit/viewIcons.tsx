@@ -28,6 +28,11 @@ export const VIEW_LABEL: Record<WindowView, TranslationKey> = {
   root: "rootConsole.view.root",
 };
 
+/** `VIEW_LABEL`, but Lantern calls the Now page the Inbox. */
+export function viewLabelKey(view: WindowView, lantern: boolean): TranslationKey {
+  return lantern && view === "now" ? "cockpit.view.inbox" : VIEW_LABEL[view];
+}
+
 /** A view's icon: the header button's glyph for the apps and system pages. */
 export function ViewIcon({ view, className = "root-view-icon" }: { view: WindowView; className?: string }) {
   switch (view) {

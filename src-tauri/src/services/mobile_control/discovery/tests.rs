@@ -140,13 +140,42 @@ fn mobile_protocol_domains_are_accepted_but_arbitrary_ones_are_not() {
     assert!(!valid_opaque_control_domain("filesystem_path"));
 }
 
+/// Every `.ts`/`.tsx` file of the desktop frontend (`src/`, its tests left
+/// out) that names the command or its wrapper, with its text.
+fn minting_files() -> Vec<(std::path::PathBuf, String)> {
+    let mut files = Vec::new();
+    let mut todo = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("src")];
+    while let Some(dir) = todo.pop() {
+        for entry in fs::read_dir(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
+            let path = entry.expect("dir entry").path();
+            if path.is_dir() {
+                if !path.ends_with("__tests__") {
+                    todo.push(path);
+                }
+            } else if path.extension().is_some_and(|ext| ext == "ts" || ext == "tsx") {
+                let text = fs::read_to_string(&path).expect("source file");
+                if text.contains("\"mobile_opaque_id\"") || text.contains("opaqueId(\"") {
+                    files.push((path, text));
+                }
+            }
+        }
+    }
+    files
+}
+
 /// Every literal domain the desktop bridge mints an opaque id under must be
 /// on the allow list. The bridge swallows the command's error in places
 /// (the ＋ sheet's worktrees, the alert strip), and vitest mocks `invoke`, so
-/// a missing domain otherwise fails silently in production only.
+/// a missing domain otherwise fails silently in production only. The files are
+/// found, not listed, so a mint in a new one is held to the list too; give that
+/// file a `CROSS_READS` row in `scripts/lib/changed.sh`.
 #[test]
 fn every_domain_the_bridge_mints_is_allowed() {
-    let source = include_str!("../../../../../src/components/mobile/MobileBridgeHost.tsx");
+    let files = minting_files();
+    for known in ["MobileBridgeHost.tsx", "localRuntimeChoices.ts"] {
+        assert!(files.iter().any(|(path, _)| path.ends_with(known)), "scan found no mint in {known}");
+    }
+    let source: String = files.iter().map(|(_, text)| text.as_str()).collect::<Vec<_>>().join("\n");
     let mut seen = Vec::new();
     // `invoke("mobile_opaque_id", { domain: "<x>", … })`
     for (at, _) in source.match_indices("\"mobile_opaque_id\"") {
@@ -2672,19 +2701,276 @@ fn cache_retains_last_valid_snapshot_during_partial_write() {
     let mut cache = CatalogCache::default();
     assert!(cache.load(dir.path(), &[7; 32]).is_ok());
     fs::write(dir.path().join("projects.json"), b"[").expect("partial projects");
+    assert!(cache.load(dir.path(), &[7; 32]).is_ok());
     assert!(cache.load_fresh(dir.path(), &[7; 32]).is_ok());
+    assert!(cache.load_reach(dir.path(), &[7; 32]).is_ok());
+    cache.age(CATALOG_TTL);
+    assert!(cache.load(dir.path(), &[7; 32]).is_err(), "no longer than the TTL");
 }
 
 #[test]
-fn repeat_loads_inside_the_ttl_do_not_touch_the_disk() {
+fn repeat_loads_inside_the_ttl_do_not_build_anew() {
     let dir = tempfile::tempdir().expect("state dir");
-    fs::write(dir.path().join("projects.json"), b"[]").expect("projects");
+    let state = dir.path();
+    open_scopes_fixture(state);
     let mut cache = CatalogCache::default();
-    cache.load(dir.path(), &[7; 32]).expect("first load");
-    // Removing the file would fail an uncached load; the TTL must absorb it.
-    fs::remove_file(dir.path().join("projects.json")).expect("remove");
-    assert!(cache.load(dir.path(), &[7; 32]).is_ok());
-    assert!(cache.load_fresh(dir.path(), &[7; 32]).is_ok());
+    let built = cache.load(state, &[7; 32]).expect("first load").projects.len();
+    // Neither the tab that is new since nor the registry that is gone since is
+    // looked for: a build would list the one and fail on the other.
+    label_shell_tab(state, "Renamed");
+    let label = |catalog: &Catalog| catalog.projects.iter().find(|p| p.raw_id == "p-1").expect("p-1").tabs[0].public.label.clone();
+    assert_eq!(label(&cache.load(state, &[7; 32]).expect("unchanged")), "Shell");
+    fs::remove_file(state.join("projects.json")).expect("remove");
+    let kept = cache.load(state, &[7; 32]).expect("the TTL absorbs it");
+    assert_eq!((label(&kept).as_str(), kept.projects.len()), ("Shell", built));
+}
+
+/// Every way an access file cannot be read, by file.
+fn unreadable() -> [(&'static str, Option<&'static str>); 6] {
+    [("projects.json", None), ("projects.json", Some("[")), ("projects.json", Some("")), ("projects.json", Some("{}")), ("boxes.json", Some("[")), ("settings.json", Some("{"))]
+}
+
+fn spoil(state: &Path, file: &str, with: Option<&str>) {
+    match with {
+        Some(text) => fs::write(state.join(file), text).expect("tear"),
+        None => fs::remove_file(state.join(file)).expect("remove"),
+    }
+}
+
+/// The three ways a phone's request or terminal asks the cache.
+type Ask = fn(&mut CatalogCache, &Path) -> Result<Catalog, String>;
+const ASKS: [(&str, Ask); 3] = [
+    ("load", |cache, state| cache.load(state, &[7; 32])),
+    ("fresh", |cache, state| cache.load_fresh(state, &[7; 32])),
+    ("reach", |cache, state| cache.load_reach(state, &[7; 32])),
+];
+
+/// The snapshot from before it stands in until it is `CATALOG_TTL` old, counted
+/// from its build: asking meanwhile, or a phone's own change (`invalidate`),
+/// does not make it last longer. A file that reads again counts at once.
+#[test]
+fn a_registry_that_cannot_be_read_is_an_error_once_the_snapshot_before_it_is_old() {
+    let dir = tempfile::tempdir().expect("state dir");
+    let state = dir.path();
+    let ids = |catalog: Catalog| catalog.projects.into_iter().map(|project| project.raw_id).collect::<Vec<_>>();
+    for (file, with) in unreadable() {
+        open_scopes_fixture(state);
+        let mut cache = CatalogCache::default();
+        let before = ids(cache.load(state, &[7; 32]).expect("built"));
+        assert_eq!(before.len(), 4);
+        let good = fs::read_to_string(state.join(file)).expect("read");
+        spoil(state, file, with);
+        for step in 0..2 {
+            for (how, ask) in ASKS {
+                assert_eq!(ask(&mut cache, state).map(ids), Ok(before.clone()), "{file} {with:?}, {how}: young ({step})");
+            }
+            cache.invalidate();
+            cache.age(CATALOG_TTL / 3);
+        }
+        cache.age(CATALOG_TTL / 3);
+        for _ in 0..2 {
+            for (how, ask) in ASKS {
+                assert!(ask(&mut cache, state).is_err(), "{file} {with:?}, {how}: old");
+            }
+        }
+        let closed = good.replace("\"d1\"", "\"d2\"");
+        fs::write(state.join(file), closed).expect("whole again");
+        let left = ids(cache.load(state, &[7; 32]).expect("readable again").for_device("d1", true));
+        assert!(left.len() < before.len(), "{file}: what it says now, {left:?}");
+    }
+}
+
+/// A file that does read, and says something else, is known to have changed:
+/// the snapshot does not stand in for the one that cannot be read then.
+#[test]
+fn a_change_that_can_be_read_is_not_hidden_by_a_file_that_cannot() {
+    let dir = tempfile::tempdir().expect("state dir");
+    let state = dir.path();
+    open_scopes_fixture(state);
+    let mut cache = CatalogCache::default();
+    assert!(cache.load(state, &[7; 32]).is_ok());
+    let registry = state.join("projects.json");
+    let text = fs::read_to_string(&registry).expect("read").replace("\"d1\"", "\"d2\"");
+    fs::write(&registry, text).expect("off the list");
+    spoil(state, "settings.json", Some("{"));
+    for (how, ask) in ASKS {
+        assert!(ask(&mut cache, state).is_err(), "{how}");
+    }
+}
+
+/// With nothing good before it, a registry that cannot be read is an error at
+/// once, and what failed is not kept: it is an error again, and the build after
+/// it is the first snapshot.
+#[test]
+fn a_first_load_that_cannot_read_the_registry_is_an_error_and_is_not_kept() {
+    let dir = tempfile::tempdir().expect("state dir");
+    let state = dir.path();
+    for (file, with) in unreadable() {
+        open_scopes_fixture(state);
+        let good = fs::read_to_string(state.join(file)).expect("read");
+        spoil(state, file, with);
+        let mut cache = CatalogCache::default();
+        for (how, ask) in ASKS.into_iter().chain(ASKS) {
+            assert!(ask(&mut cache, state).is_err(), "{file} {with:?}, {how}");
+        }
+        assert!(cache.last_valid.is_none() && cache.stamp.is_none(), "{file} {with:?}: nothing kept");
+        fs::write(state.join(file), good).expect("whole again");
+        assert_eq!(reached_by_d1(&mut cache, state).len(), 4, "{file}: first build");
+    }
+}
+
+/// A state dir with one open project, one open box, root and the assistant,
+/// each open to the phone `d1`, and a shell tab in the project.
+fn open_scopes_fixture(state: &Path) {
+    let folder = |name: &str| {
+        let folder = state.join(name);
+        fs::create_dir_all(&folder).expect("folder");
+        folder.to_string_lossy().into_owned()
+    };
+    let access = crate::brand::MOBILE_ACCESS_KEY;
+    let devices = crate::brand::MOBILE_DEVICES_KEY;
+    let write = |name: &str, value: serde_json::Value| fs::write(state.join(name), value.to_string()).expect(name);
+    write("projects.json", serde_json::json!([{ "id": "p-1", "name": "P", "status": "active", "directory": folder("p"), access: true, devices: ["d1"] }]));
+    write("boxes.json", serde_json::json!([{ "id": "b-1", "name": "B", "folder": folder("b"), access: true, devices: ["d1"] }]));
+    write("settings.json", serde_json::json!({
+        "root_mcp": false,
+        crate::brand::MOBILE_HOST_KEY: { "root_access": true, "root_devices": ["d1"], "assistant_devices": ["d1"], "shell_tabs": true },
+    }));
+    label_shell_tab(state, "Shell");
+}
+
+/// Rewrite `p-1`'s session file: one shell tab, called `label`.
+fn label_shell_tab(state: &Path, label: &str) {
+    let sessions = state.join("sessions").join("p-1");
+    fs::create_dir_all(&sessions).expect("session dir");
+    let tab = serde_json::json!({
+        "label": label, "cmd": "bash", "cwd": state.join("p").to_string_lossy(), "kind": "shell",
+        "tmuxSession": concat!(crate::app_slug!(), "-p-1--shell-123456789"),
+    });
+    fs::write(sessions.join("terminals.json"), serde_json::json!({ "tabLayout": [tab] }).to_string()).expect("write session");
+}
+
+/// The raw scope ids `d1` reaches in what the cache answers now.
+fn reached_by_d1(cache: &mut CatalogCache, state: &Path) -> Vec<String> {
+    let catalog = cache.load(state, &[7; 32]).expect("load").for_device("d1", true);
+    catalog.projects.into_iter().map(|project| project.raw_id).collect()
+}
+
+/// Every file that decides what a phone reaches is looked at on each read of
+/// the cache: a scope closed, a phone taken off a list, in any of them, counts
+/// at once, and so does putting it back.
+#[test]
+fn a_change_in_any_access_file_is_seen_inside_the_ttl() {
+    let dir = tempfile::tempdir().expect("state dir");
+    let state = dir.path();
+    open_scopes_fixture(state);
+    let mut cache = CatalogCache::default();
+    let all = ["root", "assistant", "p-1", "box:b-1"];
+    assert_eq!(reached_by_d1(&mut cache, state), all);
+
+    let access = format!("\"{}\":true", crate::brand::MOBILE_ACCESS_KEY);
+    let off = access.replace("true", "false");
+    for (file, from, to, lost) in [
+        ("projects.json", access.as_str(), off.as_str(), "p-1"),
+        ("projects.json", "\"d1\"", "\"d2\"", "p-1"),
+        ("boxes.json", access.as_str(), off.as_str(), "box:b-1"),
+        ("boxes.json", "\"d1\"", "\"d2\"", "box:b-1"),
+        ("settings.json", "\"root_access\":true", "\"root_access\":false", "root"),
+        ("settings.json", "\"root_devices\":[\"d1\"]", "\"root_devices\":[]", "root"),
+        ("settings.json", "\"assistant_devices\":[\"d1\"]", "\"assistant_devices\":[]", "assistant"),
+    ] {
+        let path = state.join(file);
+        let before = fs::read_to_string(&path).expect("read");
+        assert_eq!(before.matches(from).count(), 1, "{file}: {from}");
+        fs::write(&path, before.replace(from, to)).expect("write");
+        let left: Vec<&str> = all.into_iter().filter(|id| *id != lost).collect();
+        assert_eq!(reached_by_d1(&mut cache, state), left, "{file}: {to}");
+        fs::write(&path, before).expect("restore");
+        assert_eq!(reached_by_d1(&mut cache, state), all, "{file}: back");
+    }
+
+    // The host-wide shell switch too.
+    let shells = |cache: &mut CatalogCache| cache.load(state, &[7; 32]).expect("load").projects.iter().map(|p| p.tabs.len()).sum::<usize>();
+    assert_eq!(shells(&mut cache), 1);
+    let settings = fs::read_to_string(state.join("settings.json")).expect("read");
+    fs::write(state.join("settings.json"), settings.replace("\"shell_tabs\":true", "\"shell_tabs\":false")).expect("write");
+    assert_eq!(shells(&mut cache), 0);
+
+    // A file that is gone closes what it opened (both are optional).
+    fs::remove_file(state.join("boxes.json")).expect("remove");
+    fs::remove_file(state.join("settings.json")).expect("remove");
+    assert_eq!(reached_by_d1(&mut cache, state), ["p-1"]);
+}
+
+/// A write a file's length and time do not show is seen all the same: the list
+/// is changed in place, to another phone's id of the same length, and the file
+/// is given back the time it had, as two writes in one tick of a coarse clock
+/// leave it.
+#[test]
+fn a_change_within_one_tick_of_the_files_clock_is_seen() {
+    let dir = tempfile::tempdir().expect("state dir");
+    let state = dir.path();
+    open_scopes_fixture(state);
+    let mut cache = CatalogCache::default();
+    assert!(reached_by_d1(&mut cache, state).contains(&"p-1".to_string()));
+
+    let path = state.join("projects.json");
+    let facts = || fs::metadata(&path).map(|meta| (meta.len(), meta.modified().expect("mtime"))).expect("metadata");
+    let before = facts();
+    let text = fs::read_to_string(&path).expect("read").replace("\"d1\"", "\"d2\"");
+    fs::write(&path, text).expect("write");
+    fs::OpenOptions::new().write(true).open(&path).and_then(|file| file.set_modified(before.1)).expect("set the time back");
+    assert_eq!(facts(), before, "length and time say nothing changed");
+    assert!(!reached_by_d1(&mut cache, state).contains(&"p-1".to_string()));
+}
+
+/// A poll does not rebuild: while the access files read the same (a rewrite
+/// with the same words included), the snapshot is the one built before, which
+/// the session file's new label is not in yet.
+#[test]
+fn the_snapshot_is_reused_while_the_access_files_read_the_same() {
+    let dir = tempfile::tempdir().expect("state dir");
+    let state = dir.path();
+    open_scopes_fixture(state);
+    let mut cache = CatalogCache::default();
+    let label = |cache: &mut CatalogCache| {
+        let catalog = cache.load(state, &[7; 32]).expect("load");
+        catalog.projects.iter().find(|p| p.raw_id == "p-1").expect("p-1").tabs[0].public.label.clone()
+    };
+    assert_eq!(label(&mut cache), "Shell");
+    label_shell_tab(state, "Renamed");
+    for _ in 0..3 {
+        assert_eq!(label(&mut cache), "Shell", "reused");
+    }
+    let registry = state.join("projects.json");
+    let same = fs::read(&registry).expect("read");
+    fs::write(&registry, &same).expect("same words");
+    assert_eq!(label(&mut cache), "Shell", "a rewrite that changes nothing");
+    fs::write(&registry, [same.as_slice(), b"\n"].concat()).expect("other bytes");
+    assert_eq!(label(&mut cache), "Renamed", "built anew");
+}
+
+/// What an open terminal asks every second is about reach alone: past the TTL
+/// it is answered off the snapshot there is, without a build, and still sees
+/// any access file change.
+#[test]
+fn a_reach_look_builds_only_when_an_access_file_changed() {
+    let dir = tempfile::tempdir().expect("state dir");
+    let state = dir.path();
+    open_scopes_fixture(state);
+    let mut cache = CatalogCache::default();
+    let label = |catalog: Catalog| catalog.projects.iter().find(|p| p.raw_id == "p-1").map(|p| p.tabs[0].public.label.clone());
+    assert_eq!(label(cache.load_reach(state, &[7; 32]).expect("the first builds")).as_deref(), Some("Shell"));
+    label_shell_tab(state, "Renamed");
+    cache.invalidate();
+    assert_eq!(label(cache.load_reach(state, &[7; 32]).expect("look")).as_deref(), Some("Shell"), "no build");
+
+    let registry = fs::read_to_string(state.join("projects.json")).expect("read");
+    let off = registry.replace(&format!("\"{}\":true", crate::brand::MOBILE_ACCESS_KEY), &format!("\"{}\":false", crate::brand::MOBILE_ACCESS_KEY));
+    fs::write(state.join("projects.json"), off).expect("off");
+    assert_eq!(label(cache.load_reach(state, &[7; 32]).expect("look")), None);
+    fs::write(state.join("projects.json"), registry).expect("on");
+    assert_eq!(label(cache.load_reach(state, &[7; 32]).expect("look")).as_deref(), Some("Renamed"), "built anew");
 }
 
 /// The phone names an agent tab by its first prompt while the tab still holds

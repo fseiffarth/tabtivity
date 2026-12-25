@@ -189,7 +189,7 @@ pub struct Target {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tunnel {
     pub runtime_id: String,
-    pub socket: Option<std::path::PathBuf>,
+    pub socket: Option<crate::services::port_forward::BoundSocket>,
 }
 
 /// One answer: its status code and its body (chunked framing removed).
@@ -522,19 +522,31 @@ impl Wire for Conn {
 /// Open the connection for `target`: TCP to `addr` within [`CONNECT_TIMEOUT`],
 /// its server end judged ([`connect_target`]: [`NOT_RUNNING`] or a
 /// [`LISTENER_REFUSED`] sentence), or for a [`Tunnel`] its forward's socket.
-/// A tunnel with no socket, a socket that does not accept, and any tunnel on a
-/// system without Unix sockets are [`TUNNEL_DOWN`]: nothing is dialled then,
-/// and there is no fallback to `addr`.
+/// A tunnel with no socket, a socket that does not accept or is no longer the
+/// one ssh bound (checked before and after connecting; its forward is closed),
+/// and any tunnel on a system without Unix sockets are [`TUNNEL_DOWN`]:
+/// nothing is sent then, and there is no fallback to `addr`.
 pub fn dial(target: &Target) -> Result<Conn, String> {
     let Some(tunnel) = &target.tunnel else {
         return Ok(Conn { io: Io::Tcp(connect_target(target)?), key_of: None, started_key: target.runtime_key.clone() });
     };
-    let Some(socket) = tunnel.socket.as_deref() else {
+    let Some(socket) = tunnel.socket.as_ref() else {
         return Err(format!("{TUNNEL_DOWN}: no forward to the machine is open"));
     };
     #[cfg(unix)]
     {
-        let stream = std::os::unix::net::UnixStream::connect(socket).map_err(|_| format!("{TUNNEL_DOWN}: the forward does not accept"))?;
+        let swapped = || {
+            crate::services::port_forward::close_runtime(&tunnel.runtime_id);
+            format!("{TUNNEL_DOWN}: the forward's socket was replaced, so it was closed")
+        };
+        if !socket.intact() {
+            return Err(swapped());
+        }
+        let stream = std::os::unix::net::UnixStream::connect(socket.path()).map_err(|_| format!("{TUNNEL_DOWN}: the forward does not accept"))?;
+        // Again, before the caller writes the request and the key.
+        if !socket.intact() {
+            return Err(swapped());
+        }
         Ok(Conn { io: Io::Unix(stream), key_of: Some(tunnel.runtime_id.clone()), started_key: None })
     }
     #[cfg(not(unix))]

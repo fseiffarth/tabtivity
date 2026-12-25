@@ -27,6 +27,7 @@ import { stepKind } from "../../../mobile-web/src/terminal/workSteps";
 import { chatMoment, chatTime } from "../../../mobile-web/src/terminal/chatTimes";
 import { shellRowsOf } from "../../../mobile-web/src/terminal/shellGroups";
 import { filterShellActGroups, shellActGroupsOf, shellActsOf, type ShellAct, type ShellActGroup, type ShellActKind, type ShellActRow } from "../../../mobile-web/src/terminal/shellTrace";
+import { isServerClient } from "../../lib/transport/linkState";
 
 /** How a file came into the conversation, the phone's Files groups
  * (`SentFilesIndex`) without its Changed one (that is the Diffs tab): the
@@ -671,10 +672,10 @@ function ViewlessFile({ entry, projectId }: { entry: FileEntry; projectId: strin
           onClick={() => { setError(null); void useWindowsStore.getState().openFile(entry.path, undefined, projectId, "reader_files").catch(fail(entry.path)); }}>
           {t("terminal.readerFiles.openOutside")}
         </button>
-        <button type="button" className="terminal-reader-earlier"
+        {!isServerClient() && <button type="button" className="terminal-reader-earlier"
           onClick={() => { setError(null); void invoke("open_in_file_manager", { path: folder }).catch(fail(folder)); }}>
           {t("terminal.readerFiles.showFolder")}
-        </button>
+        </button>}
       </div>
       {error && <small role="alert">{error}</small>}
     </div>

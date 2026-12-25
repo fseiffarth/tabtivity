@@ -66,7 +66,16 @@ Right-click a file or folder in the remote tree:
 The view header has **Auto-sync all** and **Large folders…** (a census that
 lets you exclude big trees). Auto-syncing a folder that would pull more than
 200 files or 100 MB asks first. Every manual transfer shows a confirmation with
-direction, file count, size and which files would be overwritten.
+direction, file count, size and which files would be overwritten. On a pull, a
+local file never synced before that is over 1 MB and as big as the host's is
+listed as not compared: it may be identical or not. A push says
+how many files changed on the host and will be left alone: pushing from the file
+tree then asks about each one, the other buttons skip them and say how many.
+When you answer **Keep local** or **Take host**, the copy about to be replaced is
+looked at once more: if it changed since the push, the file is left as it is and
+counted as skipped, and one that cannot be checked is not touched. The copy you
+chose is taken as it is by then, so a log that keeps growing on the host can be
+taken.
 Transfers run a few files at a time, so a big folder moves faster than one file
 after another; progress and results still list the files in order.
 
@@ -82,6 +91,31 @@ them before relying on it.
 **Take the newer copy for all** (a button on the **± diverged** list) settles every
 diverged file in one go: the remote copy where the host is newer, the local one
 where the mirror is; a file deleted on one side is skipped.
+
+**Delete for all** (the bin above the **± diverged** list) finishes every
+one-sided deletion: a file you deleted locally goes from the host too, and one
+deleted on the host goes from the mirror. It asks once, before anything is
+deleted, and names the files on each side; **Cancel** deletes nothing.
+
+**Files that change while you decide.** After you confirm one of these buttons,
+**Host** or **Local**, or one file's own arrow or bin, the files are checked once
+more. A file whose copy about to be replaced or deleted changed since the list was
+read is left as it is and counted as skipped; look at its row and decide again. The
+copy you chose is taken as it is by then, so **Host** works on a log that a job
+keeps writing. A deletion needs both sides as they were. If the host cannot be
+checked, nothing is transferred or deleted, and the list says so.
+
+**Files only on the host.** **Find remote-only files** (the magnifier in the
+**± diverged** list) scans the host once and lists the files the local mirror has
+never had, to download or delete. After you confirm, the host is scanned once
+more, and the list then shows the host as it is now. A download takes each file
+as it is by then, so a log that is still being written comes down too (one over
+64 MB only if it does not grow while it is copied); a file that vanished or
+reached the mirror since is left as it is and counted as skipped. A
+delete also skips every file that changed since the list was read, so a log that
+is still being written can only be deleted once it is quiet. If the scan fails,
+nothing is downloaded or deleted. On a host tagged HPC the second scan asks
+again, like the first.
 
 **Which side is newer.** The merge viewer for a diverged file shows each side's
 modification time (or, for a tracked change, its commit or save time) and marks

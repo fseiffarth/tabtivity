@@ -748,10 +748,11 @@ export function modifierLabel(): string {
 /** Prose that names the primary modifier the way Linux and Windows print it
  *  ("Ctrl+click", German "Strg+C"), shown as a Mac user presses it (2442x):
  *  on macOS each standalone "Ctrl"/"Strg" becomes "⌘", the key `chordMatches`
- *  takes for it there. Unchanged elsewhere. For fixed copy that cannot go
+ *  takes for it there, and "F11" (Show Desktop on a Mac) becomes "⌃⌘F", its
+ *  fullscreen chord. Unchanged elsewhere. For fixed copy that cannot go
  *  through `chordLabel`; a rebindable chord should use `useChordHint`. */
 export function forPlatformKeys(text: string, mac: boolean = IS_MAC): string {
-  return mac ? text.replace(/\b(?:Ctrl|Strg)\b/g, "⌘") : text;
+  return mac ? text.replace(/\b(?:Ctrl|Strg)\b/g, "⌘").replace(/\bF11\b/g, "⌃⌘F") : text;
 }
 
 /** The default project-cycle chords as prose names them ({cycle} /

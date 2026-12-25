@@ -17,13 +17,13 @@ const ENCODER = new TextEncoder();
  * dialog stays up after the answer (the next of several questions).
  * `canWrite` lets a caller recheck the target before each paced press.
  */
-export async function typePaneKeys(ptyId: string, keys: string[], stillAsking?: () => boolean | null, canWrite?: (key: string) => boolean): Promise<void> {
+export async function typePaneKeys(ptyId: string, keys: string[], stillAsking?: () => boolean | null, canWrite?: (key: string) => boolean, from: "desktop" | "phone" = "desktop"): Promise<void> {
   if (keys.length > 0) await leavePtyCopyMode(ptyId);
   for (let index = 0; index < keys.length; index += 1) {
     if (canWrite && !canWrite(keys[index])) throw new Error("The terminal picker changed before the answer was sent");
     const bytes = ENCODER.encode(keys[index]);
     noteUserInput(ptyId, isInterruptInput(keys[index]), { navigate: isDialogNavigationInput(keys[index]), stillAsking });
-    noteInputFrom(ptyId, "desktop");
+    noteInputFrom(ptyId, from);
     await writePtyInput(ptyId, bytes);
     if (index + 1 < keys.length) {
       // Claude drops the keys right behind a stash (`STASH_SETTLE_MS`).

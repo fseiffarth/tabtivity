@@ -369,7 +369,7 @@ also hides a question older than 24 h by the host stamp. Milestones are history
 and survive grant and reopen; a closed tab takes both with it.
 
 **Dismissal (decision 20).** `cockpit_attention_dismiss(scope, tabId,
-attentionId)` (async over a blocking body, class `client`, row in
+attentionId)` (async over a blocking body, class `core`, row in
 `services::command_class`, `commandClasses.ts` regenerated) calls
 `cockpit_meta::dismiss_in`: under the `edit_in` lock it sets `dismissed` only if
 the stored attention id equals the one the window drew, and bumps the revision;

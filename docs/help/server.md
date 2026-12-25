@@ -37,10 +37,15 @@ The full walk-through, with every command, is in the project's
    prints a one-time **pairing code** (`name:12345678`); `invite <name>` makes
    another for a new device.
 6. `cli-install claude` (and others) installs the agent CLIs once for
-   everybody.
+   everybody; the same command updates one, and `cli-remove` removes it.
 
 Updating is installing the newer `.deb`; it restarts every server service,
-and agents keep running in tmux. To try it out, `scripts/server-vm.sh` in a
+and agents keep running in tmux. An administrator who is signed in is told
+about newer releases: once a day their session looks for a newer server
+package, agent CLI and Ollama (a card in the corner and the badges under
+Models & agents; other users' sessions ask nothing). Nothing is downloaded from
+the browser: **Settings → Updates** only says what is new, and you install the
+server package with `apt`, a CLI with `tabtivity-admin-helper cli-install`. To try it out, `scripts/server-vm.sh` in a
 source checkout builds a test server in a virtual machine in one command.
 
 ## Using it
@@ -53,6 +58,40 @@ source checkout builds a test server in a virtual machine in one command.
 - In the browser, "this computer" means the server: a file picker shows the
   server's files. A few actions need the computer you sit at (for example
   parking its windows); the browser says so instead of running them.
+- The browser is one window and one screen. **Present** a PDF or a slide deck
+  full screen in the page (the screen is kept awake; there is no separate
+  audience window), tabs stay docked instead of popping out, and printing goes
+  through the browser's own print dialog.
+- Pasting a picture into a terminal or chat takes it from your browser's
+  clipboard. Session exports and files in the global inbox download to the
+  device you are on; a project export stays on the server.
+- Controls that only make sense on the computer running the app (showing a
+  folder in its file manager, forwarding a port, dictation, local-models-only
+  privacy) are not shown.
+
+## Agent messages, print requests and notes
+
+Your agent tabs on the server get the same Tabtivity tools as on a desktop
+(**Settings → Agents → Tabtivity tools**), and the browser is where you see and
+answer them:
+
+- **Tab messages** (`agent-clis`): the cockpit's Messages fold and a project's
+  Board, Deliver, your own posts, Stop, the idle wake and helper requests.
+  Everything stays inside your own account. With several browser pages open a
+  notice is still typed once. With no page open, messages wait and are read by
+  the agents as usual, but nothing wakes an idle tab. An approved helper runs
+  on the server itself: it goes on with every page closed, its answer reaches
+  the tab that asked, and any page can open its screen. It ends with **End**,
+  with that tab, or when your server process restarts.
+- **Print requests**: **Review** shows the PDF the agent named; **Approve &
+  print** opens your browser's print dialog, so it prints on the computer you
+  sit at, not on the server. Pages are printed as images, and two-sided is
+  chosen in that dialog. A request waits up to 24 hours.
+- **Cockpit notes**: a listed result opens on click, and **Dismiss** removes
+  an agent's question.
+
+The chat assistant is not offered on a server, and the phone shows the Board
+read-only.
 
 ## Signing in with your organisation's account
 
@@ -62,6 +101,20 @@ example a university's single sign-on), the pairing page shows **Sign in with
 to an account, and pairs the browser or phone like an invite code would. The
 administrator sets it up with `oidc-set` and links people with `user-oidc NAME
 --sub <their id>`.
+
+## The phone app on a server
+
+On a server your own daemon answers the phone app: there is no window to keep
+open. Alerts, mail, calendar and to-do work as they do with a computer, with
+the same three mail switches, and a section the administrator switched off is
+not shown. From the phone you can archive and restore tabs, resume an earlier
+chat of a tab, move a Claude or Codex tab between a project's worktrees, start
+an agent in a worktree and open a CLI's sign-in tab. Reminders also reach you
+when an agent asks something or finishes while no phone is looking at its tab.
+
+Not offered there: the assistant, the presenter clicker, the Diverged list,
+moving a tab to another machine, and starting a tab with a local model, a
+start mode or a stored API key.
 
 ## The desktop app as a client
 
@@ -90,6 +143,13 @@ once, stored nowhere) — do this from the phone app or a browser you paired.
 - Agents in sandboxed tabs cannot read the key. Your own shell tabs, an SSH
   login as you and project scripts you allowed can — by design; the key
   protects your data at rest. The server's root can read a running service.
+
+## Copilot completion on a server
+
+Copilot sends the text of the file you edit to GitHub. Each user allows it per
+project, as on a desktop. The administrator can switch it off for everyone:
+**Settings → Server → Copilot code completion**. A running completion then
+stops, and the editor says why.
 
 ## Project containers on a server
 

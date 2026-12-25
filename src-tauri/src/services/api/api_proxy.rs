@@ -718,7 +718,7 @@ impl ProxyState {
 }
 
 fn client(https_only: bool) -> Result<reqwest::Client, String> {
-    crate::services::mail_engine::install_crypto_provider();
+    crate::services::crypto_provider::install_crypto_provider();
     client_builder(https_only).build().map_err(|e| format!("API proxy: {e}"))
 }
 

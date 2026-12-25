@@ -1,8 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 
 import { useModalFocus } from "../../hooks/useModalFocus";
-import { useT } from "../../lib/i18n";
+import { useT, type TranslationKey } from "../../lib/i18n";
+import { replacedFiles } from "../../lib/remote/divergedRows";
 import { fmtSize } from "../../lib/viewers/fileUtils";
 import { useProjectsStore } from "../../stores/projects";
 import { useSyncConfirmStore, type SyncTransferPreview } from "../../stores/remote/syncConfirm";
@@ -144,54 +145,79 @@ export function SyncConfirmDialog() {
   // a first push, a folder the host doesn't have — "will be written over the
   // host's copy" names a loss that cannot happen, and a warning that cries wolf
   // on the safe case is how the same warning stops being read on the lossy one.
-  const replaces = !preview || !preview.exact || preview.overwrites > 0;
+  // A file the host blocks is left alone, so it replaces nothing either.
+  const replaces = !preview || !preview.exact || replacedFiles(preview, pending.newFiles).most > 0;
+  // Every file is blocked: nothing is copied, and the counts below say why. Only an
+  // exact preview knows it: a host stat that failed counts as a conflict too.
+  const allBlocked = !!preview && preview.exact && preview.conflicts > 0 && preview.conflicts >= preview.files;
 
   // Propagating a one-sided deletion: no transfer preview applies — the question
   // is one named copy, and the load-bearing sentence is that it is the file's
   // LAST copy on either side (the other side is already gone).
-  if (deleteSide) {
+  if (deleteSide || pending.deletes) {
     const host = deleteSide === "host";
+    // The batches to name: one side's list, or both sides' in one ask.
+    const batches = pending.deletes
+      ? (["host", "local"] as const).map((side) => ({ side, files: pending.deletes![side] }))
+      : relPaths && deleteSide
+        ? [{ side: deleteSide, files: relPaths }]
+        : null;
     return (
       <div className="modal-backdrop" onMouseDown={cancel}>
         <div ref={modalRef} tabIndex={-1} role="dialog" aria-modal="true" className="file-delete-dialog" onMouseDown={(e) => e.stopPropagation()}>
           <h2>
             {t(
-              pending.hostOnly
-                ? "syncConfirm.deleteHostOnlyTitle"
-                : host
-                  ? "syncConfirm.deleteHostTitle"
-                  : "syncConfirm.deleteLocalTitle",
+              pending.deletes
+                ? "syncConfirm.deleteBothTitle"
+                : pending.hostOnly
+                  ? "syncConfirm.deleteHostOnlyTitle"
+                  : host
+                    ? "syncConfirm.deleteHostTitle"
+                    : "syncConfirm.deleteLocalTitle",
             )}{" "}
             <UntestedTag id="syncConfirmDialog.1" />
           </h2>
-          <p>
-            {pending.hostOnly
-              ? relPaths
-                ? t("syncConfirm.deleteHostOnlySelectedBody", { count: relPaths.length })
-                : t("syncConfirm.deleteHostOnlyBody", { name: label })
-              : relPaths
-                ? t(host ? "syncConfirm.deleteHostSelectedBody" : "syncConfirm.deleteLocalSelectedBody", {
-                    count: relPaths.length,
-                  })
-                : t(host ? "syncConfirm.deleteHostBody" : "syncConfirm.deleteLocalBody", {
-                    name: label,
-                  })}
-          </p>
-          {relPaths ? (
-            <div className="sync-confirm-loss">
-              <ul>
-                {relPaths.slice(0, 20).map((rel) => (
-                  <li key={rel}>{rel}</li>
-                ))}
-              </ul>
-              {relPaths.length > 20 && (
-                <span className="sync-confirm-note">
-                  {t("syncConfirm.andMore", { count: (relPaths.length - 20).toLocaleString() })}
-                </span>
-              )}
-            </div>
+          {batches ? (
+            batches.map(({ side, files }) => (
+              <Fragment key={side}>
+                <p>
+                  {t(
+                    pending.hostOnly
+                      ? "syncConfirm.deleteHostOnlySelectedBody"
+                      : side === "host"
+                        ? "syncConfirm.deleteHostSelectedBody"
+                        : "syncConfirm.deleteLocalSelectedBody",
+                    { count: files.length },
+                  )}
+                </p>
+                <div className="sync-confirm-loss">
+                  <ul>
+                    {files.slice(0, 20).map((rel) => (
+                      <li key={rel}>{rel}</li>
+                    ))}
+                  </ul>
+                  {files.length > 20 && (
+                    <span className="sync-confirm-note">
+                      {t("syncConfirm.andMore", { count: (files.length - 20).toLocaleString() })}
+                    </span>
+                  )}
+                </div>
+              </Fragment>
+            ))
           ) : (
-            <div className="file-delete-path">{relPath}</div>
+            <>
+              <p>
+                {t(
+                  pending.hostOnly
+                    ? "syncConfirm.deleteHostOnlyBody"
+                    : host
+                      ? "syncConfirm.deleteHostBody"
+                      : "syncConfirm.deleteLocalBody",
+                  { name: label },
+                )}
+              </p>
+              <div className="file-delete-path">{relPath}</div>
+            </>
           )}
           {loading && <p className="sync-confirm-note">{t("syncConfirm.checking")}</p>}
           {error && <p className="sync-confirm-note">{t("syncConfirm.previewFailed", { error })}</p>}
@@ -285,7 +311,7 @@ export function SyncConfirmDialog() {
         </h2>
         {/* A settled "nothing moves" has no headline to give: "will be copied to
             the host" above "No loose files will transfer" contradicts itself. */}
-        {!empty && (
+        {!empty && !allBlocked && (
           <p>
             {t(BODY_KEYS[pull ? "pull" : "push"][replaces ? "over" : "new"][scope], {
               name: label,
@@ -302,7 +328,7 @@ export function SyncConfirmDialog() {
 
         {loading && <p className="sync-confirm-note">{t("syncConfirm.checking")}</p>}
         {error && <p className="sync-confirm-note">{t("syncConfirm.previewFailed", { error })}</p>}
-        {preview && <PreviewFacts preview={preview} pull={pull} />}
+        {preview && <PreviewFacts preview={preview} pull={pull} asksPerFile={pending.asksPerFile} newFiles={pending.newFiles} />}
         {force && <p className="sync-confirm-note">{t("syncConfirm.forceNote")}</p>}
         {gitError && (
           <p className="sync-confirm-note">{gitError}</p>
@@ -348,8 +374,14 @@ export function SyncConfirmDialog() {
 
 /** What one priced direction would do: how much moves, how much lands on top of
  *  something, and by name the files whose content it ends. */
-function PreviewFacts({ preview, pull }: { preview: SyncTransferPreview; pull: boolean }) {
+function PreviewFacts({ preview, pull, asksPerFile, newFiles }: {
+  preview: SyncTransferPreview;
+  pull: boolean;
+  asksPerFile?: boolean;
+  newFiles?: boolean;
+}) {
   const t = useT();
+  const replaced = replacedFiles(preview, newFiles);
   const empty = preview.files === 0;
   return (
     <>
@@ -369,17 +401,21 @@ function PreviewFacts({ preview, pull }: { preview: SyncTransferPreview; pull: b
       {!preview.exact && !empty && (
         <p className="sync-confirm-note">{t("syncConfirm.notInspected")}</p>
       )}
-      {preview.exact && preview.overwrites > 0 && (
+      {preview.exact && replaced.most > 0 && (
         <p className="sync-confirm-note">
           {t(
-            pull ? "syncConfirm.overwritesLocal" : "syncConfirm.overwritesHost",
-            { count: preview.overwrites.toLocaleString() },
+            pull
+              ? "syncConfirm.overwritesLocal"
+              : replaced.sure < replaced.most
+                ? "syncConfirm.overwritesHostUpTo"
+                : "syncConfirm.overwritesHost",
+            { count: replaced.most.toLocaleString() },
           )}
         </p>
       )}
-      {preview.conflicts > 0 && (
+      {preview.exact && preview.conflicts > 0 && (
         <p className="sync-confirm-note">
-          {t("syncConfirm.blockedConflicts", {
+          {t(asksPerFile ? "syncConfirm.blockedConflicts" : "syncConfirm.blockedSkipped", {
             count: preview.conflicts.toLocaleString(),
           })}
         </p>
@@ -391,32 +427,41 @@ function PreviewFacts({ preview, pull }: { preview: SyncTransferPreview; pull: b
           })}
         </p>
       )}
-      {preview.destructiveTotal > 0 && (
-        // The load-bearing part: these files hold changes that exist on no
-        // other side, and this transfer is what ends them.
-        <div className="sync-confirm-loss">
-          <strong>
-            {t(
-              pull ? "syncConfirm.lossLocalTitle" : "syncConfirm.lossHostTitle",
-              { count: preview.destructiveTotal.toLocaleString() },
-            )}
-          </strong>
-          <ul>
-            {preview.destructive.map((rel) => (
-              <li key={rel}>{rel}</li>
-            ))}
-          </ul>
-          {preview.destructiveTotal > preview.destructive.length && (
-            <span className="sync-confirm-note">
-              {t("syncConfirm.andMore", {
-                count: (
-                  preview.destructiveTotal - preview.destructive.length
-                ).toLocaleString(),
-              })}
-            </span>
-          )}
-        </div>
-      )}
+      {/* The load-bearing part: these files hold changes that exist on no other
+          side, and this transfer is what ends them. One too large to compare is
+          named apart: it may be the host's own copy. */}
+      <LossFacts
+        title={pull ? "syncConfirm.lossLocalTitle" : "syncConfirm.lossHostTitle"}
+        names={preview.destructive.filter((rel) => !preview.notCompared?.includes(rel))}
+        total={preview.destructiveTotal - (preview.notComparedTotal ?? 0)}
+      />
+      <LossFacts
+        title="syncConfirm.lossNotCompared"
+        names={preview.notCompared ?? []}
+        total={preview.notComparedTotal ?? 0}
+      />
     </>
+  );
+}
+
+/** The files of one kind a transfer replaces for good: how many, and the first
+ *  of them by name. Nothing when there are none. */
+function LossFacts({ title, names, total }: { title: TranslationKey; names: string[]; total: number }) {
+  const t = useT();
+  if (total <= 0) return null;
+  return (
+    <div className="sync-confirm-loss">
+      <strong>{t(title, { count: total.toLocaleString() })}</strong>
+      <ul>
+        {names.map((rel) => (
+          <li key={rel}>{rel}</li>
+        ))}
+      </ul>
+      {total > names.length && (
+        <span className="sync-confirm-note">
+          {t("syncConfirm.andMore", { count: (total - names.length).toLocaleString() })}
+        </span>
+      )}
+    </div>
   );
 }

@@ -19,6 +19,12 @@ pub mod null;
 
 #[cfg(target_os = "macos")]
 pub mod macos;
+#[cfg(all(target_os = "macos", feature = "desktop"))]
+pub mod macos_drop;
+/// Hide-out-of-fullscreen; its ticket logic is pure, so compiled everywhere.
+pub mod macos_hide;
+#[cfg(all(target_os = "macos", feature = "desktop"))]
+pub mod macos_window;
 /// Pure parking logic for the macOS backend. Compiled on every OS (not
 /// `#[cfg]`-gated) so its safety-critical unit tests run on any platform; the
 /// CoreGraphics/objc FFI that consumes it lives in `macos.rs`.

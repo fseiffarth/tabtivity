@@ -1077,7 +1077,7 @@ fn honours_proxy_env(origin: FetchOrigin) -> bool {
 /// connect walks straight through. This is the DNS-rebinding shape, and a
 /// check-then-connect gate that does not pin is decoration.
 fn reader_client(pin: Option<&(String, Vec<SocketAddr>)>, origin: FetchOrigin) -> Result<reqwest::Client, String> {
-    crate::services::mail_engine::install_crypto_provider();
+    crate::services::crypto_provider::install_crypto_provider();
     let mut builder = reqwest::Client::builder()
         .user_agent(READER_USER_AGENT)
         // Every hop is re-checked by us, so the client must not follow any on

@@ -31,7 +31,7 @@ idna = "1"
 # replacement rather than a convenience.
 ipnet = "2"
 # Same spec as src-tauri's: `rustls-no-provider` takes the process-wide
-# CryptoProvider the host installs (`mail_engine::install_crypto_provider`).
+# CryptoProvider the host installs (`crypto_provider::install_crypto_provider`).
 reqwest = { version = "0.13", default-features = false, features = [
     "rustls-no-provider",
     "http2",

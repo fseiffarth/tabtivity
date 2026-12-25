@@ -42,7 +42,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "desktop")]
-use tauri::{Emitter, State};
+use tauri::State;
 
 // The window registry's types and the launch origins live in
 // `services::window_registry` (S5); re-exported for the commands and callers.
@@ -872,10 +872,9 @@ fn open_file_blocking(
 /// <any path>` — so without confinement one `invoke` runs any script on the host;
 /// the only legitimate caller is the file tree's "run in background" on a file it
 /// is displaying, which is by construction inside the project.
-#[cfg(feature = "desktop")]
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub fn run_script_detached(
-    app: tauri::AppHandle,
+    ctx: crate::tauri_host::Ctx,
     script_path: String,
     cwd: Option<String>,
     run_id: Option<String>,
@@ -900,7 +899,7 @@ pub fn run_script_detached(
     crate::paths::augment_command_path(&mut cmd);
     crate::paths::spawn_reaped_then(cmd, move |success| {
         if let Some(run_id) = run_id {
-            let _ = app.emit(
+            ctx.emit(
                 "script-finished",
                 serde_json::json!({ "runId": run_id, "success": success }),
             );
@@ -1240,20 +1239,20 @@ pub const FILE_DRAG_ENDED: &str = crate::brand::FILE_DRAG_ENDED_EVENT;
 
 /// Start a native OS drag-out of `paths` from the calling window (Linux/GTK).
 ///
-/// Replaces `tauri-plugin-drag`'s GTK path for the Ctrl-drag file export. That
-/// path LOOKS right (OS drag icon, drop animation) but delivers an empty
-/// payload to external targets: it disconnects its `drag-data-get` handler on
-/// `drop-performed` — emitted at the instant of the drop, BEFORE the target
-/// asynchronously requests the `text/uri-list` selection — so a browser's or
-/// file manager's data request finds no provider and the drop silently does
-/// nothing. It also builds `file://{path}` with no percent-encoding (a space
-/// in the name yields an invalid URI strict consumers discard) and passes
-/// `GDK_BUTTON1_MASK` (256) where GTK expects the button NUMBER (1).
+/// Used in place of `tauri-plugin-drag`'s GTK path for the Ctrl-drag file
+/// export. In plugin 2.1 that path LOOKED right (OS drag icon, drop animation)
+/// but delivered an empty payload: it disconnected its `drag-data-get` handler
+/// on `drop-performed`, BEFORE the target asynchronously requests the
+/// `text/uri-list` selection, so the drop silently did nothing. It also built
+/// `file://{path}` with no percent-encoding (a space in the name yields an
+/// invalid URI strict consumers discard) and passed `GDK_BUTTON1_MASK` (256)
+/// where GTK expects the button NUMBER (1). Plugin 2.2 fixed all three; Linux
+/// stays on this function until a switch back has been checked live.
 ///
 /// Here URIs are encoded canonically (`glib::filename_to_uri`) and teardown is
 /// deferred to `dnd-finished` (the target has read the data), with `cancel` /
-/// `drag-failed` covering the abort paths. Windows/macOS keep the plugin
-/// (their OLE/NSDragging backends are sound).
+/// `drag-failed` covering the abort paths. Windows/macOS use the plugin (OLE /
+/// NSDragging).
 ///
 /// Deliberately a SYNC command: Tauri dispatches those on the main (GTK)
 /// thread, which is exactly where every call below must run.

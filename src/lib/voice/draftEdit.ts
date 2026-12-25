@@ -4,7 +4,7 @@ import { lastSpokenSpan, type SpokenDraftEdit } from "./voiceCommands";
 // Spoken corrections of the composer's draft ("Tabby scratch that", "Tabby
 // replace X by Y", "Tabby correction …", "Tabby clear all", "Tabby plan"):
 // what each does to the text, for the phone's dictation (`useVoiceInput`) and
-// the desktop Chat's (`TerminalReaderView`). Pure — the phone imports it.
+// the desktop Chat's (`ReaderComposer`). Pure — the phone imports it.
 //
 // Voice keeps its own short history of what it did to the draft: each
 // dictated piece and each edit, with the draft before and after. It holds

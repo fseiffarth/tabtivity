@@ -406,7 +406,7 @@ describe("Mobile steering — Home", () => {
     await mountHome();
     press(null, " ", { shift: true });
     act(() => requestFind());
-    const box = await screen.findByPlaceholderText("Project name");
+    const box = await screen.findByPlaceholderText("Project, tab name or session id");
     await waitFor(() => expect(document.activeElement).toBe(box));
     expect(press(box, "e")).toBe(false);
     expect(press(box, "Escape")).toBe(true);

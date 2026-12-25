@@ -75,6 +75,7 @@ const COPILOT_FAILURES: Record<string, TranslationKey> = {
   copilot_remote_project: "fileViewer.copilotNoteConsent",
   copilot_code_only: "fileViewer.copilotNoteText",
   copilot_local_only: "fileViewer.copilotLocalOnly",
+  copilot_off_by_admin: "fileViewer.copilotOffByAdmin",
   copilot_secret_file: "fileViewer.copilotSecretFile",
   copilot_outside_project: "fileViewer.copilotOutsideProject",
   copilot_invalid_path: "fileViewer.copilotOutsideProject",

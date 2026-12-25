@@ -37,7 +37,18 @@ Read this first; keep it current when a decision or an open point changes.
   and ICS-import tools, the staged-write review, the overlay-docked agent),
   local-model and reader lanes too, with their controls and events in the
   browser client — everything the window's listener serves.
-- **Nothing has run on a real server** or in the user's running window.
+- **Brought level with the desktop again (2026-12-22, `hosted_handoff.md`
+  § "Server parity").** The daemon serves the tab-messaging and print lanes;
+  the browser shows messages, helpers, print requests, cockpit results and
+  questions, presents inside the page, pastes pictures and downloads session
+  exports and inbox files; the daemon answers or refuses every phone request
+  itself, turn-edge pushes included (#2384); start-up, CLI removal, update
+  checks and package dependencies match the desktop's. Three guards keep it
+  level: a new phone request does not compile until
+  `host/server_bridge.rs` says what a server does with it, a new `client`
+  command needs a browser adapter or a `browserHidden.ts` row, and the daemon
+  answers every helper mode `main.rs` does.
+- **Nothing of it has run on a real server** or in the user's running window.
   Every new user-visible feature carries an `UntestedTag`.
 - **Released as a `.deb` (2026-10-14, plan §8.1).** Each GitHub release
   carries `<slug>-server_<version>_amd64.deb` next to the desktop bundles,
@@ -182,7 +193,12 @@ All answered 2026-09-29 … 2026-10-10; the plan's §12 holds Q1–Q14.
    so an agent in a tmux tab that outlived it has no tools until restarted.
 4. **Built 2026-10-11:** `open_external_url` dropped from the Connect
    window (#2387, decided 2026-10-10).
-5. **Still deferred:** phone push for turn edges with no window (#2384); a
+5. **Left by the 2026-12-22 parity round (#2520):** nothing wakes an idle
+   agent with no page open; an exported project bundle stays on the server; the presenter has one
+   screen in a browser and no phone clicker; a cut-network local-model tab must
+   be restarted after a daemon restart; a user's own shell reaches the shared
+   Ollama past the allowlist.
+6. **Still deferred:** a
    second page re-typing a shared-PTY tab's launch input (#2358); the rest
    of the gateway/helper security review and a gateway body cap (#2353);
    Connect's Rust enrol/release half (#2379); hub GC and quotas (#2372);
@@ -193,7 +209,11 @@ All answered 2026-09-29 … 2026-10-10; the plan's §12 holds Q1–Q14.
 
 ## Open decisions
 
-None. #2389 and #2387 were answered 2026-10-10 and are built; #2388
+None. Answered 2026-12-22 and built: the administrator can switch off Copilot
+completion (`features.copilot`; tab messaging and print requests stay each
+user's own switch), and the daemon runs the helpers, so they outlive the page.
+
+#2389 and #2387 were answered 2026-10-10 and are built; #2388
 2026-10-11 (commit the macOS schema, now `src-tauri/gen/schemas/macOS-schema.json`).
 The agent MCP lanes on a server were asked for 2026-10-11 and built.
 `hosted` → `develop` (#2386) was merged 2026-10-11.
@@ -216,5 +236,8 @@ Each step's exact clicks are in its `hosted_handoff.md` section.
 8. Markup questions on a server (#2390), the root, local-model and reader
    lanes (#2391) and the admin's phone Local models (#2392): the TODOs'
    manual tests.
+
+9. The parity round of 2026-12-22 (#2520): the steps in `hosted_handoff.md`
+   § "Server parity".
 
 An `UntestedTag` is cleared only when the user says that item is tested.

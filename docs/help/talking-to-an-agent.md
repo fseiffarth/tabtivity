@@ -79,7 +79,9 @@ again** there.
 Settings → Voice → **Natural voice** reads answers with a neural voice (Piper)
 that runs on this computer, once it is installed for the read-aloud language;
 otherwise the system voice reads. On Linux the system voice is speech-dispatcher;
-if none answers, read-aloud says it is unavailable.
+if none answers, read-aloud says it is unavailable. On macOS and Windows it is
+the system's own speech; if that does not start, the message names the setting
+where a voice is added.
 
 ## Hands-free (experimental)
 

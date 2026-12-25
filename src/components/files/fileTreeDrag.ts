@@ -64,11 +64,10 @@ export function warmDragIcon(): Promise<string> {
 // drop or cancel on Windows/macOS (the plugin's callback); on Linux the
 // backend's `file-drag-ended` event says it instead.
 export function beginNativeFileDrag(paths: string[], onEnded?: () => void): Promise<boolean> {
-  // Linux uses our own GTK drag (`start_file_drag`): tauri-plugin-drag's GTK
-  // backend hands external targets an EMPTY payload — it tears down its
-  // drag-data-get handler at drop-performed, before the target requests the
-  // text/uri-list data — so a drop into a browser silently did nothing (it
-  // also ships unencoded file:// URIs, which strict consumers discard).
+  // Linux uses our own GTK drag (`start_file_drag`), written when
+  // tauri-plugin-drag 2.1's GTK backend gave external targets an empty payload
+  // and unencoded file:// URIs. 2.2 fixed both; ours stays because going
+  // back to the plugin changes the behaviour and needs its own live check.
   if (PLATFORM === "linux") {
     return invoke("start_file_drag", { paths }).then(
       () => true,

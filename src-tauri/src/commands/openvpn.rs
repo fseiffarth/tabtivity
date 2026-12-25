@@ -330,9 +330,19 @@ pub async fn openvpn_unattended_way() -> Result<String, String> {
 /// (`services::openvpn::phone_connect_command`), the saved login filled in;
 /// `username` is the one a project's spec knows. Only `sudo`'s password — and
 /// whatever the keychain does not have — is asked for, on that terminal.
+/// `unused` takes back the one prepared before, whose command line will not be
+/// run, and prepares none (`discard_phone_connect`); the answer is empty.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn openvpn_phone_connect_command(config: String, username: Option<String>) -> Result<String, String> {
+pub async fn openvpn_phone_connect_command(
+    config: String,
+    username: Option<String>,
+    unused: Option<bool>,
+) -> Result<String, String> {
     app_core::rt::try_blocking("openvpn phone connect", move || {
+        if unused == Some(true) {
+            openvpn::discard_phone_connect(&config);
+            return Ok(String::new());
+        }
         use crate::services::remote_credentials as creds;
         let username = username
             .filter(|u| !u.is_empty())

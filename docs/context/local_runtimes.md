@@ -161,7 +161,7 @@ source at 0.8.6rc1 (2026-12-12), not measured**: no Mac was at hand, so the test
 are synthetic. Measure it on a Mac before building more on it. What a reader would get
 wrong:
 
-- **Connect-only, offered on a Mac only** (`OFFERED_KINDS`; a saved one is shown
+- **Saved addresses are connect-only, offered on a Mac only** (`OFFERED_KINDS`; a saved one is shown
   anywhere). It ships as a signed app (a 400 MB `.dmg`) or a Homebrew formula, neither
   of which the install fence was shown to confine: `no_install`, `no_start`.
 - **Two listings are joined.** `/v1/models/status` has the details and the real ids,
@@ -184,6 +184,84 @@ wrong:
   key, so the UI asks for a *sub key*, which that API refuses.
 - **Locality is not attested.** A Prefill Accelerator (another Mac or a CUDA machine)
   may compute part of a prompt, and no `/v1` answer says so.
+
+### Managed oMLX
+
+The [step 2](../omlx_macos_plan.md#2-add-a-managed-installation-alongside-external-connections)
+card lives under the Other local runtimes experiment. The app treats every saved
+oMLX address as external. The dedicated backend operation takes no saved
+record, path, key or URL. It selects a pinned 0.8.8 disk image by native
+Apple Silicon support and macOS major version (15 or 26–27).
+
+The installer holds oMLX's update lock and a lease on the state folder
+(`process_lease`, `managed-omlx`). The lease also covers the running server, so a
+second app process gets `local_runtime_busy` for an install, a start, or a model
+download or deletion. It is counted per process and goes with its last holder. The installer first asks for room for the image and the
+unpacked copy at once (the card's number is `INSTALL_SPACE` in
+`commands/local_runtime/managed.rs`, held to the pins by a test). It
+downloads into the install fence's scratch space, checks the digest before
+mounting read-only there, copies the app into a fresh staging directory and
+checks Gatekeeper's assessment and the code signature against the publisher's own
+requirement (`SIGNER`: bundle id `app.omlx`, team `PSK5Q5T46L`). The download, copy
+and checks each have a time limit and end on Cancel; only attaching and detaching
+the image is left to finish. The bundled interpreter
+must resolve inside the copy. A second, read-only probe fence runs the
+bundled CLI's version command with a separate home and isolated imports.
+An unavailable fence or rejected mount ends the attempt. There is no global
+install, Homebrew step or menu-bar launch.
+
+Before activation, `install/omlx/trial.rs` passes a prebound loopback socket
+to the headless CLI. It checks the child PID, health, authenticated version
+and model list. A failed trial or cancellation drops the candidate. The
+installer syncs a complete generation, replaces `.omlx-active` atomically and
+then removes the one it replaced (almost 2 GB) and staging a killed app left. A start repeats the signature and health
+checks. Only the pinned version starts. Stop and app shutdown target the
+owned process group. Each run has a private temporary home and a fresh key, and
+the bootstrap ends the server when the app is gone without its exit teardown
+(a crash); the next start removes the home that left.
+
+`managed_omlx.rs` keeps a separate identity in
+`<state>/local-runtimes/managed-omlx/instance-id`. The two desktop commands
+in `commands/local_runtime.rs` expose status and fixed actions. One job runs
+at a time across windows. Cancellation names its token. External addresses,
+keys and agent routes stay separate.
+
+- **One damaged part does not hide the card.** A model whose files do not match is
+  `damaged` (Delete instead of Download); an unreadable activation record reads as not
+  installed, since an install replaces it. A lost or unreadable identity file is written
+  again by the next install, with the id of the one instance folder that is there; a
+  link in its place is refused.
+- **Quitting waits up to 5 s for the job in flight**: its installer shell and staging
+  folder are the job's, not the server's. The window gets reason codes only, the detail goes to
+  the app's log.
+- **The experiment switch only hides the card.** A running server goes on until Stop or
+  quit. Nothing removes the installed program yet.
+
+`omlx_models.rs` pins the [Qwen3 test model](https://huggingface.co/mlx-community/Qwen3-0.6B-4bit/tree/73e3e38d981303bc594367cd910ea6eb48349da8).
+The downloader writes in a disposable install fence, verifies filenames,
+sizes and digests, then renames the complete directory into the instance
+store. Stop first to change the store. Start hashes the files, hands the server
+each whole catalog model's own folder read-only (never the store itself) and
+requires the reported model IDs to match. The server's outbound network is not
+denied yet (step 3). Confirmed
+deletion takes a catalog model's own folder in whatever state it is. Tool use, practical context and
+memory headroom have not been qualified. There is no model recommendation
+or agent routing for the managed instance.
+
+**Opt-in Mac check.** In the `mac-installs` workflow choose arm64, set
+`clis` to `none`, enable `omlx` and turn off `ollama` and `dmg` to isolate
+the lifecycle test. The arm64 job exercises macOS 26. For a separate macOS 15
+or 27 check, the same test runs from the repo root on Apple Silicon.
+
+```sh
+LIVE_OMLX_INSTALL=1 cargo test -p tabtivity --no-default-features --lib -- \
+  --ignored --exact --nocapture services::local_runtime::install::omlx::tests::stage_omlx_on_mac
+```
+
+Look for one passed test. It downloads the package and test model into
+disposable state, verifies activation and discovery, stops the server,
+deletes the model and checks cleanup. There is no live Mac result yet.
+Linux tests simulate the package tools and exercise rollback and process cleanup.
 
 ## Parallel requests
 

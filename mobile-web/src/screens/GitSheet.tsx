@@ -20,8 +20,15 @@ function track(ahead: number, behind: number): string {
  * caches it a few seconds; ↻ and coming back to the app ask again. Nothing
  * here checks out, switches or creates anything.
  */
-export function GitSheet({ projectId, label, onClose }: { projectId: string; label: string; onClose: () => void }) {
-  useBackLayer(onClose);
+export function GitSheet({ projectId, label, onClose, inline = false }: {
+  projectId: string;
+  label: string;
+  onClose: () => void;
+  /** Drawn in place (the Lantern project screen's Git tab): no sheet, no
+   *  Back layer, only the refresh button. */
+  inline?: boolean;
+}) {
+  useBackLayer(onClose, !inline);
   const t = useT();
   const [overview, setOverview] = useState<GitOverview | null>(null);
   const [outdated, setOutdated] = useState(false);
@@ -76,6 +83,86 @@ export function GitSheet({ projectId, label, onClose }: { projectId: string; lab
     row.missing ? t("mobile.gitSheet.missing") : "",
   ].filter(Boolean).join(" · ");
 
+  const body = <>
+    {error && <p className="sheet-note error" role="alert">{t("mobile.gitSheet.failed", { error })}</p>}
+    {busy && !overview && !outdated && !error && <p className="sheet-note">{t("mobile.gitSheet.loading")}</p>}
+    {outdated && <p className="sheet-note">{t("mobile.gitSheet.hostOld")}</p>}
+    {overview?.unreadable && <p className="sheet-note error" role="alert">{t("mobile.gitSheet.unreadable")}</p>}
+    {overview && !overview.repo && !overview.unreadable && <p className="sheet-note">{t("mobile.gitSheet.notRepo")}</p>}
+
+    {overview?.repo && head && <div className="git-body">
+      <p className="git-head">
+        {head.branch
+          ? <strong><span aria-hidden="true">⎇ </span>{head.branch}</strong>
+          : <strong>{t("mobile.gitSheet.detached", { sha: head.short ?? "?" })}</strong>}
+        {headTrack && <span>{headTrack}</span>}
+        {head.branch && <span>{head.upstream ?? t("mobile.gitSheet.noUpstream")}</span>}
+        {current?.git && <GitMark state={current.git} long />}
+      </p>
+
+      {overview.worktrees_total > 1 && <>
+        <h3 className="git-section">{t("mobile.gitSheet.worktrees", { count: overview.worktrees_total })}</h3>
+        <ul className="git-rows">
+          {overview.worktrees.map((row, index) => {
+            const above = caption(row);
+            return <li key={row.id || `${row.label}-${index}`} className={row.current ? "current" : undefined}>
+              {above && <small>{above}</small>}
+              <span>
+                {row.current ? label : row.label}
+                {" — "}
+                {row.branch ? <>⎇ {row.branch}</> : t("mobile.gitSheet.detached", { sha: row.short ?? "?" })}
+                {row.git && <GitMark state={row.git} />}
+                {!row.checked && !row.missing && <em className="git-quiet"> · {t("mobile.gitSheet.notChecked")}</em>}
+                {row.tabs > 0 && <em className="git-quiet"> · {row.tabs === 1 ? t("mobile.gitSheet.tabsHereOne") : t("mobile.gitSheet.tabsHere", { count: row.tabs })}</em>}
+              </span>
+            </li>;
+          })}
+          {overview.worktrees_total > overview.worktrees.length && <li className="git-more">
+            <span>{t("mobile.gitSheet.more", { count: overview.worktrees_total - overview.worktrees.length })}</span>
+          </li>}
+        </ul>
+      </>}
+
+      {overview.branches_total > 0 && <>
+        <h3 className="git-section">{t("mobile.gitSheet.branches", { count: overview.branches_total })}</h3>
+        <ul className="git-rows">
+          {overview.branches.map((branch) => {
+            const drift = track(branch.ahead, branch.behind);
+            return <li key={branch.name} className={branch.current ? "current" : undefined}>
+              {branch.upstream && <small>{branch.upstream}</small>}
+              <span>
+                {branch.current && <span aria-hidden="true">● </span>}
+                {branch.name}
+                {branch.worktree && <em className="git-quiet"> · {t("mobile.gitSheet.inWorktree", { name: branch.worktree })}</em>}
+                {drift && <em className="git-quiet"> · {drift}</em>}
+              </span>
+            </li>;
+          })}
+          {overview.branches_total > overview.branches.length && <li className="git-more">
+            <span>{t("mobile.gitSheet.more", { count: overview.branches_total - overview.branches.length })}</span>
+          </li>}
+        </ul>
+      </>}
+
+      {overview.remote_total > 0 && <details className="git-remote">
+        <summary className="git-section">{t("mobile.gitSheet.remoteBranches", { count: overview.remote_total })}</summary>
+        <ul className="git-rows">
+          {overview.remote_branches.map((name) => <li key={name}><span>{name}</span></li>)}
+          {overview.remote_total > overview.remote_branches.length && <li className="git-more">
+            <span>{t("mobile.gitSheet.more", { count: overview.remote_total - overview.remote_branches.length })}</span>
+          </li>}
+        </ul>
+      </details>}
+    </div>}
+  </>;
+  if (inline) return <div className="ln-git-inline">
+    {body}
+    <div className="mobile-schedule-actions">
+      <button disabled={busy} onClick={() => void load()}>↻ {t("mobile.gitSheet.refresh")}</button>
+      {isUntested("mobile.project.gitOverview") && <span className="untested">{t("mobile.newTab.untested")}</span>}
+    </div>
+  </div>;
+
   return <div className="sheet-backdrop" role="presentation" onClick={onClose}>
     <section className="option-sheet git-sheet" role="dialog" aria-modal="true" aria-label={t("mobile.gitSheet.title", { label })} onClick={(event) => event.stopPropagation()}>
       <span className="sheet-grip" aria-hidden="true" />
@@ -85,76 +172,7 @@ export function GitSheet({ projectId, label, onClose }: { projectId: string; lab
         <span className="sheet-close" aria-hidden="true" />
       </header>
 
-      {error && <p className="sheet-note error" role="alert">{t("mobile.gitSheet.failed", { error })}</p>}
-      {busy && !overview && !outdated && !error && <p className="sheet-note">{t("mobile.gitSheet.loading")}</p>}
-      {outdated && <p className="sheet-note">{t("mobile.gitSheet.hostOld")}</p>}
-      {overview?.unreadable && <p className="sheet-note error" role="alert">{t("mobile.gitSheet.unreadable")}</p>}
-      {overview && !overview.repo && !overview.unreadable && <p className="sheet-note">{t("mobile.gitSheet.notRepo")}</p>}
-
-      {overview?.repo && head && <div className="git-body">
-        <p className="git-head">
-          {head.branch
-            ? <strong><span aria-hidden="true">⎇ </span>{head.branch}</strong>
-            : <strong>{t("mobile.gitSheet.detached", { sha: head.short ?? "?" })}</strong>}
-          {headTrack && <span>{headTrack}</span>}
-          {head.branch && <span>{head.upstream ?? t("mobile.gitSheet.noUpstream")}</span>}
-          {current?.git && <GitMark state={current.git} long />}
-        </p>
-
-        {overview.worktrees_total > 1 && <>
-          <h3 className="git-section">{t("mobile.gitSheet.worktrees", { count: overview.worktrees_total })}</h3>
-          <ul className="git-rows">
-            {overview.worktrees.map((row, index) => {
-              const above = caption(row);
-              return <li key={row.id || `${row.label}-${index}`} className={row.current ? "current" : undefined}>
-                {above && <small>{above}</small>}
-                <span>
-                  {row.current ? label : row.label}
-                  {" — "}
-                  {row.branch ? <>⎇ {row.branch}</> : t("mobile.gitSheet.detached", { sha: row.short ?? "?" })}
-                  {row.git && <GitMark state={row.git} />}
-                  {!row.checked && !row.missing && <em className="git-quiet"> · {t("mobile.gitSheet.notChecked")}</em>}
-                  {row.tabs > 0 && <em className="git-quiet"> · {row.tabs === 1 ? t("mobile.gitSheet.tabsHereOne") : t("mobile.gitSheet.tabsHere", { count: row.tabs })}</em>}
-                </span>
-              </li>;
-            })}
-            {overview.worktrees_total > overview.worktrees.length && <li className="git-more">
-              <span>{t("mobile.gitSheet.more", { count: overview.worktrees_total - overview.worktrees.length })}</span>
-            </li>}
-          </ul>
-        </>}
-
-        {overview.branches_total > 0 && <>
-          <h3 className="git-section">{t("mobile.gitSheet.branches", { count: overview.branches_total })}</h3>
-          <ul className="git-rows">
-            {overview.branches.map((branch) => {
-              const drift = track(branch.ahead, branch.behind);
-              return <li key={branch.name} className={branch.current ? "current" : undefined}>
-                {branch.upstream && <small>{branch.upstream}</small>}
-                <span>
-                  {branch.current && <span aria-hidden="true">● </span>}
-                  {branch.name}
-                  {branch.worktree && <em className="git-quiet"> · {t("mobile.gitSheet.inWorktree", { name: branch.worktree })}</em>}
-                  {drift && <em className="git-quiet"> · {drift}</em>}
-                </span>
-              </li>;
-            })}
-            {overview.branches_total > overview.branches.length && <li className="git-more">
-              <span>{t("mobile.gitSheet.more", { count: overview.branches_total - overview.branches.length })}</span>
-            </li>}
-          </ul>
-        </>}
-
-        {overview.remote_total > 0 && <details className="git-remote">
-          <summary className="git-section">{t("mobile.gitSheet.remoteBranches", { count: overview.remote_total })}</summary>
-          <ul className="git-rows">
-            {overview.remote_branches.map((name) => <li key={name}><span>{name}</span></li>)}
-            {overview.remote_total > overview.remote_branches.length && <li className="git-more">
-              <span>{t("mobile.gitSheet.more", { count: overview.remote_total - overview.remote_branches.length })}</span>
-            </li>}
-          </ul>
-        </details>}
-      </div>}
+      {body}
 
       <div className="mobile-schedule-actions">
         <button disabled={busy} onClick={() => void load()}>↻ {t("mobile.gitSheet.refresh")}</button>

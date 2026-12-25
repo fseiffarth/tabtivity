@@ -561,19 +561,6 @@ button.category-chip.has-count .tag-chip-count {
   border-top-color: var(--accent);
 }
 
-/* Only the selected box's pill wears a strip here — the picker chip itself
-   carries none (it is too short for one, user 2026-09-07) — and the pill is
-   still narrower than a project pill, so these are the tightest six dots in the
-   app: the root pill's 3px inset and a smaller gap, which with the dots' own
-   4px floor keeps a full strip inside the pill instead of spilling over the
-   hairline beside it. The dots stay hittable at 4px because their target is the
-   transparent ::after that reaches past them on every side, not the paint. */
-.box-chip .pill-status-bars {
-  left: 3px;
-  right: 3px;
-  gap: 2px;
-}
-
 /* A project pill is being dragged over the chip: dropping adds it to this box. */
 .box-chip.drag-over {
   color: var(--text-primary);

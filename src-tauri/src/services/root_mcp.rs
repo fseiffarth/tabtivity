@@ -150,17 +150,17 @@ const PROTOCOL_VERSION: &str = "2025-03-26";
 #[derive(Debug, Clone)]
 pub struct Runtime { pub port: u16, pub serves_root: bool, pub serves_markup: bool, pub serves_web: bool, pub generation: String }
 impl Runtime {
-    /// This process approves agent print requests (`services::print_mcp`):
-    /// the window alone — the one listener that serves both the root lane
-    /// (a server daemon does too, but has no web lane) and the web lane (the
-    /// Mobile host does too, but no root lane). Approval needs the window's
-    /// print preview and this machine's printers.
-    pub fn serves_print(&self) -> bool { self.serves_root && self.serves_web }
+    /// This process grants agent print requests (`services::print_mcp`): the
+    /// window, and a server daemon, whose browser client shows the request and
+    /// prints it on the user's own machine. The processes with the root lane —
+    /// never a desktop's Mobile host, where nothing could approve one.
+    pub fn serves_print(&self) -> bool { self.serves_root }
     /// This process grants the tab messages lane (`services::tabs_mcp`): the
-    /// window alone, as print — the one process whose views show every
-    /// message, so a Mobile host or a server daemon grants nothing and no
-    /// traffic exists that the window cannot show.
-    pub fn serves_tabs(&self) -> bool { self.serves_root && self.serves_web }
+    /// window and a server daemon, as print — the processes whose views show
+    /// every message (the window; the daemon's browser client), so a desktop's
+    /// Mobile host grants nothing and no traffic exists that the window cannot
+    /// show.
+    pub fn serves_tabs(&self) -> bool { self.serves_root }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1334,8 +1334,8 @@ pub fn grant_lanes(opts: &mut PtyOptions, agent_spawn: bool, runtime: Option<&Ru
         grant_markup(opts, runtime, store, &trusted.tool_models());
     }
     // The print requests server (`services::print_mcp`), merged into the same
-    // Vibe env after markup. Approval needs the window's preview, so only the
-    // window grants it (`Runtime::serves_print`).
+    // Vibe env after markup. Approval needs a print preview, so only the
+    // window and a server daemon grant it (`Runtime::serves_print`).
     if project_lanes && runtime.serves_print() && lane_on("print") && trusted.settings.as_ref().is_some_and(|s| s.print_mcp()) {
         grant_print(opts, runtime, store, &trusted.tool_models());
     }
@@ -1344,7 +1344,7 @@ pub fn grant_lanes(opts: &mut PtyOptions, agent_spawn: bool, runtime: Option<&Ru
         grant_cockpit(opts, runtime, store, &trusted.state, &trusted.tool_models());
     }
     // Last: the tab messages server (`services::tabs_mcp`), merged into the
-    // same Vibe env. Only the window grants it (`Runtime::serves_tabs`), only
+    // same Vibe env. Granted by the window and a server daemon (`Runtime::serves_tabs`), only
     // to a tab of a registered project (never a box), and never to a spawn
     // with the network cut (`local_lane::MCP_ALLOWED` leaves `/mcp/tabs` out).
     // The class comes from the gate's stamp and `local_model`, both final by
@@ -1580,7 +1580,7 @@ pub fn grant_git_push(opts: &mut PtyOptions, runtime: &Runtime, store: &TokenSto
     let Some(token) = mint_token() else { return };
     apply_git_push_to_spawn_with(opts, runtime, &token, tool_models);
     if opts.env.get(GIT_TOKEN_ENV) == Some(&token) {
-        store.register(token, Identity { tab: opts.id.clone(), caller: Caller::Pusher, project: opts.project_id.clone(), schedule_target: None, push: Some(PushBinding { git_at_spawn: super::git_push_mcp::git_entry_identity(&dir), dir, fence_scope: None, unfenced_host: false }), endpoint: None, model: None }, false);
+        store.register(token, Identity { tab: opts.id.clone(), caller: Caller::Pusher, project: opts.project_id.clone(), schedule_target: opts.schedule_target_id.clone().filter(|t| !t.is_empty()).map(|target| ScheduleBinding { target, agent: basename(&opts.cmd).to_string() }), push: Some(PushBinding { git_at_spawn: super::git_push_mcp::git_entry_identity(&dir), dir, fence_scope: None, unfenced_host: false }), endpoint: None, model: None }, false);
     }
 }
 

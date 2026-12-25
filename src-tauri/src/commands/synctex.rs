@@ -15,8 +15,9 @@ use crate::services::{
 use crate::tauri_host::Ctx;
 use std::path::{Path, PathBuf};
 
-use crate::services::fs_confine::{allowed_roots, confine_abs_within};
-use crate::services::synctex::{map_candidates, page_lines, resolve, status, view, MAX_MAP_BYTES};
+use crate::paths::without_verbatim_prefix;
+use crate::services::fs_confine::{allowed_roots, confine_abs_within, confine_remote_abs};
+use crate::services::synctex::{is_network_path, map_candidates, page_lines, resolve, status, view, MAX_MAP_BYTES};
 pub use crate::services::synctex::{MapStatus, PageLines, SyncRect, SyncSource};
 
 /// Refuse `pdf` unless it, and each `.synctex(.gz)` beside it that exists, lies
@@ -31,6 +32,28 @@ fn confine_pdf(pdf: &Path, roots: &[PathBuf]) -> Result<(), String> {
     Ok(())
 }
 
+/// `input`, a reverse search's answer, when it lies inside `roots`: an `Input:`
+/// record is the map's own text (project content) and the frontend opens and
+/// reads what it names (threat model gap 128). Only a regular file, or a name
+/// nothing has yet.
+fn input_inside(input: String, roots: &[PathBuf]) -> Option<String> {
+    let path = Path::new(&input);
+    // Lexical first: Windows would sign in to the host a UNC path names.
+    if is_network_path(&input) && !roots.iter().any(|r| path.starts_with(without_verbatim_prefix(r.clone()))) {
+        return None;
+    }
+    let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    confine_abs_within(&real, roots).ok()?;
+    std::fs::metadata(&real).map_or(true, |m| m.is_file()).then_some(input)
+}
+
+/// The same for a remote project's answer, a path on its host: inside the
+/// project's root there (`Spelling` already cleaned it of `..`).
+fn host_input_inside(input: String, remote_root: &str) -> Option<String> {
+    confine_remote_abs(remote_root, &input).ok()?;
+    Some(input)
+}
+
 /// `read` on `pdf`, off the main thread (a sync command runs on it, and a large
 /// document's map is megabytes to inflate), once [`confine_pdf`] passed against
 /// the roots of `project_id`'s scope.
@@ -40,10 +63,11 @@ async fn on_confined_pdf<T: Default + Send + 'static>(
     ctx: Ctx,
     freshness: bool,
     input: Option<&str>,
-    host_read: impl FnOnce(&RemoteMap, &Path) -> T + Send + 'static,
-    read: impl FnOnce(&Path) -> T + Send + 'static,
+    // With the project's root on the host, and the roots a local read is in.
+    host_read: impl FnOnce(&RemoteMap, &Path, &str) -> T + Send + 'static,
+    read: impl FnOnce(&Path, &[PathBuf]) -> T + Send + 'static,
 ) -> Result<T, String> {
-    if crate::services::synctex::is_network_path(&pdf) {
+    if is_network_path(&pdf) {
         return Err("network PDF paths are unavailable for SyncTeX".into());
     }
     let route_pdf = pdf.clone();
@@ -64,17 +88,19 @@ async fn on_confined_pdf<T: Default + Send + 'static>(
             input,
         )
         .await?;
+        let remote_root = target.spec.remote_path.clone();
         return app_core::rt::try_blocking("remote synctex search", move || {
             Ok(map
-                .map(|m| host_read(&m, Path::new(&pdf)))
+                .map(|m| host_read(&m, Path::new(&pdf), &remote_root))
                 .unwrap_or_default())
         })
         .await;
     }
     app_core::rt::try_blocking("synctex", move || {
         let pdf = PathBuf::from(pdf);
-        confine_pdf(&pdf, &allowed_roots(project_id.as_deref()))?;
-        Ok(read(&pdf))
+        let roots = allowed_roots(project_id.as_deref());
+        confine_pdf(&pdf, &roots)?;
+        Ok(read(&pdf, &roots))
     })
     .await
 }
@@ -97,10 +123,16 @@ pub async fn synctex_page_lines(
         ctx,
         false,
         None,
-        |map, pdf| map.pages(pdf),
-        |pdf| page_lines(pdf, MAX_MAP_BYTES),
+        |map, pdf, _| map.pages(pdf),
+        |pdf, _| page_lines(pdf, MAX_MAP_BYTES),
     )
     .await
+}
+
+/// [`resolve`] beside `pdf`, its answer held to `roots`.
+fn local_source(pdf: &Path, page: u32, x: f64, y: f64, roots: &[PathBuf]) -> Option<SyncSource> {
+    let (input, line) = resolve(pdf, page, x, y)?;
+    Some(SyncSource { input: input_inside(input, roots)?, line })
 }
 
 /// Reverse search: which source line produced the point `(x, y)` (big points
@@ -121,11 +153,11 @@ pub async fn synctex_edit(
         ctx,
         false,
         None,
-        move |map, _| {
-            map.resolve(page, x, y)
-                .map(|(input, line)| SyncSource { input, line })
+        move |map, _, remote_root| {
+            let (input, line) = map.resolve(page, x, y)?;
+            Some(SyncSource { input: host_input_inside(input, remote_root)?, line })
         },
-        move |pdf| resolve(pdf, page, x, y).map(|(input, line)| SyncSource { input, line }),
+        move |pdf, roots| local_source(pdf, page, x, y, roots),
     )
     .await
 }
@@ -147,8 +179,8 @@ pub async fn synctex_status(
         ctx,
         true,
         None,
-        |map, _| map.status.clone(),
-        status,
+        |map, _, _| map.status.clone(),
+        |pdf, _| status(pdf),
     )
     .await
 }
@@ -172,8 +204,8 @@ pub async fn synctex_view(
         ctx,
         false,
         Some(&input),
-        move |map, _| map.view(&host_input, line),
-        move |pdf| view(pdf, &local_input, line),
+        move |map, _, _| map.view(&host_input, line),
+        move |pdf, _| view(pdf, &local_input, line),
     )
     .await
 }
@@ -203,6 +235,53 @@ mod tests {
             &roots
         )
         .is_err());
+    }
+
+    /// Gap 128: a map's `Input:` record is its own text, so a reverse search
+    /// answers only with a file inside the roots.
+    #[test]
+    fn reverse_search_drops_a_source_outside_the_roots() {
+        let project = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let root = project.path().canonicalize().unwrap();
+        let roots = vec![root.clone()];
+        let base = without_verbatim_prefix(root);
+        let answer = |input: &Path| {
+            let pdf = base.join("main.pdf");
+            std::fs::write(&pdf, b"%PDF").unwrap();
+            let map = format!(
+                "SyncTeX Version:1\nInput:1:{}\nMagnification:1000\nUnit:1\nX Offset:0\nY Offset:0\nContent:\n{{1\n[1,7:4736286,46220574:26673152,41484288,0\n(1,3:8799518,8865054:22609920,455111,0\nh1,3:8799518,8865054\n)\n]\n}}1\nPostamble:\n",
+                input.display()
+            );
+            std::fs::write(base.join("main.synctex"), map).unwrap();
+            // The line box's own corner, in big points.
+            let bp = |sp: f64| sp / 65536.0 * 72.0 / 72.27;
+            local_source(&pdf, 1, bp(8_900_000.0), bp(8_700_000.0), &roots)
+        };
+        let inside = base.join("main.tex");
+        std::fs::write(&inside, "x\n").unwrap();
+        assert!(resolve_answered(&answer(&inside), "main.tex"));
+        let stray = outside.path().join("secret.tex");
+        std::fs::write(&stray, "x\n").unwrap();
+        assert!(answer(&stray).is_none());
+        assert!(answer(&base.join("..").join("elsewhere.tex")).is_none());
+        #[cfg(unix)]
+        {
+            assert!(answer(Path::new("/dev/zero")).is_none());
+            let link = base.join("zero.tex");
+            std::os::unix::fs::symlink("/dev/zero", &link).unwrap();
+            assert!(answer(&link).is_none());
+            let pipe = base.join("pipe.tex");
+            crate::services::home_io::mkfifo(&pipe);
+            assert!(answer(&pipe).is_none());
+        }
+        assert_eq!(host_input_inside("/srv/proj/a.tex".into(), "/srv/proj").as_deref(), Some("/srv/proj/a.tex"));
+        assert!(host_input_inside("/dev/zero".into(), "/srv/proj").is_none());
+        assert!(host_input_inside("/srv/proj/../a.tex".into(), "/srv/proj").is_none());
+    }
+
+    fn resolve_answered(source: &Option<SyncSource>, name: &str) -> bool {
+        source.as_ref().is_some_and(|s| Path::new(&s.input).file_name().is_some_and(|n| n == name))
     }
 
     #[cfg(unix)]

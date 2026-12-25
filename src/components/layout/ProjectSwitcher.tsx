@@ -39,6 +39,7 @@ import { resolveProjectDirectory, type ProjectBox, type ProjectEntry } from "../
 import { isHostPinned } from "../../lib/projectTabHost";
 import { boxColor } from "../../lib/theme/boxColor";
 import type { HeaderWidthTier } from "../../lib/headerPins";
+import { useUiStyle } from "../../hooks/useUiStyle";
 import { useT } from "../../lib/i18n";
 import { OPEN_PROJECT_DIALOG_EVENT } from "../../lib/projects/projectDialogEvent";
 import { foldPills } from "../../lib/projects/pillFold";
@@ -175,6 +176,7 @@ export function ProjectSwitcher({
   const [dialog, setDialog] = useState<"new" | "import" | "clone" | "bundle" | "exportSet" | null>(null);
   // "Export box…" from a box pill's menu: the same export dialog, in box mode.
   const [exportBoxId, setExportBoxId] = useState<string | null>(null);
+  const lantern = useUiStyle() === "lantern";
   const addMenu = useHeaderMenu(ADD_MENU_ID);
   const showAddMenu = addMenu.open;
   const closeHeaderMenu = useHeaderHoverMenuStore((s) => s.close);
@@ -190,6 +192,59 @@ export function ProjectSwitcher({
       setDialog(null);
     }
   }, [open, closeHeaderMenu]);
+
+  const addNew = (
+      <button onClick={() => { closeHeaderMenu(ADD_MENU_ID); setDialog("new"); }}>
+        {t("projectSwitcher.newProject")}
+      </button>
+  );
+  const addImport = (
+      <button onClick={() => { closeHeaderMenu(ADD_MENU_ID); setDialog("import"); }}>
+        {t("projectSwitcher.importProject")}
+      </button>
+  );
+  const addClone = (
+      <button onClick={() => { closeHeaderMenu(ADD_MENU_ID); setDialog("clone"); }}>
+        {t("projectSwitcher.importFromGitHub")}
+      </button>
+  );
+  const addBundle = (
+      <button
+        className="untested"
+        onClick={() => { closeHeaderMenu(ADD_MENU_ID); setDialog("bundle"); }}
+        title={t("projectSwitcher.importBundleTitle")}
+      >
+        {t("projectSwitcher.importBundle")} <UntestedTag id="transfer.import" />
+      </button>
+  );
+  const addExportSet = (
+      <button
+        className="untested"
+        onClick={() => { closeHeaderMenu(ADD_MENU_ID); setDialog("exportSet"); }}
+        title={t("projectSwitcher.exportSetTitle")}
+      >
+        {t("projectSwitcher.exportSet")} <UntestedTag id="transfer.exportSet" />
+      </button>
+  );
+  const addPipeline = (
+      <button
+        className="untested"
+        onClick={() => { closeHeaderMenu(ADD_MENU_ID); openHpcWizard(); }}
+      >
+        {t("projectSwitcher.hpcPipeline")} <UntestedTag id="projectSwitcher.hpcPipeline" />
+      </button>
+  );
+  const addBox = (
+      <button
+        className="untested"
+        onClick={() => {
+          closeHeaderMenu(ADD_MENU_ID);
+          void quickCreateBox();
+        }}
+      >
+        {t("projectSwitcher.newBox")} <UntestedTag id="projectSwitcher.newBox" />
+      </button>
+  );
 
   const pillsScrollRef = useRef<HTMLDivElement>(null);
   const overflowBtnRef = useRef<HTMLButtonElement>(null);
@@ -903,46 +958,30 @@ export function ProjectSwitcher({
                   <hr />
                 </>
               )}
-              {(
+              {lantern ? (
+                // Lantern: the same entries under what they do.
                 <>
-                  <button onClick={() => { closeHeaderMenu(ADD_MENU_ID); setDialog("new"); }}>
-                    {t("projectSwitcher.newProject")}
-                  </button>
-                  <button onClick={() => { closeHeaderMenu(ADD_MENU_ID); setDialog("import"); }}>
-                    {t("projectSwitcher.importProject")}
-                  </button>
-                  <button onClick={() => { closeHeaderMenu(ADD_MENU_ID); setDialog("clone"); }}>
-                    {t("projectSwitcher.importFromGitHub")}
-                  </button>
-                  <button
-                    className="untested"
-                    onClick={() => { closeHeaderMenu(ADD_MENU_ID); setDialog("bundle"); }}
-                    title={t("projectSwitcher.importBundleTitle")}
-                  >
-                    {t("projectSwitcher.importBundle")} <UntestedTag id="transfer.import" />
-                  </button>
-                  <button
-                    className="untested"
-                    onClick={() => { closeHeaderMenu(ADD_MENU_ID); setDialog("exportSet"); }}
-                    title={t("projectSwitcher.exportSetTitle")}
-                  >
-                    {t("projectSwitcher.exportSet")} <UntestedTag id="transfer.exportSet" />
-                  </button>
-                  <button
-                    className="untested"
-                    onClick={() => { closeHeaderMenu(ADD_MENU_ID); openHpcWizard(); }}
-                  >
-                    {t("projectSwitcher.hpcPipeline")} <UntestedTag id="projectSwitcher.hpcPipeline" />
-                  </button>
-                  <button
-                    className="untested"
-                    onClick={() => {
-                      closeHeaderMenu(ADD_MENU_ID);
-                      void quickCreateBox();
-                    }}
-                  >
-                    {t("projectSwitcher.newBox")} <UntestedTag id="projectSwitcher.newBox" />
-                  </button>
+                  <div className="context-menu-group-label">{t("projectSwitcher.group.add")}</div>
+                  {addNew}
+                  {addBox}
+                  {addPipeline}
+                  <div className="context-menu-group-label">{t("projectSwitcher.group.import")}</div>
+                  {addImport}
+                  {addClone}
+                  {addBundle}
+                  <div className="context-menu-group-label">{t("projectSwitcher.group.export")}</div>
+                  {addExportSet}
+                  <UntestedTag id="lantern.inbox.menus" />
+                </>
+              ) : (
+                <>
+                  {addNew}
+                  {addImport}
+                  {addClone}
+                  {addBundle}
+                  {addExportSet}
+                  {addPipeline}
+                  {addBox}
                 </>
               )}
             </div>

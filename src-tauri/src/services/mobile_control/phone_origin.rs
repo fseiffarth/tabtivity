@@ -64,6 +64,15 @@ pub fn reaches(state_dir: &Path, device_id: &str, raw_id: &str) -> Result<bool, 
     PhoneAccess::load(state_dir)?.reaches(device_id, raw_id)
 }
 
+/// Of the scopes `raw_ids`, those that are the phone's at all right now, read
+/// fresh from `state_dir`: the switch without the per-phone list, for the
+/// window's Rust side, whose requests name no phone. Files that cannot be read
+/// open nothing.
+pub fn open_scopes(state_dir: &Path, raw_ids: &[String]) -> Vec<String> {
+    let Ok(access) = ScopeAccess::load(state_dir) else { return Vec::new() };
+    raw_ids.iter().filter(|id| access.scopes.contains_key(*id)).cloned().collect()
+}
+
 /// Cancel every phone-made rule of `state_dir` whose phone no longer reaches
 /// its scope — the sidecar's half, under the file's lock alone. `why` words
 /// the log line (`"after a revoke"`).
@@ -376,5 +385,38 @@ mod tests {
         pair(dir.path(), &[]);
         sweep_in(dir.path(), "after revoking B").unwrap();
         assert!(ids(dir.path(), "p-all").is_empty(), "B's edits made the desktop rule B's");
+    }
+
+    /// Which scopes the window's Rust side may answer for: the switch in the
+    /// state dir's own files, read again each time, and nothing of a project's
+    /// folder.
+    #[test]
+    fn only_scopes_with_mobile_on_are_open_and_a_switch_counts_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path();
+        let ids = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        let asked = ids(&["p-all", "p-list", "p-off", "box:b-on", "box:b-off", "root", "assistant", "p-unknown"]);
+        assert!(open_scopes(state, &asked).is_empty(), "no registry, nothing open");
+
+        let access = crate::brand::MOBILE_ACCESS_KEY;
+        let project = |id: &str, on: bool| json!({ "id": id, "name": id, "directory": state.join(id), "status": "active", access: on });
+        write(&state.join("settings.json"), &json!({ "assistant": false }));
+        write(&state.join("boxes.json"), &json!([
+            { "id": "b-on", "name": "b", "folder": state.join("b-on"), access: true },
+            { "id": "b-off", "name": "b", "folder": state.join("b-off"), access: false },
+        ]));
+        // A project's own file claims what the registry does not say; a record
+        // that takes a reserved id borrows nothing.
+        write(&state.join("p-off").join("project.json"), &json!({ "id": "p-off", access: true }));
+        scopes(state, &[PHONE_A]);
+        let mut registry: Vec<serde_json::Value> = serde_json::from_slice(&std::fs::read(state.join("projects.json")).unwrap()).unwrap();
+        registry.extend([project("p-off", false), project("root", true), project("assistant", true)]);
+        write(&state.join("projects.json"), &json!(registry));
+        assert_eq!(open_scopes(state, &asked), ids(&["p-all", "p-list", "box:b-on"]));
+
+        write(&state.join("projects.json"), &json!([project("p-all", false)]));
+        assert_eq!(open_scopes(state, &asked), ids(&["box:b-on"]), "switched off a moment ago");
+        std::fs::write(state.join("projects.json"), b"{").unwrap();
+        assert!(open_scopes(state, &asked).is_empty(), "an unreadable registry opens nothing");
     }
 }

@@ -4,6 +4,7 @@
 
 use super::host_bound::*;
 use super::*;
+use crate::services::port_forward::BoundSocket;
 use crate::schema::global_machine::GlobalMachine;
 use crate::schema::Settings;
 use serde_json::json;
@@ -263,7 +264,7 @@ fn without_a_forward_every_request_is_tunnel_down_before_dialling() {
     // A socket that is not there is the same: no fallback to an address.
     let dir = tempfile::tempdir().unwrap();
     let target = http_local::Target {
-        tunnel: Some(http_local::Tunnel { runtime_id: rec.id.clone(), socket: Some(dir.path().join("gone.sock")) }),
+        tunnel: Some(http_local::Tunnel { runtime_id: rec.id.clone(), socket: Some(BoundSocket::record(&dir.path().join("gone.sock"))) }),
         ..rec.target()
     };
     let err = http_local::request(&target, "GET", "/v1/models", None, std::time::Duration::from_secs(1)).unwrap_err();
@@ -310,7 +311,7 @@ fn exchange_over_socket(runtime_id: &str) -> (Result<http_local::Response, Strin
         listener_uid: None,
         trusted_pids: Vec::new(),
         runtime_key: None,
-        tunnel: Some(http_local::Tunnel { runtime_id: runtime_id.into(), socket: Some(path) }),
+        tunnel: Some(http_local::Tunnel { runtime_id: runtime_id.into(), socket: Some(BoundSocket::record(&path)) }),
     };
     let answer = http_local::request(&target, "GET", "/v1/models", None, std::time::Duration::from_secs(5));
     (answer, server.join().unwrap())
@@ -543,4 +544,46 @@ fn the_phone_sidecar_judges_a_host_bound_runtime_against_its_state_dir() {
     assert!(saved_in(dir.path(), "rt-side0001"));
     assert!(runtime_in_raw_with(false, &settings, &machines, "rt-side0001").is_ok());
     assert!(runtime_in_raw_with(false, &settings, &Machines::default, "rt-side0001").unwrap_err().starts_with(UNKNOWN_HOST));
+}
+
+/// Gap 176: a socket renamed onto the forward's path, a link there and a plain
+/// file there get no request and no key from the app's own client.
+#[cfg(unix)]
+#[test]
+fn a_replaced_socket_gets_no_request_and_no_key() {
+    use std::os::unix::net::UnixListener;
+    let id = "rt-sockswap";
+    runtime_key::test_store::plant(&runtime_key::account(id), "sk-test-0123456789");
+    for swap in ["rename", "link", "file"] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rt.sock");
+        let original = UnixListener::bind(&path).unwrap();
+        let bound = BoundSocket::record(&path);
+        let rogue_path = dir.path().join("rogue.sock");
+        let rogue = UnixListener::bind(&rogue_path).unwrap();
+        rogue.set_nonblocking(true).unwrap();
+        match swap {
+            "rename" => std::fs::rename(&rogue_path, &path).unwrap(),
+            "link" => {
+                std::fs::remove_file(&path).unwrap();
+                std::os::unix::fs::symlink(&rogue_path, &path).unwrap();
+            }
+            _ => {
+                std::fs::remove_file(&path).unwrap();
+                std::fs::write(&path, b"x").unwrap();
+            }
+        }
+        let target = http_local::Target {
+            addr: "127.0.0.1:8000".into(),
+            listener_uid: None,
+            trusted_pids: Vec::new(),
+            runtime_key: None,
+            tunnel: Some(http_local::Tunnel { runtime_id: id.into(), socket: Some(bound) }),
+        };
+        let err = http_local::request(&target, "GET", "/v1/models", None, std::time::Duration::from_secs(1)).unwrap_err();
+        assert!(err.starts_with(TUNNEL_DOWN), "{swap}: {err}");
+        assert!(rogue.accept().is_err(), "{swap}: nothing connected, so nothing was sent");
+        drop(original);
+    }
+    runtime_key::clear(id).unwrap();
 }

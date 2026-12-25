@@ -75,6 +75,9 @@ input. A prompt that could not be delivered in
 that hour is marked **Missed**. Each tab holds one independent schedule; to
 send more in order, link them **After** each other in the prompt chart. A
 follow-up waits for the previous turn to finish, then for five quiet minutes.
+The tab does not have to be on screen; a stopped tab is woken for its prompt. If
+waking it brings up a question from the agent (Claude asks how to resume a long
+conversation), the prompt waits for your answer.
 
 Schedules run while Tabtivity is open — or, with Tabtivity Mobile switched
 on, from its background service while no window is open. A tab that cannot

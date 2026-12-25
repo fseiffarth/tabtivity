@@ -41,6 +41,7 @@ use crate::schema::mail::{
     MailAccount, MailAddress, MailAttachmentMeta, MailAuthResults, MailFolderKind, MailProbe,
     MailSecurity, MailServer,
 };
+pub(crate) use crate::services::crypto_provider::install_crypto_provider;
 use crate::services::mail_sanitize::sanitize_attachment_name;
 
 /// Execute MOVE without losing the COPYUID code that uid_mv discards.
@@ -138,28 +139,6 @@ fn validate_move_uids(uids: &[u32], pairs: &[(u32, u32)]) -> Result<(), MailErro
     Ok(())
 }
 
-// ── Crypto provider ─────────────────────────────────────────────────────────
-
-/// Install the process-wide rustls `CryptoProvider`.
-///
-/// rustls 0.23 **panics at first use** with *"no process-level CryptoProvider
-/// available"* when more than one provider is compiled into the binary and none
-/// has been installed. More than one is exactly what a dependency tree gives you
-/// sooner or later (any crate pulling `aws-lc-rs` alongside our `ring`), and the
-/// failure lands at the first TLS handshake — i.e. at runtime, on a user's
-/// machine, in the middle of connecting. So it is installed explicitly, once,
-/// before anything can reach TLS, and an already-installed provider is ignored
-/// rather than fought over.
-///
-/// Called from `lib.rs`'s `run()` before the Tauri builder, and from this
-/// module's own test.
-pub fn install_crypto_provider() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-    });
-}
-
 /// The one TLS configuration, shared by IMAP and SMTP.
 ///
 /// rustls 0.23 implements TLS 1.3 and 1.2 only — 1.0/1.1 do not exist in the
@@ -176,12 +155,11 @@ pub(crate) fn tls_config() -> Result<std::sync::Arc<rustls::ClientConfig>, Strin
     static CFG: TlsConfigCell = std::sync::OnceLock::new();
     cached_tls_config(&CFG, || {
         install_crypto_provider();
-        Ok(rustls::ClientConfig::builder_with_protocol_versions(&[
-            &rustls::version::TLS13,
-            &rustls::version::TLS12,
-        ])
-        .with_platform_verifier()?
-        .with_no_client_auth())
+        let provider = rustls::crypto::CryptoProvider::get_default().cloned();
+        let provider = provider.ok_or_else(|| rustls::Error::General("no crypto provider is installed".into()))?;
+        Ok(rustls::ClientConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])?
+            .with_platform_verifier()?.with_no_client_auth())
     })
 }
 

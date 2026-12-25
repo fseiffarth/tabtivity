@@ -1,6 +1,5 @@
 import {
   Fragment,
-  lazy,
   Suspense,
   useEffect,
   useRef,
@@ -8,22 +7,11 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type MutableRefObject,
-  type ReactNode,
 } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { message } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
-import { PLATFORM } from "../../lib/window/dragPlatform";
-import { nextWindowState } from "../../lib/window/windowState";
-import { noteAgentSessionStart, noteAgentTurn, notePtyOutput, startActivityTicks, useActivityStore } from "../../stores/activity";
-import { onAnyTerminalOutput } from "../../lib/terminal/terminalBus";
-import { noteActivityDigests, type ActivityDigest } from "../../lib/terminal/activityDigests";
-import { useAgentClearUndoStore } from "../../stores/agents/agentClearUndo";
-import { noteAutoNameRoll, startAutoTabNames } from "../../stores/agents/autoTabNames";
-import { useAgentResumeCostStore, type ResumeCost } from "../../stores/agents/agentResumeCost";
-import { useAgentPermissionModeStore } from "../../stores/agents/agentPermissionMode";
-import type { AgentTurnState } from "../../stores/activity";
+import { startActivityTicks } from "../../stores/activity";
 import {
   usePowerStore,
   useQuiesce,
@@ -38,11 +26,21 @@ import { livePanelToggleLabel } from "../../lib/shortcuts/shortcutHint";
 import { CenterPanel } from "./CenterPanel";
 import { HeaderBar } from "./HeaderBar";
 import { StatusBar } from "./StatusBar";
-import { LanternQuay } from "../lantern/LanternQuay";
 import { LanternThreads } from "../lantern/LanternThreads";
 import { SidePanel } from "./SidePanel";
-import { LogoIcon } from "./LogoIcon";
+import {
+  clampPanelWidth,
+  HOVER_GUARD_MS,
+  RAIL_DWELL_MS,
+  railWidthPx,
+  SIDE_PANEL_DEFAULT,
+  SIDE_PANEL_SNAP,
+} from "./sidePanelSizing";
+import { StartupSplash } from "./StartupSplash";
 import { MobileBridgeHost } from "../mobile/MobileBridgeHost";
+import { saveWindowGeometry, useMainWindowEvents } from "./useMainWindowEvents";
+import { useAgentActivityFeed } from "./useAgentActivityFeed";
+import { useRemoteStatusReconcile } from "./useRemoteStatusReconcile";
 import { VpnPasswordPrompt } from "./VpnPasswordPrompt";
 import { AlarmPopup } from "../calendar/AlarmPopup";
 import { SteeringLegend } from "./SteeringLegend";
@@ -65,6 +63,16 @@ import { ArchiveDueDialog } from "../projects/ArchiveDueDialog";
 import { CalDavSyncHost } from "../calendar/CalDavSyncHost";
 import { PrinterNetworkDefaultsHost } from "../printing/PrinterNetworkDefaultsHost";
 import { PrintRequestsHost } from "../printing/PrintRequests";
+import {
+  DevPerfHost,
+  HowToStart,
+  LazyHpcPipelineWizardHost,
+  LazyRemoteMachinesDialogHost,
+  LazyWhen,
+  LessonsMenu,
+  RemoteFeaturesPrompt,
+  StayAfterQuitPrompt,
+} from "./appShellLazyHosts";
 import { AppUpdateCard } from "./AppUpdateCard";
 import { AgentContinueHost } from "./AgentContinueHost";
 import { AgentCronHost } from "./AgentCronHost";
@@ -73,6 +81,7 @@ import { AgentTabStopHost } from "./AgentTabStopHost";
 import { TabHelperRequestsHost } from "./TabHelperRequests";
 import { TabHelperHost } from "./TabHelperHost";
 import { TabMessagesHost } from "./TabMessagesHost";
+import { CiWatchWakeHost } from "./CiWatchWakeHost";
 import { TimerLeaseHost } from "./TimerLeaseHost";
 import { WorkspacePatchHost } from "./WorkspacePatchHost";
 import { CalDavConflictDialog } from "../calendar/CalDavConflictDialog";
@@ -102,9 +111,7 @@ import { useHintsStore } from "../../stores/hints";
 import {
   useProjectsStore,
   listenProjectRuntimeSwitched,
-  silentReconnectDeadHost,
 } from "../../stores/projects";
-import { useRemoteStatusStore } from "../../stores/remote/remoteStatus";
 import { disconnectAllTunnelsOnQuit } from "../../stores/remote/vpn/vpnStatus";
 import {
   closeOrphanedPopouts,
@@ -120,17 +127,14 @@ import { initMachineSync } from "../../lib/remote/machineSync";
 import { installWindowsEvents } from "../../stores/windows";
 import { listenSourceJump, listenTexPdfChannels } from "../embed/fileViewer/sourceJump";
 import { BOX_SCOPE_PREFIX, useBoxesStore } from "../../stores/boxes";
-import { useGitDirtyStore } from "../../stores/gitDirty";
-import { dotFlagColor } from "../../lib/theme/gitColors";
 import { listenSettingsChanged, useSettingsStore } from "../../stores/settings";
 import { ROOT_SCOPE, activeLayoutPersistTarget, useTabsStore } from "../../stores/tabs";
 import { PaneWorkspace, useWorkspaceLayout } from "./paneWorkspace";
 import { SideViewKey } from "../files/SideViewKey";
 import { SidePanelViewBadge, sidePanelBadgeOf, withBadgeWord } from "../files/SidePanelViewBadge";
-import { useSidePanelCounts } from "../../stores/sidePanelCounts";
+import { useRailBadgeInput } from "../files/useRailBadgeInput";
+import { useUiStyle } from "../../hooks/useUiStyle";
 import { useTimerStore } from "../../stores/timer";
-import { useHpcPipelineStore } from "../../stores/remote/hpc/hpcPipeline";
-import { useRemoteMachinesStore } from "../../stores/remote/remoteMachines";
 import { flushUsage } from "../../stores/usage";
 import { useReaderSideChatStore } from "../../stores/agents/readerSideChat";
 import { useKeyboard } from "../../hooks/useKeyboard";
@@ -143,175 +147,11 @@ import { ProjectSwitchToast } from "./ProjectSwitchToast";
 import { RailAiSwitch } from "./RailAiSwitch";
 import { sidePanelViewKey, sidePanelViewPatch, storedSidePanelView } from "../../lib/projects/sidePanelView";
 import type { FilesPanelView } from "../../types";
-import { noteTerminalOutputChars } from "../../dev/terminalOutputRate";
-import { BRAND, MOBILE_HOST_KEY } from "../../lib/brand";
+import { MOBILE_HOST_KEY } from "../../lib/brand";
 import { isServerClient } from "../../lib/transport/linkState";
 import { PdfLoadWarningHost } from "./PdfLoadWarningHost";
 import { CheckIcon } from "../common/icons/Icon";
 import { startSessionHostNotices } from "../../lib/terminal/sessionHostNotice";
-
-// Dev-only perf panel (src/dev/). The ternary is statically resolved at build
-// time (`import.meta.env.DEV` → false), so in a shipped bundle the lazy() —
-// and with it the whole src/dev/ chunk — is dead code and never emitted.
-const DevPerfHost = import.meta.env.DEV
-  ? lazy(() => import("../../dev/DevPerfHost").then((m) => ({ default: m.DevPerfHost })))
-  : null;
-
-// Code-split (perf plan §6): each of these hosts renders null until its store
-// says open, so this shell reads that one flag and mounts the lazy host only
-// then; the host keeps its own full gate. Their stores live in their own
-// modules, so reading the flag here pulls in none of the host's graph. The
-// stacking order among `.modal-backdrop`s is DOM order, and the fallback is
-// null, the same nothing a closed host renders. (Mail, Calendar, To-do, Agents,
-// Models and Machines are views of the console window now, `RootOverlayHost`.)
-const RemoteMachinesDialogHost = lazy(() =>
-  import("../projects/RemoteMachinesWindow").then((m) => ({ default: m.RemoteMachinesDialogHost })),
-);
-const HpcPipelineWizardHost = lazy(() =>
-  import("../projects/HpcPipelineWizard").then((m) => ({ default: m.HpcPipelineWizardHost })),
-);
-// First-run and on-demand pages, mounted only while this shell's own state
-// shows them.
-const HowToStart = lazy(() => import("./HowToStart").then((m) => ({ default: m.HowToStart })));
-const RemoteFeaturesPrompt = lazy(() =>
-  import("./RemoteFeaturesPrompt").then((m) => ({ default: m.RemoteFeaturesPrompt })),
-);
-const StayAfterQuitPrompt = lazy(() =>
-  import("../mobile/StayAfterQuitPrompt").then((m) => ({ default: m.StayAfterQuitPrompt })),
-);
-const LessonsMenu = lazy(() => import("./LessonsMenu").then((m) => ({ default: m.LessonsMenu })));
-
-function LazyWhen({ when, children }: { when: boolean; children: ReactNode }) {
-  if (!when) return null;
-  return <Suspense fallback={null}>{children}</Suspense>;
-}
-
-function LazyRemoteMachinesDialogHost() {
-  const open = useRemoteMachinesStore((s) => !!s.projectId);
-  return (
-    <LazyWhen when={open}>
-      <RemoteMachinesDialogHost />
-    </LazyWhen>
-  );
-}
-
-function LazyHpcPipelineWizardHost() {
-  const open = useHpcPipelineStore((s) => s.open);
-  return (
-    <LazyWhen when={open}>
-      <HpcPipelineWizardHost />
-    </LazyWhen>
-  );
-}
-
-// How long the pointer must rest on the edge rail before the panel reveals
-// itself. The hover-open used to be instant, fired by a mousemove anywhere in
-// an 8px band at the window edge — and once the rail became a full-height bar
-// sitting on that band, every approach to a tab crossed it: the panel opened
-// on some OTHER view, the rail unmounted, and the button vanished from under a
-// click that had not landed yet. That is what made the tabs feel unreliable.
-// A dwell makes hover-open deliberate, and a dwell that settles on a tab opens
-// the panel on THAT tab's view — the very thing the click would have done — so
-// whichever of press and dwell comes first, the user gets what they pointed at.
-// Crossing a tab on the way to another restarts the dwell for the new one.
-const RAIL_DWELL_MS = 400;
-// How long a hover-opened panel waits for the pointer before it gives up on it
-// (see `hoverGuard`). Longer than the panel's slide (--transition-slow, 240ms)
-// so a pointer resting where the panel is about to arrive is found under it.
-const HOVER_GUARD_MS = 450;
-
-// Side-panel width bounds. The default matches the historical fixed 280px so
-// existing installs (no stored width) look unchanged; the max is capped against
-// the live window so the panel can never swallow the whole workspace.
-const SIDE_PANEL_MIN = 220;
-const SIDE_PANEL_DEFAULT = 280;
-// Dragging the sash narrower than this closes the panel (VS Code's snap); the
-// last good width is kept for the next open.
-const SIDE_PANEL_SNAP = SIDE_PANEL_MIN - 60;
-/** The always-present edge rail's width in px (`--side-rail-w`). */
-function railWidthPx(): number {
-  const v = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--side-rail-w"));
-  return Number.isFinite(v) ? v : 26;
-}
-function clampPanelWidth(px: number): number {
-  const max = Math.max(SIDE_PANEL_MIN, Math.min(900, window.innerWidth - 240 - railWidthPx()));
-  return Math.round(Math.max(SIDE_PANEL_MIN, Math.min(max, px)));
-}
-
-/**
- * A small launch curtain gives the otherwise-empty WebView a clear "Tabtivity is
- * starting" state while the settings and project records arrive over IPC. It
- * has a minimum display time so a warm launch does not flash a single frame.
- */
-function StartupSplash({ ready }: { ready: boolean }) {
-  const t = useT();
-  const [closing, setClosing] = useState(false);
-  const [shown, setShown] = useState(true);
-
-  useEffect(() => {
-    if (!ready) return;
-    const closeAfter = Math.max(0, 700 - performance.now());
-    const closeTimer = window.setTimeout(() => setClosing(true), closeAfter);
-    const removeTimer = window.setTimeout(() => setShown(false), closeAfter + 360);
-    return () => {
-      window.clearTimeout(closeTimer);
-      window.clearTimeout(removeTimer);
-    };
-  }, [ready]);
-
-  if (!shown) return null;
-  const message = t(ready ? "startup.ready" : "startup.opening");
-
-  return (
-    <div
-      className={`startup-splash${closing ? " leaving" : ""}`}
-      role="status"
-      aria-live="polite"
-      aria-label={message}
-    >
-      <div className="startup-splash-mark" aria-hidden="true">
-        <span className="startup-splash-orbit startup-splash-orbit-one" />
-        <span className="startup-splash-orbit startup-splash-orbit-two" />
-        <LogoIcon />
-      </div>
-      <div className="startup-splash-name">{BRAND.display.toUpperCase()}</div>
-      <div className="startup-splash-message">{message}</div>
-      <div className="startup-splash-progress" aria-hidden="true"><span /></div>
-    </div>
-  );
-}
-
-/**
- * Snapshot the main window's geometry and persist it if it actually changed, so
- * the backend can reopen the window on the same monitor next launch
- * (`restore_main_window` in lib.rs). What to store — and the subtlety of what to
- * store while MAXIMIZED — lives in `nextWindowState`.
- *
- * Shared by the debounced move/resize listener and the close path: a quit during
- * the debounce window would otherwise lose the user's last move, which is exactly
- * the move they care about.
- */
-async function saveWindowGeometry(): Promise<void> {
-  const win = getCurrentWindow();
-  // A fullscreen window's rect is just the monitor, not a restore geometry —
-  // macOS's startup fullscreen, or the user's F11 / fullscreen-button mode
-  // (`lib/window/fullscreenMode`), whose own write this read reflects.
-  if (await win.isFullscreen()) return;
-  const [pos, size, maximized] = await Promise.all([
-    win.outerPosition(),
-    win.outerSize(),
-    win.isMaximized(),
-  ]);
-  // outerPosition/outerSize are already PHYSICAL px, which is what the backend
-  // consumes — nothing is converted anywhere along this path (src/lib/window/coords.ts).
-  const store = useSettingsStore.getState();
-  const next = nextWindowState(
-    store.settings?.window_state,
-    { x: pos.x, y: pos.y, w: size.width, h: size.height },
-    maximized,
-  );
-  if (next) await store.saveWindowState(next);
-}
 
 export function AppShell() {
   const t = useT();
@@ -384,6 +224,7 @@ export function AppShell() {
   // scope — the same table (`sidePanelViews`), so the two never read
   // differently. SLURM is only known once the panel's probe ran; the rail
   // offers Jobs from its last answer.
+  const lantern = useUiStyle() === "lantern";
   const activeSlurm = useHpcJobsStore((s) => (activeId ? s.slurmByProject[activeId] ?? false : false));
   const edgeViews = availableSidePanelViews({
     inBox: scope.startsWith(BOX_SCOPE_PREFIX),
@@ -393,20 +234,10 @@ export function AppShell() {
     slurm: activeSlurm,
     remarks: remarksEnabled,
     todo: devTodo,
+    inbox: lantern,
   });
-  // The Git button's marker on the rail: the colour of the project's next git
-  // step (add, commit, push), from the same reading as the project pill's dot —
-  // kept current by the `.git` watcher, so it shows with the panel closed. A
-  // box or a remote project has no such reading.
-  const railGitFlag = useGitDirtyStore((s) =>
-    activeId && !activeRemote && !scope.startsWith(BOX_SCOPE_PREFIX)
-      ? dotFlagColor(s.byId[activeId]) ?? null
-      : null,
-  );
-  // The other rail badges (`SidePanelViewBadge`): the panel's last known
-  // counts, and Agents' dot while one of the scope's tabs waits on a decision.
-  const railCounts = useSidePanelCounts(scope);
-  const railAgentsDecision = useActivityStore((s) => s.attentionByScope[scope] === "decision");
+  // The rail's badges (`SidePanelViewBadge`), Inbox's count included.
+  const railBadges = useRailBadgeInput(scope, activeId, activeRemote);
   const panelTarget =
     activeId !== null || scope.startsWith(BOX_SCOPE_PREFIX) || (scope === ROOT_SCOPE && !!rootDir);
   const connToast = useProjectsStore((s) => s.connToast);
@@ -443,7 +274,8 @@ export function AppShell() {
   const [showRemoteFeaturesPrompt, setShowRemoteFeaturesPrompt] = useState(false);
   // Set only on the fresh-install path, where HowToStart takes the screen
   // first — this defers the remote-features ask until HowToStart closes
-  // instead of stacking two modals on the very first launch.
+  // instead of stacking two modals on the very first launch. The wizard's Your
+  // tools page asks the same, so showing it clears this.
   const [pendingRemoteFeaturesPrompt, setPendingRemoteFeaturesPrompt] = useState(false);
   const [showStayAfterQuitPrompt, setShowStayAfterQuitPrompt] = useState(false);
   const [showLessons, setShowLessons] = useState(false);
@@ -463,87 +295,11 @@ export function AppShell() {
     // owned ENTIRELY by the backend now (`restore_main_window` in lib.rs), which
     // reapplies the rect saved by the effect below before the window is ever shown.
     // Nothing may be re-asserted from here: a `maximize()` fired after load would
-    // land on top of a restore onto the secondary monitor and undo it.
-    //
-    // macOS is the exception and stays here: real fullscreen (its own Space) is the
-    // platform-expected behavior, and the system traffic-light controls keep the
-    // window manageable. Linux must never follow suit — a window the WM has put into
-    // fullscreen keeps `_NET_WM_STATE_FULLSCREEN`, which under KWin wins over
-    // MAXIMIZED and makes the window UNMOVABLE (KWin refuses the
-    // `_NET_WM_MOVERESIZE` that `startDragging` sends, so the header title-bar drag
-    // silently no-ops). See the matching note in `restore_main_window`.
-    if (PLATFORM === "macos") {
-      getCurrentWindow().setFullscreen(true).catch(() => {});
-    }
+    // land on top of a restore onto the secondary monitor and undo it. Nor a
+    // fullscreen, on any platform: it is the user's to choose.
   }, [loadSettings, loadProjects]);
 
-  // WebKitGTK doesn't reliably fire DOM 'resize' / ResizeObserver for OS-level
-  // window size changes — notably the startup fullscreen transition, which on a
-  // larger screen jumps the window from its 1400x900 config size to the full
-  // monitor, and switching the window to a differently-sized monitor. Terminals
-  // (and other panes) refit off the DOM 'resize' event, so without this they
-  // open at the pre-fullscreen size and never refit. Bridge Tauri's reliable
-  // window events into a DOM resize event:
-  //  - onResized: monitor-size switches while fullscreen, manual drag-resize.
-  //  - onScaleChanged: moving to a monitor with a different DPI — the logical
-  //    (CSS px) viewport changes but WebKitGTK stays silent.
-  // rAF-coalesce the live stream so a manual drag-resize doesn't flood
-  // listeners, and add a trailing re-fire: a monitor switch settles the final
-  // window geometry a few frames after the event, so a single immediate fire can
-  // measure mid-transition.
-  useEffect(() => {
-    let raf = 0;
-    let trailing: ReturnType<typeof setTimeout> | undefined;
-    const fire = () => {
-      if (!raf) {
-        raf = requestAnimationFrame(() => {
-          raf = 0;
-          window.dispatchEvent(new Event("resize"));
-        });
-      }
-      if (trailing) clearTimeout(trailing);
-      trailing = setTimeout(() => {
-        trailing = undefined;
-        window.dispatchEvent(new Event("resize"));
-      }, 250);
-    };
-    const win = getCurrentWindow();
-    const unlisteners = [
-      subscribeTauri(() => win.onResized(fire)),
-      subscribeTauri(() => win.onScaleChanged(fire)),
-    ];
-    return () => {
-      if (raf) cancelAnimationFrame(raf);
-      if (trailing) clearTimeout(trailing);
-      unlisteners.forEach((fn) => fn());
-    };
-  }, []);
-
-  // Remember where the user puts the window, so it reopens there. Mirrors the
-  // popout's bounds streaming (DetachedApp.tsx): a drag fires a storm of events,
-  // so debounce and write once it settles. Gated on `settingsLoaded` because the
-  // save diffs against the currently-saved rect to skip no-op writes, and before
-  // load there is nothing to diff against.
-  useEffect(() => {
-    if (!settingsLoaded) return;
-    const win = getCurrentWindow();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const schedule = () => {
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => {
-        timer = undefined;
-        void saveWindowGeometry().catch(() => {});
-      }, 300);
-    };
-    const unlisteners = [
-      subscribeTauri(() => win.onMoved(schedule)),
-      subscribeTauri(() => win.onResized(schedule)),
-    ];
-    return () => {
-      if (timer) clearTimeout(timer);
-      unlisteners.forEach((fn) => fn());
-    };
-  }, [settingsLoaded]);
+  useMainWindowEvents(settingsLoaded);
 
   // Restore the stored panel width once settings load (clamped to the current
   // window so a width saved on a wider monitor can't strand the panel off-screen).
@@ -567,7 +323,8 @@ export function AppShell() {
   //
   // The "Using VPN or remote machines?" ask rides the same effect so the two
   // never stack: on a fresh install it waits behind HowToStart (queued via
-  // `pendingRemoteFeaturesPrompt`, shown from HowToStart's onClose below);
+  // `pendingRemoteFeaturesPrompt`, shown from HowToStart's onClose below, and
+  // dropped once its Your tools page, which holds the same switches, was shown);
   // otherwise — including an upgrading install that already has projects and
   // so skips HowToStart — it shows immediately. Both settings are written in
   // one `updateSettings` call on the fresh-install branch so a fast second
@@ -867,54 +624,7 @@ export function AppShell() {
     return () => clearInterval(id);
   }, []);
 
-  // Reconcile the SSH lamp/Connect-dialog status against the backend's actual
-  // pool, which is the only side that ever notices a pooled connection dying on
-  // its own (network drop, keepalive eviction, a VPN tunnel getting replaced
-  // out from under it, or an HPC job's long queue wait past `ControlPersist`) —
-  // and only lazily, the next time some command happens to touch that
-  // project's pool entry. `useRemoteStatusStore` otherwise only ever moves on
-  // an explicit connect/disconnect result, so without this a project whose
-  // pooled session died keeps showing "connected" (green lamp, the Connect
-  // dialog claiming it's already up) indefinitely, while anything that
-  // actually asks the pool — e.g. the network-traffic pane's own poll —
-  // correctly reports disconnected. A project the store still marks
-  // "connected" that the backend no longer lists is handed to
-  // `silentReconnectDeadHost`, which re-authenticates it with no prompt when
-  // that's possible (headless + key/agent auth or a saved password) and only
-  // falls back to a red "error" lamp when it isn't — so a background HPC watch
-  // tab's host reconnects on its own instead of sitting disconnected until the
-  // user notices and clicks reconnect by hand.
-  useEffect(() => {
-    const id = setInterval(() => {
-      const { byProject, byHost } = useRemoteStatusStore.getState();
-      // Every (project, host) the store believes is connected — the primary
-      // (byProject) plus every worker host (byHost, multi-host remote).
-      const stillConnected: Array<[string, string]> = [];
-      for (const [projectId, s] of Object.entries(byProject)) {
-        if (s.ssh === "connected") stillConnected.push([projectId, "primary"]);
-      }
-      for (const [projectId, hosts] of Object.entries(byHost)) {
-        for (const [hostId, s] of Object.entries(hosts)) {
-          if (s.ssh === "connected") stillConnected.push([projectId, hostId]);
-        }
-      }
-      if (stillConnected.length === 0) return;
-      // Per-host truth from the pool (`remote_connected_targets`); anything the
-      // store marks connected that the backend no longer lists gets a silent
-      // reconnect attempt rather than an immediate red lamp.
-      void invoke<Array<[string, string]>>("remote_connected_targets")
-        .then((targets) => {
-          const live = new Set(targets.map(([p, h]) => `${p}${h}`));
-          for (const [projectId, hostId] of stillConnected) {
-            if (!live.has(`${projectId}${hostId}`)) {
-              void silentReconnectDeadHost(projectId, hostId);
-            }
-          }
-        })
-        .catch(() => {});
-    }, 15_000);
-    return () => clearInterval(id);
-  }, []);
+  useRemoteStatusReconcile();
 
   // Point the file-churn watcher at the active scope, so the recap's
   // created/modified/deleted counts follow whatever the user is working on. The
@@ -933,71 +643,7 @@ export function AppShell() {
     void invoke("usage_watch_project", { projectId: activeId ?? ROOT_SCOPE }).catch(() => {});
   }, [activeId]);
 
-  // Track per-project terminal activity for the running-task pill indicator.
-  // One global listener covers background projects too (their PTYs keep
-  // emitting even while their tab views are unmounted).
-  useEffect(() => {
-    // Off the terminal bus's one `terminal-output` listener rather than a
-    // second `listen()` of our own: Tauri evaluates a script per listener with
-    // the payload inlined, so a second one parsed every chunk twice.
-    const unlisten = onAnyTerminalOutput((id, data) => {
-      // The chunk itself rides along: the store classifies a quiet agent tab —
-      // finished vs blocked on a prompt — off its tail.
-      notePtyOutput(id, data);
-      // Development-only transport-rate readout in the side-panel footer.
-      // Count here because this is already the one app-wide tap: adding a
-      // second one just for profiling would add dispatch work to the hot
-      // path being measured. Vite folds this branch away in production.
-      if (import.meta.env.DEV) {
-        noteTerminalOutputChars(id, data.length);
-      }
-    });
-    // A HIDDEN pane's PTY emits no terminal-output at all (visible-only
-    // streaming): the backend condenses its output into throttled digests,
-    // every hidden PTY's in one event per tick (`noteActivityDigests`).
-    // (`terminal-replay`, the show-again catch-up, is deliberately NOT fed in
-    // here: its bytes were already digested live, and re-noting them would
-    // flash a quiet tab "working" on every show.)
-    const unlistenDigest = subscribeTauri(() =>
-      listen<ActivityDigest[]>("terminal-activity-batch", (ev) => {
-        noteActivityDigests(ev.payload);
-      }),
-    );
-    // What the agent's OWN hooks say its turn is doing (working / decision /
-    // done), relayed by `services::agent_turn` off the per-tab record the hook
-    // script writes. The authority for the tab's marks wherever it speaks; the
-    // byte classifier above stays for agents that fire no hooks.
-    const unlistenTurn = subscribeTauri(() =>
-      listen<{ id: string; state: AgentTurnState; job?: boolean; replay?: boolean; asyncAsk?: boolean }>("agent-turn", (ev) => {
-        noteAgentTurn(ev.payload.id, ev.payload.state, !!ev.payload.job, !!ev.payload.replay, !!ev.payload.asyncAsk);
-        // A prompt went into the new conversation: the clear is no longer undone
-        // by resuming — that would leave the prompt behind.
-        if (ev.payload.state === "working") useAgentClearUndoStore.getState().dismiss(ev.payload.id);
-        // …and a resume's cold-cache cost is spent by the first prompt.
-        if (ev.payload.state === "working") useAgentResumeCostStore.getState().dismiss(ev.payload.id);
-      }),
-    );
-    // How a tab's session just (re)started, off the same hook's source record:
-    // a `/clear` offers "Undo clear" on that terminal until the next prompt.
-    const unlistenRoll = subscribeTauri(() =>
-      listen<{ id: string; source: string; resume?: ResumeCost | null }>("agent-session-roll", (ev) => {
-        useAgentClearUndoStore.getState().noteRoll(ev.payload.id, ev.payload.source);
-        useAgentResumeCostStore.getState().noteRoll(ev.payload.id, ev.payload.source, ev.payload.resume);
-        noteAgentSessionStart(ev.payload.id, ev.payload.source);
-        noteAutoNameRoll(ev.payload.id, ev.payload.source);
-      }),
-    );
-    // The permission mode Claude's hook last recorded for a tab (read only):
-    // a local-model tab in auto mode shows why its commands are refused.
-    const unlistenMode = subscribeTauri(() =>
-      listen<{ id: string; mode: string }>("agent-permission-mode", (ev) => {
-        useAgentPermissionModeStore.getState().note(ev.payload.id, ev.payload.mode);
-      }),
-    );
-    // Agent tabs take the name of their first prompt (Settings → Agents).
-    const stopAutoNames = startAutoTabNames();
-    return () => { unlisten(); unlistenDigest(); unlistenTurn(); unlistenRoll(); unlistenMode(); stopAutoNames(); };
-  }, []);
+  useAgentActivityFeed();
 
   // The running-task indicators recompute on demand — a chunk, a keystroke, a
   // hook verdict, a tab-list change, a window expiring (`stores/activity`) —
@@ -1333,7 +979,6 @@ export function AppShell() {
       <StartupSplash ready={settingsLoaded && projectsLoaded} />
       <MobileBridgeHost />
       <HeaderBar />
-      <LanternQuay />
       <ProjectSwitchToast />
       {connToast != null && (
         <div key={connToast} className="project-switch-toast conn-toast">{connToast}</div>
@@ -1369,6 +1014,7 @@ export function AppShell() {
           <SidePanel
             open={revealPanel}
             railViewSwitcher
+            inbox={lantern}
             overlay={overlay}
             side={panelSide}
             width={panelWidth}
@@ -1434,11 +1080,7 @@ export function AppShell() {
               {edgeViews.map(({ view, labelKey, group, Icon }, index) => {
                 const label = t(labelKey);
                 const active = revealPanel && panelView === view;
-                const badge = sidePanelBadgeOf(view, {
-                  counts: railCounts,
-                  gitFlag: railGitFlag,
-                  agentsDecision: railAgentsDecision,
-                });
+                const badge = sidePanelBadgeOf(view, railBadges);
                 const title = withBadgeWord(t("appShell.showPanelView", { view: label }), badge, t);
                 // A hairline between the project, running and app-wide groups.
                 const gap = index > 0 && edgeViews[index - 1].group !== group;
@@ -1456,7 +1098,7 @@ export function AppShell() {
                       onClick={() => onRailActivate(view)}
                     >
                       <Icon />
-                      <SideViewKey n={index} />
+                      {view !== "inbox" && <SideViewKey n={index - (edgeViews[0].view === "inbox" ? 1 : 0)} />}
                       <SidePanelViewBadge badge={badge} />
                     </button>
                   </Fragment>
@@ -1610,6 +1252,7 @@ export function AppShell() {
           <AgentScheduleHost />
           <AgentTabStopHost />
           <TabMessagesHost />
+          <CiWatchWakeHost />
       {/* The root console (Ctrl+Shift+R): the root scope as a floating subwindow
           instead of a scope to switch to, and the one overlay onto the root
           terminal — a one-click install (`runInstallInTab`) and a parked login
@@ -1681,6 +1324,7 @@ export function AppShell() {
       <LazyWhen when={showHowToStart}>
         <HowToStart
           firstRun={howToStartFirstRun}
+          onToolsSeen={() => setPendingRemoteFeaturesPrompt(false)}
           onClose={() => {
             setShowHowToStart(false);
             setHowToStartFirstRun(false);

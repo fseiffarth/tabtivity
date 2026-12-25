@@ -15,6 +15,7 @@ use std::future::Future;
 use futures_util::stream::{self, FuturesUnordered, StreamExt};
 use tokio::sync::{mpsc, Semaphore};
 
+use crate::services::remote::reserved_names;
 use crate::services::remote_sync::{join_rel, HostFile, MAX_SYNC_FILE_BYTES};
 use crate::services::sftp::{RawEntry, SyncKind};
 
@@ -141,8 +142,9 @@ struct Level {
 /// earlier ones. A listing error fails the walk only when the walk reaches that
 /// directory (as before); one listed ahead past the cap is dropped unread.
 ///
-/// The rules: Tabtivity's runtime dir and `.git` entries are never walked; a
-/// subdirectory (or a non-root `rel`) holding a `.git` entry of either kind is
+/// The rules: Tabtivity's runtime dir and `.git` entries are never walked, in any
+/// spelling a disk may take for them ([`reserved_names`]), nor is a `rel` on such
+/// a path; a subdirectory (or a non-root `rel`) holding a `.git` entry of either kind is
 /// somebody else's repo and yields nothing (#23 D2); a folder `skip_dir` names
 /// is not entered; links and special files are never followed (G3).
 pub async fn walk_listed<L, Fut>(
@@ -156,6 +158,9 @@ where
     L: Fn(String) -> Fut,
     Fut: Future<Output = Result<Vec<RawEntry>, String>>,
 {
+    if reserved_names::on_reserved_path(rel) {
+        return Ok((Vec::new(), false));
+    }
     let width = width.max(1);
     let start = |dir: String| {
         let listing = list(dir.clone());
@@ -198,7 +203,7 @@ where
             // be walked and mirrored as a second full copy of the source tree. The
             // project root itself of course has one, so this is a check on *sub*
             // directories only.
-            if dir.is_empty() || !entries.iter().any(|e| e.name == ".git") {
+            if dir.is_empty() || !entries.iter().any(|e| reserved_names::is_dot_git(&e.name)) {
                 levels.push(level_of(&dir, entries, skip_dir));
             }
         }
@@ -233,8 +238,9 @@ fn level_of(dir: &str, entries: Vec<RawEntry>, skip_dir: &(dyn Fn(&str) -> bool 
         // Skip Tabtivity's internal runtime dir, mirroring the local/remote listers.
         // `.git` is likewise never byte-mirrored: git state is kept in step
         // *semantically* by `services::git_peer` (lockstep), so copying its bytes
-        // would fight that layer and risk corrupting a repo mid-write.
-        if crate::brand::is_project_dir(&entry.name) || entry.name == ".git" {
+        // would fight that layer and risk corrupting a repo mid-write. The host
+        // names the entry, the mirror's disk decides what it is: `.GIT` counts.
+        if reserved_names::is_reserved(&entry.name) {
             continue;
         }
         let child = join_rel(dir, &entry.name);
@@ -614,6 +620,38 @@ mod tests {
         let gauge = Gauge::default();
         assert_eq!(walk_fake(&t, "nested", &|_| false, usize::MAX, 8, &gauge).await.unwrap(), (vec![], false));
         assert_eq!(walk_fake(&t, "wt", &|_| false, usize::MAX, 8, &gauge).await.unwrap(), (vec![], false));
+    }
+
+    /// `.git` and the app's folder in a spelling some disk takes for them are
+    /// left out like the plain ones, at every depth; a subfolder holding such a
+    /// `.git` is a nested repo; and a walk that starts on such a path is empty.
+    #[tokio::test(start_paused = true)]
+    async fn a_reserved_name_is_left_out_in_every_spelling() {
+        let zero_width = ".g\u{200c}it";
+        let app_dir = crate::brand::PROJECT_DIR.to_ascii_uppercase();
+        let old_app_dir = crate::brand::LEGACY_PROJECT_DIR.to_ascii_uppercase();
+        let mut t = HashMap::new();
+        t.insert(String::new(), vec![
+            dir(".GIT"), dir(zero_width), dir("GIT~1"), dir(".git."), file(".Git ", 1), dir(&app_dir), dir(&old_app_dir),
+            dir("sub"), dir("wt"), dir(".github"), dir("GIT"), file(".gitignore", 2),
+        ]);
+        for hidden in [".GIT", zero_width, "GIT~1", ".git.", app_dir.as_str(), old_app_dir.as_str()] {
+            t.insert(hidden.into(), vec![dir("hooks"), file("config", 3)]);
+            t.insert(join_rel(hidden, "hooks"), vec![file("pre-commit", 4)]);
+        }
+        t.insert("sub".into(), vec![dir(".Git"), file("inner.txt", 5)]);
+        t.insert("wt".into(), vec![file(".GIT", 6), file("dup.rs", 7)]);
+        t.insert(".github".into(), vec![file("ci.yml", 8)]);
+        t.insert("GIT".into(), vec![file("notes.md", 9)]);
+        let gauge = Gauge::default();
+        let (files, truncated) = walk_fake(&t, "", &|_| false, usize::MAX, 8, &gauge).await.unwrap();
+        let names: Vec<&str> = files.iter().map(|f| f.rel.as_str()).collect();
+        assert_eq!(names, [".github/ci.yml", "GIT/notes.md", ".gitignore"]);
+        assert!(!truncated);
+        for start in [".GIT", ".GIT/hooks", zero_width, "GIT~1", "sub", "wt", app_dir.as_str()] {
+            let got = walk_fake(&t, start, &|_| false, usize::MAX, 8, &gauge).await.unwrap();
+            assert_eq!(got, (vec![], false), "{start:?}");
+        }
     }
 
     /// A listing error fails the walk when the walk reaches that folder, and

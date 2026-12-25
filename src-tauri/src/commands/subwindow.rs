@@ -26,7 +26,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use app_core::sync::LockExt;
 
 use tauri::{
-    AppHandle, Manager, PhysicalPosition, PhysicalSize, Position, Size, State, WebviewUrl,
+    AppHandle, Manager, PhysicalSize, Position, Size, State, WebviewUrl,
     WebviewWindowBuilder,
 };
 
@@ -34,6 +34,7 @@ use crate::commands::apps::{
     DetachedBounds, TrackedWindow, WindowRegistry, WindowRegistryState, ORIGIN_DETACHED_SUBWINDOW,
 };
 use crate::commands::workspace::WorkspaceStateArc;
+use crate::services::desktop_space;
 #[cfg(target_os = "linux")]
 use crate::services::popout_screen::{identity_hash, match_monitor};
 use crate::services::popout_screen::{self, Screen, Verdict, View, Why};
@@ -209,32 +210,30 @@ pub fn on_detached_destroyed(reg: &mut WindowRegistry, label: &str) -> (Option<u
     }
 }
 
-/// PHYSICAL-pixel position to apply to a freshly-built detached window from the
-/// optional restore-geometry args, or `None` to let the WM place it.
+/// Position to apply to a freshly-built detached window from the optional
+/// restore-geometry args, or `None` to let the WM place it.
 ///
-/// The frontend's bounds are PHYSICAL desktop px (the canonical cross-window
-/// space — `src/lib/window/coords.ts`), so they MUST be applied via the `Physical`
-/// dpi variant. The builder's `.position()` takes LOGICAL px; feeding physical
+/// The frontend's bounds are PHYSICAL desktop px (points on macOS; the shared
+/// space of `services::desktop_space` and `src/lib/window/coords.ts`), so they
+/// MUST be applied via its setters. The builder's `.position()` takes LOGICAL px; feeding physical
 /// numbers to it multiplied them by the display scale, placing the window
 /// off-screen on every scale != 1.0 display — invisible on a scaled Windows
 /// display, while harmless on the scale-1.0 Linux dev box (#42).
 pub fn detached_position(x: Option<f64>, y: Option<f64>) -> Option<Position> {
     match (x, y) {
-        (Some(x), Some(y)) => Some(Position::Physical(PhysicalPosition::new(
-            x as i32, y as i32,
-        ))),
+        (Some(x), Some(y)) => Some(desktop_space::position(x as i32, y as i32)),
         _ => None,
     }
 }
 
-/// PHYSICAL-pixel size to apply to a freshly-built detached window, or `None`
-/// to keep the default size. Same physical-vs-logical rationale as
+/// Size to apply to a freshly-built detached window, or `None` to keep the
+/// default size. Same physical-vs-logical rationale as
 /// [`detached_position`] (the builder's `.inner_size()` is LOGICAL). Non-positive
 /// dimensions are rejected so a stale/zero payload can never yield a 0×0 window.
 pub fn detached_size(width: Option<f64>, height: Option<f64>) -> Option<Size> {
     match (width, height) {
         (Some(w), Some(h)) if w > 0.0 && h > 0.0 => {
-            Some(Size::Physical(PhysicalSize::new(w as u32, h as u32)))
+            Some(desktop_space::size(w as u32, h as u32))
         }
         _ => None,
     }
@@ -289,7 +288,7 @@ pub async fn detach_subwindow(
     // OS title "Tabtivity win-N" and, on X11, the resolver key — hence it must be
     // unique per live window. It's freed on dock-back/close
     // (`attach_subwindow`) AND on any other destruction via the
-    // `WindowEvent::Destroyed` hook in `lib.rs` (the popout self-destroys on
+    // `WindowEvent::Destroyed` hook in `desktop/run_events.rs` (the popout self-destroys on
     // seed timeout, last-tab close and the WM-close safety net without ever
     // calling attach), so freed numbers get reused and a lone popout is always
     // "win-1".
@@ -367,18 +366,17 @@ pub async fn detach_subwindow(
         _ => (width, height),
     };
 
-    let mut builder = WebviewWindowBuilder::new(
-        &app,
-        &label,
-        WebviewUrl::App(detached_query(&project_id, &group_id).into()),
-    )
-    .title(&title)
-    .decorations(detached_decorations(crate::paths::OsKind::current()))
-    // Decision D6: a new-window request never opens an app webview.
-    .on_new_window(crate::app_new_window(app.clone(), &label))
-    // Built mid-talk: hidden from capture before its renderer can raise its
-    // own privacy curtain (docs/done/privacy_curtain_plan.md).
-    .content_protected(crate::commands::presenter::protect_new_window(&app));
+    let url = WebviewUrl::App(detached_query(&project_id, &group_id).into());
+    let mut builder = WebviewWindowBuilder::new(&app, &label, url)
+        .title(&title)
+        // Live tabs, as in the main window (`tauri.macos.conf.json`): macOS 14+ only.
+        .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
+        .decorations(detached_decorations(crate::paths::OsKind::current()))
+        // Decision D6: a new-window request never opens an app webview.
+        .on_new_window(crate::app_new_window(app.clone(), &label))
+        // Built mid-talk: hidden from capture before its renderer can raise its
+        // own privacy curtain (docs/done/privacy_curtain_plan.md).
+        .content_protected(crate::commands::presenter::protect_new_window(&app));
     // Windows: a freshly runtime-created WebView2 window commonly presents a blank
     // WHITE surface until it is shown/focused or genuinely resized — and the rapid
     // +1/-1px resize nudge that fixes the analogous BLACK WebKitGTK surface tends
@@ -397,6 +395,7 @@ pub async fn detach_subwindow(
     // scale != 1.0 display, which is why detach worked on the scale-1.0 Linux dev
     // box but spawned an invisible, off-screen window on scaled Windows (#42).
     builder = builder.inner_size(900.0, 640.0);
+    builder = platform_fit::mac_chrome(builder);
     if respawn {
         builder = builder.focused(false);
     }
@@ -1375,15 +1374,15 @@ fn fit_detached_bounds(
         h: height.unwrap_or_default() as u32,
         maximized: false,
     };
-    let monitors = crate::services::window_service::monitor_rects(win);
+    let monitors = desktop_space::monitor_rects(win);
     // The screen it was on is gone: onto the main window's screen, as its own
     // window still — never docked, never wherever the WM drops new windows.
     let g = crate::services::window_state::resolve_detached_geometry(saved, &monitors)
         .or_else(|| onto_main_screen(win.app_handle(), saved.w, saved.h));
     match g {
         Some(g) => (
-            Some(Position::Physical(PhysicalPosition::new(g.x, g.y))),
-            Some(Size::Physical(PhysicalSize::new(g.w, g.h))),
+            Some(desktop_space::position(g.x, g.y)),
+            Some(desktop_space::size(g.w, g.h)),
         ),
         None => (None, None),
     }
@@ -1410,13 +1409,7 @@ fn onto_main_screen(
 ) -> Option<crate::schema::settings::WindowState> {
     let main = app.get_webview_window(crate::services::window_service::MAIN_WINDOW_LABEL)?;
     let m = main.current_monitor().ok()??;
-    let monitor = MonitorRect {
-        x: m.position().x,
-        y: m.position().y,
-        w: m.size().width,
-        h: m.size().height,
-    };
-    crate::services::window_state::center_on_monitor(w, h, monitor)
+    crate::services::window_state::center_on_monitor(w, h, desktop_space::monitor_rect(&m))
 }
 
 /// Whether a window's on-screen position can be read back and set at all.
@@ -1447,7 +1440,7 @@ fn window_positions_readable() -> bool {
 /// Reads the window's real geometry rather than any remembered rect — the whole
 /// point is to correct a window the *WM* just re-placed (a display was
 /// unplugged) or that the user dragged onto a smaller screen. Geometry is
-/// PHYSICAL px throughout, the canonical cross-window space.
+/// in the shared desktop space throughout.
 ///
 /// A popout parked by a project switch is skipped: it is hidden, its on-screen
 /// geometry is whatever the WM left it while invisible, and the switch-back path
@@ -1473,24 +1466,23 @@ pub fn snap_detached_to_screen(app: &AppHandle, label: &str) -> bool {
     if !win.is_visible().unwrap_or(false) {
         return false;
     }
-    let (Ok(pos), Ok(inner), Ok(outer)) = (win.outer_position(), win.inner_size(), win.outer_size())
-    else {
+    let Some(at) = desktop_space::window_geometry(&win) else {
         return false;
     };
     // Fit the OUTER rect — what the screen actually has to hold — while setting
     // the INNER one, which is all `set_size` can set. The two differ only where a
     // popout is decorated (macOS; `detached_decorations`), and there by exactly
     // the title bar we'd otherwise push off the bottom of the screen.
-    let chrome_w = outer.width.saturating_sub(inner.width);
-    let chrome_h = outer.height.saturating_sub(inner.height);
+    let chrome_w = at.outer.0.saturating_sub(at.inner.0);
+    let chrome_h = at.outer.1.saturating_sub(at.inner.1);
     let current = crate::schema::settings::WindowState {
-        x: pos.x,
-        y: pos.y,
-        w: outer.width,
-        h: outer.height,
+        x: at.pos.0,
+        y: at.pos.1,
+        w: at.outer.0,
+        h: at.outer.1,
         maximized: false,
     };
-    let monitors = crate::services::window_service::monitor_rects(&win);
+    let monitors = desktop_space::monitor_rects(&win);
     let Some(g) = crate::services::window_state::snap_detached_geometry(current, &monitors) else {
         return false;
     };
@@ -1499,11 +1491,11 @@ pub fn snap_detached_to_screen(app: &AppHandle, label: &str) -> bool {
     }
     // Size before position so a resize can't shift the placement (same order the
     // respawn and switch-back paths use).
-    let _ = win.set_size(PhysicalSize::new(
+    let _ = win.set_size(desktop_space::size(
         g.w.saturating_sub(chrome_w).max(1),
         g.h.saturating_sub(chrome_h).max(1),
     ));
-    let _ = win.set_position(PhysicalPosition::new(g.x, g.y));
+    let _ = win.set_position(desktop_space::position(g.x, g.y));
     true
 }
 
@@ -1521,8 +1513,8 @@ pub const ROOT_SCOPE: &str = "root";
 /// (closes) an inactive scope's popouts there instead, and only falls back to
 /// [`hide_parked_window`] for one holding unsaved work.
 ///
-/// The geometry is captured in PHYSICAL px (scale-invariant, so it re-applies
-/// onto the SAME monitor) BEFORE hiding, because `hide()`/`show()` lets the WM
+/// The geometry is captured in the shared desktop space (so it re-applies onto
+/// the SAME monitor) BEFORE hiding, because `hide()`/`show()` lets the WM
 /// re-place the window — typically onto the primary monitor — so the un-park
 /// must put it back explicitly ([`show_detached_windows`]) or a multi-monitor
 /// popout lands on the wrong screen. An ALREADY-hidden popout is skipped for the
@@ -1537,8 +1529,15 @@ pub fn hide_detached_windows(
         let Some(win) = app.get_webview_window(label) else {
             continue;
         };
-        let visible = win.is_visible().unwrap_or(false);
-        let minimized = visible && win.is_minimized().unwrap_or(false);
+        // Still leaving fullscreen from the last park: it reads windowed.
+        if crate::platform::macos_hide::hide_pending(label) {
+            continue;
+        }
+        let (visible, minimized) = platform_fit::park_visibility(
+            win.is_visible().unwrap_or(false),
+            win.is_minimized().unwrap_or(false),
+            cfg!(target_os = "macos"),
+        );
         let reading = ParkReading {
             visible,
             minimized,
@@ -1547,13 +1546,13 @@ pub fn hide_detached_windows(
             // — on Windows the project switch's own `SW_HIDE` may get there first.
             fullscreen: win.is_fullscreen().unwrap_or(false),
             rect: if visible && !minimized {
-                win.outer_position().ok().zip(win.inner_size().ok())
+                desktop_space::window_geometry(&win).map(|at| (at.pos, at.inner))
             } else {
                 None
             },
         };
         record_park(&mut win_registry.lock_ok(), label, reading);
-        let _ = win.hide();
+        platform_fit::park_hide(app, &win, label);
     }
 }
 
@@ -1563,8 +1562,8 @@ pub struct ParkReading {
     pub visible: bool,
     pub minimized: bool,
     pub fullscreen: bool,
-    /// Outer position + inner size, physical px.
-    pub rect: Option<(PhysicalPosition<i32>, PhysicalSize<u32>)>,
+    /// Outer position + inner size, in the shared desktop space.
+    pub rect: Option<((i32, i32), (u32, u32))>,
 }
 
 /// Record a popout's state for its switch-back.
@@ -1596,10 +1595,10 @@ pub fn record_park(reg: &mut WindowRegistry, label: &str, reading: ParkReading) 
         reg.detached_bounds.insert(
             label.to_string(),
             crate::commands::apps::DetachedBounds {
-                x: pos.x,
-                y: pos.y,
-                w: size.width,
-                h: size.height,
+                x: pos.0,
+                y: pos.1,
+                w: size.0,
+                h: size.1,
                 monitor: None,
             },
         );
@@ -1647,6 +1646,7 @@ pub fn show_detached_windows(
         arm_main_focus_guard(app);
     }
     for label in labels {
+        crate::platform::macos_hide::cancel_pending_hide(label);
         let Some(win) = app.get_webview_window(label) else {
             continue;
         };
@@ -1700,8 +1700,8 @@ pub fn show_detached_windows(
         // Put the popout back where it was before it was parked: the show()
         // above lets the WM move it (often onto the wrong monitor), so re-apply
         // the geometry captured at hide time. Size before position so a resize
-        // can't shift the placement. PHYSICAL px → correct monitor regardless of
-        // per-monitor scaling (#42).
+        // can't shift the placement. In the shared desktop space → correct
+        // monitor regardless of per-monitor scaling (#42).
         // Bound first: the registry lock must not be held over the window calls.
         let geometry = plan_unpark_geometry(&mut win_registry.lock_ok(), label);
         let saved = match geometry {
@@ -1715,7 +1715,7 @@ pub fn show_detached_windows(
             UnparkGeometry::Restore(saved) => saved,
         };
         let Some(b) = saved else { continue };
-        let monitors = crate::services::window_service::monitor_rects(&win);
+        let monitors = desktop_space::monitor_rects(&win);
         match crate::services::window_state::resolve_detached_geometry(
             crate::schema::settings::WindowState {
                 x: b.x,
@@ -1727,8 +1727,8 @@ pub fn show_detached_windows(
             &monitors,
         ) {
             Some(g) => {
-                let _ = win.set_size(PhysicalSize::new(g.w, g.h));
-                let _ = win.set_position(PhysicalPosition::new(g.x, g.y));
+                let _ = win.set_size(desktop_space::size(g.w, g.h));
+                let _ = win.set_position(desktop_space::position(g.x, g.y));
             }
             // The display this popout was parked on is gone. Leaving the WM's
             // placement puts it on a real screen but at the size it had on the
@@ -1738,8 +1738,8 @@ pub fn show_detached_windows(
             // actually landed on (#240).
             None => match onto_main_screen(app, b.w, b.h) {
                 Some(g) => {
-                    let _ = win.set_size(PhysicalSize::new(g.w, g.h));
-                    let _ = win.set_position(PhysicalPosition::new(g.x, g.y));
+                    let _ = win.set_size(desktop_space::size(g.w, g.h));
+                    let _ = win.set_position(desktop_space::position(g.x, g.y));
                 }
                 None => {
                     snap_detached_to_screen(app, label);
@@ -2505,7 +2505,7 @@ pub fn spawn_monitor_watcher(app: AppHandle) {
                 // No main window: shutting down, or not built yet.
                 continue;
             };
-            let now = crate::services::window_service::monitor_rects(&main);
+            let now = desktop_space::monitor_rects(&main);
             // An empty read is a compositor that hasn't settled, not "every
             // display was unplugged" — treating it as a change would snap every
             // popout against no monitors at all.
@@ -2589,15 +2589,20 @@ pub fn desktop_coordinates_supported() -> bool {
 /// for the Wayland session; assuming that popout is on top steals local drops.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub fn detached_window_frontmost(
+    app: AppHandle,
     win_registry: State<'_, WindowRegistryState>,
     registry_id: String,
-) -> bool {
+    cover_source: Option<String>,
+) -> serde_json::Value {
     let wid = win_registry
         .lock_ok()
         .windows
         .get(&registry_id)
         .and_then(|w| w.window_id);
-    match wid {
+    if let Some(source) = cover_source {
+        return platform_fit::cover_reply(&app, &win_registry, &registry_id, &source);
+    }
+    serde_json::Value::Bool(match wid {
         None => false,
         Some(wid) => {
             #[cfg(target_os = "linux")]
@@ -2627,7 +2632,7 @@ pub fn detached_window_frontmost(
                 false
             }
         }
-    }
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -2646,7 +2651,7 @@ fn resolve_detached_window_id(app: &AppHandle, label: &str, _title: &str) -> Opt
 }
 
 /// macOS: the popout's `CGWindowID` is its `NSWindow.windowNumber`, read off
-/// the Tauri window by its label — the same binding `lib.rs` does for the MAIN
+/// the Tauri window by its label — the same binding `desktop/startup.rs` does for the MAIN
 /// window at setup. AppKit wants NSWindow access on the main thread, and this
 /// runs from an async command on a worker, so the read is marshalled through
 /// `run_on_main_thread` and awaited with a bound (a wedged main loop must not
@@ -2673,6 +2678,8 @@ fn resolve_detached_window_id(app: &AppHandle, label: &str, _title: &str) -> Opt
 fn resolve_detached_window_id(_app: &AppHandle, _label: &str, _title: &str) -> Option<u64> {
     None
 }
+
+mod platform_fit;
 
 #[cfg(test)]
 mod tests {
@@ -2758,25 +2765,21 @@ mod tests {
     }
 
     #[test]
-    fn restore_geometry_is_applied_as_physical_pixels() {
-        // The frontend ships PHYSICAL desktop px (`src/lib/window/coords.ts`); a detached
-        // window MUST apply them via the `Physical` dpi variant, NOT the builder's
-        // LOGICAL setters — otherwise it lands off-screen on any scale != 1.0
-        // display (the #42 Windows regression). Pin both the variant and value so a
-        // revert to logical (or to LogicalPosition/LogicalSize) fails the build.
+    fn restore_geometry_is_applied_in_the_shared_space() {
+        // The frontend ships PHYSICAL desktop px (`src/lib/window/coords.ts`), points
+        // only on macOS. Off macOS a detached window MUST apply them via the
+        // `Physical` dpi variant — otherwise it lands off-screen on any scale != 1.0
+        // display (the #42 Windows regression). Pin both the variant and value.
+        let mac = cfg!(target_os = "macos");
         match detached_position(Some(1500.0), Some(820.0)) {
-            Some(Position::Physical(p)) => {
-                assert_eq!(p.x, 1500);
-                assert_eq!(p.y, 820);
-            }
-            other => panic!("expected a physical position, got {other:?}"),
+            Some(Position::Physical(p)) if !mac => assert_eq!((p.x, p.y), (1500, 820)),
+            Some(Position::Logical(p)) if mac => assert_eq!((p.x, p.y), (1500.0, 820.0)),
+            other => panic!("wrong unit for a position: {other:?}"),
         }
         match detached_size(Some(900.0), Some(640.0)) {
-            Some(Size::Physical(s)) => {
-                assert_eq!(s.width, 900);
-                assert_eq!(s.height, 640);
-            }
-            other => panic!("expected a physical size, got {other:?}"),
+            Some(Size::Physical(s)) if !mac => assert_eq!((s.width, s.height), (900, 640)),
+            Some(Size::Logical(s)) if mac => assert_eq!((s.width, s.height), (900.0, 640.0)),
+            other => panic!("wrong unit for a size: {other:?}"),
         }
     }
 
@@ -3388,7 +3391,7 @@ mod tests {
             visible,
             minimized: false,
             fullscreen,
-            rect: Some((PhysicalPosition::new(x, 0), PhysicalSize::new(w, 500))),
+            rect: Some(((x, 0), (w, 500))),
         }
     }
 
@@ -3734,10 +3737,7 @@ mod tests {
         // big popout to the origin monitor's size.
         let (pos, size) = wayland_detached_fit(Some(3000.0), Some(1800.0));
         assert!(pos.is_none());
-        match size {
-            Some(Size::Physical(s)) => assert_eq!((s.width, s.height), (3000, 1800)),
-            other => panic!("expected the saved physical size, got {other:?}"),
-        }
+        assert_eq!(size, Some(desktop_space::size(3000, 1800)));
         let partial = wayland_detached_fit(None, Some(10.0));
         assert!(partial.0.is_none() && partial.1.is_none());
     }

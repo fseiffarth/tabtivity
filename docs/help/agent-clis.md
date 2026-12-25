@@ -102,7 +102,8 @@ A message reaches the other agent as written by another agent tab, never as
 your prompt. The other agent learns of it when it reads its inbox. A Claude,
 Codex or Copilot tab also gets one short fixed hint ("read your inbox") beside
 your next prompt, and while it is working, after its next finished tool: at
-most one a minute, and never the message text. Other agents hear of a message
+most one a minute, and never the message text. An Antigravity tab (1.5.2 or
+newer) gets the same hint before its next call to the model. Other agents hear of a message
 only when they read their inbox or you press Deliver. To prompt an idle tab to
 read its messages, open its row in the cockpit: **Messages** lists every
 message it sent or received, as written, and **Deliver** queues a fixed
@@ -206,6 +207,10 @@ For npm-based agents, a **Run with sudo** button is offered too. Use it only
 when Node.js was installed system-wide (not with nvm) and npm fails with a
 permission error (EACCES).
 
+On Windows an installer may add its folder to your account's `Path`. Tabtivity's
+copies are for Tabtivity only, so it takes those entries out again after the
+install, and once more at launch; your own entries stay as you wrote them.
+
 On a remote project, the same panel can install an agent onto a chosen remote
 machine instead of this one.
 
@@ -246,7 +251,10 @@ Node is older than that, the same helper shows only in the card of a CLI whose
 install npm refused for it (`EBADENGINE`); an older Node is fine otherwise:
 
 - Linux/macOS: installs nvm and the current Node LTS for your user (no
-  administrator rights): `curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash`, then `nvm install --lts`.
+  administrator rights): `curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash`, then `nvm install --lts`, and
+  `nvm alias default "$(nvm current)"`: the new version becomes nvm's default
+  (an older default would otherwise still count), so your own terminals use it
+  too.
 - Windows: `winget install OpenJS.NodeJS.LTS`.
 
 Click **Run in terminal**, wait for it to finish, then **Re-check**.
@@ -267,9 +275,15 @@ Click **Run in terminal**, wait for it to finish, then **Re-check**.
 Manage CLIs lists about thirty more (Kiro, Cline, Cursor, Droid, Grok, Qwen,
 OpenClaw, Auggie, Kilo Code, Continue, Junie, CodeBuddy, Goose, Pi, Plandex,
 SWE-agent, mini-SWE-agent, Crush, Amp, Kimi Code, Qoder, Meta Muse Code), each
-with its official installer. Where no one-line Windows installer exists the
-panel links the vendor's install docs. Detailed guides: `claude-code`,
-`codex`, `gemini-cli`.
+with its official installer. Where there is no one-line installer for your
+system the panel links the vendor's install docs instead, with a **Re-check**
+for a copy you installed yourself: several CLIs on Windows, **Kiro** on a Mac
+(its installer writes into `/Applications`, which the install sandbox blocks)
+and **Plandex** everywhere (its download site is gone). A copy you installed is
+still found and can be opened. **SWE-agent** and **mini-SWE-agent** install
+with `uv`, which is fetched when missing; SWE-agent is a clone of its
+repository (needs `git`), and running the install again updates both. Detailed
+guides: `claude-code`, `codex`, `gemini-cli`.
 
 ## Sign in
 
@@ -414,6 +428,10 @@ stop at their next request.
 - The compact list shows Claude, Codex and Gemini by default, and a CLI you
   install joins it by itself; change it with the "+ tab" chips in the Models &
   agents menu. **More agents & CLIs…** lists every installed agent.
+- The first-run **How to start** wizard asks **Your agents**: the CLIs you tick
+  there become those quick picks, and the first one the default agent when you
+  have not chosen one. A list or default you set yourself is kept: a tick only
+  adds its CLI to the list, an untick only removes it.
 - The **Default** chip picks the agent Tabtivity uses when it must choose one
   itself (e.g. filling scaffold files). The first-run **How to start** wizard's
   Agent CLIs page sets it too: choosing an installed CLI there, installing one
@@ -516,6 +534,10 @@ Chat when OpenCode or Claude Code drives it.
   button. A Claude or Codex command's output is cut to its last lines; on
   the desktop, **Show full output** under it reads the whole output (up to
   the last 512 KB) from the conversation, and **Show less** goes back.
+  Pictures and PDFs the agent shows you while it works stay visible under
+  the block, also while it is folded. When a background job wakes Claude or
+  Codex after it has answered, that answer stays in the chat and the new work
+  gets a block of its own.
 - A prompt still queued behind a busy turn shows **Send now** (Claude sends
   it into the turn with its own Ctrl+X Ctrl+S, so a running command moves to
   the background; Codex takes it in at its next step; OpenCode stops the turn)
@@ -550,9 +572,10 @@ tabs** part changes what new sessions of the CLI start on. Copilot's list
 scrolls, so the chip reads all of it first ("Reading the rest of the list…");
 a pick there applies to this session only (Copilot's `/config model` sets the
 default), and a model under **Unavailable models** cannot be picked. Models
-Antigravity greys out because your plan lacks them are greyed here too. **Status** and
-**Context** (Claude and Codex show /status, Claude /context) open the session's
-meters. A remaining-percent chip says how much context is left, and limit chips
+Antigravity greys out because your plan lacks them are greyed here too. **Status**
+(Claude and Codex) opens the session's /status meters. A remaining-percent chip
+says how much context is left; in a Claude tab, click it for /context, what
+fills the window (it reads **Context** until a figure is known). Limit chips
 show the 5-hour, weekly and, for Claude, Fable weekly allowance with the time
 to the reset; click one to switch between percent and bar. Codex tabs show the
 account's 5-hour and weekly limits too.
@@ -703,6 +726,29 @@ summarize its own work. That costs about two of its turns, and the summary goes
 into the file beside the chat. Once the cache has expired, the summary is not
 offered, because it would re-read the whole conversation at full price.
 
+## Edit an earlier message
+
+In the desktop Chat, click the pencil beside a sent prompt's time; on the phone,
+tap the prompt and pick **Edit**. Its words go into the composer. Nothing happens
+in the agent until you send: then the agent goes back to before that prompt and
+answers your edited words. The later turns leave the conversation. **Files are
+not changed back**: what the agent wrote since stays in the project. Cancel
+brings back what you were typing.
+
+This uses the CLI's own way back, so it works while the agent is idle and only
+for CLIs that have one: Claude Code, Codex, OpenCode, Copilot, Antigravity,
+Cursor and Muse. If the agent does not list the message any more, nothing is
+sent and your words stay in the composer. Pictures of the old message are not
+sent again unless its text names them. Some limits:
+
+- **Claude Code**: not for a message from before a `/compact`.
+- **OpenCode**: only in its full screen, not in `mini`.
+- **Antigravity**: not in its full-screen mode. Editing the first message starts
+  a new conversation; the old one stays whole.
+- **Codex**: not for a message you sent into a running turn, nor for threads
+  begun in an old Codex version, nor for an agent on a remote host.
+- **Muse**: after an edit in a resumed session, later messages may be blocked.
+
 ## Permission modes
 
 Plan mode, auto-accept, sandbox or approval policies are set inside each
@@ -714,6 +760,11 @@ To switch at once, stop the turn and send "continue". The choice belongs to that
 conversation; a new one starts on Codex's default again. To have Codex review
 approvals itself in every new tab, turn on **auto-review approvals** on its card
 in Manage CLIs (under *More* → *Options*).
+Until you do, Codex asks you: Codex 0.180 and newer would otherwise review by
+itself in a signed-in session, so Tabtivity names you as the reviewer in each
+agent home that names none. A reviewer you set in the global agent config, or
+that a project's own Codex config names, is kept. On a remote host Codex uses
+its own config there.
 
 ## The agent sandbox and agent homes
 
@@ -762,7 +813,8 @@ before the first agent tab starts and asks you to accept that once; declining
 starts nothing. For a real boundary on Windows, open the project in a
 container.
 
-The sandbox hides the system keyring, so Copilot can't store its login there.
+The sandbox hides the system keyring (on a Mac, an agent's home has no login
+keychain), so Copilot can't store its login there.
 Tabtivity does it instead: run `/login` once in any sandboxed Copilot tab, and
 every sandboxed Copilot tab started after that is signed in. Tabtivity keeps the
 sign-in in its own keyring entry, never as plain text. Settings → Agent

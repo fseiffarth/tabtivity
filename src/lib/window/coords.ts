@@ -17,11 +17,22 @@
  * physical == logical, so adopting physical changes nothing observable there.
  * Native Wayland exposes no desktop coordinates; the capability guard below
  * refuses its dummy readings. Local tab gestures must use DOM client coordinates.
+ *
+ * macOS is the exception: its desktop has no physical grid. The global space is
+ * logical points, and Tauri multiplies each reading by a scale of its own — the
+ * pointer by the primary screen's, a window's rect by that window's — so with a
+ * Retina and a 1x screen two "physical" readings of one spot differ. There every
+ * reading is taken back to POINTS as it comes in (`toShared`) and positions go
+ * out as points (`desktopPosition`); a frame then has scale 1, a point being a
+ * CSS px. The Rust half is `services::desktop_space`; everything between the two,
+ * saved rects included, only ever sees this one space.
  */
-import { cursorPosition, getCurrentWindow } from "@tauri-apps/api/window";
+import { cursorPosition, getCurrentWindow, primaryMonitor } from "@tauri-apps/api/window";
+import { LogicalPosition, PhysicalPosition } from "@tauri-apps/api/dpi";
 import type { Window } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { IS_LINUX } from "../platform";
+import { isMacApp } from "./macApp";
 
 // A native Wayland window has no global origin, and tao's cursorPosition returns
 // a successful dummy (0, 0). Never feed those values into cross-window hit tests.
@@ -38,7 +49,17 @@ async function requireDesktopCoordinates() {
   if (!(await desktopCoordinatesSupported())) throw new Error("Desktop coordinates unavailable");
 }
 
-/** A point in physical desktop px (the canonical cross-window space). */
+/** `v`, which Tauri reported with `scale`, in the canonical space. */
+const toShared = (v: number, scale: number): number => (isMacApp() ? v / (scale || 1) : v);
+
+/** A canonical point, in the unit `setPosition` places a window with. */
+export const desktopPosition = (p: PhysPoint): PhysicalPosition | LogicalPosition =>
+  isMacApp()
+    ? new LogicalPosition(Math.round(p.x), Math.round(p.y))
+    : new PhysicalPosition(Math.round(p.x), Math.round(p.y));
+
+/** A point in physical desktop px (the canonical cross-window space; points on
+ *  macOS, as everything named `phys` here). */
 export interface PhysPoint {
   x: number;
   y: number;
@@ -64,7 +85,7 @@ export interface WindowFrame {
   outerPhys: PhysPoint;
   /** Outer window size, physical px. */
   outerSize: { w: number; h: number };
-  /** This window's device-pixel ratio (logical→physical scale factor). */
+  /** Canonical units per client px: the window's scale factor; 1 on macOS. */
   scale: number;
 }
 
@@ -81,12 +102,28 @@ export async function snapshotFrame(win: Window = getCurrentWindow()): Promise<W
     win.outerSize(),
     win.scaleFactor(),
   ]);
+  const at = (v: number) => toShared(v, scale);
   return {
-    innerPhys: { x: inner.x, y: inner.y },
-    outerPhys: { x: outer.x, y: outer.y },
-    outerSize: { w: size.width, h: size.height },
-    scale: scale || 1,
+    innerPhys: { x: at(inner.x), y: at(inner.y) },
+    outerPhys: { x: at(outer.x), y: at(outer.y) },
+    outerSize: { w: at(size.width), h: at(size.height) },
+    scale: isMacApp() ? 1 : scale || 1,
   };
+}
+
+/** `win`'s outer position with its outer or inner size, in the canonical space:
+ *  a rect to save and place it at again. */
+export async function windowRect(
+  win: Pick<Window, "outerPosition" | "outerSize" | "innerSize" | "scaleFactor">,
+  which: "outer" | "inner",
+): Promise<{ x: number; y: number; w: number; h: number }> {
+  const [pos, size, scale] = await Promise.all([
+    win.outerPosition(),
+    which === "outer" ? win.outerSize() : win.innerSize(),
+    isMacApp() ? win.scaleFactor() : 1,
+  ]);
+  const at = (v: number) => (isMacApp() ? Math.round(toShared(v, scale)) : v);
+  return { x: at(pos.x), y: at(pos.y), w: at(size.width), h: at(size.height) };
 }
 
 /** physical desktop px → this window's client CSS px. Uses `innerPhys` (NOT
@@ -112,12 +149,18 @@ export const pointInOuter = (f: WindowFrame, p: PhysPoint): boolean =>
   p.y >= f.outerPhys.y &&
   p.y <= f.outerPhys.y + f.outerSize.h;
 
+/** The scale `cursorPosition` was multiplied by: the primary screen's, wherever
+ *  the pointer is. Only macOS has to undo it. */
+export const cursorScale = async (): Promise<number> =>
+  isMacApp() ? await primaryMonitor().then((m) => m?.scaleFactor ?? 1, () => 1) : 1;
+
 /** The OS cursor in physical desktop px (`cursorPosition` is already physical and
- *  is the proven cross-platform position source for the dock-back path). */
-export const desktopCursor = async (): Promise<PhysPoint> => {
+ *  is the proven cross-platform position source for the dock-back path). `scale`
+ *  spares a poll the screen lookup per tick. */
+export const desktopCursor = async (scale: Promise<number> = cursorScale()): Promise<PhysPoint> => {
   await requireDesktopCoordinates();
-  const p = await cursorPosition();
-  return { x: p.x, y: p.y };
+  const [p, s] = await Promise.all([cursorPosition(), scale]);
+  return { x: toShared(p.x, s), y: toShared(p.y, s) };
 };
 
 /**
@@ -132,10 +175,11 @@ export const desktopCursor = async (): Promise<PhysPoint> => {
 export function startCursorPoll(onTick: (p: PhysPoint) => void): () => void {
   let stopped = false;
   let inFlight = false;
+  const scale = cursorScale();
   const id = window.setInterval(() => {
     if (inFlight) return;
     inFlight = true;
-    void desktopCursor()
+    void desktopCursor(scale)
       .then((p) => {
         if (!stopped) onTick({ x: p.x, y: p.y });
       })

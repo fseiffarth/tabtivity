@@ -17,7 +17,9 @@
 //!   Resume menu lists a folder's rollouts by it) and the thread store's
 //!   `threads.cwd`. A rewritten rollout changes length, so its thread's rows in
 //!   `thread_history_<n>.sqlite` — a projection of the rollout by byte offset —
-//!   are dropped for Codex to project again ([`forget_codex_projection`]).
+//!   are dropped for Codex to project again ([`forget_codex_projection`]), and
+//!   the rollouts that go on from it after an edited prompt name their place in
+//!   it anew ([`realign_codex_bases`]).
 //! - **Copilot**: `workspace.yaml` `cwd`/`git_root`, `events.jsonl`, and
 //!   `session-store.db` `sessions.cwd`.
 //! - **OpenCode**: `session_v2.directory`, `project.worktree`,
@@ -174,11 +176,12 @@ pub fn repoint_home(home: &Path, rewrites: &[(String, String)]) -> Repointed {
 
     // 2. The paths inside, where the files now are.
     let mut threads: Vec<String> = Vec::new();
+    let mut moved_lines = MovedLines::new();
     for rel in list_files(&home, &mut out).into_iter().filter(|rel| !is_sidecar(rel)) {
         let result = if is_database(&rel) {
             rewrite_database_at(&home, &rel, &rewrites)
         } else if [".jsonl", ".json", ".yaml", ".yml"].iter().any(|ext| leaf(&rel).ends_with(ext)) {
-            rewrite_file_at(&home, &rel, &rewrites)
+            rewrite_file_at(&home, &rel, &rewrites, &mut moved_lines)
         } else {
             Ok(false)
         };
@@ -192,6 +195,7 @@ pub fn repoint_home(home: &Path, rewrites: &[(String, String)]) -> Repointed {
         }
     }
     if !threads.is_empty() {
+        realign_codex_bases(&home, moved_lines, &mut out);
         forget_codex_projection(&home, &threads, &mut out);
     }
     out
@@ -306,7 +310,7 @@ fn remove_emptied(home: &Path, mut dirs: Vec<String>) {
 }
 
 /// A conversation file's paths re-pointed, its modification time kept.
-fn rewrite_file_at(home: &Path, rel: &str, rewrites: &[(String, String)]) -> Result<bool, String> {
+fn rewrite_file_at(home: &Path, rel: &str, rewrites: &[(String, String)], moved: &mut MovedLines) -> Result<bool, String> {
     let Some(file) = HomeFile::open_existing(home, rel).filter(HomeFile::is_file) else { return Ok(false) };
     let bytes = file.read_capped(MAX_FILE).ok_or("unreadable or over the size cap")?;
     if !mentions(&bytes, rewrites) {
@@ -316,13 +320,72 @@ fn rewrite_file_at(home: &Path, rel: &str, rewrites: &[(String, String)]) -> Res
     if rewritten == bytes {
         return Ok(false);
     }
+    write_keeping_time(&file, &rewritten)?;
+    if let Some(id) = codex_rollout_id(rel) {
+        let ends = line_ends(&bytes).zip(line_ends(&rewritten)).collect();
+        moved.insert(id, (rel.to_string(), ends));
+    }
+    Ok(true)
+}
+
+fn write_keeping_time(file: &HomeFile, bytes: &[u8]) -> Result<(), String> {
     let modified = file.open_read().and_then(|f| f.metadata().ok()).and_then(|m| m.modified().ok());
-    file.write(&rewritten).map_err(|e| e.to_string())?;
+    file.write(bytes).map_err(|e| e.to_string())?;
     if let Some(at) = modified {
         // Best effort: the content is already re-pointed.
         let _ = file.set_modified(at);
     }
-    Ok(true)
+    Ok(())
+}
+
+/// The rewritten Codex rollouts by their own id: the file, and where each of
+/// its lines ended before and ends now. In id order, which is the order they
+/// were begun in (UUIDv7), so a rollout comes after the one it goes on from.
+type MovedLines = std::collections::BTreeMap<String, (String, Vec<(u64, u64)>)>;
+
+/// The byte after each line break.
+fn line_ends(bytes: &[u8]) -> impl Iterator<Item = u64> + '_ {
+    bytes.iter().enumerate().filter(|(_, byte)| **byte == b'\n').map(|(at, _)| at as u64 + 1)
+}
+
+/// A rollout that goes on from an earlier one (an edited prompt, a `/fork`:
+/// `codex_segments`) says how many of its bytes still hold. Those of a
+/// rewritten one moved, so its followers name the same line's new end.
+fn realign_codex_bases(home: &Path, mut moved: MovedLines, out: &mut Repointed) {
+    for id in moved.keys().cloned().collect::<Vec<_>>() {
+        let rel = moved[&id].0.clone();
+        match realign_codex_base(home, &rel, &moved) {
+            // Its own first line may have changed length: its followers' turn is next.
+            Ok(grown) if grown != 0 => {
+                for (_, now) in &mut moved.get_mut(&id).expect("listed above").1 {
+                    *now = now.saturating_add_signed(grown);
+                }
+            }
+            Ok(_) => {}
+            Err(e) => out.failed.push(format!("{rel}: {e}")),
+        }
+    }
+}
+
+/// [`realign_codex_bases`] for one rollout: by how much its first line grew.
+fn realign_codex_base(home: &Path, rel: &str, moved: &MovedLines) -> Result<i64, String> {
+    let Some(file) = HomeFile::open_existing(home, rel).filter(HomeFile::is_file) else { return Ok(0) };
+    let bytes = file.read_capped(MAX_FILE).ok_or("unreadable or over the size cap")?;
+    let end = line_ends(&bytes).next().map_or(bytes.len(), |end| end as usize);
+    let Ok(first) = std::str::from_utf8(&bytes[..end]) else { return Ok(0) };
+    let Ok(meta) = serde_json::from_str::<serde_json::Value>(first) else { return Ok(0) };
+    let base = &meta["payload"]["history_base"];
+    let (Some(id), Some(old)) = (base["thread_id"].as_str(), base["end_byte_offset"].as_u64()) else { return Ok(0) };
+    let Some((_, now)) = moved.get(id).and_then(|(_, ends)| ends.iter().find(|(before, _)| *before == old)) else { return Ok(0) };
+    // Only the number changes: the line stays as Codex wrote it.
+    let (from, to) = (format!("\"end_byte_offset\":{old}"), format!("\"end_byte_offset\":{now}"));
+    if *now == old || first.matches(&from).count() != 1 {
+        return Ok(0);
+    }
+    let mut rewritten = first.replacen(&from, &to, 1).into_bytes();
+    rewritten.extend_from_slice(&bytes[end..]);
+    write_keeping_time(&file, &rewritten)?;
+    Ok(to.len() as i64 - from.len() as i64)
 }
 
 /// Whether `bytes` holds one of the old paths, as text or inside a JSON string.
@@ -366,14 +429,27 @@ fn open_in_home(file: &HomeFile) -> Result<Connection, String> {
     harden(conn)
 }
 
-/// The thread id of a Codex rollout (`.codex/sessions/<y>/<m>/<d>/rollout-<stamp>-<id>.jsonl`).
-fn codex_thread_of(rel: &str) -> Option<String> {
+/// `<thread>` or `<thread>_<segment>` of a Codex rollout
+/// (`.codex/sessions/<y>/<m>/<d>/rollout-<stamp>-<thread>[_<segment>].jsonl`).
+fn codex_rollout_ids(rel: &str) -> Option<(String, Option<String>)> {
     if !(rel.starts_with(".codex/sessions/") || rel.starts_with(".codex/archived_sessions/")) {
         return None;
     }
     let stem = leaf(rel).strip_prefix("rollout-")?.strip_suffix(".jsonl")?;
-    let id = stem.get(stem.len().checked_sub(36)?..)?;
-    crate::services::agent_session::is_uuid_shaped(id).then(|| id.to_string())
+    let (stem, segment) = stem.split_once('_').map_or((stem, None), |(stem, segment)| (stem, Some(segment)));
+    let thread = stem.get(stem.len().checked_sub(36)?..)?;
+    let shaped = crate::services::agent_session::is_uuid_shaped;
+    (shaped(thread) && segment.is_none_or(shaped)).then(|| (thread.to_string(), segment.map(str::to_string)))
+}
+
+/// The thread a Codex rollout belongs to.
+fn codex_thread_of(rel: &str) -> Option<String> {
+    codex_rollout_ids(rel).map(|(thread, _)| thread)
+}
+
+/// The id a rollout that goes on from this one names it by.
+fn codex_rollout_id(rel: &str) -> Option<String> {
+    codex_rollout_ids(rel).map(|(thread, segment)| segment.unwrap_or(thread))
 }
 
 /// Drop the rewritten threads' rows from Codex's `thread_history_<n>.sqlite`:
@@ -605,6 +681,44 @@ mod tests {
         assert!(yaml.contains(&format!("cwd: {new}\n")) && yaml.contains(&format!("git_root: {new}\n")), "{yaml}");
         let record: serde_json::Value = serde_json::from_str(std::fs::read_to_string(&muse).unwrap().trim()).unwrap();
         assert_eq!(record["payload"]["record"]["workspace_root"], new.as_str());
+    }
+
+    /// An edited prompt's rollout names how much of the one before it holds in
+    /// bytes: the same line's end once the folder's name changed length.
+    #[test]
+    fn codex_rollouts_that_go_on_from_a_rewritten_one_keep_their_place_in_it() {
+        const SECOND: &str = "01a29c6d-36a7-7092-b097-8849d3aadfb5";
+        const THIRD: &str = "01a29c6d-627b-73f3-a25e-707d11ac5067";
+        const FIRST: &str = "01a29c6c-eefd-7401-9a85-5e8cfacf5357";
+        let tmp = tempfile::tempdir().unwrap();
+        let (old, new) = (abs(&["src", "t"]), abs(&["src", &"a-much-longer-name".repeat(8)]));
+        let dir = tmp.path().join(".codex").join("sessions").join("2026").join("12").join("22");
+        let meta = |base: Option<(&str, usize)>| {
+            let base = base.map_or(String::new(), |(id, end)| format!(",\"history_base\":{{\"thread_id\":\"{id}\",\"end_ordinal_exclusive\":2,\"end_byte_offset\":{end}}}"));
+            format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{FIRST}\",\"cwd\":{}{base}}}}}\n", json_str(&old))
+        };
+        let turn = |text: &str| format!("{{\"type\":\"turn_context\",\"payload\":{{\"cwd\":{},\"said\":\"{text}\"}}}}\n", json_str(&old));
+        let first = meta(None) + &turn("kept");
+        let second = meta(Some((FIRST, first.len()))) + &turn("kept too");
+        let third = meta(Some((SECOND, second.len()))) + &turn("newest");
+        let files = [
+            (dir.join(format!("rollout-2026-12-22T10-00-00-{FIRST}.jsonl")), first.clone() + &turn("dropped")),
+            (dir.join(format!("rollout-2026-12-22T10-01-00-{FIRST}_{SECOND}.jsonl")), second.clone() + &turn("dropped")),
+            (dir.join(format!("rollout-2026-12-22T10-02-00-{FIRST}_{THIRD}.jsonl")), third),
+        ];
+        for (path, body) in &files {
+            write(path, body);
+        }
+
+        let done = repoint_home(tmp.path(), &[(old, new)]);
+        assert!(done.failed.is_empty(), "{:?}", done.failed);
+        let text: Vec<String> = files.iter().map(|(path, _)| std::fs::read_to_string(path).unwrap()).collect();
+        for (at, held) in [(1, "\"kept\""), (2, "\"kept too\"")] {
+            let meta: serde_json::Value = serde_json::from_str(text[at].lines().next().unwrap()).unwrap();
+            let end = meta["payload"]["history_base"]["end_byte_offset"].as_u64().unwrap() as usize;
+            let kept = &text[at - 1][..end];
+            assert!(kept.ends_with("}\n") && kept.contains(held) && !kept.contains("dropped"), "{kept}");
+        }
     }
 
     #[test]

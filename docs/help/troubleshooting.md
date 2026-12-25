@@ -77,7 +77,8 @@ session hook once in Codex's `/hooks` list (see `codex`).
   the window never hangs.
 - **Auto-connect does nothing**: auto-connect never prompts. It only runs when
   the connection can succeed silently (SSH key/agent, or a saved password).
-- **VPN won't come up**: `openvpn` and polkit must be installed; the tunnel is
+- **VPN won't come up**: `openvpn` must be installed (on Linux also polkit;
+  see `remote-projects` for the one-click install on a Mac); the tunnel is
   controlled from the status bar's OpenVPN button.
 
 ## The panels disappeared

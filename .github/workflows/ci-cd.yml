@@ -12,7 +12,7 @@ name: ci-cd
 # here; the jobs that `need` them skip with them.
 on:
   push:
-    branches: ['**', '!dependabot/**']
+    branches: ['**', '!dependabot/**', '!ci/mac-installs']
   pull_request:
   workflow_dispatch:
 
@@ -1048,9 +1048,10 @@ jobs:
       # run and skips that save.
       - name: Build release bundles
         timeout-minutes: 140
-        # Unsigned alpha .dmg (matches the unsigned Windows NSIS today). macOS
-        # bundle/window overrides come from src-tauri/tauri.macos.conf.json,
-        # which Tauri auto-merges on macOS. To ship a signed + notarized build
+        # Ad-hoc signed .dmg (`signingIdentity` "-" in
+        # src-tauri/tauri.macos.conf.json, which Tauri auto-merges on macOS):
+        # the bundle's seal is whole, but no Apple account vouches for it, so
+        # Gatekeeper still asks. To ship a Developer ID signed + notarized build
         # later, import an Apple Developer cert into a keychain in a step above
         # and set APPLE_SIGNING_IDENTITY + APPLE_ID + APPLE_PASSWORD +
         # APPLE_TEAM_ID (or APPLE_API_KEY_ID/APPLE_API_ISSUER/APPLE_API_KEY_PATH)
@@ -1071,6 +1072,9 @@ jobs:
           version="$(node -p "require('./package.json').version")"
           target="$(dirname "$dmg")/Tabtivity_${version}_universal.dmg"
           [ "$dmg" = "$target" ] || mv "$dmg" "$target"
+
+      - name: Check the app's signature
+        run: bash scripts/check-mac-signature.sh
 
       - name: Upload DMG
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

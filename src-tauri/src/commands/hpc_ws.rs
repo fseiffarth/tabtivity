@@ -34,6 +34,8 @@ use crate::services::remote::{remote_target_for_dir, PRIMARY_HOST};
 use crate::services::ssh_exec::shell_quote;
 use crate::tauri_host::Ctx;
 
+mod log_pull;
+
 // ── Types ────────────────────────────────────────────────────────────────────
 
 /// One workspace filesystem the site offers (`ws_list -l`). `default` marks the
@@ -927,7 +929,9 @@ const LOGS_PULL_BUDGET: u64 = 256 * 1024 * 1024;
 /// record on the machine the user actually reads logs on. Small by construction
 /// (SLURM out/err only), so it is a plain per-file SFTP read, not a sync pass;
 /// nothing is deleted locally and an unreadable file is skipped rather than
-/// failing the batch. Returns how many files were copied. Refused for a
+/// failing the batch. A local log the host's does not continue (edited here, or
+/// rotated there) is filed in `local_loss` before it is replaced ([`log_pull`]).
+/// Returns how many files were copied. Refused for a
 /// remote-only project ([`pull_logs_refusal`]).
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn hpc_ws_pull_logs(
@@ -945,13 +949,11 @@ pub async fn hpc_ws_pull_logs(
         .await
         .ok_or_else(|| "remote project is not connected".to_string())?;
     let entries = crate::services::sftp::list_dir_on(&sftp, &dir).await?;
-    let mirror = crate::services::remote_sync::mirror_dir(&project_id);
-    let mut copied = 0u32;
+    let mut pull = log_pull::LogPull::new(&project_id);
     let mut budget = LOGS_PULL_BUDGET;
     for entry in entries {
         // #863: the name is joined onto the mirror — one component only, and the
-        // write is confined (no `..`, no symlinked `logs/`, a planted file link is
-        // replaced rather than written through).
+        // write is confined (`LogPull::write`).
         if entry.is_dir || !crate::services::sftp::is_single_component_name(&entry.name) {
             continue;
         }
@@ -963,12 +965,13 @@ pub async fn hpc_ws_pull_logs(
             continue;
         };
         budget -= bytes.len() as u64;
-        let rel = format!("logs/{}", entry.name);
-        if crate::services::remote_sync::write_mirror_file(&mirror, &rel, &bytes).is_ok() {
-            copied += 1;
-        }
+        pull = app_core::rt::try_blocking("pull logs", move || {
+            pull.take(&entry.name, bytes);
+            Ok(pull)
+        })
+        .await?;
     }
-    Ok(copied)
+    app_core::rt::try_blocking("pull logs", move || Ok(pull.finish())).await
 }
 
 // ── Moving the project to another workspace (Phase 2) ────────────────────────

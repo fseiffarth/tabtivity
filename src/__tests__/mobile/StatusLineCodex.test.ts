@@ -29,6 +29,17 @@ describe(`${BRAND.display} Codex footer status`, () => {
     ), "Codex")).toEqual({ model: "nemotron-3.5-bolt:e4b", effort: "medium", path: "~/work", mode: "plan" });
   });
 
+  // 0.180.0 prints a catalog model's name with spaces; the rollout keeps the slug.
+  it("reads a two-word model name, with and without a chosen effort", () => {
+    for (const [footer, expected] of [
+      ["GPT-6.3 Astra default", { model: "GPT-6.3 Astra" }],
+      ["GPT-6.1 Sol medium", { model: "GPT-6.1 Sol", effort: "medium" }],
+    ] as const) {
+      expect(sessionStatus(lines("› Ask Codex to do anything", `  ${footer} · ~/work`), "Codex"))
+        .toEqual({ ...expected, path: "~/work" });
+    }
+  });
+
   it("reads the footer under a working turn (queued questions above the box)", () => {
     expect(sessionStatus(lines(
       "• Working (6s • esc to interrupt)",

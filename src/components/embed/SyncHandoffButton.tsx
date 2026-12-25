@@ -15,6 +15,7 @@ import { DialogShell } from "../common/PromptDialogs";
 import { Dropdown } from "../common/Dropdown";
 import { UntestedTag } from "../common/UntestedTag";
 import { useAddTabMenuData } from "../tabs/useAddTabMenuData";
+import { isServerClient } from "../../lib/transport/linkState";
 
 /** What the backend answers (`services::sync_handoff::HandoffExport`). */
 export interface HandoffExport {
@@ -250,10 +251,12 @@ export function SyncHandoffButton({
             <button type="button" className="btn-quiet" onClick={copy}>
               {t("syncHandoff.copyPrompt")}
             </button>
-            <button type="button" className="btn-quiet" onClick={reveal} title={t("syncHandoff.showFolderTitle")}>
-              {t("syncHandoff.showFolder")}
-            </button>
-            <UntestedTag id="syncHandoff.reveal" />
+            {!isServerClient() && <>
+              <button type="button" className="btn-quiet" onClick={reveal} title={t("syncHandoff.showFolderTitle")}>
+                {t("syncHandoff.showFolder")}
+              </button>
+              <UntestedTag id="syncHandoff.reveal" />
+            </>}
             <button type="button" className="settings-btn sync-handoff-close" onClick={() => setResult(null)}>
               {t("common.close")}
             </button>

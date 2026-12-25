@@ -100,6 +100,7 @@ fn fill(template: &str, live_dir: &str, quote: fn(&str) -> String) -> String {
         .replace("@DISPLAY@", crate::brand::DISPLAY)
         .replace("@ENV@", concat!(crate::app_upper!(), "_"))
         .replace("@LIVE_DIR@", &quote(live_dir))
+        .replace("@LIVE_SLICE@", &crate::services::hook_shell::live_slice_sh())
 }
 
 /// The POSIX script, recording under `live_dir`.
@@ -118,28 +119,12 @@ fn powershell_script_in(live_dir: &str) -> String {
 /// `agent_session::install_session_start_hook` (through
 /// `antigravity_session::write_script`).
 pub fn write_script() -> std::io::Result<()> {
-    let path = script_path();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
     let live = live_sessions_dir().to_string_lossy().into_owned();
     #[cfg(windows)]
     let body = powershell_script_in(&live);
     #[cfg(not(windows))]
     let body = posix_script_in(&live);
-    if std::fs::read(&path).ok().as_deref() != Some(body.as_bytes()) {
-        std::fs::write(&path, body)?;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perm = std::fs::metadata(&path)?.permissions();
-        if perm.mode() & 0o777 != 0o755 {
-            perm.set_mode(0o755);
-            std::fs::set_permissions(&path, perm)?;
-        }
-    }
-    Ok(())
+    crate::storage::write_script(&script_path(), body.as_bytes())
 }
 
 /// Whether the host's `agy` sends the payload the record reads, from the

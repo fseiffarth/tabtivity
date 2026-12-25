@@ -157,17 +157,65 @@ fn tailscale_program() -> PathBuf {
     )
 }
 
+/// How long `tailscale serve status` may take. It reads local state from the
+/// Tailscale daemon, so a slower answer is a daemon that does not answer.
+const SERVE_STATUS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The `tailscale serve status --json` spawn. On macOS the CLI is the app's own
+/// executable, which decides from its environment (`TERM`, `SHLVL`, …) whether
+/// to be the CLI or open the app; a process started from Finder or by launchd
+/// has none of those, so `TAILSCALE_BE_CLI` says it outright. The line
+/// [`tailscale_serve_command`] types into a terminal does not need it.
+fn serve_status_command(program: &Path, os: crate::paths::OsKind) -> std::process::Command {
+    let mut command = crate::paths::command_no_window(program);
+    command.args(["serve", "status", "--json"]);
+    if os == crate::paths::OsKind::Macos {
+        command.env("TAILSCALE_BE_CLI", "1");
+    }
+    command
+}
+
+fn serve_status_timeout_error() -> String {
+    format!(
+        "Tailscale did not answer within {} seconds; check that it is running",
+        SERVE_STATUS_TIMEOUT.as_secs()
+    )
+}
+
+/// What the running host's recheck makes of `result`; an error stops the host.
+/// One timeout is let pass: a computer just woken or under load answers late,
+/// and stopping drops every phone. The second in a row counts, as any other
+/// failure does at once. `late` carries the count between checks.
+fn recheck_result(result: Result<(), String>, late: &mut u8) -> Result<(), String> {
+    match result {
+        Err(error) if *late == 0 && error == serve_status_timeout_error() => {
+            *late = 1;
+            Ok(())
+        }
+        other => {
+            *late = 0;
+            other
+        }
+    }
+}
+
+/// [`verify_tailscale_serve`] for a host that is already running.
+pub fn recheck_tailscale_serve(origin: &str, port: u16, late: &mut u8) -> Result<(), String> {
+    recheck_result(verify_tailscale_serve(origin, port), late)
+}
+
+fn serve_status_spawn_error(error: &std::io::Error) -> String {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => "Tailscale is not installed".to_string(),
+        std::io::ErrorKind::TimedOut => serve_status_timeout_error(),
+        _ => error.to_string(),
+    }
+}
+
 pub fn serve_status_json() -> Result<serde_json::Value, String> {
-    let output = crate::paths::command_no_window(tailscale_program())
-        .args(["serve", "status", "--json"])
-        .output()
-        .map_err(|error| {
-            if error.kind() == std::io::ErrorKind::NotFound {
-                "Tailscale is not installed".to_string()
-            } else {
-                error.to_string()
-            }
-        })?;
+    let command = serve_status_command(&tailscale_program(), crate::paths::OsKind::current());
+    let output = crate::paths::output_within(command, SERVE_STATUS_TIMEOUT)
+        .map_err(|error| serve_status_spawn_error(&error))?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
     }
@@ -570,6 +618,45 @@ mod tests {
             assert_eq!(serve_command_line(Path::new("tailscale"), 8742, os), "tailscale serve --bg http://127.0.0.1:8742");
         }
         assert_eq!(serve_command_line(Path::new("/o'k/ts"), 1, OsKind::Unix), "'/o'\\''k/ts' serve --bg http://127.0.0.1:1");
+    }
+
+    #[test]
+    fn the_status_call_forces_cli_mode_on_macos_only() {
+        let bundled = Path::new("/Applications/Tailscale.app/Contents/MacOS/Tailscale");
+        for (os, expected) in [(OsKind::Macos, Some("1")), (OsKind::Windows, None), (OsKind::Unix, None)] {
+            let command = serve_status_command(bundled, os);
+            let forced = command
+                .get_envs()
+                .find(|(key, _)| *key == "TAILSCALE_BE_CLI")
+                .and_then(|(_, value)| value)
+                .and_then(|value| value.to_str());
+            assert_eq!(forced, expected, "{os:?}");
+            assert!(command.get_args().eq(["serve", "status", "--json"]));
+        }
+    }
+
+    /// Settings reads "not installed" off the exact text; a hung CLI must not
+    /// be reported as that, nor as a bare "timed out".
+    #[test]
+    fn a_failed_status_spawn_says_what_went_wrong() {
+        use std::io::{Error, ErrorKind};
+        assert_eq!(serve_status_spawn_error(&Error::from(ErrorKind::NotFound)), "Tailscale is not installed");
+        assert_eq!(
+            serve_status_spawn_error(&Error::new(ErrorKind::TimedOut, "timed out")),
+            "Tailscale did not answer within 10 seconds; check that it is running"
+        );
+        assert_eq!(serve_status_spawn_error(&Error::other("odd")), "odd");
+    }
+
+    #[test]
+    fn the_recheck_lets_one_timeout_pass_and_nothing_else() {
+        let mut late = 0;
+        assert!(recheck_result(Err("exposed through Funnel".into()), &mut late).is_err());
+        let timeout = || Err(serve_status_timeout_error());
+        assert!(recheck_result(timeout(), &mut late).is_ok());
+        assert!(recheck_result(Ok(()), &mut late).is_ok());
+        assert!(recheck_result(timeout(), &mut late).is_ok(), "an answer in between starts over");
+        assert!(recheck_result(timeout(), &mut late).is_err());
     }
 
     #[test]

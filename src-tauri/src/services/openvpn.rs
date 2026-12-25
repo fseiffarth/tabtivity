@@ -323,8 +323,13 @@ fn kill_root_pid(pid: i32) {
 fn kill_root_pid(_pid: i32) {}
 
 /// Directory holding OpenVPN runtime files (askpass + pidfiles), created 0700.
+/// A unit test gets a temporary one ([`tests::state_dir`]), never the user's.
 fn runtime_dir() -> PathBuf {
-    runtime_dir_in(&storage::state_dir())
+    #[cfg(not(test))]
+    let state_dir = storage::state_dir();
+    #[cfg(test)]
+    let state_dir = tests::state_dir();
+    runtime_dir_in(&state_dir)
 }
 
 /// [`runtime_dir`] under a given state dir, for a process that is handed its
@@ -607,7 +612,10 @@ fn phone_logfile(config: &str) -> PathBuf {
 /// The script of a phone connect. `launch` is the elevated argv; `secrets` are
 /// the files it removes as soon as that has ended (OpenVPN reads them before it
 /// daemonizes), and on every other way out. Then it shows OpenVPN's own log
-/// until the handshake is over.
+/// until the handshake is over, printing each second the lines that are new and
+/// at the end the rest, a line still without its newline included: no
+/// `tail -f` beside it, since a TERM sent before that child has reset the
+/// handlers it was forked with is lost, and the `wait` for it never returns.
 ///
 /// The same moments drop `sudo`'s cached credential (`sudo -k`, by `sudo`, the
 /// root-owned path the launch runs): the tab is an ordinary shell once the
@@ -627,16 +635,17 @@ fn phone_script(sudo: &Path, launch: &[String], secrets: &[PathBuf], logfile: &P
          trap 'exit 130' HUP INT TERM\n\
          {launch} || exit $?\n\
          clean\n\
-         tail -n +1 -f {log} & t=$!\n\
+         n=0\n\
+         show() {{ m=$(wc -l < {log}) && [ \"$m\" -gt \"$n\" ] && sed -n \"$((n+1)),$((m))p\" {log} && n=$((m)); }}\n\
          i=0\n\
          while [ \"$i\" -lt {seconds} ]; do\n\
          grep -qF {ready} {log} && break\n\
          grep -qiF exiting {log} && break\n\
+         show\n\
          sleep 1\n\
          i=$((i+1))\n\
          done\n\
-         kill \"$t\" 2>/dev/null\n\
-         wait \"$t\" 2>/dev/null\n\
+         sed -n \"$((n+1)),\\$p\" {log}\n\
          exit 0\n",
         seconds = CONNECT_TIMEOUT.as_secs(),
         ready = shell_quote(READY_MARKER),
@@ -646,7 +655,8 @@ fn phone_script(sudo: &Path, launch: &[String], secrets: &[PathBuf], logfile: &P
 /// Claim `config`'s tunnel and write the script a phone's terminal connects it
 /// with; returns the command line to type. Whatever secret is `None` OpenVPN
 /// asks for on that terminal itself. The script and the secrets are owner-only
-/// and gone once `sudo` has ended (or at the next start, [`sweep_phone_files`]).
+/// and gone once `sudo` has ended (or at the next start, [`sweep_phone_files`]);
+/// a caller that will not run it calls [`discard_phone_connect`].
 #[cfg(unix)]
 pub fn phone_connect_command(
     config: &str,
@@ -660,13 +670,55 @@ pub fn phone_connect_command(
     }
     let sudo = crate::paths::system_executable("sudo").ok_or("no root-owned `sudo` in the system directories")?;
     let exe = openvpn_exe().ok_or("openvpn not found")?;
+    prepare_phone_connect(config, &sudo, &exe, username, password, key_passphrase)
+}
+
+/// The claim and the files of [`phone_connect_command`].
+#[cfg(unix)]
+fn prepare_phone_connect(
+    config: &str,
+    sudo: &Path,
+    exe: &Path,
+    username: Option<&str>,
+    password: Option<&str>,
+    key_passphrase: Option<&str>,
+) -> Result<String, String> {
+    let other_login = interactive_state(config) == Interactive::Pending;
     let arm = arm_interactive(config)?;
-    let result = write_phone_connect(&arm, &sudo, &exe, username, password, key_passphrase);
+    if !other_login {
+        phone_claims().lock_ok().insert(config.to_string());
+    }
+    let result = write_phone_connect(&arm, sudo, exe, username, password, key_passphrase);
     if result.is_err() {
-        remove_phone_files(config);
-        release_interactive_claim(config);
+        discard_phone_connect(config);
     }
     result
+}
+
+/// The configs whose interactive claim a phone connect alone made: no login was
+/// waiting on it before, and none has claimed it since ([`arm_interactive`]).
+/// Only such a claim is [`discard_phone_connect`]'s to release.
+#[cfg(unix)]
+fn phone_claims() -> &'static Mutex<std::collections::HashSet<String>> {
+    static CLAIMS: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
+    CLAIMS.get_or_init(Default::default)
+}
+
+/// Take back a [`phone_connect_command`] nobody will run: its script, the login
+/// it wrote for OpenVPN, the log it began and the claim. A tunnel that is up
+/// keeps its claim and its log. So does another login of the config, which may
+/// still be at its password: its tunnel would come up unseen and unstoppable.
+#[cfg(unix)]
+pub fn discard_phone_connect(config: &str) {
+    let config = config.trim();
+    remove_phone_files(config);
+    if !phone_claims().lock_ok().remove(config) {
+        return;
+    }
+    release_interactive_claim(config);
+    if !tunnel_up(config) {
+        let _ = std::fs::remove_file(phone_logfile(config));
+    }
 }
 
 #[cfg(unix)]
@@ -719,6 +771,9 @@ pub fn phone_connect_command(
 ) -> Result<String, String> {
     Err("no terminal connect on this platform".to_string())
 }
+
+#[cfg(not(unix))]
+pub fn discard_phone_connect(_config: &str) {}
 
 /// Remove a phone connect's script and secrets (not its log).
 #[cfg(unix)]
@@ -775,6 +830,9 @@ fn arm_interactive(config: &str) -> Result<InteractiveArm, String> {
     // Its output goes to the terminal tab: an older tunnel's kept lines are not its.
     forget_tail(config);
     let _ = std::fs::remove_file(phone_logfile(config));
+    // Whoever claims now is no longer (only) the phone connect that did before.
+    #[cfg(unix)]
+    phone_claims().lock_ok().remove(config);
     interactive_registry()
         .lock_ok()
         .insert(config.to_string(), pidfile.clone());
@@ -858,6 +916,82 @@ pub fn openvpn_available() -> bool {
 #[cfg(target_os = "macos")]
 pub fn openvpn_available() -> bool {
     resolve_openvpn().is_some()
+}
+
+/// winget's id of the official OpenVPN community client (winget-pkgs,
+/// `manifests/o/OpenVPNTechnologies/OpenVPN`), which puts `openvpn.exe` in
+/// `Program Files\OpenVPN\bin`.
+const WINGET_OPENVPN: &str = "winget install --id OpenVPNTechnologies.OpenVPN -e --source winget";
+
+/// The line that installs what [`openvpn_available`] misses on `os`, run by a
+/// click in a terminal tab. `os_release` is Linux's `/etc/os-release`;
+/// `openvpn` / `pkexec` say what is already there. `None` where nothing is
+/// missing, for a distribution nobody knows, and on a Mac, whose Homebrew line
+/// the dialog builds itself. Pure.
+fn install_cmd_for(os: crate::paths::OsKind, os_release: &str, openvpn: bool, pkexec: bool) -> Option<String> {
+    use crate::paths::OsKind;
+    match os {
+        OsKind::Windows => (!openvpn).then(|| WINGET_OPENVPN.to_string()),
+        OsKind::Macos => None,
+        #[cfg(any(target_os = "linux", test))]
+        OsKind::Unix => {
+            use crate::services::agent_fence::{package_install_cmd, InstallPkg};
+            // The distribution's own install command, with this feature's
+            // packages in place of the one that helper names.
+            let line = package_install_cmd(os_release, InstallPkg::Bubblewrap)?;
+            let manager = line.strip_suffix("bubblewrap")?;
+            // Debian's family ships `pkexec` as its own package.
+            let polkit = if manager.starts_with("sudo apt ") { "pkexec" } else { "polkit" };
+            let missing: Vec<&str> = [(openvpn, "openvpn"), (pkexec, polkit)]
+                .into_iter()
+                .filter_map(|(there, package)| (!there).then_some(package))
+                .collect();
+            (!missing.is_empty()).then(|| format!("{manager}{}", missing.join(" ")))
+        }
+        #[cfg(not(any(target_os = "linux", test)))]
+        OsKind::Unix => {
+            let _ = (os_release, pkexec);
+            None
+        }
+    }
+}
+
+/// [`install_cmd_for`] this machine.
+pub fn openvpn_install_cmd() -> Option<String> {
+    if openvpn_available() {
+        return None;
+    }
+    let os = crate::paths::OsKind::current();
+    let (os_release, openvpn, pkexec) = if cfg!(target_os = "linux") {
+        (
+            std::fs::read_to_string("/etc/os-release").unwrap_or_default(),
+            crate::paths::system_executable("openvpn").is_some(),
+            crate::paths::system_executable("pkexec").is_some(),
+        )
+    } else {
+        (String::new(), false, false)
+    };
+    install_cmd_for(os, &os_release, openvpn, pkexec)
+}
+
+#[cfg(test)]
+mod install_tests {
+    use super::install_cmd_for;
+    use crate::paths::OsKind;
+
+    #[test]
+    fn the_install_line_names_only_what_is_missing_in_the_distributions_own_way() {
+        let linux = |id: &str, openvpn, pkexec| install_cmd_for(OsKind::Unix, &format!("ID={id}\n"), openvpn, pkexec);
+        assert_eq!(linux("ubuntu", false, false).as_deref(), Some("sudo apt install -y openvpn pkexec"));
+        assert_eq!(linux("ubuntu", false, true).as_deref(), Some("sudo apt install -y openvpn"));
+        assert_eq!(linux("fedora", false, false).as_deref(), Some("sudo dnf install -y openvpn polkit"));
+        assert_eq!(linux("arch", true, false).as_deref(), Some("sudo pacman -S --needed polkit"));
+        assert_eq!(linux("ubuntu", true, true), None);
+        assert_eq!(linux("gentoo", false, false), None);
+        let windows = install_cmd_for(OsKind::Windows, "", false, false).unwrap();
+        assert!(windows.contains("--id OpenVPNTechnologies.OpenVPN -e"), "{windows}");
+        assert_eq!(install_cmd_for(OsKind::Macos, "", false, false), None);
+    }
 }
 
 /// Build the `openvpn` argv (without the leading `pkexec`/`openvpn`) for a
@@ -1868,38 +2002,6 @@ pub fn is_connected(config: &str) -> bool {
     interactive_connected(config)
 }
 
-/// True if a tunnel for `config` is currently up: registered and its recorded
-/// daemon pid probes alive via `kill(pid, 0)` — where **EPERM counts as
-/// alive** (the daemon is root; see [`pid_alive`]). This feeds `openvpn_status`,
-/// so getting EPERM wrong keeps the VPN lamp dark (the 28l bug). A registered
-/// tunnel whose pid is gone is dropped from the registry.
-#[cfg(target_os = "macos")]
-pub fn is_connected(config: &str) -> bool {
-    {
-        let mut reg = mac_registry().lock_ok();
-        let headless = match reg.get(config) {
-            Some(proc) => match pidfile_pid(&proc.pidfile) {
-                Some(pid) if pid_alive(pid) => true,
-                _ => {
-                    let dead = reg.remove(config);
-                    if let Some(dead) = dead {
-                        remember_tail_from_logfile(config, &dead.logfile);
-                        let _ = std::fs::remove_file(&dead.pidfile);
-                        let _ = std::fs::remove_file(&dead.logfile);
-                    }
-                    false
-                }
-            },
-            None => false,
-        };
-        if headless {
-            return true;
-        }
-    }
-    // ...or an interactive tunnel from a terminal tab (see `interactive_registry`).
-    interactive_connected(config)
-}
-
 /// Every config whose tunnel is currently up.
 ///
 /// A tunnel is a **machine-level** object — it owns the box's routing (and often
@@ -1917,17 +2019,6 @@ pub fn active_configs() -> Vec<String> {
     keys.extend(interactive_registry().lock_ok().keys().cloned());
     #[cfg(target_os = "windows")]
     keys.extend(svc_registry().lock_ok().keys().cloned());
-    keys.sort();
-    keys.dedup();
-    keys.into_iter().filter(|c| is_connected(c)).collect()
-}
-
-/// macOS analog of the above (its tunnels live in [`mac_registry`], keyed the same
-/// way — by config path).
-#[cfg(target_os = "macos")]
-pub fn active_configs() -> Vec<String> {
-    let mut keys: Vec<String> = mac_registry().lock_ok().keys().cloned().collect();
-    keys.extend(interactive_registry().lock_ok().keys().cloned());
     keys.sort();
     keys.dedup();
     keys.into_iter().filter(|c| is_connected(c)).collect()
@@ -3066,9 +3157,8 @@ pub fn disconnect(config: &str) -> Result<(), String> {
 // There is consequently no `Child` to track: the macOS registry keys the
 // config to its pidfile/logfile, liveness is `kill(pid, 0)` (EPERM = alive —
 // the daemon is root; treating EPERM as dead is the exact 28l lamp bug), and
-// teardown is a second admin-prompted `kill -TERM <pid>` (accepted for v1;
-// management-interface teardown would avoid the prompt but needs the config
-// to opt in — follow-up note in TODO 31e).
+// teardown asks over the management socket, with an admin-prompted
+// `kill -TERM <pid>` behind it. The Mac-only half is in `openvpn/macos.rs`.
 
 /// Escape `s` for embedding inside an AppleScript double-quoted string
 /// literal: backslashes and double quotes are the only metacharacters.
@@ -3127,6 +3217,7 @@ pub fn wait_for_ready_logfile(
     let start = Instant::now();
     let mut seen = 0usize; // byte offset of consumed (complete) lines
     let mut tail: Vec<String> = Vec::new();
+    let mut exiting = false;
     loop {
         // Raw bytes + lossy per-line decode: a log with a stray non-UTF-8 byte
         // must not stall the whole tail.
@@ -3141,13 +3232,16 @@ pub fn wait_for_ready_logfile(
             if line.contains(READY_MARKER) {
                 return Ok(());
             }
+            exiting |= line.contains("process exiting") || line.contains("Exiting due to");
             tail.push(line.to_string());
             if tail.len() > 8 {
                 tail.remove(0);
             }
             seen += nl + 1;
         }
-        if !still_alive() {
+        // OpenVPN removes its pid file on the way out, so its own last line is
+        // the surer sign: a wrong password ends it within milliseconds.
+        if exiting || !still_alive() {
             let detail = tail.join("; ");
             return if detail.is_empty() {
                 Err("OpenVPN exited before the tunnel came up".to_string())
@@ -3160,229 +3254,6 @@ pub fn wait_for_ready_logfile(
         }
         std::thread::sleep(poll);
     }
-}
-
-/// A live macOS tunnel: the root daemon's pidfile + its logfile. No `Child` —
-/// osascript exits once OpenVPN daemonizes.
-#[cfg(target_os = "macos")]
-struct MacVpn {
-    pidfile: PathBuf,
-    logfile: PathBuf,
-}
-
-/// macOS-own registry of live tunnels, keyed by config path (the pid-tracked
-/// analog of [`registry`]).
-#[cfg(target_os = "macos")]
-fn mac_registry() -> &'static Mutex<HashMap<String, MacVpn>> {
-    static REG: OnceLock<Mutex<HashMap<String, MacVpn>>> = OnceLock::new();
-    REG.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-/// Locate `openvpn` as an ABSOLUTE path: PATH first, then the Homebrew /
-/// usr-local prefixes a GUI app's environment usually lacks. Absolute because
-/// the command runs under `do shell script`, whose /bin/sh gets a minimal
-/// PATH without any of those prefixes.
-#[cfg(target_os = "macos")]
-fn resolve_openvpn() -> Option<PathBuf> {
-    let path_var = std::env::var("PATH").unwrap_or_default();
-    let extra = [
-        "/opt/homebrew/bin",
-        "/opt/homebrew/sbin",
-        "/usr/local/bin",
-        "/usr/local/sbin",
-    ];
-    for dir in path_var
-        .split(':')
-        .filter(|d| !d.is_empty())
-        .chain(extra.iter().copied())
-    {
-        let cand = Path::new(dir).join("openvpn");
-        if cand.is_file() {
-            return Some(cand);
-        }
-    }
-    None
-}
-
-/// Like [`connect`], but invokes `on_line` for every line OpenVPN writes to
-/// its logfile while the tunnel comes up, so the caller can stream the live
-/// handshake into a read-only log. See the section comment above for the
-/// osascript + `--daemon` + logfile-tail design.
-#[cfg(target_os = "macos")]
-pub fn connect_streaming(
-    config: &str,
-    username: Option<&str>,
-    password: &str,
-    key_passphrase: Option<&str>,
-    on_line: impl Fn(&str),
-) -> Result<(), String> {
-    let config = config.trim();
-    validate_arg("OpenVPN config", config)?;
-    if !Path::new(config).is_file() {
-        return Err(format!("OpenVPN config not found: {config}"));
-    }
-    if is_connected(config) {
-        return Ok(());
-    }
-    let exe = resolve_openvpn().ok_or_else(|| {
-        "openvpn not found — install it (e.g. `brew install openvpn`) to use VPN-gated projects"
-            .to_string()
-    })?;
-
-    let stem = safe_stem(config);
-    // Feed the secrets through whichever channels the config actually reads —
-    // both, when it has an `auth-user-pass` account *and* an encrypted key.
-    let (userpass_file, askpass_file) =
-        write_credfiles(config, &stem, username, password, key_passphrase)?;
-    let remove_credfiles = || {
-        for f in [userpass_file.as_deref(), askpass_file.as_deref()]
-            .into_iter()
-            .flatten()
-        {
-            let _ = std::fs::remove_file(f);
-        }
-    };
-    let pidfile = runtime_dir().join(format!("{stem}.pid"));
-    let logfile = runtime_dir().join(format!("{stem}.log"));
-    // Stale files from a previous run would satisfy the tail/liveness checks
-    // spuriously — start clean.
-    let _ = std::fs::remove_file(&pidfile);
-    let _ = std::fs::remove_file(&logfile);
-    forget_tail(config);
-    // Root writes both: refuse a symlinked runtime folder (#868).
-    if let Err(e) = prepare_root_pidfile(&pidfile) {
-        remove_credfiles();
-        return Err(e);
-    }
-
-    let mut args = connect_args(
-        config,
-        userpass_file.as_deref(),
-        askpass_file.as_deref(),
-        &pidfile,
-    )?;
-    // Management socket, so `disconnect` asks the daemon to stop instead of raising
-    // a second `osascript` admin prompt to `kill` it (the macOS twin of the polkit
-    // double-prompt). Optional: no endpoint just keeps the elevated teardown.
-    if let Some(mgmt) = arm_management(config) {
-        args.extend(mgmt);
-    }
-    args.push("--daemon".to_string());
-    args.push("--log".to_string());
-    args.push(logfile.to_string_lossy().into_owned());
-
-    let shell_cmd = std::iter::once(exe.to_string_lossy().into_owned())
-        .chain(args)
-        .map(|a| shell_quote(&a))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let script = macos_admin_shell_command(&shell_cmd, concat!(crate::app_name!(), " needs to start the OpenVPN tunnel."));
-
-    // Blocks until the admin dialog is answered AND openvpn daemonizes (its
-    // parent exits) — or fails. "User canceled." on stderr = dialog declined.
-    let output = osascript_command(crate::paths::system_executable)
-        .and_then(|mut cmd| cmd.arg("-e").arg(&script).output().map_err(|e| e.to_string()));
-    let output = match output {
-        Ok(out) => out,
-        Err(e) => {
-            remove_credfiles();
-            return Err(format!("failed to run osascript: {e}"));
-        }
-    };
-    if !output.status.success() {
-        remove_credfiles();
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(if stderr.contains("User canceled") {
-            "administrator authorization was declined".to_string()
-        } else {
-            let msg = stderr.trim();
-            if msg.is_empty() {
-                "osascript failed to start OpenVPN".to_string()
-            } else {
-                format!("failed to start OpenVPN: {msg}")
-            }
-        });
-    }
-
-    // Tail the logfile until the marker / dead daemon / timeout. A missing
-    // pidfile means the daemon is still writing it — only a RECORDED pid that
-    // fails the probe counts as dead.
-    let ready = wait_for_ready_logfile(
-        &logfile,
-        CONNECT_TIMEOUT,
-        Duration::from_millis(200),
-        || pidfile_pid(&pidfile).map(pid_alive).unwrap_or(true),
-        &on_line,
-    );
-    // The credentials have been read by now; remove them regardless of outcome.
-    remove_credfiles();
-
-    match ready {
-        Ok(()) => {
-            mac_registry()
-                .lock_ok()
-                .insert(config.to_string(), MacVpn { pidfile, logfile });
-            Ok(())
-        }
-        // Say which secret was wrong; fall back to the raw log tail.
-        Err(msg) => Err(explain_openvpn_error(&msg).unwrap_or(msg)),
-    }
-}
-
-/// Tear down the tunnel for `config` if it is up: an admin-prompted
-/// `kill -TERM <pid>` (the daemon is root — a plain kill gets EPERM). The
-/// second prompt per disconnect is accepted for v1. A missing/already-dead
-/// tunnel is treated as success.
-#[cfg(target_os = "macos")]
-pub fn disconnect(config: &str) -> Result<(), String> {
-    // Management socket first — stops the daemon with no admin prompt at all, so the
-    // "second prompt per disconnect" the section comment above accepts for v1 is now
-    // only paid when the socket is unavailable.
-    management_shutdown(config);
-    // An interactive tunnel has no entry in `mac_registry` — kill it by its pid.
-    disconnect_interactive(config);
-    let proc = mac_registry().lock_ok().remove(config);
-    let Some(proc) = proc else {
-        return Ok(());
-    };
-    if let Some(pid) = pidfile_pid(&proc.pidfile) {
-        if pid_alive(pid) {
-            kill_root_pid(pid);
-        }
-    }
-    let _ = std::fs::remove_file(&proc.pidfile);
-    let _ = std::fs::remove_file(&proc.logfile);
-    Ok(())
-}
-
-/// Tear down every live tunnel at app exit; errors are swallowed so shutdown
-/// never blocks (mirrors the Linux/Windows `disconnect_all`).
-#[cfg(target_os = "macos")]
-pub fn disconnect_all() {
-    sweep_phone_files(&runtime_dir());
-    // Interactive tunnels included — see the Linux/Windows twin.
-    let keys: Vec<String> = {
-        let reg = mac_registry().lock_ok();
-        let interactive = interactive_registry().lock_ok();
-        reg.keys().chain(interactive.keys()).cloned().collect()
-    };
-    for k in keys {
-        let _ = disconnect(&k);
-    }
-}
-
-/// macOS twin of [`disconnect_all_checked`] (its tunnels live in [`mac_registry`]).
-#[cfg(target_os = "macos")]
-pub fn disconnect_all_checked() -> Result<(), String> {
-    let keys: Vec<String> = {
-        let reg = mac_registry().lock_ok();
-        let interactive = interactive_registry().lock_ok();
-        reg.keys().chain(interactive.keys()).cloned().collect()
-    };
-    for k in keys {
-        disconnect_checked(&k)?;
-    }
-    Ok(())
 }
 
 // ── The VPN gate for network accounts ───────────────────────────────────────
@@ -3420,5 +3291,14 @@ pub fn account_gate(require_vpn: bool) -> Result<(), String> {
     }
 }
 
+#[cfg(any(target_os = "macos", all(test, unix)))]
+mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::{active_configs, connect_streaming, disconnect, disconnect_all, disconnect_all_checked, is_connected};
+#[cfg(target_os = "macos")]
+use macos::resolve_openvpn;
+
+#[cfg(all(test, unix))]
+mod phone_tests;
 #[cfg(test)]
 mod tests;

@@ -52,22 +52,6 @@ fn uuid_v4_is_a_real_v4_uuid() {
 /// git writes a worktree's `gitdir` with `/` on every OS; the folder paths
 /// come from `projects.json` in the OS's own form (`\` on Windows). The
 /// worktree under the renamed folder is still found.
-#[test]
-fn moved_linked_worktrees_matches_gits_slashes() {
-    let tmp = tempfile::tempdir().unwrap();
-    let old = tmp.path().join("before");
-    let new = tmp.path().join("after");
-    let (old_s, new_s) = (old.to_string_lossy().to_string(), new.to_string_lossy().to_string());
-    let meta = new.join(".git").join("worktrees").join("feature");
-    std::fs::create_dir_all(&meta).unwrap();
-    let gitdir = format!("{}/wt/feature/.git\n", old_s.replace('\\', "/"));
-    std::fs::write(meta.join("gitdir"), gitdir).unwrap();
-
-    let moved = moved_linked_worktrees(&new, &old_s, &new_s);
-    assert_eq!(moved.len(), 1, "{moved:?}");
-    assert_eq!(moved[0], new.join("wt").join("feature"));
-}
-
 /// A folder rename re-points the linked worktree that moved inside it, so
 /// it still works from both ends.
 #[test]
@@ -87,7 +71,7 @@ fn a_renamed_folder_repairs_the_worktree_inside_it() {
 
     let new = root.join("after");
     std::fs::rename(&old, &new).unwrap();
-    repair_moved_worktrees(&new, &old.to_string_lossy(), &new.to_string_lossy()).unwrap();
+    assert_eq!(repair_moved_worktrees(&new, &old.to_string_lossy()), Vec::<String>::new());
 
     let worktree = new.join(&inside);
     assert_eq!(git(&worktree, &["rev-parse", "--abbrev-ref", "HEAD"]), "feature");
@@ -2393,14 +2377,25 @@ fn sync_commands_in(file: &str) -> Vec<(String, String)> {
     out
 }
 
-/// Every `src/commands/*.rs` file name.
+/// Every `src/commands/*.rs` file name, and as `<module>/<part>.rs` the parts
+/// of a command module that is cut into several files (its tests left out).
 fn command_files() -> Vec<String> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("commands");
-    let mut files: Vec<String> = std::fs::read_dir(&dir)
-        .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
-        .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
-        .filter(|n| n.ends_with(".rs"))
-        .collect();
+    let names = |dir: &Path| -> Vec<String> {
+        std::fs::read_dir(dir)
+            .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+            .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
+            .collect()
+    };
+    let mut files = Vec::new();
+    for name in names(&dir) {
+        if name.ends_with(".rs") {
+            files.push(name);
+        } else if dir.join(&name).is_dir() {
+            let parts = names(&dir.join(&name));
+            files.extend(parts.iter().filter(|n| n.ends_with(".rs") && !n.ends_with("tests.rs")).map(|n| format!("{name}/{n}")));
+        }
+    }
     files.sort();
     files
 }
@@ -2486,6 +2481,9 @@ fn the_sync_command_scan_sees_attribute_bodies_and_skips_async() {
     assert!(projects.iter().any(|(n, body)| n == "get_projects" && body.ends_with('}')));
     assert!(!projects.iter().any(|(n, _)| n == "project_folder_exists"), "an async command is not a sync one");
     assert!(command_files().iter().any(|f| f == "ollama.rs"));
+    // A command moved into a part of its module is still read.
+    assert!(command_files().iter().any(|f| f == "agents/tab_sessions.rs"));
+    assert!(sync_commands_in("agents/tab_sessions.rs").iter().any(|(n, _)| n == "agent_transcript_unwatch"));
 }
 
 /// `"local"` (the mirror) is refused as the run host of a remote-only project,

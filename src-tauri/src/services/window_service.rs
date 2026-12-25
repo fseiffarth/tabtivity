@@ -7,25 +7,6 @@ use crate::schema::session::WindowSession;
 use crate::services::terminal_service::app_sessions_dir;
 use crate::storage;
 
-/// Physical monitor rects as reported by a live window (#42), for validating a
-/// detached popout's restore geometry on switch-back. Mirrors the mapping
-/// `lib.rs` uses at startup for the main window.
-#[cfg(feature = "desktop")]
-pub fn monitor_rects(
-    win: &tauri::WebviewWindow,
-) -> Vec<crate::services::window_state::MonitorRect> {
-    win.available_monitors()
-        .unwrap_or_default()
-        .iter()
-        .map(|m| crate::services::window_state::MonitorRect {
-            x: m.position().x,
-            y: m.position().y,
-            w: m.size().width,
-            h: m.size().height,
-        })
-        .collect()
-}
-
 /// The Tauri label of Tabtivity's primary window (`tauri.conf.json`) — the
 /// core's `ClientId::MAIN`, which is the one definition.
 pub const MAIN_WINDOW_LABEL: &str = app_core::ClientId::MAIN;

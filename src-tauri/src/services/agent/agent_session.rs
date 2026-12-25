@@ -19,8 +19,14 @@ use std::path::PathBuf;
 
 use crate::paths;
 use crate::services::home_io::HomeFile;
+#[cfg(not(windows))]
+use crate::services::hook_shell::hook_shell_word;
+use crate::services::hook_shell::{live_slice_sh, requote_groups, requote_toml, vibe_shell_command};
 use crate::storage;
 use crate::terminal::PtyOptions;
+
+pub(crate) mod repointed;
+use repointed::restore_cleared_in;
 
 // The hook body is platform-specific: a POSIX `#!/bin/sh` script that the agents'
 // shell (`/bin/sh`) runs directly on unix, and a PowerShell script on Windows
@@ -327,27 +333,10 @@ pub(crate) fn codex_session_exists_in<'a>(
     live_in_store || codex_session_log(root, uuid).is_some()
 }
 
-/// The rollout log behind [`codex_session_exists`], when there is one.
+/// The rollout log behind [`codex_session_exists`], when there is one: the one
+/// the thread goes on in, after a way back to an earlier prompt.
 pub(crate) fn codex_session_log(root: &std::path::Path, uuid: &str) -> Option<PathBuf> {
-    fn walk(dir: &std::path::Path, uuid: &str, depth: u8) -> Option<PathBuf> {
-        if depth > 5 {
-            return None;
-        }
-        for entry in std::fs::read_dir(dir).ok()?.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                if let Some(found) = walk(&path, uuid, depth + 1) {
-                    return Some(found);
-                }
-            } else if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                if name.ends_with(".jsonl") && name.contains(uuid) {
-                    return Some(path);
-                }
-            }
-        }
-        None
-    }
-    walk(root, uuid, 0)
+    crate::services::codex_segments::current_rollout(root, uuid)
 }
 
 /// Resolve a Claude tab's session args at spawn so it (re)attaches to the right
@@ -1083,10 +1072,11 @@ pub(crate) fn read_conversation_tail_from(
     budget: u64,
     from: u64,
 ) -> Option<(String, bool)> {
-    use std::io::{BufRead, BufReader, Seek, SeekFrom};
+    use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
     let start = conversation_tail_start(file, len, budget)?.max(from);
     file.seek(SeekFrom::Start(start)).ok()?;
-    let mut reader = BufReader::new(file);
+    // Not past `len`: of an older Codex rollout only that much still holds.
+    let mut reader = BufReader::new(file.take(len.saturating_sub(start)));
     let mut line = Vec::new();
     let mut text = String::new();
     if start > from {
@@ -1823,8 +1813,8 @@ fn hook_script_path() -> PathBuf {
 
 /// The `command` string Tabtivity registers in the agents' SessionStart hook config
 /// (Claude `settings.json` / Codex `config.toml`). The agents run this through the
-/// OS shell, so it must be runnable there: on unix the bare `#!/bin/sh` script path
-/// suffices, but on Windows `cmd.exe` cannot execute that script, so we invoke the
+/// OS shell, so it must be runnable there: on unix the `#!/bin/sh` script's path as
+/// one shell word ([`hook_shell_word`]) suffices, but on Windows `cmd.exe` cannot execute that script, so we invoke the
 /// PowerShell hook explicitly. `-File` makes PowerShell read the script while still
 /// forwarding the hook's stdin JSON payload to it.
 pub(crate) fn hook_command() -> String {
@@ -1838,7 +1828,7 @@ pub(crate) fn hook_command() -> String {
     }
     #[cfg(not(windows))]
     {
-        path.to_string_lossy().into_owned()
+        hook_shell_word(&path.to_string_lossy())
     }
 }
 
@@ -1999,13 +1989,6 @@ pub fn undo_clear_plan(agent: &str, project_id: Option<&str>, uid: &str) -> Opti
     }
 }
 
-/// Point `uid`'s record back at `cleared` and call its start a resume, so the
-/// relaunch resumes that conversation and no second undo is offered for it.
-fn restore_cleared_in(dir: &std::path::Path, uid: &str, cleared: &str) -> std::io::Result<()> {
-    write_live_record(dir, &format!("{uid}{LIVE_SOURCE_SUFFIX}"), "resume")?;
-    write_live_session_in(dir, uid, cleared)
-}
-
 /// How the window takes the tab keyed `uid` onto `chat`, an earlier
 /// conversation of its folder picked in the Reader's Resume menu
 /// (`services::agent_chats`, which has checked that `chat` is one): the undo's
@@ -2025,10 +2008,12 @@ pub fn resume_chat_plan(agent: &str, project_id: Option<&str>, uid: &str, chat: 
         return None;
     }
     let record_dir = || {
-        live_record_dir(project_id, uid).unwrap_or_else(|| match project_id {
+        let dir = live_record_dir(project_id, uid).unwrap_or_else(|| match project_id {
             Some(pid) => project_live_sessions_dir(pid),
             None => live_sessions_dir(),
-        })
+        });
+        repointed::keep(&dir, uid, chat);
+        dir
     };
     match agent {
         "opencode" if crate::services::opencode_session::is_session_id(chat) => {
@@ -2672,7 +2657,7 @@ fn codex_config_key_paths(home: &std::path::Path) -> Vec<String> {
 
 /// Codex's key label for one of [`CODEX_HOOK_EVENTS`], and whether the event
 /// keeps a group's `matcher` (Codex drops it for the rest, hash included).
-fn codex_event_label(event: &str) -> Option<(&'static str, bool)> {
+pub(crate) fn codex_event_label(event: &str) -> Option<(&'static str, bool)> {
     Some(match event {
         "SessionStart" => ("session_start", true),
         "PostToolUse" => ("post_tool_use", true),
@@ -2693,7 +2678,7 @@ fn codex_event_label(event: &str) -> Option<(&'static str, bool)> {
 /// to 1–3, every other event defaults to 600 — so a `SessionEnd` lowered from
 /// 10 to 3 keeps its hash. Reproduced against hashes Codex 0.164.0 and 0.166.0
 /// wrote.
-fn codex_hook_hash(label: &str, matcher: Option<&str>, command: &str, timeout: Option<u64>) -> String {
+pub(crate) fn codex_hook_hash(label: &str, matcher: Option<&str>, command: &str, timeout: Option<u64>) -> String {
     let timeout = if label == "session_end" {
         timeout.unwrap_or(1).clamp(1, u64::from(CODEX_SESSION_END_TIMEOUT))
     } else {
@@ -2913,6 +2898,7 @@ pub fn install_session_start_hook() -> std::io::Result<()> {
     crate::services::muse_session::write_hook()?;
     crate::services::cursor_session::write_hook()?;
     crate::services::copilot_session::write_turn_hook()?;
+    crate::services::claude_limits::write_script()?;
     crate::services::agent_hint::write_script()
 }
 
@@ -3062,20 +3048,6 @@ fn vibe_hook_comment() -> String {
     format!("# {DISPLAY}: remember the live Vibe session and turn state for this tab.")
 }
 
-/// The `command` Vibe gets for the session hook. Vibe hands it to `/bin/sh` as
-/// written (3.1.2: `…/hooks dir/x.sh` ran as `…/hooks`, "not found",
-/// `scripts/verify-cli/vibe/resume.py`), so a path a shell would split is
-/// quoted: macOS keeps the script under `~/Library/Application Support`. On
-/// Windows it is a PowerShell line whose path is quoted already.
-fn vibe_shell_command(command: &str) -> String {
-    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+:@%,=".contains(c);
-    if cfg!(windows) || command.chars().all(plain) {
-        command.to_string()
-    } else {
-        crate::quote::posix(command)
-    }
-}
-
 /// The Vibe hook types the session hook serves (Vibe 3.1.2, probed offline
 /// with `scripts/verify-cli/vibe/turn_hooks.py`; all fire in the TUI):
 /// `pre_agent` at each prompt and `post_agent` after each turn record the
@@ -3136,18 +3108,7 @@ fn is_local_vibe_home_in(home: &std::path::Path, local_root: &std::path::Path) -
 fn write_hook_script() -> std::io::Result<()> {
     let live_dir = live_sessions_dir();
     std::fs::create_dir_all(&live_dir)?;
-    let script_path = hook_script_path();
-    if let Some(parent) = script_path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::write(&script_path, hook_script_body(&live_dir.to_string_lossy()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perm = std::fs::metadata(&script_path)?.permissions();
-        perm.set_mode(0o755);
-        std::fs::set_permissions(&script_path, perm)?;
-    }
+    storage::write_script(&hook_script_path(), hook_script_body(&live_dir.to_string_lossy()).as_bytes())?;
     // Windows: the project container is Linux, so beside the registered
     // PowerShell hook write the POSIX twin the staged in-container configs
     // point at, with the live-sessions dir spelled the way the container sees
@@ -3157,10 +3118,7 @@ fn write_hook_script() -> std::io::Result<()> {
     #[cfg(windows)]
     {
         let container_live = crate::services::sandbox::container_path(&live_dir.to_string_lossy());
-        std::fs::write(
-            container_hook_script_path(),
-            posix_hook_script_body(&container_live),
-        )?;
+        storage::write_script(&container_hook_script_path(), posix_hook_script_body(&container_live).as_bytes())?;
     }
     Ok(())
 }
@@ -3287,6 +3245,7 @@ fn posix_hook_script_body_with(live_dir: &str, proc_root: &str) -> String {
          cold=$(printf '%s' \"$input\" | sed -n 's/.*\"prompt_cache_likely_expired\"[[:space:]]*:[[:space:]]*\\([a-z]*\\).*/\\1/p')\n\
          [ -n \"$sid\" ] || exit 0\n\
          dir=\"{live_dir}\"\n\
+         {live_slice}\n\
          mkdir -p \"$dir\" 2>/dev/null || exit 0\n\
          cur=$(cat \"$dir/${UPPER}_TAB_UID\" 2>/dev/null)\n\
          # Only the tab's own session may move the records: a nested CLI under the\n\
@@ -3557,6 +3516,7 @@ fn posix_hook_script_body_with(live_dir: &str, proc_root: &str) -> String {
          esac\n\
          exit 0\n",
         live_dir = live_dir,
+        live_slice = live_slice_sh(),
         proc_root = proc_root,
         legacy_env = crate::services::brand_migration::compat::script_preamble_sh(HOOK_ENV),
     )
@@ -3938,6 +3898,7 @@ pub(crate) fn register_hook_in_settings_as(settings: &HomeFile, cmd: &str) -> st
             *entry = serde_json::json!([]);
         }
         let arr = entry.as_array_mut().unwrap();
+        changed |= requote_groups(arr, cmd);
         let already = arr.iter().any(|group| {
             group
                 .get("hooks")
@@ -3991,6 +3952,9 @@ pub const CODEX_HOOK_EVENTS: [&str; 6] = [
     "SessionEnd",
     "PermissionRequest",
 ];
+
+/// The matcher our `SessionStart` hook is registered with.
+pub(crate) const CODEX_START_MATCHER: &str = "startup|resume|clear|compact";
 
 /// Which events already carry our hook in a Codex config: every
 /// `[[hooks.<Event>.hooks]]` table whose `command` is `cmd`. A line scanner for
@@ -4088,8 +4052,12 @@ pub(crate) fn register_codex_hook_as(config: &HomeFile, cmd: &str) -> std::io::R
     if let Some(c) = repaired {
         content = c;
     }
+    // In place: Codex keys a hook's trust by its position in the file.
+    let requoted = requote_toml(&content, cmd);
+    let requoted_any = requoted.is_some();
+    content = requoted.unwrap_or(content);
     let capped = cap_codex_session_end_timeout(&content, cmd);
-    let changed = repaired_any || capped.is_some();
+    let changed = repaired_any || requoted_any || capped.is_some();
     if let Some(c) = capped {
         content = c;
     }
@@ -4118,9 +4086,9 @@ pub(crate) fn register_codex_hook_as(config: &HomeFile, cmd: &str) -> std::io::R
         // Only SessionStart has a source to match on; the others fire for every
         // prompt, tool and end.
         let matcher = if ev == "SessionStart" {
-            "matcher = \"startup|resume|clear|compact\"\n"
+            format!("matcher = \"{CODEX_START_MATCHER}\"\n")
         } else {
-            ""
+            String::new()
         };
         let timeout = if ev == "SessionEnd" { CODEX_SESSION_END_TIMEOUT } else { 10 };
         content.push_str(&format!(

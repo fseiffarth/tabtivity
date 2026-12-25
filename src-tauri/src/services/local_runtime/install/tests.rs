@@ -53,6 +53,16 @@ fn lm_studio_runs_its_own_script_with_the_install_root_as_home_and_edits_no_prof
 }
 
 #[test]
+fn lm_studio_is_not_offered_on_an_intel_mac() {
+    let intel = Platform { os: Os::Macos, x64: true };
+    assert_eq!(plan_for(RuntimeKind::LmStudio, intel, &root()), Answer::unsupported(WHY_INTEL_MAC));
+    assert_eq!(offer_for(RuntimeKind::LmStudio, intel, &root(), true), Answer::unsupported(WHY_INTEL_MAC));
+    // Apple silicon and Linux keep the offer.
+    plan(RuntimeKind::LmStudio, Platform { os: Os::Macos, x64: false });
+    plan(RuntimeKind::LmStudio, Platform { os: Os::Linux, x64: true });
+}
+
+#[test]
 fn a_platform_nobody_measured_gets_a_reason_and_package_managers_are_never_offered() {
     let arm = Platform { os: Os::Linux, x64: false };
     for kind in [RuntimeKind::LlamaServer, RuntimeKind::Lemonade] {

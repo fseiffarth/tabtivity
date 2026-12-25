@@ -103,7 +103,10 @@ fn plugin_body(live_dir: &str) -> String {
          import {{ mkdirSync, renameSync, writeFileSync }} from \"node:fs\";\n\
          import {{ join }} from \"node:path\";\n\
          \n\
-         const DIR = {dir};\n\
+         const ROOT = {dir};\n\
+         // The scope's own slice, where the sandbox cannot mount it over ROOT.\n\
+         const SLICE = process.env[{slice}] ?? \"\";\n\
+         const DIR = /^[A-Za-z0-9_-]+$/.test(SLICE) ? join(ROOT, SLICE) : ROOT;\n\
          const TAB = /^[0-9a-fA-F]{{8}}-[0-9a-fA-F]{{4}}-[0-9a-fA-F]{{4}}-[0-9a-fA-F]{{4}}-[0-9a-fA-F]{{12}}$/;\n\
          const SESSION = /^ses_[A-Za-z0-9]{{1,64}}$/;\n\
          const CLAIM = {claim};\n\
@@ -215,6 +218,7 @@ fn plugin_body(live_dir: &str) -> String {
          }};\n",
         plugin_id = lit(concat!(crate::app_slug!(), ".session")),
         dir = lit(live_dir),
+        slice = lit(crate::services::hook_shell::LIVE_SLICE_ENV),
         uid = lit(crate::app_env!("TAB_UID")),
         agent = lit(TAB_AGENT_ENV),
         claim = lit(CLAIM_ENV),
@@ -914,7 +918,7 @@ mod tests {
         let body = plugin_body("/state/live_sessions");
         assert!(body.contains(&format!("process.env[\"{}\"]", crate::app_env!("TAB_UID"))));
         assert!(body.contains(&format!("process.env[\"{TAB_AGENT_ENV}\"] !== \"opencode\"")));
-        assert!(body.contains("const DIR = \"/state/live_sessions\";"));
+        assert!(body.contains("const ROOT = \"/state/live_sessions\";"));
         assert!(body.contains("/^ses_[A-Za-z0-9]{1,64}$/"));
     }
 

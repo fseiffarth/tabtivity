@@ -49,9 +49,16 @@ export const useWindowsStore = create<WindowsStore>((set) => ({
   // columns), so a wholesale replace would let concurrent viewers clobber
   // each other's projects.
   refresh: async (projectId) => {
-    const fetched = await invoke<TrackedWindow[]>("get_opened_windows", {
-      projectId: projectId ?? null,
-    });
+    let fetched: TrackedWindow[];
+    try {
+      fetched = await invoke<TrackedWindow[]>("get_opened_windows", {
+        projectId: projectId ?? null,
+      });
+    } catch (e) {
+      // The rows stay as last read; the next `app-windows-changed` or show asks again.
+      console.warn("opened windows: read failed", e);
+      return;
+    }
     const scope = projectId ?? null;
     set((s) => ({
       windows: [...s.windows.filter((w) => (w.project_id ?? null) !== scope), ...fetched],

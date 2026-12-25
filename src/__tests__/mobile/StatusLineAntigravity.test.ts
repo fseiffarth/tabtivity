@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { currentMode, modeChoices, modeOffered } from "../../../mobile-web/src/terminal/agentModes";
+import { currentMode, modeChoices, modeOffered, shownMode } from "../../../mobile-web/src/terminal/agentModes";
 import { antigravityFooter } from "../../../mobile-web/src/terminal/antigravity";
 import { inputFrameStart, sessionStatus } from "../../../mobile-web/src/terminal/statusLine";
 import type { ReadableLine } from "../../../mobile-web/src/terminal/readableScreen";
@@ -57,11 +57,25 @@ describe(`${BRAND.display} Mobile — Antigravity's footer: model, effort and mo
     ), LABEL)).toEqual({ model: "Gemini 3.1 Pro", effort: "low" });
   });
 
-  it("reads nothing where a narrow pane drops the model and the mode with it", () => {
-    // 42 columns, plan mode, idle: only the hint fits. The mode is simply not
-    // on screen; it is not guessed from the box's truncated placeholder.
-    expect(sessionStatus(lines("> Plan mode: research & plan only (shi...", "? for shortcuts"), LABEL)).toEqual({});
-    expect(sessionStatus(lines(">", "  Press up to edit queued messages"), LABEL)).toEqual({});
+  it("reads the mode off the empty box where a narrow pane drops model and mode", () => {
+    // 1.6.2 at 44, 40 and 36 columns: only the hint fits under the box.
+    const placeholder = (text: string, hint = "? for shortcuts") => sessionStatus(lines("  stub answer done", text, hint), LABEL);
+    expect(placeholder("> Accept-edits mode: file edits auto-app...")).toEqual({ mode: "accept-edits" });
+    expect(placeholder("> Plan mode: research & plan onl...")).toEqual({ mode: "plan" });
+    expect(placeholder("> Plan mode: research & plan only (s...", "esc to cancel")).toEqual({ mode: "plan" });
+    expect(placeholder("> Auto mode: edits & safe commands auto-...")).toEqual({ mode: "auto" });
+    // An idle box naming no mode is the default mode.
+    expect(placeholder(">")).toEqual({});
+    // The placeholder is the box's own, never a line of the answer above it.
+    expect(sessionStatus(lines("> Plan mode: research", "ok", ">", "? for shortcuts"), LABEL)).toEqual({});
+  });
+
+  it("says the mode is hidden where a busy narrow frame draws it nowhere", () => {
+    // Mid-turn the box is bare in every mode until the mode is changed.
+    const busy = sessionStatus(lines("⣽ Generating...", ">", "esc to cancel"), LABEL);
+    expect(busy).toEqual({ modeHidden: true });
+    expect(shownMode(modeChoices(undefined, LABEL), busy)).toBeUndefined();
+    expect(sessionStatus(lines(">", "  Press up to edit queued messages"), LABEL)).toEqual({ modeHidden: true });
   });
 
   it("reads a mode and a model that has no effort", () => {

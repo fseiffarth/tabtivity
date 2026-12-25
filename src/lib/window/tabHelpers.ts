@@ -78,6 +78,9 @@ export interface TabHelperLaunch {
   cwd: string;
   /** The key the pane registers its prompt input under (the helper id). */
   targetId: string;
+  /** The server's daemon runs it: this page only joins its session to look.
+   *  Absent or false on the desktop. */
+  attach?: boolean;
 }
 
 /** The launch of a live helper; rejects with `not_found` once it ended. */

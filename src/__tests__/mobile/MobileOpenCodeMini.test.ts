@@ -198,6 +198,11 @@ describe(`${BRAND.display} Mobile OpenCode mini status`, () => {
     expect(openCodeMiniRow("🯦 esc interrupt · Build · gemma4:e4b · 7.7K (6%) · Ollama · ctrl+p menu"))
       .toEqual({ busy: true, mode: "build", model: "gemma4:e4b", context: "94%" });
     expect(openCodeMiniRow("🯧 esc stop · Build · gemma4:e4b · Ollama")).toEqual({ busy: true, mode: "build", model: "gemma4:e4b" });
+    // A prompt queued behind the turn (2.6.7 at 40 columns): its count is no model.
+    expect(openCodeMiniRow("🯦 esc stop · ctrl+x q 1 pending · stub")).toEqual({ busy: true, model: "stub" });
+    expect(openCodeMiniRow("🯦 esc stop · ctrl+x q 1 pending")).toEqual({ busy: true });
+    expect(openCodeMiniRow("🯦 esc stop · ctrl+x q 2 pending · Build · stub · Ollama (local) · ctrl+p menu"))
+      .toEqual({ busy: true, mode: "build", model: "stub" });
     expect(agentWorking(lines("› Say hi.", "🯧 esc stop · Build · gemma4:e4b · Ollama"))).toBe(true);
     expect(agentWorking(lines("› Say hi.", "🯦 esc interrupt · Build · gemma4:e4b · Ollama · ctrl+p menu"))).toBe(true);
     expect(agentWorking(lines("Build · gemma4:e4b · Ollama · ctrl+p menu"))).toBe(false);

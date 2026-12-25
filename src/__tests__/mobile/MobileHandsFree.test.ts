@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
 // Vite `?raw` loads a source as a string (no node:fs in the tsc types).
 import phone from "../../../mobile-web/src/screens/terminal/useHandsFree.ts?raw";
-import desktop from "../../components/terminal/TerminalReaderView.tsx?raw";
+import readerView from "../../components/terminal/TerminalReaderView.tsx?raw";
+import readerVoiceLoop from "../../components/terminal/useReaderVoiceLoop.tsx?raw";
 import voice from "../../components/terminal/ReaderVoice.tsx?raw";
 import { handsFreeTurnOver, questionSpeech, voicePick, voicePickable } from "../../../mobile-web/src/handsFree";
 import type { SelectPrompt } from "../../../mobile-web/src/terminal/selectPrompt";
 import { readSelectPrompt, UNNUMBERED } from "../../../mobile-web/src/terminal/selectPrompt";
 import type { ReadableLine } from "../../../mobile-web/src/terminal/readableScreen";
+
+/** The desktop Reader: the view and the voice loop cut out of it. */
+const desktop = `${readerView}\n${readerVoiceLoop}`;
 
 const lines = (...texts: string[]) => texts.map((text) => ({ text }));
 const prompt = (labels: string[], extra: Partial<SelectPrompt> = {}): SelectPrompt => ({

@@ -35,8 +35,10 @@ document (opening another of its files switches inside the same tab):
 
 **Compile ▸** (or **Ctrl+Shift+B**) builds the PDF with the LaTeX engine
 found on your `PATH`; if none is installed, the workspace says so. Install
-TeX Live, MiKTeX or MacTeX first. A compile always rebuilds, even when
-latexmk thinks nothing changed. **Compiler options** set the output folder and
+TeX Live, MiKTeX or MacTeX first. Without `latexmk`, a biblatex document is
+built with `biber` if you have it; if not, the viewer says to install both
+(`tlmgr install latexmk biber`). A compile always rebuilds, even when latexmk
+thinks nothing changed. **Compiler options** set the output folder and
 extra flags. In the file panel, a `.tex` file's menu has **Compile PDF** and
 **Compile & View PDF**.
 
@@ -184,13 +186,15 @@ Switch on **Deck presenter** in **Settings → System → Experimental**. Then:
 - **Present** opens the talk in a window of its own beside the deck, so you
   can keep editing the project while it runs: an edit you make in the deck
   reaches the running talk, and the audience screen, within a moment. Press
-  **F11** in that window to make it fullscreen. Present also opens a second
+  **F11** (macOS: **⌃⌘F**) in that window to make it fullscreen. Present also opens a second
   window for the audience, the slides fullscreen on a second display when
   there is one, while the first window keeps your speaker notes and a timer.
   **D** closes the audience window and opens it again. Closing the window ends the talk and
   closes the audience view. Switching to another project hides both windows
   and the talk keeps running; coming back shows them again. The finished deck
-  exports to PDF.
+  exports to PDF. On macOS with **Displays have separate Spaces** turned off,
+  the talk's windows use a fullscreen that leaves the other screens alone when
+  the app or ⌃⌘F enters it; the green button's fullscreen blanks them.
 - **Export PDF** writes `<deck>.export.pdf` beside the deck: every slide of
   the talk with your layers, plus a poster page for each GIF or video between
   slides (switch those off under **Export** in the Theme panel). **Export
@@ -250,8 +254,9 @@ Switch on **Deck presenter** in **Settings → System → Experimental**. Then:
   is armed. Marker and laser keep working on a zoomed slide.
 - In the audience window, Esc on a blanked screen brings the screen back
   first and a second Esc closes the window; Shift+Esc or Q ends the talk on
-  both screens. F11 makes it fullscreen even with one monitor; if the
-  projector is unplugged mid-talk it leaves fullscreen so you can move it.
+  both screens. F11 (macOS: ⌃⌘F) makes it fullscreen even with one monitor;
+  if the projector is unplugged mid-talk it leaves fullscreen so you can move
+  it.
 - If an audience window or a fullscreen PDF stays on "Waiting…" (the talk or
   its tab closed while it came up), a second line says so after a few
   seconds. Press Esc to close it.
@@ -456,9 +461,11 @@ click **Show** in the main window to keep editing beside it.
 - Click **Show** in a covered window to see it again. Each window comes back
   on its own click. The panel stays when the presentation ends, because you
   may still be sharing.
-- On Windows and macOS the covered windows, and any open browser windows, are
-  also hidden from screen capture, so a share shows them black. Linux has no
-  way to do that, so there the panel is the only cover.
+- On Windows the covered windows, and any open browser windows, are also
+  hidden from screen capture, so a share shows them black. macOS is asked for
+  the same, but macOS 15 and later ignore it for most screen sharing, and
+  Linux has no way to do it: there count on the panel alone, which does not
+  cover a browser window.
 - After you close a fullscreen PDF, the panel also offers **Back to
   fullscreen**, which reopens it on the sheet you left. Your other windows
   stay covered.

@@ -832,6 +832,8 @@ fn run_host_script(script: &str, stub: Option<(&str, &str)>) -> std::process::Ou
         let source = format!("#!/bin/sh\n[ \"$1\" = -V ] && {{ echo 'tmux {version}'; exit 0; }}\n{body}\n");
         std::fs::write(&tmux, source).unwrap();
         std::fs::set_permissions(&tmux, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // `script` hides a stub it could not start: have it answer once first.
+        crate::test_util::output_retrying_busy(|| std::process::Command::new(&tmux).arg("-V").output()).unwrap();
     }
     std::process::Command::new("/bin/sh")
         .arg("-c")

@@ -69,9 +69,14 @@ pub fn sessions_to_reap<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<Str
 /// which is the desired end state, not an error. A session can exit between
 /// `ls` and `kill-session`, and the server itself goes away with its last one —
 /// a kill that reaches it while it is exiting reads "server exited
-/// unexpectedly" (seen on CI's tmux, 2026-10-02).
+/// unexpectedly" (seen on CI's tmux, 2026-10-02). A server that still answers
+/// but holds no session at all says "no current target" to a kill of any
+/// name (tmux 3.6): that is the moment after the last session ended, which a
+/// kill that reaped the pane's process first can hit (seen under load,
+/// 2026-12-23).
 pub fn kill_failure_is_already_gone(stderr: &str) -> bool {
     stderr.contains("can't find session")
+        || stderr.contains("no current target")
         || stderr.contains("no server running")
         || stderr.contains("failed to connect to server")
         || stderr.contains("server exited unexpectedly")
@@ -601,6 +606,10 @@ fn local_tmux_args_on_end(
     let pairs = session_env_pairs(env);
     let mut args: Vec<String> = socket;
     args.extend([
+        // UTF-8 whatever the locale: the client draws on the app's own xterm,
+        // which is always UTF-8, and without a UTF-8 `LANG` (an app started
+        // from Finder, `LANG=C` on Linux) tmux prints `_` for `✓` and `ü`.
+        "-u".into(),
         "set-option".into(),
         "-g".into(),
         "history-limit".into(),
@@ -626,6 +635,9 @@ fn local_tmux_args_on_end(
                 ";".into(),
             ]);
         }
+    }
+    for name in stale_global_env() {
+        args.extend(["set-environment".into(), "-g".into(), "-u".into(), name, ";".into()]);
     }
     args.push("new-session".into());
     args.push("-A".into());
@@ -902,8 +914,9 @@ pub fn wrap_pty_options_local(opts: &mut PtyOptions) {
 /// way.
 pub fn local_tmux_argv(session: &str, opts: &PtyOptions, detached: bool) -> Vec<String> {
     let session_env = tmux_supports_session_env();
-    // An assistant chat's pane ends with its CLI: no unfenced login shell after.
-    let ends = opts.assistant.is_some();
+    // An assistant chat's or a helper's pane ends with its CLI: no unfenced
+    // login shell after.
+    let ends = opts.assistant.is_some() || crate::services::tab_helpers::session::is_pty_id(&opts.id);
     let mut args = local_tmux_args_with_end(session, &opts.cmd, &opts.args, &opts.env, session_env, ends);
     if !opts.cmd.is_empty() && argv_bytes(&args) > TMUX_ARGV_BUDGET {
         // Past the client's message limit, tmux would exit with `command too
@@ -984,11 +997,45 @@ pub fn detached_argv(session: &str, opts: &PtyOptions) -> Vec<String> {
     }
 }
 
+/// Whether the tab variable `key` goes into the environment of the tmux
+/// *client*. A server that client starts keeps its environment as the global
+/// one, which every later session of any tab inherits: a fenced tab's
+/// `AGENT_FENCE` there made the shim of a later shell tab run a typed CLI
+/// unfenced, and its `HOME` (Seatbelt) made tmux read `.tmux.conf` out of a
+/// folder the agent writes. So only what `update-environment` copies from the
+/// client goes there; the rest rides `new-session -e`. PATH stays the host's:
+/// the pane gets the tab's exported on its command line ([`tab_path`]). A tmux
+/// without `-e` still needs the others for a shell tab.
+pub(crate) fn client_takes(key: &str) -> bool {
+    #[cfg(unix)]
+    return SECRET_ENV.contains(&key) || (!matches!(key, "PATH" | "HOME") && !tmux_supports_session_env());
+    #[cfg(not(unix))]
+    return key != "PATH";
+}
+
+/// What an earlier build's client left in the global environment of a server
+/// that is still running (the user's own sessions keep it up): the variables
+/// that decide whether a typed CLI is fenced, and where a hook records.
+fn stale_global_env() -> Vec<String> {
+    [
+        crate::app_env!("AGENT_FENCE"),
+        crate::app_env!("HOST_SESSION"),
+        crate::services::agent_shim::UNFENCED_ENV,
+        crate::services::hook_shell::LIVE_SLICE_ENV,
+    ]
+    .iter()
+    .flat_map(|name| {
+        let bare = name.strip_prefix(crate::brand::ENV_PREFIX).unwrap_or(name);
+        std::iter::once(name.to_string()).chain(crate::brand::PAIR.legacy_env_name(bare))
+    })
+    .collect()
+}
+
 /// Start `opts`'s command in a **detached** local tmux session named by
 /// `opts.tmux_session`, with no PTY and no window (headless owner plan, H1b:
 /// the sidecar's spawn). The client gets what the PTY's `build_command` gives
-/// one — the tab's `cwd`, `TERM`, `COLORTERM`, Tabtivity's PATH, then `opts.env`
-/// — so the session's environment is what an attached spawn's would be; the
+/// one — the tab's `cwd`, `TERM`, `COLORTERM`, Tabtivity's PATH, then what
+/// [`client_takes`] of `opts.env` — so the session's environment is what an attached spawn's would be; the
 /// per-tab secrets reach the session through the client environment and
 /// `update-environment`, never the argv (#864). `socket` names a private tmux
 /// server (`-L`), for tests only: production passes `None` and shares the
@@ -1023,12 +1070,9 @@ pub fn spawn_detached_with(opts: &PtyOptions, socket: Option<&str>) -> Result<()
         cmd.env("PATH", path);
     }
     for (k, v) in &opts.env {
-        // The client keeps the host PATH, as `terminal::build_command`'s does:
-        // the pane gets the tab's exported on its command line (`tab_path`).
-        if k == "PATH" {
-            continue;
+        if client_takes(k) {
+            cmd.env(k, v);
         }
-        cmd.env(k, v);
     }
     cmd.stdin(std::process::Stdio::null());
     let out = cmd

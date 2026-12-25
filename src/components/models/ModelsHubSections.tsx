@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useSettingsStore } from "../../stores/settings";
 import { useOllamaAutoloadStore } from "../../stores/agents/ollamaAutoload";
+import { OllamaUpgradeButton } from "./OllamaUpgradeButton";
 import { useOllamaUpgradeStore } from "../../stores/agents/ollamaUpgrade";
 import { placementLabel } from "../../lib/agents/ollamaPlacement";
 import type { LocalModelInfo } from "../../stores/agents/ollamaActivity";
@@ -133,11 +134,11 @@ function StatMeter({
       the driver won't report one, rather than shown as a zero. */
   note?: string | null;
   detail: string;
-  /** 0–100; drives both the bar's width and its tone. */
-  percent: number;
+  /** 0–100; drives both the bar's width and its tone. `null`: no reading. */
+  percent: number | null;
   title: string;
 }) {
-  const pct = Math.min(100, Math.max(0, percent));
+  const pct = Math.min(100, Math.max(0, percent ?? 0));
   return (
     <div className="local-model-stat" title={title}>
       <div className="local-model-stat-head">
@@ -152,7 +153,7 @@ function StatMeter({
         aria-label={label}
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={Math.round(pct)}
+        aria-valuenow={percent === null ? undefined : Math.round(pct)}
       >
         <div
           className={`local-model-meter-fill ${gpuTone(pct, 100)}`}
@@ -1217,19 +1218,7 @@ export function LocalModelsSection({
                   : t("localModel.ollamaVersion", { current: installedVersion.current })}
               </span>
             )}
-            {installedVersion?.update_available && (
-              <button
-                type="button"
-                className="btn-primary lm-btn"
-                title={`${t("localModel.ollamaUpdateSentence", {
-                  latest: installedVersion.latest,
-                  current: installedVersion.current,
-                })} — ${t("localModel.ollamaUpgradeTitle", { latest: installedVersion.latest })}`}
-                onClick={upgradeOllama}
-              >
-                {t("localModel.ov.upgradeTo", { latest: installedVersion.latest })}
-              </button>
-            )}
+            <OllamaUpgradeButton version={installedVersion} className="btn-primary lm-btn" onClick={upgradeOllama} />
           </div>
           {installed && (
             <div className="lm-status-actions">
@@ -1429,7 +1418,7 @@ export function LocalModelsSection({
               does. Gated on `update_available`, i.e. both versions parsed
               and `latest` genuinely newer — never on `latest` alone. */}
           {version?.current &&
-            (version.update_available ? (
+            (version.update_available && !version.shadowing_copy ? (
               <button
                 type="button"
                 className="local-model-version-note has-update"
@@ -1448,7 +1437,7 @@ export function LocalModelsSection({
                 </span>
               </button>
             ) : (
-              <span className="local-model-version-note">
+              <span className="local-model-version-note" title={version.shadowing_copy ? t("localModel.ollamaUpgradeShadowed", { latest: version.latest, path: version.shadowing_copy }) : undefined}>
                 {version.latest
                   ? t("localModel.ollamaVersionCurrent", { current: version.current })
                   : t("localModel.ollamaVersion", { current: version.current })}
@@ -1868,6 +1857,7 @@ export function MachineMeters({ hub, layout = "menu" }: { hub: Pick<ModelsHub, "
       ]
         .filter(Boolean)
         .join("\n");
+  const ramUsed = machine?.mem_used_bytes ?? null;
   const ramTitle = !showMachine
     ? ""
     : [
@@ -1900,7 +1890,7 @@ export function MachineMeters({ hub, layout = "menu" }: { hub: Pick<ModelsHub, "
           <StatMeter
             label="RAM"
             value={t("localModel.statUsedTotal", {
-              used: formatBytes(machine.mem_used_bytes),
+              used: ramUsed === null ? "—" : formatBytes(ramUsed),
               total: formatBytes(machine.mem_total_bytes),
             })}
             // The hottest DIMM, on the boards that wire a sensor at
@@ -1908,11 +1898,9 @@ export function MachineMeters({ hub, layout = "menu" }: { hub: Pick<ModelsHub, "
             // answer here, which is exactly why it must not be a zero.
             note={memTemp}
             detail={t("localModel.ramFree", {
-              free: formatBytes(
-                Math.max(0, machine.mem_total_bytes - machine.mem_used_bytes),
-              ),
+              free: ramUsed === null ? "—" : formatBytes(Math.max(0, machine.mem_total_bytes - ramUsed)),
             })}
-            percent={gpuPercent(machine.mem_used_bytes, machine.mem_total_bytes)}
+            percent={ramUsed === null ? null : gpuPercent(ramUsed, machine.mem_total_bytes)}
             title={ramTitle}
           />
         </>

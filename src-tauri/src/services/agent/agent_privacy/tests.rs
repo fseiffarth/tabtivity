@@ -806,7 +806,7 @@ fn a_locked_projects_file_is_not_marked_up_into_another_projects_prompt() {
     assert!(foreign_source_at(state.path(), tmp.path(), &tmp.path().join("open").join("a.pdf")), "an unreadable registry refuses");
     // Both command layers that deliver a Submit's prompt, desktop and phone, ask first.
     assert!(body_of(&source("commands/pdf_markup.rs"), "pub async fn pdf_markup_submit(").contains("agent_privacy::foreign_source("));
-    assert!(source("services/mobile_control/host.rs").contains("markup::not_foreign(&state_dir, &root, &source)?;"));
+    assert!(source("services/mobile_control/host/tab_markup.rs").contains("markup::not_foreign(&state_dir, &root, &source)?;"));
 }
 
 /// A project folder is attacker-controlled and the CLIs read config from it
@@ -1438,8 +1438,8 @@ fn the_wrappers_the_lane_and_the_exit_are_wired() {
     for gone in ["pub fn on_tab_gone(", "pub fn abandon_spawn("] {
         assert!(body_of(&fence, gone).contains("local_lane::close(tab_id)"), "{gone}: the lane goes with its tab");
     }
-    let lib = source("lib.rs");
-    assert!(lib.contains("services::local_lane::stop_for_exit()"), "the lane's sockets are removed at quit");
+    let events = source("desktop/run_events.rs");
+    assert!(events.contains("services::local_lane::stop_for_exit()"), "the lane's sockets are removed at quit");
     let main = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/main.rs")).unwrap();
     assert!(main.contains("local_lane::relay::MODE_FLAG"), "main dispatches the relay mode");
     // The relay mode keeps the CLI in its own process: it execs, it does not spawn.

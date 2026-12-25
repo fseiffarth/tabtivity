@@ -669,6 +669,12 @@ pub fn helper_tick(state: &Path, scope: &str) -> HelperTick {
     helper::tick_in(state, scope, Now::real(), &crate::services::root_mcp::session_alive, &awareness::turn_state, &mark, &|tab| tab_in_layout(state, scope, tab))
 }
 
+/// The host could not start live helper `h`: its asker hears `failed`, and it ends.
+pub fn helper_not_started(state: &Path, scope: &str, h: &crate::services::tab_helpers::Helper) {
+    let mark = |pty: &str| { let _ = crate::services::agent_turn::note_mail(pty); };
+    helper::fail(state, scope, h, Now::real(), &crate::services::root_mcp::session_alive, &mark);
+}
+
 /// The Board's changed-files read for `scope`: what each live tab's
 /// conversation edited and has not committed (the reading `tabs_files` uses,
 /// with its cache and time budget). The window compares the lists itself.

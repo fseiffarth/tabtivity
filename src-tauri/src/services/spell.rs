@@ -476,7 +476,7 @@ pub fn validate_dictionary(aff: Vec<u8>, dic: Vec<u8>) -> Result<(), String> {
 fn download_client() -> Result<reqwest::Client, String> {
     // `reqwest` is built with `rustls-no-provider`, and rustls panics when no
     // process default is installed — the same guard `app_update` uses.
-    crate::services::mail_engine::install_crypto_provider();
+    crate::services::crypto_provider::install_crypto_provider();
     reqwest::Client::builder()
         .user_agent(format!("{}-spell", crate::brand::SLUG))
         .timeout(DOWNLOAD_TIMEOUT)

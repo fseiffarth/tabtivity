@@ -67,7 +67,7 @@ def main():
     # `a` only makes the home and the stub; its own launch (`--version`) exits at once
     a = Agy(label, "server", port, binp, args=["--version"], size=(80, 24))
     home, work = a.home, a.work
-    env = common.clean_environ({**a.env, "AGY_CLI_DISABLE_AUTO_UPDATE": "1"})
+    env = common.clean_environ({**a.env, "AGY_CLI_DISABLE_AUTO_UPDATE": "true"})
     log = []
 
     def run(name, *args, timeout=60):

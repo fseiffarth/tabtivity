@@ -48,8 +48,12 @@ fn hook_registration_replaces_a_link_instead_of_following_it() {
     std::fs::write(home.join(".claude.moved/settings.json"), "{\"model\": \"x\"}").unwrap();
     register_hook_in_settings(&settings).unwrap();
     assert!(!tmp.path().join("settings.json").exists());
-    let moved = std::fs::read_to_string(home.join(".claude.moved/settings.json")).unwrap();
-    assert!(moved.contains("\"model\": \"x\"") && moved.contains(&hook_command()));
+    let moved = std::fs::read(home.join(".claude.moved/settings.json")).unwrap();
+    let moved: serde_json::Value = serde_json::from_slice(&moved).unwrap();
+    assert_eq!(moved["model"], "x");
+    // Parsed, not searched as text: a state folder with a space (macOS) makes
+    // the command a quoted word, whose quotes JSON escapes.
+    assert_eq!(moved["hooks"]["SessionStart"][0]["hooks"][0]["command"], hook_command());
 
     // A linked config dir is skipped altogether.
     let home = tmp.path().join("linked");
@@ -300,6 +304,8 @@ fn vibe_hook_registration_preserves_existing_hooks_and_is_idempotent() {
 fn vibe_hooks_quote_a_path_the_shell_would_split_and_repair_an_old_entry() {
     let spaced = "/Users/u/Library/Application Support/x/hooks/hook.sh";
     assert_eq!(vibe_shell_command(spaced), format!("'{spaced}'"));
+    assert_eq!(vibe_shell_command(&hook_shell_word(spaced)), format!("'{spaced}'"));
+    assert_eq!(vibe_shell_command("\"/a b/\\$x\""), "\"/a b/\\$x\"", "one word already");
     assert_eq!(vibe_shell_command("/home/u/.local/share/x/hooks/hook.sh"), "/home/u/.local/share/x/hooks/hook.sh");
     let entries = vibe_hook_entries_running(&["post_agent"], spaced).unwrap();
     assert!(entries.contains(&format!("command = {}", serde_json::to_string(&format!("'{spaced}'")).unwrap())));
@@ -3750,4 +3756,82 @@ fn the_powershell_hook_writes_the_window_record() {
     assert_eq!(read().as_deref(), Some("1000000 claude-sonnet-5-5"));
     run(header("claude-haiku-5", r#""agent_id":"ac57","#));
     assert_eq!(read().as_deref(), Some("1000000 claude-sonnet-5-5"));
+}
+
+/// macOS keeps the hook under `~/Library/Application Support`: the registered
+/// command is one shell word, starts the script, and an entry an earlier build
+/// wrote unquoted is repaired where it stands (Codex keys trust by position).
+#[cfg(unix)]
+#[test]
+fn a_hook_path_with_a_space_is_quoted_runs_and_repairs_an_old_entry() {
+    use crate::services::hook_shell::{unquoted_hook_command, LIVE_SLICE_ENV};
+    assert_eq!(hook_shell_word("/home/u/.local/share/x/hooks/h.sh"), "/home/u/.local/share/x/hooks/h.sh");
+    let dir = tempfile::tempdir().unwrap();
+    let live = dir.path().join("Application Support").join("live");
+    let script = dir.path().join("Application Support").join("h$x.sh");
+    std::fs::create_dir_all(&live).unwrap();
+    std::fs::write(&script, posix_hook_script_body(&live.to_string_lossy())).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let word = hook_shell_word(&script.to_string_lossy());
+    assert!(word.starts_with('"') && word.contains("\\$x"), "{word}");
+    let uid = "11111111-2222-4333-8444-555555555555";
+    let fire = |slice: Option<&str>| {
+        use std::io::Write;
+        let mut cmd = std::process::Command::new("sh");
+        cmd.arg("-c").arg(&word).env_clear().env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env(crate::app_env!("TAB_UID"), uid).stdin(std::process::Stdio::piped());
+        if let Some(slice) = slice {
+            cmd.env(LIVE_SLICE_ENV, slice);
+        }
+        let mut child = cmd.spawn().unwrap();
+        let payload = format!(r#"{{"hook_event_name":"UserPromptSubmit","session_id":"{uid}"}}"#);
+        child.stdin.take().unwrap().write_all(payload.as_bytes()).unwrap();
+        assert!(child.wait().unwrap().success());
+    };
+    let turn = |dir: &std::path::Path| std::fs::remove_file(dir.join(format!("{uid}.turn"))).is_ok();
+    fire(None);
+    assert!(turn(&live), "no slice named: the shared folder");
+    // Seatbelt names the scope's slice; the shared folder stays untouched.
+    fire(Some("p-1_x"));
+    assert!(turn(&live.join("p-1_x")) && !turn(&live));
+    // Nothing but a plain name leaves the folder.
+    for bad in ["../out", "/tmp", "a/b", "..", "a b", ""] {
+        fire(Some(bad));
+        assert!(turn(&live), "{bad:?}");
+    }
+
+    let bare = "/Users/u/Library/Application Support/x/hooks/h.sh";
+    let cmd = hook_shell_word(bare);
+    assert_eq!(unquoted_hook_command(&cmd), Some(bare));
+    assert_eq!(unquoted_hook_command(bare), None);
+    let file = |name: &str| HomeFile::open(dir.path(), name).unwrap();
+    register_hook_in_settings_as(&file("settings.json"), bare).unwrap();
+    register_hook_in_settings_as(&file("settings.json"), &cmd).unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&file("settings.json").read().unwrap()).unwrap();
+    for ev in HOOK_EVENTS {
+        let groups = v["hooks"][ev].as_array().unwrap();
+        assert_eq!((groups.len(), groups[0]["hooks"][0]["command"].as_str()), (1, Some(cmd.as_str())), "{ev}");
+    }
+    register_codex_hook_as(&file("config.toml"), bare).unwrap();
+    let old = String::from_utf8(file("config.toml").read().unwrap()).unwrap();
+    register_codex_hook_as(&file("config.toml"), &cmd).unwrap();
+    let new = String::from_utf8(file("config.toml").read().unwrap()).unwrap();
+    assert_eq!(new, old.replace(bare, &cmd));
+    assert_eq!(codex_registered_events(&new, &cmd).len(), CODEX_HOOK_EVENTS.len());
+    // An approval of the bare command is one of the same script quoted; what
+    // comes out is exactly what trusting the quoted hooks writes.
+    let keys = ["/h/.codex/config.toml".to_string()];
+    let trusted = trust_codex_hooks_in(&old, &keys, bare).unwrap();
+    file("config.toml").write(trusted.as_bytes()).unwrap();
+    register_codex_hook_as(&file("config.toml"), &cmd).unwrap();
+    let carried = String::from_utf8(file("config.toml").read().unwrap()).unwrap();
+    assert_eq!(carried, trust_codex_hooks_in(&new, &keys, &cmd).unwrap());
+    // An older build run in between adds the bare entry again: it goes.
+    let mut groups = v["hooks"]["Stop"].as_array().unwrap().clone();
+    groups.push(serde_json::json!({ "hooks": [{ "type": "command", "command": bare }] }));
+    assert!(requote_groups(&mut groups, &cmd));
+    assert_eq!(&groups, v["hooks"]["Stop"].as_array().unwrap());
 }

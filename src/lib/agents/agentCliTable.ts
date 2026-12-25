@@ -44,6 +44,6 @@ export const AGENT_CLI_ROWS: readonly AgentCliRow[] = [
   { id: "crush", bin: "crush", label: "Crush", resume: null },
   { id: "amp", bin: "amp", label: "Amp", resume: null },
   { id: "kimi", bin: "kimi", label: "Kimi Code", resume: null },
-  { id: "qoder", bin: "qoder", label: "Qoder", resume: null },
+  { id: "qoder", bin: "qodercli", label: "Qoder", resume: null },
   { id: "muse", bin: "muse", label: "Meta Muse Code", resume: ["resume", "--last"] },
 ];

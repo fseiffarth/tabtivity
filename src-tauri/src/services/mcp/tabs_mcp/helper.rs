@@ -165,7 +165,7 @@ fn claim_pair(state: &Path, scope: &str, helper: &Binding, asker: &Binding) -> V
 }
 
 /// The helper did not start for the asker: it is told, and the helper ends.
-fn fail(state: &Path, scope: &str, h: &tab_helpers::Helper, now: Now, alive: &dyn Fn(&str) -> bool, mark: &dyn Fn(&str)) {
+pub(super) fn fail(state: &Path, scope: &str, h: &tab_helpers::Helper, now: Now, alive: &dyn Fn(&str) -> bool, mark: &dyn Fn(&str)) {
     let _ = tab_helpers::end(state, &h.id, now.ms);
     super::post_host_event(state, scope, &h.parent.tab, event(&h.id, "failed"), now, alive, mark);
 }

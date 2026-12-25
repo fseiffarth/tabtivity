@@ -32,7 +32,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
-use crate::services::sftp;
+use crate::services::{remote::reserved_names, sftp};
 
 /// Largest single file the sync moves whole in RAM (64 MiB). A read through `read_file_up_to` buffers the
 /// whole file and holds the SFTP channel (G8), so auto-sync and every push refuse a
@@ -375,8 +375,8 @@ fn first_symlink_component(root: &Path, parts: &[&std::ffi::OsStr]) -> std::io::
 }
 
 /// The mirror path a WRITE of project-relative file `rel` may target, or why
-/// not (#863). Refuses (never reinterprets) a traversal/absolute/NUL `rel` or an
-/// empty one, and refuses when an existing DIRECTORY between `root` and the file
+/// not (#863). Refuses (never reinterprets) a traversal/absolute/NUL `rel`, an
+/// empty one or one on a `reserved_names` path (`.git`), and refuses when an existing DIRECTORY between `root` and the file
 /// is a symlink: a fenced agent can plant `mirror/d -> ~/.config`, and
 /// `create_dir_all` / `NamedTempFile::new_in` would follow it out of the mirror.
 /// The file itself may be a symlink — [`replace_local_atomic`]'s rename replaces
@@ -386,6 +386,7 @@ pub fn confined_mirror_path(root: &Path, rel: &str) -> Result<PathBuf, String> {
     let Some((_, dirs)) = parts.split_last() else {
         return Err(format!("refusing '{rel}': no file name inside the local mirror"));
     };
+    reserved_names::refuse(&parts, rel)?;
     refuse_symlinked_components(root, dirs, rel)?;
     refuse_case_collisions(root, &parts, rel, &real_name_on_disk)?;
     Ok(parts.iter().fold(root.to_path_buf(), |p, part| p.join(part)))
@@ -396,6 +397,7 @@ pub fn confined_mirror_path(root: &Path, rel: &str) -> Result<PathBuf, String> {
 /// directory itself must not be a symlink either, since rsync writes through it.
 pub fn confined_mirror_dir(root: &Path, rel: &str) -> Result<PathBuf, String> {
     let parts = rel_components(rel)?;
+    reserved_names::refuse(&parts, rel)?;
     refuse_symlinked_components(root, &parts, rel)?;
     refuse_case_collisions(root, &parts, rel, &real_name_on_disk)?;
     Ok(parts.iter().fold(root.to_path_buf(), |p, part| p.join(part)))
@@ -924,7 +926,7 @@ pub fn local_new_candidates(
 ) -> Vec<String> {
     let mut out: Vec<String> = all
         .into_iter()
-        .filter(|rel| !rel.is_empty())
+        .filter(|rel| !rel.is_empty() && !reserved_names::on_reserved_path(rel))
         .filter(|rel| !manifest.contains_key(rel))
         .filter(|rel| !(lockstep_enabled && tracked.contains(rel)))
         .filter(|rel| !is_excluded(manifest, rel, ""))
@@ -954,11 +956,10 @@ pub fn lockstep_unrecorded(manifest: &Manifest, tracked: &HashSet<String>, cap: 
     out
 }
 
-/// The host-side counterpart of [`local_new_candidates`]: of the files an
-/// explicit host scan found, the ones the host holds alone — no manifest entry
-/// and no mirror copy (`in_mirror`; a file on both sides with no record is
-/// already a local-new row). Lockstep-tracked and effectively excluded paths
-/// drop out for the same reasons as there. Sorted by path and capped.
+/// The host-side counterpart of [`local_new_candidates`]: of the files a host
+/// scan found, the ones the host holds alone — no manifest entry, no mirror copy
+/// (`in_mirror`; on both sides it is already a local-new row), not tracked or
+/// excluded, as there. Sorted by path, capped, with whether the cap dropped any.
 pub fn host_new_candidates(
     manifest: &Manifest,
     host: Vec<HostFile>,
@@ -966,7 +967,7 @@ pub fn host_new_candidates(
     lockstep_enabled: bool,
     in_mirror: impl Fn(&str) -> bool,
     cap: usize,
-) -> Vec<HostFile> {
+) -> (Vec<HostFile>, bool) {
     let mut out: Vec<HostFile> = host
         .into_iter()
         .filter(|f| !f.rel.is_empty())
@@ -976,8 +977,9 @@ pub fn host_new_candidates(
         .filter(|f| !in_mirror(&f.rel))
         .collect();
     out.sort_by(|a, b| a.rel.cmp(&b.rel));
+    let cut = out.len() > cap;
     out.truncate(cap);
-    out
+    (out, cut)
 }
 
 /// Borrow (loading from disk on first touch) the project's manifest from the
@@ -1582,7 +1584,7 @@ fn rsync_e_quote(word: &str) -> String {
 ///   create each listed file's parent directories, but a listed path that has
 ///   become a directory is not descended into, so unlisted files never land.
 pub fn rsync_pull_flags(files_from: &Path, max_size: u64) -> Vec<String> {
-    vec![
+    let mut flags = vec![
         "-t".to_string(),
         "-c".to_string(),
         "--no-links".to_string(),
@@ -1590,14 +1592,14 @@ pub fn rsync_pull_flags(files_from: &Path, max_size: u64) -> Vec<String> {
         "--no-specials".to_string(),
         format!("--max-size={max_size}"),
         "--exclude=/.git".to_string(),
-        format!("--exclude={}", crate::brand::PROJECT_DIR),
-        "--exclude=.git".to_string(),
         "--from0".to_string(),
         format!("--files-from={}", files_from.to_string_lossy()),
         // The host path (and the list's paths) reach the remote rsync as-is,
         // never through the remote shell's word splitting and expansion.
         "--protect-args".to_string(),
-    ]
+    ];
+    flags.extend(reserved_names::rsync_excludes());
+    flags
 }
 
 /// Build the full rsync argv for a host→local PULL: [`rsync_pull_flags`], then
@@ -1985,6 +1987,7 @@ pub fn read_mirror_file(root: &Path, rel: &str) -> Result<MirrorRead, String> {
     let Some((_, dirs)) = parts.split_last() else {
         return Err(format!("refusing '{rel}': no file name inside the local mirror"));
     };
+    reserved_names::refuse(&parts, rel)?;
     #[cfg(unix)]
     if rel.contains('\\') {
         return Err(format!("'{rel}' has a backslash in its name; not pushed"));
@@ -2184,8 +2187,8 @@ pub fn walk_mirror_files_skipping(
     let start = mirror_local_path(project_id, rel);
     let mut out = Vec::new();
     // A single file selected directly.
-    let lmeta = std::fs::symlink_metadata(&start);
-    match lmeta {
+    match std::fs::symlink_metadata(&start) {
+        _ if reserved_names::on_reserved_path(rel) => Ok(out),
         Ok(m) if m.file_type().is_file() => {
             if let Some(r) = rel_under(&root, &start) {
                 out.push(r);
@@ -2207,15 +2210,13 @@ fn walk_mirror_inner(
     skip_dir: &dyn Fn(&str) -> bool,
     out: &mut Vec<String>,
 ) -> Result<(), String> {
-    // #23 D2, the mirror side of the same boundary: a subdirectory holding a `.git`
-    // entry of either kind (a nested repo's directory, a linked worktree's *file*) is
-    // not this project's bytes to push. `symlink_metadata` so a `.git` symlink counts
-    // as present without being followed.
-    if dir != root && std::fs::symlink_metadata(dir.join(".git")).is_ok() {
+    let entries: Vec<_> = std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten().collect();
+    // #23 D2, the mirror side of the same boundary: a subdirectory holding a `.git` entry of any
+    // kind (a nested repo's folder, a worktree's *file*, a link) and spelling is not ours to push.
+    if dir != root && entries.iter().any(|e| reserved_names::is_dot_git(&e.file_name().to_string_lossy())) {
         return Ok(());
     }
-    let entries = std::fs::read_dir(dir).map_err(|e| e.to_string())?;
-    for entry in entries.flatten() {
+    for entry in entries {
         let path = entry.path();
         let ft = match entry.file_type() {
             Ok(t) => t,
@@ -2224,9 +2225,8 @@ fn walk_mirror_inner(
         if ft.is_symlink() {
             continue; // G3: never follow symlinks out of the mirror
         }
-        // `.git`/`.tabtivity` are never byte-mirrored (git is kept in step semantically
-        // by `services::git_peer`; `.tabtivity` is Tabtivity's own runtime dir).
-        if entry.file_name() == *".git" || entry.file_name().to_str().is_some_and(crate::brand::is_project_dir) {
+        // `.git` and the app's own folder are never byte-mirrored (`reserved_names`).
+        if reserved_names::is_reserved(&entry.file_name().to_string_lossy()) {
             continue;
         }
         if ft.is_dir() {
