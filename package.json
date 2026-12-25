@@ -34,8 +34,8 @@
   },
   "dependencies": {
     "@crabnebula/tauri-plugin-drag": "^2.1.0",
-    "@fontsource-variable/inter": "^5.3.0",
-    "@fontsource-variable/jetbrains-mono": "^5.3.0",
+    "@fontsource-variable/inter": "^5.3.2",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@pdf-lib/fontkit": "^1.1.1",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
@@ -44,11 +44,11 @@
     "@xterm/addon-web-links": "^0.12.0",
     "@xterm/addon-webgl": "^0.19.0",
     "@xterm/xterm": "^6.0.0",
-    "fflate": "^0.8.3",
-    "katex": "^0.19.0",
+    "fflate": "^0.8.4",
+    "katex": "^0.19.1",
     "mermaid": "^11.16.0",
     "pdf-lib": "^1.17.1",
-    "pdfjs-dist": "^6.4.299",
+    "pdfjs-dist": "^6.5.438",
     "react": "^18",
     "react-dom": "^18",
     "three": "0.187.0",
@@ -58,11 +58,11 @@
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.0",
     "@testing-library/react": "^16.3.3",
-    "@testing-library/user-event": "^14.6.8",
+    "@testing-library/user-event": "^14.6.15",
     "@types/react": "^18",
     "@types/react-dom": "^18",
     "@types/three": "0.187.0",
-    "@vitejs/plugin-react": "6.1.2",
+    "@vitejs/plugin-react": "6.3.1",
     "autoprefixer": "^10",
     "eslint": "^9.39.5",
     "eslint-plugin-react-hooks": "^5.2.0",
@@ -70,10 +70,10 @@
     "postcss": "^8",
     "react-scan": "^0.5.7",
     "typescript": "^5",
-    "typescript-eslint": "^8.71.2",
+    "typescript-eslint": "^8.76.0",
     "typescript-native": "npm:typescript@7.0.2",
     "vite": "8.4.4",
-    "vitest": "5.0.5"
+    "vitest": "5.1.2"
   },
   "overrides": {
     "mermaid": {
