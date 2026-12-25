@@ -16,6 +16,21 @@ fn kiro_has_no_installer_on_a_mac_and_keeps_its_linux_one() {
     assert!(kiro.extra_paths.contains(&".local/bin/kiro-cli"));
 }
 
+/// Qoder's installer writes `qodercli` and leaves only a launcher script called
+/// `qoder`, outside every launcher dir: looking for that name made a finished
+/// install read as failed (mac-installs, 2026-12-25).
+#[test]
+fn qoder_is_found_where_its_installers_put_it() {
+    let qoder = spec("qoder");
+    assert_eq!(qoder.bin, "qodercli");
+    let home = std::path::PathBuf::from("home");
+    for rel in [".local/bin/qodercli", ".qoder/bin/qodercli/qodercli"] {
+        let file = home.join(rel);
+        let found = spec_path_in_homes(qoder, std::slice::from_ref(&home), &|path| path == file);
+        assert_eq!(found, Some(file), "{rel}");
+    }
+}
+
 #[test]
 fn plandex_has_no_installer_anywhere_the_remote_machine_included() {
     for os in [OsKind::Windows, OsKind::Macos, OsKind::Unix] {

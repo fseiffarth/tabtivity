@@ -154,6 +154,16 @@ pub(super) fn tail(text: &str, lines: usize) -> String {
     all[all.len().saturating_sub(lines)..].join("\n")
 }
 
+/// An installer error for the report: its first line, where the app says what
+/// went wrong, and the end of the output.
+fn gist(error: &str) -> String {
+    let end = tail(error, 15);
+    match error.trim().lines().next() {
+        Some(first) if !end.starts_with(first) => format!("{first}\n…\n{end}"),
+        _ => end,
+    }
+}
+
 /// The copy of `spec` the app resolves, if it is the one in the install home.
 fn installed_copy(spec: &'static AgentSpec) -> Result<PathBuf, String> {
     let path = resolve_spec_path(spec).ok_or_else(|| format!("`{}` is not found after the run", spec.bin))?;
@@ -224,7 +234,7 @@ async fn run_cli(id: &str, report: &Report) {
             } else {
                 install_agent(Ctx(ctx()), spec.id.into()).await
             };
-            ran.map_err(|e| tail(&e, 15))?;
+            ran.map_err(|e| gist(&e))?;
             installed_copy(spec).map(|p| p.display().to_string())
         })
         .await;
@@ -237,7 +247,7 @@ async fn run_cli(id: &str, report: &Report) {
     version_step(report, "version", spec).await;
     report
         .step("update", async {
-            update_agent(Ctx(ctx()), spec.id.into()).await.map_err(|e| tail(&e, 15))?;
+            update_agent(Ctx(ctx()), spec.id.into()).await.map_err(|e| gist(&e))?;
             installed_copy(spec).map(|p| p.display().to_string())
         })
         .await;

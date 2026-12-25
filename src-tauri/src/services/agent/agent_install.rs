@@ -130,6 +130,8 @@ pub fn bin_dirs_for(windows: bool, state_dir: &Path) -> Vec<PathBuf> {
         // Cursor's `install?win32=true` and Meta's `install.ps1` (2442f).
         dirs.push(local.join("cursor-agent"));
         dirs.push(local.join("Programs").join("muse"));
+        // Qoder's `qodercli.exe`; on Unix its launcher is in `.local/bin`.
+        dirs.push(root.join(".qoder").join("bin").join("qodercli"));
     }
     dirs
 }
@@ -740,6 +742,7 @@ mod tests {
             local.join("Programs").join("OpenAI").join("Codex").join("bin"),
             local.join("cursor-agent"),
             local.join("Programs").join("muse"),
+            root.join(".qoder").join("bin").join("qodercli"),
         ] {
             assert!(bin_dirs_for(true, state).contains(&dir), "{}", dir.display());
             assert!(!bin_dirs_for(false, state).contains(&dir), "{}", dir.display());

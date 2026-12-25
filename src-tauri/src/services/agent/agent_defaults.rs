@@ -16,7 +16,7 @@ pub(crate) fn model_flag(cmd: &str) -> Option<&'static str> {
     match cmd {
         "claude" | "codex" | "agy" | "gemini" | "kiro-cli" | "cline" | "aider" | "opencode"
         | "cursor-agent" | "copilot" | "droid" | "grok" | "qwen" | "auggie" | "kilo" | "cn"
-        | "junie" | "codebuddy" | "pi" | "mini" | "kimi" | "qoder" | "muse" => Some("--model"),
+        | "junie" | "codebuddy" | "pi" | "mini" | "kimi" | "qodercli" | "muse" => Some("--model"),
         "sweagent" => Some("--agent.model.name"),
         _ => None,
     }
@@ -25,7 +25,7 @@ pub(crate) fn model_flag(cmd: &str) -> Option<&'static str> {
 fn effort_flag(cmd: &str) -> Option<&'static str> {
     match cmd {
         "claude" | "agy" | "kiro-cli" | "grok" | "junie" => Some("--effort"),
-        "copilot" | "droid" | "qoder" | "muse" | "aider" => Some("--reasoning-effort"),
+        "copilot" | "droid" | "qodercli" | "muse" | "aider" => Some("--reasoning-effort"),
         "cline" | "pi" | "auggie" => Some("--thinking"),
         _ => None,
     }
@@ -84,7 +84,7 @@ pub fn capabilities(cmd: &str) -> Capabilities {
         "cline" => &["none", "low", "medium", "high", "xhigh"],
         "pi" => &["off", "minimal", "low", "medium", "high", "xhigh"],
         "auggie" | "junie" => &["minimal", "low", "medium", "high", "xhigh", "max"],
-        "qoder" => &["low", "medium", "high", "xhigh", "max"],
+        "qodercli" => &["low", "medium", "high", "xhigh", "max"],
         _ => &[],
     };
     Capabilities {

@@ -17,8 +17,9 @@ pub mod shell_path;
 /// A second name a vendor's installer writes beside its CLI, and the registry
 /// CLI it runs. `opencode.ai/v2/install` leaves an `opencode2` that execs the
 /// real `opencode` next to it, in a folder on every tab's PATH: unshadowed,
-/// typing it in a shell tab skips the fence. It gets its CLI's own shim.
-const VENDOR_ALIASES: &[(&str, &str)] = &[("opencode2", "opencode")];
+/// typing it in a shell tab skips the fence. It gets its CLI's own shim. So does
+/// Qoder's launcher `qoder`, which npm installs beside `qodercli`.
+const VENDOR_ALIASES: &[(&str, &str)] = &[("opencode2", "opencode"), ("qoder", "qodercli")];
 
 /// The command an agent runs to call Tabtivity's MCP tools when its CLI was
 /// not told about them at launch (`agent_registry::McpWiring::None`).

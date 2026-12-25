@@ -20,7 +20,7 @@ pub(super) fn fence_env_on(os: OsKind, bin: &str) -> &'static [(&'static str, &'
         "goose" => &[("GOOSE_DISABLE_KEYRING", "1")],
         "gemini" => &[("GEMINI_FORCE_FILE_STORAGE", "true")],
         "qwen" => &[("QWEN_CODE_FORCE_FILE_STORAGE", "true")],
-        "qoder" => &[("QODER_FORCE_FILE_STORAGE", "true")],
+        "qodercli" => &[("QODER_FORCE_FILE_STORAGE", "true")],
         // `fail`, not `null`: the null backend drops writes silently.
         "vibe" => &[("PYTHON_KEYRING_BACKEND", "keyring.backends.fail.Keyring")],
         _ => &[],

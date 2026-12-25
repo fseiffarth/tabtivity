@@ -525,7 +525,7 @@ fn expanded_agent_registry_keeps_official_commands_and_binaries() {
         ("amp", "amp", "npm install -g @ampcode/cli"),
         ("grok", "grok", "https://x.ai/cli/install.sh"),
         ("kimi", "kimi", "https://code.kimi.com/kimi-code/install.sh"),
-        ("qoder", "qoder", "https://qoder.com/install"),
+        ("qoder", "qodercli", "https://qoder.com/install"),
         ("muse", "muse", "https://dev.meta.ai/install.sh"),
     ];
     for (id, bin, install_fragment) in expected {

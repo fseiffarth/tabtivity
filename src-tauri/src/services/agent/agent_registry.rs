@@ -626,13 +626,18 @@ pub(crate) const AGENTS: &[AgentSpec] = &[
     AgentSpec {
         id: "qoder",
         label: "Qoder",
-        bin: "qoder",
+        // The CLI itself. `qoder` is the vendor's launcher script, which the
+        // installer leaves in `~/.qoder/entry` and which may start the Qoder
+        // IDE instead; typed in a shell tab it gets this CLI's shim
+        // (`agent_bin::VENDOR_ALIASES`).
+        bin: "qodercli",
         mcp: McpWiring::None,
         resume: Resume::No,
         install_cmd: "curl -fsSL https://qoder.com/install | bash",
         // The script hands its arguments to `qodercli install`.
         install_cmd_windows: Some("& ([scriptblock]::Create((irm https://qoder.com/install.ps1))) --skip-path"),
-        extra_paths: &[".local/bin/qoder"],
+        // Windows: `qodercli.exe` in a folder of the same name (1.2.5).
+        extra_paths: &[".local/bin/qodercli", ".qoder/bin/qodercli/qodercli"],
         docs: "https://docs.qoder.com/cli/installation",
         auth_paths: &[auth_file(".qoder/.auth")],
     },

@@ -20,6 +20,7 @@ Backend paths are under `src-tauri/src/`.
 | 2 | A hook could not write its record in a sandboxed tab | Every hook writes its scope's folder `live_sessions/<scope>/` | Muse has no turn state still (its hook needs `ps`) |
 | 3 | Free memory read 0, so idle agent tabs were stopped | `services/sysstat/mach.rs`; a failed read is "unknown", not 0. Per-process CPU was 42 times too low, fixed too | The numbers in the system monitor |
 | 4 | One-click install failed for Codex, Droid, Junie, Kimi, Qoder, Aider: `mktemp` refused | A `mktemp` shim in the run's temp folder | |
+| 4a | Qoder's install read as failed although it had worked (every OS; first `mac-installs` run, 2026-12-25): the vendor now installs `qodercli` | The registry names `qodercli`; a typed `qoder` gets the same fenced shim | |
 | 5 | Umlauts and symbols became `_` or `?` when started from Finder | UTF-8 `LANG` where none is set (`services/terminal_locale.rs`), tmux `-u` | |
 | 6 | PDFs failed on WebKit older than Safari 26.2 | pdf.js legacy build | |
 | 7 | Tailscale's Serve settings unreadable from Finder | `TAILSCALE_BE_CLI=1`, 10 s limit | |
