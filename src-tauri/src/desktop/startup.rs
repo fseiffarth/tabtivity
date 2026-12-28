@@ -288,6 +288,9 @@ pub(crate) fn setup(
     // profiles) is wiped BEFORE the window can restore a tab, so no
     // fenced spawn can race it.
     services::sandbox::clear_stage();
+    // Package caches the last run found too big or unused leave the agent
+    // homes: a rename each, before a restored tab can start an agent there.
+    services::agent_cache::start();
     // The per-CLI login store (`services::agent_auth`): adopt the
     // Claude mirror an older Tabtivity kept, then keep every agent home's
     // links in step with the store. One detached thread; dies with
@@ -319,6 +322,9 @@ pub(crate) fn setup(
     // skips the exit teardown). Off-thread: docker may be slow or
     // absent, and neither may block startup.
     std::thread::spawn(services::sandbox::sweep_orphans);
+    // The packages installers downloaded and nothing reads again. Off-thread:
+    // gigabytes of small files the first time.
+    std::thread::spawn(services::install_cache::clear);
     // Reap project VMs a previous (crashed) run left behind, by
     // pidfile — a VM's lifetime is its app session, so anything alive
     // at startup is an orphan (`docs/vm_projects_plan.md`). Off-thread,

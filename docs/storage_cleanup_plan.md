@@ -1,6 +1,8 @@
 # Storage clean-up plan
 
-Status: plan only (2026-12-28). Nothing here is built.
+Status (2026-12-28): phases 1 and 2 are built, not checked live
+(`services/agent/install_cache.rs`, `agent_cache.rs`). The rest is a plan;
+section C lists what a wider review found.
 
 ## Goal
 
@@ -107,8 +109,14 @@ Trimming rules:
 
 - **Only when nothing of that scope runs**, in either of its homes: no agent
   tab, tmux-kept session, chat, phone or scheduled run, in this window or
-  another process. Deleting under a running install can break it. Run it at
-  startup and after the last tab closes, off the UI thread.
+  another process. Deleting under a running install can break it.
+- **As built:** a running app only measures (5 minutes after start, then every
+  6 hours) and notes which homes are due; the next start renames their caches
+  away before a tab can open and deletes them on a thread. Not after the last
+  tab closes: a project whose tabs come back at every start would never be free,
+  and "nothing runs" is hard to prove mid-run. So a home is trimmed at the
+  second start at the earliest. A home another process holds (`process_lease`)
+  or a surviving session works in waits for a later start.
 - The home is agent-writable: walk and delete through `services::home_io`
   handles and never follow a link, as `agent_storage.rs` does.
 - `Library/Caches` is trimmed by named child (`pip`, `ms-playwright`,
@@ -188,6 +196,40 @@ categories, each split per project where possible.
   (`services/command_class.rs`).
 - **Phone:** not shown in the first version.
 
+## C. Wider review (2026-12-28)
+
+Three read-only reviews of the whole app; evidence is code unless marked.
+Sizes: Linux development machine and the public v0.2.180 packages. Nothing here
+is built or decided.
+
+**Deletes nothing a user made, small effort:**
+
+| What | Size | Fix |
+| --- | --- | --- |
+| Downloaded app updates in `<state>/updates` are never deleted (`services/app_update.rs`) | 44–138 MB per update | keep only a staged file newer than the running build, at start |
+| The AppImage keeps the previous version as `.old` until the next update | 138 MB | delete after the new version's first good start |
+| Turning Mobile off leaves its full copy of the app (`commands/mobile_control.rs`) | about 221 MB on Linux, 311 MB on a Mac (inferred) | remove `bin/` on disable, not under a running host |
+| Release binaries keep their symbol tables (no `[profile.release]`) | 48 MB on Linux, 72 MB on a Mac | strip in CI's package jobs, keep the symbols as an artifact |
+| Mail writes the raw message of large mails and never reads it (`raw_blob`, `commands/mail.rs`) | up to 50 MB per opened mail | stop writing it, clear old rows and files |
+| Built container images stay when a project is archived or its container turned off | up to GBs per project (inferred) | remove on both; the next use builds again |
+| Voice models have no Remove | 60–574 MB each | a button per model |
+
+**Needs care or a decision:**
+
+| What | Size | Fix |
+| --- | --- | --- |
+| "Delete project" archives it, VM disk and `node_modules` included, and asks only after 30 days | GBs per project (inferred) | show the size, offer to delete for good at once (typed confirmation for a VM) |
+| Old agent CLI versions stay in `agents/install` (Claude, Codex, `agy.*.old`) | 1.5 GB | keep the current and one previous version, only while no tab runs the CLI |
+| Every Mac gets both CPU builds | about 150 MB | a package per CPU; old clients must still find the universal one |
+| VM disks grow and are never compacted | up to the disk size | trim before shutdown, "Compact disk" on a stopped VM; APFS behaviour unchecked |
+| The shared VM toolchain image cannot be baked from the app, so each VM installs its own tools | 1–2 GB per VM (inferred) | one-click bake |
+| Claude Code's `.claude/skills/.trash` in agent homes | 553 MB in one home | add entries older than some days to the trim, once its use is understood |
+| Markup undo snapshots go only when a new round starts, and stay after project removal | not measured, bounded per round | sweep at start and on project removal |
+| Import with Copy also copies rebuildable folders | the project's size again | offer to skip them |
+
+To check on a Mac: whether the 512 MB webview cache cap finds the cache there
+(`state_gc.rs` looks for the Linux engine's folder name).
+
 ## Phases
 
 Each ships alone, with i18n strings (`en.ts`), a `docs/help/` paragraph,
@@ -195,8 +237,8 @@ Each ships alone, with i18n strings (`en.ts`), a `docs/help/` paragraph,
 
 | # | Ships | Files | Tests |
 | --- | --- | --- | --- |
-| 1 | Installer caches cleared | `services/agent/agent_install.rs`, `install_fence.rs`, `local_runtime/install/`, `state_gc.rs` | only the listed folders go; a planted link is not followed; not during an install |
-| 2 | Automatic cache trim | new `services/agent/agent_cache.rs`, hooks at startup and tab close, `home_io.rs` if needed | thresholds; keep-list survives; running scope skipped; link and socket cases; per-OS paths built with `Path::join` |
+| 1 (built) | Installer caches cleared | `services/agent/agent_install.rs`, `install_fence.rs`, `local_runtime/install/`, `state_gc.rs` | only the listed folders go; a planted link is not followed; not during an install |
+| 2 (built) | Automatic cache trim | new `services/agent/agent_cache.rs`, hooks at startup and tab close, `home_io.rs` if needed | thresholds; keep-list survives; running scope skipped; link and socket cases; per-OS paths built with `Path::join` |
 | 3 | Storage page, read only | new `services/storage_report.rs`, `commands/storage.rs`, `command_class.rs`, `commandClasses.ts`, new `settings/StorageSettings.tsx`, `SettingsPanel.tsx`, `settingsIndex.ts`, `duscan.rs` (allocated mode) | sparse file, hard link, cancel, unreadable folder, cached result; `SettingsSearchCoverage.test.ts` |
 | 4 | Clean-up of caches, conversations, checkpoints, archive | the page plus existing commands | refused while running; confirmation text; reuse of the delete commands |
 | 5 | Orphaned homes | `agent_cache.rs`, the page | archived, boxed, root, host, assistant, probe and `.local` homes are never orphans; unreadable `projects.json` lists nothing |

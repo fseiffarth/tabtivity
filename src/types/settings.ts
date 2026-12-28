@@ -709,6 +709,10 @@ export interface Settings {
    *  newest releases once a day by itself. Off: only a click in Manage CLIs or the
    *  Ollama row asks. Read by the backend at every tick (Manage CLIs). */
   daily_release_check?: boolean;
+  /** Package caches leave an agent home that holds over 2 GB of them or was
+   *  unused for 30 days (absent = on). Read by the backend at start
+   *  (`services::agent_cache`). */
+  agent_cache_trim?: boolean;
   /** Remote Claude tabs are sent the saved long-lived token too (absent = on);
    *  the host uses it only without its own login (`services::claude_token`). */
   claude_token_remote?: boolean;

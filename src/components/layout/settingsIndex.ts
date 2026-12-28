@@ -199,6 +199,7 @@ const SEARCH_INDEX: Record<NavEntry, SearchPage> = {
     items: [
       { key: "agents.dailyReleaseCheck", aliases: "settings.searchAlias.dailyReleaseCheck" },
       { key: "agents.autoTabName", aliases: "settings.searchAlias.autoTabName" },
+      { key: "agents.cacheTrim", aliases: "settings.searchAlias.agentCacheTrim" },
       { key: "agents.installedGroup", aliases: "settings.searchAlias.agentsInstalled" },
       { key: "agents.checkAllUpdates", aliases: "settings.searchAlias.agentsInstalled" },
       { key: "agents.availableGroup", aliases: "settings.searchAlias.agentsAvailable" },

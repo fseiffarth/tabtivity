@@ -1019,6 +1019,14 @@ export function AgentsPanel({
           />
         </label>
         <p className="settings-help">{t("agents.autoTabNameHelp")} <UntestedTag id="agents.autoTabNameAgy" /></p>
+        <label className="settings-toggle-card-row">
+          <span>{t("agents.cacheTrim")} <UntestedTag id="agents.cacheTrim" /></span>
+          <Toggle
+            checked={settings?.agent_cache_trim !== false}
+            onChange={(event) => void useSettingsStore.getState().updateSettings({ agent_cache_trim: event.target.checked })}
+          />
+        </label>
+        <p className="settings-help">{t("agents.cacheTrimHelp")}</p>
       </div>
       {node.status && !node.status.npm && (
         <NodeRuntimeNotice status={node.status} onRecheck={node.recheck} />
