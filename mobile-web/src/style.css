@@ -3004,6 +3004,7 @@ ul.option-list:not(.files-list) > li:not(.option-list-group) { overflow:hidden; 
   .terminal-screen > header > .terminal-gallery { order:5; }
   .terminal-screen > header > .terminal-view-switch { order:6; margin-left:0; }
   .terminal-screen > header > .drawer-open { order:7; }
+  .terminal-screen > header > :is(.list-toggle,.list-toggle-untested) { order:0; }
   .header-pill,.terminal-screen > header > .terminal-gallery,.terminal-screen > header > .drawer-open { display:inline-flex; align-items:center; justify-content:center; gap:6px; flex:0 0 auto; height:var(--hit); min-width:var(--hit); padding:0 14px; border:0; border-radius:999px; background:#1a1d2b; color:#e7e9f2; font-size:var(--fs-sub); font-weight:600; box-shadow:var(--soft); }
   .terminal-screen > header > .drawer-open { width:var(--hit); padding:0; }
   .terminal-screen > header > .drawer-open svg { width:20px; height:20px; }

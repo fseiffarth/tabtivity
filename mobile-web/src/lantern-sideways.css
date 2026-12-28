@@ -224,16 +224,6 @@
   html:root[data-ui="lantern"] .tabbed.ln-beside-chat > .home-screen:has(.sheet-backdrop, .files-library, .outbox-viewer, .offline-files, .scan-layer, .ln-bloom-backdrop) {
     z-index: 11;
   }
-  /* The list is the way between tabs here: no rail of them inside the chat. */
-  html:root[data-ui="lantern"] .terminal-screen:has(~ .tabbed.ln-beside-chat) > .chat-rail {
-    display: none;
-  }
-  html:root[data-ui="lantern"] .terminal-screen[data-rail]:has(~ .tabbed.ln-beside-chat) {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  html:root[data-ui="lantern"] .terminal-screen[data-rail]:has(~ .tabbed.ln-beside-chat) > :is(.terminal-body, .terminal-controls) {
-    grid-column: 1;
-  }
   /* A narrowed list keeps its row's words over its button's padding. */
   html:root[data-ui="lantern"] .terminal-screen[data-overview] ~ .tabbed.ln-beside-chat .inbox-act {
     padding: 0 10px;

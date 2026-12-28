@@ -112,6 +112,18 @@ export function HeaderPills({
   </>;
 }
 
+/** Folds the list beside a landscape chat away and brings it back: the left
+ * twin of the pane button above, and the project header's own list button. */
+export function ListToggle({ splitList }: { splitList?: { hidden: boolean; toggle: () => void } }) {
+  const t = useT();
+  if (!splitList) return null;
+  const word = t(splitList.hidden ? "mobile.split.showList" : "mobile.split.hideList");
+  return <>
+    <button type="button" className="drawer-open list-toggle" onClick={splitList.toggle} aria-pressed={!splitList.hidden} aria-label={word} title={word}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="1.5" /><path d="M9.5 4.5v15" /></svg></button>
+    {isUntested("mobile.split.chatHideList") && <span className="untested list-toggle-untested">{t("mobile.newTab.untested")}</span>}
+  </>;
+}
+
 /** The view pill, and the two views side by side on a tablet and under
  * Lantern. */
 export function ViewSwitch({

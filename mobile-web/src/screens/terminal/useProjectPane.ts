@@ -18,11 +18,13 @@ import { cachedWheelData } from "../../wheel/wheelCache";
 /** How often a chat without the tablet's tabs rail rereads the project detail,
  * for its own tab's label: a rename since opening reaches the header. */
 const TAB_LABEL_POLL = 15_000;
-export function useProjectPane({ tab, project, bare, openTab }: {
+export function useProjectPane({ tab, project, bare, openTab, listed = false }: {
   tab: TabRow;
   project: string | undefined;
   bare: boolean;
   openTab?: (tab: TabRow) => void;
+  /** Home's list can stand beside the chat: no rail of the tabs as well. */
+  listed?: boolean;
 }) {
   /** The project's name while the desktop's "Project files on the phone"
    * switch is on for it (`detail.files`) — null while off, or unknown. */
@@ -129,7 +131,7 @@ export function useProjectPane({ tab, project, bare, openTab }: {
     setRailFoldPref(next);
   }, []);
   const railForced = !useMediaQuery(RAIL_WIDE_QUERY);
-  const railShown = tablet && !!openTab && railOffered(project, railTabs);
+  const railShown = tablet && !listed && !!openTab && railOffered(project, railTabs);
   const openTabRef = useRef(openTab);
   openTabRef.current = openTab;
   const openRailTab = useCallback((row: TabRow) => openTabRef.current?.(row), []);

@@ -175,6 +175,24 @@ describe(`${BRAND.display} Mobile tabs rail beside the chat`, () => {
     expect(openTab.mock.calls[0][0]).toMatchObject({ id: "t-ask", label: "Review" });
   });
 
+  it("draws no rail where Home's list can stand beside the chat, and a header button for that list", async () => {
+    stubWindow("split");
+    const toggle = vi.fn();
+    const props = { tab: TABS[1], project: freshProject(), back: () => {}, openTab: vi.fn() };
+    const view = render(<Terminal {...props} splitList={{ hidden: false, toggle }} />);
+    await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 50)); });
+    expect(rail()).toBeNull();
+    expect(main().hasAttribute("data-rail")).toBe(false);
+    const hide = screen.getByRole("button", { name: "Hide project list" });
+    expect(hide.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(hide);
+    expect(toggle).toHaveBeenCalledTimes(1);
+    view.rerender(<Terminal {...props} splitList={{ hidden: true, toggle }} />);
+    expect(screen.getByRole("button", { name: "Show project list" }).getAttribute("aria-pressed")).toBe("false");
+    expect(rail()).toBeNull();
+    expect(FakeWebSocket.instances).toHaveLength(1);
+  });
+
   it("folds to tiles and back with the fold button, remembering it on this device", async () => {
     stubWindow("split");
     await openChat();

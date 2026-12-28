@@ -130,7 +130,9 @@ chat still takes the whole screen.
 **A tablet in landscape** shows the sections, the list and the chat side by
 side: tap a row to open its chat beside the list, tap another to swap it, and
 close the chat to be left with the list. The sections change the list while the
-chat stays; with the chat's overview or files open, the list narrows. Turning
+chat stays; with the chat's overview or files open, the list narrows. The
+panel button beside the chat's back arrow hides the sections and the list, so the chat
+takes the whole screen, and brings them back; the tablet remembers it. Turning
 the tablet keeps the chat and what you have typed.
 
 🔍 finds a project from any section. The phone's back returns to the Inbox
