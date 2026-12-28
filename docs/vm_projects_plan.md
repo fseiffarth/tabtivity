@@ -200,9 +200,9 @@ holds only what the user typed into it.
 ## Creation & UI
 
 - **`ProjectDialog`**: the existing container row becomes a three-way trust
-  choice — Local / Container / VM — with the import heuristic extended:
-  import/clone of unknown code recommends **VM** when the doctor probe passes
-  (falls back to recommending Container as today). Creating a VM project:
+  choice, Local / Container / VM. New and import both default to Local; the
+  VM is never preselected (since 2026-12-28, each VM costs disk), and the
+  dialog lists the pros and cons of each. Creating a VM project:
   local state dir only (as any remote project), boot VM, and for a clone URL
   run the clone **inside the VM** (temporary allow for the git host through
   the proxy). The untrusted bytes never land on the host at all unless the

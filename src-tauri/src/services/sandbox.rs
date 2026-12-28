@@ -103,6 +103,12 @@ use crate::schema::project::{DetectedSpecKind, DetectedSpecSource, SandboxScope,
 use crate::storage;
 use crate::terminal::PtyOptions;
 
+mod images;
+use images::{ensure_image, RM_CONTAINER};
+#[cfg(target_os = "linux")]
+use images::docker_within;
+pub use images::{forget_project_image, rebuild_image_blocking};
+
 /// Default image used when a project does not override it. Building/providing
 /// this image is the user's responsibility; the toggle-time preflight offers a
 /// one-click build (see `preflight_report` / `docker/agent-sandbox/`).
@@ -996,15 +1002,6 @@ pub(crate) fn curl_cached(cache: &Mutex<HashMap<String, bool>>, id: &str, probe:
     verdict
 }
 
-/// The engine, bounded: its output, or why there is none (including the limit).
-#[cfg(target_os = "linux")]
-fn docker_within(args: &[&str], limit: std::time::Duration) -> std::io::Result<std::process::Output> {
-    let engine = Engine::current();
-    let mut command = crate::paths::command_no_window(engine.program());
-    command.args(engine.global_args()).args(args);
-    crate::paths::output_within(command, limit)
-}
-
 /// Whether container `name` (the project's, up for this spawn) carries the
 /// route: this window's socket folder mounted read-only, and `curl` inside.
 /// Never brings the container up (the spawn did, or the spawn was refused
@@ -1115,7 +1112,7 @@ fn created_set() -> &'static Mutex<HashSet<String>> {
 
 /// Idempotent "make the project's session container exist and match the spec".
 /// Returns the container name. Three-state: running+fingerprint-match → no-op;
-/// exists-but-stopped or fingerprint-mismatch → `rm -f` + create; missing →
+/// exists-but-stopped or fingerprint-mismatch → `rm -f -v` + create; missing →
 /// create. Called from the activation warm-up and from every containerized
 /// spawn (the fallback for tabs opened before activation completes).
 pub fn up(
@@ -1220,12 +1217,12 @@ pub fn up(
             let Some(_free) = crate::services::process_lease::free_to_tear_down(&crate::services::process_lease::container_key(&name)) else {
                 return Err(IN_USE_ELSEWHERE.to_string());
             };
-            let _ = docker(&["rm", "-f", &name]);
+            let _ = docker(&[&RM_CONTAINER[..], &[&name]].concat());
         }
         UpAction::Create => {}
     }
 
-    ensure_image(spec, project_dir, &image)?;
+    ensure_image(project_id, spec, project_dir, &image)?;
 
     let args = docker_create_args(
         &name,
@@ -1304,7 +1301,7 @@ pub fn down_for_project(project_id: &str) {
     // The other process sharing the state dir may still run tabs in it: then
     // it stays, and goes with that process's own teardown.
     if let Some(_free) = crate::services::process_lease::free_to_tear_down(&crate::services::process_lease::container_key(&name)) {
-        let _ = docker(&["rm", "-f", &name]);
+        let _ = docker(&[&RM_CONTAINER[..], &[&name]].concat());
     }
 }
 
@@ -1341,6 +1338,7 @@ pub fn sweep_orphans() {
         return;
     }
     remove_all_owned();
+    images::sweep_remembered();
 }
 
 /// Whether the startup sweep may spend a `docker` spawn at all: only when a
@@ -1373,7 +1371,7 @@ fn remove_all_owned() {
         if free.is_empty() {
             continue;
         }
-        let mut args = vec!["rm", "-f"];
+        let mut args = RM_CONTAINER.to_vec();
         args.extend(free.iter().map(|(name, _)| *name));
         let _ = docker(&args);
     }
@@ -1477,38 +1475,6 @@ pub fn validate_network(net: &str) -> Result<(), String> {
             "Project container: '{net}' is not a valid docker network name."
         ))
     }
-}
-
-/// Make the image runnable: build it from the project's in-repo Dockerfile when
-/// the spec says so, otherwise require it to already exist locally.
-fn ensure_image(spec: Option<&SandboxSpec>, project_dir: &str, image: &str) -> Result<(), String> {
-    if let Some(df) = spec.and_then(|s| s.dockerfile.as_deref()) {
-        let df_path = resolve_spec_dockerfile(Path::new(project_dir), df)?;
-        let df_path = df_path.as_path();
-        let out = docker(&[
-            "build",
-            "-t",
-            image,
-            "-f",
-            &df_path.to_string_lossy(),
-            project_dir,
-        ])?;
-        if !out.status.success() {
-            return Err(format!(
-                "Project container: building '{df}' failed: {}",
-                stderr_tail(&out)
-            ));
-        }
-        return Ok(());
-    }
-    if image_exists(image) {
-        return Ok(());
-    }
-    Err(format!(
-        "Project container: image '{image}' not found. Toggle the container off and on again \
-         to get a one-click build, or provide the image yourself (`docker build -t {image} \
-         docker/agent-sandbox` from the {app} repo, or `docker pull` for a registry image).", app = crate::brand::DISPLAY
-    ))
 }
 
 // ── Preflight ─────────────────────────────────────────────────────────────

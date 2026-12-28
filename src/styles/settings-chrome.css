@@ -2057,6 +2057,14 @@ label.settings-toggle-card-row {
   overflow-wrap: anywhere;
 }
 
+/* The options message under "Where this project runs" (`ProjectTierGuide`). */
+.project-tier-guide p { margin: 0; }
+.project-tier-guide ul { margin: 0 0 4px; padding-left: 18px; }
+.project-tier-guide-option { margin-top: 6px; }
+.project-tier-guide-option > strong { display: block; color: var(--text-primary); }
+.project-tier-guide-label { font-weight: 600; }
+.project-tier-guide summary { margin-top: 6px; color: var(--text-primary); font-weight: 600; cursor: var(--cur-pointer, pointer); }
+
 /* A running create/import's steps (ProjectDialog footer). */
 .project-dialog-progress {
   display: flex;

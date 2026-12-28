@@ -36,6 +36,8 @@ import { useRemoteSession, type RemoteStep } from "./useRemoteSession";
 import { RemoteProjectSection } from "./RemoteProjectSection";
 import { HpcWorkspaceExtras, HpcWorkspaceFields } from "./HpcWorkspaceFields";
 import { useHpcWorkspace } from "./useHpcWorkspace";
+import { ProjectTierGuide } from "./ProjectTierGuide";
+import { bootNewVm } from "./bootNewVm";
 import { useProjectsStore } from "../../stores/projects";
 import { Dropdown } from "../common/Dropdown";
 import { runInstallInTab, containerBuildShell, PROVIDER_CLI_INSTALL, MAC_GIT_INSTALL } from "../../lib/installCommand";
@@ -168,9 +170,8 @@ export function ProjectDialog({
   const [skipScaffold, setSkipScaffold] = useState(memory.skipScaffold ?? false);
   // Trust tier at creation time (`docs/vm_projects_plan.md`): where the
   // project's tabs — and for the VM tier, its whole tree — live. `null` =
-  // untouched, so the row tracks the source default until the user states a
-  // preference; an explicit choice then sticks even if the import source
-  // changes under it. (Subsumes the old boolean container choice.)
+  // untouched, which is Local; an explicit choice sticks even if the import
+  // source changes under it.
   const [tierChoice, setTierChoice] = useState<"local" | "container" | "vm" | null>(memory.tierChoice ?? null);
   // `vm_doctor`'s verdict — probed once per dialog open; `null` while pending
   // (the VM option simply isn't offered until it answers).
@@ -430,18 +431,10 @@ export function ProjectDialog({
   const vmSelectable =
     !isRemoteProject && (kind === "new" || (kind === "import" && importSource === "git"));
   const vmOk = vmSelectable && vmDoctor?.ok === true;
-  // Recommended tier: an import (a folder, a clone, a fork) is exactly the
-  // case where build scripts and agent-facing docs the user hasn't read are
-  // about to run — recommend the **VM** when the doctor probe passes
-  // (`docs/vm_projects_plan.md`). Otherwise Local: the container is never the
-  // default — it needs Docker, which many machines lack, and a project
-  // defaulted into it would fail at its first tab. It stays one pick away.
-  // A new project starts empty; nothing to contain yet, so Local.
-  const tierDefault: "local" | "container" | "vm" =
-    kind === "import" && vmOk ? "vm" : "local";
-  // The effective tier: the explicit choice (degraded to Local if the import
-  // source moved under it), else the recommendation.
-  const tierRaw = tierChoice ?? tierDefault;
+  // New and import both default to Local with every agent CLI allowed; the
+  // stricter tiers are only ever the user's own pick (`ProjectTierGuide`).
+  // The explicit choice degrades to Local if the import source moved under it.
+  const tierRaw = tierChoice ?? "local";
   const tier: "local" | "container" | "vm" =
     (tierRaw === "vm" && !vmOk) || (tierRaw === "container" && !containerAvailable)
       ? "local"
@@ -543,7 +536,7 @@ export function ProjectDialog({
       projectsRoot: projectsRootPicked ? projectsRoot : undefined,
       gitType: kind === "new" ? gitType : undefined,
       publishProvider,
-      tierChoice: tierChoice ?? undefined,
+      tierChoice: draftUsed ? undefined : (tierChoice ?? undefined),
       descriptionFillMode,
       skipScaffold,
       name: draftUsed ? undefined : name,
@@ -931,15 +924,18 @@ export function ProjectDialog({
         vm: { enabled: true },
       },
     });
+    const show = async () => {
+      await onProject(project);
+      await applyTags(project);
+      setDraftUsed(true);
+    };
     setBootingVm(true);
     try {
-      await invoke("vm_boot", { projectId: project.id });
+      if (!(await bootNewVm(project, { keep: show, showMessage, t }))) return onClose();
     } finally {
       setBootingVm(false);
     }
-    await onProject(project);
-    await applyTags(project);
-    setDraftUsed(true);
+    await show();
     if (isCloneImport && repoUrl.trim()) {
       const host = cloneUrlHost(repoUrl);
       if (host) {
@@ -1576,7 +1572,7 @@ export function ProjectDialog({
       <div ref={modalRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="project-dialog-title" className="project-dialog dialog-framed" onMouseDown={(e) => e.stopPropagation()}>
         <div className="settings-title-row">
           <h2 id="project-dialog-title">{kind === "new" ? t("projectDialog.titleNew") : t("projectDialog.titleImport")} <UntestedTag id="desktop.projectForms" /></h2>
-          <button type="button" className="dialog-close-btn" aria-label={t("common.close")} onClick={onClose}><CloseIcon /></button>
+          <button type="button" className="dialog-close-btn" aria-label={t("common.close")} disabled={bootingVm} onClick={onClose}><CloseIcon /></button>
         </div>
         <div className="dialog-scroll">
         <h3 className="project-form-heading">{t("projectDialog.groupLocation")}</h3>
@@ -2030,18 +2026,17 @@ export function ProjectDialog({
             <UntestedTag id="projectDialog.4" />
           </label>
         )}
-        {runInContainer && (
-          <div className="project-dialog-path">
-            {kind === "import"
-              ? t("projectDialog.runInContainerImportHint")
-              : t("projectDialog.runInContainerHint")}
-          </div>
+        {(containerAvailable || vmSelectable) && (
+          <ProjectTierGuide
+            tier={tier}
+            localOnly={localOnly}
+            localOnlyOffered={localOnlyOffered}
+            containerOffered={containerAvailable}
+            vmOffered={vmOk}
+          />
         )}
-        {isVmProject && (
-          <div className="project-dialog-path">
-            {t("projectDialog.tierVmHint")}
-            {isCloneImport ? ` ${t("projectDialog.tierVmCloneHint")}` : ""}
-          </div>
+        {isVmProject && isCloneImport && (
+          <div className="project-dialog-path">{t("projectDialog.tierVmCloneHint")}</div>
         )}
         {isVmProject && vmDoctor && !vmDoctor.base_image_ready && (
           <div className="project-dialog-path">
@@ -2088,7 +2083,9 @@ export function ProjectDialog({
           </div>
         )}
         {bootingVm && (
-          <div className="project-dialog-path">{t("projectDialog.vmBooting")}</div>
+          <div className="project-dialog-path">
+            {t("projectDialog.vmBooting")} <UntestedTag id="projectDialog.vmBootDiscard" />
+          </div>
         )}
 
         <h3 className="project-form-heading">{t("agentPrivacy.title")}</h3>
@@ -2322,7 +2319,7 @@ export function ProjectDialog({
           )}
           {busy && !progress && <div role="status" className="project-dialog-path">{cloning ? t("projectDialog.cloningEllipsis") : publishing ? t("projectDialog.publishingEllipsis") : bootingVm ? t("projectDialog.vmBooting") : initializing ? t("projectDialog.initHostWorking") : t("projectDialog.working")}</div>}
         <div className="project-dialog-actions">
-          <button type="button" onClick={onClose}>{t("common.cancel")}</button>
+          <button type="button" disabled={bootingVm} onClick={onClose}>{t("common.cancel")}</button>
           {isRemoteProject && stepIdx > 0 && (
             <button type="button" disabled={busy} onClick={goBack}>
               {t("common.back")}

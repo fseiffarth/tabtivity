@@ -1242,12 +1242,14 @@ pub fn forget_project_blocking(project_id: String) -> Result<(), String> {
         Ok(())
     })?;
 
+    // The image built for it is of no use without the project.
+    crate::services::sandbox::forget_project_image(&project_id, entry.extra.get("sandbox"));
     forget_project_state(&project_id, remote)
 }
 
 /// The state-dir half of `forget_project`: every directory Tabtivity keeps *about*
 /// a project, keyed by its id — all under the state dir, never under the tree.
-fn forget_project_state(project_id: &str, remote: bool) -> Result<(), String> {
+pub(crate) fn forget_project_state(project_id: &str, remote: bool) -> Result<(), String> {
     let mut dirs = vec![
         storage::project_session_dir(project_id),
         crate::services::agent_session::project_live_sessions_dir(project_id),
@@ -1536,11 +1538,16 @@ pub async fn delete_archived_project(project_id: String) -> Result<(), String> {
 pub fn delete_archived_project_blocking(project_id: String) -> Result<(), String> {
     validate_project_id(&project_id)?;
     let dest = paths::archive_root().join(&project_id);
+    // Read before the folder goes: it says whether an image was built.
+    let manifest = storage::read_json::<ArchiveManifest>(&dest.join("entry.json")).ok();
     if dest.exists() {
         fs::remove_dir_all(&dest).map_err(|e| e.to_string())?;
     }
     crate::services::agent_home::delete_scope_home(&project_id).map_err(|e| e.to_string())?;
     purge_project_time(&project_id)?;
+    if let Some(m) = manifest {
+        crate::services::sandbox::forget_project_image(&project_id, m.entry.extra.get("sandbox"));
+    }
     Ok(())
 }
 
@@ -2289,6 +2296,13 @@ fn write_project_sandbox_spec(project_id: &str, spec: &SandboxSpec) -> Result<()
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn sandbox_preflight(project_id: String) -> Result<crate::services::sandbox::PreflightReport, String> {
     app_core::rt::blocking("project", move || crate::services::sandbox::preflight_report(&project_id)).await
+}
+
+/// Build a project's Dockerfile image now, changed or not (a build takes
+/// minutes, so on the blocking pool).
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn sandbox_rebuild_image(project_id: String) -> Result<(), String> {
+    app_core::rt::try_blocking("project", move || crate::services::sandbox::rebuild_image_blocking(&project_id)).await
 }
 
 /// Set (or clear) the OpenVPN client config on a **remote** project's SSH spec,
@@ -4824,6 +4838,10 @@ fn create_claimed_project(
         list.push(entry.clone());
         Ok(entry)
     })?;
+    if is_vm {
+        // Until its guest answers, a failed VM may be discarded whole.
+        crate::services::vm::mark_created(&id);
+    }
 
     // Lockstep on by default for a git-backed remote project — the same call
     // `extend_project_to_remote` makes, for the same reason: the host root was

@@ -58,8 +58,10 @@ use serde::{Deserialize, Serialize};
 use crate::schema::project::{RemoteSpec, VmEgress, VmSpec};
 use crate::storage;
 
+mod discard;
 mod qmp;
 mod ssh_opts;
+pub use discard::{discard_failed, mark_created, mark_reached, LAST_FAILED_BOOT_LOG};
 pub use qmp::qmp_endpoint;
 pub use ssh_opts::vm_ssh_opts;
 
@@ -852,6 +854,7 @@ pub fn fetch_base_command() -> Result<String, String> {
         let script = format!(
             r#"$ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath '{images}'
+trap {{ Remove-Item -Force -ErrorAction SilentlyContinue -LiteralPath '{name}.part'; break }}
 Write-Output '── Fetching Ubuntu 24.04 cloud image (~600 MB) ──'
 Invoke-WebRequest -Uri '{url}' -OutFile '{name}.part'
 Write-Output '── Verifying checksum ──'
@@ -879,6 +882,7 @@ Write-Output '── Base image ready. New VM projects can boot now. ──'
         r#"#!/usr/bin/env bash
 set -euo pipefail
 cd '{images}'
+trap 'rm -f "{name}.part"' EXIT
 echo '── Fetching Ubuntu 24.04 cloud image (~600 MB) ──'
 curl -fL --progress-bar -o '{name}.part' '{url}'
 echo '── Verifying checksum ──'
@@ -1000,6 +1004,8 @@ Write-Output '   New VM projects boot from it; existing VMs keep their current d
         concat!(r#"#!/usr/bin/env bash
 set -euo pipefail
 cd '{bake}'
+part='{baked}.part'
+trap 'rm -f disk.qcow2 "$part"' EXIT
 echo '── Building the "#, crate::app_name!(), r#" VM base image (installs git, build tools, node, agent CLIs) ──'
 rm -f disk.qcow2
 {iso_line}
@@ -1460,7 +1466,7 @@ fn wait_ssh_ready(port: u16, timeout: Duration) -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(700));
     }
     Err(format!(
-        "VM did not become reachable on 127.0.0.1:{port} within {}s (see serial.log in the VM state dir)",
+        "VM did not become reachable on 127.0.0.1:{port} within {}s",
         timeout.as_secs()
     ))
 }
@@ -1474,6 +1480,9 @@ pub fn ensure_booted(project_id: &str, project_name: &str) -> Result<VmRuntime, 
     let _guard = lock.lock_ok();
 
     if let Some(runtime) = running_state(project_id) {
+        // Registered without a readiness wait when recording the endpoint
+        // failed; its caller connects now, so treat it as reached.
+        mark_reached(project_id);
         return Ok(runtime);
     }
     // Not (live-)registered: clear any stale entry.
@@ -1633,8 +1642,9 @@ pub fn ensure_booted(project_id: &str, project_name: &str) -> Result<VmRuntime, 
         // next attempt starts clean, and no stale registry entry keeps
         // authorizing ssh options for a dead port.
         shutdown(project_id);
-        return Err(e);
+        return Err(discard::boot_error(project_id, e));
     }
+    mark_reached(project_id);
     Ok(runtime)
 }
 

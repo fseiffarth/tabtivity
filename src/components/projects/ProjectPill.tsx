@@ -2,6 +2,7 @@ import { useModalFocus } from "../../hooks/useModalFocus";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Toggle } from "../common/Toggle";
+import { RebuildImageButton } from "./RebuildImageButton";
 import { UntestedTag } from "../common/UntestedTag";
 import { ContextMenuPortal } from "../common/ContextMenuPortal";
 import { IdeMenuItems } from "./IdeMenuItems";
@@ -612,6 +613,7 @@ function ContainerSettingsWindow({
             size="sm"
           />
         </label>
+        {spec?.dockerfile && <RebuildImageButton projectId={project.id} />}
         {error && <ErrorNote className="project-dialog-error" error={error} />}
         <div className="project-dialog-actions">
           <button type="button" onClick={onClose} disabled={busy}>{t("common.cancel")}</button>

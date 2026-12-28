@@ -1592,6 +1592,18 @@ untested tag until a VM has actually booted on this machine).
   install tab, re-probing the doctor while it runs so the tier appears without
   reopening the dialog. What a package manager cannot fix — `/dev/kvm` access,
   disk space — carries no button, only the doctor's sentence. Untested live.
+- [ ] Disk use of VMs and containers (2026-12-28, a Mac user's report; the rest:
+  `docs/storage_cleanup_plan.md`). Import defaults to Local, a VM whose first
+  boot fails is discarded, Dockerfile images are rebuilt only on changed inputs
+  and replaced ones removed. Never run against a real Docker or QEMU.
+  - [ ] 🖐️ Manual test — a project with its own Dockerfile and the container on:
+    restart the app twice, no second build; change a copied file, one build and
+    `docker images -f dangling=true` shows no old image; **Rebuild image** works;
+    delete the project from the archive, its image is gone
+  - [ ] 🖐️ Manual test — create a VM project whose boot fails (e.g. memory above
+    the machine's): the error shows, no project and no `vm/<id>` folder is left
+  - [ ] Windows bake (`build_base_command`): a failing `qemu-img` or QEMU does not
+    stop the script, so an unprovisioned disk can become the baked image
 - [ ] Frontend follow-ups — a `TABTIVITY_VM_DOWN` spawn error currently renders
   as terminal text; turn it into a "Boot VM" placeholder action (like
   `RemotePaneHold`). (The locality badges' per-kind default on VM tabs is
