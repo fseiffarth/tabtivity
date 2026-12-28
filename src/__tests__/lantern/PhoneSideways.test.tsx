@@ -276,6 +276,16 @@ describe("lantern-sideways.css", () => {
     expect(queries).toHaveLength(3);
   });
 
+  // Home's list is its own layer, under the chat beside it and the tab bar:
+  // whatever covers the window from inside it has to be named in both rules.
+  it("lifts everything the list opens over the chat, a lamp's bloom too", () => {
+    const layers = (source: string, rule: RegExp) => rule.exec(source)?.[1].split(",").map((part) => part.trim()).sort();
+    const overChat = layers(css, /\.ln-beside-chat > \.home-screen:has\(([^)]+)\)/);
+    const overBar = layers(readFileSync("mobile-web/src/style.css", "utf8") as string, /\.tabbed\.split:has\(([^)]+)\) > \.mobile-tabbar/);
+    expect(overChat).toEqual([".files-library", ".ln-bloom-backdrop", ".offline-files", ".outbox-viewer", ".scan-layer", ".sheet-backdrop"]);
+    expect(overBar).toEqual(overChat);
+  });
+
   it("scopes every rule to Lantern, with no literal colour and no import", () => {
     const selectors = [...css.replace(/@media[^{]+\{/g, "").matchAll(/([^{}]+)\{[^{}]*\}/g)]
       .flatMap((match) => match[1].trim().split(/,(?![^(]*\))/).map((part) => part.trim()));

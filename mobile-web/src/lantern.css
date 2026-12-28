@@ -477,6 +477,8 @@ html:root[data-ui="lantern"] {
   display: grid;
   place-items: center;
   align-content: center;
+  /* Taller than the window it starts at the top, where a scroll can reach. */
+  align-content: safe center;
   gap: 16px;
   padding: 16px 0;
   overflow-y: auto;
@@ -830,6 +832,55 @@ html:root[data-ui="lantern"] {
   :root[data-ui="lantern"] .ln-bloom-backdrop .ln-bloom-petal,
   :root[data-ui="lantern"] .ln-bloom-backdrop .ln-bloom-file {
     animation: none;
+  }
+}
+
+/* Held sideways (a tablet, a phone) the height is short and the width is not:
+   the lamp and its ring on the left, the chat card beside them. */
+@media (orientation:landscape) and (min-width:560px) {
+  :root[data-ui="lantern"] .ln-bloom-backdrop:has(> .ln-bloom-chat) {
+    --ln-orbit-r: min(148px, 22vw);
+    grid-template-columns: calc(2 * var(--ln-orbit-r) + 72px) minmax(0, 520px);
+    grid-template-rows: minmax(auto, 1fr) auto minmax(auto, 1fr);
+    align-content: stretch;
+    justify-content: center;
+    gap: 8px 16px;
+    /* The right side clears the ✕. */
+    padding: max(16px, env(safe-area-inset-top)) calc(64px + env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
+  :root[data-ui="lantern"] .ln-bloom-close {
+    right: calc(12px + env(safe-area-inset-right));
+  }
+  :root[data-ui="lantern"] .ln-bloom-backdrop:has(> .ln-bloom-chat) > .ln-bloom-name {
+    grid-area: 1 / 1;
+    align-self: end;
+    box-sizing: border-box;
+    max-width: 100%;
+  }
+  :root[data-ui="lantern"] .ln-bloom-backdrop:has(> .ln-bloom-chat) > .ln-bloom {
+    --ln-orbit-r: inherit;
+    grid-area: 2 / 1;
+  }
+  :root[data-ui="lantern"] .ln-bloom-backdrop > .ln-bloom-note:has(+ .ln-bloom-chat) {
+    grid-area: 3 / 1;
+    align-self: start;
+  }
+  /* The card may take the window's height; its turns scroll in what the field
+     leaves, so the field rises over the keyboard inside the card. */
+  :root[data-ui="lantern"] .ln-bloom-backdrop > .ln-bloom-chat {
+    grid-area: 1 / 2 / -1 / 3;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-height: min(640px, calc(100dvh - max(16px, env(safe-area-inset-top)) - max(16px, env(safe-area-inset-bottom))));
+  }
+  :root[data-ui="lantern"] .ln-bloom-backdrop > .ln-bloom-chat > .ln-bloom-chat-list {
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: none;
+  }
+  :root[data-ui="lantern"] .ln-bloom-backdrop > .ln-bloom-chat > :not(.ln-bloom-chat-list) {
+    flex: none;
   }
 }
 
