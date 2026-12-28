@@ -6193,7 +6193,7 @@ not written.
 | `keyring` | 3 | platform credential stores |
 | `async-imap`, `mail-send`, `mail-parser`, `rustls` 0.23 | see `Cargo.toml` | mail protocol + TLS |
 | `openssh-sftp-client` | 0.15 | SFTP over the ControlMaster |
-| `zbus`, `xcb` | — | DBus/X11 desktop integration |
+| `zbus`, `xcb` | `5.19.1` (floor), 1 | DBus/X11 desktop integration. `zbus` below 5.19.1 is RUSTSEC-2026-0724; the 4.4.0 left in `Cargo.lock` comes from `keyring` 3 and is never compiled (reason in `security.yml`) |
 | `spellbook` | 0.4 | Hunspell-compatible checker |
 | `mermaid`, `katex` | `^11`, `^0.19` | markdown viewers; `MarkdownKatex.test.ts` runs the real KaTeX (error notes, `trust: false`, output shape) |
 

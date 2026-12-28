@@ -56,8 +56,16 @@ jobs:
       #   on 0.7. A local timing side channel on our ECC secret operations. The
       #   fix is moving our own crates to the RustCrypto 0.14 generation, which
       #   needs a live check of those; drop this once that bump has landed.
+      # - RUSTSEC-2026-0724 `zbus` stops reading D-Bus at an unknown header field
+      #   (published 2026-12-26; patched in 5.19.1): everything we compile is on
+      #   5.19.1. What is left is a `zbus` 4.4.0 entry in Cargo.lock that no
+      #   target builds (`cargo tree --target all -i zbus@4.4.0` prints nothing):
+      #   `keyring` 3's `crypto-rust` names the optional `secret-service` 4, and
+      #   cargo locks weak dependencies too. Don't drop `crypto-rust` to lose it:
+      #   keyring would then send secrets over D-Bus unencrypted. Drop this
+      #   once `keyring` is on 4.
       - name: Audit Rust dependencies
-        run: cargo audit --ignore RUSTSEC-2026-0387
+        run: cargo audit --ignore RUSTSEC-2026-0387 --ignore RUSTSEC-2026-0724
 
       # The release binary, checksum pinned to the version, as for gitleaks in
       # ci-cd.yml.

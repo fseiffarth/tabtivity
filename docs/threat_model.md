@@ -1049,6 +1049,10 @@ state-dir permissions).
   deletes saved agent sessions does not itself check for an open tab of that
   CLI, and `mobile_control::deck::save` has a short window between its last
   check and the write.
+- **2026-12-28:** `zbus` is 5.19.1 everywhere it is compiled (RUSTSEC-2026-0724,
+  a crafted D-Bus message cut the app off from the bus). `cargo audit` now also
+  ignores that id, for a `zbus` 4.4.0 lockfile entry of `keyring` 3 that no
+  target builds.
 - Landlock TCP-bind restriction for the agent fence (kernel ≥ 6.7; gap 50, D7) and the
   sandboxed `webkitgtk-6.0` renderer (gap 51, D8) are tracked, not built.
 - Mail search (`mail_engine::imap_quoted`) drops CR/LF but keeps NUL, which
