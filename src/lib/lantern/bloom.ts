@@ -54,6 +54,29 @@ export function petalOffset(id: BloomActionId, radius: number): { x: number; y: 
   return { x: round(Math.sin(angle) * radius), y: round(-Math.cos(angle) * radius) };
 }
 
+/** How far the open bloom reaches from its centre on each side, in px. */
+export interface BloomReach {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+/** The bloom's centre, moved just far enough that every petal is inside the
+ *  window: a lamp in the tab strip sits closer to the top edge than the bloom
+ *  reaches. In a window too small for it, the top and left edges win. */
+export function bloomCentre(
+  lamp: { x: number; y: number },
+  reach: BloomReach,
+  viewport: { width: number; height: number },
+  margin = 8,
+): { x: number; y: number } {
+  return {
+    x: Math.max(margin + reach.left, Math.min(lamp.x, viewport.width - margin - reach.right)),
+    y: Math.max(margin + reach.top, Math.min(lamp.y, viewport.height - margin - reach.bottom)),
+  };
+}
+
 /** A press became a drag (the tab strip's own gesture takes it). */
 export function bloomMoved(from: { x: number; y: number }, to: { x: number; y: number }, slop = BLOOM_SLOP_PX): boolean {
   return Math.hypot(to.x - from.x, to.y - from.y) > slop;

@@ -117,6 +117,25 @@ describe("the bloom (B4)", () => {
     expect(petals()).toHaveLength(0);
   });
 
+  it("keeps every petal inside the window for a lamp in the top left corner", () => {
+    setStyle("lantern");
+    const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(140);
+    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(30);
+    try {
+      const { container } = render(<TabLamp scope="p1" tab={agent("a")} />);
+      const lamp = container.querySelector(".ln-lamp")!;
+      lamp.getBoundingClientRect = () => new DOMRect(10, 40, 20, 20);
+      fireEvent.contextMenu(lamp);
+      const bloom = document.querySelector<HTMLElement>(".ln-bloom")!;
+      // Centre 64 px + half a petal + the 8 px margin from each edge; the box is 112 px around it.
+      expect(bloom.style.left).toBe(`${64 + 70 + 8 - 112}px`);
+      expect(bloom.style.top).toBe(`${64 + 15 + 8 - 112}px`);
+    } finally {
+      width.mockRestore();
+      height.mockRestore();
+    }
+  });
+
   it("opens on a 450 ms hold, not on a click or a drag", () => {
     vi.useFakeTimers();
     try {

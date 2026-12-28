@@ -37,7 +37,8 @@ lamp of its most urgent agent.
 choices around it — **Answer** (above), **Open** (right), **Stop** (below;
 interrupts the running turn like Esc in its terminal) and **Continue in…**
 (left; the Continue in a new session dialog). A choice that cannot act is
-dimmed. With Calm motion, or from a focused lamp with the context-menu key or
+dimmed. Near a window edge the bloom moves inward, so all four stay in view.
+With Calm motion, or from a focused lamp with the context-menu key or
 Shift+F10, the same four rows open as a plain menu. Esc or a click elsewhere
 closes it.
 
