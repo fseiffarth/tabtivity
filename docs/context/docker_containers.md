@@ -91,9 +91,12 @@ be read goes into the hash as such. An image without the labels is built once.
 `image rm` without force; one in use or with child images stays listed for a
 later build, container create or app start (`sweep_remembered`). A label query is deliberately not used: an
 image a user builds `FROM` ours inherits the labels, and may be untagged.
-A failed build removes nothing. Permanently deleting an archived project, or
-removing one while keeping its folder, removes its own tag (never the shared default or a chosen image), on a
-detached thread so a stopped engine delays nothing. Containers are removed with
+A failed build removes nothing. The project's own tag (never the shared default
+or a chosen image) goes once nothing uses it (`is_unused`): the project was
+deleted, archived or taken off the list, its container was turned off, or its
+spec names a ready-made image. It runs on a detached thread, so a stopped engine
+delays nothing. A container still running tabs after it was turned off keeps its
+image until `down_for_project`. Containers are removed with
 `rm -f -v`, which takes anonymous volumes only (named volumes stay, Docker and
 Podman alike). Not reachable: images left untagged by builds before the list
 existed, and the engine's build cache.

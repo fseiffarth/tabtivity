@@ -4485,3 +4485,34 @@ unchanged; the new agents are additive.
     - [ ] ❌ Doesn't work on Windows
     - [ ] ✅ Works on macOS
     - [ ] ❌ Doesn't work on macOS
+- [ ] Disk use, second part (2026-12-28, `docs/storage_cleanup_plan.md` section C): unit tested only.
+  - [ ] 🖐️ Manual test — after an update to a new release was installed and started, `updates/` in the app's data folder is empty; with an AppImage the `.old` beside it is gone after two minutes
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS
+  - [ ] 🖐️ Manual test — turn Mobile off: `mobile-control/bin` is gone; turn it on again: the phone connects without pairing anew
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS
+  - [ ] 🖐️ Manual test — a project with a Dockerfile: turn its container off, switch projects, the image is gone from `docker images`; turn it on, it builds again
+  - [ ] 🖐️ Manual test — Settings → Voice: remove the speech model and the natural voice, then install both again; while dictating, removing is refused
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS
+  - [ ] 🖐️ Manual test — Delete project… with "Delete for good now": a local project, a remote one with a local copy (the host's files stay) and a VM project
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS
+  - [ ] First push to `main` after this: package-linux, package-server and package-macos print "stripped …" where they should, the app's signature check passes, the installed app starts, and the `symbols-*` artifacts are not in the release.

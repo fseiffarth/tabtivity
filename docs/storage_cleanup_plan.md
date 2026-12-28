@@ -1,8 +1,8 @@
 # Storage clean-up plan
 
 Status (2026-12-28): phases 1 and 2 are built, not checked live
-(`services/agent/install_cache.rs`, `agent_cache.rs`). The rest is a plan;
-section C lists what a wider review found.
+(`services/agent/install_cache.rs`, `agent_cache.rs`), and so are the first
+table of section C and "delete for good". The rest is a plan.
 
 ## Goal
 
@@ -199,10 +199,9 @@ categories, each split per project where possible.
 ## C. Wider review (2026-12-28)
 
 Three read-only reviews of the whole app; evidence is code unless marked.
-Sizes: Linux development machine and the public v0.2.180 packages. Nothing here
-is built or decided.
+Sizes: Linux development machine and the public v0.2.180 packages.
 
-**Deletes nothing a user made, small effort:**
+**Built 2026-12-28, unit tested, not checked live.** Deletes nothing a user made:
 
 | What | Size | Fix |
 | --- | --- | --- |
@@ -213,12 +212,20 @@ is built or decided.
 | Mail writes the raw message of large mails and never reads it (`raw_blob`, `commands/mail.rs`) | up to 50 MB per opened mail | stop writing it, clear old rows and files |
 | Built container images stay when a project is archived or its container turned off | up to GBs per project (inferred) | remove on both; the next use builds again |
 | Voice models have no Remove | 60–574 MB each | a button per model |
+| "Delete project" archives it, VM disk and `node_modules` included, and asks only after 30 days | GBs per project (inferred) | the dialog shows the size and offers to delete for good, always behind the typed name |
+
+As built: `app_update/cleanup.rs`; `remove_host_copies` (also at start for
+those who turned Mobile off earlier); `scripts/strip-release.sh` plus a
+`symbols-<sha>-<os>` artifact, Linux, macOS and server only (Windows keeps its
+symbols in a `.pdb`); `mail_store/raw_copies.rs`; `release_project_image`;
+`voice/remove.rs`; `commands/projects/forever.rs` and `DeleteProjectDialog.tsx`.
+The strip step has only run on a throwaway program, first for real on the next
+push to `main`. The engine's own build cache still stays.
 
 **Needs care or a decision:**
 
 | What | Size | Fix |
 | --- | --- | --- |
-| "Delete project" archives it, VM disk and `node_modules` included, and asks only after 30 days | GBs per project (inferred) | show the size, offer to delete for good at once (typed confirmation for a VM) |
 | Old agent CLI versions stay in `agents/install` (Claude, Codex, `agy.*.old`) | 1.5 GB | keep the current and one previous version, only while no tab runs the CLI |
 | Every Mac gets both CPU builds | about 150 MB | a package per CPU; old clients must still find the universal one |
 | VM disks grow and are never compacted | up to the disk size | trim before shutdown, "Compact disk" on a stopped VM; APFS behaviour unchecked |

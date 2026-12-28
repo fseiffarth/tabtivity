@@ -668,7 +668,7 @@ const MOUNT_NAMESPACE_DIRECTIVES: &[&str] = &[
 /// executable a running host is executing (see [`install_mobile_binary`]) — but
 /// nothing removed the superseded ones, so every Tabtivity version the user has
 /// ever enabled Mobile under left a full copy of the binary behind forever. On a
-/// packaged build that is ~40 MB apiece; in a dev session it is whatever
+/// packaged build that is 200 to 300 MB apiece; in a dev session it is whatever
 /// `target/debug/tabtivity` weighs, because [`mobile_binary_source`] is
 /// `current_exe` and a debug binary carries its DWARF — 700 MB each, three of
 /// them, 2.0 GB of the 3.3 GB state dir measured on 2026-09-01.
@@ -693,6 +693,24 @@ fn prune_old_versions(bin_root: &Path, keep: &str) {
         if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             let _ = std::fs::remove_dir_all(entry.path());
         }
+    }
+}
+
+/// Mobile was turned off: every installed copy of the host goes, turning it on
+/// again makes a fresh one. The session host's copies live elsewhere. Windows
+/// keeps a running executable's file until the stopped host is really gone, so
+/// it gets a few seconds; what still stays is pruned by the next install.
+async fn remove_host_copies(control_dir: &Path) {
+    let bin_root = control_dir.join("bin");
+    for _ in 0..20 {
+        prune_old_versions(&bin_root, "");
+        if std::fs::remove_dir(&bin_root).is_ok() || !bin_root.exists() {
+            return;
+        }
+        if !cfg!(windows) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     }
 }
 
@@ -1068,8 +1086,16 @@ fn launch_host(answering: Option<Option<&str>>, copy: &Path, running: &Path, ver
 /// and Settings → Mobile keeps offering the update by hand.
 pub fn start_host_on_launch() {
     app_core::rt::spawn(async {
-        let Ok(config) = HostConfig::load(&storage::state_dir()) else {
-            return;
+        let config = match HostConfig::load(&storage::state_dir()) {
+            Ok(config) => config,
+            Err(error) => {
+                // Off: a copy an earlier version left goes, unless a host answers.
+                let off = error == crate::services::mobile_control::config::DISABLED_ERROR;
+                if off && admin_call_here(&AdminRequest::Status).await.is_err() {
+                    remove_host_copies(&crate::services::mobile_control::config::control_dir_for(&storage::state_dir())).await;
+                }
+                return;
+            }
         };
         let status = admin_call_here(&AdminRequest::Status).await;
         let answering = match &status {
@@ -1230,7 +1256,9 @@ pub fn mobile_browser_client_rotate() -> Result<String, String> {
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn mobile_host_apply(enabled: bool) -> Result<(), String> {
     if !enabled {
-        return disable_host_service().await;
+        disable_host_service().await?;
+        remove_host_copies(&crate::services::mobile_control::config::control_dir_for(&storage::state_dir())).await;
+        return Ok(());
     }
     let config = HostConfig::load(&storage::state_dir())?;
     verify_tailscale_serve(&config.origin, config.host.port)?;
@@ -1767,56 +1795,7 @@ pub fn start_desktop_bridge(ctx: CoreCtx, state: MobileDesktopState) {
 pub fn start_desktop_bridge(_: CoreCtx, _: MobileDesktopState) {}
 
 #[cfg(test)]
-mod prune_tests {
-    use super::prune_old_versions;
-
-    #[test]
-    fn prune_keeps_the_installed_version_and_removes_every_other() {
-        let temp = tempfile::tempdir().expect("temp directory");
-        let bin = temp.path().join("bin");
-        for version in ["0.1.52", "0.1.57", "0.1.58"] {
-            let dir = bin.join(version);
-            std::fs::create_dir_all(&dir).expect("version directory");
-            std::fs::write(dir.join(concat!(crate::app_slug!(), "-mobile-host")), b"host").expect("binary");
-        }
-        // A stray file beside the version directories — the control dir also
-        // holds sockets and json, and a sweep here must not reach outside its
-        // own shape.
-        std::fs::write(bin.join("notes.txt"), b"x").expect("stray");
-
-        prune_old_versions(&bin, "0.1.58");
-
-        assert!(bin.join("0.1.58").exists(), "the installed version stays");
-        assert!(!bin.join("0.1.52").exists());
-        assert!(!bin.join("0.1.57").exists());
-        assert!(bin.join("notes.txt").exists(), "files are not version dirs");
-    }
-
-    #[test]
-    fn prune_is_a_no_op_when_the_store_does_not_exist_yet() {
-        let temp = tempfile::tempdir().expect("temp directory");
-        prune_old_versions(&temp.path().join("nope"), "0.1.58");
-    }
-
-    /// The session host's copies sit beside `bin/`, never in it: a phone
-    /// install's prune leaves a running host's executable alone.
-    #[test]
-    fn prune_never_reaches_the_session_hosts_copies() {
-        use crate::services::session_host::copies;
-        let temp = tempfile::tempdir().expect("temp directory");
-        let control = temp.path();
-        let host_copy = copies::copy_path(control, "0.1.52");
-        std::fs::create_dir_all(host_copy.parent().unwrap()).expect("host copy directory");
-        std::fs::write(&host_copy, b"host").expect("host copy");
-        let bin = control.join("bin");
-        for version in ["0.1.52", "0.1.58"] {
-            std::fs::create_dir_all(bin.join(version)).expect("version directory");
-        }
-        prune_old_versions(&bin, "0.1.58");
-        assert!(!bin.join("0.1.52").exists());
-        assert!(host_copy.is_file(), "the session host's copy survives");
-    }
-}
+mod prune_tests;
 
 #[cfg(test)]
 mod stay_after_quit_tests {

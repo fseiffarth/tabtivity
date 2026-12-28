@@ -31,7 +31,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+mod cleanup;
 mod deb;
+pub use cleanup::sweep_after_start;
 
 /// The repository releases are published from. Any change here must also change
 /// [`LATEST_API`] and [`RELEASES_PAGE`].
@@ -767,6 +769,7 @@ pub async fn stage_download(
     if !is_repo_download_url(&asset.url) {
         return Err(concat!("refusing to download an asset from outside the ", crate::app_name!(), " releases").to_string());
     }
+    let _staging = cleanup::STAGING.lock().await;
     let dir = staging_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("update staging dir: {e}"))?;
 
@@ -842,6 +845,8 @@ pub async fn stage_download(
     std::fs::rename(&part_path, &final_path).map_err(|e| format!("update staging: {e}"))?;
     make_runnable(&final_path);
     save_receipt(&dir, &receipt)?;
+    // Whatever an earlier check fetched is superseded now.
+    cleanup::remove_downloads(&dir, Some(&name));
 
     let staged = Staged {
         path: final_path,
@@ -866,6 +871,9 @@ fn make_runnable(path: &Path) {
     let _ = path;
 }
 
+/// [`DownloadReceipt`]'s file in [`staging_dir`].
+const RECEIPT: &str = "staged.json";
+
 /// Persist the signed evidence, not a trusted executable path or digest.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct DownloadReceipt {
@@ -881,7 +889,7 @@ fn save_receipt(dir: &Path, receipt: &DownloadReceipt) -> Result<(), String> {
     let bytes = serde_json::to_vec(receipt).map_err(|e| format!("update receipt: {e}"))?;
     // An interrupted receipt write is simply ignored on the next launch; it
     // cannot turn an incomplete download into an executable candidate.
-    std::fs::write(dir.join("staged.json"), bytes)
+    std::fs::write(dir.join(RECEIPT), bytes)
         .map_err(|e| format!("update receipt: {e}"))
 }
 
@@ -891,7 +899,7 @@ fn restore_staged(
     key: &p256::ecdsa::VerifyingKey,
 ) -> Result<Staged, String> {
     use std::io::Read;
-    let file = std::fs::File::open(dir.join("staged.json")).map_err(|e| e.to_string())?;
+    let file = std::fs::File::open(dir.join(RECEIPT)).map_err(|e| e.to_string())?;
     let mut bytes = Vec::new();
     file.take(MAX_SUMS_BYTES * 8).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
     let receipt: DownloadReceipt = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;

@@ -586,11 +586,17 @@ fn was_built(sandbox: Option<&serde_json::Value>, listed: bool) -> bool {
     listed || sandbox.and_then(|s| s.get("dockerfile")).is_some_and(|d| d.is_string())
 }
 
-/// Gone from the registry and not in the archive. An unreadable registry is no
-/// evidence.
-fn is_deleted(project_id: &str) -> bool {
-    crate::services::project_registry::read_projects_list().is_ok_and(|list| list.iter().all(|p| p.id != project_id))
-        && !crate::paths::archive_root().join(project_id).exists()
+/// Does nothing start a container from the project's own image any more: the
+/// project is gone (deleted or archived; a restored one builds it again), its
+/// container is off, or its spec names a ready-made image. An unreadable
+/// registry is no evidence.
+fn is_unused(project_id: &str) -> bool {
+    crate::services::project_registry::read_projects_list()
+        .is_ok_and(|list| !list.iter().any(|p| p.id == project_id && builds_an_image(p.extra.get("sandbox"))))
+}
+
+fn builds_an_image(sandbox: Option<&serde_json::Value>) -> bool {
+    was_built(sandbox, false) && sandbox.and_then(|s| s.get("enabled")).and_then(|e| e.as_bool()) == Some(true)
 }
 
 /// Start-up: retry what could not be removed when it was replaced, or when its
@@ -604,18 +610,32 @@ pub(super) fn sweep_remembered() {
         let Ok(_held) = lock.try_lock() else {
             continue;
         };
-        if is_deleted(project_id) {
+        if is_unused(project_id) {
             remove_image(&project_tag(project_id));
         }
         remove_replaced(project_id, None);
     }
 }
 
-/// A project was deleted or taken off the list: remove the image built for it,
-/// `sandbox` being its entry's spec. Returns at once and never fails: the
-/// engine may be absent, stopped or slow, and the deletion waits for none of
-/// it. What stays listed is retried at the next start ([`sweep_remembered`]).
+/// A project was deleted, archived or taken off the list: remove its container
+/// and the image built for it, `sandbox` being its entry's spec. Returns at
+/// once and never fails: the engine may be absent, stopped or slow, and the
+/// caller waits for none of it. What stays listed is retried at the next start
+/// ([`sweep_remembered`]).
 pub fn forget_project_image(project_id: &str, sandbox: Option<&serde_json::Value>) {
+    drop_image(project_id, sandbox, true);
+}
+
+/// The project's container was turned off or moved to a ready-made image: the
+/// image built for it goes. A container still running tabs keeps it, until that
+/// container comes down ([`super::down_for_project`]).
+pub fn release_project_image(project_id: &str, sandbox: Option<&serde_json::Value>) {
+    if !builds_an_image(sandbox) {
+        drop_image(project_id, sandbox, false);
+    }
+}
+
+fn drop_image(project_id: &str, sandbox: Option<&serde_json::Value>, with_container: bool) {
     if !was_built(sandbox, !remembered(project_id).is_empty()) {
         return;
     }
@@ -624,9 +644,16 @@ pub fn forget_project_image(project_id: &str, sandbox: Option<&serde_json::Value
     }
     let project_id = project_id.to_string();
     std::thread::spawn(move || {
+        if with_container && is_unused(&project_id) {
+            super::down_for_project(&project_id);
+        }
         let lock = build_lock(&project_id);
         let _held = lock.lock_ok();
-        // By tag and without force: any other tag keeps the image.
+        // Turned on or restored again meanwhile.
+        if !is_unused(&project_id) {
+            return;
+        }
+        // By tag and without force: any other tag, and a container, keeps it.
         remove_image(&project_tag(&project_id));
         remove_replaced(&project_id, None);
     });

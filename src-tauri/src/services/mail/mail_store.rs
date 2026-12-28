@@ -65,6 +65,8 @@
 //!   a constraint that has stopped matching, so every keyed open runs
 //!   [`MailStore::rekey_digest_columns`].
 
+mod raw_copies;
+
 use std::path::{Path, PathBuf};
 use app_core::sync::LockExt;
 use std::sync::{Arc, Mutex};
@@ -209,10 +211,6 @@ pub const REKEY_CRASHED: &str = "crashed";
 /// often than this is read in the Sent folder, not in a strip above a body.
 const MAX_REPLIES: usize = 20;
 
-/// Bodies larger than this are content-addressed into `blobs/` instead of
-/// living in the row.
-pub const INLINE_BODY_LIMIT: usize = 256 * 1024;
-
 pub struct MailStore {
     dir: PathBuf,
     conn: Mutex<Connection>,
@@ -342,6 +340,7 @@ impl MailStore {
             store.seal_late_columns()?;
             store.refuse_plaintext = true;
         }
+        store.drop_raw_copies()?;
         Ok(store)
     }
 
@@ -631,7 +630,7 @@ impl MailStore {
                 links_json  TEXT NOT NULL DEFAULT '[]',
                 remote_refs INTEGER NOT NULL DEFAULT 0,
                 truncated   INTEGER NOT NULL DEFAULT 0,
-                raw_blob    TEXT
+                raw_blob    TEXT -- no longer written: `raw_copies`
             );
             CREATE TABLE IF NOT EXISTS attachments (
                 message_id TEXT NOT NULL,
@@ -2343,17 +2342,16 @@ impl MailStore {
         links_json: &str,
         remote_refs: u32,
         truncated: bool,
-        raw_blob: Option<&str>,
     ) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|_| "mail store is poisoned")?;
         conn.execute(
             "INSERT INTO bodies_cache
-                (message_id, version, html, text, links_json, remote_refs, truncated, raw_blob)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8)
+                (message_id, version, html, text, links_json, remote_refs, truncated)
+             VALUES (?1,?2,?3,?4,?5,?6,?7)
              ON CONFLICT(message_id) DO UPDATE SET
                 version = excluded.version, html = excluded.html, text = excluded.text,
                 links_json = excluded.links_json, remote_refs = excluded.remote_refs,
-                truncated = excluded.truncated, raw_blob = excluded.raw_blob",
+                truncated = excluded.truncated",
             params![
                 message_id,
                 version,
@@ -2362,7 +2360,6 @@ impl MailStore {
                 self.seal_text("", "bodies_cache", "links_json", message_id, links_json),
                 remote_refs,
                 truncated as i64,
-                raw_blob
             ],
         )
         .map_err(|e| e.to_string())?;

@@ -107,7 +107,7 @@ mod images;
 use images::{ensure_image, RM_CONTAINER};
 #[cfg(target_os = "linux")]
 use images::docker_within;
-pub use images::{forget_project_image, rebuild_image_blocking};
+pub use images::{forget_project_image, rebuild_image_blocking, release_project_image};
 
 /// Default image used when a project does not override it. Building/providing
 /// this image is the user's responsibility; the toggle-time preflight offers a
@@ -1302,6 +1302,11 @@ pub fn down_for_project(project_id: &str) {
     // it stays, and goes with that process's own teardown.
     if let Some(_free) = crate::services::process_lease::free_to_tear_down(&crate::services::process_lease::container_key(&name)) {
         let _ = docker(&[&RM_CONTAINER[..], &[&name]].concat());
+    }
+    drop(_guard);
+    // Turned off while its tabs still ran in it: the image was kept for them.
+    if let Some(entry) = crate::services::remote::project_entry(project_id).ok().filter(|_| created) {
+        release_project_image(project_id, entry.extra.get("sandbox"));
     }
 }
 

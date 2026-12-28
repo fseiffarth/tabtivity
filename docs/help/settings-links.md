@@ -149,6 +149,7 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | voice | Languages to pick from | tabtivity://settings/voice/settings.voice.detectLangs |
 | voice | Read-aloud speed | tabtivity://settings/voice/settings.voice.rate |
 | voice | Natural voice | tabtivity://settings/voice/settings.voice.natural |
+| voice | Natural voice installed for this language | tabtivity://settings/voice/settings.voice.naturalInstalled |
 | voice | Headset mode | tabtivity://settings/voice/settings.voice.headset |
 | voice | Use the GPU | tabtivity://settings/voice/settings.voice.gpu |
 | voice | Speech runs on | tabtivity://settings/voice/settings.voice.device |

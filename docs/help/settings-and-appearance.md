@@ -115,7 +115,9 @@ opens the disk image: quit Tabtivity first, drag it into Applications, then open
 it again. A copy installed from the `.deb` downloads the new `.deb`, and
 **Install** opens a terminal tab that installs it with `sudo apt` (enter your
 password there, then restart Tabtivity). A build of your own downloads the
-AppImage and leaves installing it to you. The page also lists
+AppImage and leaves installing it to you. Once the new version runs, the
+downloaded file goes, and with an AppImage the previous version too. The page
+also lists
 anything still found under Tabtivity's old name (Eldrun).
 
 ## Learning Tabtivity

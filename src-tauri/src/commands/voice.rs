@@ -23,6 +23,20 @@ pub async fn voice_model_install_script(id: String) -> Result<String, String> {
     app_core::rt::try_blocking("voice", move || voice::models::install_command(&id)).await
 }
 
+/// Remove an installed whisper model; with the last one, the voice detector.
+/// `in-use` while something listens.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn voice_model_remove(id: String) -> Result<(), String> {
+    app_core::rt::try_blocking("voice", move || voice::remove::model(&id)).await
+}
+
+/// Remove `lang`'s natural voice, stopping what it reads; with the last one,
+/// Piper itself.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn voice_natural_remove(lang: String) -> Result<(), String> {
+    app_core::rt::try_blocking("voice", move || voice::remove::natural(&lang)).await
+}
+
 /// Start listening for the calling window's tab `tab_key`; answers the new
 /// session id. Any other session stops first. `lang` `auto` with `langs`
 /// (at most 5 whisper codes) picks among them and locks on one; `fallback`

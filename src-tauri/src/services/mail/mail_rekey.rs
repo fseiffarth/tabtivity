@@ -257,7 +257,8 @@ mod tests {
             store.upsert_header(&h).unwrap();
             if uid.is_multiple_of(50) {
                 let raw = store.put_blob(format!("raw message {uid}").as_bytes()).unwrap();
-                store.cache_body(&h.id, 1, Some(&format!("<p>body {uid}</p>")), Some(&format!("body {uid}")), "[]", 0, false, Some(&raw)).unwrap();
+                store.cache_body(&h.id, 1, Some(&format!("<p>body {uid}</p>")), Some(&format!("body {uid}")), "[]", 0, false).unwrap();
+                store.set_raw_copy(&h.id, &raw);
                 let blob = store.put_blob(format!("attachment {uid}").as_bytes()).unwrap();
                 let meta = MailAttachmentMeta { part_id: "2".into(), filename: format!("file-{uid}.pdf"), mime: "application/pdf".into(), size: 10, inline: false, type_mismatch: None };
                 store.put_attachment(&h.id, &meta, &blob).unwrap();

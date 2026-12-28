@@ -139,6 +139,15 @@ export interface UnsyncedReport {
   verified: boolean;
 }
 
+/** What `project_delete_preview` says deleting for good would remove. */
+export interface ProjectDeletePreview {
+  bytes: number;
+  /** The size walk stopped early: at least `bytes`. */
+  partial: boolean;
+  folders: string[];
+  unsynced: UnsyncedReport;
+}
+
 /** Supported git-hosting providers for publishing a project's repo. */
 export type GitProvider = "github" | "gitlab";
 

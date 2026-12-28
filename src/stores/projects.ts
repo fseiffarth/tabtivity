@@ -1413,15 +1413,15 @@ function patchProjectRemote(id: string, patch: (remote: RemoteSpec) => RemoteSpe
 }
 
 /**
- * The one "take a project out of Tabtivity" sequence behind `archiveProject` and
- * `forgetProject`: tear down every Tabtivity-side connection and in-memory state
+ * The one "take a project out of Tabtivity" sequence behind `archiveProject`,
+ * `forgetProject` and the delete-for-good dialog: tear down every Tabtivity-side connection and in-memory state
  * the project holds, run the backend verb that drops it from `projects.json`
- * (and moves or purges its state — that is the only part the two differ in),
+ * (and moves or purges its state — that is the only part they differ in),
  * then remove the pill and re-focus if it was the current project. The teardown
  * runs BEFORE the backend call so a pooled SSH master or a running PTY never
  * outlives its registry entry.
  */
-async function removeProjectVia(id: string, unregister: () => Promise<unknown>): Promise<void> {
+export async function removeProjectVia(id: string, unregister: () => Promise<unknown>): Promise<void> {
   const { projects, setActive } = useProjectsStore.getState();
   const entry = projects.find((p) => p.id === id);
   if (!entry) return;

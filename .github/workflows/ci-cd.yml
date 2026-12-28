@@ -932,7 +932,17 @@ jobs:
           # linuxdeploy/appimagetool cannot FUSE-mount themselves. Extracting
           # instead is the supported workaround and is a no-op elsewhere.
           APPIMAGE_EXTRACT_AND_RUN: '1'
-        run: npm run tauri:bundle -- --features voice-vulkan
+        run: npm run tauri:bundle -- --features voice-vulkan --config '{"build":{"beforeBundleCommand":"bash scripts/strip-release.sh"}}'
+
+      # Never named `tabtivity-<sha>-*`: release.yml downloads those.
+      - name: Keep the unstripped binary for crash reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: symbols-${{ github.sha }}-linux
+          path: |
+            src-tauri/target/symbols/*
+            target/symbols/*
+          if-no-files-found: error
 
       - name: Upload AppImage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1002,6 +1012,18 @@ jobs:
           path: target/release/bundle/server/*.deb
           if-no-files-found: error
 
+      # The package holds stripped copies. Never named `tabtivity-<sha>-*`:
+      # release.yml downloads those.
+      - name: Keep the unstripped binaries for crash reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: symbols-${{ github.sha }}-server
+          path: |
+            target/release/tabtivity-serverd
+            target/release/tabtivity-gateway
+            target/release/tabtivity-admin-helper
+          if-no-files-found: error
+
   package-macos:
     name: package-macos
     runs-on: macos-26
@@ -1056,7 +1078,17 @@ jobs:
         # and set APPLE_SIGNING_IDENTITY + APPLE_ID + APPLE_PASSWORD +
         # APPLE_TEAM_ID (or APPLE_API_KEY_ID/APPLE_API_ISSUER/APPLE_API_KEY_PATH)
         # from repo secrets here before running the build.
-        run: npm run tauri:build -- --bundles dmg --target universal-apple-darwin --features voice-metal
+        run: npm run tauri:build -- --bundles dmg --target universal-apple-darwin --features voice-metal --config '{"build":{"beforeBundleCommand":"bash scripts/strip-release.sh universal-apple-darwin/release"}}'
+
+      # Never named `tabtivity-<sha>-*`: release.yml downloads those.
+      - name: Keep the unstripped binary for crash reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: symbols-${{ github.sha }}-macos
+          path: |
+            src-tauri/target/symbols/*
+            target/symbols/*
+          if-no-files-found: error
 
       - name: Rename universal DMG
         run: |

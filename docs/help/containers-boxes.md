@@ -77,6 +77,10 @@ Needs Docker (Docker Desktop on Windows and macOS). Local projects only.
    whole project (`COPY . .`), press **Rebuild image** in **Container
    settings…** after changes the image needs, such as new dependencies. The new
    image is used the next time the container starts.
+5. An image built from the project's Dockerfile can take gigabytes, so it is
+   removed when you turn the container off, or archive or delete the project
+   (once no tab runs in it any more). Turning it on again builds it again.
+   Ready-made images, the default one included, stay.
 
 Turning the container on or off respawns the project's tabs; the pill warns
 when a conversation that cannot resume would be lost.

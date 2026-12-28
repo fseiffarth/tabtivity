@@ -24,7 +24,8 @@ export type VoiceErrorCode =
   | "no-speech-server"
   | "no-mac-voice"
   | "no-windows-voice"
-  | "speech-failed";
+  | "speech-failed"
+  | "in-use";
 
 /** Every code the backend can send, said in the UI language: a code added in
  * Rust without a row here fails the build. */
@@ -45,6 +46,7 @@ export const VOICE_ERROR_KEYS: Record<VoiceErrorCode, TranslationKey> = {
   "no-mac-voice": "terminal.reader.voice.err.noMacVoice",
   "no-windows-voice": "terminal.reader.voice.err.noWindowsVoice",
   "speech-failed": "terminal.reader.voice.err.speech",
+  "in-use": "terminal.reader.voice.err.inUse",
 };
 
 function isVoiceErrorCode(value: unknown): value is VoiceErrorCode {
@@ -268,6 +270,16 @@ export function voiceModelInstallCommand(model: string): Promise<string> {
  * when missing) in an install tab. */
 export function voiceNaturalInstallCommand(lang: string): Promise<string> {
   return invoke<string>("voice_natural_install_script", { lang });
+}
+
+/** Delete an installed speech model from this computer. */
+export function removeVoiceModel(model: string): Promise<void> {
+  return invoke<void>("voice_model_remove", { id: model });
+}
+
+/** Delete the installed natural voice for `lang`. */
+export function removeNaturalVoice(lang: string): Promise<void> {
+  return invoke<void>("voice_natural_remove", { lang });
 }
 
 /** The natural voice that would read in `lang` (a BCP 47 tag). */

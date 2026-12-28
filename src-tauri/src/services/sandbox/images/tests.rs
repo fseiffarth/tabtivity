@@ -231,5 +231,10 @@ fn deleting_a_project_removes_only_a_tag_built_from_its_dockerfile() {
     assert!(!built(serde_json::json!({"enabled": true, "dockerfile": null})));
     assert!(!was_built(None, false));
     assert!(was_built(None, true), "built before the spec named an image");
+    let uses = |v: serde_json::Value| builds_an_image(Some(&v));
+    assert!(uses(serde_json::json!({"enabled": true, "dockerfile": "Dockerfile"})));
+    assert!(!uses(serde_json::json!({"enabled": false, "dockerfile": "Dockerfile"})), "turned off");
+    assert!(!uses(serde_json::json!({"enabled": true, "image": "node:22"})));
+    assert!(!builds_an_image(None));
     assert_eq!(project_tag("p"), format!("{}p:latest", crate::brand::CONTAINER_PREFIX));
 }

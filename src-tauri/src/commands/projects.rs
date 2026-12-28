@@ -5,6 +5,8 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod forever;
+pub use forever::*;
 
 use crate::paths;
 use crate::schema::project::{
@@ -1137,6 +1139,7 @@ pub fn archive_project_blocking(project_id: String, archived_at: String) -> Resu
 
     let entry = crate::services::remote::project_entry(&project_id)?;
     let remote = entry_is_remote(&entry);
+    let sandbox = entry.extra.get("sandbox").cloned();
 
     let dest = paths::archive_root().join(&project_id);
     // The manifest is written LAST, so its presence is what "already archived"
@@ -1189,6 +1192,7 @@ pub fn archive_project_blocking(project_id: String, archived_at: String) -> Resu
     })?;
     // The folder moved into the archive; its checkpoints name the old place.
     crate::services::checkpoints::purge_project(&project_id);
+    crate::services::sandbox::forget_project_image(&project_id, sandbox.as_ref());
     Ok(())
 }
 
@@ -1438,9 +1442,14 @@ fn archived_mirror_unsynced_blocking(project_id: String) -> Result<UnsyncedRepor
     if !manifest.remote {
         return Ok(none);
     }
-    let mirror = dest.join("mirror");
+    Ok(mirror_unsynced(&dest.join("mirror"), &dest.join("state")))
+}
+
+/// [`archived_mirror_unsynced`] for a mirror and its project's state dir,
+/// wherever they are.
+fn mirror_unsynced(mirror: &Path, state_dir: &Path) -> UnsyncedReport {
     if !mirror.join(".git").exists() {
-        return Ok(none);
+        return UnsyncedReport { total: 0, branches: vec![], verified: true };
     }
 
     // Build the host baseline: refs whose history we know reached (or came from)
@@ -1452,7 +1461,7 @@ fn archived_mirror_unsynced_blocking(project_id: String) -> Result<UnsyncedRepor
         format!("--glob={}", crate::brand::GIT_REF_BACKUP),
     ];
     let mut have_baseline = !git_in(
-        &mirror,
+        mirror,
         &["for-each-ref", crate::brand::GIT_REF_INCOMING, crate::brand::GIT_REF_BACKUP],
     )
     .is_empty();
@@ -1462,7 +1471,7 @@ fn archived_mirror_unsynced_blocking(project_id: String) -> Result<UnsyncedRepor
     let pair = crate::brand::PAIR;
     for name in [crate::brand::Name::GIT_REF_INCOMING, crate::brand::Name::GIT_REF_BACKUP] {
         if let Some(old) = pair.legacy(name) {
-            if !git_in(&mirror, &["for-each-ref", &old]).is_empty() {
+            if !git_in(mirror, &["for-each-ref", &old]).is_empty() {
                 crate::brand::legacy_hit("git-refs");
                 have_baseline = true;
                 negatives.push(format!("--glob={old}"));
@@ -1470,12 +1479,12 @@ fn archived_mirror_unsynced_blocking(project_id: String) -> Result<UnsyncedRepor
         }
     }
     if let Ok(state) = storage::read_json::<crate::services::git_peer::GitPeerState>(
-        &dest.join("state").join("git_peer.json"),
+        &state_dir.join("git_peer.json"),
     ) {
         if let Some(sha) = remote_head_sha(&state) {
             // Only include a sha the mirror actually has, else rev-list errors out.
             if !git_in(
-                &mirror,
+                mirror,
                 &[
                     "rev-parse",
                     "--verify",
@@ -1495,14 +1504,14 @@ fn archived_mirror_unsynced_blocking(project_id: String) -> Result<UnsyncedRepor
     let mut branches = Vec::new();
     let mut total = 0usize;
     let heads = git_in(
-        &mirror,
+        mirror,
         &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
     );
     for branch in heads.lines().map(str::trim).filter(|b| !b.is_empty()) {
         let mut args: Vec<&str> = vec!["rev-list", "--count", branch, "--not"];
         let neg_refs: Vec<&str> = negatives.iter().map(String::as_str).collect();
         args.extend_from_slice(&neg_refs);
-        let count: usize = git_in(&mirror, &args).parse().unwrap_or(0);
+        let count: usize = git_in(mirror, &args).parse().unwrap_or(0);
         if count > 0 {
             total += count;
             branches.push(UnsyncedBranch {
@@ -1512,11 +1521,11 @@ fn archived_mirror_unsynced_blocking(project_id: String) -> Result<UnsyncedRepor
         }
     }
 
-    Ok(UnsyncedReport {
+    UnsyncedReport {
         total,
         branches,
         verified: have_baseline,
-    })
+    }
 }
 
 /// The sha of a persisted `remote_head`, if it names a concrete commit.
@@ -2271,6 +2280,7 @@ pub fn set_project_git_push_mcp(project_id: String, level: Option<String>, prote
 /// project's own `project.json` (best effort — the list is the source of truth).
 fn write_project_sandbox_spec(project_id: &str, spec: &SandboxSpec) -> Result<(), String> {
     let value = serde_json::to_value(spec).map_err(|e| e.to_string())?;
+    let stored = value.clone();
     patch_project_entry_mirrored(
         project_id,
         |entry| {
@@ -2278,7 +2288,9 @@ fn write_project_sandbox_spec(project_id: &str, spec: &SandboxSpec) -> Result<()
             Ok(())
         },
         |project, ()| project.sandbox = Some(spec.clone()),
-    )
+    )?;
+    crate::services::sandbox::release_project_image(project_id, Some(&stored));
+    Ok(())
 }
 
 /// Toggle-time container preflight: is docker installed, is the daemon up, does

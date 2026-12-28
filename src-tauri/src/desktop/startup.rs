@@ -325,6 +325,9 @@ pub(crate) fn setup(
     // The packages installers downloaded and nothing reads again. Off-thread:
     // gigabytes of small files the first time.
     std::thread::spawn(services::install_cache::clear);
+    // The downloads of updates that are installed, and the AppImage this one
+    // replaced.
+    std::thread::spawn(services::app_update::sweep_after_start);
     // Reap project VMs a previous (crashed) run left behind, by
     // pidfile — a VM's lifetime is its app session, so anything alive
     // at startup is an orphan (`docs/vm_projects_plan.md`). Off-thread,
