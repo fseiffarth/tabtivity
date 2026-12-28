@@ -714,8 +714,10 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const accountLimits = useSessionLimits(tab);
   /** A file opened from the chat (a post, the overview, a transcript link,
    * the markup banner) stands in a landscape agent chat's pane, not over the
-   * chat (`data-overview="file"`); Mark up still takes the whole screen. */
-  const filePaned = splitTier && overviewPane && markupAway === null && (outboxOpen !== null || inboxOpen !== null || askedFile !== null);
+   * chat (`data-overview="file"`); Mark up still takes the whole screen, and
+   * so does the file with files at full screen (`filesFull`). */
+  const filePaneable = splitTier && overviewPane;
+  const filePaned = filePaneable && !pane.filesFull && markupAway === null && (outboxOpen !== null || inboxOpen !== null || askedFile !== null);
   const viewers = useOutboxViewers({
     tab, readableHost, atBottomRef, setOutbox, outboxScope, gallery, setGallery, outboxOpen,
     setOutboxOpen, inboxOpen, setInboxOpen, askedFile, markupAway, setMarkupAway, filesOpen,
@@ -833,7 +835,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   );
   useProjectDetail({ project, ...pane });
   const layout = usePaneLayout({ pane, project, view, filePaned, markupAway, setOutboxOpen, setInboxOpen, setAskedFile });
-  const { filesSwipe, filesShown, filesDocked, overviewOffered, paneAt, paneBack, railFolded, railAt } = layout;
+  const { filesSwipe, filesShown, overviewOffered, paneAt, paneBack, railFolded, railAt } = layout;
   /** Where the output is up for a swipe to read; `readableHost` is mounted
    * with it. */
   const readableShown = view === "focus" && (!altScreen || sessionFocus);
@@ -1273,8 +1275,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       connected={connected} stoppedReason={stoppedReason} state={signIn} actions={signInActions} clearPending={clearPending} deliver={deliver} />}
     {fileMenu.sheet}
     <ChatViewers tab={tab} gallery={gallery} setGallery={setGallery} outboxOpen={outboxOpen} setOutboxOpen={setOutboxOpen} inboxOpen={inboxOpen} setInboxOpen={setInboxOpen}
-      outboxScope={outboxScope} tabOutbox={tabOutbox} outboxPictures={outboxPictures} viewers={viewers} filePaned={filePaned} asked={asked} markup={markup} markupFor={markupFor} />
-    <ProjectFilesLayer tab={tab} project={project} pane={pane} filesDocked={filesDocked} asked={asked} markup={markup} markupFor={markupFor} />
+      outboxScope={outboxScope} tabOutbox={tabOutbox} outboxPictures={outboxPictures} viewers={viewers} filePaned={filePaned} filePaneable={filePaneable} asked={asked} markup={markup} markupFor={markupFor} />
+    <ProjectFilesLayer tab={tab} project={project} pane={pane} asked={asked} markup={markup} markupFor={markupFor} />
 
   </main>;
 }

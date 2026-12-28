@@ -2567,6 +2567,8 @@ export const enSource = {
   "mobile.files.library.path": "{name} — show the folders above",
   "mobile.files.library.view": "View options",
   "mobile.files.library.refresh": "Refresh this folder",
+  "mobile.files.full.on": "Full screen",
+  "mobile.files.full.off": "Side by side",
   "mobile.files.upload.tooLarge": "This file is larger than 1 GB: too large to upload from the phone.",
   "mobile.files.upload.drop": "Drop the files to upload them into {folder}",
   "mobile.scan.here": "Scan here",

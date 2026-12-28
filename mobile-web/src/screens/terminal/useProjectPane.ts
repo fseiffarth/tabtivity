@@ -13,6 +13,7 @@ import { getProjectDetail, PROJECT_DETAIL_POLL, type TabRow } from "../../api";
 import { readFlag, readOverviewPane, writeFlag, type TerminalViewChoice } from "../../prefs";
 import { PHONE_LANDSCAPE_QUERY, useTier } from "../../useTier";
 import { useMediaQuery } from "../../useMediaQuery";
+import { useFilesFull } from "../../components/FilesFull";
 import { cachedWheelData } from "../../wheel/wheelCache";
 
 /** How often a chat without the tablet's tabs rail rereads the project detail,
@@ -59,8 +60,11 @@ export function useProjectPane({ tab, project, bare, openTab, listed = false }: 
   const overviewPane = tab.kind === "agent" && !!project && !bare;
   /** The pane on the right of a landscape tablet's chat (`ChatOverview`),
    * open or closed as this device left it (`chatOverviewPane`); a shell's
-   * opens with its library. */
-  const [paneOpen, setPaneOpen] = useState(() => splitTier && readOverviewPane());
+   * opens with its library, but not at full screen, over the shell. */
+  const filesFull = useFilesFull();
+  const filesFullRef = useRef(filesFull);
+  filesFullRef.current = filesFull;
+  const [paneOpen, setPaneOpen] = useState(() => splitTier && readOverviewPane() && (overviewPane || !filesFull));
   /** The project's files (`ProjectFiles`): in landscape the library in that
    * pane, anywhere else the drawer over the chat, opened and closed as ever. */
   const [filesOpen, setFilesOpen] = useState(() => splitTier && !overviewPane && paneOpen);
@@ -98,7 +102,7 @@ export function useProjectPane({ tab, project, bare, openTab, listed = false }: 
     const was = tierSeen.current;
     tierSeen.current = tier;
     if (tier === "split") {
-      const open = readOverviewPane() || filesOpenRef.current;
+      const open = (readOverviewPane() && (overviewPane || !filesFullRef.current)) || filesOpenRef.current;
       setPaneOpen(open);
       if (!overviewPane) setFilesOpen(open);
     } else if (was === "split" && !document.querySelector(".markup-host.away, .markup-host .outbox-viewer")) setFilesOpen(false);
@@ -137,7 +141,7 @@ export function useProjectPane({ tab, project, bare, openTab, listed = false }: 
   const openRailTab = useCallback((row: TabRow) => openTabRef.current?.(row), []);
   return {
     filesLabel, setFilesLabel, filesSides, setFilesSides, desktopImagesOff, setDesktopImagesOff, tier,
-    tablet, splitTier, phoneLandscape, projectName, setProjectName, headProject, overviewPane, paneOpen,
+    tablet, splitTier, phoneLandscape, projectName, setProjectName, headProject, overviewPane, filesFull, paneOpen,
     filesOpen, setFilesOpen, closeFiles, togglePane, openFiles, railTabs, tabLabel, takeRailTabs,
     railFoldPref, toggleRailFold, railForced, railShown, openRailTab,
   };
@@ -198,13 +202,14 @@ export function usePaneLayout({
   setAskedFile: (file: null) => void;
 }) {
   const {
-    filesLabel, tier, splitTier, overviewPane, paneOpen, filesOpen, closeFiles, railFoldPref, railForced, railShown,
+    filesLabel, tier, splitTier, overviewPane, filesFull, paneOpen, filesOpen, closeFiles, railFoldPref, railForced, railShown,
   } = pane;
   const filesSwipe = filesLabel !== null && view === "focus";
   /** The drawer is on screen (what `filesOpen` asks, once the project allows it). */
   const filesShown = filesOpen && !!project && filesLabel !== null;
-  /** Landscape on a tablet: the drawer is the library in the pane beside the chat. */
-  const filesDocked = splitTier && filesShown;
+  /** Landscape on a tablet: the drawer is the library in the pane beside the
+   * chat, unless files take the whole window. */
+  const filesDocked = splitTier && filesShown && !filesFull;
   /** The pane button stands for an agent's overview, else for the library
    * where the project offers it. */
   const overviewOffered = splitTier && overviewPane;
@@ -234,6 +239,6 @@ export function usePaneLayout({
   /** `main`'s `data-rail`, which the stylesheet's grid reads. */
   const railAt = railLayout(tier, railShown, railFoldPref || railFolded);
   return {
-    filesSwipe, filesShown, filesDocked, overviewOffered, paneButton, paneAt, paneBack, railFolded, railAt,
+    filesSwipe, filesShown, overviewOffered, paneButton, paneAt, paneBack, railFolded, railAt,
   };
 }

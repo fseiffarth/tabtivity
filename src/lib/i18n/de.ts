@@ -2742,6 +2742,8 @@ export const dict: Dict = {
   "mobile.files.library.path": "{name} — die Ordner darüber zeigen",
   "mobile.files.library.view": "Ansicht",
   "mobile.files.library.refresh": "Diesen Ordner aktualisieren",
+  "mobile.files.full.on": "Vollbild",
+  "mobile.files.full.off": "Nebeneinander",
   "mobile.files.upload.tooLarge": "Diese Datei ist größer als 1 GB: zu groß, um sie vom Telefon hochzuladen.",
   "mobile.files.upload.drop": "Lass die Dateien los, um sie in {folder} hochzuladen",
   "mobile.scan.here": "Hier scannen",

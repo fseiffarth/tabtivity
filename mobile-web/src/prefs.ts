@@ -59,8 +59,10 @@ type FlagStorage = Pick<Storage, "getItem" | "setItem">;
 // so the project takes the whole window, and under Lantern beside an open chat;
 // off unset. `chatRailFolded` folds the
 // project's tabs rail beside a landscape tablet's chat (`ChatTabsRail`) to its
-// 64 px tiles; off unset.
-export type MobileFlag = "chatFilesPane" | "chatOverviewPane" | "chatRailFolded" | "splitListHidden" | "projectsGrid" | "projectsBoxes" | "todoHideDone" | "todoHideArchived" | "projectsAgents" | "focusReadAloud" | "voiceRemote" | "markupAutoReload" | "markupSubagents" | "markupDirect" | "projectHintReorder" | "projectHintSwipe" | "projectHintHold" | "homeHintReorder" | "homeHintHold" | "projectNoteRemote" | "projectNoteRemoteOnly" | "projectNoteContainer" | "projectNoteVm" | "limitBars" | "hintAgentHold" | "hintAgentDefault" | "hintProjectFiles" | "hintChatTools" | "hintTabCard" | "hintSendHold" | "hintChatMenu" | "hintSentFiles" | "hintChatSwipe" | "hintMarkup" | "hintStatusLine" | "hintTodoCards" | "hintTodoBoard" | "hintMailMove" | "hintMailWrite" | "hintCalendarViews" | "hintCalendarManage" | "hintSteering" | "hintsOff" | "focusHandsFree" | "voiceBrief" | "lanternCalm";
+// 64 px tiles; off unset. `filesFull` puts the project's files and an open file
+// over the whole window of a wide screen instead of beside the chat or the folder
+// (`FilesFull`); off unset.
+export type MobileFlag = "chatFilesPane" | "chatOverviewPane" | "chatRailFolded" | "splitListHidden" | "filesFull" | "projectsGrid" | "projectsBoxes" | "todoHideDone" | "todoHideArchived" | "projectsAgents" | "focusReadAloud" | "voiceRemote" | "markupAutoReload" | "markupSubagents" | "markupDirect" | "projectHintReorder" | "projectHintSwipe" | "projectHintHold" | "homeHintReorder" | "homeHintHold" | "projectNoteRemote" | "projectNoteRemoteOnly" | "projectNoteContainer" | "projectNoteVm" | "limitBars" | "hintAgentHold" | "hintAgentDefault" | "hintProjectFiles" | "hintChatTools" | "hintTabCard" | "hintSendHold" | "hintChatMenu" | "hintSentFiles" | "hintChatSwipe" | "hintMarkup" | "hintStatusLine" | "hintTodoCards" | "hintTodoBoard" | "hintMailMove" | "hintMailWrite" | "hintCalendarViews" | "hintCalendarManage" | "hintSteering" | "hintsOff" | "focusHandsFree" | "voiceBrief" | "lanternCalm";
 
 /**
  * `fallback` is what an unset flag means, and it is a real parameter rather than

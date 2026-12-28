@@ -2740,6 +2740,8 @@ export const dict: Dict = {
   "mobile.files.library.path": "{name}: mostra le cartelle superiori",
   "mobile.files.library.view": "Opzioni di visualizzazione",
   "mobile.files.library.refresh": "Aggiorna questa cartella",
+  "mobile.files.full.on": "Schermo intero",
+  "mobile.files.full.off": "Affiancati",
   "mobile.files.upload.tooLarge": "Questo file supera 1 GB: è troppo grande per caricarlo dal telefono.",
   "mobile.files.upload.drop": "Rilascia i file per caricarli in {folder}",
   "mobile.scan.here": "Scansiona qui",

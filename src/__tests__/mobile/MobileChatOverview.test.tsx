@@ -302,6 +302,46 @@ describe(`${BRAND.display} Mobile session overview beside the iPad chat`, () => 
     expect(readFlag("chatRailFolded")).toBe(false);
   });
 
+  it("gives the library and a chat's file the whole window at full screen, and puts them back beside the chat", async () => {
+    stubWindow("split");
+    await openChat();
+    fireEvent.click(within(overview() as HTMLElement).getByRole("button", { name: "Project files" }));
+    const library = await screen.findByRole("dialog", { name: "Files" });
+    fireEvent.click(within(library).getByRole("button", { name: "Full screen" }));
+    expect(screen.getByRole("dialog", { name: "Files" })).toBe(library);
+    expect(library.getAttribute("aria-modal")).toBe("true");
+    expect(library.hasAttribute("data-docked")).toBe(false);
+    expect(main().getAttribute("data-overview")).toBe("overview");
+    expect(readFlag("filesFull")).toBe(true);
+    fireEvent.click(within(library).getByRole("button", { name: "Close the files" }));
+    expect(screen.queryByRole("dialog", { name: "Files" })).toBeNull();
+
+    const files = within(overview() as HTMLElement).getByRole("region", { name: "Files (5)" });
+    fireEvent.click(within(files).getByRole("button", { name: "Open plot-5.png · From the agent" }));
+    const viewer = screen.getByRole("dialog", { name: "plot-5.png" });
+    expect(viewer.classList.contains("paned")).toBe(false);
+    expect(viewer.getAttribute("aria-modal")).toBe("true");
+    fireEvent.click(within(viewer).getByRole("button", { name: "Side by side" }));
+    expect(screen.getByRole("dialog", { name: "plot-5.png" })).toBe(viewer);
+    expect(viewer.classList.contains("paned")).toBe(true);
+    expect(main().getAttribute("data-overview")).toBe("file");
+  });
+
+  it("does not open a shell under its files at full screen; the button opens them", async () => {
+    localStorage.setItem(storageKey("mobile.filesFull"), "1");
+    vi.stubGlobal("fetch", host({ tabs: [SHELL, TAB] }));
+    stubWindow("split");
+    await openChat(SHELL);
+    expect(screen.queryByRole("dialog", { name: "Files" })).toBeNull();
+    const button = within(header()).getByRole("button", { name: "Show or hide files" });
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(button);
+    const library = await screen.findByRole("dialog", { name: "Files" });
+    expect(library.getAttribute("aria-modal")).toBe("true");
+    fireEvent.click(within(library).getByRole("button", { name: "Side by side" }));
+    expect(main().getAttribute("data-overview")).toBe("library");
+  });
+
   it("gives a shell tab the library alone behind the same button", async () => {
     vi.stubGlobal("fetch", host({ tabs: [SHELL, TAB] }));
     stubWindow("split");

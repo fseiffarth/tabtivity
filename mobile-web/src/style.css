@@ -1745,7 +1745,7 @@ span.files-close { background:transparent; }
 .files-library-more svg, .option-list .files-more svg { stroke-width:3.2; }
 /* ⋯ and, inside a folder, × (`files-library-close`): out of the library from any folder. */
 .files-library-actions { justify-self:end; display:flex; align-items:center; }
-.files-library-close svg { stroke-width:2.2; }
+.files-library-close svg, .files-library-more.files-full svg { stroke-width:2.2; }
 .files-library-bar { flex:0 0 auto; display:grid; gap:11px; padding:10px 10px 0; }
 .files-library-body { flex:1; display:grid; align-content:start; gap:11px; min-height:0; padding:10px 10px calc(16px + env(safe-area-inset-bottom)); overflow:auto; overscroll-behavior:contain; }
 /* A list row's ⋯, after its ↗ Share. */
@@ -2305,6 +2305,8 @@ span.files-close { background:transparent; }
    pills; Save is a download link drawn like the buttons beside it. */
 .outbox-viewer-head .outbox-action { display:inline-flex; align-items:center; min-height:32px; padding:0 11px; border:1px solid #34384a; border-radius:999px; background:#141a26; color:#d8e2f5; font:500 .78rem/1 Inter,ui-sans-serif,system-ui,sans-serif; text-decoration:none; white-space:nowrap; }
 .outbox-viewer-head .outbox-action:disabled { opacity:.45; }
+.outbox-viewer-head .outbox-action.files-full { justify-content:center; min-width:44px; }
+.outbox-viewer-head .files-full svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
 /* Opens in the browser's tab through a ticket (`openOutside`), so a button —
    drawn as the link it replaced. */
 .outbox-open { border:0; background:transparent; color:#8fb8ff; font:inherit; padding:0; text-decoration:underline; text-align:left; }
