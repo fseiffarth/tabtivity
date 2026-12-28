@@ -7,6 +7,7 @@ import { QUEUED_CONFIRM_DELAY_MS } from "../../lib/queuedConfirm";
 import type { UntestedId } from "../../lib/untested";
 import { ErrorNote } from "./ErrorNote";
 import { CloseIcon } from "./icons/Icon";
+import { TimeField } from "./TimeField";
 
 /**
  * The three shapes every in-app question takes — ask for a name, ask yes/no,
@@ -52,6 +53,9 @@ export type TextPromptSpec = {
   allowEmpty?: boolean;
   /** Refuse a value with a message shown next to the field. */
   validate?: (value: string) => string | null;
+  /** Ask for a clock time: `TimeField` instead of the text box; the value is
+   *  `"HH:MM"`. Needs an `initial` time. */
+  time?: boolean;
 };
 
 /** A `window.confirm` replacement. */
@@ -221,6 +225,7 @@ export function TextPromptDialog({
   unchanged,
   allowEmpty = false,
   validate,
+  time = false,
   onCancel,
   onSubmit,
 }: TextPromptSpec & {
@@ -261,7 +266,24 @@ export function TextPromptDialog({
     <DialogShell onDismiss={() => !busy && onCancel()}>
       <h2>{title}</h2>
       {body != null && <p className="file-delete-body">{body}</p>}
-      <input
+      {time ? <TimeField
+        className="cal-input"
+        aria-label={label}
+        value={value}
+        required
+        disabled={busy}
+        onChange={(next) => {
+          setValue(next);
+          setError(null);
+        }}
+        onKeyDown={(e) => {
+          // Enter on AM/PM flips it; with a segment still empty, `value` is the
+          // time from before it was cleared, not what the field shows.
+          if (e.key !== "Enter" || !(e.target instanceof HTMLInputElement)) return;
+          const segments = e.target.closest(".time-field")?.querySelectorAll("input") ?? [];
+          if (Array.from(segments).every((segment) => segment.value)) void submit();
+        }}
+      /> : <input
         className="file-paste-name"
         autoFocus
         aria-label={label}
@@ -280,7 +302,7 @@ export function TextPromptDialog({
           const dot = selectStem ? initial.lastIndexOf(".") : -1;
           e.currentTarget.setSelectionRange(0, dot > 0 ? dot : initial.length);
         }}
-      />
+      />}
       {error && <ErrorNote id={errorId} role="alert" className="file-delete-path file-delete-error" error={error} />}
       <div className="file-delete-actions">
         <button type="button" onClick={onCancel} disabled={busy}>
