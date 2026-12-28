@@ -286,7 +286,7 @@ head is always `<owner>:<checked-out branch>`.
 
 A per-project switch, off by default: `git_autopilot_until` in the trusted
 `projects.json` entry (never `project.json`, never in a bundle), at most 24 h
-ahead, off by itself after that. Commands `git_autopilot_get/set`,
+ahead (the window offers 08:00, 12 h or a custom clock time), off by itself after that. Commands `git_autopilot_get/set`,
 `git_ci_watches`, `git_ci_watch_cancel`, `git_ci_watch_wake_claim`. While on:
 
 - `git_push` at Propose runs as Apply. Everything that always cards still

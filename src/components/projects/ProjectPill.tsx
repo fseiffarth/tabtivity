@@ -962,7 +962,7 @@ export function ProjectPill({
   const setProjectSandbox = useProjectsStore((s) => s.setProjectSandbox);
   const setProjectRemoteControl = useProjectsStore((s) => s.setProjectRemoteControl);
   const setProjectScheduleMcp = useProjectsStore((s) => s.setProjectScheduleMcp);
-  const { confirmAction, showMessage, chooseOption, dialogs: pillDialogs } = useDialogs();
+  const { confirmAction, showMessage, chooseOption, promptText, dialogs: pillDialogs } = useDialogs();
   // "Box these (N)…" and "New box with ⟨project⟩…": the one name prompt, then in.
   const { quickCreateBox, dialogs: quickCreateDialogs } = useQuickCreateBox();
   const [agentFenceStatus, setAgentFenceStatus] = useState<AgentFenceStatus | null>(null);
@@ -2097,7 +2097,7 @@ export function ProjectPill({
               })}
               <UntestedTag id="scheduleMcp" />
             </button>
-            {!project.remote && <GitLaneMenuItems project={project} onClose={() => setContextMenu(null)} confirmAction={confirmAction} chooseOption={chooseOption} showMessage={showMessage} />}
+            {!project.remote && <GitLaneMenuItems project={project} onClose={() => setContextMenu(null)} confirmAction={confirmAction} chooseOption={chooseOption} promptText={promptText} showMessage={showMessage} />}
             {IS_HOST_LINUX && agentFenceInstallCommand(agentFenceStatus) && (
                 <button
                   className="untested"

@@ -27,7 +27,7 @@ vi.mock("../../stores/agents/agentPrompts", async (original) => ({
 const { GitPushProposalCard, GitPushProposals } = await import("../../components/agents/GitPushMcp");
 const { CiWatchWakeHost } = await import("../../components/layout/CiWatchWakeHost");
 const { GitLaneMenuItems } = await import("../../components/projects/GitLaneMenuItems");
-const { nextEightAm, twelveHoursFrom } = await import("../../lib/ciAutopilot");
+const { nextClockTime, nextEightAm, twelveHoursFrom } = await import("../../lib/ciAutopilot");
 const { gitProposalLabel } = await import("../../lib/gitProposalLabel");
 const { translate } = await import("../../lib/i18n");
 const { useProjectsStore } = await import("../../stores/projects");
@@ -117,6 +117,40 @@ describe("Fix CI while I'm away", () => {
     const atEight = new Date(2026, 5, 10, 8, 0);
     expect(nextEightAm(atEight).getTime() - atEight.getTime()).toBeLessThanOrEqual(24 * 3_600_000 - 60_000);
     expect(twelveHoursFrom(atEight)).toEqual(new Date(2026, 5, 10, 20, 0));
+    expect(nextClockTime(atEight, 17 * 60 + 30)).toEqual(new Date(2026, 5, 10, 17, 30));
+    expect(nextClockTime(atEight, 5 * 60)).toEqual(new Date(2026, 5, 11, 5, 0));
+  });
+
+  it("turns on until a custom time, and stays off when that question is cancelled", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 5, 10, 22, 10));
+    useProjectsStore.setState({ projects: [project] });
+    invoke.mockImplementation(async (cmd: string, args: { until?: string | null }) => {
+      if (cmd === "git_autopilot_get") return { on: false, until: null };
+      if (cmd === "git_autopilot_set") return { on: true, until: args.until };
+      return [];
+    });
+    await act(async () => { render(<GitPushProposals projectId="p" />); });
+    const askCustom = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Fix CI while I'm away…" }));
+      await act(async () => { fireEvent.click(screen.getByRole("option", { name: "Custom time…" })); });
+    };
+    await askCustom();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Cancel" })); });
+    expect(invoke).not.toHaveBeenCalledWith("git_autopilot_set", expect.anything());
+
+    await askCustom();
+    const hour = screen.getByLabelText<HTMLInputElement>("On until (h)");
+    const minute = screen.getByLabelText<HTMLInputElement>("On until (min)");
+    expect([hour.value, minute.value]).toEqual(["12", "00"]);
+    fireEvent.change(hour, { target: { value: "6" } });
+    fireEvent.change(minute, { target: { value: "" } });
+    await act(async () => { fireEvent.keyDown(minute, { key: "Enter" }); });
+    expect(invoke).not.toHaveBeenCalledWith("git_autopilot_set", expect.anything());
+    fireEvent.change(minute, { target: { value: "45" } });
+    await act(async () => { fireEvent.keyDown(minute, { key: "Enter" }); });
+    expect(invoke).toHaveBeenCalledWith("git_autopilot_set", { projectId: "p", until: new Date(2026, 5, 11, 6, 45).toISOString() });
+    expect(screen.getByText(/CI autopilot on · until .*06:45/)).toBeTruthy();
   });
 
   it("turns on from the git bar, shows the chip with its expiry, and drops it when it runs out", async () => {
@@ -144,7 +178,7 @@ describe("Fix CI while I'm away", () => {
     invoke.mockImplementation(async (cmd: string) => (cmd === "git_autopilot_get" ? { on: true, until } : { on: false, until: null }));
     const onClose = vi.fn();
     await act(async () => {
-      render(<GitLaneMenuItems project={project} onClose={onClose} confirmAction={vi.fn()} chooseOption={vi.fn()} showMessage={vi.fn()} />);
+      render(<GitLaneMenuItems project={project} onClose={onClose} confirmAction={vi.fn()} chooseOption={vi.fn()} promptText={vi.fn()} showMessage={vi.fn()} />);
     });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: /CI autopilot on until .* turn off/ })); });
     expect(onClose).toHaveBeenCalled();

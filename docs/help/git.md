@@ -147,8 +147,8 @@ looks like a token is refused.
 
 ### Fix CI while I'm away
 
-Turn it on from the project pill's menu or the git bar, **until 08:00** or
-**for 12 h**. While the **CI autopilot on** chip shows, this project's agent
+Turn it on from the project pill's menu or the git bar, **until 08:00**,
+**for 12 h** or until a **custom time** within the next 24 hours. While the **CI autopilot on** chip shows, this project's agent
 tabs can watch a CI run (**ci_watch**) and are sent a fixed notice once it has
 finished and the tab is idle, and a push to a feature branch goes out without
 a card. It never pushes the default branch, `main`, `master` or a release-workflow

@@ -12,9 +12,9 @@ import { useCiAutopilot } from "../agents/CiAutopilot";
 import type { useDialogs } from "../common/PromptDialogs";
 import { UntestedTag } from "../common/UntestedTag";
 
-type Dialogs = Pick<ReturnType<typeof useDialogs>, "confirmAction" | "chooseOption" | "showMessage">;
+type Dialogs = Pick<ReturnType<typeof useDialogs>, "confirmAction" | "chooseOption" | "promptText" | "showMessage">;
 
-export function GitLaneMenuItems({ project, onClose, confirmAction, chooseOption, showMessage }: { project: ProjectEntry; onClose: () => void } & Dialogs) {
+export function GitLaneMenuItems({ project, onClose, confirmAction, chooseOption, promptText, showMessage }: { project: ProjectEntry; onClose: () => void } & Dialogs) {
   const t = useT();
   const laneOn = useSettingsStore((s) => s.settings?.git_push_mcp ?? true);
   const [autopilot] = useCiAutopilot(project.id);
@@ -41,7 +41,7 @@ export function GitLaneMenuItems({ project, onClose, confirmAction, chooseOption
   const toggleAutopilot = () => {
     onClose();
     void (async () => {
-      const until = autopilot.on ? null : await chooseCiAutopilotUntil(chooseOption, t);
+      const until = autopilot.on ? null : await chooseCiAutopilotUntil(chooseOption, promptText, t);
       if (!autopilot.on && !until) return;
       try { await setCiAutopilot(project.id, until); }
       catch (cause) { await showMessage({ title: t("ciAutopilot.title"), body: String(cause), error: true }); }

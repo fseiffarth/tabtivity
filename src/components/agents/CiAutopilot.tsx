@@ -37,7 +37,7 @@ export function useCiAutopilot(projectId: string): [GitCiAutopilot, (next: GitCi
 export function CiAutopilotBar({ projectId }: { projectId: string }) {
   const t = useT();
   const [state, accept] = useCiAutopilot(projectId);
-  const { chooseOption, dialogs } = useDialogs();
+  const { chooseOption, promptText, dialogs } = useDialogs();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const save = async (until: string | null) => {
@@ -48,7 +48,7 @@ export function CiAutopilotBar({ projectId }: { projectId: string }) {
     finally { setBusy(false); }
   };
   const turnOn = async () => {
-    const until = await chooseCiAutopilotUntil(chooseOption, t);
+    const until = await chooseCiAutopilotUntil(chooseOption, promptText, t);
     if (until) await save(until);
   };
   return <div className="git-push-proposal-head" onClick={(event) => event.stopPropagation()}>
