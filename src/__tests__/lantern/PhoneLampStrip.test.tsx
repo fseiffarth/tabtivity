@@ -27,6 +27,19 @@ describe("the chat's lamp strip", () => {
     expect(onOpen).toHaveBeenCalledWith(other);
     expect((screen.getByRole("button", { name: /Gone/ }) as HTMLButtonElement).disabled).toBe(true);
   });
+
+  it("shares the row between two lamps, and not between three", () => {
+    const here = row("a", "Fix login");
+    const strip = (rows: ActivityTab[]) => <LampStrip rows={rows} current={here} currentLook={tabLook(here)} onCurrent={() => {}} onOpen={() => {}} />;
+    const { rerender } = render(strip([here, row("b", "Parser")]));
+    const nav = screen.getByRole("navigation");
+    expect(nav.hasAttribute("data-pair")).toBe(true);
+    // The chat on screen counts though it is not in the list (it is idle).
+    rerender(strip([row("b", "Parser")]));
+    expect(nav.hasAttribute("data-pair")).toBe(true);
+    rerender(strip([here, row("b", "Parser"), row("c", "Docs")]));
+    expect(nav.hasAttribute("data-pair")).toBe(false);
+  });
 });
 
 function Host() {

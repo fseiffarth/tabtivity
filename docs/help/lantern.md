@@ -147,7 +147,8 @@ groups its rows under **This chat**, **This tab** and **End**.
 In an agent's chat the header switches between **Chat** and **Terminal**, with
 ⋯ for the view menu's other rows. While another agent is asking or working, a row
 of named lamps stands under the header: a tap switches chat, and the ringed lamp
-is the chat you are in. Held sideways, those lamps move to the left edge with
+is the chat you are in. Two lamps share the row, each with its state beside it.
+Held sideways, those lamps move to the left edge with
 their state, and while the agent asks, the question stands on the right, over
 **Dictate** and **Send**. Turning the phone keeps what you had typed.
 
