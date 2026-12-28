@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { TranslationKey } from "./i18n";
 import type { GitCiAutopilot } from "../types";
 import type { UntestedId } from "./untested";
+import { readUse24h } from "./timeFormat";
 
 /** The git lane's change event (`services::git_push_mcp::CHANGED_EVENT`). */
 export const GIT_PUSH_MCP_CHANGED = "git-push-mcp-changed";
@@ -35,9 +36,11 @@ export function twelveHoursFrom(now: Date): Date {
   return new Date(now.getTime() + 12 * HOUR);
 }
 
-/** The expiry as the chip shows it: weekday and time. */
+/** The expiry as the chip shows it: weekday and time, on the app's clock. */
 export function formatAutopilotUntil(until: string): string {
-  return new Date(until).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" });
+  return new Date(until).toLocaleString(undefined, {
+    weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: readUse24h() ? "h23" : "h12",
+  });
 }
 
 /** Ask how long; the RFC 3339 UTC expiry, or null when cancelled. */
