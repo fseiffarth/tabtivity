@@ -649,6 +649,7 @@ stores stay at the top. No `index.ts` barrels.
 | `common/ContextMenuPortal.tsx` | Shared portaled menu with viewport clamping and dismissal. The top portal claims Escape targeted inside it before the parent dialog handles the key. |
 | `common/Typewriter.tsx` | A line that types itself out with a caret (first-run greeting, welcome-back); click/key completes, reduced motion shows it whole, screen readers get the full text. |
 | `common/MenuShortcut.tsx` | The muted chord at a menu row's end ("Close   Ctrl+W"); resolves rebinds like `useChordHint`. Only on rows whose chord does the same thing. |
+| `common/BreakablePath.tsx` | A path as text that wraps after its `/` and `\` separators (`<wbr>`); the project and tab hover cards. |
 | `common/TooltipHost.tsx` | One themed `title` tooltip per window, mounted by `App`: delegated pointer/keyboard hints for portaled controls too; suppresses only the active native title, tracks changes/removal, restores on leave, and clamps the card to the viewport. |
 | `common/icons/{Icon,FileIcon}.tsx` | The shared line-icon set (24-grid, 1.4 stroke, `currentColor`, `em`-sized) that replaces colour emoji in the chrome; `FileIcon` renders `fileIconKind()` for every file list. New icons go here, not as emoji — and not as typed symbols with the Unicode Emoji property (↗ ⬆ ⚠ ⚙ ✉ ☑ ▶ …), which a font fallback can hand to the colour-emoji font. |
 | `common/ConnLamp.tsx` | Red/orange/green SSH/OpenVPN status lamp (dialog + header). |

@@ -26,6 +26,7 @@ import { TAB_ACCENT } from "../../lib/tabs/newTabItems";
 import { useI18nStore, useT, type TranslationKey } from "../../lib/i18n";
 import { relativeToNow } from "../../lib/agents/agentSchedule";
 import { describeTabCost, tabCost } from "../../lib/tabCost";
+import { BreakablePath } from "../common/BreakablePath";
 import { UntestedTag } from "../common/UntestedTag";
 import { useLocalRuntimesStore } from "../../stores/localRuntimes";
 import { tabTaskName } from "../../lib/agents/autoTabName";
@@ -612,7 +613,7 @@ export function TabHoverCard({
       )}
       {(path || tab.sessionId || hint) && (
         <span className="hover-card-section hover-card-foot">
-          {path && <span className="pill-popup-path">{path}</span>}
+          {path && <span className="pill-popup-path"><BreakablePath path={path} /></span>}
           {tab.sessionId && (
             <span className="pill-popup-path-row">
               <span className="pill-popup-path-label">{t("tabHoverCard.sessionLabel")}</span>
