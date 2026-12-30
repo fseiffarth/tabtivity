@@ -67,9 +67,12 @@ describe("activity store runningRunFiles (run-button pulse)", () => {
     useActivityStore.getState().recompute();
     expect(useActivityStore.getState().runningRunFiles.has(RUN_PATH)).toBe(true);
 
-    // Output goes stale (> BUSY_WINDOW_MS = 800): the tab is no longer busy, so
-    // its file drops out of the set.
+    // A gap between two bursts of output keeps the pulse steady (SHELL_HOLD_MS =
+    // 4000); past it the tab is no longer busy and its file drops out of the set.
     vi.advanceTimersByTime(1000);
+    useActivityStore.getState().recompute();
+    expect(useActivityStore.getState().runningRunFiles.has(RUN_PATH)).toBe(true);
+    vi.advanceTimersByTime(3000);
     useActivityStore.getState().recompute();
     expect(useActivityStore.getState().runningRunFiles.has(RUN_PATH)).toBe(false);
   });

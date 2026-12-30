@@ -97,11 +97,28 @@ describe("activity store — event-driven recompute", () => {
     vi.advanceTimersByTime(300);
     expect(useActivityStore.getState().busyByTab[SHELL]).toBe(true);
     expect(useActivityStore.getState().busyKindByTab[SHELL]).toBe("shell");
-    vi.advanceTimersByTime(900);
+    // Its mark outlasts the gaps between a command's bursts, then goes out.
+    vi.advanceTimersByTime(4000);
     expect(useActivityStore.getState().busyByTab[SHELL]).toBeUndefined();
     // A shell never raises attention, tail or no tail.
     vi.advanceTimersByTime(3000);
     expect(useActivityStore.getState().attentionByTab[SHELL]).toBeUndefined();
+  });
+
+  it("holds a shell's mark steady over output that comes in bursts", () => {
+    stream(SHELL);
+    vi.advanceTimersByTime(300);
+    let flips = 0;
+    const off = useActivityStore.subscribe((s, p) => {
+      if (s.busyByTab[SHELL] !== p.busyByTab[SHELL]) flips += 1;
+    });
+    for (let i = 0; i < 8; i += 1) {
+      vi.advanceTimersByTime(2500);
+      notePtyOutput(SHELL, "installing…\n");
+    }
+    off();
+    expect(useActivityStore.getState().busyByTab[SHELL]).toBe(true);
+    expect(flips).toBe(0);
   });
 
   it("drops a closed tab without anybody calling recompute", () => {
