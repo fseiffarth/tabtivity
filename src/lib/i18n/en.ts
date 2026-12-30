@@ -15121,7 +15121,7 @@ export const enSource = {
   "lantern.threads.card.messages": "{count} messages",
   "lantern.threads.card.handoff": "Hand-off",
   "lantern.threads.card.last": "last {ago}",
-  "lantern.threads.card.latest": "Latest",
+  "lantern.threads.card.replyTo": "Reply to: {text}",
   "lantern.threads.card.message": "{from} → {to} · {ago}",
   "lantern.threads.card.handoffLine": "{to} took over from {from} · {ago}",
   "lantern.threads.card.hidden": "{tab} is scrolled out of view",

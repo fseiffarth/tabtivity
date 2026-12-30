@@ -127,7 +127,11 @@ Desktop (step B), each a branch inside an existing component:
   15 %) and sets `data-ln-thread-partner` on the partner lamps (a static
   ring). The rails' 5 px transparent `.ln-thread-hit` strokes are the
   overlay's only pointer target (they swallow clicks in that band) and open
-  `ThreadCard`, which uses the tab hover card's frame.
+  `ThreadCard`, which uses the tab hover card's frame but takes the pointer:
+  it lists every kept message of the pair and unfolds one on click. The card
+  survives the way from the rail into it (`CARD_GRACE_MS`), and with a card
+  open another rail takes over only when rested on (`CARD_SWITCH_MS`), since
+  the lanes below lie on that way.
 - The Quay is one ~30 px row on the header's surface (the header hands it its
   seam): each item a chip with its lamp, one line, the age and one action
   (`quay.ts` `quayPrimary`); the line opens the whole card as a

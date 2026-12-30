@@ -15026,7 +15026,7 @@ export const dict: Dict = {
   "lantern.threads.card.messages": "{count} mensajes",
   "lantern.threads.card.handoff": "Traspaso",
   "lantern.threads.card.last": "último {ago}",
-  "lantern.threads.card.latest": "Lo último",
+  "lantern.threads.card.replyTo": "Respuesta a: {text}",
   "lantern.threads.card.message": "{from} → {to} · {ago}",
   "lantern.threads.card.handoffLine": "{to} tomó el relevo de {from} · {ago}",
   "lantern.threads.card.hidden": "{tab} está fuera de la vista",

@@ -12,10 +12,12 @@ vi.mock("@tauri-apps/api/webview", () => ({ getCurrentWebview: () => ({ setZoom:
 vi.mock("../../components/cockpit/CockpitRoster", () => ({ jumpToRow: vi.fn() }));
 vi.mock("../../lib/terminal/terminalInput", async () => (await import("../helpers/terminalInputMock")).withAppInput({ writePtyInput: vi.fn(async () => {}) }));
 
+import { invoke } from "@tauri-apps/api/core";
 import { jumpToRow } from "../../components/cockpit/CockpitRoster";
 import { writePtyInput } from "../../lib/terminal/terminalInput";
 import { LanternQuay } from "../../components/lantern/LanternQuay";
 import { LanternThreads, messageThreads } from "../../components/lantern/LanternThreads";
+import { threadCardPlace } from "../../components/lantern/ThreadCard";
 import { lastSenderTo } from "../../components/lantern/LanternQuay";
 import { useLanternHandoffs } from "../../stores/lanternHandoffs";
 import { useBoxesStore } from "../../stores/boxes";
@@ -328,6 +330,78 @@ describe("Threads: edge stubs, focus and the hover card", () => {
     } finally {
       rect.mockRestore();
     }
+  });
+
+  it("lists every message of the pair in a card the pointer can enter, and unfolds the clicked one", async () => {
+    const tabs = [{ ...agent("a"), id: "A", label: "Deck" }, { ...agent("b"), id: "B", label: "Commit" }, { ...agent("c"), id: "C", label: "Docs" }];
+    useTabsStore.setState({ scope: "p1", tabsByScope: { p1: tabs } });
+    const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    const mail = [
+      { id: "m1", fromTab: "A", toTab: "B", sentAt: at(45), text: "first question", read: true },
+      { id: "m2", fromTab: "B", toTab: "A", sentAt: at(3), text: "second", read: true, replyTo: "m1" },
+      { id: "m3", fromTab: "A", toTab: "B", sentAt: at(1), text: "third", read: false },
+      { id: "m4", fromTab: "C", toTab: "B", sentAt: at(2), text: "other pair", read: false },
+    ];
+    vi.mocked(invoke).mockImplementation(async (cmd) => (cmd === "tabs_mcp_traffic" ? mail : []));
+    const rect = layout({ "p1:a": 10, "p1:b": 60, "p1:c": 110 });
+    try {
+      const { container } = await renderSettled(
+        <>
+          <div className="tab-strip">
+            {tabs.map((tab) => (
+              <TabLamp key={tab.key} scope="p1" tab={tab} />
+            ))}
+          </div>
+          <LanternThreads />
+        </>,
+      );
+      await waitFor(() => expect(container.querySelectorAll(".ln-thread")).toHaveLength(2));
+      // Newest pair first: A and B.
+      const [hit, otherHit] = container.querySelectorAll(".ln-thread-hit");
+      const card = () => document.querySelector(".ln-thread-card");
+      vi.useFakeTimers();
+      fireEvent.pointerEnter(hit, { clientX: 40 });
+      const rows = [...card()!.querySelectorAll("button")];
+      expect(rows.map((row) => row.querySelector(".tab-popup-prompt")?.textContent)).toEqual(["third", "second", "first question"]);
+
+      // On the way into the card the pointer crosses the other rail.
+      fireEvent.pointerLeave(hit);
+      fireEvent.pointerEnter(otherHit, { clientX: 40 });
+      fireEvent.pointerLeave(otherHit);
+      fireEvent.pointerEnter(card()!);
+      act(() => void vi.advanceTimersByTime(2_000));
+      expect(card()?.textContent).toContain("first question");
+
+      fireEvent.click(rows[1]);
+      expect(rows[1].getAttribute("aria-expanded")).toBe("true");
+      const detail = card()!.querySelector(".ln-thread-card-detail")!;
+      expect(detail.querySelector(".ln-thread-card-text")?.textContent).toBe("second");
+      expect(detail.textContent).toContain("Reply to: first question");
+      fireEvent.click(rows[1]);
+      expect(card()!.querySelector(".ln-thread-card-detail")).toBeNull();
+
+      fireEvent.pointerLeave(card()!);
+      act(() => void vi.advanceTimersByTime(2_000));
+      expect(card()).toBeNull();
+
+      // Rested on, the other rail does take over.
+      fireEvent.pointerEnter(hit, { clientX: 40 });
+      fireEvent.pointerLeave(hit);
+      fireEvent.pointerEnter(otherHit, { clientX: 40 });
+      act(() => void vi.advanceTimersByTime(2_000));
+      expect(card()?.textContent).toContain("other pair");
+    } finally {
+      vi.useRealTimers();
+      vi.mocked(invoke).mockImplementation(async () => []);
+      rect.mockRestore();
+    }
+  });
+
+  it("keeps the card in the window, on the side with room", () => {
+    const view = { width: 1000, height: 800 };
+    expect(threadCardPlace(20, 100, view)).toEqual({ left: 8, width: 380, top: 110, maxHeight: 480 });
+    expect(threadCardPlace(990, 700, view)).toEqual({ left: 612, width: 380, bottom: 110, maxHeight: 480 });
+    expect(threadCardPlace(150, 100, { width: 300, height: 300 })).toEqual({ left: 8, width: 284, top: 110, maxHeight: 182 });
   });
 });
 
