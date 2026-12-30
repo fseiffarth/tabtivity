@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 use openssh_sftp_client::Sftp;
 
+use crate::services::copy_progress::CopyMeter;
 use crate::services::home_io::HomeDir;
 use crate::services::home_io::HomeFile;
 use crate::services::remote_sync::join_remote;
@@ -38,7 +39,9 @@ pub struct Plan {
     /// Entries left out (links, special files, non-UTF-8 names, vanished ones).
     pub skipped: usize,
     entries: usize,
-    bytes: u64,
+    /// Regular files to copy, and their size, for a progress display.
+    pub files: u64,
+    pub bytes: u64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -65,6 +68,8 @@ fn plan_with(src: &Path, limits: Limits) -> Result<Plan, String> {
         walk(&root, "", 0, limits, &mut plan)?;
     } else if !meta.is_file() {
         return Err("the source is not a regular file or folder".to_string());
+    } else {
+        (plan.files, plan.bytes) = (1, meta.len());
     }
     Ok(plan)
 }
@@ -99,6 +104,7 @@ fn walk(dir: &HomeDir, rel: &str, depth: usize, limits: Limits, plan: &mut Plan)
             if plan.bytes > limits.bytes {
                 return Err("too large to copy: the copy is larger than the limit".to_string());
             }
+            plan.files += 1;
             plan.items.push(Item::File(path));
         } else {
             plan.skipped += 1;
@@ -181,6 +187,7 @@ pub async fn upload_on(
     dest_dir: &str,
     file_name: &str,
     replace: bool,
+    meter: &mut CopyMeter,
 ) -> Result<String, String> {
     // What the folder already holds, lstat-typed, so a link is replaced as a
     // link and never emptied through.
@@ -204,7 +211,7 @@ pub async fn upload_on(
             }
         }
     }
-    match send(sftp, src, plan, &dest).await {
+    match send(sftp, src, plan, &dest, meter).await {
         Ok(skipped) => {
             if skipped > 0 {
                 eprintln!("remote import: {skipped} item(s) not copied from the folder");
@@ -224,18 +231,25 @@ pub async fn upload_on(
 }
 
 /// Make the copy; returns how many entries were left out in all.
-async fn send(sftp: &Sftp, src: PathBuf, plan: &Plan, dest: &str) -> Result<usize, String> {
+async fn send(
+    sftp: &Sftp,
+    src: PathBuf,
+    plan: &Plan,
+    dest: &str,
+    meter: &mut CopyMeter,
+) -> Result<usize, String> {
     if !plan.is_dir {
         let file = open_blocking(src, None)
             .await?
             .ok_or_else(|| "the source is not available".to_string())?;
-        sftp::upload_open_file_on(sftp, file, dest, MAX_BYTES).await?;
+        sftp::upload_open_file_on(sftp, file, dest, MAX_BYTES, &mut |n| meter.bytes(n).map_err(|e| e.to_string())).await?;
         return Ok(0);
     }
     sftp::mkdir_on(sftp, dest).await?;
     let mut skipped = plan.skipped;
     let mut written: u64 = 0;
     for item in &plan.items {
+        meter.go_on().map_err(|e| e.to_string())?;
         match item {
             Item::Dir(rel) => sftp::mkdir_on(sftp, &join_remote(dest, rel)).await?,
             Item::File(rel) => {
@@ -244,7 +258,9 @@ async fn send(sftp: &Sftp, src: PathBuf, plan: &Plan, dest: &str) -> Result<usiz
                     continue;
                 };
                 let room = MAX_BYTES.saturating_sub(written);
-                written += sftp::upload_open_file_on(sftp, file, &join_remote(dest, rel), room).await?;
+                let to = join_remote(dest, rel);
+                written += sftp::upload_open_file_on(sftp, file, &to, room, &mut |n| meter.bytes(n).map_err(|e| e.to_string())).await?;
+                meter.file_done();
             }
         }
     }
@@ -282,6 +298,7 @@ mod tests {
         let plan = plan_source(&file).unwrap();
         assert!(!plan.is_dir);
         assert!(plan.items.is_empty());
+        assert_eq!((plan.files, plan.bytes), (1, 2));
         let mut read = String::new();
         std::io::Read::read_to_string(&mut open_source_file(&file, None).unwrap(), &mut read).unwrap();
         assert_eq!(read, "hi");
@@ -296,6 +313,7 @@ mod tests {
         let plan = plan_source(&src).unwrap();
         assert!(plan.is_dir);
         assert_eq!(names(&plan), vec![Item::Dir("sub".into()), Item::File("sub/x.txt".into())]);
+        assert_eq!((plan.files, plan.bytes), (1, 1));
         assert!(open_source_file(&src, Some("sub/x.txt")).is_some());
     }
 

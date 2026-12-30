@@ -1,3 +1,4 @@
+use super::import::check_inferred_drop;
 use super::*;
 use crate::schema::projects::{ProjectEntry, ProjectsList};
 use crate::test_util::init_repo;

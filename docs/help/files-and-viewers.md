@@ -61,7 +61,9 @@ To send a project file to Teams, mail, a browser upload or a file manager:
 - **Into another project.** The file panel's context menu **Send to project…**
   copies a file or folder of a local tree into a project and folder you choose. A remote-only
   project receives it over SFTP onto its host; a name already there gets a
-  number (`name (2)`) and nothing is overwritten.
+  number (`name (2)`) and nothing is overwritten. While it copies, a bar shows
+  how much is done. **Stop** ends the copy and removes what was copied so far; closing
+  the window does not stop it.
 - **On the phone**, every file you open (sent to the phone, project files,
   the files library) has **Share…**, which offers the phone's other apps.
 - Which external app opens a type you have no viewer for: **Settings →

@@ -699,6 +699,7 @@ pub fn run() {
             commands::fs::copy_path,
             commands::fs::move_path,
             commands::fs::import_external_file,
+            commands::fs::import_cancel,
             commands::fs::project_path_exists,
             commands::fs::extract_archive,
             commands::clipboard::clipboard_has_image,

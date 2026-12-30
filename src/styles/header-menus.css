@@ -1523,6 +1523,7 @@
 }
 
 .ollama-download-bar,
+.send-to-project-bar,
 .app-update-bar {
   height: 5px;
   border-radius: var(--radius-sm);
@@ -1531,6 +1532,7 @@
 }
 
 .ollama-download-bar-fill,
+.send-to-project-bar-fill,
 .app-update-bar-fill {
   height: 100%;
   background: var(--accent, var(--text-primary));
@@ -1538,6 +1540,7 @@
 }
 
 .ollama-download-bar-fill.indeterminate,
+.send-to-project-bar-fill.indeterminate,
 .app-update-bar-fill.indeterminate {
   width: 35%;
   border-radius: var(--radius-sm);
