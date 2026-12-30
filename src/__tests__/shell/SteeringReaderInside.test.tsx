@@ -197,7 +197,17 @@ describe("steering Inside a Reader view", () => {
     expect(typed.defaultPrevented).toBe(false);
   });
 
-  it("serves a terminal with no target as before: N and O are swallowed, S scrolls", () => {
+  it("reaches the target with PgUp / PgDn as a whole-screen ← / →", () => {
+    const { key, wheels } = inside(() => "pass");
+    stepInside();
+    key.mockClear();
+    press({ key: "PageUp" });
+    expect(key.mock.calls[0][0]).toBe("left");
+    expect(key.mock.calls[0][1].shiftKey).toBe(true);
+    expect(wheels).toEqual(Array(8).fill(-1));
+  });
+
+  it("serves a terminal with no target: N and O are swallowed, E scrolls", () => {
     const { term } = pane(false);
     stepInside();
     const count = useTabsStore.getState().tabs.length;
@@ -205,7 +215,7 @@ describe("steering Inside a Reader view", () => {
     press({ key: "o" });
     expect(useTabsStore.getState().tabs.length).toBe(count);
     expect(steering().level).toBe("scroll");
-    press({ key: "s" });
-    expect(term.scrollLines).toHaveBeenCalledWith(-20);
+    press({ key: "e" });
+    expect(term.scrollLines).toHaveBeenCalledWith(-6);
   });
 });

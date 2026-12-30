@@ -1,6 +1,6 @@
 /**
- * Steering's scroll level: D on the tabs steps into the active terminal, S/F
- * (←/→) scroll it the way its mouse wheel would (`lib/terminal/terminalScroll`),
+ * Steering's scroll level: D on the tabs steps into the active terminal, E/D
+ * (↑/↓) scroll it the way its mouse wheel would (`lib/terminal/terminalScroll`),
  * and leaving the level puts the terminal back at its live end.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -191,7 +191,7 @@ describe("steering scroll level", () => {
     return fake;
   }
 
-  it("D steps into the terminal, S/F scroll it, E climbs out back to live", () => {
+  it("D steps into the terminal, E/D scroll it, S steps out back to live", () => {
     const { wheels } = oneTerminalTab();
     render(<Harness />);
     press({ key: " ", shiftKey: true });
@@ -199,11 +199,14 @@ describe("steering scroll level", () => {
     press({ key: "d" });
     expect(steering().level).toBe("scroll");
 
-    press({ key: "s" });
-    expect(sum(wheels)).toBe(-4);
-    press({ key: "S", shiftKey: true });
-    expect(sum(wheels)).toBe(-12);
-    press({ key: "f" });
+    press({ key: "e" });
+    expect(sum(wheels)).toBe(-1);
+    press({ key: "E", shiftKey: true });
+    expect(sum(wheels)).toBe(-9);
+    press({ key: "PageUp" });
+    expect(sum(wheels)).toBe(-17);
+    press({ key: "PageDown" });
+    press({ key: "d" });
     expect(sum(wheels)).toBe(-8);
     // Anything else on this level is swallowed: no new tab from N.
     const tabCount = useTabsStore.getState().tabs.length;
@@ -211,24 +214,51 @@ describe("steering scroll level", () => {
     expect(useTabsStore.getState().tabs.length).toBe(tabCount);
     expect(steering().level).toBe("scroll");
 
-    press({ key: "e" });
+    press({ key: "s" });
     expect(steering().level).toBe("tabs");
     expect(sum(wheels)).toBe(0);
   });
 
-  it("D inside goes back to the live end and stays; Escape leaves live", () => {
+  it("PgUp on the tabs steps inside and scrolls a screen at once", () => {
+    const { wheels } = oneTerminalTab();
+    render(<Harness />);
+    press({ key: " ", shiftKey: true });
+    press({ key: "PageUp" });
+    expect(steering().level).toBe("scroll");
+    expect(sum(wheels)).toBe(-8);
+  });
+
+  it("a held S that stepped out does not run on through the tabs", async () => {
+    useTabsStore.getState().addTab({ label: "other", cmd: "claude", cwd: "/p", kind: "agent" });
+    oneTerminalTab();
+    render(<Harness />);
+    press({ key: " ", shiftKey: true });
+    press({ key: "d" });
+    const active = useTabsStore.getState().activeKey;
+    press({ key: "s" });
+    expect(steering().level).toBe("tabs");
+    // Past the paint that lets a held key repeat again.
+    await act(async () => { await new Promise((r) => window.setTimeout(r, 50)); });
+    press({ key: "s", repeat: true });
+    expect(useTabsStore.getState().activeKey).toBe(active);
+    press({ key: "s" });
+    expect(useTabsStore.getState().activeKey).not.toBe(active);
+  });
+
+  it("F inside goes back to the live end and stays; Escape leaves live", () => {
     const { wheels } = oneTerminalTab();
     render(<Harness />);
     press({ key: " ", shiftKey: true });
     press({ key: "ArrowDown" });
-    press({ key: "ArrowLeft" });
-    expect(sum(wheels)).toBe(-4);
-    press({ key: "ArrowDown" });
+    press({ key: "ArrowUp" });
+    press({ key: "ArrowUp" });
+    expect(sum(wheels)).toBe(-2);
+    press({ key: "ArrowRight" });
     expect(sum(wheels)).toBe(0);
     expect(steering().level).toBe("scroll");
 
-    press({ key: "ArrowLeft" });
-    expect(sum(wheels)).toBe(-4);
+    press({ key: "ArrowUp" });
+    expect(sum(wheels)).toBe(-1);
     press({ key: "Escape" });
     expect(steering().active).toBe(false);
     expect(sum(wheels)).toBe(0);
@@ -252,6 +282,8 @@ describe("steering scroll level", () => {
     };
     const labels = (s: SteeringLegendState) => steeringKeysFor(s).map((k) => k.labelKey);
     expect(labels(base)).not.toContain("steering.intoTerminal.label");
+    expect(labels(base)).not.toContain("steering.page.label");
+    expect(labels({ ...base, terminal: true })).toContain("steering.page.label");
     expect(labels({ ...base, terminal: true })).toContain("steering.intoTerminal.label");
     const inside = labels({ ...base, level: "scroll", terminal: true });
     expect(inside).toEqual(
@@ -368,6 +400,9 @@ describe("largestScroller", () => {
     scrollBoxBy(box, -0.5);
     expect(box.scrollTop).toBe(0);
     expect(scrollBoxBy(box, 0)).toBe(false);
+    // A short box still moves past the Chat's "at the end" margin.
+    scrollBoxBy(box, 0.01);
+    expect(box.scrollTop).toBe(48);
   });
 });
 
@@ -403,27 +438,26 @@ describe("steering scroll level in a document", () => {
     expect([editor.selectionStart, editor.selectionEnd]).toEqual([5, 9]);
   });
 
-  it("D steps into the document, S/F scroll it, D jumps to its end, E keeps the place", () => {
+  it("D steps into the document, E/D scroll it, F jumps to its end, S keeps the place", () => {
     const doc = oneDocumentTab();
     render(<Harness />);
     press({ key: " ", shiftKey: true });
     press({ key: "d" });
     expect(steering().level).toBe("scroll");
 
-    press({ key: "f" });
-    expect(doc.scrollTop).toBe(180);
-    press({ key: "F", shiftKey: true });
-    expect(doc.scrollTop).toBe(540);
-    press({ key: "s" });
-    expect(doc.scrollTop).toBe(360);
-    // A held D's repeats do not run on to the end.
-    press({ key: "d", repeat: true });
-    expect(doc.scrollTop).toBe(360);
     press({ key: "d" });
+    expect(doc.scrollTop).toBe(54);
+    press({ key: "D", shiftKey: true });
+    expect(doc.scrollTop).toBe(414);
+    press({ key: "e" });
+    expect(doc.scrollTop).toBe(360);
+    press({ key: "PageDown" });
+    expect(doc.scrollTop).toBe(720);
+    press({ key: "f" });
     expect(doc.scrollTop).toBe(4000);
 
     doc.scrollTop = 700;
-    press({ key: "e" });
+    press({ key: "s" });
     expect(steering().level).toBe("tabs");
     expect(doc.scrollTop).toBe(700);
   });

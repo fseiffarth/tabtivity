@@ -1,4 +1,5 @@
 import type { Terminal } from "@xterm/xterm";
+import { scrollBox } from "../shortcuts/documentScroll";
 import { terminalFor } from "./terminalRegistry";
 
 /**
@@ -71,9 +72,7 @@ export function scrollTerminal(ptyId: string, pages: number): boolean {
   if (!term || pages === 0) return false;
   const reader = readerList(term);
   if (reader) {
-    // A little under a whole screen, so a line read last stays in sight.
-    reader.scrollTop += Math.sign(pages) * Math.max(1, Math.round(reader.clientHeight * Math.abs(pages) * 0.9));
-    return true;
+    return scrollBox(reader, pages);
   }
   const lines = Math.sign(pages) * Math.max(1, Math.round(term.rows * Math.abs(pages)));
   if (term.modes.mouseTrackingMode !== "none") {

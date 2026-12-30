@@ -134,11 +134,15 @@ export function documentScroller(scope: string, tabKey: string): HTMLElement | n
   return pane ? scrollerBelow(pane) : null;
 }
 
+/** The least a scroll moves, however short the box: past the Chat's margin for
+ *  "still at the end" (24 px), or new output would pull a small step back. */
+export const MIN_SCROLL_PX = 48;
+
 /** Scroll `box` `pages` screens (negative = up). False for 0 pages. */
 export function scrollBox(box: HTMLElement, pages: number): boolean {
   if (pages === 0) return false;
   // A little under a whole screen, so a line read last stays in sight.
-  box.scrollTop += Math.sign(pages) * Math.max(1, Math.round(box.clientHeight * Math.abs(pages) * 0.9));
+  box.scrollTop += Math.sign(pages) * Math.max(MIN_SCROLL_PX, Math.round(box.clientHeight * Math.abs(pages) * 0.9));
   return true;
 }
 

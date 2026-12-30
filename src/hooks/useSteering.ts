@@ -111,7 +111,6 @@ import {
   cycleReaderView,
   queueMovesFor,
   readerComposerShown,
-  readerInsideFor,
   readerViewFor,
 } from "../lib/agents/readerSteering";
 import {
@@ -128,8 +127,9 @@ import {
   steeringConfirmButtonFor,
 } from "../lib/shortcuts/steeringConfirm";
 import { terminalFor } from "../lib/terminal/terminalRegistry";
-import { releaseTerminalScroll, scrollTerminal, scrollTerminalToLive } from "../lib/terminal/terminalScroll";
-import { documentScroller, focusDocumentEditor, focusDocumentEditorWhenReady, paneFor, scrollDocument, scrollDocumentToEnd } from "../lib/shortcuts/documentScroll";
+import { releaseTerminalScroll, scrollTerminalToLive } from "../lib/terminal/terminalScroll";
+import { documentScroller, focusDocumentEditor, focusDocumentEditorWhenReady, paneFor } from "../lib/shortcuts/documentScroll";
+import { repeatsLeave, steerInside } from "../lib/shortcuts/steeringScroll";
 import { isPrintChord, printViewerIn } from "./usePrintChord";
 import { chordMatches, isLoneModifier, resolveChord, type ShortcutMap } from "../lib/shortcuts/shortcuts";
 import { openQuickOpen, openTabSearch } from "../lib/shortcuts/paletteEvent";
@@ -1159,51 +1159,15 @@ export function useSteering({ surface, onTogglePanels, onSidePanel }: SteeringOp
         return;
       }
 
-      // Inside the active tab's terminal (its ↓): ←/→ scroll it half a screen
-      // back / forward (Shift: a whole one), ↓ back to its live end, ↑ out to
-      // the tabs — which takes it back to live too (the subscription at the
-      // bottom). Of the tab keys, only Work here and the prompt box act.
-      // A document tab (`documentScroll`) scrolls the same way, ↓ to its end
-      // (not on a held key's repeats — the ↓ that stepped in would run on to
-      // the end); it keeps its place when steering leaves.
+      // Inside the active tab (its ↓): the arrows scroll it (`steeringScroll`).
+      // Of the tab keys, only Work here, the prompt and the queue keys act.
       if (level === "scroll") {
         const pty = steeringActivePty();
-        const doc = pty ? null : steeringActiveTab();
-        // A Diffs / Files view shown in that tab's Reader answers first
-        // (`lib/agents/readerSteering`): it walks its own items, the rest of
-        // the keys fall through to the scroll below.
-        const inside = pty && action ? readerInsideFor(pty) : null;
-        if (inside && action) {
-          const result = inside.key(action, e);
-          if (result === "leave") {
-            steering.setLevel("tabs");
-            return;
-          }
-          if (result === "handled") return;
-        }
-        switch (action) {
-          case "left":
-          case "right": {
-            const pages = (action === "right" ? 1 : -1) * (e.shiftKey ? 1 : 0.5);
-            if (pty) scrollTerminal(pty, pages);
-            else if (doc) scrollDocument(doc.scope, doc.tab.key, pages);
-            return;
-          }
-          case "down":
-            if (pty) scrollTerminalToLive(pty);
-            else if (doc && !e.repeat) scrollDocumentToEnd(doc.scope, doc.tab.key);
-            return;
-          case "up":
-            steering.setLevel("tabs");
-            return;
-          case "work":
-          case "agentPrompt":
-          case "queueSend":
-          case "queuePull":
-            break;
-          default:
-            return;
-        }
+        const active = steeringActiveTab();
+        const doc = !pty && active ? { scope: active.scope, key: active.tab.key } : null;
+        const result = steerInside(action, e, { pty, doc });
+        if (result === "leave") steering.setLevel("tabs");
+        if (result !== "through") return;
       }
 
       // New tabs in the focused pane, the Ctrl+Shift+N / M / Ctrl+1–9 set
@@ -1249,6 +1213,13 @@ export function useSteering({ surface, onTogglePanels, onSidePanel }: SteeringOp
         case "down":
           if (walksPanes) steering.setLevel("tabs");
           else if (steeringActivePty() || steeringActiveDocument()) steering.setLevel("scroll");
+          return;
+        // Straight from the tabs: step inside and scroll with one press.
+        case "pageUp":
+        case "pageDown":
+          if (!steeringActivePty() && !steeringActiveDocument()) return;
+          steering.setLevel("scroll");
+          steerPanes(e, action, "scroll");
           return;
         case "left":
         case "right":
@@ -1920,6 +1891,7 @@ export function useSteering({ surface, onTogglePanels, onSidePanel }: SteeringOp
     }
 
     function steerKey(e: KeyboardEvent, landed: boolean) {
+      if (repeatsLeave(e)) return;
       const steering = useKeyboardSteeringStore.getState();
       // The key's meaning on this level, from the user's steering bindings.
       const context: SteeringKeyContext =
@@ -2020,7 +1992,7 @@ export function useSteering({ surface, onTogglePanels, onSidePanel }: SteeringOp
     }
 
     // A terminal steering scrolled goes back to its live end the moment
-    // steering is no longer inside it (↑, Space, a status jump, a blur…) —
+    // steering is no longer inside it (←, Space, a status jump, a blur…) —
     // scrolled up, tmux's copy mode would take the next keys typed into it.
     const unsubscribeScroll = useKeyboardSteeringStore.subscribe((s) => {
       if (!s.active || s.level !== "scroll") releaseTerminalScroll();

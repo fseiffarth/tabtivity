@@ -942,6 +942,7 @@ export const STEERING_CONTEXTS: { id: SteeringContext; labelKey: TranslationKey 
  *   intoTerminal — where ←/→ step tabs, and the active tab is a terminal
  *                ↓ can scroll (the scroll level)
  *   intoDocument — the same for a tab whose document scrolls
+ *   scrolls    — the active tab is a terminal or a document that scrolls
  *   inTerminal / inDocument — the scroll level is in a terminal / a document
  *                (inTerminal is also the Chat view; a shown Diffs / Files view
  *                is neither)
@@ -990,6 +991,7 @@ export type SteeringCondition =
   | "queue"
   | "intoTerminal"
   | "intoDocument"
+  | "scrolls"
   | "inTerminal"
   | "inDocument"
   | "readerViews"
@@ -1151,6 +1153,8 @@ function steeringConditionHolds(cond: SteeringCondition, s: SteeringLegendState)
       return !!s.terminal && readerPanelShown(s) && steeringConditionHolds("stepsTabs", s);
     case "intoDocument":
       return !s.terminal && !!s.document && steeringConditionHolds("stepsTabs", s);
+    case "scrolls":
+      return !!s.terminal || !!s.document;
     case "inTerminal":
       return !!s.terminal && !readerPanelShown(s);
     case "readerViews":
@@ -1260,13 +1264,14 @@ export const STEERING_KEYS: SteeringKeyDef[] = [
   { actions: ["queueSend"], labelKey: "steering.queueSend.label", descKey: "steering.queueSend.desc", levels: [...PANE_LEVELS, "scroll"], when: "queue", group: "agent" },
   { actions: ["queuePull"], labelKey: "steering.queuePull.label", descKey: "steering.queuePull.desc", levels: [...PANE_LEVELS, "scroll"], when: "queue", group: "agent" },
   { actions: ["exit", "work"], labelKey: "steering.work.label", descKey: "steering.work.desc", levels: [...PANE_LEVELS, "scroll"], group: "mode" },
+  { actions: ["pageUp", "pageDown"], pair: true, labelKey: "steering.page.label", descKey: "steering.page.desc", levels: [...PANE_LEVELS, "scroll"], when: "scrolls", group: "move" },
   // Inside a terminal or a document (its tab's ↓): Shift scrolls a whole screen.
-  { actions: ["left", "right"], pair: true, labelKey: "steering.scroll.label", descKey: "steering.scroll.desc", levels: ["scroll"], when: "inTerminal", group: "move" },
-  { actions: ["down"], labelKey: "steering.scrollLive.label", descKey: "steering.scrollLive.desc", levels: ["scroll"], when: "inTerminal", group: "move" },
-  { actions: ["up"], labelKey: "steering.scrollOut.label", descKey: "steering.scrollOut.desc", levels: ["scroll"], when: "inTerminal", group: "move" },
-  { actions: ["left", "right"], pair: true, labelKey: "steering.scrollDocument.label", descKey: "steering.scrollDocument.desc", levels: ["scroll"], when: "inDocument", group: "move" },
-  { actions: ["down"], labelKey: "steering.scrollEnd.label", descKey: "steering.scrollEnd.desc", levels: ["scroll"], when: "inDocument", group: "move" },
-  { actions: ["up"], labelKey: "steering.scrollOutDocument.label", descKey: "steering.scrollOutDocument.desc", levels: ["scroll"], when: "inDocument", group: "move" },
+  { actions: ["up", "down"], pair: true, labelKey: "steering.scroll.label", descKey: "steering.scroll.desc", levels: ["scroll"], when: "inTerminal", group: "move" },
+  { actions: ["right"], labelKey: "steering.scrollLive.label", descKey: "steering.scrollLive.desc", levels: ["scroll"], when: "inTerminal", group: "move" },
+  { actions: ["left"], labelKey: "steering.scrollOut.label", descKey: "steering.scrollOut.desc", levels: ["scroll"], when: "inTerminal", group: "move" },
+  { actions: ["up", "down"], pair: true, labelKey: "steering.scrollDocument.label", descKey: "steering.scrollDocument.desc", levels: ["scroll"], when: "inDocument", group: "move" },
+  { actions: ["right"], labelKey: "steering.scrollEnd.label", descKey: "steering.scrollEnd.desc", levels: ["scroll"], when: "inDocument", group: "move" },
+  { actions: ["left"], labelKey: "steering.scrollOutDocument.label", descKey: "steering.scrollOutDocument.desc", levels: ["scroll"], when: "inDocument", group: "move" },
   // Inside the Reader's Files view (`when: "inFiles"`, levels ["scroll"]); the
   // Files step fills this block.
   // -- inside Files: begin
