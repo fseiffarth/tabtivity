@@ -34,6 +34,7 @@ vi.mock("../../components/header/DevBuildIndicator", () => ({
 }));
 
 import { StatusCluster } from "../../components/header/StatusCluster";
+import { HEADER_GROUPS } from "../../lib/headerPins";
 import { useHeaderStatusStore } from "../../stores/headerStatus";
 import { usePowerStore } from "../../stores/power";
 import { useSettingsStore } from "../../stores/settings";
@@ -160,5 +161,24 @@ describe("StatusCluster", () => {
     expect(screen.getByTestId("machines")).toBeTruthy();
     setMachines(true);
     expect(machinesLife).toEqual({ mounts: 1, unmounts: 0 });
+  });
+
+  it("gives the right side a chevron of its own, for what is folded there", () => {
+    useSettingsStore.setState({
+      settings: {
+        header_pins: { vpn: false },
+        // VPN alone on the right: the apps, unmocked here, stand on the left.
+        header_order: ["apps:vpn", ...HEADER_GROUPS.apps.map((id) => `status:${id}`)],
+        machines_enabled: false,
+      } as never,
+    } as never);
+    render(<StatusCluster side="apps" />);
+    expect(folded("vpn")).toBe("true");
+    const toggle = screen.getByRole("button", { expanded: false, name: "Show the hidden icons" });
+    // Only what stands on this side speaks through its lamp and tooltip.
+    expect(toggle.getAttribute("title")).toContain("VPN failed");
+    expect(toggle.getAttribute("title")).not.toContain("Machines connecting");
+    fireEvent.click(toggle);
+    expect(updateSettings).toHaveBeenCalledWith({ header_apps_expanded: true });
   });
 });

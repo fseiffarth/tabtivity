@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import { HeaderSlot } from "../../components/header/HeaderSlot";
-import { headerPinDefaults, isHeaderPinned, toggleHeaderPin } from "../../lib/headerPins";
+import { headerPinDefaults, isHeaderPinned, orderedHeaderIds, toggleHeaderPin, type HeaderItemId } from "../../lib/headerPins";
 import { MOBILE_HOST_KEY } from "../../lib/brand";
 import type { Settings } from "../../types";
 import { useHeaderSlotsStore } from "../../stores/headerSlots";
@@ -17,13 +17,15 @@ const updateSettings = vi.fn(() => Promise.resolve());
 
 beforeEach(() => {
   localStorage.clear();
-  useHeaderSlotsStore.setState({ present: {}, drag: null, foldPeek: false });
+  useHeaderSlotsStore.setState({ present: {}, drag: null, foldPeek: null });
   useHeaderHoverMenuStore.setState({ openId: null, held: false });
   useSettingsStore.setState({ settings: {} as never, updateSettings } as never);
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  // A drag swallows the click right after it, until the next macrotask.
+  await new Promise((done) => setTimeout(done, 0));
   updateSettings.mockClear();
 });
 
@@ -94,7 +96,7 @@ describe("HeaderSlot", () => {
   it("right-click offers to fold a pinned item and saves the override", () => {
     render(<HeaderSlot id="mail"><i data-testid="mail" /></HeaderSlot>);
     fireEvent.contextMenu(screen.getByTestId("mail"));
-    fireEvent.click(screen.getByText("Hide behind the › chevron"));
+    fireEvent.click(screen.getByText("Hide behind the chevron"));
     expect(updateSettings).toHaveBeenCalledWith({ header_pins: { mail: false } });
   });
 
@@ -112,7 +114,7 @@ describe("HeaderSlot", () => {
       </HeaderSlot>,
     );
     fireEvent.contextMenu(screen.getByTestId("inner"));
-    expect(screen.queryByText("Hide behind the › chevron")).toBeNull();
+    expect(screen.queryByText("Hide behind the chevron")).toBeNull();
   });
 
   it("folds an icon dropped on the collapsed chevron, opening the folded icons on the way", () => {
@@ -120,7 +122,7 @@ describe("HeaderSlot", () => {
       <div>
         <HeaderSlot id="mail"><i data-testid="mail" /></HeaderSlot>
         <HeaderSlot id="calendar"><i /></HeaderSlot>
-        <div className="header-status-cluster">
+        <div data-header-side="status">
           <HeaderSlot id="battery"><i data-testid="battery" /></HeaderSlot>
           <button className="status-cluster-toggle" data-testid="toggle" />
         </div>
@@ -153,7 +155,7 @@ describe("HeaderSlot", () => {
     render(
       <div>
         <HeaderSlot id="settings"><i data-testid="gear" /></HeaderSlot>
-        <div className="header-status-cluster">
+        <div data-header-side="status">
           <button className="status-cluster-toggle" data-testid="toggle" />
         </div>
       </div>,
@@ -177,30 +179,90 @@ describe("HeaderSlot", () => {
     expect(useHeaderHoverMenuStore.getState().openId).toBe("vpn");
   });
 
-  it("never drops a readout into the apps run", () => {
-    useSettingsStore.setState({ settings: { header_pins: { battery: true } } as never } as never);
+  /** Both sides with their chevrons, laid out left to right as in the bar. */
+  function renderBar(left: HeaderItemId[], right: HeaderItemId[]) {
     render(
       <div>
-        <HeaderSlot id="mail"><i data-testid="mail" /></HeaderSlot>
-        <div className="header-status-cluster">
-          <HeaderSlot id="vpn"><i data-testid="vpn" /></HeaderSlot>
-          <HeaderSlot id="battery"><i data-testid="battery" /></HeaderSlot>
+        <div data-header-side="status" data-testid="status">
+          {left.map((id) => <HeaderSlot key={id} id={id}><i data-testid={id} /></HeaderSlot>)}
+          <button className="status-cluster-toggle" data-testid="toggle-status" />
+        </div>
+        <div data-header-side="apps" data-testid="apps">
+          <button className="status-cluster-toggle" data-testid="toggle-apps" />
+          {right.map((id) => <HeaderSlot key={id} id={id}><i data-testid={id} /></HeaderSlot>)}
         </div>
       </div>,
     );
-    const left: Record<string, number> = { mail: 0, vpn: 80, battery: 120 };
-    document.querySelectorAll<HTMLElement>("[data-header-slot]").forEach((el) => {
-      el.getBoundingClientRect = () => box(left[el.dataset.headerSlot!], 32);
-    });
-    expect(screen.getByTestId("battery").parentElement!.dataset.readout).toBe("true");
+    screen.getByTestId("status").getBoundingClientRect = () => box(0, 200);
+    screen.getByTestId("toggle-status").getBoundingClientRect = () => box(180, 20);
+    screen.getByTestId("apps").getBoundingClientRect = () => box(800, 200);
+    screen.getByTestId("toggle-apps").getBoundingClientRect = () => box(800, 20);
+    const place = (ids: HeaderItemId[], from: number) =>
+      ids.forEach((id, i) => {
+        const el = screen.getByTestId(id).parentElement!;
+        el.getBoundingClientRect = () => (el.dataset.folded === "true" ? box(0, 0) : box(from + i * 40, 32));
+      });
+    place(left, 0);
+    place(right, 830);
+  }
 
-    fireEvent.pointerDown(screen.getByTestId("battery").parentElement!, { button: 0, clientX: 130, clientY: 10 });
-    fireEvent.pointerMove(window, { clientX: 2, clientY: 10 });
-    fireEvent.pointerUp(window, { clientX: 2, clientY: 10 });
+  function drag(id: string, ...xs: number[]) {
+    fireEvent.pointerDown(screen.getByTestId(id).parentElement!, { button: 0, clientX: 500, clientY: 10 });
+    for (const x of xs) fireEvent.pointerMove(window, { clientX: x, clientY: 10 });
+    fireEvent.pointerUp(window, { clientX: xs[xs.length - 1], clientY: 10 });
+  }
 
-    const saved = (updateSettings.mock.calls[0] as unknown as [{ header_order: string[] }])[0].header_order;
-    expect(saved).not.toContain("apps:battery");
-    expect(saved.indexOf("battery")).toBeLessThan(saved.indexOf("vpn"));
+  it("drops a readout among the right side's icons", () => {
+    useSettingsStore.setState({ settings: { header_pins: { battery: true } } as never } as never);
+    renderBar(["vpn", "battery"], ["mail", "calendar"]);
+    drag("battery", 872);
+    const [saved] = updateSettings.mock.calls[0] as unknown as [{ header_order: string[]; header_pins?: unknown }];
+    expect(orderedHeaderIds("apps", saved.header_order).slice(0, 3)).toEqual(["mail", "battery", "calendar"]);
+    expect(saved.header_pins).toBeUndefined();
+  });
+
+  it("drops an icon on a side that shows nothing", () => {
+    renderBar([], ["mail", "calendar"]);
+    drag("mail", 60);
+    const [saved] = updateSettings.mock.calls[0] as unknown as [{ header_order: string[] }];
+    expect(orderedHeaderIds("status", saved.header_order)).toContain("mail");
+  });
+
+  it("hides an icon behind the right side's chevron, opening only that side", () => {
+    useSettingsStore.setState({ settings: { header_pins: { help: false } } as never } as never);
+    renderBar(["battery"], ["help", "mail"]);
+    fireEvent.pointerDown(screen.getByTestId("mail").parentElement!, { button: 0, clientX: 880, clientY: 10 });
+    fireEvent.pointerMove(window, { clientX: 810, clientY: 10 });
+    expect(screen.getByTestId("help").parentElement!.dataset.folded).toBe("false");
+    expect(screen.getByTestId("battery").parentElement!.dataset.folded).toBe("true");
+    fireEvent.pointerMove(window, { clientX: 811, clientY: 10 });
+    fireEvent.pointerUp(window, { clientX: 811, clientY: 10 });
+    const [saved] = updateSettings.mock.calls[0] as unknown as [{ header_order: string[]; header_pins: unknown }];
+    expect(saved.header_pins).toEqual({ help: false, mail: false });
+    const right = orderedHeaderIds("apps", saved.header_order);
+    expect(right.indexOf("mail")).toBe(right.indexOf("help") - 1);
+  });
+
+  it("follows its own side's chevron", () => {
+    useSettingsStore.setState({
+      settings: { header_pins: { mail: false }, header_apps_expanded: true } as never,
+    } as never);
+    renderBar(["battery"], ["mail"]);
+    expect(screen.getByTestId("mail").parentElement!.dataset.folded).toBe("false");
+    expect(screen.getByTestId("battery").parentElement!.dataset.folded).toBe("true");
+  });
+
+  it("right-click moves an icon to the other side and back", () => {
+    render(<HeaderSlot id="mail"><i data-testid="mail" /></HeaderSlot>);
+    fireEvent.contextMenu(screen.getByTestId("mail"));
+    fireEvent.click(screen.getByText("Move to the left side"));
+    const [saved] = updateSettings.mock.calls[0] as unknown as [{ header_order: string[] }];
+    expect(orderedHeaderIds("status", saved.header_order).pop()).toBe("mail");
+    act(() => useSettingsStore.setState({ settings: saved as never } as never));
+    fireEvent.contextMenu(screen.getByTestId("mail"));
+    fireEvent.click(screen.getByText("Move to the right side"));
+    const [back] = updateSettings.mock.calls[1] as unknown as [{ header_order: string[] }];
+    expect(orderedHeaderIds("apps", back.header_order)[0]).toBe("mail");
   });
 
   it("reports whether it holds anything", async () => {

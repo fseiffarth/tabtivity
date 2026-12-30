@@ -137,10 +137,11 @@ export interface Settings {
   /** Server mode only (hosted plan §6.7): the features this user switched off
    * for themselves (`"mail"`, `"calendar"`, `"todo"`). Ignored on the desktop. */
   disabled_features?: string[];
-  /** Is the header's machine-state cluster (connection, battery, Mobile, VPN,
-   * Machines, CPU/RAM/GPU) expanded into the bar? Unset means collapsed to a
-   * single summary lamp; anything non-nominal shows itself regardless. */
+  /** Are the folded icons of the status bar's left side shown? Unset means they
+   * stay behind that side's chevron. */
   header_status_expanded?: boolean;
+  /** The same for the right side. */
+  header_apps_expanded?: boolean;
   /** Keep the top bar in the layout in the window's fullscreen mode instead of
    * auto-hiding it at the screen edge. Unset means auto-hide. */
   header_fullscreen_pinned?: boolean;
@@ -152,7 +153,8 @@ export interface Settings {
    * dimmed phone icon folds like any readout (`lib/headerPins`). */
   mobile_setup_seen?: boolean;
   /** Top-bar item ids in the order the user dragged them (`lib/headerPins`).
-   * An id that is absent keeps its built-in place after the listed ones. */
+   * An id that is absent keeps its built-in place after the listed ones; a
+   * `status:` (left) or `apps:` (right) prefix names the side it was moved to. */
   header_order?: string[];
   /** Project ids kept off the "All projects" strip (`lib/projects/barHidden`).
    *  Still open, still in their boxes' slices and in search. */

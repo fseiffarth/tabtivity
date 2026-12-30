@@ -2375,9 +2375,9 @@ export function SettingsDialog({
                   </>
                 }
                 title={t("statusCluster.settingHelp")}
-                checked={!(settings?.header_status_expanded ?? false)}
+                checked={!settings?.header_status_expanded && !settings?.header_apps_expanded}
                 onChange={(e) =>
-                  void updateSettings({ header_status_expanded: !e.target.checked })
+                  void updateSettings({ header_status_expanded: !e.target.checked, header_apps_expanded: !e.target.checked })
                 }
               />
               <p className="settings-help">{t("statusCluster.settingHelp")}</p>

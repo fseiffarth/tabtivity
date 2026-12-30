@@ -27,8 +27,10 @@ is the shortest path from a fresh install to a working agent tab.
   grey when it is only news, in the accent colour when something waits on you
   (fresh mail, an overdue to-do, an agent asking) and red only for a real alert
   (a mail check that failed); on a narrow window the counts become dots. Their
-  menus open upward. Right-click an icon to pin it or fold it behind the ›
-  chevron, or drag it sideways to reorder it. The status bar stays put in
+  menus open upward. Every icon can stand on either side: drag it where you
+  want it, or right-click it to move it to the other side, hide it or always
+  show it. Each side has its own chevron that shows and hides the icons hidden
+  there; dropping an icon on a chevron hides it. The status bar stays put in
   fullscreen, where the header slides away.
 - **Center** — the active project's tabs: agents, shells, file viewers. Drag a
   tab onto a pane edge to split the view.

@@ -11,6 +11,7 @@ import { AgentsButton } from "./AgentsButton";
 import { AssistantButton } from "./AssistantButton";
 import { AlertsToggle } from "./AlertsToggle";
 import { MobileIndicator } from "./MobileIndicator";
+import { BatteryReadout, ConnReadout } from "./MachineReadouts";
 import { VpnIndicator } from "./VpnIndicator";
 import { AppResourceDisplay } from "./AppResourceDisplay";
 import { DevBuildIndicator } from "./DevBuildIndicator";
@@ -38,12 +39,10 @@ function MachinesSlot() {
   ) : null;
 }
 
-/** Every self-contained top-bar item by id: the global apps and menus, and the
- *  status menus (alerts, Mobile, VPN, Machines, CPU/RAM/GPU, dev build), which
- *  the user may drag into the apps run. `HeaderBar` draws whatever is pinned in
- *  that run from here; `StatusCluster` draws the rest, overriding the members
- *  that need its own state (connection, battery, the folded resource meter).
- *  An id missing here draws NOTHING where `HeaderBar` places it. */
+/** Every status-bar item by id: the global apps and menus, and the machine's
+ *  readouts and menus. `StatusCluster` draws both sides of the bar from here, so
+ *  any item can stand on either (it hands CPU/RAM/GPU its folded state itself).
+ *  An id missing here draws NOTHING. */
 export const APP_ICONS: Partial<Record<HeaderItemId, ReactNode>> = {
   mail: <MailIndicator />,
   calendar: <CalendarIndicator />,
@@ -56,6 +55,8 @@ export const APP_ICONS: Partial<Record<HeaderItemId, ReactNode>> = {
   help: <HelpAgentButton />,
   settings: <SettingsMenu />,
   alerts: <AlertsToggle />,
+  conn: <ConnReadout />,
+  battery: <BatteryReadout />,
   mobile: <MobileIndicator />,
   vpn: <VpnIndicator />,
   machines: <MachinesSlot />,
