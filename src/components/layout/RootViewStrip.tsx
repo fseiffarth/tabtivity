@@ -19,8 +19,8 @@ import { viewTabHandlers } from "./viewBarSlots";
 /**
  * The Root tab's lamp: one scope's activity (root's) rolled into the tab's own
  * state classes, so it is the tab strip's ring and `?` / ▶ mark and inherits
- * its rules (a static dotted ring; the ▶ breathing stops under
- * `[data-software-paint]`). It reads the activity store and root's tab list
+ * its rules (a static dotted ring, and a fixed cell for the mark, so a
+ * command starting or ending never shifts the strip). It reads the activity store and root's tab list
  * only, so it costs nothing while another view is shown, and it lives in its
  * own component so a busy terminal re-renders this tab and not the window.
  */
@@ -102,7 +102,7 @@ export function RootViewStrip({ view, band }: { view: RootOverlayView; band: Fra
         viewTab(
           "root",
           <>
-            <TabStatusMark stateClass={stateClass} />
+            <TabStatusMark stateClass={stateClass} slots={1} />
             <span className="root-view-star"><ViewIcon view="root" className="" /></span>
             <span className="tab-label">{t(VIEW_LABEL.root)}</span>
             {lamp.asking > 0 && (
