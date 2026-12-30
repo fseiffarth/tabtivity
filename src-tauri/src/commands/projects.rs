@@ -752,6 +752,15 @@ pub(crate) fn entry_is_vm(entry: &ProjectEntry) -> bool {
     entry.extra.get("vm").is_some_and(|v| !v.is_null())
 }
 
+/// [`fs_watch::yield_below`](crate::commands::fs_watch::yield_below) for the
+/// folders of a project about to be renamed, moved or archived.
+pub(crate) fn yield_project_folders(ctx: &Ctx, project_id: &str) -> Vec<crate::commands::fs_watch::Yielded> {
+    let Ok(entry) = crate::services::remote::project_entry(project_id) else { return Vec::new() };
+    let mirror = entry_is_remote(&entry).then(|| crate::services::remote_sync::mirror_dir(project_id));
+    let folders = entry_directory(&entry).map(PathBuf::from).into_iter().chain(mirror);
+    folders.filter_map(|f| crate::commands::fs_watch::yield_below(ctx, &f)).collect()
+}
+
 /// Move a directory tree from `src` to `dst`, creating `dst`'s parent. Tries a
 /// fast `rename` first and falls back to recursive copy + remove in exactly two
 /// cases: a cross-filesystem move, and a `dst` that already exists. The second is
@@ -773,7 +782,7 @@ fn move_tree_with(src: &Path, dst: &Path, limits: CopyLimits) -> Result<(), Stri
     if let Some(parent) = dst.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    match fs::rename(src, dst) {
+    match crate::paths::rename_settled(src, dst) {
         Ok(()) => return Ok(()),
         Err(e) if crate::paths::is_cross_device(&e) || dst.exists() => {}
         Err(e) => return Err(format!("could not move {}: {e}", src.display())),
@@ -1128,7 +1137,8 @@ fn purge_project_time(project_id: &str) -> Result<(), String> {
 /// is a caller-supplied ISO timestamp (the frontend stamps it). The remote host
 /// tree is never touched — only local folders move.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn archive_project(project_id: String, archived_at: String) -> Result<(), String> {
+pub async fn archive_project(project_id: String, archived_at: String, ctx: Ctx) -> Result<(), String> {
+    let _yielded = yield_project_folders(&ctx, &project_id);
     app_core::rt::try_blocking("project", move || archive_project_blocking(project_id, archived_at)).await
 }
 
@@ -1843,7 +1853,7 @@ fn plan_project_dir_rename_blocking(
 /// to remove the old folder after a whole copy is logged, not undone — the new
 /// folder is the project from then on, and nothing is lost.
 fn rename_dir_no_replace(old: &Path, new: &Path) -> Result<(), String> {
-    rename_dir_no_replace_with(old, new, |a, b| fs::rename(a, b))
+    rename_dir_no_replace_with(old, new, crate::paths::rename_settled)
 }
 
 fn rename_dir_no_replace_with(
@@ -1903,7 +1913,9 @@ pub async fn rename_project_dir(
     project_id: String,
     leaf: String,
     parent_dir: Option<String>,
+    ctx: Ctx,
 ) -> Result<ProjectEntry, String> {
+    let _yielded = yield_project_folders(&ctx, &project_id);
     app_core::rt::try_blocking("project", move || {
         rename_project_dir_blocking(&project_id, &leaf, parent_dir.as_deref())
     })
@@ -3493,7 +3505,9 @@ pub async fn move_remote_mirror(
     project_id: String,
     name: String,
     parent_dir: String,
+    ctx: Ctx,
 ) -> Result<String, String> {
+    let _yielded = yield_project_folders(&ctx, &project_id);
     app_core::rt::try_blocking("project", move || move_remote_mirror_blocking(project_id, name, parent_dir)).await
 }
 
@@ -3531,7 +3545,7 @@ pub fn move_remote_mirror_blocking(
     let old = crate::services::remote_sync::mirror_dir(&project_id);
     if old.exists() && old != new_root {
         // `new_root` is a free name; a cross-drive move keeps `.git`.
-        move_fresh_tree(&old, &new_root, "the mirror", |a, b| fs::rename(a, b))?;
+        move_fresh_tree(&old, &new_root, "the mirror", crate::paths::rename_settled)?;
     } else {
         fs::create_dir_all(&new_root).map_err(|e| e.to_string())?;
     }
@@ -4983,7 +4997,7 @@ pub fn import_project_blocking(mut req: ImportProjectRequest) -> Result<ProjectE
                 // `dest` was checked absent above. A cross-drive move keeps the
                 // folder's `.git` (the duplicate-style copy used to drop it and
                 // then delete the source).
-                move_fresh_tree(&source, &dest, "the folder", |a, b| fs::rename(a, b))?;
+                move_fresh_tree(&source, &dest, "the folder", crate::paths::rename_settled)?;
             }
             dest
         }

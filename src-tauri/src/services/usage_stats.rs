@@ -324,6 +324,11 @@ pub fn watch_root_for(project_id: &str) -> Option<PathBuf> {
 /// so one list governs every scan rather than the size walk and the churn
 /// watcher each having their own notion of "skip this".
 ///
+/// On Windows a watch is an open handle on its folder, and Windows refuses to
+/// rename or move a folder while anything below it is open. There the root alone
+/// is watched, recursively (one handle, not one per folder), and the callback
+/// drops what this walk would have skipped ([`is_excluded`]).
+///
 /// Breadth-first and capped at [`MAX_WATCHED_DIRS`]: past the cap the deepest
 /// folders go unwatched, which costs a usage counter some churn and never a
 /// multi-second attach.
@@ -332,6 +337,10 @@ fn watch_pruned(
     root: &Path,
     excluded: &std::collections::HashSet<String>,
 ) {
+    if cfg!(windows) {
+        let _ = watcher.watch(root, RecursiveMode::Recursive);
+        return;
+    }
     // (dir, project-relative path) — the rel is what the exclusion list speaks.
     let mut queue = std::collections::VecDeque::from([(root.to_path_buf(), String::new())]);
     let mut watched = 0usize;
@@ -371,6 +380,21 @@ fn watch_pruned(
             queue.push_back((entry.path(), child_rel));
         }
     }
+}
+
+/// Whether `path` lies in one of the `excluded` folders (relative to `root`,
+/// `/`-separated).
+fn is_excluded(root: &Path, path: &Path, excluded: &std::collections::HashSet<String>) -> bool {
+    let Ok(rel) = path.strip_prefix(root) else { return false };
+    let mut at = String::new();
+    !excluded.is_empty()
+        && rel.components().any(|part| {
+            if !at.is_empty() {
+                at.push('/');
+            }
+            at.push_str(&part.as_os_str().to_string_lossy());
+            excluded.contains(&at)
+        })
 }
 
 /// The most directories one project's churn watch covers. Each is an inotify
@@ -453,6 +477,10 @@ pub fn watch_wanted(state: &UsageWatchState) -> Result<(), String> {
         }
     }
 
+    let mut excluded = user_excluded_dirs(project_id);
+    excluded.extend(git_ignored_dirs(&canonical));
+    let (watched_root, skipped) = (canonical.clone(), excluded.clone());
+
     let owner = project_id.to_string();
     let state_for_cb = state.clone();
     let mut debouncer = Debouncer::default();
@@ -464,6 +492,9 @@ pub fn watch_wanted(state: &UsageWatchState) -> Result<(), String> {
             let Some(key) = classify_fs_event(&event.kind, path) else {
                 continue;
             };
+            if is_excluded(&watched_root, path, &skipped) {
+                continue;
+            }
             let key = debouncer.settle(&event.kind, path, key);
             if debouncer.should_count(path, key, now) {
                 state_for_cb.bump(&owner, key);
@@ -473,8 +504,6 @@ pub fn watch_wanted(state: &UsageWatchState) -> Result<(), String> {
     })
     .map_err(|e| e.to_string())?;
 
-    let mut excluded = user_excluded_dirs(project_id);
-    excluded.extend(git_ignored_dirs(&canonical));
     watch_pruned(&mut watcher, &canonical, &excluded);
 
     // Replacing the stored watcher drops the previous one, unwatching it.
@@ -786,6 +815,30 @@ mod tests {
     }
 
     // ── pending accumulator ────────────────────────────────────────────────
+
+    #[test]
+    fn events_below_an_excluded_folder_are_dropped() {
+        let root = PathBuf::from("project");
+        let excluded = ["out/big".to_string()].into_iter().collect();
+        let at = |parts: &[&str]| parts.iter().fold(root.clone(), |p, part| p.join(part));
+        assert!(is_excluded(&root, &at(&["out", "big", "a.bin"]), &excluded));
+        assert!(is_excluded(&root, &at(&["out", "big"]), &excluded));
+        assert!(!is_excluded(&root, &at(&["out", "bigger", "a.bin"]), &excluded));
+        assert!(!is_excluded(&root, &at(&["src", "main.rs"]), &excluded));
+    }
+
+    /// Windows refuses to rename a folder while anything below it is open, and a
+    /// watch is an open handle: the churn watch must hold none inside the tree.
+    #[test]
+    fn a_watched_folder_with_subfolders_can_still_be_renamed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        std::fs::create_dir_all(root.join("game").join("stl").join("tiles")).unwrap();
+        let mut watcher = recommended_watcher(|_: notify::Result<notify::Event>| {}).unwrap();
+        watch_pruned(&mut watcher, &root, &Default::default());
+        crate::commands::fs::rename_path_local(&root.to_string_lossy(), "game", "renamed").unwrap();
+        assert!(root.join("renamed").join("stl").join("tiles").is_dir());
+    }
 
     #[test]
     fn bump_accumulates_and_drain_empties() {

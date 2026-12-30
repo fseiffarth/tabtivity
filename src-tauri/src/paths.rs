@@ -289,6 +289,22 @@ pub fn is_cross_device(e: &std::io::Error) -> bool {
     }
 }
 
+/// `fs::rename` for a file or folder the user picked. On Windows a rename fails
+/// while another program (antivirus, the indexer, a git status) has something in
+/// it open, usually for a moment: retried for up to 1.5 s, then the error stands.
+pub fn rename_settled(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut attempt = 0;
+    loop {
+        match std::fs::rename(from, to) {
+            Err(e) if attempt < 5 && crate::storage::is_transient_sharing_error(&e) => {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(100 * attempt));
+            }
+            done => return done,
+        }
+    }
+}
+
 /// Standard directories macOS package managers (Homebrew, MacTeX) install CLI
 /// tools into but which a Finder/Dock-launched GUI app's inherited PATH omits —
 /// so a tool can be installed yet unreachable by bare name. The macOS analogue of

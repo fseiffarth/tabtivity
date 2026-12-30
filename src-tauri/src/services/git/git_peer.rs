@@ -4427,14 +4427,18 @@ fn ensure_git_watcher(
         return;
     }
     let tx = tx.clone();
+    // Windows cannot rename or move the mirror while a handle inside it is open:
+    // there the mirror itself is watched, and only its `.git` events count.
+    let root = if cfg!(windows) { gitdir.parent().unwrap_or(gitdir) } else { gitdir };
+    let git = gitdir.to_path_buf();
     let Ok(mut watcher) = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-        if res.is_ok() {
+        if res.is_ok_and(|ev| !cfg!(windows) || ev.paths.is_empty() || ev.paths.iter().any(|p| p.starts_with(&git))) {
             let _ = tx.send(());
         }
     }) else {
         return;
     };
-    if watcher.watch(gitdir, RecursiveMode::Recursive).is_ok() {
+    if watcher.watch(root, RecursiveMode::Recursive).is_ok() {
         *slot = Some(watcher);
     }
 }

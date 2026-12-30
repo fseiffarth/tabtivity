@@ -336,7 +336,7 @@ enum Landing {
 /// Whether a failed rename is the short-lived Windows sharing conflict: access
 /// denied, a sharing violation or a lock violation. Never true elsewhere, where
 /// `PermissionDenied` is a real permission problem a retry cannot fix.
-fn is_transient_sharing_error(e: &std::io::Error) -> bool {
+pub(crate) fn is_transient_sharing_error(e: &std::io::Error) -> bool {
     cfg!(windows)
         && (e.kind() == std::io::ErrorKind::PermissionDenied
             || matches!(e.raw_os_error(), Some(5 | 32 | 33)))

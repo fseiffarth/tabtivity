@@ -1012,6 +1012,7 @@ pub async fn rename_path(
         };
         return remote_rename(pool, &target, &from, &to).await;
     }
+    let _yielded = super::fs_watch::yield_below(&ctx, &Path::new(&project_dir).join(&old_rel));
     app_core::rt::try_blocking("fs", move || rename_path_local(&project_dir, &old_rel, &new_name)).await
 }
 
@@ -1029,7 +1030,7 @@ pub fn rename_path_local(project_dir: &str, old_rel: &str, new_name: &str) -> Re
     let new_c = canonical_or_new(&new)?;
     enforce_confinement(&root, &new_c)?;
 
-    fs::rename(&old, &new).map_err(|e| e.to_string())
+    crate::paths::rename_settled(&old, &new).map_err(|e| e.to_string())
 }
 
 /// Delete a file — never a directory (safety: use trash or explicit confirm for dirs).
@@ -1301,7 +1302,9 @@ pub async fn move_path(
     src_rel: String,
     dest_project_dir: String,
     dest_rel: String,
+    ctx: Ctx,
 ) -> Result<(), String> {
+    let _yielded = super::fs_watch::yield_below(&ctx, &Path::new(&src_project_dir).join(&src_rel));
     app_core::rt::try_blocking("fs", move || move_path_blocking(src_project_dir, src_rel, dest_project_dir, dest_rel))
         .await
 }
@@ -1316,7 +1319,7 @@ pub fn move_path_blocking(
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    match fs::rename(&src, &dest) {
+    match crate::paths::rename_settled(&src, &dest) {
         Ok(()) => return Ok(()),
         // Only a cross-device rename is answered with copy-then-delete. A file
         // held open (Windows), a permission refusal or a protected folder would
