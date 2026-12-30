@@ -105,6 +105,7 @@ pub(super) async fn terminal(
     // A Tabby chat on Claude: its inbox pictures go in as pastes of the file.
     let pictures = tab_project.public.kind == ScopeKind::Assistant
         && crate::services::assistant::AssistantCli::cmd_takes_pasted_pictures(&tab.cmd);
+    let claude = ai && tab.cmd.to_ascii_lowercase().contains("claude");
     let tmux = tab.tmux_name.clone();
     let viewer = pty_bridge::Viewer {
         device_id: phone.device_id().to_string(),
@@ -154,6 +155,7 @@ pub(super) async fn terminal(
                 catalog,
                 ai,
                 pictures,
+                claude,
                 move |interrupt| {
                     mark_tab_input(&input_socket, input_project.clone(), input_tmux.clone(), interrupt);
                 },

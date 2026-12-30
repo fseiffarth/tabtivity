@@ -4,6 +4,13 @@
 
 use super::Key;
 
+/// Enter as a key code of its own (`ENTER_KEY_CODE` in
+/// `shared/agentComposer.ts`): Claude Code reads words and a CR that reach it
+/// in one read as a paste, the CR a line break, and the prompt stays in its
+/// box. Only for a Claude on the Windows session host: tmux reads the sequence
+/// itself.
+pub const ENTER_KEY_CODE: &[u8] = b"\x1b[13u";
+
 /// The bytes for `keys`, in order; `Err` names a key this table lacks.
 pub fn key_bytes(keys: &[Key]) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();

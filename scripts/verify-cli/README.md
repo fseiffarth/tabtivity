@@ -69,7 +69,10 @@ gives its usage.
   `chat_send.py <label> <bin> [case…]` types prompts
   with the Chat's and the phone's exact writes (`agentInputWrites` and its
   pacing) — fresh, idle, two-line, long, while busy — and reads
-  `UserPromptSubmit` for whether each Enter submitted. `model.py <label> <bin>
+  `UserPromptSubmit` for whether each Enter submitted. `conpty_send.py <port>
+  <claude.exe> <label> [stall] [cr|key] [case…]` is its Windows twin (a
+  pseudoconsole, the stub, no login): with Claude stalled while the writes go
+  in, whether the Enter still submits. `model.py <label> <bin>
   [expand]` walks the `/model` picker at 120×40 and 80×24 with arrows and
   Esc only (no turn); `expand` opens the folded `More models` row first. These need the login
   and make small paid haiku turns. `login.sh <label> <bin>` needs none: it

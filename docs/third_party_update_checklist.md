@@ -1283,6 +1283,15 @@ permission modes (add to `is_permission_mode` *and* `agentModes.ts`), session
 directory moves, `--remote-control` becoming default or removed, new model
 aliases, and anything about where or how credentials are stored.
 
+- The Chat's Enter on Windows (2.1.352, 2026-12-30, `claude/conpty_send.py`): a
+  Claude that reads the words and the CR in one read (stalled for longer than
+  the 200 ms submit gap) takes the CR as a line break, and a prompt of some 80
+  characters or more stays in its box. The app submits there with `CSI 13 u`
+  (`ENTER_KEY_CODE`), which submitted every case, dialogs and the `/model`
+  picker included. A prompt ending in `\` or `:word` keeps the Enter either way,
+  so it gets a trailing space, which Claude trims. Codex 0.180.0 and Antigravity
+  1.6.0 submitted under the same stall. Not run: tmux panes, OpenCode, Copilot.
+
 ### 1.2 Codex
 
 Account usage (`src-core/src/services/agent_usage.rs`, `commands/agents.rs`):

@@ -14,6 +14,7 @@ import { writePtyInput } from "../../lib/terminal/terminalInput";
 import { agentLabelOfCmd, dialogOnScreen } from "../../lib/agents/dialogOnScreen";
 import { noteDraftInput, noteInput } from "../../lib/agents/promptCount";
 import { noteInputFrom } from "../../lib/agents/inputFrom";
+import { agentEnterKey } from "../../../shared/agentComposer";
 import { registerScheduledAgentInput } from "../../lib/agents/scheduledAgentInput";
 import { watchTypedLanding } from "../../lib/agents/typedLanded";
 import { wakePhoneHolds } from "../../lib/agents/phoneHolds";
@@ -85,6 +86,7 @@ export function createScheduledInput(life: TerminalLife, { id, cmd, inputTargetI
   scheduledSettleTimer: MutableRefObject<ReturnType<typeof setTimeout> | null>;
 }) {
   const takesPrompts = !attachOnly || isDetachedWindow();
+  const enterKey = agentEnterKey(cmd, IS_HOST_WINDOWS && !sandbox && !onRemoteHost());
   let settledOnce = settled;
   // A hook turn begun before this lifecycle is an earlier CLI's (a relaunch
   // keeps the PTY id and the activity store's turn).
@@ -165,6 +167,7 @@ export function createScheduledInput(life: TerminalLife, { id, cmd, inputTargetI
         // pasted into Claude Code arrives as `<pasted_content>` rather than
         // as the question (`bracketsAgentMessage`).
         agent: cmd,
+        enterKey,
         recordAuthorizedInput: () => {
           noteUserInput(id);
           countSubmit();
@@ -232,6 +235,7 @@ export function createScheduledInput(life: TerminalLife, { id, cmd, inputTargetI
             started: () => settledOnce || (agentDeliveryTurn(id)?.startedAt ?? 0) >= lifecycleAt || (ready && quiet()),
             bracketedPaste: () => bracketed,
             agent: cmd,
+            enterKey,
             recordAuthorizedInput: () => {
               noteUserInput(id);
               countSubmit();

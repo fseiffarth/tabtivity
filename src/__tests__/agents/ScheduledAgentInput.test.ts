@@ -5,7 +5,7 @@ vi.mock("../../lib/terminal/terminalInput", async () => (await import("../helper
 }));
 
 import { leavePtyCopyMode, writePtyInput } from "../../lib/terminal/terminalInput";
-import { openCodeBoxReset } from "../../../shared/agentComposer";
+import { agentEnterKey, agentInputWrites, openCodeBoxReset } from "../../../shared/agentComposer";
 import {
   SessionPickerOpenError,
   _clearScheduledAgentInputsForTest,
@@ -42,6 +42,28 @@ describe("scheduled agent input", () => {
     order.length = 0;
     await expect(pressScheduledAgentSubmit("target")).resolves.toBe(true);
     expect(order).toEqual(["leave project:agent", "write project:agent"]);
+  });
+
+  it("submits with the pane's own Enter, and presses it again", async () => {
+    registerScheduledAgentInput("target", { ptyId: "p:a", ready: () => true, bracketedPaste: () => false, agent: "claude", enterKey: agentEnterKey("claude", true), recordAuthorizedInput: vi.fn() });
+    await submitScheduledAgentMessage("target", "hello");
+    await pressScheduledAgentSubmit("target");
+    expect(writeMock.mock.calls.map(([, bytes]) => decode(bytes))).toEqual(["\u0001\u000b", "hello", "\u001b[13u", "\u001b[13u"]);
+  });
+
+  it("takes the key code for Claude straight on a Windows console only", () => {
+    expect(agentEnterKey("claude", true)).toBe("\u001b[13u");
+    expect(agentEnterKey("claude", false)).toBe("\r");
+    expect(agentEnterKey("codex", true)).toBe("\r");
+    expect(agentEnterKey(undefined, true)).toBe("\r");
+  });
+
+  it("ends a Claude prompt whose last character would keep the Enter with a space", () => {
+    const tail = (text: string, agent = "claude") => agentInputWrites(text, false, agent).slice(-2);
+    expect(tail("look in C:\\foo\\")).toEqual([" ", "\r"]);
+    expect(tail("smile :sm")).toEqual([" ", "\r"]);
+    expect(tail("look at @notes.md")).toEqual(["look at @notes.md", "\r"]);
+    expect(tail("smile :sm", "codex")).toEqual(["smile :sm", "\r"]);
   });
 
   it("replaces the composer, pastes safely, and submits in separate writes", async () => {

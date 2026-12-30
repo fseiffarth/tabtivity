@@ -169,6 +169,7 @@ async fn attached() -> Attached {
         catalog.clone(),
         false,
         false,
+        false,
         |_| {},
         || {},
     ));
