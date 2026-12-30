@@ -516,6 +516,7 @@ Grouped into subfolders, each module still reachable as `services::<name>` (re-e
 | `workspace_settings.rs` | Per-desktop workspace GSettings table (Cinnamon; GNOME: num-workspaces ≥ 2, workspace-names, mutter dynamic-workspaces and workspaces-only-on-primary off): writes only what differs, records/restores only what it wrote, keeps a key whose restore failed; crash restore file `<state_dir>/workspace_settings_restore.json`; brand-named leftovers reset. Pure over injected gsettings, every OS. |
 | `wayland_kde.rs` | KDE Plasma Wayland backend: workspace info over D-Bus only; no parking (`can_park` false), no sticky. |
 | `windows.rs` | Windows backend: SW_HIDE "parking" (`ShowWindowAsync` / `SWP_ASYNCWINDOWPOS`: never waits on another thread's window), position_window, occlusion probe (Win32 FFI). |
+| `windows_drag.rs` | Hooks every window so a title-bar click that moves nothing still ends tao's drag (tao 0.38 otherwise drops all later `startDragging` calls). |
 | `windows_park.rs` | Pure Windows parking logic (un-gated; Linux-run safety tests). |
 | `macos.rs` | macOS backend: app-granularity hide/unhide parking (CGWindowList + NSRunningApplication FFI). |
 | `macos_park.rs` | Pure macOS parking + occlusion logic (un-gated; Linux-run safety tests). |

@@ -33,6 +33,8 @@ pub mod macos_park;
 pub mod wayland_kde;
 #[cfg(target_os = "windows")]
 pub mod windows;
+#[cfg(all(target_os = "windows", feature = "desktop"))]
+pub(crate) mod windows_drag;
 /// Pure parking logic for the Windows backend. Compiled on every OS (not
 /// `#[cfg]`-gated) so its safety-critical unit tests run on any platform; the
 /// Win32 FFI that consumes it lives in `windows.rs`.
