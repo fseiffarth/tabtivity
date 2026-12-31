@@ -797,7 +797,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     tab, pickModel, bare, connected, agentLabel, write, viewportRows, screenNow, liveScreen,
     commandSentAt, settleQueue, clearPending, deliver, sendAgentText,
   });
-  const { antigravity, modelSheet, selectModel } = models;
+  const { antigravity, selectModel } = models;
+  const modelSheet = models.modelSheet || models.modelBlocked;
   useSignInPageWalk({ signInPage: signIn.signInPage, deliver });
   const signInActions = useSignInActions({
     tab, t, back, openTab, connected, agentLabel, slashCliKey, signInTab, liveScreen, state: signIn,

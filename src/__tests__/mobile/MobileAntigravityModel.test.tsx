@@ -171,6 +171,22 @@ describe(`${BRAND.display} Mobile — Antigravity's model and effort sheet`, () 
   });
   afterEach(() => vi.unstubAllGlobals());
 
+  it("types no /model into a first-run step, whose Enter would tick its box", async () => {
+    render(<Terminal tab={antigravityTab} back={() => {}} />);
+    await act(async () => {});
+    await paint([
+      "Terms of Service & Data Use", "", "AI coding agents are known to have certain security risks.", "", "-".repeat(80), "",
+      "  > [ ] Yes, I agree to help improve Antigravity CLI by allowing", "      Google to collect and use my Interactions data.", "",
+      "    [Previous]      [Done]", "", "", "  ↑/↓ navigate · enter toggle",
+      "                                                            Gemini 4 Neon · high",
+    ].join("\n"));
+    FakeWebSocket.sent = [];
+    fireEvent.click(document.querySelector("[data-phone-hint=model]")!);
+    await settle(600);
+    expect(FakeWebSocket.sent).toEqual([]);
+    expect(screen.getByRole("dialog").textContent).toContain("The session is asking something first.");
+  });
+
   it("walks to the model, then asks for the effort the dialog draws for it", async () => {
     render(<Terminal tab={antigravityTab} back={() => {}} />);
     await act(async () => {});

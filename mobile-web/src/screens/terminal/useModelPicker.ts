@@ -21,6 +21,7 @@ import {
   antigravityEffortKeys, readAntigravityEffort, readAntigravityPicker, type AntigravityEffort,
 } from "../../terminal/antigravity";
 import { readCursorPicker } from "../../terminal/cursorAgent";
+import { dialogWaiting } from "../../terminal/liveDialog";
 import { closePicker } from "../../terminal/pickerClose";
 import { isMuseTab } from "../../terminal/muse";
 import { MUSE_WALK, readMuseDialog, readMusePickerPage } from "../../terminal/museDialogs";
@@ -330,7 +331,7 @@ export function useModelPickerAnswers({
   setKnownStep, setRememberedStep, rememberedStep, setHeldPick, heldPick, sheetAnswered, keptStep,
   setReveal, reveal, revealStuck, effortFor, setEffortFor, setEffortStep, effortStep, sawPicker,
   clearPending, deliver, sendAgentText, openCode, antigravity, copilot, openCodeWalk, copilotWalk, pickerStep,
-  listedStep, listSettled, modelPreview, pickerAt, effortSlider, viewportRows,
+  listedStep, listSettled, modelPreview, pickerAt, effortSlider, viewportRows, screenNow, agentLabel, setModelBlocked,
 }: {
   tab: TabRow;
   pickModel: boolean;
@@ -373,6 +374,10 @@ export function useModelPickerAnswers({
   /** The rows on screen now: a dialog among them is closed before the
    * picker's keys (`openCodeModelKeys`). */
   viewportRows: MutableRefObject<() => string[]>;
+  /** The screen as it stands at the tap, for a dialog already waiting on it. */
+  screenNow: MutableRefObject<() => ReadableLine[]>;
+  agentLabel: string;
+  setModelBlocked: Dispatch<SetStateAction<boolean>>;
 }) {
   /** The highlight has reached the model an Antigravity tap chose, so the
    * dialog has redrawn its slider for *that* model: a model with stops asks
@@ -407,9 +412,17 @@ export function useModelPickerAnswers({
    * the full TUI the command is `/models`, so `/model` only opened the slash
    * completion and left it sitting in the composer. Both open the same picker
    * from the command palette, so the chip presses the keys that get there
-   * (`OPENCODE_MODEL_KEYS`) instead of typing a command. */
+   * (`OPENCODE_MODEL_KEYS`) instead of typing a command.
+   *
+   * A session waiting on a dialog is sent nothing: `/model` would be typed into
+   * it and its Enter would answer it. The sheet says so instead. OpenCode's
+   * keys close what is over its composer first. */
   const selectModel = () => {
     if (modelSheet) return;
+    if (!openCode && dialogWaiting(screenNow.current(), agentLabel)) {
+      setModelBlocked(true);
+      return;
+    }
     sawPicker.current = false;
     revealStuck.current = false;
     sheetAnswered.current = false;

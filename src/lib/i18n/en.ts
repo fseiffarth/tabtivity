@@ -627,6 +627,7 @@ export const enSource = {
   "mobile.keys.interrupt": "Interrupt",
   "mobile.keys.interruptConfirm": "Send interrupt (Ctrl+C)?",
   "mobile.model.waitingSession": "Waiting for the session…",
+  "mobile.model.dialogFirst": "The session is asking something first. Answer it in the chat, then pick the model.",
   "mobile.model.waitingConnection": "Waiting for the connection…",
   "mobile.mode.failed": "This session did not switch to {mode}; it is back in the mode it was in.",
   "mobile.mode.none": "This session reports no mode.",

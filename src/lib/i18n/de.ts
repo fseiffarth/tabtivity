@@ -724,6 +724,7 @@ export const dict: Dict = {
   "mobile.keys.interrupt": "Unterbrechen",
   "mobile.keys.interruptConfirm": "Unterbrechung senden (Strg+C)?",
   "mobile.model.waitingSession": "Warte auf die Sitzung…",
+  "mobile.model.dialogFirst": "Die Sitzung fragt zuerst etwas. Beantworte es im Chat und wähle dann das Modell.",
   "mobile.model.waitingConnection": "Warte auf die Verbindung…",
   "mobile.mode.failed": "Diese Sitzung hat nicht zu {mode} gewechselt; sie ist wieder im vorherigen Modus.",
   "mobile.mode.none": "Diese Sitzung meldet keinen Modus.",

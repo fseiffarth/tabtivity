@@ -1,6 +1,7 @@
 import { agentFamily } from "../../../shared/agentComposer";
 import { agentWork } from "./agentBusy";
 import { isAntigravityTab, readAntigravityFirstRun } from "./antigravity";
+import { isLiveEcho } from "./chatTurns";
 import { isCursorTab } from "./cursorAgent";
 import { isMuseTab } from "./muse";
 import { museKeyEntryShown, readMuseDialog } from "./museDialogs";
@@ -85,4 +86,19 @@ export function readLiveQuestion(
  * a dialog's footer, a page's own key (`Press enter to save`), a key field. */
 export function dialogUnread(screen: readonly ReadableLine[], agentLabel: string): boolean {
   return dialogFooterShown(screen) || pressHintShown(screen) || vibeKeyEntryShown(screen, agentLabel) || museKeyEntryShown(screen, agentLabel);
+}
+
+/**
+ * Whether the session's screen shows a dialog that is waiting on an answer,
+ * whichever view is open (the Chat's own reading exists only while it is). A
+ * command typed then goes into the dialog and its Enter answers it: `/model`
+ * ticked the data-use box of Antigravity's terms step, and would take the
+ * highlighted row of a permission prompt.
+ */
+export function dialogWaiting(screen: readonly ReadableLine[], agentLabel: string, columns?: number): boolean {
+  if (dialogUnread(screen, agentLabel) || readOwnPage(screen, agentLabel)) return true;
+  const above = screen.slice(0, inputFrameStart(screen, agentLabel));
+  let start = 0;
+  above.forEach((line, index) => { if (isLiveEcho(line, agentLabel)) start = index + 1; });
+  return readLiveQuestion(above.slice(start), screen, agentLabel, columns) !== null;
 }

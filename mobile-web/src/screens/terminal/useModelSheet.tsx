@@ -50,6 +50,9 @@ export function useModelSheet({
   /** Whether the model sheet is up. It opens on the tap that sends `/model`,
    * before the session has drawn the picker it lists. */
   const [modelSheet, setModelSheet] = useState(false);
+  /** The chip was tapped while the session waits on a dialog: nothing was
+   * sent, and the sheet only says that the dialog comes first. */
+  const [modelBlocked, setModelBlocked] = useState(false);
   /** The step a tap answered, while the session is still painting it. A
    * multi-step dialog draws its next list in the same place, so the sheet
    * holds until what is on screen is a *different* list (`sameSelectStep`) —
@@ -91,6 +94,7 @@ export function useModelSheet({
   const sawPicker = useRef(false);
   useEffect(() => {
     setModelSheet(false);
+    setModelBlocked(false);
     setEffortPicked("");
     setAnswered(null);
     setKnownStep(null);
@@ -115,7 +119,7 @@ export function useModelSheet({
     setKnownStep, setRememberedStep, rememberedStep, setHeldPick, heldPick, sheetAnswered, keptStep,
     setReveal, reveal, revealStuck, effortFor, setEffortFor, setEffortStep, effortStep, sawPicker,
     clearPending, deliver, sendAgentText, openCode, antigravity, copilot, openCodeWalk, copilotWalk, pickerStep,
-    listedStep, listSettled, modelPreview, pickerAt, effortSlider, viewportRows,
+    listedStep, listSettled, modelPreview, pickerAt, effortSlider, viewportRows, screenNow, agentLabel, setModelBlocked,
   });
   const closeModelSheet = () => {
     openCodeWalk.current?.hold();
@@ -144,7 +148,7 @@ export function useModelSheet({
     if (sendAgentText(`/effort ${level}`)) setEffortPicked(level);
   };
   return {
-    openCode, antigravity, cursorAgent, copilot, modelSheet, selectModel, chooseModel, chooseEffort,
+    openCode, antigravity, cursorAgent, copilot, modelSheet, modelBlocked, setModelBlocked, selectModel, chooseModel, chooseEffort,
     chooseEffortLevel, closeModelSheet, picker, pickerStep, listedStep, modelPreview, effortSlider,
     answered, heldPick, reveal, effortFor, effortStep, effortPicked,
   };
@@ -211,7 +215,7 @@ export function ModelSheet({ tab, agentLabel, connected, chip: { chipEffort, eff
   const {
     openCode, antigravity, cursorAgent, copilot, chooseModel, chooseEffort, chooseEffortLevel,
     closeModelSheet, picker, pickerStep, listedStep, modelPreview, effortSlider, answered, heldPick,
-    reveal, effortFor, effortStep,
+    reveal, effortFor, effortStep, modelBlocked, setModelBlocked,
   } = models;
   /** What the sheet paints: the live step, or — between the tap and the
    * session's redraw — the answered one, listed but not tappable, so the sheet
@@ -283,6 +287,17 @@ export function ModelSheet({ tab, agentLabel, connected, chip: { chipEffort, eff
       >{stop.label}</button>)}</div>
       <p className="sheet-note">{antigravityStops.stops[antigravityStops.current]?.description ?? t("mobile.model.effortHint")}</p>
     </section>;
+  if (modelBlocked) {
+    return <div className="sheet-lift"><OptionSheet
+      title={t("terminal.reader.modelTitle")}
+      note={isUntested("agents.antigravity.terms") ? { text: t("mobile.focus.untested") } : undefined}
+      options={[]}
+      waiting={t("mobile.model.dialogFirst")}
+      busy={false}
+      onPick={() => {}}
+      onClose={() => setModelBlocked(false)}
+    /></div>;
+  }
   return <div className="sheet-lift">{effortStep
       ? <OptionSheet
         title={t("mobile.model.effortTitle", { model: effortStep })}

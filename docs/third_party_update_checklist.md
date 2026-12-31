@@ -4478,6 +4478,44 @@ capture the step at 160 and 42 columns and check its box glyphs and whether
 Enter on a row confirms and moves on (the card's answer keys assume so):
 `npx vitest run src/__tests__/mobile/MobileAntigravity.test.ts`.
 
+**The two steps after it** (2026-12-31, 1.6.7 on Windows): `Terms of Service &
+Data Use` (`antigravityTerms.ts`: the consent box, `[Previous]`, `[Done]`) and the
+folder-trust question are cards too. Unread, the Chat said "No turns yet", and the
+phone's model chip typed `/model` and Enter into the terms step: **the Enter ticks
+the data-use box**. The chip now types nothing while any dialog waits
+(`liveDialog.ts::dialogWaiting`, every CLI but OpenCode). Keys run on 1.6.7 at
+120x40 and 44x30: Space or Enter toggles, Down then Right reaches Done, Up from
+either button is the box. **1.6.7 prints every key hint in lower case**
+(`navigate · enter confirm`, `space toggle · enter submit all`): the hint regexes
+ignore case, since a multi-select question whose hint is missed is *sent* by a tap
+on a box. On update compare the hint row of each dialog first. 1.6.7 has had no
+full round; the `VERIFIED` row stays at 1.6.6.
+
+**The phone's model picker and first screens in the other CLIs** (2026-12-31,
+Windows, offline or stub accounts, 80 to 44 columns; no full round, no
+`VERIFIED` row moved). Run each CLI's `/model` at 44 and 56 columns and with
+more models than fit, and its first run, on every update:
+
+- Codex 0.180.0: 12 models in an eight-row window with a lone `↑`/`↓` and no
+  number past the ninth (`codexModelWindow.ts`); its sign-in notes wrap to
+  column 0.
+- Claude 2.1.352: under about 20 rows the picker draws one row between
+  `↑ N more` and `↓ N more`. `/effort` also takes `ultracode`, not offered.
+- Cursor 2026.12.29: names over 24 columns wrap; `Press any key to log in...`
+  and `MCP Server Approval Required` have cards. Its effort (`Tab`, `Edit
+  Parameters`) is not offered.
+- Copilot 1.0.129: the key hints wrap inside `esc to cancel`, a `Cost` column
+  can replace `Context`, and the window keeps its highlight centred. Its
+  effort (←/→ on a row) is not offered. On a short pane folder trust draws
+  one row and gets the "answer it on the screen" note, not a card.
+- OpenCode 2.7.0: mini's list does not wrap (its title counts the models), says
+  `current` in the last column and `Models loading` before it has any; a
+  permission can have two answers.
+- Vibe 3.2.7 (`vibe.ts`) and Muse 1.5.5 (`museDialogs.ts`): nothing was read
+  before. On Vibe's trust page `/model` + Enter trusted the folder. **Never
+  press Enter on Muse's `Yes, set up the sandbox`**: it raises a Windows admin
+  prompt.
+
 **Antigravity's model and effort** are read by the phone since 2026-09-20
 (`mobile-web/src/terminal/antigravity.ts`, verified against 1.2.7 by a pty
 capture; 1.2.14 by a tmux capture at 80×24 on 2026-09-30, run through

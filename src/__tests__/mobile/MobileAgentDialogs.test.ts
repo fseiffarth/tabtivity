@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { copilotPickerPrompt, COPILOT_WALK, readCopilotPickerPage, type CopilotPickerPage } from "../../../mobile-web/src/terminal/copilotPicker";
 import { readCursorPicker } from "../../../mobile-web/src/terminal/cursorAgent";
-import { dialogUnread, readLiveQuestion } from "../../../mobile-web/src/terminal/liveDialog";
+import { dialogUnread, dialogWaiting, readLiveQuestion } from "../../../mobile-web/src/terminal/liveDialog";
 import { museFooter } from "../../../mobile-web/src/terminal/muse";
 import { MUSE_WALK, readMusePickerPage } from "../../../mobile-web/src/terminal/museDialogs";
 import { OpenCodePickerWalk, readOpenCodePickerPage, type OpenCodePickerPage, type PickerWalkShape } from "../../../mobile-web/src/terminal/openCodeMini";
@@ -115,6 +115,7 @@ describe(`${BRAND.display} Mobile — the CLIs' own dialogs`, () => {
     it("shows the login page as a card, and heads the server approval by its own title", () => {
       const login = screen("         Cursor Agent", "         v2026.12.29-c9d2c23", "", "         Press any key to log in...");
       expect(readLiveQuestion(login, login, "Cursor")).toMatchObject({ options: [{ label: "Log in", keys: ["\r"] }] });
+      expect(dialogWaiting(login, "Cursor")).toBe(true);
       const servers = screen(
         "⚠ MCP Server Approval Required", "", "The following MCP servers need to", "be approved:", "", "  • probe-local (command: node)", "",
         "▶ [a] Approve all servers", "  [c] Continue without approval", "  [q] Quit", "", "Use arrow keys to navigate, Enter", "to select, or press the key shown",
@@ -214,6 +215,8 @@ describe(`${BRAND.display} Mobile — the CLIs' own dialogs`, () => {
       const key = screen("  Get your Mistral API key", "", "Paste API key", "");
       expect(readLiveQuestion(key, key, "Mistral")).toBeNull();
       expect(dialogUnread(key, "Mistral")).toBe(true);
+      for (const waiting of [welcome, theme, method, key, MODEL]) expect(dialogWaiting(waiting, "Mistral")).toBe(true);
+      expect(dialogWaiting(screen("Mistral Vibe v3.2.7", "Type /help for more information", "accept edits", ">", "← sessions · ~/work"), "Mistral")).toBe(false);
     });
   });
 
@@ -258,6 +261,8 @@ describe(`${BRAND.display} Mobile — the CLIs' own dialogs`, () => {
       expect(readLiveQuestion(login, login, "Meta Muse Code")).toMatchObject({ current: 1, options: [{ label: "Log in with browser", keys: [UP, "\r"] }, { label: "Set an API key", keys: ["\r"] }] });
       const theme = screen("  Colors for your terminal's background", "  ⟩ Match my terminal", "    Dark", "    Light", "", "  ↑↓ choose · Enter save · Esc skip", "❯", "  echo · ~/work · Auto-review");
       expect(rows(readLiveQuestion(theme, theme, "Meta Muse Code"))).toEqual(["Match my terminal", "Dark", "Light"]);
+      const key = screen("  Paste your Model API key.", "  ⟩  (0 chars)", "  Enter validate & save · Esc back");
+      for (const waiting of [sandbox, trust, login, theme, key]) expect(dialogWaiting(waiting, "Meta Muse Code")).toBe(true);
     });
 
     it("reads a model of several words off the footer", () => {

@@ -295,7 +295,7 @@ over four sections, Inbox, Projects, Tools and You (see `lantern`).
   turn and send at once. A suggestion for the next message (Claude's own, or
   one a local model wrote for the **Suggestions** role) is filled into the box
   greyed, with a chip naming its source: send it as it is, or tap the box (the
-  suggestion is then selected) and type over it. Tap the model to switch it; for a CLI that
+  suggestion is then selected) and type over it. Tap the model to switch it (while the agent waits on a question or a first-run step, answer that in the Chat first); for a CLI that
   supports it, the effort is set in the same sheet. While the terminal asks for
   a password, the box becomes a password field that hides it and keeps no draft.
 - Sending **/resume** (with a few words to find the one you mean) opens **Resume
