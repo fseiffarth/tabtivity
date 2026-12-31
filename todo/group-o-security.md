@@ -2985,6 +2985,17 @@ Tabtivity. None of these is started.
 
 2327. **Agents on Windows run with the user's full rights.** No fence exists
     there (`platform_fenceable()`).
+    - ✅ (e) Guard rail for Claude tabs (the user's wish, 2026-12-30: an agent
+      had edited another project): `services::scope_guard` refuses tool calls
+      that name a path outside the project. No boundary; (c)/(d) stay open.
+      🖐️ Manual test: restart a Claude tab, ask it to read a file of another
+      project; it reports the refusal. Asked for a file of its own project, it
+      reads it.
+      - [ ] ✅ Works on Windows
+      - [ ] ❌ Doesn't work on Windows
+    - [ ] (f) The same for the other CLIs with a hook that can refuse a tool
+      call (Cursor, Copilot, OpenCode, …): each needs its payload and its
+      refusal checked against the real binary first.
     - ✅ (b) The first local agent spawn is refused until the user accepts
       once — `FenceDecision::PlatformUnaccepted`, `UnfencedPlatformDialog`,
       `agent_fence_platform_accepted`; Settings → Agent fence can withdraw it.

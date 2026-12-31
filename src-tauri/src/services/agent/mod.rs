@@ -89,6 +89,9 @@ pub mod claude_otel;
 pub mod claude_token;
 // The 5-hour and weekly limits of a Claude tab on that token, off its status line.
 pub mod claude_limits;
+// Windows, where no fence exists: a Claude tab refuses tool calls that name a
+// path outside its project (a `PreToolUse` hook run by the app's own binary).
+pub mod scope_guard;
 // `claude doctor`'s API connectivity section (2.1.331+): the Check API
 // connection action in Manage CLIs runs it in the probe home and parses it.
 pub mod claude_doctor;

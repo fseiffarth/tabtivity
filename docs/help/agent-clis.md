@@ -813,6 +813,16 @@ before the first agent tab starts and asks you to accept that once; declining
 starts nothing. For a real boundary on Windows, open the project in a
 container.
 
+A Claude tab on Windows does refuse work outside its project. Before each step
+Tabtivity checks the files and folders it names: the project's own folder, the
+other projects of its box, the agent's home and the temp folder are allowed;
+programs and toolchains may be read and run. Anything else is refused, in every
+permission mode, and Claude tells you which path it was. To work there, open a
+tab in that project or put both projects in one box. This catches an agent that
+wanders off, not one that hides: a program it starts can still reach your other
+files. The other agent CLIs have no such check; Codex brings a Windows sandbox
+of its own. A tab that was already open gets the check after a restart.
+
 The sandbox hides the system keyring (on a Mac, an agent's home has no login
 keychain), so Copilot can't store its login there.
 Tabtivity does it instead: run `/login` once in any sandboxed Copilot tab, and

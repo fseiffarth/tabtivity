@@ -1900,8 +1900,7 @@ pub async fn prepare(
                 // Last: it may put `agent_exec` in front of the CLI.
                 inject_api_keys(&mut opts, &scope_id)?;
             }
-            // No fence on this platform (Windows): the same Tabtivity-owned home
-            // and shared logins, by environment; the rights are the user's.
+            // No fence on this platform (Windows): same home and logins, by environment; the user's rights, a Claude tab guarded.
             crate::services::agent_fence::FenceDecision::NotApplicable { reason: "platform" }
                 if local_agent =>
             {
@@ -1916,6 +1915,7 @@ pub async fn prepare(
                     cli: agent_cli.clone(), cwd: opts.cwd.clone(), home: home.dir.clone(),
                     sandbox: crate::services::agent_features::Sandbox::Unfenced,
                 });
+                crate::services::scope_guard::inject_launch(&mut opts, roots, &home.dir)?;
                 for (k, v) in crate::services::agent_fence::home_env(&home.dir, &crate::paths::home_dir(), &opts.cmd) {
                     opts.env.entry(k).or_insert(v);
                 }

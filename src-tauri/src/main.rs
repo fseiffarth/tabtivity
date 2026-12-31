@@ -30,6 +30,12 @@ fn main() {
         let cli = std::env::args().nth(2).unwrap_or_default();
         std::process::exit(app_lib::services::agent_shim::run_env(&cli));
     }
+    // `tabtivity --scope-guard …`: the hook that refuses a Claude tool call
+    // outside the tab's project on Windows (`services::scope_guard`).
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(app_lib::services::scope_guard::MODE_FLAG)) {
+        let args: Vec<String> = std::env::args_os().skip(2).map(|arg| arg.to_string_lossy().into_owned()).collect();
+        std::process::exit(app_lib::services::scope_guard::run(&args));
+    }
     // `tabtivity --local-relay PORT=SOCKET… -- <cli> [args…]`: the command of a
     // fence with no network (`services::local_lane::relay`) — listens on the
     // loopback ports the CLI was configured with, pumps them to the app over

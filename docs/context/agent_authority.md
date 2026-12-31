@@ -912,6 +912,12 @@ Composition is explicit:
   WSL2, and a dedicated low-privilege Windows user whose account cannot read
   the user's profile — see todo #2327 (c) and (d) for what must be verified
   first.
+  Until then a Claude tab there has a guard rail, `services::scope_guard`: a
+  `PreToolUse` hook that refuses a call naming a path outside the scope's
+  roots, home and temp folder. It rides on a launch `--settings` file under the
+  state dir, not in the home or the project, so neither can drop it; a spawn
+  that cannot get it is refused. It reads the call, not what a started program
+  does, so the status stays "unfenced" and nothing may rely on it as a boundary.
 - Shell/script tabs are the user's terminals and are never fenced; a
   registry CLI typed into one runs through the shim, fenced (above).
 - A persistent (tmux) agent tab keeps an **unfenced** login shell after the

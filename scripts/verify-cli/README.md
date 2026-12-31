@@ -77,6 +77,9 @@ gives its usage.
   queue goes at once and what the turn keeps (Send now). The login home's
   settings apply (its `tui` too); `VERIFY_CLAUDE_TUI=default|fullscreen` pins
   the renderer.
+  `scope_guard.py <port> <claude.exe> <tabtivity.exe>` (Windows): the hook that
+  refuses tool calls outside the project (`services::scope_guard`), against a
+  project that tries to switch hooks off. Run it after every Claude update.
   `chat_send.py <label> <bin> [case…]` types prompts
   with the Chat's and the phone's exact writes (`agentInputWrites` and its
   pacing) — fresh, idle, two-line, long, while busy — and reads
