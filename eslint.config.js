@@ -78,6 +78,9 @@ export default tseslint.config(
       'node_modules/**',
       'src-tauri/**',
       'target/**',
+      // The Android probe app: throwaway pages its WebView loads, a test
+      // server, and Gradle's build output.
+      'android/**',
       '.eldrun/**',
       '.tabtivity/**',
       // Agent worktrees: full checkouts, each linted from its own root.
