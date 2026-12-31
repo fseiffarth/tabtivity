@@ -56,15 +56,16 @@ export interface CopilotPickerPage extends OpenCodePickerPage {
 const SEARCH = /^ ❯ {1,2}(\S.*)$/u;
 const PLACEHOLDER = /^Search models(?:…|\.\.\.)$/u;
 /** The key hints under the search field, wrapped over as many lines as the
- * width takes. */
+ * width takes (six at 44 columns), also inside `esc to cancel` (1.0.129). */
 const FOOTER_START = /^\s*↑\/↓ to navigate\b/u;
 const FOOTER_END = /\besc to cancel\s*$/u;
-const FOOTER_REACH = 4;
+const FOOTER_REACH = 8;
 /** A list row: the highlight or a blank in the gutter, then its words. */
 const ROW = /^ ([❯ ]) (\S.*)$/u;
 /** The table's column titles, drawn over Copilot Fusion's row and over the
- * models (`Tier`, `Context    Reasoning   Status`). */
-const COLUMN_TITLES = /^\s{4,}(?:Tier|Context)\b/u;
+ * models (`Tier`, `Context    Reasoning   Status`; `Cost` in place of
+ * `Context` on some accounts). */
+const COLUMN_TITLES = /^\s{4,}(?:Tier|Context|Cost)\b/u;
 const COLUMN_SPLIT = /\s{2,}/u;
 /** `← Medium →`: the effort (or Fusion's profile) of the highlighted row. */
 const ARROWS = /^←\s*|\s*→$/gu;
@@ -79,17 +80,20 @@ const MAX_LABEL = 160;
 const MAX_LIST_LINES = 120;
 
 /** A column as every row draws it: no effort arrows, and the context window
- * alone where the highlighted row draws a second, longer one (`200K 922K`). */
+ * alone where the highlighted row draws a second, longer one (`200K 922K`).
+ * The `…` of a column cut at the pane's edge goes first: it hid the arrows. */
 function plainColumn(text: string, at: number): string {
-  const plain = text.replace(ARROWS, "").trim();
+  const plain = text.replace(/\s*…$/u, "").replace(ARROWS, "").trim();
   return at === 0 && /^\d/u.test(plain) ? plain.split(/\s+/u)[0] : plain;
 }
 
 /** Whether the key hints that end the picker start at `index`. */
 function footerAt(lines: readonly CopilotPickerLine[], index: number): boolean {
   if (!FOOTER_START.test(lines[index]?.text ?? "")) return false;
+  let hints = "";
   for (let at = index; at < Math.min(lines.length, index + FOOTER_REACH); at += 1) {
-    if (FOOTER_END.test(lines[at].text)) return true;
+    hints += ` ${lines[at].text.trim()}`;
+    if (FOOTER_END.test(hints)) return true;
   }
   return false;
 }
@@ -179,15 +183,17 @@ export function copilotPickerPrompt(page: CopilotPickerPage, rows: readonly Open
 
 const WALK_DOWN = "\u001b[B";
 
-/** A step of the walk: half the rows a frame shows. The window scrolls only
- * once the highlight passes its last row, so from the top the first step
- * moves the highlight alone and every later one scrolls the window by about
- * half, each frame overlapping the one before. */
+/** A step of the walk: a third of the rows a frame shows, at least two. The
+ * window keeps its highlight centred (1.0.129), so a longer step past the
+ * list's end scrolled its top rows by before a frame showed them; one row at
+ * a time, a three-row window stands still often enough to look finished. */
 function walkKeys(page: CopilotPickerPage): string[] {
-  return Array.from({ length: Math.max(1, Math.ceil(page.rows.length / 2)) }, () => WALK_DOWN);
+  return Array.from({ length: Math.max(Math.min(2, page.rows.length), Math.floor(page.rows.length / 3)) }, () => WALK_DOWN);
 }
 
-export const COPILOT_WALK: PickerWalkShape<CopilotPickerPage> = { prompt: copilotPickerPrompt, keys: walkKeys };
+export const COPILOT_WALK: PickerWalkShape<CopilotPickerPage> = {
+  prompt: copilotPickerPrompt, keys: walkKeys, highlight: (page) => page.cursor,
+};
 
 export function readCopilotPicker(lines: readonly CopilotPickerLine[]): SelectPrompt | null {
   const page = readCopilotPickerPage(lines);

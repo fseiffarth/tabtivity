@@ -73,6 +73,7 @@ describe("a Copilot tab's model list", () => {
       act(() => result.current.open());
       expect(mocks.submit).toHaveBeenCalledWith("s1", "/model");
       draw();
+      await elapse(200);
       for (let turn = 0; turn < 60 && result.current.listing !== false; turn += 1) await elapse(200);
       await elapse(2_000);
       expect(result.current.listing).toBe(false);
@@ -114,6 +115,7 @@ describe("a Copilot tab's model list", () => {
       const { result, entered, draw, at } = mount();
       act(() => result.current.open());
       draw();
+      await elapse(200);
       for (let turn = 0; turn < 60 && result.current.listing !== false; turn += 1) await elapse(200);
       await elapse(2_000);
       const target = LABELS.indexOf("claude-opus-5.5");

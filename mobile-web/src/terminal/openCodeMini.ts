@@ -550,7 +550,7 @@ function dropLeading(spans: readonly ReadableSpan[], count: number): ReadableSpa
  * The list is a scroll box about half the pane tall, so a frame is a slice of
  * it; `OpenCodePickerWalk` puts the slices together.
  */
-const PICKER_TITLE = /^(\s+)(Select [a-z][\w ]{0,30}?|Free models|Search models)(?:\s+\d+(?:\/\d+)?)?(?:\s+esc)?$/u;
+const PICKER_TITLE = /^(\s+)(Select [a-z][\w ]{0,30}?|Free models|Search models)(?:\s+(\d+)(?:\/\d+)?)?(?:\s+esc)?$/u;
 /** The same title row with the screen behind the overlay showing on either
  * side of it: the full TUI dims its session rather than clearing it, so over a
  * conversation the title row carries the transcript's words to its left and
@@ -580,6 +580,10 @@ const MIN_PICKER_WIDTH = 24;
 /** Two or more spaces — the gap before a row's tag (`Free`). */
 const COLUMN_SPLIT = /\s{2,}/u;
 const MAX_LABEL = 80;
+/** What the list holds before its models are in (2.7.0): no rows to pick. */
+const NOT_A_ROW = /^(?:Models loading|No results found|No items available)$/u;
+/** Mini's word, in the last column, for the model the session is on. */
+const CURRENT_COLUMN = "current";
 
 /** A row as the screen has it, column for column. `readableScreen` takes a
  * frame edge off the front of a row (`edge`), which is right for a box's own
@@ -613,6 +617,8 @@ export interface OpenCodePickerRow {
 export interface OpenCodePickerPage {
   title: string;
   rows: OpenCodePickerRow[];
+  /** How many models the title counts (mini's `Select model 92`). */
+  total?: number;
   /** Highlight in the 2.4 full TUI's filterless variant list. */
   variantCursor?: number;
   /** Index, in the lines read, of the title row. */
@@ -722,6 +728,9 @@ export function readOpenCodePickerPage(lines: readonly PickerLine[]): OpenCodePi
     const columns = row.split(COLUMN_SPLIT);
     const label = columns[0].trim();
     if (!label) break;
+    if (NOT_A_ROW.test(label)) return null;
+    const isCurrent = columns.length > 1 && columns[columns.length - 1].trim() === CURRENT_COLUMN;
+    if (isCurrent) columns.pop();
     // The dialog leaves a blank row above every group's heading but the
     // first, and nowhere else. A heading at the top of a frame has none
     // there: it is the one row drawn bold on the dialog's own background
@@ -738,12 +747,12 @@ export function readOpenCodePickerPage(lines: readonly PickerLine[]): OpenCodePi
       tag: freeModels ? "Free" : columns.slice(1).join(" · ").trim() || undefined,
       heading: !variants && isHeading,
       // Two columns left of the labels; further left is the screen behind.
-      marked: PICKER_MARK.test(text.slice(Math.max(0, column - MARK_REACH), column)),
+      marked: isCurrent || PICKER_MARK.test(text.slice(Math.max(0, column - MARK_REACH), column)),
     });
   }
   if (rows.length === 0) return null;
   if (variants && variantCursor < 0) return null;
-  return { title: heading[2].trim(), rows, start: title, ...(variants ? { variantCursor } : {}) };
+  return { title: heading[2].trim(), rows, start: title, ...(heading[3] ? { total: Number(heading[3]) } : {}), ...(variants ? { variantCursor } : {}) };
 }
 
 /** The headings of the sections OpenCode lists above its providers: their
@@ -824,7 +833,8 @@ const PALETTE = "";
  * what the first one left there: one for each character a query can hold, and
  * nothing happens on an empty field. Never ctrl+u: OpenCode 2.2 binds it, in
  * the model dialog, to its Usage screen once the session is signed in to
- * OpenCode Console, and the label and Enter then land on that screen. The
+ * OpenCode Console, and the label and Enter then land on that screen (2.7.0
+ * moved that to `/usage`; 2.2 to 2.6 are still in use). The
  * dialog takes ctrl+a and Home as well, so no one key empties the field. */
 const MAX_QUERY = 200;
 const CLEAR_SEARCH = "\u007f".repeat(MAX_QUERY);
@@ -849,6 +859,7 @@ export function openCodePickKeys(label: string): string[] {
 /** ↓ — moves the picker's highlight, which scrolls its list along — and ↑,
  * for the rows above the frame it opened on when the list does not wrap. */
 const WALK_DOWN = "\u001b[B";
+const WALK_UP = "\u001b[A";
 /** How long a step is given to show before it is taken to have moved
  * nothing: the list is at its end, or fits the dialog whole. A phone's frame
  * comes over the network, so this is not a desktop repaint. */
@@ -943,6 +954,14 @@ export function mergeOpenCodePage(rows: OpenCodeWalkRows | null, page: readonly 
   return { main, top: grown, done: grown.length + main.length >= MAX_WALK_ROWS };
 }
 
+/** One more frame of a walk up from the frame the list opened on: only what
+ * stands above the rows seen is new. */
+function mergeAbove(rows: OpenCodeWalkRows, page: readonly OpenCodePickerRow[]): OpenCodeWalkRows {
+  if (within(rows.main, page) >= 0) return rows;
+  const before = continuation(page, rows.main);
+  return before < 0 ? rows : { ...rows, main: joinBefore(page, before, rows.main) };
+}
+
 /** The rows in the list's own order: its top, then from the frame it opened on. */
 function walkedRows(rows: OpenCodeWalkRows): OpenCodePickerRow[] {
   return rows.top ? [...rows.top, ...rows.main] : rows.main;
@@ -962,9 +981,22 @@ function walkKeys(page: OpenCodePickerPage): string[] {
 export interface PickerWalkShape<P extends OpenCodePickerPage> {
   prompt(page: P, rows?: readonly OpenCodePickerRow[]): SelectPrompt;
   keys(page: P): string[];
+  /** The frame shows the whole list: nothing to walk. */
+  whole?(page: P): boolean;
+  /** Whether rows may be missing above the frame the list opened on, once
+   * the walk down stands still without having come round. */
+  climbs?(page: P, rows: readonly OpenCodePickerRow[]): boolean;
+  /** Where the frame's highlight is, for a window that scrolls only once it
+   * is at the edge: a step that moved it alone was no standstill. */
+  highlight?(page: P): number;
 }
 
-const OPENCODE_WALK: PickerWalkShape<OpenCodePickerPage> = { prompt: openCodePickerPrompt, keys: walkKeys };
+const OPENCODE_WALK: PickerWalkShape<OpenCodePickerPage> = {
+  prompt: openCodePickerPrompt,
+  keys: walkKeys,
+  // Mini's list does not wrap (2.7.0), and its title counts it.
+  climbs: (page, rows) => page.total !== undefined && rows.filter((row) => !row.heading).length < page.total,
+};
 
 /**
  * Lists the whole of OpenCode's picker, not the slice its frame shows: walks
@@ -981,6 +1013,14 @@ export class OpenCodePickerWalk<P extends OpenCodePickerPage = OpenCodePickerPag
   private still = 0;
   private steps = 0;
   private held = false;
+  /** The walk has turned round (`climbs`). */
+  private climbing = false;
+  /** The highlight on the last frame, and its moves since one was new. */
+  private at: number | undefined;
+  private crossed = 0;
+  /** How many keys the last step sent, and the highlight it sent them from. */
+  private sent = 0;
+  private from: number | undefined;
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** Moves on every hold and reset: a step's keys still being typed then
    * stop (`send`'s `live`). */
@@ -996,7 +1036,7 @@ export class OpenCodePickerWalk<P extends OpenCodePickerPage = OpenCodePickerPag
   constructor(
     private readonly send: (keys: string[], live: () => boolean) => void,
     private readonly changed: () => void = () => {},
-    private readonly shape: PickerWalkShape<P> = OPENCODE_WALK,
+    readonly shape: PickerWalkShape<P> = OPENCODE_WALK,
   ) {}
 
   /** The picker the screen shows now, or null when it shows none. */
@@ -1010,9 +1050,28 @@ export class OpenCodePickerWalk<P extends OpenCodePickerPage = OpenCodePickerPag
     this.page = page;
     if (this.held || page.variantCursor !== undefined) return;
     const seen = page.rows.map((row) => `${row.text}\u0000${row.tag ?? ""}`).join("\u0001");
-    if (this.rows && seen === this.seen) return;
+    const at = this.shape.highlight?.(page);
+    if (this.rows && seen === this.seen) {
+      if (at === this.at || this.rows.done) return;
+      this.at = at;
+      this.crossed += 1;
+      // Once round a list that fits its window: there is no more of it.
+      if (this.crossed > page.rows.length) {
+        this.turn();
+      } else {
+        // The next step once this one has landed whole: its other keys may
+        // still be on their way.
+        this.still = 0;
+        if (Math.abs((at ?? 0) - (this.from ?? 0)) >= this.sent) this.step();
+      }
+      return;
+    }
     this.seen = seen;
-    this.rows = mergeOpenCodePage(this.rows, page.rows);
+    this.at = at;
+    this.crossed = 0;
+    this.rows = this.climbing && this.rows ? mergeAbove(this.rows, page.rows)
+      : !this.rows && this.shape.whole?.(page) ? { main: [...page.rows], top: null, done: true }
+      : mergeOpenCodePage(this.rows, page.rows);
     this.still = 0;
     this.step();
   }
@@ -1050,6 +1109,22 @@ export class OpenCodePickerWalk<P extends OpenCodePickerPage = OpenCodePickerPag
     this.still = 0;
     this.steps = 0;
     this.held = false;
+    this.climbing = false;
+    this.at = undefined;
+    this.crossed = 0;
+  }
+
+  /** The walk one way is over: back up where rows may be missing above. */
+  private turn(): void {
+    this.clearTimer();
+    if (!this.climbing && this.page && this.rows && !this.rows.top && this.shape.climbs?.(this.page, this.rows.main)) {
+      this.climbing = true;
+      this.still = 0;
+      this.crossed = 0;
+      this.step();
+    } else {
+      this.finish();
+    }
   }
 
   private step(): void {
@@ -1061,12 +1136,15 @@ export class OpenCodePickerWalk<P extends OpenCodePickerPage = OpenCodePickerPag
     }
     this.steps += 1;
     const epoch = this.epoch;
-    this.send(this.shape.keys(this.page), () => this.epoch === epoch);
+    const keys = this.shape.keys(this.page);
+    this.sent = keys.length;
+    this.from = this.at;
+    this.send(this.climbing ? keys.map(() => WALK_UP) : keys, () => this.epoch === epoch);
     this.timer = setTimeout(() => {
       this.timer = null;
       this.still += 1;
-      if (this.still >= WALK_STILL_STEPS) this.finish();
-      else this.step();
+      if (this.still < WALK_STILL_STEPS) this.step();
+      else this.turn();
     }, WALK_STEP_WAIT_MS);
   }
 

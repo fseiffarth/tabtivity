@@ -109,8 +109,9 @@ function inlineNote(line: QuestionLine, from: number, muted: string | undefined)
  * number: the chosen chip is the one on the accent background, and ←/→ move
  * it. `mini` asks again after Always allow (`Confirm   Cancel`, under
  * `△ Always allow`) and after Reject (for a reason, which Enter leaves out);
- * the full TUI does neither for a top-level session. */
-const PERMISSION_CHIPS = /^\s*(Allow once\s+Always allow\s+Reject|Confirm\s+Cancel)(?:\s{2,}\S.*)?$/u;
+ * the full TUI does neither for a top-level session. A call that cannot be
+ * allowed for good (2.7.0's `question` tool) leaves Always allow out. */
+const PERMISSION_CHIPS = /^\s*(Allow once(?:\s+Always allow)?\s+Reject|Confirm\s+Cancel)(?:\s{2,}\S.*)?$/u;
 const PERMISSION_TITLE = /^\s*△\s+(\S.*)$/u;
 /** `mini`'s hints, all but `pgup/pgdn scroll` gone under 56 columns. */
 const REJECT_ASKS_WHY = /\besc\s+reject\b|\bpgup\/pgdn\s+scroll\b/u;
