@@ -55,8 +55,8 @@ export interface SelectOption {
    * the transcript's waiting entry (`askedQuestion`). Preformatted text, never
    * markdown or HTML. */
   preview?: string;
-  /** On a multi-select question read through the waiting entry: whether the
-   * screen shows this answer's box ticked. */
+  /** On a multi-select question read through the waiting entry, and on
+   * Antigravity's terms step: whether the screen shows this row's box ticked. */
   ticked?: boolean;
   /** A setting of a toggle form (`readToggleForm`): its keys change the
    * value `description` shows and leave the dialog up. */
@@ -788,8 +788,9 @@ export function readSelectPrompt(
 const QUEUE_FOOTER = /^\s*enter submit\s+\^\] skip\b/u;
 /** The key hints a select dialog prints under its rows: Claude Code's
  * `Enter to select · ↑/↓ to navigate`, its `Enter to confirm`, Codex's
- * `Press enter to confirm`. The input box's own hints name none of these. */
-const DIALOG_FOOTER = /(?:↑↓\s+select|⇆\s+tab)\s+enter\s+(?:submit|confirm|toggle)\s+esc\s+dismiss|enter\s+choose\s+(?:tab\s+next\s+)?esc\s+dismiss|⇆\s+select\s+enter\s+confirm|\benter to (?:select|confirm|submit)\b|↑\s*\/?\s*↓\s+to\s+(?:navigate|move|select)\b/iu;
+ * `Press enter to confirm`, Antigravity's `↑/↓ navigate · enter confirm`. The
+ * input box's own hints name none of these. */
+const DIALOG_FOOTER = /(?:↑↓\s+select|⇆\s+tab)\s+enter\s+(?:submit|confirm|toggle)\s+esc\s+dismiss|enter\s+choose\s+(?:tab\s+next\s+)?esc\s+dismiss|⇆\s+select\s+enter\s+confirm|\benter to (?:select|confirm|submit)\b|↑\s*\/?\s*↓\s+to\s+(?:navigate|move|select)\b|^\s*↑\/↓\s+navigate\s+·/iu;
 /** Non-blank lines from the bottom the footer may sit above: a status line or
  * two the CLI keeps drawing under a dialog. */
 const FOOTER_REACH = 4;
@@ -1258,8 +1259,8 @@ export function readClaudeAutoModePage(lines: readonly SelectLineLike[], agentLa
  * next step of a multi-step one, drawn in the same place. */
 export function selectSignature(prompt: SelectPrompt): string {
   // A toggled setting is the same row with a new value: a new step, so a card
-  // held on the answered one takes the next click.
-  return [prompt.title ?? "", ...prompt.options.map((option) => `${option.number}. ${option.label}${option.toggle ? ` = ${option.description ?? ""}` : ""}`)].join("\n");
+  // held on the answered one takes the next click. So is a box ticked.
+  return [prompt.title ?? "", ...prompt.options.map((option) => `${option.number}. ${option.label}${option.toggle ? ` = ${option.description ?? ""}` : ""}${option.ticked === undefined ? "" : option.ticked ? " [x]" : " [ ]"}`)].join("\n");
 }
 
 /** Whether the list on screen is a slice of `step` — the same heading, and

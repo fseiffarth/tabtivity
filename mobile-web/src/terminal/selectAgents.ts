@@ -33,9 +33,10 @@ export const FLUSH_WRAP_AGENT = /antigravity/iu;
 /** The key hint under Antigravity's multi-select question: Space ticks the
  * highlighted box, and Enter on any box sends the question as it stands
  * (`Submit`, `Submit All` on the last one). agy cuts the row at the pane's
- * edge (`space Toggle · ent` at 44 columns), so only its middle is matched. */
-const ANTIGRAVITY_TOGGLE = /·\s+space Tog/u;
-const ANTIGRAVITY_SEND = /·\s+enter\s+(Submit(?: All)?)\b/u;
+ * edge (`space Toggle · ent` at 44 columns), so only its middle is matched.
+ * 1.6.7 prints it in lower case; unmatched, a tap on a box sent the question. */
+const ANTIGRAVITY_TOGGLE = /·\s+space Tog/iu;
+const ANTIGRAVITY_SEND = /·\s+enter\s+(Submit(?: (All))?)\b/iu;
 const WRITE_IN = /^Write-in\.\.\.$/u;
 
 function walk(from: number, to: number): string[] {
@@ -43,7 +44,7 @@ function walk(from: number, to: number): string[] {
 }
 
 /**
- * Antigravity's question rows with the keys they really take (1.6.1 to 1.6.4).
+ * Antigravity's question rows with the keys they really take (1.6.1 to 1.6.7).
  * `Write-in...` opens a text field on Enter, so it asks for the words first. On
  * a multi-select question a tap ticks with Space, and a row of its own sends:
  * the walk-and-Enter every other dialog takes submitted the question without
@@ -63,7 +64,7 @@ export function antigravityRows(
   // Enter on `Write-in...` would open the field: walk to the first box.
   const onWriteIn = rows[current]?.input === "write-in";
   // The hint does not name the send with the highlight there, or cut short.
-  const send = ANTIGRAVITY_SEND.exec(hint.text)?.[1] ?? "Submit";
+  const send = ANTIGRAVITY_SEND.exec(hint.text)?.[2] ? "Submit All" : "Submit";
   return [
     ...rows.map((option) => option.input ? option : { ...option, keys: [...walk(current, option.index), " "] }),
     { index: rows.length, number: unnumbered, label: send, keys: [...(onWriteIn ? walk(current, 0) : []), "\r"] },

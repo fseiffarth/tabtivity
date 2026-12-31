@@ -54,6 +54,7 @@
  * Everything here is read off the screen. What is pressed is the caller's.
  */
 
+import { readAntigravityTerms } from "./antigravityTerms";
 import type { SelectPrompt } from "./selectPrompt";
 
 interface AntigravityLineLike { text: string; spans?: readonly { text: string; className?: string }[] }
@@ -354,8 +355,9 @@ export function antigravityEffortKeys(current: number, target: number): string[]
 
 /** The key hint under a first-run step: `↑/↓ Navigate · enter Confirm`. The
  * sign-in step's `enter Select` is read by `readSelectPrompt` (its rows are
- * numbered), and `/model`'s `Keyboard: ↑/↓ Navigate …` starts with a word. */
-const FIRST_RUN_HINT = /^\s*↑\/↓ Navigate\s+·\s+enter\s+\p{L}+\s*$/u;
+ * numbered), and `/model`'s `Keyboard: ↑/↓ Navigate …` starts with a word.
+ * 1.6.7 prints every key hint in lower case (`navigate · enter confirm`). */
+const FIRST_RUN_HINT = /^\s*↑\/↓ Navigate\s+·\s+enter\s+\p{L}+\s*$/iu;
 /** How many non-blank rows may sit under the hint: the session's footer
  * (`auto · Gemini 4 Hydrogen · high`) is drawn below it. */
 const FIRST_RUN_HINT_REACH = 3;
@@ -369,6 +371,27 @@ const PREVIEW_EDGE = /\s*[│┃┌┐└┘╭╮╰╯].*$/u;
 const FIRST_RUN_ROW = /^(\s*)(> )?(\S.*)$/u;
 /** A numbered row belongs to the sign-in step, which `readSelectPrompt` reads. */
 const NUMBERED_ROW = /^\d{1,2}[.)]\s/u;
+/** The folder-trust step: its question stands above a paragraph of its own, so
+ * the row right over the list is not what it asks. */
+const TRUST_QUESTION = /^\s*Do you trust\b.*\?\s*$/u;
+const TRUST_HEAD = /^\s*Accessing workspace:\s*$/u;
+/** Rows above the trust step's list: a wrapped path and two paragraphs. */
+const TRUST_REACH = 16;
+
+/** The trust step's question and the text around it (the folder, what the CLI
+ * may do there), or null for a step that is not it. */
+function trustParts(lines: readonly AntigravityLineLike[], start: number): { question: number; body: string[] } | null {
+  const first = Math.max(0, start - TRUST_REACH);
+  let question = start - 1;
+  while (question >= first && !TRUST_QUESTION.test(lines[question].text)) question -= 1;
+  if (question < first) return null;
+  let head = question - 1;
+  while (head >= first && !TRUST_HEAD.test(lines[head].text)) head -= 1;
+  const rows = (from: number, to: number) => lines.slice(from, to).map((line) => line.text.trim()).filter(Boolean);
+  const folder = head >= first ? rows(head, question) : [];
+  const about = rows(question + 1, start);
+  return { question, body: [...folder, ...(folder.length > 0 && about.length > 0 ? [""] : []), ...about] };
+}
 
 /**
  * A first-run step of Antigravity's, which it draws in place of its input box
@@ -396,7 +419,8 @@ const NUMBERED_ROW = /^\d{1,2}[.)]\s/u;
  * draw. Found by its key hint, the list is the run of rows at the highlighted
  * row's label column, each cut where the preview box starts; the heading right
  * above it is its question. A row is answered by walking the highlight there
- * and pressing Enter (`Confirm`).
+ * and pressing Enter (`Confirm`). The folder-trust step has the same rows; the
+ * terms step's box and buttons are read by `readAntigravityTerms`.
  */
 export function readAntigravityFirstRun(lines: readonly AntigravityLineLike[]): SelectPrompt | null {
   let hint = -1;
@@ -410,6 +434,8 @@ export function readAntigravityFirstRun(lines: readonly AntigravityLineLike[]): 
     }
   }
   if (hint < 0) return null;
+  const terms = readAntigravityTerms(lines, hint);
+  if (terms) return terms;
   const row = (index: number) => {
     const match = FIRST_RUN_ROW.exec(lines[index].text.replace(PREVIEW_EDGE, "").trimEnd());
     return match ? { column: match[1].length + (match[2]?.length ?? 0), marked: !!match[2], label: match[3] } : null;
@@ -442,6 +468,8 @@ export function readAntigravityFirstRun(lines: readonly AntigravityLineLike[]): 
     question = above;
     break;
   }
+  const trust = trustParts(lines, start);
+  if (trust) question = trust.question;
   const title = question < start ? row(question)!.label : undefined;
   return {
     options: rows.map((label, at) => ({ index: at, number: at + 1, label })),
@@ -452,7 +480,7 @@ export function readAntigravityFirstRun(lines: readonly AntigravityLineLike[]): 
     context: question,
     // The heading row carries the preview box's top edge: the card asks
     // with the heading as cut, and shows nothing of the screen behind it.
-    body: [],
+    body: trust?.body ?? [],
     untested: "agents.antigravity.firstRun",
   };
 }

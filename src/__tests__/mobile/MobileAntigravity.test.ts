@@ -12,8 +12,9 @@ import {
   readAntigravityFirstRun,
   readAntigravityPicker,
 } from "../../../mobile-web/src/terminal/antigravity";
+import { voicePickable } from "../../../mobile-web/src/handsFree";
 import { readLiveQuestion } from "../../../mobile-web/src/terminal/liveDialog";
-import { answerRowKeys, freeTextRow, freeTextWrites } from "../../../mobile-web/src/terminal/selectPrompt";
+import { answerRowKeys, freeTextRow, freeTextWrites, readSelectPrompt, selectSignature } from "../../../mobile-web/src/terminal/selectPrompt";
 import { modelRowsOf, modelRowsStep, sameModelRows } from "../../../mobile-web/src/terminal/modelRows";
 import {
   readableScreen,
@@ -494,6 +495,145 @@ describe(`${BRAND.display} Mobile — Antigravity's first-run color scheme step`
       "   ↑/↓ Navigate · enter Select",
     ]))).toBeNull();
     expect(readAntigravityFirstRun(capturedScreen(wide("terminal").slice(0, -2)))).toBeNull();
+  });
+});
+
+describe(`${BRAND.display} Mobile — Antigravity 1.6.7's terms and trust steps`, () => {
+  // Captured from the 1.6.7 Windows binary in a private home, at 120x40 and
+  // 44x30. It prints its key hints in lower case, where 1.6.6 capitalised them.
+  const terms = (box = "  > [ ]", buttons = "    [Previous]      [Done]", hint = "  ↑/↓ navigate · enter toggle") => [
+    "",
+    "    ▄▀▀▄",
+    "   ▀▀▀▀▀▀",
+    "",
+    "Terms of Service & Data Use",
+    "",
+    "AI coding agents are known to have certain security risks, including autonomous code execution, data exfiltration,",
+    "prompt injection and supply chain risks. Ensure that you monitor and verify all actions taken by the agent.",
+    "",
+    "-".repeat(120),
+    "",
+    `${box} Yes, I agree to help improve Antigravity CLI by allowing`,
+    "      Google to collect and use my Interactions data,",
+    "      subject to the Google Antigravity CLI Terms of Service",
+    "      and Google Privacy Policy. I understand I can",
+    "      choose to opt out later whenever I want via my",
+    "      settings.",
+    "",
+    "      Links:",
+    "      - Terms of Service: https://antigravity.google/terms",
+    "      - Privacy Policy: https://policies.google.com/privacy",
+    "",
+    buttons,
+    "",
+    "",
+    hint,
+    `${"".padEnd(100)}Gemini 4 Neon · high`,
+  ];
+  const keysOf = (rows: string[]) => {
+    const step = readAntigravityFirstRun(capturedScreen(rows))!;
+    return step.options.map((option) => answerRowKeys(step, option));
+  };
+  const [UP, DOWN, RIGHT, LEFT] = ["A", "B", "C", "D"].map((key) => `\u001b[${key}`);
+
+  it("shows the consent whole, unticked, with its two buttons", () => {
+    const screen = capturedScreen(terms());
+    const step = readLiveQuestion(screen, screen, LABEL)!;
+    expect(step.title).toBe("Terms of Service & Data Use");
+    expect(step.options.map((option) => [option.label, option.ticked])).toEqual([
+      ["Yes, I agree to help improve Antigravity CLI by allowing Google to collect and use my Interactions data, subject to the Google Antigravity CLI Terms of Service and Google Privacy Policy. I understand I can choose to opt out later whenever I want via my settings.", false],
+      ["Done", undefined],
+      ["Previous", undefined],
+    ]);
+    expect(step.body?.[0]).toMatch(/^AI coding agents are known/u);
+    expect(step.body).toContain("- Terms of Service: https://antigravity.google/terms");
+    // Never by voice: it is a consent.
+    expect(voicePickable(step)).toBe(false);
+  });
+
+  it("answers from wherever the highlight is", () => {
+    const confirm = "  ↑/↓ navigate · enter confirm";
+    expect(keysOf(terms())).toEqual([[" "], [DOWN, RIGHT, "\r"], [DOWN, "\r"]]);
+    expect(keysOf(terms("    [ ]", "  >  Previous       [Done]", confirm))).toEqual([[UP, " "], [RIGHT, "\r"], ["\r"]]);
+    expect(keysOf(terms("    [ ]", "    [Previous]    >  Done ", confirm))).toEqual([[UP, " "], ["\r"], [LEFT, "\r"]]);
+  });
+
+  it("takes a box ticked for a new step, so the card can be tapped again", () => {
+    const off = readAntigravityFirstRun(capturedScreen(terms()))!;
+    const on = readAntigravityFirstRun(capturedScreen(terms("  > [x]")))!;
+    expect(on.options[0].ticked).toBe(true);
+    expect(selectSignature(on)).not.toBe(selectSignature(off));
+  });
+
+  it("reads 1.6.6's capitalised hint, and a pane that pages the text", () => {
+    const narrow = [
+      "Terms of Service & Data Use",
+      "",
+      "AI coding agents are known to have certain",
+      "security risks, including autonomous code",
+      "taken by the agent.",
+      "",
+      "-".repeat(42),
+      "",
+      "  > [ ] Yes, I agree to help improve",
+      "      Antigravity CLI by allowing Google",
+      "      and Google Privacy Policy. I",
+      "  (1–17 of 26 lines)",
+      "",
+      "    [Previous]      [Done]",
+      "",
+      "  ↑/↓ Navigate · enter Toggle",
+      "  shift+↑/↓ Scroll",
+      "                      Gemini 4 Neon · high",
+    ];
+    const step = readAntigravityFirstRun(capturedScreen(narrow))!;
+    expect(step.options[0].label).toBe("Yes, I agree to help improve Antigravity CLI by allowing Google and Google Privacy Policy. I …");
+    expect(step.options).toHaveLength(3);
+  });
+
+  it("asks the trust step's own question, with the folder above it", () => {
+    const screen = capturedScreen([
+      "Accessing workspace:",
+      "",
+      "C:\\work\\a-project-with-a-long-name-that-wr",
+      "aps",
+      "",
+      "Do you trust the contents of this project?",
+      "",
+      "Antigravity CLI requires permission to read,",
+      "edit, and execute files here.",
+      "",
+      "> Yes, I trust this folder",
+      "  No, exit",
+      "",
+      "  ↑/↓ navigate · enter confirm",
+      "                        Gemini 4 Neon · high",
+    ]);
+    const step = readLiveQuestion(screen, screen, LABEL)!;
+    expect(step.title).toBe("Do you trust the contents of this project?");
+    expect(step.options.map((option) => option.label)).toEqual(["Yes, I trust this folder", "No, exit"]);
+    expect(step.current).toBe(0);
+    expect(step.body).toEqual([
+      "Accessing workspace:", "C:\\work\\a-project-with-a-long-name-that-wr", "aps", "",
+      "Antigravity CLI requires permission to read,", "edit, and execute files here.",
+    ]);
+  });
+
+  it("ticks a multi-select box under the lower-case hint instead of sending the question", () => {
+    const ask = (hint: string) => {
+      const screen = capturedScreen([
+        "Question", "─".repeat(80), "", "Question 2/2: Which checks should run?", "",
+        "> 1. [ ] unit tests", "  2. [ ] type check", "  3. [ ] lint", "  4. Write-in...", "",
+        hint,
+        "esc to cancel                Gemini 4 Neon · high · ⚑ 1 needs you · alt+[ agents",
+      ]);
+      return readSelectPrompt(screen, LABEL)!;
+    };
+    const step = ask("  ↑/↓ navigate · ← back · space toggle · enter submit all · esc skip");
+    expect(step.options[1].keys).toEqual([DOWN, " "]);
+    expect(step.options[4]).toMatchObject({ label: "Submit All", keys: ["\r"] });
+    // 44 columns cut the hint before the send is named.
+    expect(ask("  ↑/↓ navigate · ← back · space toggle · ent").options[4].label).toBe("Submit");
   });
 });
 
