@@ -665,7 +665,7 @@ async fn apply_undo_plan_with(
                 if runner.probe(&tmux).is_none() {
                     return Ok(false);
                 }
-                runner.deliver(&tmux, &[super::scheduler::Submission { text: command, bracketed: false }]).map(|()| true)
+                runner.deliver(&tmux, &[super::scheduler::Submission { text: command, bracketed: false, codex: false }]).map(|()| true)
             })
             .await
             .map_err(|e| e.to_string())??;

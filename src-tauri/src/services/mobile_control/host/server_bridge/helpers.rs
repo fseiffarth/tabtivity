@@ -135,7 +135,7 @@ pub(in super::super) async fn step(seams: &Seams, runs: &mut Runs) {
             continue;
         }
         let (runner, tmux) = (seams.runner.clone(), run.tmux.clone());
-        let typed = vec![scheduler::Submission { text: tabs_mcp::NOTICE.to_string(), bracketed: false }];
+        let typed = vec![scheduler::Submission { text: tabs_mcp::NOTICE.to_string(), bracketed: false, codex: false }];
         if matches!(tokio::task::spawn_blocking(move || runner.deliver(&tmux, &typed)).await, Ok(Ok(()))) {
             runs.owed.remove(&id);
         }

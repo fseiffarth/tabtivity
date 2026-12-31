@@ -106,6 +106,7 @@ pub(super) async fn terminal(
     let pictures = tab_project.public.kind == ScopeKind::Assistant
         && crate::services::assistant::AssistantCli::cmd_takes_pasted_pictures(&tab.cmd);
     let claude = ai && tab.cmd.to_ascii_lowercase().contains("claude");
+    let codex = ai && crate::services::session_mux::codex_console::is_codex(&tab.cmd);
     let tmux = tab.tmux_name.clone();
     let viewer = pty_bridge::Viewer {
         device_id: phone.device_id().to_string(),
@@ -156,6 +157,7 @@ pub(super) async fn terminal(
                 ai,
                 pictures,
                 claude,
+                codex,
                 move |interrupt| {
                     mark_tab_input(&input_socket, input_project.clone(), input_tmux.clone(), interrupt);
                 },

@@ -51,6 +51,18 @@ describe("scheduled agent input", () => {
     expect(writeMock.mock.calls.map(([, bytes]) => decode(bytes))).toEqual(["\u0001\u000b", "hello", "\u001b[13u", "\u001b[13u"]);
   });
 
+  it("ends Codex's paste burst before the submit keys on a Windows console", async () => {
+    registerScheduledAgentInput("target", { ptyId: "p:a", ready: () => true, bracketedPaste: () => true, agent: "codex", enterKey: "\r", codexConsole: true, recordAuthorizedInput: vi.fn() });
+    await submitScheduledAgentMessage("target", "one\ntwo");
+    await submitScheduledAgentMessage("target", "queued", { whileBusy: true });
+    await pressScheduledAgentSubmit("target");
+    expect(writeMock.mock.calls.map(([, bytes]) => decode(bytes))).toEqual([
+      "\u0001\u000b", "\u001b[200~one\u001b\rtwo\u001b[201~", "\u001b[F\r",
+      "\u0001\u000b", "\u001b[200~queued\u001b[201~", "\u001b[F\t", "\r",
+      "\u001b[F\r",
+    ]);
+  });
+
   it("takes the key code for Claude straight on a Windows console only", () => {
     expect(agentEnterKey("claude", true)).toBe("\u001b[13u");
     expect(agentEnterKey("claude", false)).toBe("\r");

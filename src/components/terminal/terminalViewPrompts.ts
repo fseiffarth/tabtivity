@@ -87,6 +87,7 @@ export function createScheduledInput(life: TerminalLife, { id, cmd, inputTargetI
 }) {
   const takesPrompts = !attachOnly || isDetachedWindow();
   const enterKey = agentEnterKey(cmd, IS_HOST_WINDOWS && !sandbox && !onRemoteHost());
+  const codexConsole = IS_HOST_WINDOWS && !sandbox && isCodexCommand(cmd) && !onRemoteHost();
   let settledOnce = settled;
   // A hook turn begun before this lifecycle is an earlier CLI's (a relaunch
   // keeps the PTY id and the activity store's turn).
@@ -168,6 +169,7 @@ export function createScheduledInput(life: TerminalLife, { id, cmd, inputTargetI
         // as the question (`bracketsAgentMessage`).
         agent: cmd,
         enterKey,
+        codexConsole,
         recordAuthorizedInput: () => {
           noteUserInput(id);
           countSubmit();
@@ -196,7 +198,7 @@ export function createScheduledInput(life: TerminalLife, { id, cmd, inputTargetI
         // pastes them into the words and sends nothing. Codex only: its
         // box is the one whose drawing `typedLanded` reads. The screen is
         // readable only while this pane parses its output.
-        ...(IS_HOST_WINDOWS && !sandbox && isCodexCommand(cmd) && !onRemoteHost()
+        ...(codexConsole
           ? {
               watchTyped: (message: string) =>
                 watchTypedLanding(
@@ -236,6 +238,7 @@ export function createScheduledInput(life: TerminalLife, { id, cmd, inputTargetI
             bracketedPaste: () => bracketed,
             agent: cmd,
             enterKey,
+            codexConsole,
             recordAuthorizedInput: () => {
               noteUserInput(id);
               countSubmit();

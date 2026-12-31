@@ -170,6 +170,7 @@ async fn attached() -> Attached {
         false,
         false,
         false,
+        false,
         |_| {},
         || {},
     ));

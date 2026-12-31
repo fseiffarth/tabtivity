@@ -2261,7 +2261,7 @@ async fn an_undo_with_no_window_types_or_relaunches() {
     let typed = host.runner.delivered.lock().unwrap().clone();
     assert_eq!(typed.len(), 1);
     assert_eq!(typed[0].0, tab.tmux_name);
-    assert_eq!(typed[0].1, vec![scheduler::Submission { text: "/resume abc".into(), bracketed: false }]);
+    assert_eq!(typed[0].1, vec![scheduler::Submission { text: "/resume abc".into(), bracketed: false, codex: false }]);
 
     let outcome = headless::apply_undo_plan(&state_dir, project, tab, Some(UndoClearPlan::Relaunch), runner.clone(), &host.state.spawner.launch).await;
     assert_eq!(outcome, Ok(headless::UndoOutcome::Undone));

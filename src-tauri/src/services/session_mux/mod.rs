@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use crate::terminal::PtyOptions;
 
+pub mod codex_console;
 pub mod keys;
 pub mod tmux;
 #[cfg(windows)]

@@ -55,7 +55,7 @@ use crate::schema::project::TabEntry;
 use crate::schema::session::TerminalSession;
 use crate::services::agent_turn::TurnState;
 use crate::services::{agent_prompts, agent_tasks, schedule_mcp, timer_lease, workspace};
-use crate::services::session_mux::{self, tmux::TmuxMux, Key, MuxError, SessionMux};
+use crate::services::session_mux::{self, codex_console, tmux::TmuxMux, Key, MuxError, SessionMux};
 use crate::storage;
 
 /// How often the loop looks — the window's `AgentScheduleHost` cadence.
@@ -303,6 +303,8 @@ impl PhoneHolds {
 pub struct Submission {
     pub text: String,
     pub bracketed: bool,
+    /// Typed into Codex (`session_mux::codex_console`).
+    pub codex: bool,
 }
 
 /// `agentInputWrites`' submissions for a schedule: each prefix command, then
@@ -310,13 +312,14 @@ pub struct Submission {
 /// submitted as a bare newline.
 pub fn submissions(schedule: &ScheduledAgentPrompt, cmd: &str) -> Vec<Submission> {
     let bracketed = !cmd.to_ascii_lowercase().contains("claude");
+    let codex = codex_console::is_codex(cmd);
     schedule
         .preface
         .iter()
         .chain(std::iter::once(&schedule.message))
         .map(|text| agent_tasks::sanitize_message(text))
         .filter(|text| !text.trim().is_empty())
-        .map(|text| Submission { text, bracketed })
+        .map(|text| Submission { text, bracketed, codex })
         .collect()
 }
 
@@ -367,9 +370,17 @@ impl TmuxRunner {
         Self { mux, paste_file: state_dir.join("mobile-control").join("schedule-paste.txt") }
     }
 
+    /// Whether `submission` goes to a Codex on the Windows session host.
+    fn codex_console(&self, submission: &Submission) -> bool {
+        submission.codex && self.mux.kind() == session_mux::MuxKind::WinHost
+    }
+
     /// The Enter that submits `submission`; an unbracketed one is Claude's
     /// ([`submissions`]).
     fn enter(&self, submission: &Submission) -> Key {
+        if self.codex_console(submission) {
+            return Key::Literal(String::from_utf8_lossy(codex_console::SUBMIT).into_owned());
+        }
         if !submission.bracketed && self.mux.kind() == session_mux::MuxKind::WinHost {
             return Key::Literal(String::from_utf8_lossy(session_mux::keys::ENTER_KEY_CODE).into_owned());
         }
@@ -414,6 +425,9 @@ impl Runner for TmuxRunner {
             if submission.text.chars().count() == 1 {
                 // A lone character is a key press, never a paste.
                 self.mux.send_keys(tmux, &[Key::Literal(submission.text.clone())]).map_err(|e| e.to_string())?;
+            } else if self.codex_console(submission) {
+                let words = codex_console::words(submission.text.as_bytes());
+                self.mux.paste(tmux, &String::from_utf8_lossy(&words), submission.bracketed).map_err(|e| e.to_string())?;
             } else {
                 let pieces = typed_pieces(submission);
                 for (piece_index, piece) in pieces.iter().enumerate() {
@@ -833,11 +847,11 @@ mod tests {
     #[test]
     fn a_typed_submission_goes_in_pieces_short_enough_not_to_read_as_a_paste() {
         let text = format!("{}é\n{}", "x".repeat(300), "y".repeat(300));
-        let typed = typed_pieces(&Submission { text: text.clone(), bracketed: false });
+        let typed = typed_pieces(&Submission { text: text.clone(), bracketed: false, codex: false });
         assert!(typed.len() > 1);
         assert!(typed.iter().all(|piece| piece.chars().count() <= TYPED_PIECE_CHARS));
         assert_eq!(typed.concat(), text);
-        assert_eq!(typed_pieces(&Submission { text: text.clone(), bracketed: true }), vec![text]);
+        assert_eq!(typed_pieces(&Submission { text: text.clone(), bracketed: true, codex: false }), vec![text]);
     }
 
     #[test]
@@ -1380,8 +1394,7 @@ mod tests {
     /// The runner over the Windows session host (a real in-process host,
     /// ConPTY children): the probe reads the live session, a delivery types
     /// the line reset, each submission and its Enter in order — a paste
-    /// bracketed only for an agent that takes one and only because the pane
-    /// asked for mode 2004 — and a kill ends the session (twice is fine).
+    /// typed as each CLI submits it there — and a kill ends the session (twice is fine).
     #[cfg(windows)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn the_runner_types_into_and_ends_a_session_host_tab() {
@@ -1416,7 +1429,7 @@ mod tests {
             let r = runner.clone();
             tokio::task::spawn_blocking(move || r.deliver(name, &typed)).await.unwrap().unwrap();
             let (prefix, message): (&[u8], &[u8]) = if cmd == "codex" {
-                (b"\x01\x0b\x1b[200~/model opus\x1b[201~\r", b"\x01\x0b\x1b[200~hello\nworld\x1b[201~\r")
+                (b"\x01\x0b\x1b[200~/model opus\x1b[201~\x1b[F\r", b"\x01\x0b\x1b[200~hello\x1b\rworld\x1b[201~\x1b[F\r")
             } else {
                 (b"\x01\x0b/model opus\x1b[13u", b"\x01\x0bhello\nworld\x1b[13u")
             };

@@ -121,6 +121,7 @@ async fn a_phone_attaches_to_a_session_host_tab_replays_types_resizes_and_is_ack
         false,
         false,
         false,
+        false,
         |_| {},
         || {},
     ));

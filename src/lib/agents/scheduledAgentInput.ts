@@ -1,4 +1,5 @@
 import { agentInputWrites, agentQueueWrites, bracketsAgentMessage } from "../../../shared/agentComposer";
+import { CODEX_CONSOLE_SUBMIT, codexConsoleWrites } from "../../../shared/codexConsole";
 import { leavePtyCopyMode, writeAppInput, writePtyInput } from "../terminal/terminalInput";
 import { screenInput, type LiveScreen } from "./submitLanding";
 
@@ -51,6 +52,9 @@ export interface ScheduledAgentInput {
   watchTyped?: (message: string) => () => Promise<void>;
   /** The Enter that submits here (`agentEnterKey`). Unset: a carriage return. */
   enterKey?: string;
+  /** A Codex straight on this Windows machine's console: its words and submit
+   *  keys go in as `codexConsoleWrites`. */
+  codexConsole?: boolean;
   /** The pane's live screen while it is shown and fed (a hidden pane's is
    *  stale): read for a dialog before words go in, and after them for whether
    *  they went (`submitLanding`). Unset or null: not read. */
@@ -171,12 +175,13 @@ function submitKeyCount(writes: readonly string[]): number {
 /** Each write of `writes` in turn, the last (the Enter, as the pane's
  *  `enterKey`) {@link SUBMIT_GAP_MS} after the rest, once the pane is out of
  *  tmux's copy mode. `landed`, when given, is awaited before the submit keys. */
-async function typeWrites({ ptyId, enterKey }: ScheduledAgentInput, writes: readonly string[], landed?: () => Promise<void>): Promise<void> {
+async function typeWrites({ ptyId, enterKey, codexConsole }: ScheduledAgentInput, writes: readonly string[], landed?: () => Promise<void>): Promise<void> {
   await leavePtyCopyMode(ptyId);
+  const keys = codexConsole ? codexConsoleWrites(writes) : [...writes.slice(0, -1), enterKey ?? writes[writes.length - 1]];
   const firstKey = writes.length - submitKeyCount(writes);
   for (let index = 0; index < writes.length; index += 1) {
     if (index === firstKey && landed) await landed();
-    await writePtyInput(ptyId, ENCODER.encode(index + 1 === writes.length ? enterKey ?? writes[index] : writes[index]));
+    await writePtyInput(ptyId, ENCODER.encode(keys[index]));
     if (index + 1 < writes.length) await wait(index + 2 === writes.length ? SUBMIT_GAP_MS : WRITE_GAP_MS);
   }
 }
@@ -247,7 +252,7 @@ export async function submitScheduledAgentCommand(scheduleTargetId: string, comm
 export async function pressScheduledAgentSubmit(scheduleTargetId: string): Promise<boolean> {
   const input = inputs.get(scheduleTargetId);
   if (!input) return false;
-  await writeAppInput(input.ptyId, ENCODER.encode(input.enterKey ?? "\r"));
+  await writeAppInput(input.ptyId, ENCODER.encode(input.codexConsole ? CODEX_CONSOLE_SUBMIT : input.enterKey ?? "\r"));
   return true;
 }
 

@@ -439,6 +439,8 @@ gives its usage.
   goes before `exec`), and writes `events.txt` (hook events with payload keys) and `rollout.txt`
   (record and payload types with keys); diff two labels. Run it with `-X utf8`; `-I` ignores
   `PYTHONUTF8`, so `tools_offered.py` needs `python -I -X utf8` on Windows too.
+  `conpty_send.py <port> <codex.exe> <label> [fixed|plain] [reps]` (Windows): whether a prompt typed
+  as the Chat types it is submitted unaltered (`session_mux::codex_console`, `shared/codexConsole.ts`).
   `launch_warnings.py <label> <bin> [key=value…]` launches the TUI once per `-c`
   override the app passes (offline, no model call) and prints the startup
   warnings each adds over a bare launch (0.179.0: `-c/--config is deprecated

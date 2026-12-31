@@ -19,7 +19,7 @@ use super::protocol::{
     TerminalControl, TerminalEvent, MAX_COLS, MAX_INPUT_FRAME, MAX_OUTPUT_QUEUE, MAX_ROWS,
     MIN_COLS, MIN_ROWS,
 };
-use crate::services::session_mux::{MuxKind, SessionMux};
+use crate::services::session_mux::{codex_console::CodexConsole, MuxKind, SessionMux};
 use crate::terminal::host_pty::StreamHandle;
 
 use super::{
@@ -1113,6 +1113,8 @@ pub async fn attach(
     pictures: bool,
     // The tab runs Claude Code (`submit_key`).
     claude: bool,
+    // The tab runs Codex (`codex_console`).
+    codex: bool,
     // Called on the leading edge of each burst of typing from this viewer (see
     // `INPUT_REPORT_INTERVAL`), and on every interrupt key with `true` (see
     // `is_interrupt_frame`). A callback rather than a desktop call of its
@@ -1125,7 +1127,7 @@ pub async fn attach(
 ) -> Result<(), String> {
     let (ws_tx, ws_rx) = socket.split();
     let mux = crate::services::session_mux::mux();
-    attach_with(ws_tx, ws_rx, target, mux, viewer, registry, auth, token, state_dir, tab_id, catalog, ai, pictures, claude, on_input, on_seen).await
+    attach_with(ws_tx, ws_rx, target, mux, viewer, registry, auth, token, state_dir, tab_id, catalog, ai, pictures, claude, codex, on_input, on_seen).await
 }
 
 /// [`attach`] over any socket halves and session mux (a test's channels and
@@ -1146,6 +1148,7 @@ async fn attach_with<Tx, Rx, E>(
     ai: bool,
     pictures: bool,
     claude: bool,
+    codex: bool,
     on_input: impl Fn(bool),
     on_seen: impl Fn(),
 ) -> Result<(), String>
@@ -1162,6 +1165,7 @@ where
         crate::services::assistant_attach::note_picture_chat(uid);
     }
     let key_code_enter = claude && attaches_by_stream(&target, &*mux);
+    let mut codex_console = (codex && attaches_by_stream(&target, &*mux)).then(CodexConsole::default);
     let guard = registry.acquire(&tmux_name, viewer).await?;
     // Do this before the live attach starts redrawing. The browser receives it
     // before every PTY byte below, and tmux's clear/redraw then leaves these
@@ -1406,8 +1410,11 @@ where
                         if index > 0 {
                             tokio::time::sleep(crate::services::assistant_attach::PICTURE_SUBMIT_HOLD).await;
                         }
-                        let piece = submit_key(piece, key_code_enter && after_text);
-                        if writer.write_all(piece).await.is_err() { written = false; break; }
+                        let piece = match codex_console.as_mut() {
+                            Some(console) => std::borrow::Cow::Owned(console.feed(piece)),
+                            None => std::borrow::Cow::Borrowed(submit_key(piece, key_code_enter && after_text)),
+                        };
+                        if writer.write_all(&piece).await.is_err() { written = false; break; }
                     }
                     if !written { break Ok(()); }
                     // After the write, so a frame that never reached the PTY is
