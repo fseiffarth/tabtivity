@@ -23,7 +23,7 @@ OpenCode's queue), `stop` (the Chat's Stop, one Esc, on a running turn),
 """
 import json
 import os
-import subprocess
+import shutil
 import sys
 import time
 
@@ -38,7 +38,7 @@ CHUNK = 256
 # line reset (`shared/agentComposer.ts`, 32 lines).
 RESET = "\x05\x15\x7f" * 32 + "\x01\x0b"
 PASTE = ("\x1b[200~", "\x1b[201~")
-INBOX = os.path.join(f".{common.SLUG}", "inbox")
+INBOX = f".{common.SLUG}/inbox"
 SHOT = f"{INBOX}/20261126-100000-shot.png"
 # A 1×1 PNG.
 PNG = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000"
@@ -66,7 +66,7 @@ def writes(text, bracketed, mention_fix=True):
 
 def send(t, ws):
     for i, w in enumerate(ws):
-        subprocess.run(t.T + ["send-keys", "-t", "p", "-H", *[f"{b:02x}" for b in w.encode()]])
+        t.write(w)
         if i + 1 < len(ws):
             time.sleep(SUBMIT_GAP if i + 2 == len(ws) else WRITE_GAP)
 
@@ -133,7 +133,7 @@ for f in (log, raw):
 stub = common.start_stub("stub_openai.py", port, log)
 args = ["--standalone"] if mode == "full" else ["mini", "--model", "ollama/stub", "--standalone"]
 t = common.Tui(out, [binp, *args], work, env)
-subprocess.run(t.T + ["pipe-pane", "-t", "p", "-o", f"cat >> {raw}"])
+t.record(raw)
 texts = {
     "idle": "Say IDLEMARK.",
     "multi": "Say MULTIMARK.\nNothing else.",
@@ -237,6 +237,11 @@ common.write_json(os.path.join(out, "result.json"), result)
 import glob  # noqa: E402
 import sqlite3  # noqa: E402
 for db in glob.glob(os.path.join(home, ".local", "share", "opencode", "*.db")):
-    c = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    # A copy without its -shm: on Windows the one a killed process left gives "disk I/O error".
+    copy = os.path.join(out, "stored.db")
+    for end in ("", "-wal"):
+        if os.path.exists(db + end):
+            shutil.copyfile(db + end, copy + end)
+    c = sqlite3.connect(copy)
     for (data,) in c.execute("select data from session_message where data like '%MENTIONMARK%' or data like '%MIDMARK%'"):
         print(label, mode, "stored", data[:600])

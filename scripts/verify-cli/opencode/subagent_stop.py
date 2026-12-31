@@ -85,7 +85,7 @@ def run_case(case):
 
     def send(text):
         for w in [RESET, PASTE[0] + text + PASTE[1], "\r"]:
-            subprocess.run(t.T + ["send-keys", "-t", "p", "-H", *[f"{b:02x}" for b in w.encode()]])
+            t.write(w)
             time.sleep(0.25)
 
     def panel():
@@ -132,7 +132,7 @@ def run_case(case):
         if case == "walk":
             done = os.path.join(out, "walk.json")
             env_walk = dict(os.environ, VERIFY_TMUX_SOCK=t.sock, VERIFY_TARGET="child0", VERIFY_RESULT=done)
-            run = subprocess.run([os.path.join(common.ROOT, "node_modules", ".bin", "vitest"), "run", "--config",
+            run = subprocess.run([*common.node_tool("vitest", "vitest.mjs"), "run", "--config",
                                   os.path.join(common.ROOT, "scripts", "verify-cli", "parsers", "vitest.config.mts"), "subagentStop"],
                                  cwd=common.ROOT, env=env_walk, capture_output=True, text=True)
             result["walk"] = json.load(open(done))["result"] if os.path.exists(done) else run.stdout[-800:]

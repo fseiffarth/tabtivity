@@ -21,7 +21,6 @@ tool line, no shell output.
 """
 import json
 import os
-import subprocess
 import sys
 import time
 
@@ -51,7 +50,7 @@ t = common.Tui(out, [binp, "mini", "--model", "ollama/stub", *sys.argv[4:]], wor
 
 def whole():
     """The pane's scrollback and screen, plain."""
-    return subprocess.run(t.T + ["capture-pane", "-p", "-S", "-", "-t", "p"], capture_output=True, text=True).stdout
+    return t.whole()
 
 
 def report(phase, text):

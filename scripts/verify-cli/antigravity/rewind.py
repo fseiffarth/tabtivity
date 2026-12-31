@@ -46,7 +46,8 @@ def steps_of(db):
     from store import USER, connect, path  # noqa: E402
     with connect(db) as c:
         rows = c.execute("SELECT step_payload FROM steps WHERE step_type = ? ORDER BY idx", (USER,)).fetchall()
-    return [(path(p, 19, 2) or b"").decode() for (p,) in rows]
+    # Windows: a prompt over 1,000 characters came back with a NUL in it (1.6.4, 1.6.6).
+    return [(path(p, 19, 2) or b"").decode().replace("\0", "") for (p,) in rows]
 
 
 def main_edit(label, binp, port, cols, rows):
@@ -72,12 +73,20 @@ def main_edit(label, binp, port, cols, rows):
         if os.path.exists(turn):
             os.remove(turn)
         t.keys("C-a", "C-k", pause=0.05)
-        t.type(f"\x1b[200~{text}\x1b[201~")
+        words = text
+        if os.name == "nt":  # plain “ and ─ never reach agy there (conpty_chars.py)
+            from conpty import key_records
+            words = key_records(text)
+        t.type(f"\x1b[200~{words}\x1b[201~")
         t.keys("Enter")
-        until = time.time() + secs
+        slow = os.name == "nt"  # each hook is a PowerShell start there, about a second or more
+        until = time.time() + secs * (4 if slow else 1)
         while time.time() < until and not (os.path.exists(turn) and open(turn).read().startswith("done")):
             time.sleep(0.1)
-        time.sleep(0.8)
+        if not (os.path.exists(turn) and open(turn).read().startswith("done")):
+            t.cap("stuck")
+            raise RuntimeError(f"no finished turn for {text[:40]!r}: see stuck@*.esc")
+        time.sleep(3 if slow else 0.8)
         said.append(text)
 
     def walk(t, case, target, want):

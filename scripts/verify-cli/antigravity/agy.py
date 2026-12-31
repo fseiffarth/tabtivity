@@ -33,9 +33,13 @@ class Agy(common.Tui):
 
     def first_run(self):
         """Walk theme → terms → trust to the idle prompt."""
-        time.sleep(5)
+        # Waits, not only sleeps: on a busy machine the first frame took over 7 s,
+        # and a key sent early toggles something on the wrong screen.
+        self.wait("[Next]", 60)
+        time.sleep(1.5)
         self.cap("fr_theme")
         self.keys("Enter")
+        self.wait("[Done]", 30)
         time.sleep(1.2)
         self.cap("fr_terms")
         # Drawn ticked up to 1.6.1, unticked from 1.6.2 (until the account's
@@ -44,6 +48,7 @@ class Agy(common.Tui):
         time.sleep(0.5)
         self.cap("fr_terms_done")
         self.keys("Enter")
+        self.wait("Do you trust", 30)
         time.sleep(1.5)
         self.cap("fr_trust")
         self.keys("Enter")

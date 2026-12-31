@@ -6,10 +6,20 @@ wraps) against what the app assumes of it. What to check per CLI is
 binary for those checks without a window: a private tmux server
 (`tmux -L`), a scratch HOME, the tab-identity variables unset, stub model
 servers on loopback. The user's own install, config and live tabs are never
-touched. Linux, apart from the headless tools below, which also run on
-Windows under Git Bash (no tmux there): `flags.sh`, `claude/hooks.sh`,
-`cmp.py`, `meta.py`, `sedcheck.py`, `pscheck.py` and `turn_hooks.py`'s
-cases without `tui_` (set `PYTHONUTF8=1`).
+touched. Written for Linux; what also runs on Windows:
+
+- Headless, under Git Bash: `flags.sh`, `claude/hooks.sh`, `cmp.py`, `meta.py`,
+  `sedcheck.py`, `pscheck.py` and `turn_hooks.py`'s cases without `tui_`.
+- Any probe that drives its TUI only through `common.Tui`. There `Tui` is a
+  pseudoconsole (`conpty.py`) with the repo's xterm in Node as its screen
+  (`screen.mjs`), and the TypeScript walks reach it through `pane.mjs`. Run so
+  far (2026-12-30): all of `opencode/`'s and `antigravity/`'s TUI probes that
+  the checklist's rounds of that day name, `cursor/stub_round.py` and
+  `cursor/rewind.py`. A probe that calls `t.T` (tmux) itself does not run yet.
+- Use the real `python.exe` (the WindowsApps alias cannot start the stubs), set
+  `PYTHONUTF8=1`, and pass absolute paths. Keep it to about five probes at once:
+  on a full machine a lost Enter or a late frame reads as a version difference,
+  so rerun a difference on both versions before believing it.
 
 Outputs and baselines go to `tmp/verify-cli/<cli>/<label>/` (gitignored;
 `VERIFY_OUT` overrides). `<label>` is the version under test. Run the old

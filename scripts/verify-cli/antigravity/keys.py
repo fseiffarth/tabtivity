@@ -45,7 +45,7 @@ def ask(question, options, multi=False):
     time.sleep(2)
     r.type("STUB:CALL ask_question " + json.dumps({"questions": [q]}))
     r.keys("Enter")
-    r.wait("Skip", 30)
+    r.wait("kip", 30)
     time.sleep(1.5)
 
 

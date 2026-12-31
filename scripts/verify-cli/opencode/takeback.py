@@ -26,7 +26,6 @@ import glob
 import json
 import os
 import sqlite3
-import subprocess
 import sys
 import time
 
@@ -62,7 +61,7 @@ def writes(text, bracketed):
 
 def send(t, ws):
     for i, w in enumerate(ws):
-        subprocess.run(t.T + ["send-keys", "-t", "p", "-H", *[f"{b:02x}" for b in w.encode()]])
+        t.write(w)
         if i + 1 < len(ws):
             time.sleep(SUBMIT_GAP if i + 2 == len(ws) else WRITE_GAP)
 
@@ -130,7 +129,7 @@ for f in (log, raw):
 stub = common.start_stub("stub_openai.py", port, log)
 args = ["--standalone"] if mode == "full" else ["mini", "--model", "ollama/stub", "--standalone"]
 t = common.Tui(out, [binp, *args], work, env)
-subprocess.run(t.T + ["pipe-pane", "-t", "p", "-o", f"cat >> {raw}"])
+t.record(raw)
 result = {}
 try:
     print(label, mode, "ready", t.wait("stub", 30), flush=True)

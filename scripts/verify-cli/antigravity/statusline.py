@@ -45,7 +45,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from agy import common  # noqa: E402
 import hooks  # noqa: E402
-from hooks import TabAgy, UIDS, prepare  # noqa: E402
+from hooks import TabAgy, UIDS, WINDOWS, prepare, ps_quote  # noqa: E402
 
 SL_SH = """#!/bin/sh
 # The probe's status-line command: one stamped line per run, nothing printed.
@@ -60,6 +60,23 @@ DUMP_SH = """#!/bin/sh
 cat > /dev/null
 printf '%s hook %s\\n' "$(date +%s%N)" "$1" >> "{timeline}"
 [ "$1" = SessionStart ] && printf '%s\\n' '{{}}'
+exit 0
+"""
+
+# Their Windows twins. The stamp is the process's own start: PowerShell takes a
+# few hundred milliseconds to reach its first line.
+PS1_HEAD = """$b = [Console]::In.ReadToEnd() -replace '[\\r\\n]', ' '
+$ns = ([DateTimeOffset](Get-Process -Id $PID).StartTime).ToUnixTimeMilliseconds() * 1000000
+function Add-Line($path, $text) {
+  for ($i = 0; $i -lt 40; $i++) { try { [IO.File]::AppendAllText($path, "$text`n"); return } catch { Start-Sleep -Milliseconds 25 } }
+}
+"""
+SL_PS1 = PS1_HEAD + """Add-Line @TIMELINE@ "$ns sl $b"
+Add-Line (@TIMELINE@ + '.env') "$ns env tab=$env:@TAB@ agent=$env:@AGENT@ antigravity_agent=$env:ANTIGRAVITY_AGENT pwd=$PWD"
+exit 0
+"""
+DUMP_PS1 = PS1_HEAD + """Add-Line @TIMELINE@ "$ns hook $($args[0])"
+if ($args[0] -eq 'SessionStart') { [Console]::Out.WriteLine('{}') }
 exit 0
 """
 
@@ -91,6 +108,14 @@ def setup(home):
     open(timeline, "w").close()
     # hooks.prepare wrote a dumping hook to hook.log; make it the stamping one
     # (the app's hook is untouched).
+    if WINDOWS:
+        def fill(text):
+            return (text.replace("@TIMELINE@", ps_quote(timeline)).replace("@TAB@", common.ENV_PREFIX + "TAB_UID")
+                    .replace("@AGENT@", common.ENV_PREFIX + "TAB_AGENT"))
+        write_exec(os.path.join(home, "dump.ps1"), fill(DUMP_PS1))
+        write_exec(os.path.join(home, "sl.ps1"), fill(SL_PS1))
+        script = os.path.join(home, "sl.ps1").replace("\\", "/")
+        return live, timeline, f'powershell -NoProfile -ExecutionPolicy Bypass -File "{script}"'
     write_exec(os.path.join(home, "dump.sh"), DUMP_SH.format(timeline=timeline))
     sl = os.path.join(home, "sl.sh")
     write_exec(sl, SL_SH.format(timeline=timeline, tab=common.ENV_PREFIX + "TAB_UID", agent=common.ENV_PREFIX + "TAB_AGENT"))
@@ -100,7 +125,7 @@ def setup(home):
 def read_timeline(timeline, since_ns=0):
     """[(ns, 'sl'|'hook', payload dict | event name)] after `since_ns`."""
     out = []
-    for line in open(timeline):
+    for line in open(timeline, encoding="utf8"):
         ns, kind, rest = (line.rstrip("\n").split(" ", 2) + [""])[:3]
         if not ns.isdigit() or int(ns) <= since_ns:
             continue
@@ -111,7 +136,7 @@ def read_timeline(timeline, since_ns=0):
                 out.append((int(ns), kind, {"unparsable": rest[:80]}))
         else:
             out.append((int(ns), kind, rest))
-    return out
+    return sorted(out, key=lambda e: e[0]) if WINDOWS else out
 
 
 def now_ns():

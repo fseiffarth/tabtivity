@@ -59,28 +59,51 @@ TOOL_EVENTS = ("PreToolUse", "PostToolUse")
 MARK = "STUBMARK-USER-SESSIONSTART"
 HINT_MARK = "STUBMARK-APP-HINT"
 MAIL_MARK = "STUBMARK-APP-MAIL"
+# dump.sh's twin. Hooks run at once, so an append waits for the file.
+DUMP_PS1 = """$b = [Console]::In.ReadToEnd()
+$t = "=== $($args[0]) agent=$($env:ANTIGRAVITY_AGENT)`n$($b.Trim())`n"
+for ($i = 0; $i -lt 40; $i++) { try { [IO.File]::AppendAllText(@LOG@, $t); break } catch { Start-Sleep -Milliseconds 25 } }
+if ($args[0] -eq 'SessionStart') { [Console]::Out.WriteLine('{"injectSteps":[{"systemMessage":{"systemMessage":"@MARK@"}}]}') }
+exit 0
+"""
 
 
 def sh_quote(s):
     return "'" + s.replace("'", "'\\''") + "'"
 
 
+def ps_quote(s):
+    return "'" + s.replace("'", "''") + "'"
+
+
+# On Windows the app registers hook.sh's PowerShell twin, so the probe does too.
+WINDOWS = os.name == "nt"
+QUOTE, SUFFIX = (ps_quote, "ps1") if WINDOWS else (sh_quote, "sh")
+
+
+def hook_command(script, event):
+    """A script's command line in hooks.json, as `antigravity_session` words it."""
+    if WINDOWS:
+        return f'powershell -NoProfile -ExecutionPolicy Bypass -File "{script}" {event}'
+    return f"{sh_quote(script)} {event}"
+
+
 def hook_script(live):
-    """hook.sh filled in as `antigravity_session::fill` does."""
-    src = open(os.path.join(AGENT_DIR, "antigravity_session.rs")).read()
+    """hook.sh (hook.ps1 on Windows) filled in as `antigravity_session::fill` does."""
+    src = open(os.path.join(AGENT_DIR, "antigravity_session.rs"), encoding="utf8").read()
     proof = re.search(r'pub const PROOF: &str = "([^"]+)";', src)
     name = re.search(r'const HOOK_NAME: &str = concat!\(crate::app_slug!\(\), "([^"]+)"\);', src)
     events = re.search(r'const EVENTS: &\[&str\] = &\[([^\]]+)\];', src)
     if not (proof and name and events):
         sys.exit("antigravity/hooks.py: antigravity_session.rs changed shape — update hook_script()")
-    body = open(os.path.join(AGENT_DIR, "antigravity_session", "hook.sh")).read()
+    body = open(os.path.join(AGENT_DIR, "antigravity_session", f"hook.{SUFFIX}"), encoding="utf8").read()
     body = (body.replace("@DISPLAY@", common.DISPLAY).replace("@ENV@", common.ENV_PREFIX)
-            .replace("@LIVE_DIR@", sh_quote(live)).replace("@PROOF@", sh_quote(proof.group(1)))
+            .replace("@LIVE_DIR@", QUOTE(live)).replace("@PROOF@", QUOTE(proof.group(1)))
             # The hint the app fills in from agent_hint::HOOK_HINT, as a mark the stub logs.
-            .replace("@HINT@", sh_quote(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": HINT_MARK}}]})))
+            .replace("@HINT@", QUOTE(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": HINT_MARK}}]})))
             # The fixed tab-message notice (tabs_mcp::NOTICE), as a mark too.
             .replace("@MAIL_SUFFIX@", ".mail")
-            .replace("@MAIL_OUT@", sh_quote(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": MAIL_MARK}}]}))))
+            .replace("@MAIL_OUT@", QUOTE(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": MAIL_MARK}}]}))))
     return body, common.SLUG + name.group(1), re.findall(r'"([A-Za-z]+)"', events.group(1)), proof.group(1)
 
 
@@ -88,7 +111,7 @@ def app_entry(script, events):
     """The app's entry in hooks.json, as `antigravity_session::hook_entry` builds
     it: the event's name is the script's argument (1.5.2 and 1.5.3 send none)."""
     def handler(e):
-        return {"type": "command", "command": f"{sh_quote(script)} {e}"}
+        return {"type": "command", "command": hook_command(script, e)}
     return {e: ([{"matcher": "*", "hooks": [handler(e)]}] if e in TOOL_EVENTS else [handler(e)]) for e in events}
 
 
@@ -98,21 +121,22 @@ def prepare(home):
     cfg = os.path.join(home, ".gemini", "config")
     os.makedirs(cfg, exist_ok=True)
     body, name, events, proof = hook_script(live)
-    script = os.path.join(home, "app_agy_session.sh")
+    script = os.path.join(home, f"app_agy_session.{SUFFIX}")
     with open(script, "w") as f:
         f.write(body)
     os.chmod(script, 0o755)
-    dump = os.path.join(home, "dump.sh")
+    dump = os.path.join(home, f"dump.{SUFFIX}")
     with open(dump, "w") as f:
-        f.write('#!/bin/sh\n{ printf "=== %s agent=%s\\n" "$1" "${ANTIGRAVITY_AGENT-}"; cat; echo; } >> "$HOME/hook.log"\n'
+        f.write(DUMP_PS1.replace("@LOG@", ps_quote(os.path.join(home, "hook.log"))).replace("@MARK@", MARK) if WINDOWS else
+                '#!/bin/sh\n{ printf "=== %s agent=%s\\n" "$1" "${ANTIGRAVITY_AGENT-}"; cat; echo; } >> "$HOME/hook.log"\n'
                 # What a SessionStart hook injects: the stub logs the mark if it reaches the model.
                 f'[ "$1" = SessionStart ] && printf \'%s\\n\' \'{{"injectSteps":[{{"systemMessage":{{"systemMessage":"{MARK}"}}}}]}}\'\n'
                 'exit 0\n')
     os.chmod(dump, 0o755)
     # The tool events take handlers only inside a `matcher` group; flat ones
     # are ignored, which is why the first probes saw them "never fire".
-    probe = {e: ([{"matcher": "*", "hooks": [{"type": "command", "command": f"{dump} {e}"}]}] if e in TOOL_EVENTS
-                 else [{"type": "command", "command": f"{dump} {e}"}]) for e in EVENTS}
+    probe = {e: ([{"matcher": "*", "hooks": [{"type": "command", "command": hook_command(dump, e)}]}] if e in TOOL_EVENTS
+                 else [{"type": "command", "command": hook_command(dump, e)}]) for e in EVENTS}
     hooks = {"userprobe": probe, name: app_entry(script, events)}
     common.write_json(os.path.join(cfg, "hooks.json"), hooks)
     return live, proof
@@ -121,9 +145,9 @@ def prepare(home):
 class TabAgy(Agy):
     """Agy with the made-up tab variables of tab `uid` in its environment."""
 
-    def __init__(self, label, name, port, binp, uid, args=(), home=None, ask=False):
-        """`ask`: leave the permission prompts on (an approval wait to probe)."""
-        self._uid = uid
+    def __init__(self, label, name, port, binp, uid, args=(), home=None, ask=False, extra=None):
+        """`ask`: leave the permission prompts on (an approval wait to probe). `extra`: more tab variables."""
+        self._uid, self.extra = uid, extra or {}
         skip = [] if ask else ["--dangerously-skip-permissions"]
         super().__init__(label, name, port, binp, args=[*skip, *args], home=home, size=(100, 30))
 
@@ -131,14 +155,21 @@ class TabAgy(Agy):
         if key == "env" and isinstance(value, dict):
             # A project tab: the app's SessionStart prints its hint (a mark here).
             value = {**value, common.ENV_PREFIX + "TAB_UID": self._uid, common.ENV_PREFIX + "TAB_AGENT": "agy",
-                     common.ENV_PREFIX + "PROJECT_DIR": os.path.join(value.get("HOME", ""), "work")}
+                     common.ENV_PREFIX + "PROJECT_DIR": os.path.join(value.get("HOME", ""), "work"), **self.extra}
         super().__setattr__(key, value)
 
     def turn(self, text, secs=30):
+        """One more answer than before, not the last turn's still on screen."""
+        before = self.whole().count("stub answer done")
         self.type(text)
         self.keys("Enter")
-        ok = self.wait("stub answer done", secs)
-        time.sleep(2)
+        # The hooks run inside the turn, and PowerShell takes about a second for each.
+        until = time.time() + secs * (3 if WINDOWS else 1)
+        ok = False
+        while not ok and time.time() < until:
+            time.sleep(0.25)
+            ok = self.whole().count("stub answer done") > before
+        time.sleep(6 if WINDOWS else 2)
         return ok
 
 
@@ -348,7 +379,7 @@ def main_format(label, binp, port):
         r.wait("? for shortcuts")
         time.sleep(2)
         print("turn", r.turn("format turn"))
-        cmd = json.dumps({"CommandLine": "env > tool.env", "toolSummary": "Env dump", "WaitMsBeforeAsync": 5000})
+        cmd = json.dumps({"CommandLine": "cmd /c 'set > tool.env'" if WINDOWS else "env > tool.env", "toolSummary": "Env dump", "WaitMsBeforeAsync": 5000})
         print("tool turn", r.turn(f"STUB:CALL run_command {cmd}", 40))
         r.cap("after")
     finally:
@@ -370,15 +401,16 @@ def main_mail(label, binp, port):
     home = common.out_dir("antigravity", label, "hooks-mail", "h")
     live, _ = prepare(home)
     uid = UIDS[0]
-    os.environ[common.ENV_PREFIX + "TABS_MCP_URL"] = "http://127.0.0.1:1/mcp/tabs"
-    r = TabAgy(label, "hooks-mail", port, binp, uid, home=home)
+    r = TabAgy(label, "hooks-mail", port, binp, uid, home=home,
+               extra={common.ENV_PREFIX + "TABS_MCP_URL": "http://127.0.0.1:1/mcp/tabs"})
     marker = os.path.join(live, uid + ".mail")
     try:
         r.first_run()
         r.wait("? for shortcuts")
         time.sleep(2)
         print("turn", r.turn("seed turn"), "| marks", stub_marks(r))
-        cmd = json.dumps({"CommandLine": f"sleep 1; : > {sh_quote(marker)}", "toolSummary": "Leave a message",
+        leave = f"Start-Sleep 1; New-Item -Path {ps_quote(marker)}" if WINDOWS else f"sleep 1; : > {sh_quote(marker)}"
+        cmd = json.dumps({"CommandLine": leave, "toolSummary": "Leave a message",
                           "WaitMsBeforeAsync": 8000})
         print("tool turn", r.turn(f"STUB:CALL run_command {cmd}", 40))
         print(label, "marker spent", not os.path.exists(marker), "| marks", stub_marks(r))

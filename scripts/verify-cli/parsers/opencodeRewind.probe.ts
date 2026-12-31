@@ -6,14 +6,14 @@
  * this probe does nothing. `VERIFY_RESULT` gets the answer, the keys and each
  * different screen the walk read.
  */
-import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { expect, it } from "vitest";
 
+import { tmuxOn } from "../pane.mjs";
 import { openCodeRewind } from "../../../mobile-web/src/terminal/rewind/opencode";
 
 const sock = process.env.VERIFY_TMUX_SOCK;
-const tmux = (...args: string[]) => execFileSync("tmux", ["-L", sock ?? "", ...args], { encoding: "utf8" });
+const tmux = tmuxOn(sock ?? "") as (...args: string[]) => string;
 
 it.skipIf(!sock || !process.env.VERIFY_TARGET)("walks back through the real /fork", async () => {
   const log: { key?: string; rows?: string[] }[] = [];

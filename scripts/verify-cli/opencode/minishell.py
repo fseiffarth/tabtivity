@@ -12,7 +12,6 @@ a tab that is not OpenCode.
 """
 import json
 import os
-import subprocess
 import sys
 import time
 
@@ -47,7 +46,7 @@ try:
             break
     time.sleep(5)
     t.cap("after")
-    text = subprocess.run(t.T + ["capture-pane", "-p", "-S", "-", "-t", "p"], capture_output=True, text=True).stdout
+    text = t.whole()
     open(os.path.join(out, "hist.txt"), "w").write(text)
     print(label, cols, json.dumps([line.rstrip() for line in text.split("\n") if line.strip()]))
 finally:

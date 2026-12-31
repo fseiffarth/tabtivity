@@ -31,6 +31,7 @@ import hashlib
 import http.server
 import json
 import os
+import pathlib
 import re
 import shutil
 import sqlite3
@@ -202,7 +203,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.answer(run)
             self.envelope(2, b"{}")
             self.wfile.write(b"0\r\n\r\n")
-        except (BrokenPipeError, ConnectionResetError):
+        except ConnectionError:
             pass
 
     def answer(self, run):
@@ -327,10 +328,9 @@ class Session:
 
 
 RUNNER = """
-import { execFileSync } from "node:child_process";
 import { cursorRewind } from "./cursor.mjs";
-const [sock, target] = process.argv.slice(2);
-const tmux = (...args) => execFileSync("tmux", ["-L", sock, ...args], { encoding: "utf8" });
+const [sock, target, pane] = process.argv.slice(2);
+const tmux = (await import(pane)).tmuxOn(sock);
 const keys = [];
 const driver = {
   rows: () => tmux("capture-pane", "-p", "-t", "p").split("\\n").slice(0, -1),
@@ -345,12 +345,13 @@ def walk(s, text, later, **more):
     """The app's walk back to before `text`, on this session's screen."""
     built = os.path.join(s.out, "cursor.mjs")
     source = os.path.join(common.ROOT, "mobile-web", "src", "terminal", "rewind", "cursor.ts")
-    subprocess.run([os.path.join(common.ROOT, "node_modules", ".bin", "rolldown"), source, "--file", built, "--format", "esm", "--platform", "node"],
+    subprocess.run([*common.node_tool("rolldown", "bin/cli.mjs"), source, "--file", built, "--format", "esm", "--platform", "node"],
                    check=True, capture_output=True, cwd=common.ROOT)
     runner = os.path.join(s.out, "run.mjs")
     with open(runner, "w") as f:
         f.write(RUNNER)
-    r = subprocess.run(["node", runner, s.tui.sock, json.dumps({"text": text, "later": later, **more})], capture_output=True, text=True)
+    r = subprocess.run(["node", runner, s.tui.sock, json.dumps({"text": text, "later": later, **more}),
+                        pathlib.Path(common.HERE, "pane.mjs").as_uri()], capture_output=True, text=True)
     if r.returncode:
         raise SystemExit(r.stderr)
     return json.loads(r.stdout)

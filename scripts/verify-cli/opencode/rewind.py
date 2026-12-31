@@ -30,7 +30,9 @@ import oc  # noqa: E402
 from oc import common  # noqa: E402
 
 SIZES = {"120": (120, 40), "60": (60, 30), "42": (42, 24), "200": (200, 50)}
-RESET = "\x05\x15\x7f" * 32 + "\x01\x0b"  # openCodeBoxReset
+# openCodeBoxReset. On Windows fewer lines: 32 took 0.3 to 3 s there (reset_lag.py), so
+# the Chat's Enter 200 ms after the paste can miss it. This probe is about the walk.
+RESET = "\x05\x15\x7f" * (4 if os.name == "nt" else 32) + "\x01\x0b"
 LONG = ("a very long prompt that goes on about nothing at all until it is wider than any dialog can show it "
         "in one row of the picker, and then some more words")
 TALL = "\n".join(f"tall line {n}" for n in range(1, 61))
@@ -54,8 +56,20 @@ def send(t, text):
     command is typed, since only a key opens shell mode."""
     ws = [RESET, *text, "\r"] if text[0] in "!/" else [RESET, f"\x1b[200~{text}\x1b[201~", "\r"]
     for i, w in enumerate(ws):
-        subprocess.run(t.T + ["send-keys", "-t", "p", "-H", *[f"{b:02x}" for b in w.encode()]])
+        if i + 1 == len(ws) and os.name == "nt":
+            drawn(t)
+        t.write(w)
         time.sleep(0.2 if i + 2 == len(ws) else 0.03)
+
+
+def drawn(t, secs=8):
+    """Until the screen stood still for a second."""
+    end, last, since = time.time() + secs, t.plain(), time.time()
+    while time.time() < end and time.time() - since < 1.0:
+        time.sleep(0.1)
+        now = t.plain()
+        if now != last:
+            last, since = now, time.time()
 
 
 def busy(t):
@@ -74,7 +88,7 @@ def settle(t, secs=30):
 
 def prompts(home, live):
     """The recorded session, and what each session's user rows say."""
-    c = sqlite3.connect(f"file:{home}/.local/share/opencode/opencode.db?mode=ro", uri=True)
+    c = sqlite3.connect(f"file:{home}/.local/share/opencode/opencode.db?mode=ro".replace("\\", "/"), uri=True)
     out = {}
     if not c.execute("select 1 from sqlite_master where name='session_v2'").fetchone():
         return None, out
@@ -85,12 +99,27 @@ def prompts(home, live):
     return (open(rec).read().strip() if os.path.exists(rec) else None), out
 
 
+def say(t, home, live, text):
+    """`send`, then on Windows Enter again while the store has no new prompt:
+    the Enter gets lost there (`drawn`), which is not what this probe checks."""
+    stored = lambda: sum(len(x["prompts"]) for x in prompts(home, live)[1].values())  # noqa: E731
+    before = stored()
+    send(t, text)
+    settle(t)
+    for _ in range(4 if os.name == "nt" and text[0] not in "!/" else 0):
+        if stored() > before:
+            return
+        t.write("\r")
+        time.sleep(1)
+        settle(t)
+
+
 def walk(t, out, case, target):
     done = os.path.join(out, f"{case}.json")
     env = dict(os.environ, VERIFY_TMUX_SOCK=t.sock, VERIFY_TARGET=json.dumps(target), VERIFY_RESULT=done)
     if os.path.exists(done):
         os.remove(done)
-    run = subprocess.run([os.path.join(common.ROOT, "node_modules", ".bin", "vitest"), "run", "--config",
+    run = subprocess.run([*common.node_tool("vitest", "vitest.mjs"), "run", "--config",
                           os.path.join(common.ROOT, "scripts", "verify-cli", "parsers", "vitest.config.mts"), "opencodeRewind"],
                          cwd=common.ROOT, env=env, capture_output=True, text=True)
     if not os.path.exists(done):
@@ -127,8 +156,7 @@ def play(label, binp, port, log, spec):
             t.cap(f"{spec}_not_ready")
             return r
         for n, text in enumerate(texts):
-            send(t, text)
-            settle(t)
+            say(t, home, live, text)
             if n == 0 and not any(x["prompts"] for x in prompts(home, live)[1].values()):
                 send(t, text)  # a slow start took the first one's keys
                 settle(t)
@@ -162,12 +190,10 @@ def play(label, binp, port, log, spec):
         if not r["walk"].get("ok"):
             r["unchanged"] = prompts(home, live) == was or case == "busy"
             return r
-        send(t, "EDITED prompt")
-        settle(t)
+        say(t, home, live, "EDITED prompt")
         if case == "twice":
             r["walk2"] = walk(t, out, f"{spec}2", {"text": texts[2], "later": [texts[3], "EDITED prompt"]})
-            send(t, "EDITED again")
-            settle(t)
+            say(t, home, live, "EDITED again")
         t.cap(f"{spec}_next")
         rec, stores = prompts(home, live)
         kept = [x for i, x in said if i < (2 if case == "twice" else at)]
@@ -193,7 +219,7 @@ def play(label, binp, port, log, spec):
 def main():
     label, binp, port = sys.argv[1], sys.argv[2], int(sys.argv[3])
     out = common.out_dir("opencode", label, "rewind")
-    log = os.path.join(out, "stub.jsonl")
+    log = os.path.join(out, f"stub-{port}.jsonl")  # cases may run side by side
     if os.path.exists(log):
         os.remove(log)
     stub = common.start_stub("stub_openai.py", port, log)

@@ -44,7 +44,8 @@ def png(side=64, noise=False):
             + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
-SHOT = os.path.join(f".{common.SLUG}", "inbox", "20261126-100000-shot.png")
+# Forward slashes on every OS, as the composers write the reference.
+SHOT = f".{common.SLUG}/inbox/20261126-100000-shot.png"
 IMAGE_IN = {"modalities": {"input": ["text", "image"], "output": ["text"]}}
 RESET = "\x05\x15\x7f" * 32 + "\x01\x0b"  # openCodeBoxReset()
 TEXT_IN = {"modalities": {"input": ["text"], "output": ["text"]}}
@@ -80,13 +81,13 @@ for run in runs:
         if way == "at":
             t.type(f"@{SHOT} Say PICMARK")
         elif way == "read":
-            t.type(f'PICMARK STUB:CALL read {{"path":"{SHOT}","filePath":"{os.path.join(work, SHOT)}"}}')
+            t.type("PICMARK STUB:CALL read " + json.dumps({"path": SHOT, "filePath": os.path.join(work, SHOT)}))
         elif way == "app":
             shots = [SHOT, SHOT.replace("shot", "two")] if "two" in opts else [SHOT]
             words = " ".join(f"@{s}" for s in shots) + " Say PICMARK "
             for w, gap in ((RESET, 0.024), (f"\x1b[200~{words}\x1b[201~", 0.024),
                            *((f"\x1b[200~{s}\x1b[201~", 0.2 if s is shots[-1] else 0.024) for s in shots)):
-                subprocess.run(t.T + ["send-keys", "-t", "p", "-H", *[f"{b:02x}" for b in w.encode()]])
+                t.write(w)
                 time.sleep(gap)
         else:
             path = SHOT if way == "pasterel" else os.path.join(work, SHOT)

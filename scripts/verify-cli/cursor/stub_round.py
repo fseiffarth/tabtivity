@@ -2,7 +2,7 @@
 
     python3 scripts/verify-cli/cursor/stub_round.py <label> <bin> [--only CASE ...]
 
-`<bin>` is a build's `cursor-agent-sea`. The backend is `rewind.py`'s loopback
+`<bin>` is a build's `cursor-agent-sea` (Windows: its `cursor-agent.cmd`). The backend is `rewind.py`'s loopback
 stub with a made-up token in a scratch HOME, so nothing is billed and Cursor's
 servers are not reached. A prompt holding `SHELL` also asks the CLI to run
 `sleep 25; echo hi` (without `--force` it shows the approval first), `WRITE
@@ -20,6 +20,10 @@ resume list, a second process's read of the store while the CLI holds it) and
 
 Frames land in tmp/verify-cli/cursor/<label>/stub-<case>/ for
 parsers/frames.probe.ts; `resume` prints the hook payloads' keys and PASS/FAIL.
+On Windows no hook is registered: there Cursor 2026.12.23 and 2026.12.29 ran no
+`beforeSubmitPrompt` command at all and dropped the prompt while one was in
+`hooks.json` (the app registers none on Windows). `resume` reads its chat ids
+from the store instead and skips the hook checks; `record` is Linux only.
 The stub writes the store's messages itself, so the message shapes Cursor's
 server writes (tool results, diffs) are not proven here.
 """
@@ -39,6 +43,7 @@ common = rewind.common
 EVENTS = ("sessionStart", "beforeSubmitPrompt", "preToolUse", "postToolUse", "beforeShellExecution",
           "afterShellExecution", "afterAgentResponse", "afterAgentThought", "stop", "sessionEnd")
 READY = "→ Plan, search"
+HOOKS = os.name != "nt"  # see the module's note
 TWO_LINES = "Reply with exactly the word ok.\nThis second line belongs to the same message, ignore it."
 
 
@@ -73,7 +78,7 @@ class Session(rewind.Session):
         self.log = os.path.join(self.home, "hooks.jsonl")
         dump = os.path.join(os.path.dirname(HERE), "hookdump.py")
         common.write_json(os.path.join(self.config, "hooks.json"), {"version": 1, "hooks": {
-            e: [{"command": f"python3 -I {dump} {self.log} {e}"}] for e in EVENTS}})
+            e: [{"command": f"python3 -I {dump} {self.log} {e}"}] for e in (EVENTS if HOOKS else ())}})
         self.tab_env = {}
 
     def start(self, *args, trust=True, ready=READY):
@@ -114,6 +119,13 @@ class Session(rewind.Session):
             return [json.loads(line) for line in open(self.log)]
         except OSError:
             return []
+
+    def chat_of(self, prompt):
+        """The conversation the last `prompt` went into."""
+        if HOOKS:
+            return [h["input"] for h in self.hooks() if h["event"] == "beforeSubmitPrompt"][-1]["conversation_id"]
+        short = [c for c, turns in rewind.stored(self).items() if turns and prompt in turns[-1]]
+        return next((c for c in self.chats() if c[:8] in short), None)
 
     def chats(self):
         root = os.path.join(self.config, "chats")
@@ -241,7 +253,8 @@ def resume(s):
     s.start()
     time.sleep(6)
     starts = [h for h in s.hooks() if h["event"] == "sessionStart"]
-    check("fresh launch fires sessionStart once", len(starts) == 1, str(len(starts)))
+    if HOOKS:
+        check("fresh launch fires sessionStart once", len(starts) == 1, str(len(starts)))
     s.send("first PELICAN WRITE p.txt", wait="ANSWER 1 to")
     time.sleep(3)
     try:
@@ -251,19 +264,25 @@ def resume(s):
         check("store readable while the CLI holds it", False, f"{type(e).__name__}: {e}")
     s.send("then SHELL", wait="Run this command?")
     s.tui.keys("y")
-    check("second answer", s.tui.wait("ANSWER 2 to", 45))
+    # Not by number: a request the CLI sent again counts too (Windows, both builds).
+    check("second answer", s.tui.wait("to: then SHELL", 45))
     time.sleep(3)
-    prompts = [h["input"] for h in s.hooks() if h["event"] == "beforeSubmitPrompt"]
-    check("beforeSubmitPrompt at each prompt", len(prompts) == 2, str(len(prompts)))
-    cid = prompts[0]["conversation_id"] if prompts else "none"
-    check("conversation_id is the chat folder's name, and the first key", cid in s.chats() and next(iter(prompts[0])) == "conversation_id", cid)
+    if HOOKS:
+        prompts = [h["input"] for h in s.hooks() if h["event"] == "beforeSubmitPrompt"]
+        check("beforeSubmitPrompt at each prompt", len(prompts) == 2, str(len(prompts)))
+        cid = prompts[0]["conversation_id"] if prompts else "none"
+        check("conversation_id is the chat folder's name, and the first key", cid in s.chats() and next(iter(prompts[0])) == "conversation_id", cid)
+    else:
+        cid = s.chat_of("then SHELL")
+        check("both prompts are in one chat folder", cid is not None and len(s.chats()) == 1, str(s.chats()))
     seen = {}
     for h in s.hooks():
         seen.setdefault(h["event"], sorted(h["input"] or {}))
     for event, keys in seen.items():
         print(f"hook {event}: {keys}")
     env = [h for h in s.hooks() if h["event"] == "beforeSubmitPrompt"]
-    check("the CLI's own hook env has no CURSOR_CONVERSATION_ID", bool(env) and "CURSOR_CONVERSATION_ID" not in env[0]["env_names"])
+    if HOOKS:
+        check("the CLI's own hook env has no CURSOR_CONVERSATION_ID", bool(env) and "CURSOR_CONVERSATION_ID" not in env[0]["env_names"])
 
     def again(name, args, want_chat, ready="→ Add a follow-up", shows=None):
         before, chats = len([h for h in s.hooks() if h["event"] == "sessionStart"]), s.chats()
@@ -276,7 +295,8 @@ def resume(s):
         print(f"{name}: sessionStart {before} -> {after}, new chat folders {sorted(set(s.chats()) - set(chats))}")
         n = len(s.server.prompts)
         s.send(f"{name} prompt", wait=f"ANSWER {n + 1} to")
-        got = [h["input"] for h in s.hooks() if h["event"] == "beforeSubmitPrompt"][-1]["conversation_id"]
+        time.sleep(0 if HOOKS else 3)
+        got = s.chat_of(f"{name} prompt")
         check(f"{name}: prompt goes into {want_chat}", got == want_chat, got)
         return before, after
 
@@ -293,7 +313,8 @@ def resume(s):
     s.say("cleared")
     n = len(s.server.prompts)
     s.send("after clear", wait=f"ANSWER {n + 1} to")
-    got = [h["input"] for h in s.hooks() if h["event"] == "beforeSubmitPrompt"][-1]["conversation_id"]
+    time.sleep(0 if HOOKS else 3)
+    got = s.chat_of("after clear")
     check("/clear starts another chat", got not in (cid, unknown) and got in s.chats(), got)
     s.start("--resume", ready=None)
     time.sleep(7)

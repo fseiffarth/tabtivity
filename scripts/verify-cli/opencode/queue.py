@@ -27,7 +27,6 @@ Run it from a tab that is not OpenCode, or with `OPENCODE*` and the app's
 """
 import json
 import os
-import subprocess
 import sys
 import time
 
@@ -63,7 +62,7 @@ def run_case(case):
     def send(text, chord=True):
         ws = [RESET, PASTE[0] + text + PASTE[1]] + (["\x18"] if chord else []) + ["\r"]
         for w in ws:
-            subprocess.run(t.T + ["send-keys", "-t", "p", "-H", *[f"{b:02x}" for b in w.encode()]])
+            t.write(w)
             time.sleep(0.25)
 
     result = {}

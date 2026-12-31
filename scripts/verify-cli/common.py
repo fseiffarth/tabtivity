@@ -1,7 +1,7 @@
 """Shared pieces of the CLI verification harness (scripts/verify-cli/README.md).
 
-Every probe runs a CLI binary *outside* the app: a private tmux server, a
-scratch HOME, the tab-identity variables stripped. Nothing here touches the
+Every probe runs a CLI binary *outside* the app: a private tmux server (on
+Windows a pseudoconsole, conpty.py), a scratch HOME, the tab-identity variables stripped. Nothing here touches the
 user's own install, config or running window.
 
 Imported by the probes after `sys.path.insert(0, <this dir>)`.
@@ -77,6 +77,11 @@ def clean_environ(extra=None):
     return e
 
 
+def node_tool(package, script):
+    """argv of an npm tool: its script through node, since Windows' `.bin/` holds a `.cmd`."""
+    return ["node", os.path.join(ROOT, "node_modules", package, *script.split("/"))]
+
+
 def start_stub(script, port, log):
     """Start one of the stub model servers on loopback; returns the Popen."""
     p = subprocess.Popen([sys.executable, "-I", os.path.join(HERE, script), str(port), log],
@@ -131,6 +136,18 @@ class Tui:
         """Several keys in one `send-keys` call: tmux writes them together."""
         subprocess.run(self.T + ["send-keys", "-t", "p", *k])
 
+    def write(self, text):
+        """The exact bytes, one write, no pause."""
+        subprocess.run(self.T + ["send-keys", "-t", "p", "-H", *[f"{b:02x}" for b in text.encode()]])
+
+    def record(self, path):
+        """Append everything the CLI writes to `path`."""
+        subprocess.run(self.T + ["pipe-pane", "-t", "p", "-o", f"cat >> {path}"])
+
+    def whole(self):
+        """The pane's scrollback and screen, plain."""
+        return subprocess.run(self.T + ["capture-pane", "-p", "-S", "-", "-t", "p"], capture_output=True, text=True).stdout
+
     def type(self, text):
         subprocess.run(self.T + ["send-keys", "-t", "p", "-l", text])
         time.sleep(0.4)
@@ -146,6 +163,20 @@ class Tui:
 
     def close(self):
         subprocess.run(self.T + ["kill-server"], stderr=subprocess.DEVNULL)
+
+
+if os.name == "nt":
+    # No tmux on Windows: the same members over a pseudoconsole.
+    import conpty  # noqa: E402
+
+    class Tui(conpty.WinTui):  # noqa: F811
+        def __init__(self, out, argv, cwd, env=None, size=(120, 40), sock=None, keep=300):
+            # tmux starts from the user's own environment; here the probe's own one
+            # is inherited, so whatever ties it to an app tab or an agent goes.
+            drop = (ENV_PREFIX, LEGACY_ENV_PREFIX, "CLAUDE", "ANTHROPIC", "OPENCODE", "CURSOR")
+            e = {k: v for k, v in os.environ.items() if not k.upper().startswith(drop)}
+            e.update({k: str(v) for k, v in (env or {}).items()})
+            super().__init__(out, [binary(argv[0]), *argv[1:]], cwd, e, size)
 
 
 def write_json(path, obj):

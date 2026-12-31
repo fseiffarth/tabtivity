@@ -5,14 +5,14 @@
  * which holds two subagents and passes the server's socket in
  * `VERIFY_TMUX_SOCK`; without it this probe does nothing.
  */
-import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { expect, it } from "vitest";
 
+import { tmuxOn } from "../pane.mjs";
 import { stopOpenCodeSubagent } from "../../../mobile-web/src/terminal/openCodeSubagents";
 
 const sock = process.env.VERIFY_TMUX_SOCK;
-const tmux = (...args: string[]) => execFileSync("tmux", ["-L", sock ?? "", ...args], { encoding: "utf8" });
+const tmux = tmuxOn(sock ?? "") as (...args: string[]) => string;
 
 it.skipIf(!sock)("stops the named subagent through the real panel", async () => {
   const driver = {
