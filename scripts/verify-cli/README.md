@@ -36,6 +36,7 @@ and the new version through the same probe, then compare the two labels.
 | `stub_anthropic.py <port> <log>` | Anthropic Messages API (`ANTHROPIC_BASE_URL=http://127.0.0.1:<port>`), streaming or not. `STUB:CALL`/`STUB:SEQ` as above (only in a request that offers tools), `STUB:ERR <status> <type>` answers that API error. Each request's log line also lists every `STUBMARK-<WORD>` it carries (what a hook injected). Lets Claude run with no login and no paid turn. |
 | `stub_gemini.py <port> <log>` | Gemini streaming endpoint (`GOOGLE_GEMINI_BASE_URL`), answers `stub answer done`. A prompt `STUB:CALL <tool> <json>` anywhere in the current user turn (agy's `-p`
 adds a system message after the prompt) makes it call that tool once first, `STUB:FAIL` answers HTTP 500 (`STUB:FAIL <status>` that status, 429 a `RESOURCE_EXHAUSTED` quota answer; `STUB_FAIL_BODY=<file>` replaces its `error` object), `STUB:SLOW <secs>` waits first, `STUB:HOLD <secs>` beside a `STUB:CALL` waits before answering the tool's result (a screen mid-turn). `STUB_DECLS=<file>` writes the first request's tool declarations there. Each request's log line lists the tools offered and every `STUBMARK-<WORD>` the request carries (what a hook injected). |
+| `conpty_chars.py antigravity\|opencode\|cursor <label> <bin> <port>` | Windows: pastes typographic characters, box lines, CJK and an emoji and prints the ones the input box loses, as plain text and as win32 key records. |
 | `parsers/frames.probe.ts` | Replays every frame of two labels through the app's own readers (Reader live view, model pickers, decision lamp, cold-resume dialog, Antigravity picker/effort, phone sign-in) and lists the frames and fields that read differently. See below. |
 
 Replay two labels:
@@ -269,6 +270,10 @@ gives its usage.
   record, the new session's prompts and the files; `undo` is the control that takes files back.
   It allows only the stub's provider: a prompt sent before the stub's model is up otherwise
   opens the free-model picker, and later ones reach a hosted model.
+  `stall_send.py <label> <bin> <port> [stall] [cr|key|typed-cr]` (Windows) suspends OpenCode while
+  the Chat's writes go in and says which prompts the Enter submitted; `reset_lag.py <label> <bin>
+  <port>` prints how long the words behind a box reset take to show; `submit_gap.py <label> <bin>
+  <port> old|new [gap…]` counts the prompts, pictures and `/new` that go out at each wait before Enter.
   `headless.py <label> <bin> <port>` is the tmux-free subset for Windows (run it with a real
   `python.exe`, not the WindowsApps alias): two `opencode run` turns (one `write` call) against the stub, then
   the store's tables, columns and row counts, part/message types, the plugin's record and `.turn`

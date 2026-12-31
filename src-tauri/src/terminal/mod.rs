@@ -2372,6 +2372,7 @@ fn open_native(cmd: CommandBuilder, cols: u16, rows: u16) -> Result<Opened, Stri
         })
         .map_err(|e| format!("openpty: {e}"))?;
 
+    let argv: Vec<String> = cmd.get_argv().iter().map(|a| a.to_string_lossy().into_owned()).collect();
     let child = pty_child::spawn_in_pty(&*pair.master, &*pair.slave, cmd)
         .map_err(|e| format!("spawn: {e}"))?;
 
@@ -2383,6 +2384,7 @@ fn open_native(cmd: CommandBuilder, cols: u16, rows: u16) -> Result<Opened, Stri
         .master
         .take_writer()
         .map_err(|e| format!("take writer: {e}"))?;
+    let writer = crate::services::session_host::console_input::wrap(writer, &argv);
     Ok(Opened { master: pair.master.into_pty_master(), reader, writer, child, on_refused: None })
 }
 

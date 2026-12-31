@@ -898,7 +898,8 @@ impl Host {
             kill_and_reap(spawned.pty).await;
             return Reply::error(ErrorCode::NotFound, "the session ended while it was starting");
         }
-        if let Err(e) = self.start_threads(&session, rx, spawned.input, spawned.output) {
+        let input = super::console_input::wrap(spawned.input, &spec.argv);
+        if let Err(e) = self.start_threads(&session, rx, input, spawned.output) {
             self.shared.lock().end_session(id, None);
             kill_and_reap(spawned.pty).await;
             return Reply::error(ErrorCode::Io, e.to_string());

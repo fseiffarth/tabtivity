@@ -20,6 +20,8 @@
 //!
 //! - [`cmdline`]: the Windows command line and environment block a spawn
 //!   hands `CreateProcessW`, built purely.
+//! - [`console_input`]: what Antigravity and OpenCode need changed in the bytes
+//!   typed into their console (also for a tab with no host, `terminal`).
 //! - [`route`]: which launches run in the host, the programs it may run,
 //!   the scrubbed environment of a started host, and the fallback rule
 //!   (absent → in-process, silent → fail closed) with its error codes.
@@ -38,6 +40,7 @@
 
 pub mod client;
 pub mod cmdline;
+pub mod console_input;
 pub mod copies;
 pub mod protocol;
 pub mod screen;

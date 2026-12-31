@@ -16,7 +16,9 @@ const OPENCODE_RESET_LINES = 32;
  * lines in front of it. A Backspace on an empty box does nothing. Its own
  * `input_clear` (Ctrl+C) is not used: on an empty box it quits. Probed 2.4.1
  * and 2.4.2, full TUI and mini, 2026-11-26
- * (`scripts/verify-cli/opencode/takeback.py`). `lines` covers `lines + 1`.
+ * (`scripts/verify-cli/opencode/takeback.py`). `lines` covers `lines + 1`. A Windows
+ * console is given four keys for it (`session_host::console_input` matches
+ * these bytes): OpenCode takes too long over 98 there.
  */
 export function openCodeBoxReset(lines = OPENCODE_RESET_LINES): string {
   return "\u0005\u0015\u007f".repeat(Math.max(0, lines)) + AGENT_LINE_RESET;
