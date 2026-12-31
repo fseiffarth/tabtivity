@@ -106,6 +106,24 @@ const MODIFY_HINT = /\s*\(Tab to modify\)\s*$/u;
 const MAX_ROWS = 24;
 const MAX_LABEL = 80;
 const MAX_DESCRIPTION = 120;
+/** The name column. A longer name is broken onto a row of its own at the
+ * name's indent (56 and 44 columns), or runs into its note one space on (80):
+ *
+ *     GPT-6.1 Codex Extra Long  300K Extra High No
+ *     Name                      Thinking
+ */
+const NAME_WIDTH = 24;
+/** What a model's own row starts its note with, and a wrapped name's row does
+ * not: the context window, or the one setting a model without one has. */
+const NOTE_HEAD = /^(?:\d+(?:\.\d+)?[KM]\b|Fast\b)/u;
+const GLUED_NOTE = /^(.+?)\s(\d+(?:\.\d+)?[KM]\s.*)$/u;
+
+/** Whether `label`, on an unmarked row with `notes`, is the rest of the name
+ * the row above it had no room for. */
+function continuesName(above: string | undefined, label: string, notes: readonly string[]): boolean {
+  return above !== undefined && above.length <= NAME_WIDTH && above.length + 1 + label.split(" ")[0].length > NAME_WIDTH
+    && !(notes[0] && NOTE_HEAD.test(notes[0]));
+}
 
 function skipBlank(lines: readonly CursorLineLike[], from: number): number {
   let index = from;
@@ -148,7 +166,15 @@ export function readCursorPicker(lines: readonly CursorLineLike[]): SelectPrompt
     const indent = text.length - text.trimStart().length;
     const row = indent < MIN_NOTE_INDENT ? ROW.exec(text) : null;
     if (row) {
-      const [label, ...notes] = row[2].split(COLUMN_SPLIT);
+      let [label, ...notes] = row[2].split(COLUMN_SPLIT);
+      const above = rows[rows.length - 1];
+      if (row[1] === undefined && continuesName(above?.label, label, notes)) {
+        above.label = `${above.label} ${label.trim()}`;
+        above.notes.push(...notes);
+        continue;
+      }
+      const glued = label.length > NAME_WIDTH && notes.length === 0 ? GLUED_NOTE.exec(label) : null;
+      if (glued) [label, notes] = [glued[1], [glued[2]]];
       rows.push({ label: label.trim().slice(0, MAX_LABEL), notes, marked: row[1] !== undefined });
       continue;
     }
@@ -190,6 +216,20 @@ export function readCursorPicker(lines: readonly CursorLineLike[]): SelectPrompt
     question: heading,
     context: heading,
     ...(total > rows.length ? { hidden: total - rows.length } : {}),
+  };
+}
+
+/** Cursor's page before a login: `Press any key to log in...`, no input box. */
+const LOG_IN = /^\s*Press any key to log in\b[.…]*\s*$/u;
+
+/** That page as a one-row card, whose key starts the login. */
+export function readCursorLogin(lines: readonly CursorLineLike[]): SelectPrompt | null {
+  let start = lines.length - 1;
+  while (start >= 0 && !lines[start].text.trim()) start -= 1;
+  if (start < 0 || !LOG_IN.test(lines[start].text)) return null;
+  return {
+    options: [{ index: 0, number: 1, label: "Log in", keys: ["\r"] }],
+    current: 0, title: lines[start].text.trim(), start, question: start, context: start, untested: "agents.cursor.firstRun",
   };
 }
 
@@ -541,9 +581,21 @@ export function readCursorDialog(lines: readonly CursorLineLike[], helpers: Curs
   if (current < 0 || options.length < 2 || options.length > 8) return null;
   const start = run[first].index;
   const trust = KEY_HEAD.test(run[first].text.trimStart().replace(/^▶\s+/u, ""));
-  const asked = trust ? trustQuestion(lines, start) : null;
+  const heading = trust ? requiredHeading(lines, start) : -1;
+  const asked = trust ? trustQuestion(lines, start) ?? (heading < 0 ? null : { question: heading, context: heading }) : null;
   const { question, context } = asked ?? helpers.context(lines, start);
-  return { options, current, title: questionTitle(lines, question, start) ?? helpers.title(lines, start), start, question, context };
+  const title = questionTitle(lines, question, start) ?? REQUIRED.exec(lines[heading]?.text ?? "")?.[1] ?? helpers.title(lines, start);
+  return { options, current, title, start, question, context };
+}
+
+/** The heading of a page that asks no question (`⚠ MCP Server Approval
+ * Required`): the servers it lists stand right over its rows. */
+const REQUIRED = /^\s*⚠\uFE0F?\s+(\S.*\bRequired)\s*$/u;
+function requiredHeading(lines: readonly CursorLineLike[], start: number): number {
+  for (let index = start - 1; index >= 0 && start - index <= DIALOG_REACH; index -= 1) {
+    if (REQUIRED.test(lines[index].text)) return index;
+  }
+  return -1;
 }
 
 /** The question the rows answer: the first row of the block over them that

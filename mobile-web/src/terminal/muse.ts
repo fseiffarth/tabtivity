@@ -69,7 +69,9 @@ export function museFooter(text: string): SessionStatus | null {
   const segments = row.split(/\s{2,}/u)[0].split(" · ").map((segment) => segment.trim());
   const status: SessionStatus = {};
   const [first, ...rest] = segments;
-  if (/^\S+$/u.test(first)) {
+  // `Muse Spark 1.3 · xhigh · ~/work`: a name of several words, told from a
+  // notice (which can hold a path) by the effort right after it.
+  if (/^\S+$/u.test(first) || EFFORT.test(rest[0] ?? "")) {
     status.model = first;
   } else {
     const notice = MODEL_THEN_NOTICE.exec(first);

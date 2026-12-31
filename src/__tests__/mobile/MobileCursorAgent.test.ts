@@ -83,8 +83,8 @@ describe(`${BRAND.display} Mobile — Cursor agent's model dialog`, () => {
   });
 
   it("numbers the unnumbered rows by their place in the whole list", () => {
-    // The numbered-dialog reader sees nothing here: that was the bug.
-    expect(readSelectPrompt(WALKED, "Cursor")).toBeNull();
+    // The Chat's card reads it as the sheet does, never by its filter field.
+    expect(readSelectPrompt(WALKED, "Cursor")?.title).toBe("Available models");
     const picker = readCursorPicker(WALKED)!;
     expect(picker.title).toBe("Available models");
     expect(picker.options.map((option) => `${option.number} ${option.label}`)).toEqual([

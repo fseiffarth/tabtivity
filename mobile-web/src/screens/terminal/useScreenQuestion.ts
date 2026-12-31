@@ -7,9 +7,7 @@ import { useMemo, type MutableRefObject } from "react";
 import { type TabRow, type TranscriptEntry } from "../../api";
 import { type ReadableLine } from "../../terminal/readableScreen";
 import { inputFrameStart } from "../../terminal/statusLine";
-import { readLiveQuestion } from "../../terminal/liveDialog";
-import { dialogFooterShown, readCodexHooksPage } from "../../terminal/selectPrompt";
-import { isAntigravityTab, readAntigravityFirstRun } from "../../terminal/antigravity";
+import { dialogUnread, readLiveQuestion, readOwnPage } from "../../terminal/liveDialog";
 import { isLiveEcho } from "../../terminal/chatTurns";
 import { waitingQuestion } from "../../terminal/askedQuestion";
 import { useAskedCard } from "./useAskedCard";
@@ -36,9 +34,8 @@ export function useScreenQuestion({
     if (!sessionFocus) return [];
     // Codex's hooks page replaces the input box, whose `›` its highlighted
     // row reads as: it is read off the whole screen. So is Antigravity's
-    // first-run step, whose highlight is its box's `>`.
-    if (readCodexHooksPage(liveScreen, agentLabel)
-      || (isAntigravityTab(agentLabel) && readAntigravityFirstRun(liveScreen))) return liveScreen;
+    // first-run step, whose highlight is its box's `>`, and Vibe's dialogs.
+    if (readOwnPage(liveScreen, agentLabel)) return liveScreen;
     // On the alternate screen that tail is the frame itself, cut at its input
     // box the way `painted` cuts the scrollback's: a fullscreen agent draws its
     // session there, so a question of its own reaches the phone in no other
@@ -75,8 +72,8 @@ export function useScreenQuestion({
    * not read: the chat says so and offers the screen, rather than showing
    * nothing while the session waits. */
   const unreadQuestion = useMemo(
-    () => sessionFocus && !liveQuestion && dialogFooterShown(liveScreen),
-    [sessionFocus, liveQuestion, liveScreen],
+    () => sessionFocus && !liveQuestion && dialogUnread(liveScreen, agentLabel),
+    [sessionFocus, liveQuestion, liveScreen, agentLabel],
   );
   return { liveTail, askedCard, liveQuestion, unreadQuestion };
 }

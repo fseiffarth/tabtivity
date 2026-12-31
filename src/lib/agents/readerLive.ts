@@ -2,14 +2,13 @@ import { agentWork, type WorkFacts } from "../../../mobile-web/src/terminal/agen
 import { chatTurns, isLiveEcho } from "../../../mobile-web/src/terminal/chatTurns";
 import { readableScreen, readableText, type ReadableBufferLike, type ReadableLine } from "../../../mobile-web/src/terminal/readableScreen";
 import { questionParts } from "../../../mobile-web/src/terminal/questionParts";
-import { boxHidesDialog } from "../../../mobile-web/src/terminal/liveDialog";
+import { boxHidesDialog, readOwnPage } from "../../../mobile-web/src/terminal/liveDialog";
 import {
   answerRowKeys,
   freeTextRow,
   freeTextWrites,
   questionTabKeys,
   readClaudeAutoModePage,
-  readCodexHooksPage,
   readReviewStep,
   readSelectPrompt,
   pressHintShown,
@@ -23,7 +22,7 @@ import {
   type SelectOption,
   type SelectPrompt,
 } from "../../../mobile-web/src/terminal/selectPrompt";
-import { isAntigravityTab, readAntigravityEffort, readAntigravityFirstRun, readAntigravityPicker, type AntigravityEffort } from "../../../mobile-web/src/terminal/antigravity";
+import { isAntigravityTab, readAntigravityEffort, readAntigravityPicker, type AntigravityEffort } from "../../../mobile-web/src/terminal/antigravity";
 import { isOpenCodeTab, openCodePickKeys, readOpenCodeNotice, readOpenCodePicker, readOpenCodePickerPage, type OpenCodePickerPage } from "../../../mobile-web/src/terminal/openCodeMini";
 import { readCopilotPicker, readCopilotPickerPage, type CopilotPickerPage } from "../../../mobile-web/src/terminal/copilotPicker";
 import { isCopilotTab } from "../../../mobile-web/src/terminal/copilotStatus";
@@ -159,8 +158,7 @@ export function readReaderLive(
   // Codex's hooks page replaces the input box, whose `›` its highlighted row
   // reads as: it is read off the whole screen.
   // So does Antigravity's first-run step, whose highlight is its box's `>`.
-  const ownPage = readCodexHooksPage(lines, agentLabel)
-    ?? (isAntigravityTab(agentLabel) ? readAntigravityFirstRun(lines) : null);
+  const ownPage = readOwnPage(lines, agentLabel);
   const tail = ownPage ? lines : screen.slice(start);
   // No input box and no busy row: the CLI has put a screen of its own in its
   // place — a first run's theme picker or notes — read without a footer.

@@ -2,10 +2,13 @@ import { agentFamily } from "../../../shared/agentComposer";
 import { agentWork } from "./agentBusy";
 import { isAntigravityTab, readAntigravityFirstRun } from "./antigravity";
 import { isCursorTab } from "./cursorAgent";
+import { isMuseTab } from "./muse";
+import { museKeyEntryShown, readMuseDialog } from "./museDialogs";
 import { isOpenCodeTab, readOpenCodeNotice } from "./openCodeMini";
 import type { ReadableLine } from "./readableScreen";
-import { draftHoldsDialog, pressHintShown, readClaudeAutoModePage, readCodexHooksPage, readReviewStep, readSelectPrompt, readStrayDialog, type SelectPrompt } from "./selectPrompt";
+import { dialogFooterShown, draftHoldsDialog, pressHintShown, readClaudeAutoModePage, readCodexHooksPage, readReviewStep, readSelectPrompt, readStrayDialog, type SelectPrompt } from "./selectPrompt";
 import { inputFrameStart } from "./statusLine";
+import { isVibeTab, readVibeDialog, vibeKeyEntryShown } from "./vibe";
 
 /**
  * Whether the rows above the input frame the screen shows cannot be a dialog of
@@ -37,6 +40,17 @@ export function boxHidesDialog(agentLabel: string | undefined, frameFound: boole
   return frameFound && (agentFamily(agentLabel ?? "") === "claude" || isCursorTab(agentLabel));
 }
 
+/** A page that takes the place of the input box, whose highlighted row (`›`,
+ * `>`) reads as that box: found on the whole screen, not on what is left once
+ * the box is cut off. Codex's hooks, Antigravity's first run, all of
+ * Vibe's and Muse's. */
+export function readOwnPage(screen: readonly ReadableLine[], agentLabel: string): SelectPrompt | null {
+  return readCodexHooksPage(screen, agentLabel)
+    ?? (isAntigravityTab(agentLabel) ? readAntigravityFirstRun(screen) : null)
+    ?? (isVibeTab(agentLabel) ? readVibeDialog(screen) : null)
+    ?? (isMuseTab(agentLabel) ? readMuseDialog(screen) : null);
+}
+
 /**
  * The phone's reading of the choice the session is waiting on — the desktop
  * Reader's (`readReaderLive`) over the phone's own screen rows.
@@ -52,9 +66,8 @@ export function readLiveQuestion(
   columns?: number,
 ): SelectPrompt | null {
   if (tail.length === 0) return null;
-  // Both are read off the whole screen (`liveTail` hands it over whole).
-  const ownPage = readCodexHooksPage(tail, agentLabel)
-    ?? (isAntigravityTab(agentLabel) ? readAntigravityFirstRun(tail) : null);
+  // `liveTail` hands the whole screen over for one.
+  const ownPage = readOwnPage(tail, agentLabel);
   if (ownPage) return ownPage;
   // A page that names its own keys (`Press enter to save`) holds no input box.
   const noFrame = pressHintShown(screen) || inputFrameStart(screen, agentLabel) >= screen.length;
@@ -66,4 +79,10 @@ export function readLiveQuestion(
     // No input box and no busy row: a first run's own screen (Claude
     // Code's theme picker, a `Press Enter to continue`).
     ?? (noFrame && !agentWork(screen) ? readStrayDialog(tail, columns) : null);
+}
+
+/** Whether the screen holds something to answer that has no rows to read off:
+ * a dialog's footer, a page's own key (`Press enter to save`), a key field. */
+export function dialogUnread(screen: readonly ReadableLine[], agentLabel: string): boolean {
+  return dialogFooterShown(screen) || pressHintShown(screen) || vibeKeyEntryShown(screen, agentLabel) || museKeyEntryShown(screen, agentLabel);
 }

@@ -22,6 +22,8 @@ import {
 } from "../../terminal/antigravity";
 import { readCursorPicker } from "../../terminal/cursorAgent";
 import { closePicker } from "../../terminal/pickerClose";
+import { isMuseTab } from "../../terminal/muse";
+import { MUSE_WALK, readMuseDialog, readMusePickerPage } from "../../terminal/museDialogs";
 import { COPILOT_WALK, readCopilotPicker, readCopilotPickerPage, type CopilotPickerPage } from "../../terminal/copilotPicker";
 import { MODEL_PICKER_WAIT } from "./terminalShared";
 
@@ -87,7 +89,7 @@ export function useModelPicker({
   openCode: boolean;
   antigravity: boolean;
   cursorAgent: boolean;
-  /** Copilot's picker numbers nothing and scrolls: its walk lists it
+  /** Copilot's picker (and Muse's) numbers nothing and scrolls: its walk lists it
    * (`copilotWalk`), and a tap walks the highlight there, as Antigravity's. */
   copilot: boolean;
   /** The screen as it stands, not as last rendered (`liveScreen`). */
@@ -120,15 +122,17 @@ export function useModelPicker({
   useEffect(() => () => openCodeWalk.current?.reset(), []);
   const [walkedPicker, setWalkedPicker] = useState<SelectPrompt | null>(null);
   const copilotPage = useMemo(
-    () => (modelSheet && copilot ? readCopilotPickerPage(liveScreen) : null),
-    [modelSheet, copilot, liveScreen],
+    () => (!modelSheet || !copilot ? null : isMuseTab(agentLabel) ? readMusePickerPage(liveScreen) : readCopilotPickerPage(liveScreen)),
+    [modelSheet, copilot, liveScreen, agentLabel],
   );
   const copilotWalk = useRef<OpenCodePickerWalk<CopilotPickerPage> | null>(null);
-  if (!copilotWalk.current) {
+  const walkShape = isMuseTab(agentLabel) ? MUSE_WALK : COPILOT_WALK;
+  if (copilotWalk.current?.shape !== walkShape) {
+    copilotWalk.current?.reset();
     copilotWalk.current = new OpenCodePickerWalk(
       (keys) => { deliverNow.current(keys); },
       () => setWalked((count) => count + 1),
-      COPILOT_WALK,
+      walkShape,
     );
   }
   useEffect(() => () => copilotWalk.current?.reset(), []);
@@ -307,7 +311,7 @@ export function useModelPicker({
       read: () => {
         const lines = screenNow.current();
         if (openCode) return readOpenCodePicker(lines);
-        if (copilot) return readCopilotPicker(lines);
+        if (copilot) return isMuseTab(agentLabel) ? readMuseDialog(lines) : readCopilotPicker(lines);
         if (antigravity) return readAntigravityPicker(lines);
         return cursorAgent ? readCursorPicker(lines) : readSelectPrompt(lines, agentLabel);
       },

@@ -21,9 +21,8 @@
 
 import { agentFamily } from "../../../shared/agentComposer";
 import { sessionRow } from "./agentBusy";
-import { isCursorTab, readCursorDialog } from "./cursorAgent";
+import { readAgentDialog } from "./agentDialogs";
 import { antigravityRows, FLUSH_WRAP_AGENT, HANGLESS_WRAP_AGENT } from "./selectAgents";
-import { readOpenCodeQuestion } from "./openCodeQuestion";
 import type { UntestedId } from "../../../src/lib/untested";
 
 export interface SelectOption {
@@ -599,17 +598,12 @@ export function readSelectPrompt(
   agentLabel?: string,
   columns?: number,
 ): SelectPrompt | null {
-  if (/opencode/iu.test(agentLabel ?? "")) {
-    const question = readOpenCodeQuestion(lines);
-    if (question) return question;
-  }
-  if (isCursorTab(agentLabel)) {
-    const dialog = readCursorDialog(lines, { title: readTitle, context: readContext });
-    if (dialog) return dialog;
-  }
+  const dialog = readAgentDialog(lines, agentLabel, { title: readTitle, context: readContext });
+  if (dialog) return dialog;
+  const codex = /codex/iu.test(agentLabel ?? "");
   const option = radioMarkerAgent(agentLabel) ? RADIO_OPTION : OPTION;
   const hanglessWrap = HANGLESS_WRAP_AGENT.test(agentLabel ?? "");
-  const flushWrap = FLUSH_WRAP_AGENT.test(agentLabel ?? "");
+  const flushWrap = codex || FLUSH_WRAP_AGENT.test(agentLabel ?? "");
   const first = Math.max(0, lines.length - SEARCH_WINDOW);
   type Run = {
     start: number;
@@ -707,11 +701,12 @@ export function readSelectPrompt(
       const indent = text.length - text.trimStart().length;
       const hangless = hanglessWrap && run !== undefined && last !== undefined && !last.description
         && indent >= run.numberColumn && indent < run.labelColumn;
-      const wrapped = last !== undefined && !last.description && wrapsLabel(lines[index - 1].text, text, columns);
+      const wrapped = last !== undefined && (!last.description || (flushWrap && indent === 0)) && wrapsLabel(lines[index - 1].text, text, columns);
       const flush = flushWrap && wrapped && indent === 0;
       const more = run ? readContinuation(text, flush ? 0 : hangless ? run.numberColumn : run.labelColumn, run.column, hangless || wrapped) : null;
       if (more && last) {
-        if (more.label && !PANEL_COLUMN.test(more.label)) last.label = `${last.label} ${more.label}`.slice(0, MAX_LABEL);
+        if (flush && last.description) last.description = `${last.description} ${more.label}`.slice(0, MAX_DESCRIPTION);
+        else if (more.label && !PANEL_COLUMN.test(more.label)) last.label = `${last.label} ${more.label}`.slice(0, MAX_LABEL);
         if (more.description && !PANEL_COLUMN.test(more.description)) {
           last.description = (last.description ? `${last.description} ${more.description}` : more.description)
             .slice(0, MAX_DESCRIPTION);
@@ -751,7 +746,7 @@ export function readSelectPrompt(
     const title = readTitle(lines, candidate.start);
     // Codex may clip the top of its model picker without a hidden-row note or
     // edge marker. Its heading and the caller's agent identify that slice.
-    const codexModelSlice = /codex/iu.test(agentLabel ?? "") && title?.startsWith("Select Model") === true;
+    const codexModelSlice = codex && title?.startsWith("Select Model") === true;
     if (candidate.options[0].number !== 1 && !windowed && !codexModelSlice) continue;
     if (candidate.options.some((entry) => Number.isNaN(entry.number))) continue;
     // Read once: a dialog that draws it in the run has it among the rows.
@@ -760,7 +755,8 @@ export function readSelectPrompt(
     const marks = candidate.marked.length + (chat?.marked && candidate.marked.length === 0 ? 1 : 0);
     // Held by the input box's draft (2.1.339): no row is highlighted yet.
     const held = marks === 0 && draftFooterLast(lines, candidate.start);
-    if (candidate.options.length >= MIN_OPTIONS && (marks === 1 || held)) {
+    // A short pane's window draws one row between its `↑ N more` and `↓ N more`.
+    if (candidate.options.length >= (windowed ? 1 : MIN_OPTIONS) && (marks === 1 || held)) {
       const rows = chat
         ? [...candidate.options, { index: candidate.options.length, number: chat.number, label: "Chat about this" }]
         : lines.some((line, at) => at > candidate.start && QUEUE_FOOTER.test(line.text))

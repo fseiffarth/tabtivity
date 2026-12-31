@@ -11,6 +11,7 @@ import { statusModelTag, type SessionStatus } from "../../terminal/statusLine";
 import { transcriptModelTag } from "../../../../src/lib/agents/agentModel";
 import { type SelectStep } from "../../terminal/selectPrompt";
 import { isCopilotTab } from "../../terminal/copilotStatus";
+import { isMuseTab } from "../../terminal/muse";
 import { isOpenCodeTab } from "../../terminal/openCodeMini";
 import { groupOpenCodeModels, isOpenCodeModelList, openCodeModelGroupTitle } from "../../terminal/openCodeModelGroups";
 import { isAntigravityTab } from "../../terminal/antigravity";
@@ -101,7 +102,7 @@ export function useModelSheet({
   const openCode = tab.kind === "agent" && isOpenCodeTab(agentLabel);
   const antigravity = tab.kind === "agent" && isAntigravityTab(agentLabel);
   const cursorAgent = tab.kind === "agent" && isCursorTab(agentLabel);
-  const copilot = tab.kind === "agent" && !openCode && isCopilotTab(agentLabel);
+  const copilot = tab.kind === "agent" && !openCode && (isCopilotTab(agentLabel) || isMuseTab(agentLabel));
   const {
     openCodeWalk, copilotWalk, picker, closeSessionPicker, pickerStep, listedStep, listSettled, modelPreview, pickerAt, effortSlider,
   } = useModelPicker({
@@ -307,10 +308,10 @@ export function ModelSheet({ tab, agentLabel, connected, chip: { chipEffort, eff
               ...(picker?.hidden ? [t("terminal.reader.modelListing")] : []),
               ...(isUntested("agents.opencode.modelList") ? [t("mobile.focus.untested")] : []),
             ].join(" · ") }
-            : copilot && (picker?.hidden || isUntested("agents.copilot.modelList"))
+            : copilot && (picker?.hidden || isUntested(isMuseTab(agentLabel) ? "agents.muse.dialogs" : "agents.copilot.modelList"))
               ? { text: [
                 ...(picker?.hidden ? [t("terminal.reader.modelListing")] : []),
-                ...(isUntested("agents.copilot.modelList") ? [t("mobile.focus.untested")] : []),
+                ...(isUntested(isMuseTab(agentLabel) ? "agents.muse.dialogs" : "agents.copilot.modelList") ? [t("mobile.focus.untested")] : []),
               ].join(" · ") }
               : antigravity && shownStep?.options.some((option) => option.unavailable) && isUntested("agents.antigravity.planModels")
                 ? { text: t("mobile.focus.untested") }
