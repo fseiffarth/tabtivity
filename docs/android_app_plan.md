@@ -1,6 +1,6 @@
 # Native Android app from the phone PWA — plan
 
-> **Status (screened against code 2026-11-22):** NOT-STARTED. No Android project exists (`src-tauri/Cargo.toml` says there is no mobile build; `src-tauri/gen/` holds only `schemas`), no Phase 0 probe code, no TODO entry. The PWA pieces it builds on (`mobile-web/src/shell/` switcher, `mobile_control/linked.rs`, push) are in code. Not live-tested.
+> **Status (2026-12-31):** Phase 0's probe app is written (`android/`, throwaway id `probe.shell.phase0`) and smoke-tested on an Android 14 emulator with WebView 113; no probe has run on a phone yet, see "Phase 0 results". Phases 1–5 are not started. The PWA pieces they build on (`mobile-web/src/shell/` switcher, `mobile_control/linked.rs`, push) are in code.
 
 Plan text: plan only, 2026-11-15.
 Reviewed 2026-11-15 by a Fable subagent against the code and the Android
@@ -243,8 +243,10 @@ android/ (Kotlin)                          desktop sidecar (unchanged origin)
   `WebViewCompat.addWebMessageListener(view, "nativeBridge", setOf(origin), …)`
   (the rule carries the port when it is not 443) and the listener also
   checks `isMainFrame`: the object is injected into every frame of a
-  matching origin, so the check is what keeps a same-origin frame out. The
-  sealed pdf frame (opaque origin) and any framed desktop never get it.
+  matching origin. The check refuses a same-origin frame's own object, but
+  not a same-origin frame that calls `top.nativeBridge` (measured, P5), so
+  everything on the origin counts as the page. The sealed pdf frame (opaque
+  origin) and any framed desktop never get it.
 - **Native services never use the page's session.** They hold their own
   narrow credential (Phase 3's notice key).
 - **Nothing leaves the tailnet.** The manifest switches off the WebView's
@@ -312,6 +314,27 @@ probe has a pass line and names what it decides. Results go into this file.
 | P10 | A MessagingStyle notice with Reply in Android Auto (Desktop Head Unit and a real car) from a sideloaded build, with the phone locked and `setAuthenticationRequired(true)` on Reply | Phase 4's install note; whether the keyguard rule holds in the car |
 | P11 | Sideload install of a signed release build on a certified phone, current Play Protect and developer-verification rules | Phase 2's release path |
 | P12 | Multi-profile WebViews: two desktops, no shared cookie or storage | profiles or default store |
+
+### Phase 0 results
+
+The app logs every probe and shares one report ("Send report"). Its P6 stream
+needs `android/probe-server/` (see the README there).
+
+From the emulator only (Android 14, WebView 113), to be repeated on a phone:
+
+- **P5:** the bridge is absent in a frame of another origin and in sealed
+  frames. A same-origin frame's own object is refused by `isMainFrame`; the
+  same frame calling `top.nativeBridge` is not.
+- **P4:** edge-to-edge, the open keyboard covers the page's bottom 300 dp and
+  the page is not told (`visualViewport` and `innerHeight` unchanged, all
+  `safe-area-inset-*` 0). In the padded view nothing is covered.
+- **P12:** not measured, this WebView has no `MULTI_PROFILE`.
+- **P3:** the page offers no biometric unlock in the WebView, as expected.
+- The page locks itself and drops its socket after three minutes without a
+  touch (`App.tsx` `LOCK_AFTER_IDLE_MS`), on a hidden page too. P7 holds that
+  off; Phase 5 has to deal with it.
+
+On a phone: not run yet.
 
 **Stop rules.** P1 or P2 failing on a current WebView stops the plan. P7
 failing does not: Phase 5 then needs its listening loop moved into Kotlin and
