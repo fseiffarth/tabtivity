@@ -19,7 +19,7 @@ import type { SelectOption } from "./selectPrompt";
  * than the pane, so the width can't tell the wrap (`wrapsLabel`). */
 export const HANGLESS_WRAP_AGENT = /copilot/iu;
 
-/** Antigravity (read in 1.6.0 to 1.6.4) wraps a row longer than the pane onto
+/** Antigravity (read in 1.6.0 to 1.6.6) wraps a row longer than the pane onto
  * column 0, with no hanging indent at all:
  *
  *     1. Choice 1: keep the reader as it is and

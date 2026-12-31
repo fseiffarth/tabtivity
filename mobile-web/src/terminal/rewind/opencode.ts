@@ -1,6 +1,6 @@
 /**
  * OpenCode's way back to an earlier prompt: the full TUI's `/fork`, probed on
- * 2.6.6 and 2.6.7 (`scripts/verify-cli/opencode/rewind.py`, 2026-12-22).
+ * 2.6.6 to 2.7.0 (`scripts/verify-cli/opencode/rewind.py`, 2026-12-30).
  *
  *   `/fork` opens `Fork session`: a Search field, `▪ Full session`, then one
  *     row a prompt, newest first (its words on one line, cut at the dialog's

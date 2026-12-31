@@ -72,11 +72,11 @@ export interface NewerAgentVersion {
 const FRONTEND_VERIFIED: Readonly<Record<string, string>> = {
   claude: "2.1.358",
   codex: "0.180.0",
-  opencode: "2.6.7",
-  antigravity: "1.6.4",
+  opencode: "2.7.0",
+  antigravity: "1.6.6",
   copilot: "1.0.129",
   muse: "1.5.5",
-  "cursor-agent": "2026.12.23-045d656",
+  "cursor-agent": "2026.12.29-c9d2c23",
   vibe: "3.2.9",
 };
 

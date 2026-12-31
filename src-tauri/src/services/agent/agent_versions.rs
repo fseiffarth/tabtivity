@@ -121,7 +121,7 @@ pub struct Verified {
 const VERIFIED: &[Verified] = &[
     Verified {
         agent: "opencode",
-        version: "2.6.7",
+        version: "2.7.0",
         surface: "§1.5 — launch flags, session plugin, stored messages and tools, TUI screens, Tabby's tool pin",
     },
     Verified {
@@ -151,7 +151,7 @@ const VERIFIED: &[Verified] = &[
     },
     Verified {
         agent: "antigravity",
-        version: "1.6.4",
+        version: "1.6.6",
         surface: "§1.5 — footer model/effort and the /model dialog (antigravity.ts)",
     },
     Verified {
@@ -166,7 +166,7 @@ const VERIFIED: &[Verified] = &[
     },
     Verified {
         agent: "cursor-agent",
-        version: "2026.12.23-045d656",
+        version: "2026.12.29-c9d2c23",
         surface: "§1.5 — --disable-auto-update, --continue/--resume <id>, chat store (store.db), beforeSubmitPrompt hook",
     },
     // Cursor's server writes a tool call's result, so only a signed-in turn shows it.
@@ -932,7 +932,7 @@ mod tests {
         // Cursor's first check: its dated builds, `<year>.<month>.<day>-<hash>`.
         // Its diffs need a signed-in turn and were last seen on an older build,
         // so the current one still names that one surface.
-        let (state, stale) = drift("cursor-agent", Some("2026.12.23-045d656"));
+        let (state, stale) = drift("cursor-agent", Some("2026.12.29-c9d2c23"));
         assert_eq!(state, DriftState::Moved);
         assert_eq!(stale.len(), 1);
         assert_eq!((stale[0].version.as_str(), stale[0].direction), ("2026.12.04-3564be9", Direction::Newer));

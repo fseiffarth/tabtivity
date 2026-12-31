@@ -2979,9 +2979,23 @@ a real account.
 The diffs and Chat steps were last seen on 2026.12.04-3564be9 (billed turns), so
 they have their own `VERIFIED` row there; bump it only after a signed-in turn.
 
+**2026.12.29-c9d2c23 (2026-12-30, Windows, pseudoconsole), beside
+2026.12.23-045d656.** Windows zips from `downloads.cursor.com/lab/…`, published
+`.sha256` checked. No reader change. `--help` differs only in `worker`'s text
+(`--share-desktop` on Windows). No login: `stub_round.py` `screens`, `turns` and
+`resume`, and `rewind.py`'s cases (32 checks) read the same on both; the frame
+replay's differences are capture timing. **Grok guard re-checked**:
+`backgroundGrokSwitchFailed` is still behind `!disableAutoUpdate`. The hook event
+names, `CURSOR_CONVERSATION_ID`, `latestRootBlobId` and `held-wal` occur as often.
+**Hooks on Windows**: while `hooks.json` named a `beforeSubmitPrompt` command (five
+spellings tried) neither build ran it, and the prompt left the box without a
+turn. The app registers none on Windows; keep it so until a build runs one.
+**Not verified**: the hook payloads and the app's hook script on this build
+(Linux only), and what 2026.12.23 left open above.
+
 ### TUI screens
 
-Cursor (`cursor-agent`), verified 2026.12.23-045d656 on a stub backend (first 2026.11.22-e9042b2;
+Cursor (`cursor-agent`), verified 2026.12.29-c9d2c23 on a stub backend (first 2026.11.22-e9042b2;
 a real account's approvals and busy row last on 2026.12.01-2cce722, its `/model` rows on 2026.12.15).
 **Verify**: `python3 scripts/verify-cli/cursor/stub_round.py <label> <bin>` (no login) and
 `python3 scripts/verify-cli/cursor/tui_round.py <label> <bin> [--paid]` (real login), then
@@ -4374,6 +4388,37 @@ LiteLLM and MCP OAuth changes, the update check with
 `OPENCODE_DISABLE_AUTOUPDATE` unset, and everything only a window shows.
 [OpenCode release notes](https://github.com/anomalyco/opencode/releases/tag/v2.6.7)
 
+**2.7.0** (2026-12-30, Windows, pseudoconsole, local stub, npm
+`@opencode/cli-windows-x64` beside 2.6.7; the 2.7.0 notes read). No reader, plugin
+or pin change was needed. `--help` and every subcommand's help are byte-identical;
+the store has the same tables and columns; `OPENCODE_DISABLE_AUTOUPDATE`,
+`OPENCODE_MODELS_URL`, `blob_ref_v2`, `session_asset`, `doorbell` and `"blobs"` occur
+as often. Same on both after reruns: `turns`, `hooks`, `nested`, `cache`, `resume`,
+`takeback`, `queue`, `subagent_stop` with its `walk`, `scrollback`, `minishell`,
+`variant`, `picture`, `chat_send`, `opencode models --standalone` (11 models), and
+the Chat's message edit (`rewind.py`, 22 cases). The frame replay's differences
+are capture timing. What moved:
+- **`webfetch` is gone**: a web fetch is `fetch()` inside Code Mode's `execute`.
+  Tabby's pin holds (`tabby.py`: only the help and web MCP tools are offered,
+  `execute` is refused), so neither `fetch` nor the new `opencode_api` is reachable
+  there. `OPENCODE_TOOLS_OFF` keeps the name for older releases.
+- **The model dialog's ctrl+u Usage screen became `/usage`**. `CLEAR_SEARCH` still
+  uses Backspace, for 2.2 to 2.6.
+- The background subagent's result text lost its "and again after each later
+  round of work" (not read by the app).
+
+**The Chat's Enter on Windows, both versions**: `openCodeBoxReset()`'s 98 keys took
+0.3 to 4 s (`reset_lag.py`), longer than the 200 ms submit gap, so `/new` stayed in
+the box and a prompt went without its picture. Fixed in
+`session_host::console_input` (Shift+End/Shift+Home and Backspace for the reset, a
+wait before the submit key); re-check with `submit_gap.py … new 0.8 1.5`. A plain prompt submitted under the stall Claude fails
+on (`stall_send.py`), but was lost now and then on a loaded machine. The probes'
+`/undo` control took no file back on either version.
+Not run: a real provider, a Console sign-in, a quota notice, `/usage`, `Revert
+(keep files)`, `/side`, the update check with `OPENCODE_DISABLE_AUTOUPDATE` unset,
+Linux, tmux, and everything only a window shows.
+[OpenCode release notes](https://github.com/anomalyco/opencode/releases/tag/v2.7.0)
+
 Pictures, 2026-12-12 (`picture.py`, new): a pasted or typed `@<picture>`
 reaches the model as those words only; a pasted path, relative too, is
 attached as `[Image N]`, and the composer now sends one per inbox picture. A
@@ -5288,6 +5333,30 @@ subagent depth 5. Not reached: a login, the window, the phone, Windows (the
 `hook.ps1` mail notice was not run). [Antigravity release
 notes](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.4)
 
+**1.6.6 (2026-12-30, Windows, pseudoconsole; 1.6.5 lies between).** The release's
+Windows builds (hashes checked) beside 1.6.4, write-denied with `icacls`, hashes
+unchanged after the runs. No reader fix. `--help` does not differ. Same on both:
+`main` (100 and 42), `signin` (80 and 42), `second`, `steps`, `queued44`,
+`subagent60`, `agentview`, `modes`, `effort`, `usage`, `limit`, `keys`, `ask`,
+`headless`, `statusline approval|rate|compat`, `hooks
+events|turns|tabs|format|fast|mail`, `store.py` (schemas identical), and the Chat's message edit
+(`rewind.py edit`, 35 of 35 at 120x40 and 42x16 on 1.6.6; 1.6.4 once refused the
+fullscreen case as `busy`, not `not_offered`, just after a relaunch); the
+frame replay's differences are capture timing. First Windows proof that the app's
+`hook.ps1` mail notice reaches the model mid-turn (`hooks.py mail`). PowerShell
+starts once per hook event, a second or more each, so on a loaded machine a turn's
+`working`/`done` word comes several seconds late. With
+`AGY_CLI_DISABLE_AUTO_UPDATE=true`, `usage --json` and `models` started no updater
+(signed out). **Lost characters on Windows, both
+versions**: `„ “ ” ‘ ’ – — … → • ✓ ─` and emoji pasted into agy never reach the box
+(`conpty_chars.py`; OpenCode 2.7.0 and Cursor 2026.12.29 lose none). Fixed in
+`session_host::console_input` with win32 key records; a lone Escape after one must
+be a record too. From the notes only: 1.6.5's status-line `model.quota_bucket`
+(absent without a login), Esc on an approval with menus behind it, 1.6.6's faster
+`-p` failure when signed out. Not reached: a login, the window, the phone, Linux.
+[Antigravity release
+notes](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.6)
+
 `--version` alone updated nothing, which the daily probe relies on: a writable
 1.4.5 stayed 1.4.5 for 90 s after one, in an empty home and a configured one
 (2026-10-30). Since at least 1.2.9 an underline row
@@ -5667,7 +5736,7 @@ CLI's branch off (in `agent_session.rs`' shared script, `copilot_session/turn.sh
 | Codex 0.178.0 | `UserPromptSubmit` | bare stdout (the JSON shape works too) | reaches the model beside the prompt | on |
 | Copilot 1.0.129 | `postToolUse` | `{"additionalContext":…}` | reaches the model after the tool result; a bare word does not | on |
 | Copilot 1.0.129 | `userPromptSubmitted` | `{"additionalContext":…}` | reaches the model beside the prompt; a bare word does not | on |
-| Antigravity | `PreInvocation` | `injectSteps` system message | reaches the model before the next call, mid-turn too (`antigravity/inject.py` on 1.6.2 and 1.6.4; the app's own hook through `hooks.py mail`); stored as step type 101, which the Chat readers skip | on (`antigravity_session/hook.sh`) |
+| Antigravity | `PreInvocation` | `injectSteps` system message | reaches the model before the next call, mid-turn too (`antigravity/inject.py` on 1.6.2 and 1.6.4; the app's own hook through `hooks.py mail`, on Windows too with 1.6.4 and 1.6.6); stored as step type 101, which the Chat readers skip | on (`antigravity_session/hook.sh`) |
 | OpenCode 2.6.1 | plugin | — | not probed: OpenCode 2's plugin API (`ctx.session.hook`, `ctx.tool.hook`) has no documented way to add model context, to be read from its SDK first | off |
 | Muse | hook | — | not run: a bare `muse` writes into its own install folder; `--provider echo` shows no request to read, so a probe needs a signed-in run | off |
 

@@ -4051,14 +4051,54 @@ unchanged; the new agents are additive.
   (`services::session_host::win::job` has one), so the updater ends with it.
   2026-12-22: on Linux 1.6.1 the word `true` does hold `models` and a TUI
   launch (`1` never did, and spawns now set `true`); 1.6.2's notes add `1` and
-  `on`. Re-check the Windows quota read with `true` on 1.6.2.
+  `on`. 2026-12-30, Windows, 1.6.4 and 1.6.6, signed out: with `true` both
+  `usage --json` and `models` log `Auto-update disabled via environment
+  variable` and start no updater. Left: the same with a login, on a writable
+  copy older than the newest release.
 
 ### Antigravity: left open by the 1.6.x verification rounds
 
+- [x] On Windows a prompt lost its `„ “ ” ‘ ’ – — … → • ✓ ─` and emoji (1.6.4 and
+  1.6.6): agy drops the Alt+numpad entries the console makes of them.
+  `session_host::console_input` now writes them, and every Escape after them, as
+  key records. Not measured for the same loss: Claude, Codex, Copilot, Muse, Vibe
+  (`scripts/verify-cli/conpty_chars.py`), and an `agy` typed into a shell tab.
+- [ ] 🖐️ In an Antigravity tab started after the update, send `„Hallo“ – 1 → 2 … 😀`
+  from the Chat, then type the same into the terminal, then press Stop mid-answer:
+  all characters arrive and Stop still stops.
+  - [ ] ✅ Works on Windows
+  - [ ] ❌ Doesn't work on Windows
+- [ ] A prompt over 1,000 characters pasted into agy on Windows is stored with one
+  NUL character in it (both versions; `rewind.py`'s `steps_of` drops it). Check
+  that the Chat shows and finds such a prompt.
+- [ ] The status line's JSON has carried `quota` and, since 1.6.5,
+  `model.quota_bucket` (the tightest bucket). `antigravity_line` could record
+  them, so an open Antigravity tab needs no `agy usage` run for its limit
+  figures. Waited: both are absent without a login, so the shape has not been
+  seen (`statusline.py rate` prints a payload's keys).
 - [ ] `agent_history`'s Antigravity roots lack `media_cas/` (new in 1.6.0): if a
   conversation's images live there, an export leaves them out. Waited: the
   folder stayed empty in every offline round; fill it once with a real picture
   turn and look.
+
+### OpenCode: left open by the 2.7.0 verification round
+
+- [x] On Windows the Chat's Enter could miss the prompt (2.6.7 and 2.7.0): `/new`
+  stayed unsent, a prompt went out without its picture. `session_host::console_input`
+  now sends four keys for `openCodeBoxReset()`'s 98 and holds the submit key 0.8 s
+  behind a paste, 1.5 s behind a picture (36 of 36 sends,
+  `scripts/verify-cli/opencode/submit_gap.py`).
+- [ ] 🖐️ In an OpenCode tab started after the update, from the Chat and from the
+  phone: a prompt, a prompt with a picture (first thing in the tab), Clear, and a
+  prompt queued mid-answer. Each goes out once, the picture with it.
+  - [ ] ✅ Works on Windows
+  - [ ] ❌ Doesn't work on Windows
+- [ ] 2.7.0 dropped the `webfetch` tool: a web fetch is now `fetch()` in an
+  `execute` call, which the Chat shows as a shell step named "execute". Show the
+  fetched URL as a web step (`opencode_store.rs`, `workSteps.ts`).
+- [ ] 2.7.0's message dialog has `Revert (keep files)`. The Chat's edit goes back
+  through `/fork`, which leaves files alone but starts a new session; check
+  whether the revert keeps the session instead.
 
 ### Turn state from each CLI's own hooks — `docs/done/agent_tab_resume_plan.md` (follow-up run)
 

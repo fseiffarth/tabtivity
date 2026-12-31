@@ -41,7 +41,7 @@
  * and at its end only the answer and the footer arrive
  * (`scripts/verify-cli/opencode/scrollback.py`, 2026-12-06). The tool shapes
  * stay recognised for an older session's scrollback. The Chat reads the turn
- * from the session store instead. 2.6.7 prints the block of mini's own `!`
+ * from the session store instead. 2.6.7 and 2.7.0 print the block of mini's own `!`
  * shell mode (`$ cmd`, then its output) again (`minishell.py`).
  *
  * Because OpenCode wraps its own rows, a continuation carries no marker and no
@@ -846,7 +846,8 @@ export function openCodePickKeys(label: string): string[] {
   return [CLEAR_SEARCH, label.replace(/\s*(?:…|\.\.\.)$/u, "").trim(), "\r"];
 }
 
-/** ↓ — moves the picker's highlight, which scrolls its list along. */
+/** ↓ — moves the picker's highlight, which scrolls its list along — and ↑,
+ * for the rows above the frame it opened on when the list does not wrap. */
 const WALK_DOWN = "\u001b[B";
 /** How long a step is given to show before it is taken to have moved
  * nothing: the list is at its end, or fits the dialog whole. A phone's frame

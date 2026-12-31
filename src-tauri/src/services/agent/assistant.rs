@@ -453,6 +453,8 @@ pub(crate) fn claude_local_tail_ok(tail: &[String], lane_url: &str, help_url: Op
 /// rule coming last, and refuse every call; 2.4.2 hides it (checklist §1.5,
 /// `opencode/tabby.py`). 2.2.5 runs a call to a missing `bash` as
 /// `shell`, which is off here too, so it is refused as `shell` (checklist §1.5).
+/// 2.7.0 has no `webfetch` (its Code Mode fetches, through `execute`, which it
+/// does not offer here and refuses); the name stays for older releases.
 const OPENCODE_TOOLS_OFF: [&str; 15] = [
     "bash", "edit", "write", "read", "grep", "glob", "list", "patch", "webfetch", "websearch", "task", "todowrite",
     "todoread", "skill", "lsp",
