@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isHeaderPinned, moveHeaderItem, orderedHeaderIds, placedGroupOf, resetHeaderGroup, setHeaderPin } from "../../lib/headerPins";
+import { HEADER_ITEM_IDS, headerGroupOf, isHeaderPinned, moveHeaderItem, orderedHeaderIds, placedGroupOf, resetHeaderGroup, setHeaderPin } from "../../lib/headerPins";
 
 describe("header icon order", () => {
   it("follows the built-in order until the user drags", () => {
@@ -45,13 +45,14 @@ describe("header icon order", () => {
     expect(orderedHeaderIds("apps", resetHeaderGroup(order, "status"))[0]).toBe("mail");
   });
 
-  it("keeps the connection and battery readouts out of the apps run", () => {
-    const order = moveHeaderItem(undefined, "battery", "mail", "apps");
-    expect(orderedHeaderIds("apps", order)).not.toContain("battery");
-    expect(placedGroupOf("battery", order)).toBe("status");
-    // An order saved by a build that let them across reads back in status.
-    expect(placedGroupOf("conn", ["apps:conn"])).toBe("status");
-    expect(orderedHeaderIds("status", ["apps:conn"])[0]).toBe("conn");
+  it("lets every icon stand on either side, readouts included", () => {
+    for (const id of HEADER_ITEM_IDS) {
+      const other = headerGroupOf(id) === "apps" ? "status" : "apps";
+      const order = moveHeaderItem(undefined, id, null, other);
+      expect(placedGroupOf(id, order), id).toBe(other);
+      expect(orderedHeaderIds(other, order).pop(), id).toBe(id);
+      expect(orderedHeaderIds(headerGroupOf(id), order), id).not.toContain(id);
+    }
   });
 
   it("folds the settings gear like any other icon", () => {

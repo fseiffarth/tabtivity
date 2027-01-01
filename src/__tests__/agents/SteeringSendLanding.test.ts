@@ -168,3 +168,41 @@ describe("a chat prompt into an idle Claude", () => {
     expect(onLost).not.toHaveBeenCalled();
   });
 });
+
+/** Claude Code 2.1.352 in a Windows pane, 2026-12-30: it read the words and
+ * the Enter in one go, took the Enter as a line break and kept both. */
+const STUCK = `K2Z ${"padding words here ".repeat(12)} K2Z`;
+const stuck = (over: string[] = []) => [
+  ...over,
+  RULE,
+  `❯ ${STUCK.slice(0, 97)}`,
+  ...(STUCK.slice(97).match(/.{1,97}/gu) ?? []).map((row) => `  ${row}`),
+  "   ",
+  RULE,
+  "  ⏵⏵ auto mode on (shift+tab to cycle)",
+];
+
+describe("an Enter Claude took as a line break", () => {
+  it("goes again while the agent works, and nothing is called lost", async () => {
+    register();
+    rows = working();
+    const onLost = await send(STUCK);
+    expect(enters()).toBe(1);
+    rows = stuck(["✶ Cascading… (3s · ↓ 20 tokens)"]);
+    await vi.advanceTimersByTimeAsync(LANDING_CHECK_MS + 50);
+    expect(enters()).toBe(2);
+    rows = working();
+    await vi.advanceTimersByTimeAsync(LANDING_CHECK_MS * LANDING_TRIES);
+    expect(enters()).toBe(2);
+    expect(onLost).not.toHaveBeenCalled();
+  });
+
+  it("goes again on a pane whose hooks never reported a turn", async () => {
+    register();
+    turnMock.mockReturnValue(undefined as unknown as ReturnType<typeof agentDeliveryTurn>);
+    await send(STUCK);
+    rows = stuck();
+    await vi.advanceTimersByTimeAsync(LANDING_CHECK_MS + 50);
+    expect(enters()).toBe(2);
+  });
+});

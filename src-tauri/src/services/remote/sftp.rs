@@ -902,7 +902,7 @@ pub async fn upload_file_streaming_on(
     let local = tokio::fs::File::open(local_path)
         .await
         .map_err(|e| format!("open local bundle failed: {e}"))?;
-    upload_open_file_on(sftp, local, remote_path, u64::MAX).await.map(|_| ())
+    upload_open_file_on(sftp, local, remote_path, u64::MAX, &mut |_| Ok(())).await.map(|_| ())
 }
 
 /// [`upload_file_streaming_on`] for a file the caller already opened (the
@@ -914,6 +914,7 @@ pub async fn upload_open_file_on(
     mut local: tokio::fs::File,
     remote_path: &str,
     limit: u64,
+    on_chunk: &mut (dyn FnMut(u64) -> Result<(), String> + Send),
 ) -> Result<u64, String> {
     use tokio::io::AsyncReadExt;
     ensure_parent_dirs_on(sftp, remote_path).await?;
@@ -939,6 +940,7 @@ pub async fn upload_open_file_on(
             .write_all(&buf[..n])
             .await
             .map_err(|e| format!("sftp streaming write failed: {e}"))?;
+        on_chunk(n as u64)?;
     }
     Ok(written)
 }

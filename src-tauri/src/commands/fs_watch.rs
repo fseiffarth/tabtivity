@@ -34,6 +34,7 @@ use notify::event::{AccessKind, AccessMode};
 use notify::{Config, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use crate::services::home_io::read_record;
 use crate::tauri_host::Ctx;
+use app_core::CoreCtx;
 
 /// How long to coalesce a burst of raw `notify` events into a single
 /// `fs-change` emit. A single write (or a `git status` touching `.git/*` while
@@ -48,8 +49,17 @@ pub struct Watched {
     /// Insertion order, for [`MAX_WATCHES`]' eviction, and the ticket of the
     /// call setting the watcher up.
     seq: u64,
-    /// `None` while that call is still setting it up.
-    watcher: Option<RecommendedWatcher>,
+    /// `None` while that call is still setting it up, or while it is given up
+    /// for a rename ([`yield_below`]).
+    live: Option<Live>,
+}
+
+/// A running watcher (dropping it unwatches) and what it takes to start it again.
+struct Live {
+    _watcher: RecommendedWatcher,
+    /// The folders it holds open: the listed one and the git dirs, by real path.
+    holds: Vec<PathBuf>,
+    repo_dir: Option<String>,
 }
 
 /// The watched folders, keyed by the path as the frontend spelled it (the
@@ -88,16 +98,29 @@ impl Watches {
             self.by_path.remove(&oldest);
         }
         self.next_seq += 1;
-        self.by_path.insert(path.to_string(), Watched { askers: 1, seq: self.next_seq, watcher: None });
+        self.by_path.insert(path.to_string(), Watched { askers: 1, seq: self.next_seq, live: None });
         Some(self.next_seq)
     }
 
     /// The watcher claimed with `ticket` is ready. It is dropped here when
     /// every asker released the folder meanwhile.
-    fn finish(&mut self, path: &str, ticket: u64, watcher: RecommendedWatcher) {
+    fn finish(&mut self, path: &str, ticket: u64, live: Live) {
         if let Some(w) = self.by_path.get_mut(path).filter(|w| w.seq == ticket) {
-            w.watcher = Some(watcher);
+            w.live = Some(live);
         }
+    }
+
+    /// Drop every watcher holding something strictly below `folder`; the claims
+    /// stay. Returns what [`Self::finish`] needs to put each back.
+    fn give_up_below(&mut self, folder: &Path) -> Vec<(String, u64, Option<String>)> {
+        let mut given = Vec::new();
+        for (path, w) in &mut self.by_path {
+            let below = |h: &PathBuf| h != folder && h.starts_with(folder);
+            if let Some(live) = w.live.take_if(|live| live.holds.iter().any(below)) {
+                given.push((path.clone(), w.seq, live.repo_dir));
+            }
+        }
+        given
     }
 
     /// The claim made with `ticket` could not be set up.
@@ -255,9 +278,9 @@ pub fn watch_dir(
     };
     // Set up unlocked: an `unwatch_dir` meanwhile takes the claim away, and
     // `finish` then drops the watcher.
-    match folder_watcher(&ctx, &path, repo_dir.as_deref()) {
-        Ok(watcher) => {
-            state.lock_ok().finish(&path, ticket, watcher);
+    match folder_watcher(&ctx.0, &path, repo_dir.as_deref()) {
+        Ok(live) => {
+            state.lock_ok().finish(&path, ticket, live);
             Ok(())
         }
         Err(e) => {
@@ -267,9 +290,55 @@ pub fn watch_dir(
     }
 }
 
+/// Watches given up for a rename, put back when this is dropped.
+#[must_use]
+pub struct Yielded {
+    ctx: CoreCtx,
+    given: Vec<(String, u64, Option<String>)>,
+}
+
+/// Before `folder` is renamed or moved: let go of what these watches hold open
+/// below it. Windows refuses to rename a folder while anything inside is open,
+/// and a watch is an open handle, on the repo's `.git` too. Nothing elsewhere.
+/// The handles close a moment later: rename with `paths::rename_settled`.
+pub fn yield_below(ctx: &Ctx, folder: &Path) -> Option<Yielded> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let folder = std::fs::canonicalize(folder).ok()?;
+    let given = ctx.get::<FsWatchState>().lock_ok().give_up_below(&folder);
+    (!given.is_empty()).then(|| Yielded { ctx: ctx.0.clone(), given })
+}
+
+/// [`yield_below`] for the folders of a project about to be renamed, moved or
+/// archived.
+pub(crate) fn yield_project_folders(ctx: &Ctx, project_id: &str) -> Vec<Yielded> {
+    use crate::commands::projects::{entry_directory, entry_is_remote};
+    let Ok(entry) = crate::services::remote::project_entry(project_id) else { return Vec::new() };
+    let mirror = entry_is_remote(&entry).then(|| crate::services::remote_sync::mirror_dir(project_id));
+    let folders = entry_directory(&entry).map(PathBuf::from).into_iter().chain(mirror);
+    folders.filter_map(|f| yield_below(ctx, &f)).collect()
+}
+
+impl Drop for Yielded {
+    fn drop(&mut self) {
+        let (ctx, given) = (self.ctx.clone(), std::mem::take(&mut self.given));
+        std::thread::spawn(move || {
+            for (path, ticket, repo_dir) in given {
+                // A folder that moved away has nothing left to watch; its tree
+                // re-lists on the event and says so.
+                if let Ok(live) = folder_watcher(&ctx, &path, repo_dir.as_deref()) {
+                    ctx.get::<FsWatchState>().lock_ok().finish(&path, ticket, live);
+                }
+                ctx.emit("fs-change", &path);
+            }
+        });
+    }
+}
+
 /// The live watcher of `path` and of the git state of the repo at `repo_dir`
 /// (`path`'s own without one), emitting `fs-change` until it is dropped.
-fn folder_watcher(ctx: &Ctx, path: &str, repo_dir: Option<&str>) -> Result<RecommendedWatcher, String> {
+fn folder_watcher(ctx: &CoreCtx, path: &str, repo_dir: Option<&str>) -> Result<Live, String> {
     let canonical = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
 
     // The payload is the path exactly as the frontend asked for it, not the
@@ -292,7 +361,7 @@ fn folder_watcher(ctx: &Ctx, path: &str, repo_dir: Option<&str>) -> Result<Recom
     {
         let generation = Arc::clone(&generation);
         // The debounce thread outlives this call: it keeps its own context.
-        let ctx = ctx.0.clone();
+        let ctx = ctx.clone();
         std::thread::spawn(move || {
             // Ends when the watcher (and with it the sender) is dropped.
             while let Ok(mut seen) = rx.recv() {
@@ -370,7 +439,8 @@ fn folder_watcher(ctx: &Ctx, path: &str, repo_dir: Option<&str>) -> Result<Recom
         let _ = watcher.watch(p, *mode);
     }
 
-    Ok(watcher)
+    let holds = std::iter::once(canonical).chain(git_paths.into_iter().map(|(p, _)| p)).collect();
+    Ok(Live { _watcher: watcher, holds, repo_dir: repo_dir.map(str::to_string) })
 }
 
 /// Release the caller's watch of `path` (as it spelled it to `watch_dir`).
@@ -394,8 +464,38 @@ mod tests {
     use super::*;
     use notify::event::{CreateKind, ModifyKind};
 
-    fn idle_watcher() -> RecommendedWatcher {
-        notify::recommended_watcher(|_: notify::Result<notify::Event>| {}).expect("a watcher")
+    fn idle_watcher() -> Live {
+        let watcher = notify::recommended_watcher(|_: notify::Result<notify::Event>| {}).expect("a watcher");
+        Live { _watcher: watcher, holds: Vec::new(), repo_dir: None }
+    }
+
+    /// Renaming a folder gives up the watches on what is inside it (a subfolder
+    /// another tree shows, the repo's `.git`), keeps the claims, and leaves the
+    /// folder's own watch and a neighbour's alone.
+    #[test]
+    fn a_rename_gives_up_only_the_watches_inside_the_folder() {
+        let project = PathBuf::from("project");
+        let mut w = Watches::default();
+        let mut hold = |path: &str, holds: Vec<PathBuf>| {
+            let ticket = w.claim(path).unwrap();
+            w.finish(path, ticket, Live { holds, repo_dir: Some("repo".into()), ..idle_watcher() });
+        };
+        hold("root", vec![project.clone(), project.join(".git")]);
+        hold("game", vec![project.join("game")]);
+        hold("stl", vec![project.join("game").join("stl")]);
+        hold("games", vec![project.join("games")]);
+
+        let given = w.give_up_below(&project.join("game"));
+        assert_eq!(given.iter().map(|(p, ..)| p.as_str()).collect::<Vec<_>>(), ["stl"]);
+        assert!(w.by_path["stl"].live.is_none() && w.by_path["game"].live.is_some());
+        let (path, ticket, repo) = given.into_iter().next().unwrap();
+        assert_eq!(repo.as_deref(), Some("repo"));
+        w.finish(&path, ticket, idle_watcher());
+        assert!(w.by_path["stl"].live.is_some(), "put back under the same claim");
+
+        let mut all: Vec<_> = w.give_up_below(&project).into_iter().map(|(p, ..)| p).collect();
+        all.sort();
+        assert_eq!(all, ["game", "games", "root"], "the whole project: its .git counts");
     }
 
     fn watch(w: &mut Watches, path: &str) {
@@ -436,17 +536,17 @@ mod tests {
         w.release("a");
         let second = w.claim("a").unwrap();
         w.finish("a", first, idle_watcher());
-        assert!(w.by_path["a"].watcher.is_none());
+        assert!(w.by_path["a"].live.is_none());
         w.abandon("a", first);
         w.finish("a", second, idle_watcher());
-        assert!(w.by_path["a"].watcher.is_some());
+        assert!(w.by_path["a"].live.is_some());
 
         // A second asker during the setup is counted.
         let ticket = w.claim("b").unwrap();
         assert!(w.claim("b").is_none());
         w.release("b");
         w.finish("b", ticket, idle_watcher());
-        assert!(w.by_path["b"].watcher.is_some());
+        assert!(w.by_path["b"].live.is_some());
         w.release("b");
         assert!(!w.by_path.contains_key("b"));
     }

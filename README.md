@@ -28,40 +28,90 @@ and all of that switches with it.
 
 ## Highlights
 
-What sets Tabtivity apart from agent managers, terminal multiplexers, remote
-editors and vendor agent apps:
+<table>
+<tr>
+<td width="50%" valign="top">
 
-- **A project is more than a repository.** Agent managers know one repo and
-  its chats. Tabtivity brings back a project's whole desktop: its windows,
-  apps, files, layout and agents come forward, the previous project's move
-  out of the way. Need two at once? Join them in a *box*.
-- **Every agent, side by side.** 30 built-in agent CLIs (Claude, Codex,
-  Gemini, Copilot, OpenCode, Cursor, Qwen, Grok, …), your own CLIs and local
-  models through Ollama, each installed in one click. One Chat view with
-  line-by-line diff comments covers the main CLIs, a conversation can continue
-  in another CLI, and agents in one project can message each other.
-- **Remote machines and HPC clusters as if local.** A project can run over
-  SSH on one or several machines, without mounting anything. Agents, shells
-  and SLURM jobs run there, survive dropped connections, while the file tree,
-  viewers and Git views work locally.
-- **Every agent on your phone, with no vendor server.** Tabtivity Mobile
-  shows all your agent and shell tabs on a phone or iPad over your own
-  Tailscale network: see who is working or waiting, answer from another room,
-  mark up a PDF with the Apple Pencil and send the marks back to the agent.
-- **Sandboxed by default.** On Linux and macOS, local agents always run
-  inside the *agent fence* with their own home folder: they can write only to
-  the project, never to your own CLI config. A missing sandbox blocks the
-  launch instead of running unfenced.
-- **The work around the code, in the same window.** Viewers and editors for
-  PDF, LaTeX (with SyncTeX), Markdown, notebooks, tables, 3D models (STL, OBJ,
-  PLY, GLB) and more, plus
-  optional mail, calendar, to-do board and print manager. Dictation and
-  read-aloud run on your computer.
-- **Yours.** Open source (MIT or Apache-2.0), no account, and it checks for
-  updates only when you ask.
+### A project is a whole desktop
 
-Tabtivity is a workspace you steer, not an agent scheduler: if you want agents
-to plan and run work on their own for days, it can run next to such a tool.
+Switching projects brings back its windows, apps, files, layout and agents,
+and moves the previous project's out of the way. Need two at once? Join them
+in a *box*.
+
+[Project desktop](docs/guide/features.md#project-desktop-the-first-differentiator) ·
+[Boxes](docs/guide/features.md#projects-and-boxes)
+
+</td>
+<td width="50%" valign="top">
+
+### Every agent, side by side
+
+30 built-in agent CLIs (Claude, Codex, Gemini, Copilot, OpenCode, …), your own
+CLIs, and local models through Ollama. Chat with the main ones in one view,
+comment on their diffs line by line, and let them message each other.
+
+[Agents and terminals](docs/guide/features.md#agents-and-terminals)
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+### Remote machines as if local
+
+Run a project over SSH on one machine, several, or an HPC cluster with SLURM.
+Nothing is mounted, jobs survive a dropped connection, and files, viewers and
+Git work as they do at home.
+
+[Remote machines and HPC](docs/guide/features.md#remote-machines--hpc-clusters-the-second-differentiator)
+
+</td>
+<td width="50%" valign="top">
+
+### Your agents on your phone
+
+See who is working or waiting, and answer from another room. On an iPad, mark
+up a PDF with the Apple Pencil and send the marks to the agent. It runs over
+your own Tailscale network, with no vendor server.
+
+[Tabtivity Mobile](docs/guide/features.md#every-agent-from-your-phone-the-third-differentiator)
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+### Sandboxed by default
+
+On Linux and macOS, a project's local agents can write to the project but not
+to your home folder or your own CLI config. If the sandbox is missing, the
+agent does not start. Windows has no sandbox yet; use a container there.
+
+[Agent sandbox](docs/help/agent-clis.md#the-agent-sandbox-and-agent-homes) ·
+[Containers and VMs](docs/guide/features.md#isolation-tiers-container-and-vm)
+
+</td>
+<td width="50%" valign="top">
+
+### The work around the code
+
+View or edit PDF, LaTeX, Markdown, notebooks, tables and 3D models in the same
+window. Mail, calendar, a to-do board and a print manager are there if you
+want them. Dictation and read-aloud run on your computer.
+
+[Viewers](docs/guide/features.md#files-viewers-and-editing) ·
+[Workspace apps](docs/guide/features.md#workspace-apps)
+
+</td>
+</tr>
+</table>
+
+**Open source, no account.** MIT or Apache-2.0, and it checks for updates only
+when you ask.
+
+**You steer.** Tabtivity is a workspace, not an agent scheduler. If you want
+agents to plan and run work on their own for days, it can run next to such a
+tool.
 
 ## Get started
 

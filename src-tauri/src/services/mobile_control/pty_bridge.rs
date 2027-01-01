@@ -633,6 +633,18 @@ fn input_gap(previous_key: bool, bytes: &[u8]) -> std::time::Duration {
     }
 }
 
+/// What goes into the pane for `piece`: a lone Enter behind typed words as the
+/// key code (`session_mux::keys::ENTER_KEY_CODE`) where `key_code_enter`, a
+/// Claude on the Windows session host. An Enter after a key (a dialog's row)
+/// stays the CR it is.
+fn submit_key(piece: &[u8], key_code_enter: bool) -> &[u8] {
+    if key_code_enter && piece == b"\r" {
+        crate::services::session_mux::keys::ENTER_KEY_CODE
+    } else {
+        piece
+    }
+}
+
 /// Whether a close for `reason` tells the phone to come back. `replaced` means
 /// another viewer took over; that client must not fight its way back in a
 /// reconnect loop. `session_expired` retries through the phone's silent
@@ -1099,6 +1111,8 @@ pub async fn attach(
     // (Claude): its inbox picture references get that paste
     // (`assistant_attach::picture_pastes_in`).
     pictures: bool,
+    // The tab runs Claude Code (`submit_key`).
+    claude: bool,
     // Called on the leading edge of each burst of typing from this viewer (see
     // `INPUT_REPORT_INTERVAL`), and on every interrupt key with `true` (see
     // `is_interrupt_frame`). A callback rather than a desktop call of its
@@ -1111,7 +1125,7 @@ pub async fn attach(
 ) -> Result<(), String> {
     let (ws_tx, ws_rx) = socket.split();
     let mux = crate::services::session_mux::mux();
-    attach_with(ws_tx, ws_rx, target, mux, viewer, registry, auth, token, state_dir, tab_id, catalog, ai, pictures, on_input, on_seen).await
+    attach_with(ws_tx, ws_rx, target, mux, viewer, registry, auth, token, state_dir, tab_id, catalog, ai, pictures, claude, on_input, on_seen).await
 }
 
 /// [`attach`] over any socket halves and session mux (a test's channels and
@@ -1131,6 +1145,7 @@ async fn attach_with<Tx, Rx, E>(
     catalog: Arc<Mutex<CatalogCache>>,
     ai: bool,
     pictures: bool,
+    claude: bool,
     on_input: impl Fn(bool),
     on_seen: impl Fn(),
 ) -> Result<(), String>
@@ -1146,6 +1161,7 @@ where
     if let (Some(uid), true) = (&chat, pictures) {
         crate::services::assistant_attach::note_picture_chat(uid);
     }
+    let key_code_enter = claude && attaches_by_stream(&target, &*mux);
     let guard = registry.acquire(&tmux_name, viewer).await?;
     // Do this before the live attach starts redrawing. The browser receives it
     // before every PTY byte below, and tmux's clear/redraw then leaves these
@@ -1359,6 +1375,7 @@ where
                     if let Some((at, previous_key)) = last_write {
                         tokio::time::sleep_until(at + input_gap(previous_key, &bytes)).await;
                     }
+                    let after_text = last_write.is_some_and(|(_, key)| !key);
                     last_write = Some((tokio::time::Instant::now(), opens_with_key(&bytes)));
                     if let Some(uid) = &chat {
                         crate::services::assistant_attach::note_input_in(&state_dir, uid, &bytes);
@@ -1389,6 +1406,7 @@ where
                         if index > 0 {
                             tokio::time::sleep(crate::services::assistant_attach::PICTURE_SUBMIT_HOLD).await;
                         }
+                        let piece = submit_key(piece, key_code_enter && after_text);
                         if writer.write_all(piece).await.is_err() { written = false; break; }
                     }
                     if !written { break Ok(()); }
@@ -1488,7 +1506,7 @@ mod tests {
     use super::{parse_window_size, queue_hint, queue_hint_full, queue_hint_shown, MOBILE_SCROLLBACK_LINES};
     use crate::services::session_mux::{normalize_scrollback, tmux::TmuxMux};
     use super::{
-        ack_frame, closing_retries, deliver, input_gap, input_report_due, is_interrupt_frame, replay_frames, OutputQueue,
+        ack_frame, closing_retries, deliver, input_gap, input_report_due, is_interrupt_frame, replay_frames, submit_key, OutputQueue,
         IDLE_TIMEOUT, INPUT_KEY_GAP, INPUT_REPORT_INTERVAL, INPUT_SUBMIT_GAP, REPLAY_CHUNK, WRITE_TIMEOUT,
     };
     use super::MouseReportFilter;
@@ -1707,6 +1725,10 @@ mod tests {
         // Typing, and a shell line that carries its own Enter, never wait.
         assert_eq!(input_gap(false, b"a"), Duration::ZERO);
         assert_eq!(input_gap(false, b"ls -la\r"), Duration::ZERO);
+        // Claude on the session host: Enter as a key code, nothing else changed.
+        assert_eq!(submit_key(b"\r", true), b"\x1b[13u");
+        assert_eq!(submit_key(b"\r", false), b"\r");
+        assert_eq!(submit_key(b"words\r", true), b"words\r");
     }
 
     #[tokio::test]

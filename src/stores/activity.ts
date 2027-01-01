@@ -46,6 +46,10 @@ const BUSY_WINDOW_MS = 800;
 /// "working" never came on. A gap past this ends the burst and its tail.
 const TEXT_GAP_MS = 1500;
 
+/// A shell tab's ▶, once lit, outlasts gaps this long between lines: an
+/// installer prints in bursts, and dropping the mark in each gap blinked it.
+const SHELL_HOLD_MS = 4000;
+
 /// But it only BECOMES "working" once text has been sustained for this long —
 /// an onset debounce so a brief blip (a quick command, a single redraw) doesn't
 /// flash the working indicator. A burst must last past this before it counts.
@@ -228,6 +232,7 @@ function nextWindowEnd(
     // The turn-end mark (`lastDoneByTab`) waits out the done silence from the
     // last TEXT alone; a bell after it moves `quietFrom`, not this window.
     consider(out + DONE_QUIET_MS);
+    consider(out + SHELL_HOLD_MS);
   }
   if (onset !== undefined) consider(onset + WORK_ONSET_MS);
   if (quietFrom !== undefined) {
@@ -1544,7 +1549,8 @@ export const useActivityStore = create<ActivityStore>((set, get) => ({
         // sustained past the onset debounce (so a lone blip never registers).
         const agentBusy = turn
           ? turn.state === "working" && attn !== "decision"
-          : bytesSayWorking(ptyId, now);
+          : bytesSayWorking(ptyId, now) ||
+            (t.kind === "shell" && !!prevTab[ptyId] && ts !== undefined && now - ts < SHELL_HOLD_MS);
         // A command the agent backgrounded keeps the tab busy on its own: the
         // turn may be over, but the tab is still running something (this is
         // what used to reach the window as a held "working" verdict, before the

@@ -1,61 +1,45 @@
-import { Fragment, useEffect, useState, type ReactNode } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { Fragment, useState } from "react";
 import { ConnLamp } from "../common/ConnLamp";
-import { ConnTypeIcon, connLabel } from "./ConnTypeIcon";
-import { BatteryIndicator } from "./BatteryIndicator";
 import { VoiceIndicator } from "./VoiceIndicator";
 import { AppResourceDisplay } from "./AppResourceDisplay";
-import { useQuiesce, saverInterval, usePowerStore } from "../../stores/power";
 import { useSettingsStore } from "../../stores/settings";
 import { useHeaderSlotsStore } from "../../stores/headerSlots";
 import {
-  HEADER_ITEM_IDS,
+  HEADER_EXPANDED_KEY,
+  headerGroupOf,
+  headerItemKind,
   isHeaderPinned,
   orderedHeaderIds,
   useHeaderPinDefaults,
+  type HeaderGroup,
   type HeaderItemId,
 } from "../../lib/headerPins";
 import { HeaderSlot } from "./HeaderSlot";
 import { APP_ICONS } from "./appIcons";
-import {
-  summaryLamp,
-  useHeaderStatusStore,
-  type HeaderStatusKey,
-  type HeaderStatusReport,
-} from "../../stores/headerStatus";
+import { summaryLamp, useHeaderStatusStore, type HeaderStatusKey, type HeaderStatusReport } from "../../stores/headerStatus";
 import { useT } from "../../lib/i18n";
 import { ChevronLeftIcon, ChevronRightIcon } from "../common/icons/Icon";
 
 /**
- * The header's machine-state readouts — connection, battery, Mobile, OpenVPN,
- * Machines, CPU/RAM/GPU — as ONE collapsible cluster instead of six permanently
- * lit widgets.
+ * One side of the status bar: its pinned icons, its folded ones and the chevron
+ * that hides and shows those. Both ends are this same component — `status` is
+ * the left one, `apps` the right one, mirrored so either chevron stands at its
+ * side's inner end and unfolds towards the middle of the bar. Which icon stands
+ * where is the user's choice (`HeaderSlot`: drag, or right-click); the built-in
+ * places are the machine-state readouts on the left, the apps on the right.
  *
- * The problem it solves is a budget one. Those six are roughly a third of the
- * top bar's width, they never change size, and the only elastic thing in the
- * header is the project pill strip — so every pixel they hold at rest is taken
- * straight out of the app's primary navigation, all day, to say "still fine"
- * six times over.
+ * The chevron exists as soon as ONE present, unpinned item is folded on its
+ * side. Open or shut PERSISTS per side (`HEADER_EXPANDED_KEY`).
  *
- * What folds is the user's choice per item (right-click an icon: `HeaderSlot`,
- * `Settings.header_pins`). The defaults fold the readouts below and keep the
- * global apps pinned, but a user can pin a readout into the bar or fold ✉ 🗓 ☑
- * behind this same chevron — so the toggle belongs to the whole bar, and exists
- * as soon as ONE present, unpinned item is folded.
- *
- * Collapsed, the cluster is a single lamp: the worst thing any member is saying
- * (`summaryLamp`), with every member's line in its tooltip. Clicking expands the
- * whole row back, and that choice PERSISTS (`header_status_expanded`) — a user
- * who wants the old bar clicks once, forever.
- *
- * Collapsed means ALL of it: a failing member folds away like a healthy one.
- * The fold is the user's explicit choice to see one lamp, and popping members
- * back out on `attention`/`alert` reflowed the bar under them. The problem is
- * still said — the summary lamp takes the worst tone (red/amber) and the
- * tooltip lists every member's line — it just does not claim the width back.
+ * Collapsed, a side holding machine-state readouts shows one lamp beside its
+ * chevron: the worst thing any of them is saying (`summaryLamp`), with every
+ * line in the tooltip. Collapsed means ALL of the folded ones: a failing member
+ * folds away like a healthy one. Popping members back out on
+ * `attention`/`alert` reflowed the bar under the user; the lamp says it instead.
  *
  * The bar's own width has the last word: `narrow` (`headerWidthTier`, tier 3)
- * collapses the cluster without touching that saved choice.
+ * takes the readouts back to the lamp without touching the saved choice. Apps
+ * the user pinned on that side stay: a lamp does not stand in for them.
  *
  * Two structural notes:
  *  - Folding is `display: none` on a wrapper, NOT unmounting. Every member stays
@@ -66,174 +50,102 @@ import { ChevronLeftIcon, ChevronRightIcon } from "../common/icons/Icon";
  *    CPU/RAM/GPU readout, which never tones the lamp: folded, it stops its
  *    poll and samples once as the pointer reaches the toggle, whose tooltip
  *    is the only place its figures still appear.
- *  - Members render in a FIXED DOM order whether folded or not, so expanding
- *    puts every widget back in the slot it always had.
+ *  - A side is ONE keyed list, so pinning or folding an item moves its node
+ *    instead of remounting it.
  */
-
-export function StatusCluster({ narrow = false }: { narrow?: boolean } = {}) {
+export function StatusCluster({ side = "status", narrow = false }: { side?: HeaderGroup; narrow?: boolean } = {}) {
   const t = useT();
-  const quiesce = useQuiesce();
-  const [online, setOnline] = useState(navigator.onLine);
-  const [connType, setConnType] = useState<string | null>(null);
-  const [ssid, setSsid] = useState<string | null>(null);
-  const batterySupported = usePowerStore((s) => s.supported);
-  const batteryPercentage = usePowerStore((s) => s.percentage);
-  const onBattery = usePowerStore((s) => s.onBattery);
-  const expanded = useSettingsStore((s) => s.settings?.header_status_expanded ?? false);
+  const expandedKey = HEADER_EXPANDED_KEY[side];
+  const expanded = useSettingsStore((s) => s.settings?.[expandedKey] ?? false);
   const updateSettings = useSettingsStore((s) => s.updateSettings);
   const reports = useHeaderStatusStore((s) => s.reports);
   const pins = useSettingsStore((s) => s.settings?.header_pins);
   const pinDefaults = useHeaderPinDefaults();
   const order = useSettingsStore((s) => s.settings?.header_order);
   const present = useHeaderSlotsStore((s) => s.present);
-  // A drag that reached the chevron shows the folded icons until it ends
+  // A drag that reached this chevron shows its folded icons until it ends
   // (`HeaderSlot`); a drag needs the chevron as its way in even when nothing is
   // folded yet.
-  const foldPeek = useHeaderSlotsStore((s) => s.foldPeek);
+  const foldPeek = useHeaderSlotsStore((s) => s.foldPeek === side);
   const dragFoldable = useHeaderSlotsStore((s) => s.drag != null);
   const [resourcePeek, setResourcePeek] = useState(0);
 
-  useEffect(() => {
-    const onOnline = () => setOnline(true);
-    const onOffline = () => setOnline(false);
-    window.addEventListener("online", onOnline);
-    window.addEventListener("offline", onOffline);
-    return () => {
-      window.removeEventListener("online", onOnline);
-      window.removeEventListener("offline", onOffline);
-    };
-  }, []);
+  const left = side === "status";
+  const ids = orderedHeaderIds(side, order);
+  const pinned = ids.filter((id) => isHeaderPinned(pins, id, pinDefaults));
+  const folded = ids.filter((id) => !isHeaderPinned(pins, id, pinDefaults));
+  const slotIds = left ? [...pinned, ...folded] : [...folded, ...pinned];
+  const foldAt = left ? pinned.length : folded.length;
 
-  useEffect(() => {
-    // The name is asked for only once the type probe has said "wlan": naming
-    // the network costs its own process spawn on every platform, and an
-    // Ethernet machine has no answer to give. Clearing it on any other type is
-    // what keeps a stale SSID from outliving the link it named.
-    const poll = () =>
-      invoke<string>("network_conn_type")
-        .then(async (kind) => {
-          setConnType(kind);
-          if (kind !== "wlan") {
-            setSsid(null);
-            return;
-          }
-          const name = await invoke<string>("network_wifi_ssid").catch(() => "");
-          setSsid(name.trim() || null);
-        })
-        .catch(() => {});
-    poll();
-    const id = setInterval(poll, saverInterval(10_000, quiesce));
-    return () => clearInterval(id);
-  }, [quiesce]);
-
-  const connKind = connType === "lan" ? "lan" : connType === "wlan" ? "wlan" : null;
-  const showConn = connKind !== null || !online;
-  const batteryPct =
-    batteryPercentage == null ? null : Math.round(Math.min(100, Math.max(0, batteryPercentage)));
-
-  // Conn and battery are the cluster's own children — dumb SVGs fed from here
-  // rather than self-contained widgets — so their reports are computed inline
-  // instead of routed through the store. Same shape, same rules; merging them
-  // over the store's reports is what lets the summary lamp and the fold count
-  // see all six members as one set.
-  const local: Partial<Record<HeaderStatusKey, HeaderStatusReport>> = {};
-  if (showConn) {
-    local.conn = {
-      tone: online ? "ok" : "alert",
-      label: connLabel(connKind ?? "wlan", online, ssid, t),
-    };
+  const own: Partial<Record<HeaderStatusKey, HeaderStatusReport>> = {};
+  for (const [key, report] of Object.entries(reports) as [HeaderStatusKey, HeaderStatusReport][]) {
+    if (ids.includes(key)) own[key] = report;
   }
-  if (batterySupported) {
-    local.battery = {
-      // Only a flat battery on its own power is worth reddening the summary lamp
-      // for. On mains, or merely low-ish, it is `ok` — a laptop at 35% is not news.
-      tone: !onBattery ? "ok" : batteryPct != null && batteryPct <= 15 ? "alert" : "ok",
-      label:
-        batteryPct == null
-          ? t("batteryIndicator.unknown")
-          : `${batteryPct}%${!onBattery ? t("batteryIndicator.pluggedSuffix") : ""}`,
-    };
-  }
+  const lines = Object.values(own).map((r) => r.label);
 
-  const all: Partial<Record<HeaderStatusKey, HeaderStatusReport>> = { ...local, ...reports };
-  const entries = Object.entries(all) as [HeaderStatusKey, HeaderStatusReport][];
-  // The chevron is offered for whatever the bar would fold right now: items
-  // that drew something and are not pinned. An item whose feature is off (empty
-  // slot) is not counted, or the toggle would unfold nothing.
-  const foldable = HEADER_ITEM_IDS.filter((id) => present[id] && !isHeaderPinned(pins, id, pinDefaults)).length;
+  // An item whose feature is off (empty slot) is not counted, or the toggle
+  // would unfold nothing.
+  const foldable = folded.filter((id) => present[id]).length;
   const hasToggle = foldable >= 1 || dragFoldable || narrow;
-  // `narrow`: the bar's last width tier takes the cluster back to its lamp
-  // whatever the user's choice; widening restores that choice untouched.
   const collapsed = (!expanded || narrow) && !foldPeek && hasToggle;
 
-  // The members that need this cluster's own state; the rest (alerts, Mobile,
-  // VPN, Machines, dev build) come from `APP_ICONS`, the same nodes `HeaderBar`
-  // draws when the user dragged one into the apps run.
-  const members: Partial<Record<HeaderItemId, ReactNode>> = {
-    conn: showConn && <ConnTypeIcon type={connKind ?? "wlan"} online={online} ssid={ssid} />,
-    battery: batterySupported && (
-      <BatteryIndicator percentage={batteryPercentage} plugged={!onBattery} />
-    ),
-    resources: (
-      <AppResourceDisplay
-        folded={collapsed && (narrow || !isHeaderPinned(pins, "resources", pinDefaults))}
-        peek={resourcePeek}
-      />
-    ),
-  };
+  // A hairline wherever the kind changes between two pinned neighbours, so the
+  // groups stay parted in whatever order the user dragged them.
+  const kindStarts = new Set<HeaderItemId>();
+  pinned
+    .filter((id) => present[id] && !(narrow && headerGroupOf(id) === "status"))
+    .forEach((id, i, shown) => {
+      if (i > 0 && headerItemKind(shown[i - 1]) !== headerItemKind(id)) kindStarts.add(id);
+    });
 
-  const readouts = orderedHeaderIds("status", order);
-  const pinnedReadouts = readouts.filter((id) => isHeaderPinned(pins, id, pinDefaults));
-  const pinnedCount = pinnedReadouts.length;
-  const slotIds: HeaderItemId[] = [
-    ...pinnedReadouts,
-    ...(["apps", "status"] as const)
-      .flatMap((g) => orderedHeaderIds(g, order))
-      .filter((id) => !isHeaderPinned(pins, id, pinDefaults)),
-  ];
-
-  const toggleTitle = collapsed
-    ? [t("statusCluster.expandTitle"), ...entries.map(([, r]) => r.label)].join("\n")
-    : t("statusCluster.collapseTitle");
+  const title = collapsed ? t("statusCluster.expandTitle") : t("statusCluster.collapseTitle");
+  const toggle = hasToggle && (
+    <button
+      type="button"
+      className="global-apps-menu-btn status-cluster-toggle"
+      aria-expanded={!collapsed}
+      aria-disabled={narrow || undefined}
+      aria-label={title}
+      title={collapsed ? [title, ...lines].join("\n") : title}
+      onPointerEnter={collapsed ? () => setResourcePeek((n) => n + 1) : undefined}
+      onClick={() => {
+        if (!narrow) void updateSettings({ [expandedKey]: collapsed });
+      }}
+    >
+      {collapsed && lines.length > 0 && <ConnLamp status={summaryLamp(own)} label={t("statusCluster.label")} />}
+      {/* Points the way the icons move: towards the middle of the bar to open,
+          back towards the window's edge to fold. */}
+      <span className="status-cluster-chevron" aria-hidden>
+        {collapsed === left ? <ChevronRightIcon /> : <ChevronLeftIcon />}
+      </span>
+    </button>
+  );
 
   return (
-    <div className="header-status-cluster">
+    <div className="header-status-cluster" data-header-side={side}>
       {/* The live mic, outside the slots: never folded away while it is on. */}
-      <VoiceIndicator />
-      {/* Pinned readouts first, then everything folded — apps and menus too — so
-          an icon behind the chevron always opens to the right of the rest. */}
+      {left && <VoiceIndicator />}
+      {!left && toggle}
       {slotIds.map((id, i) => (
         <Fragment key={id}>
-          {/* A hairline where the folded icons start, only while they are shown. */}
-          {i === pinnedCount && !collapsed && hasToggle && (
+          {/* Between the pinned icons and the folded ones, while those show. */}
+          {i > 0 && i === foldAt && !collapsed && foldable > 0 && (
             <span className="header-fold-separator" aria-hidden="true" />
           )}
-          <HeaderSlot id={id} narrow={narrow}>{members[id] ?? APP_ICONS[id]}</HeaderSlot>
+          {kindStarts.has(id) && <span className="statusbar-divider" aria-hidden="true" />}
+          <HeaderSlot id={id} narrow={narrow}>
+            {id === "resources" ? (
+              <AppResourceDisplay
+                folded={collapsed && (narrow || !isHeaderPinned(pins, id, pinDefaults))}
+                peek={resourcePeek}
+              />
+            ) : (
+              APP_ICONS[id]
+            )}
+          </HeaderSlot>
         </Fragment>
       ))}
-      {/* The toggle only exists once there is something to fold. */}
-      {hasToggle && (
-        <button
-          type="button"
-          className="global-apps-menu-btn status-cluster-toggle"
-          aria-expanded={!collapsed}
-          aria-disabled={narrow || undefined}
-          aria-label={collapsed ? t("statusCluster.expandTitle") : t("statusCluster.collapseTitle")}
-          title={toggleTitle}
-          onPointerEnter={collapsed ? () => setResourcePeek((n) => n + 1) : undefined}
-          onClick={() => {
-            if (!narrow) void updateSettings({ header_status_expanded: collapsed });
-          }}
-        >
-          {collapsed && <ConnLamp status={summaryLamp(all)} label={t("statusCluster.label")} />}
-          {/* Points the way the cluster moves. It sits at the status bar's left
-              end: › opens it rightwards into the bar, ‹ folds it back towards
-              the window's edge. */}
-          <span className="status-cluster-chevron" aria-hidden>
-            {collapsed ? <ChevronRightIcon /> : <ChevronLeftIcon />}
-          </span>
-        </button>
-      )}
+      {left && toggle}
     </div>
   );
 }

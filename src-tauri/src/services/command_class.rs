@@ -496,6 +496,7 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("file_size", Core),
     ("file_source", Core),
     ("import_external_file", Core),
+    ("import_cancel", Core),
     ("list_dir", Core),
     ("list_dirs", Core),
     ("list_dir_all", Core),

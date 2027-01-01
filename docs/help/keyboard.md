@@ -119,19 +119,21 @@ current project's tabs; **E S D F** work like **↑ ← ↓ →** throughout.
 | Space | On an agent tab: with its Chat, Diffs or Data view shown, the Chat's own input field appears (hidden while steering) and takes the keys; Enter sends and hides it, Esc hides it without sending. While a new chat is still starting or the agent asks a question, the field still takes your text; Enter keeps it and says why, so send it once the agent is ready. In the Terminal view: a prompt box in the window's middle; Enter sends, Esc returns. Its chips (Alt+M model, Alt+E effort, Alt+C clear, Alt+P / Alt+G plan / goal) include Alt+T Commit: a list of the three commit prompts (↑/↓, Enter or a digit sends one), as the Chat box's Commit chip |
 | Esc / Enter / Shift+Space | Leave Tabtivity navigation and focus the selected file editor or terminal (Esc inside a panel or menu backs out of it first). After editing, pause briefly and press Shift+Space to navigate again |
 
+**PgUp / PgDn** scroll the active tab a screen, straight from the tab level.
 **D** from the tab level steps *Inside* the active tab: the arrows stop
-switching tabs and move through what the tab shows. The ladder names what you
+switching tabs and move through what the tab shows (PgUp / PgDn step in too). The ladder names what you
 are in (the terminal, the document, the chat). Space, K / L, the answer digits,
 Tab and Enter keep working there as on the tab level; a tab that starts
 asking puts you back on the tab level.
 
 | Key | Terminal or the Chat view | Document |
 |---|---|---|
-| S F / ← → | Scroll back / forward half a screen, as the mouse wheel does (Shift: a whole screen) | Scroll up / down half a screen (Shift: a whole screen) |
-| D / ↓ | Back to the live end (the newest message) | Jump to the end |
-| E / ↑ | Back to the tabs; the terminal returns to its live end | Back to the tabs; the document keeps its place |
+| E D / ↑ ↓ | Scroll a few lines, as the mouse wheel does; hold to keep going (Shift: a whole screen) | The same |
+| PgUp / PgDn | Scroll a whole screen | The same |
+| F / → | Back to the live end (the newest message) | Jump to the end |
+| S / ← | Back to the tabs; the terminal returns to its live end | Back to the tabs; the document keeps its place |
 
-The Diffs and Data views have their own keys Inside:
+The Diffs and Data views have their own keys Inside (PgUp / PgDn scroll a screen there too):
 
 Inside an agent tab's **Diffs** view (D from the tab level while it shows), a
 highlighted card is the cursor:

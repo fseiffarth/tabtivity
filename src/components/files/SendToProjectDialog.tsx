@@ -1,11 +1,14 @@
 import { useModalFocus } from "../../hooks/useModalFocus";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { useTauriListener } from "../../hooks/useTauriListener";
 import { useProjectsStore } from "../../stores/projects";
 import { type ProjectEntry } from "../../types";
 import { isHostPinned } from "../../lib/projectTabHost";
 import { type FileEntry } from "../../lib/viewers/fileUtils";
+import { formatBytes } from "../../lib/formatBytes";
 import { destLabelFor, destRootFor, loadLastSendTarget, saveLastSendTarget } from "../../lib/projects/sendToProject";
 import { useT } from "../../lib/i18n";
 import { ArrowLeftIcon, ArrowUpIcon, CheckIcon, CloseIcon, FolderIcon, GlobeIcon } from "../common/icons/Icon";
@@ -29,6 +32,24 @@ interface Props {
    *  own folder is a common destination, so it's kept selectable. */
   fromProjectId?: string | null;
   onClose: () => void;
+}
+
+/** One `import-progress` event: how far the copy with this `id` has come.
+ *  Totals of 0 mean the source could not be counted. */
+interface ImportProgress {
+  id: string;
+  filesDone: number;
+  filesTotal: number;
+  bytesDone: number;
+  bytesTotal: number;
+}
+
+/** Whole percent by size, by file count for a folder of empty files, or `null`
+ *  while nothing is known. */
+function percentOf(p: ImportProgress | null): number | null {
+  if (!p) return null;
+  const [done, total] = p.bytesTotal > 0 ? [p.bytesDone, p.bytesTotal] : [p.filesDone, p.filesTotal];
+  return total > 0 ? Math.min(100, Math.floor((done / total) * 100)) : null;
 }
 
 /**
@@ -68,6 +89,20 @@ export function SendToProjectDialog({ source, fromProjectId, onClose }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [finalRel, setFinalRel] = useState("");
+  const [progress, setProgress] = useState<ImportProgress | null>(null);
+  /** The running copy's id, so another window's copy is not shown here. */
+  const progressId = useRef<string | null>(null);
+  const [stop, setStop] = useState<"asked" | "stopped" | null>(null);
+  const stopAsked = useRef(false);
+  const percent = percentOf(progress);
+
+  useTauriListener(
+    () =>
+      listen<ImportProgress>("import-progress", (e) => {
+        if (e.payload.id === progressId.current) setProgress(e.payload);
+      }),
+    [],
+  );
 
   // Escape closes, mirroring the app's other modals.
   const modalRef = useModalFocus(onClose);
@@ -115,6 +150,11 @@ export function SendToProjectDialog({ source, fromProjectId, onClose }: Props) {
     if (!selected) return;
     const dir = destRootFor(selected);
     if (!dir) return;
+    const id = crypto.randomUUID();
+    progressId.current = id;
+    setProgress(null);
+    stopAsked.current = false;
+    setStop(null);
     setBusy(true);
     setError(null);
     invoke<string>("import_external_file", {
@@ -122,15 +162,33 @@ export function SendToProjectDialog({ source, fromProjectId, onClose }: Props) {
       sourcePath: source.path,
       destRel: rel,
       replace: false,
+      progressId: id,
     })
       .then((landed) => {
         saveLastSendTarget({ projectId: selected.id, destRel: rel });
         setFinalRel(landed);
         setPhase("done");
       })
-      .catch((e) => setError(String(e)))
-      .finally(() => setBusy(false));
+      .catch((e) => {
+        setStop(stopAsked.current ? "stopped" : null);
+        if (!stopAsked.current) setError(String(e));
+      })
+      .finally(() => {
+        progressId.current = null;
+        setBusy(false);
+      });
   }, [selected, rel, source.path]);
+
+  const stopCopy = () => {
+    if (!progressId.current) return;
+    stopAsked.current = true;
+    setStop("asked");
+    void invoke("import_cancel", { progressId: progressId.current }).catch((e) => {
+      stopAsked.current = false;
+      setStop(null);
+      setError(String(e));
+    });
+  };
 
   const relLabel = rel || t("sendToProject.projectRoot");
 
@@ -196,6 +254,7 @@ export function SendToProjectDialog({ source, fromProjectId, onClose }: Props) {
               <div className="folder-picker-nav">
                 <button
                   type="button"
+                  disabled={busy}
                   onClick={() => setPhase("project")}
                   title={t("sendToProject.changeProject")}
                 >
@@ -203,7 +262,7 @@ export function SendToProjectDialog({ source, fromProjectId, onClose }: Props) {
                 </button>
                 <button
                   type="button"
-                  disabled={rel === ""}
+                  disabled={busy || rel === ""}
                   onClick={() => loadFolder(selected, dirname(rel))}
                   title={t("folderPicker.upOneFolder")}
                 >
@@ -224,7 +283,8 @@ export function SendToProjectDialog({ source, fromProjectId, onClose }: Props) {
                     <button
                       key={entry.path}
                       type="button"
-                      className="folder-picker-item"
+                      className="folder-picker-item send-to-project-item"
+                      disabled={busy}
                       onClick={() => loadFolder(selected, rel ? `${rel}/${entry.name}` : entry.name)}
                       title={entry.path}
                     >
@@ -237,16 +297,49 @@ export function SendToProjectDialog({ source, fromProjectId, onClose }: Props) {
 
               {error && <ErrorNote className="settings-help folder-picker-error" as="p" error={error} />}
 
+              {stop === "stopped" && <p className="settings-help" role="status">{t("sendToProject.stopped")}</p>}
+
+              {busy && (
+                <div className="send-to-project-progress">
+                  <div
+                    className="send-to-project-bar"
+                    role="progressbar"
+                    aria-label={t("sendToProject.copying")}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={percent ?? undefined}
+                  >
+                    <div
+                      className={`send-to-project-bar-fill${percent == null ? " indeterminate" : ""}`}
+                      style={percent != null ? { width: `${percent}%` } : undefined}
+                    />
+                  </div>
+                  <p className="settings-help">
+                    {!progress
+                      ? t("sendToProject.counting")
+                      : percent == null
+                        ? formatBytes(progress.bytesDone)
+                        : t("sendToProject.progress", {
+                            done: formatBytes(progress.bytesDone),
+                            total: formatBytes(progress.bytesTotal),
+                            files: progress.filesDone,
+                            filesTotal: progress.filesTotal,
+                          })}
+                    <UntestedTag id="sendToProject.progress" />
+                  </p>
+                  <p className="settings-help">{t("sendToProject.closeHint")}</p>
+                </div>
+              )}
+
               <div className="folder-picker-actions">
-                <button type="button" onClick={onClose}>{t("common.cancel")}</button>
-                <button
-                  type="button"
-                  className="primary"
-                  disabled={busy}
-                  onClick={doCopy}
-                >
-                  {busy ? t("common.loading") : t("sendToProject.copyHere")}
-                </button>
+                <button type="button" onClick={onClose}>{t(busy ? "common.close" : "common.cancel")}</button>
+                {busy ? (
+                  <button type="button" disabled={stop === "asked"} onClick={stopCopy}>
+                    {t(stop === "asked" ? "sendToProject.stopping" : "sendToProject.stop")}
+                  </button>
+                ) : (
+                  <button type="button" className="primary" onClick={doCopy}>{t("sendToProject.copyHere")}</button>
+                )}
               </div>
             </>
           )}

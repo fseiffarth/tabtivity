@@ -472,8 +472,9 @@
   border-top-color: var(--ln-hairline);
 }
 
-/* ── B7 · Threads: thin arcs between lamps, drawn over the window but under
-   hints, dialogs and menus, never taking a click. The one dot per fresh
+/* ── B7 · Threads: thin rails between lamps, drawn over the window but under
+   hints, dialogs and menus; only a rail's hit band and its card take the
+   pointer. The one dot per fresh
    message moves by transform (Web Animations) and rests invisible. ────── */
 :root[data-ui="lantern"] .ln-threads {
   position: fixed;
@@ -521,12 +522,75 @@
   box-shadow: 0 0 0 3px var(--ln-accent-soft);
 }
 :root[data-ui="lantern"] .ln-thread-card {
-  max-width: 340px;
+  /* Width and height come from `threadCardPlace`. Unlike the other hover
+     cards this one is entered: its messages scroll and unfold. */
+  max-width: none;
+  box-sizing: border-box;
+  pointer-events: auto;
+  white-space: normal;
+}
+:root[data-ui="lantern"] .ln-thread-card > .hover-card-section {
+  flex: none;
+}
+:root[data-ui="lantern"] .ln-thread-card > .ln-thread-card-list {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  gap: 2px;
+  padding: 6px;
 }
 :root[data-ui="lantern"] .ln-thread-card-message {
+  flex: none;
+  border-radius: var(--radius-sm);
+}
+:root[data-ui="lantern"] .ln-thread-card-message[data-open] {
+  background: var(--bg-hover);
+}
+:root[data-ui="lantern"] .ln-thread-card-row {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: var(--cur-pointer, pointer);
+}
+:root[data-ui="lantern"] .ln-thread-card-row:hover {
+  background: var(--bg-hover);
+}
+:root[data-ui="lantern"] .ln-thread-card-route {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--text-muted);
+}
+:root[data-ui="lantern"] .ln-thread-card-route > svg {
+  flex: none;
+}
+:root[data-ui="lantern"] .ln-thread-card-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 6px 6px 22px;
+}
+:root[data-ui="lantern"] .ln-thread-card-row .tab-popup-prompt {
+  padding-left: 16px;
+}
+:root[data-ui="lantern"] .ln-thread-card-reply {
+  white-space: nowrap;
+}
+:root[data-ui="lantern"] .ln-thread-card-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 :root[data-ui="lantern"] .ln-quay-from {
   display: inline-flex;

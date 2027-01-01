@@ -77,8 +77,8 @@ see `lantern`) and **Classic**, the look from before Lantern.
   jumps to one.
 
 **Resource monitor** chooses whether the status bar shows CPU, RAM and GPU use
-(all three are off until you switch them on), and can collapse the status bar's
-indicators.
+(all three are off until you switch them on), and can collapse the hidden
+icons on both sides of the status bar.
 
 ## Experimental
 

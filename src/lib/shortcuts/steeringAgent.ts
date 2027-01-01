@@ -196,11 +196,13 @@ export async function sendSteeringPrompt(tab: TabEntry, text: string, options: S
   const fresh = !!input && freshStart(input.agent, input.ptyId) && !text.trimStart().startsWith("/");
   const since = Date.now();
   const draftReset = steering && input && agentFamily(input.agent ?? tab.cmd) === "codex" ? codexDraftReset(input.ptyId) : undefined;
-  // Watched after it goes: typed into an idle box of a CLI whose hooks have
-  // reported a turn here before, a prompt that began none did not go in.
+  // Watched after it goes, busy agent or idle: words still in the box get
+  // Enter again. Typed into an idle box of a CLI whose hooks have reported a
+  // turn here before, a prompt that began none did not go in (`judges`).
   const before = input?.liveScreen?.();
-  const watched = !!input && !fresh && dropsFreshEnter(input.agent) && !text.trimStart().startsWith("/")
-    && agentDeliveryTurn(input.ptyId) !== undefined && !!before && screenInput(before) === "box";
+  const watched = !!input && !fresh && !text.trimStart().startsWith("/") && !!before;
+  const judges = watched && dropsFreshEnter(input.agent)
+    && agentDeliveryTurn(input.ptyId) !== undefined && screenInput(before) === "box";
   await submitScheduledAgentMessage(target, text, { whileBusy: true, draftReset });
   const sentId = noteSentPrompt(target, text);
   const ptyId = scheduledAgentInput(target)?.ptyId;
@@ -217,6 +219,7 @@ export async function sendSteeringPrompt(tab: TabEntry, text: string, options: S
       ptyId: input.ptyId,
       message: text,
       since,
+      judges,
       screen: () => (scheduledAgentInput(target) === input ? input.liveScreen?.() ?? null : null),
       press: () => pressScheduledAgentSubmit(target),
       stillOurs: () => scheduledAgentInput(target) === input,

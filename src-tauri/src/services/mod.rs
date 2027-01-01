@@ -116,6 +116,7 @@ pub mod private_file;
 // Connect to a server (hosted plan §7.2, P5): pairing, sign-in and the
 // desktop socket a Connect window is bridged to.
 pub mod connect;
+pub mod copy_progress;
 pub mod mobile_control;
 pub mod net_usage;
 // The Ollama client: endpoint, listener owner gate, bounded HTTP, capability

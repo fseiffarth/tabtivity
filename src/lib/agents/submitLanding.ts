@@ -64,14 +64,18 @@ export interface LandingWatch {
   screen: () => LiveScreen | null;
   /** Enter alone; false when the tab's input is gone. */
   press: () => Promise<boolean>;
+  /** Whether a prompt neither in the box nor taken is lost. */
+  judges: boolean;
   /** False once the tab moved on (another pane, another input). */
   stillOurs: () => boolean;
   sleep?: (ms: number) => Promise<void>;
 }
 
 /**
- * Watch a prompt typed into an idle box whose CLI reports turns through its
- * hooks: "went" once a turn began at or after `since` or the agent works,
+ * Watch a typed prompt. `judges` false (the agent was working, or its CLI
+ * reports no turn): words still in the box get Enter again, and nothing is
+ * ever called lost. True, for one typed into an idle box whose CLI reports
+ * turns through its hooks: "went" once a turn began at or after `since` or the agent works,
  * "lost" when no turn began and the words are neither in the box nor taken
  * (see {@link LostReason}), "unknown" when the screen cannot tell or the user
  * took over the tab (their keys are theirs). Words still in the box get Enter
@@ -82,14 +86,18 @@ export async function watchPromptLanding(watch: LandingWatch): Promise<"went" | 
   const typedAt = lastUserInputAt(watch.ptyId);
   for (let attempt = 0; attempt < LANDING_TRIES; attempt += 1) {
     await sleep(LANDING_CHECK_MS);
-    if ((agentDeliveryTurn(watch.ptyId)?.startedAt ?? 0) >= watch.since) return "went";
+    if (watch.judges && (agentDeliveryTurn(watch.ptyId)?.startedAt ?? 0) >= watch.since) return "went";
     if (!watch.stillOurs() || lastUserInputAt(watch.ptyId) !== typedAt) return "unknown";
     const screen = watch.screen();
     if (!screen) return "unknown";
     const reading = screenInput(screen);
-    if (reading === "working") return "went";
-    if (reading === "blocked") return "dialog";
-    if (!promptInBox(screen, watch.message)) return "dropped";
+    if (reading === "blocked") return watch.judges ? "dialog" : "unknown";
+    // Asked before "working": a prompt typed at a busy agent can sit in the
+    // box too, its Enter read as a line break.
+    if (!promptInBox(screen, watch.message)) {
+      if (reading === "working") return "went";
+      return watch.judges ? "dropped" : "unknown";
+    }
     if (!(await watch.press().catch(() => false))) return "unknown";
   }
   return (agentDeliveryTurn(watch.ptyId)?.startedAt ?? 0) >= watch.since ? "went" : "unknown";

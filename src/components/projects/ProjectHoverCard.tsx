@@ -10,6 +10,7 @@ import {
 import { useTimerStore } from "../../stores/timer";
 import { useTabsStore } from "../../stores/tabs";
 import { useGitDirtyStore, type GitDirtyState } from "../../stores/gitDirty";
+import { BreakablePath } from "../common/BreakablePath";
 import { UntestedTag } from "../common/UntestedTag";
 import { projectTypeTags } from "./projectTypeTags";
 import { OrbitSpinner } from "../common/OrbitSpinner";
@@ -316,12 +317,12 @@ export function ProjectHoverCard({
             <>
               <span className="pill-popup-path-row">
                 <span className="pill-popup-path-label">{t("projectHoverCard.remoteLabel")}</span>
-                <span className="pill-popup-path">{formatRemoteTarget(project.remote)}</span>
+                <span className="pill-popup-path"><BreakablePath path={formatRemoteTarget(project.remote)} /></span>
               </span>
               {localMirror && (
                 <span className="pill-popup-path-row">
                   <span className="pill-popup-path-label">{t("projectHoverCard.localLabel")}</span>
-                  <span className="pill-popup-path">{localMirror}</span>
+                  <span className="pill-popup-path"><BreakablePath path={localMirror} /></span>
                 </span>
               )}
             </>
@@ -329,14 +330,14 @@ export function ProjectHoverCard({
             dir && (
               <span className="pill-popup-path-row">
                 <span className="pill-popup-path-label">{t("projectHoverCard.pathLabel")}</span>
-                <span className="pill-popup-path">{dir}</span>
+                <span className="pill-popup-path"><BreakablePath path={dir} /></span>
               </span>
             )
           )}
           {gitRemote && (
             <span className="pill-popup-path-row">
               <span className="pill-popup-path-label">{t("projectHoverCard.originLabel")}</span>
-              <span className="pill-popup-path">{gitRemote}</span>
+              <span className="pill-popup-path"><BreakablePath path={gitRemote} /></span>
             </span>
           )}
           {gitState && gitState !== "clean" && (

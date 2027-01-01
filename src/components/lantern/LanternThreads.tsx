@@ -16,6 +16,11 @@ import { useDocumentVisible } from "./useDocumentVisible";
 const DOT_MS = 600;
 /** Re-read the clock this often, so a ten-minute thread lets go on time. */
 const CLOCK_MS = 30_000;
+/** The card outlives the pointer's way from the rail into it by this much. */
+const CARD_GRACE_MS = 250;
+/** With a card open, another rail takes over only when rested on: the lanes
+ *  under a rail lie on the way down into its card. */
+const CARD_SWITCH_MS = 180;
 
 /**
  * Threads (plan B7, concept §3.4): an under-rail between the lamps of two
@@ -28,8 +33,9 @@ const CLOCK_MS = 30_000;
  * scrolled out of its strip is stood in for by that side's counted chevron.
  * Pointing at a linked tab focuses its threads (the rest dim, partner lamps
  * get a ring); pointing at a rail does the same for that thread and shows
- * what it joins (`ThreadCard`). Only the rails' thin hit strokes take the
- * pointer; the overlay itself has none.
+ * what it joins (`ThreadCard`), which stays while the pointer is in it. Only
+ * the rails' thin hit strokes and that card take the pointer; the overlay
+ * itself has none.
  *
  * Main window only, held while the window is hidden. Nothing in Classic.
  */
@@ -202,6 +208,18 @@ function ThreadsOverlay({ scope, isProject }: { scope: string; isProject: boolea
   const hoveredTab = useHoveredTab(drawn.length > 0);
   const [onRail, setOnRail] = useState<{ key: string; x: number } | null>(null);
   const railHit = drawn.find((d) => d.pair.key === onRail?.key);
+  const cardTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(cardTimer.current), []);
+  const keepCard = () => window.clearTimeout(cardTimer.current);
+  const leaveCard = () => {
+    keepCard();
+    cardTimer.current = window.setTimeout(() => setOnRail(null), CARD_GRACE_MS);
+  };
+  const pointAtRail = (key: string, x: number) => {
+    keepCard();
+    if (!railHit) setOnRail({ key, x });
+    else if (railHit.pair.key !== key) cardTimer.current = window.setTimeout(() => setOnRail({ key, x }), CARD_SWITCH_MS);
+  };
   const focused = railHit
     ? [railHit]
     : hoveredTab
@@ -227,12 +245,13 @@ function ThreadsOverlay({ scope, isProject }: { scope: string; isProject: boolea
             calm={calm}
             strength={threadStrength(pair, now)}
             focused={focusKeys.has(pair.key)}
-            onPoint={(x) => setOnRail(x === null ? null : { key: pair.key, x })}
+            onPoint={(x) => (x === null ? leaveCard() : pointAtRail(pair.key, x))}
           />
         ))}
       </svg>
       {railHit && onRail && (
         <ThreadCard
+          key={railHit.pair.key}
           scope={scope}
           pair={railHit.pair}
           tabs={tabs ?? []}
@@ -242,6 +261,8 @@ function ThreadsOverlay({ scope, isProject }: { scope: string; isProject: boolea
           anchorX={onRail.x}
           anchorY={railHit.rail.y}
           now={now}
+          onEnter={keepCard}
+          onLeave={leaveCard}
         />
       )}
     </>

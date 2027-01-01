@@ -1338,12 +1338,12 @@ pub struct Settings {
     /// header. Unset means visible whenever the Mobile host is enabled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mobile_indicator: Option<bool>,
-    /// Whether the header's machine-state cluster (connection, battery, Mobile,
-    /// OpenVPN, Machines, CPU/RAM/GPU) is expanded into the bar. Unset means
-    /// collapsed to one lamp; a member with something wrong to say still shows
-    /// itself either way (see `stores/headerStatus`).
+    /// Whether the status bar's folded icons are shown beside their chevron: the
+    /// left side's, then the right side's. Unset means folded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub header_status_expanded: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_apps_expanded: Option<bool>,
     /// Keep the top bar in the layout in the window's fullscreen mode instead of
     /// auto-hiding it at the screen edge. Unset means auto-hide.
     #[serde(default, skip_serializing_if = "Option::is_none")]

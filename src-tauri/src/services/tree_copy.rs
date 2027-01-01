@@ -17,6 +17,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
+use crate::services::copy_progress::CopyMeter;
 use crate::services::home_io::{HomeDir, HomeFile};
 use crate::services::mobile_control::files::ProjectDir;
 
@@ -26,6 +27,8 @@ pub const MAX_ENTRIES: usize = 200_000;
 pub const MAX_BYTES: u64 = 32 << 30;
 /// Deepest folder nesting one copy walks.
 pub const MAX_DEPTH: usize = 128;
+/// Bytes of one file copied between two progress reports.
+const STEP: u64 = 4 << 20;
 /// Skipped paths named in a report; the rest are only counted.
 const REPORT_NAMES: usize = 20;
 
@@ -71,7 +74,12 @@ impl CopyReport {
 /// Copy `src` (a file or a folder, taken as given) to `dest`, which must not
 /// exist yet and whose parent must.
 pub fn copy_tree(src: &Path, dest: &Path) -> io::Result<CopyReport> {
-    copy_tree_with(src, dest, LIMITS, true)
+    copy_tree_metered(src, dest, &mut CopyMeter::silent())
+}
+
+/// [`copy_tree`], reporting its bytes and files to `meter`.
+pub fn copy_tree_metered(src: &Path, dest: &Path, meter: &mut CopyMeter) -> io::Result<CopyReport> {
+    copy_tree_into(src, dest, LIMITS, true, meter)
 }
 
 /// [`copy_tree`] that leaves every link out (reported as skipped) instead of
@@ -82,6 +90,16 @@ pub fn copy_tree_without_links(src: &Path, dest: &Path) -> io::Result<CopyReport
 }
 
 fn copy_tree_with(src: &Path, dest: &Path, limits: Limits, keep_links: bool) -> io::Result<CopyReport> {
+    copy_tree_into(src, dest, limits, keep_links, &mut CopyMeter::silent())
+}
+
+fn copy_tree_into(
+    src: &Path,
+    dest: &Path,
+    limits: Limits,
+    keep_links: bool,
+    meter: &mut CopyMeter,
+) -> io::Result<CopyReport> {
     let parent = dest.parent().ok_or_else(|| invalid("the destination has no folder"))?;
     let name = dest
         .file_name()
@@ -92,7 +110,7 @@ fn copy_tree_with(src: &Path, dest: &Path, limits: Limits, keep_links: bool) -> 
         return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("'{}' already exists", dest.display())));
     }
     let into = ProjectDir::open_root(parent).map_err(|_| other("the destination folder is not available"))?;
-    let mut run = Run { limits, keep_links, entries: 0, bytes: 0, report: CopyReport::default() };
+    let mut run = Run { limits, keep_links, meter, entries: 0, bytes: 0, report: CopyReport::default() };
     let made = if std::fs::metadata(src)?.is_dir() {
         run.top_dir(src, &into, name)
     } else {
@@ -118,15 +136,16 @@ pub fn discard(dest: &Path) {
     }
 }
 
-struct Run {
+struct Run<'a> {
     limits: Limits,
     keep_links: bool,
+    meter: &'a mut CopyMeter,
     entries: usize,
     bytes: u64,
     report: CopyReport,
 }
 
-impl Run {
+impl Run<'_> {
     fn top_dir(&mut self, src: &Path, into: &ProjectDir, name: &str) -> io::Result<()> {
         let source = HomeDir::open_below(src, 0).ok_or_else(|| other("the source is not available"))?;
         into.create_dir(name)?;
@@ -197,7 +216,7 @@ impl Run {
     }
 
     fn file(&mut self, item: &HomeFile, target: &ProjectDir, name: &str, path: &str) -> io::Result<()> {
-        let Some(input) = item.open_read() else {
+        let Some(mut input) = item.open_read() else {
             self.report.skip(path.to_string());
             return Ok(());
         };
@@ -206,11 +225,22 @@ impl Run {
         let mut out = target.create_file(name)?;
         let room = self.limits.bytes.saturating_sub(self.bytes);
         // One byte past the room tells "exactly full" from "over".
-        let copied = io::copy(&mut input.take(room.saturating_add(1)), &mut out)?;
-        if copied > room {
-            return Err(too_large("the copy is larger than the limit"));
+        let cap = room.saturating_add(1);
+        let mut copied = 0;
+        loop {
+            let step = STEP.min(cap - copied);
+            let n = io::copy(&mut input.by_ref().take(step), &mut out)?;
+            copied += n;
+            if copied > room {
+                return Err(too_large("the copy is larger than the limit"));
+            }
+            self.meter.bytes(n)?;
+            if n < step {
+                break;
+            }
         }
         self.bytes += copied;
+        self.meter.file_done();
         #[cfg(unix)]
         if let Some(mode) = mode {
             use std::os::unix::fs::PermissionsExt;
@@ -220,6 +250,7 @@ impl Run {
     }
 
     fn entry(&mut self) -> io::Result<()> {
+        self.meter.go_on()?;
         self.entries += 1;
         if self.entries > self.limits.entries {
             return Err(too_large("the folder holds too many entries"));
@@ -255,6 +286,37 @@ mod tests {
 
     fn small(entries: usize, bytes: u64) -> Limits {
         Limits { entries, bytes, depth: MAX_DEPTH }
+    }
+
+    /// Stopped after the first file: the error comes back and nothing is left.
+    #[test]
+    fn a_stopped_copy_leaves_nothing_behind() {
+        use crate::services::copy_progress::Watcher;
+        use std::sync::{atomic::Ordering, Arc};
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, dest) = (tmp.path().join("src"), tmp.path().join("dst"));
+        fs::create_dir_all(src.join("sub")).unwrap();
+        fs::write(src.join("sub").join("big.bin"), vec![1u8; STEP as usize * 2]).unwrap();
+        let stop: Arc<std::sync::atomic::AtomicBool> = Arc::default();
+        let mut meter = CopyMeter::new(Some(Watcher { sink: Box::new(|_| ()), stop: stop.clone() }), 1, 0);
+        stop.store(true, Ordering::Relaxed);
+        let error = copy_tree_metered(&src, &dest, &mut meter).unwrap_err();
+        assert!(error.to_string().contains("stopped"));
+        assert!(!dest.exists());
+        assert!(src.join("sub").join("big.bin").exists());
+    }
+
+    /// A file of exactly one step, and one past it, arrive whole.
+    #[test]
+    fn a_file_larger_than_one_step_is_copied_whole() {
+        let tmp = tempfile::tempdir().unwrap();
+        for extra in [0, 1] {
+            let bytes = vec![7u8; STEP as usize + extra];
+            let (src, dest) = (tmp.path().join(format!("s{extra}")), tmp.path().join(format!("d{extra}")));
+            fs::write(&src, &bytes).unwrap();
+            copy_tree(&src, &dest).unwrap();
+            assert!(fs::read(&dest).unwrap() == bytes);
+        }
     }
 
     #[test]

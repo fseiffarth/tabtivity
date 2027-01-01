@@ -99,6 +99,9 @@ pub(crate) fn setup(
     // anything below looks it up.
     #[cfg(target_os = "macos")]
     platform::macos_window::disable_automatic_tabbing();
+    // Before the first window, so it hooks that one too.
+    #[cfg(target_os = "windows")]
+    _app.handle().plugin(platform::windows_drag::plugin())?;
     create_main_window(_app)?;
     #[cfg(target_os = "macos")]
     prevent_app_nap();

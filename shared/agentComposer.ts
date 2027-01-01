@@ -116,7 +116,8 @@ export function agentInputWrites(draft: string, bracketedPaste = false, agent?: 
   // picker stayed and took the Enter (7 of 8 sends on 2.4.3, 2026-11-30).
   const openCode = agent !== undefined && agentFamily(agent) === "opencode";
   const closeMention = openCode && OPENCODE_MENTION_OPEN.test(text);
-  const submit = closeMention ? [" ", "\r"] : ["\r"];
+  const claude = agent !== undefined && CLAUDE_AGENT.test(agent);
+  const submit = closeMention || (claude && CLAUDE_TAKES_ENTER.test(text)) ? [" ", "\r"] : ["\r"];
   // Cursor reads a chunk of more than one byte as text, so the reset's two keys
   // in one write went in front of the prompt and cleared nothing (probed
   // 2026.11.22 and 2026.12.01, `scripts/verify-cli/cursor/reset.py`).
@@ -157,6 +158,30 @@ function openCodePicturePastes(text: string): string[] {
  * went in as pastes ({@link openCodePicturePastes}), as its queue shows them. */
 export function openCodePictureChips(text: string): string {
   return inboxPicturePaths(text).map((_, index) => ` [Image ${index + 1}]`).join("");
+}
+
+/** Prompt endings whose Enter Claude Code keeps for itself, so the words stay
+ * in its box: `\` + Enter is a line break, and a last `:word` opens the emoji
+ * picker, whose row Enter takes. A space behind them ends both; Claude trims
+ * it off the prompt (probed 2.1.352, 2026-12-30,
+ * `scripts/verify-cli/claude/conpty_send.py`). */
+const CLAUDE_TAKES_ENTER = /\\$|:[\w+-]+$/u;
+
+/**
+ * Enter as a key code of its own (`CSI 13 u`), for Claude Code in a local
+ * Windows pane. Claude reads words and a CR that reach it in one read as one
+ * paste, the CR a line break: a Claude busy for longer than the submit gap
+ * (redrawing a long chat, running a hook) left every prompt of some 80
+ * characters or more unsent in its box (2.1.352, 2026-12-30). An escape
+ * sequence stays a key whatever it arrives with. Not for a pane behind tmux,
+ * which reads the sequence itself and hands the pane a CR.
+ */
+export const ENTER_KEY_CODE = "\u001b[13u";
+
+/** The Enter that submits a prompt typed into `agent`'s pane;
+ * `localWindows`: a pane straight on this Windows machine's console. */
+export function agentEnterKey(agent: string | undefined, localWindows: boolean): string {
+  return localWindows && agent !== undefined && CLAUDE_AGENT.test(agent) ? ENTER_KEY_CODE : "\r";
 }
 
 /** A last word that opens OpenCode's `@` file/agent picker. */

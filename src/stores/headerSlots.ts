@@ -24,17 +24,17 @@ interface HeaderSlotsState {
    *  the drop bar is drawn behind when there is no `beforeId` to draw it before. */
   drag: HeaderSlotsDrag;
   setDrag: (drag: HeaderSlotsState["drag"]) => void;
-  /** A drag reached the ‹ chevron: the folded icons show for the rest of that
-   *  drag, so it can land among them. Ends with the drag; the saved
-   *  `header_status_expanded` is untouched. */
-  foldPeek: boolean;
-  setFoldPeek: (foldPeek: boolean) => void;
+  /** The side whose chevron a drag reached: its folded icons show for the rest
+   *  of that drag, so it can land among them. Ends with the drag; the saved
+   *  open/shut choice (`HEADER_EXPANDED_KEY`) is untouched. */
+  foldPeek: HeaderGroup | null;
+  setFoldPeek: (foldPeek: HeaderGroup | null) => void;
 }
 
 export const useHeaderSlotsStore = create<HeaderSlotsState>((set) => ({
   present: {},
   drag: null,
-  foldPeek: false,
+  foldPeek: null,
   setFoldPeek: (foldPeek) => set((s) => (s.foldPeek === foldPeek ? s : { foldPeek })),
   setDrag: (drag) =>
     set((s) =>

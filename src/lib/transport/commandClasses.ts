@@ -302,6 +302,7 @@ export const COMMAND_CLASS_ROWS: readonly (readonly [string, CommandClass])[] = 
   ["file_size", "core"],
   ["file_source", "core"],
   ["import_external_file", "core"],
+  ["import_cancel", "core"],
   ["list_dir", "core"],
   ["list_dirs", "core"],
   ["list_dir_all", "core"],

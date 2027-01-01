@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AgentsButton } from "../../components/header/AgentsButton";
 import { AssistantButton } from "../../components/header/AssistantButton";
 import { APP_ICONS } from "../../components/header/appIcons";
-import { HEADER_GROUPS, HEADER_ITEM_IDS, headerPinDefaults, isHeaderPinned, isHeaderReadout } from "../../lib/headerPins";
+import { HEADER_GROUPS, HEADER_ITEM_IDS, headerPinDefaults, isHeaderPinned } from "../../lib/headerPins";
 import { useRootOverlayStore } from "../../stores/rootOverlay";
 import { useSettingsStore } from "../../stores/settings";
 import type { Settings } from "../../types";
@@ -74,8 +74,8 @@ describe("the seven view buttons in the top bar", () => {
 
   // `HeaderBar` draws its run from `APP_ICONS` alone: a status menu dragged
   // there (VPN, Machines, …) with no entry vanished from the bar entirely.
-  it("every item that may be dragged into the apps run has a node to draw there", () => {
-    for (const id of HEADER_ITEM_IDS.filter((x) => !isHeaderReadout(x))) {
+  it("every item has a node to draw on either side of the bar", () => {
+    for (const id of HEADER_ITEM_IDS) {
       expect(APP_ICONS[id], id).toBeTruthy();
     }
   });

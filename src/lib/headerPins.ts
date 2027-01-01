@@ -3,7 +3,8 @@ import { useSettingsStore } from "../stores/settings";
 import type { Settings } from "../types";
 
 /**
- * Which top-bar items stay in the bar and which fold behind the › chevron.
+ * Where each status-bar icon stands: on which side, in what order, and whether
+ * it stays in the bar or folds behind its side's chevron.
  *
  * Every item a user may place has an id. By default the global apps and menus
  * (✉ 🗓 ☑ Tabby, the cockpit, 📥, Agents, 🧠 ? ⚙) and the VPN and Machines menus
@@ -101,21 +102,35 @@ export function toggleHeaderPin(
   return next;
 }
 
-/** The two places an item may sit: `apps` is the bar's own run (always shown),
- *  `status` the cluster that ends in the › chevron (pinned ones shown, the rest
- *  folded). An item's built-in place is the group listed here; a drag across
- *  the boundary moves it to the other one. */
+/** The status bar's two sides: `status` is the left one, `apps` the right one
+ *  (the names are what `header_order` stores). Any item may stand on either;
+ *  the group listed here is its built-in side, and a drag or the right-click
+ *  menu moves it to the other. Each side has its own chevron. */
 export const HEADER_GROUPS = {
   // Your data, then the agents (Tabby last among them), then the app itself:
-  // the status bar parts the three with hairlines (`StatusBar` `appKind`).
+  // the status bar parts the three with hairlines (`headerItemKind`).
   apps: ["mail", "calendar", "todo", "cockpit", "inbox", "agents", "models", "assistant", "help", "settings"],
   status: ["alerts", "conn", "battery", "mobile", "vpn", "machines", "resources", "devBuild"],
 } as const satisfies Record<string, readonly HeaderItemId[]>;
 
 export type HeaderGroup = keyof typeof HEADER_GROUPS;
 
-/** Plain status readouts — no menu, no click, only a tooltip. They move and fold
- *  within the status cluster but never join the apps-and-menus run. */
+/** The setting that keeps each side's folded icons shown. */
+export const HEADER_EXPANDED_KEY = {
+  status: "header_status_expanded",
+  apps: "header_apps_expanded",
+} as const satisfies Record<HeaderGroup, keyof Settings>;
+
+const DATA_APPS: ReadonlySet<HeaderItemId> = new Set(["mail", "calendar", "todo"]);
+const AGENT_APPS: ReadonlySet<HeaderItemId> = new Set(["cockpit", "inbox", "agents", "models", "assistant"]);
+
+/** The three kinds of icon the bar parts with hairlines: your own data, the
+ *  agents, and the machine and the app itself. */
+export function headerItemKind(id: HeaderItemId): "data" | "agents" | "system" {
+  return DATA_APPS.has(id) ? "data" : AGENT_APPS.has(id) ? "agents" : "system";
+}
+
+/** Plain status readouts — no menu, no click, only a tooltip. */
 const HEADER_READOUT_IDS: ReadonlySet<HeaderItemId> = new Set(["conn", "battery"]);
 
 export function isHeaderReadout(id: HeaderItemId): boolean {
@@ -144,7 +159,7 @@ function parseOrder(order: readonly string[] | undefined): Placed[] {
     const id = (m ? m[2] : raw) as HeaderItemId;
     if (!(HEADER_ITEM_IDS as readonly string[]).includes(id) || seen.has(id)) continue;
     seen.add(id);
-    out.push({ id, group: m && !isHeaderReadout(id) ? (m[1] as HeaderGroup) : headerGroupOf(id) });
+    out.push({ id, group: m ? (m[1] as HeaderGroup) : headerGroupOf(id) });
   }
   return out;
 }
@@ -173,14 +188,13 @@ export function orderedHeaderIds(group: HeaderGroup, order: readonly string[] | 
 
 /** The saved order after moving `id` into `group`, in front of `beforeId`
  *  (`null`, or one not in that group → the end of it). Other groups' entries are
- *  kept as they were. A readout asked into `apps` stays in `status`. */
+ *  kept as they were. */
 export function moveHeaderItem(
   order: readonly string[] | undefined,
   id: HeaderItemId,
   beforeId: HeaderItemId | null,
   group: HeaderGroup = placedGroupOf(id, order),
 ): string[] {
-  if (isHeaderReadout(id)) group = "status";
   const ids = orderedHeaderIds(group, order).filter((x) => x !== id);
   const at = beforeId === null ? ids.length : ids.indexOf(beforeId);
   ids.splice(at < 0 ? ids.length : at, 0, id);

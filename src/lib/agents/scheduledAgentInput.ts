@@ -49,6 +49,8 @@ export interface ScheduledAgentInput {
    *  message shows in the CLI's box, and only then go the submit keys, which
    *  would otherwise land inside the paste. Unset: no wait. */
   watchTyped?: (message: string) => () => Promise<void>;
+  /** The Enter that submits here (`agentEnterKey`). Unset: a carriage return. */
+  enterKey?: string;
   /** The pane's live screen while it is shown and fed (a hidden pane's is
    *  stale): read for a dialog before words go in, and after them for whether
    *  they went (`submitLanding`). Unset or null: not read. */
@@ -166,15 +168,15 @@ function submitKeyCount(writes: readonly string[]): number {
   return before === "\t" || before === "\x18" ? 2 : 1;
 }
 
-/** Each write of `writes` in turn, the last (the Enter) {@link SUBMIT_GAP_MS}
- *  after the rest, once the pane is out of tmux's copy mode. `landed`, when
- *  given, is awaited before the submit keys. */
-async function typeWrites(ptyId: string, writes: readonly string[], landed?: () => Promise<void>): Promise<void> {
+/** Each write of `writes` in turn, the last (the Enter, as the pane's
+ *  `enterKey`) {@link SUBMIT_GAP_MS} after the rest, once the pane is out of
+ *  tmux's copy mode. `landed`, when given, is awaited before the submit keys. */
+async function typeWrites({ ptyId, enterKey }: ScheduledAgentInput, writes: readonly string[], landed?: () => Promise<void>): Promise<void> {
   await leavePtyCopyMode(ptyId);
   const firstKey = writes.length - submitKeyCount(writes);
   for (let index = 0; index < writes.length; index += 1) {
     if (index === firstKey && landed) await landed();
-    await writePtyInput(ptyId, ENCODER.encode(writes[index]));
+    await writePtyInput(ptyId, ENCODER.encode(index + 1 === writes.length ? enterKey ?? writes[index] : writes[index]));
     if (index + 1 < writes.length) await wait(index + 2 === writes.length ? SUBMIT_GAP_MS : WRITE_GAP_MS);
   }
 }
@@ -216,7 +218,7 @@ export async function submitScheduledAgentMessage(
     else input.noteInput?.();
     // A prefix is a short slash command; the message is what can be long.
     const landed = isMessage ? input.watchTyped?.(message) : undefined;
-    await typeWrites(input.ptyId, submissions[submission], landed);
+    await typeWrites(input, submissions[submission], landed);
     if (submission + 1 < submissions.length) {
       await (options.settle ? options.settle(input.ptyId) : wait(PREFACE_GAP_MS));
     }
@@ -236,7 +238,7 @@ export async function submitScheduledAgentCommand(scheduleTargetId: string, comm
   if (typed.length === 0) throw new Error("command is empty");
   const writes = [...(input.dialogCloseKeys?.() ?? []), ...typed];
   input.noteInput?.();
-  await typeWrites(input.ptyId, writes);
+  await typeWrites(input, writes);
   return input.ptyId;
 }
 
@@ -245,7 +247,7 @@ export async function submitScheduledAgentCommand(scheduleTargetId: string, comm
 export async function pressScheduledAgentSubmit(scheduleTargetId: string): Promise<boolean> {
   const input = inputs.get(scheduleTargetId);
   if (!input) return false;
-  await writeAppInput(input.ptyId, ENCODER.encode("\r"));
+  await writeAppInput(input.ptyId, ENCODER.encode(input.enterKey ?? "\r"));
   return true;
 }
 

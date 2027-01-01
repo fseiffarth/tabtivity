@@ -84,7 +84,11 @@ that side.
 Point at a linked tab to bring its threads forward: the others dim and the
 partner tabs' lamps get a soft ring. Point at a thread itself for a card
 naming the two tabs, the way the messages went, how many and how long ago,
-the newest messages and the newest hand-off. Clicking a thread does nothing.
+the newest hand-off and every message still kept between the two, newest
+first. Move the pointer into the card to scroll the list, and click a message
+to unfold it: its whole text, when it was sent, whether it was read and which
+message it answers. Click it again to fold it. The card closes when the
+pointer leaves it. Clicking the thread's line itself does nothing.
 
 ## The Beam (Ctrl+K)
 

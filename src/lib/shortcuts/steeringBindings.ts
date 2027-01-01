@@ -49,6 +49,8 @@ export type SteeringAction =
   | "left"
   | "right"
   | "nextTab"
+  | "pageUp"
+  | "pageDown"
   | "work"
   | "back"
   | "press"
@@ -145,6 +147,9 @@ export const STEERING_BINDINGS: SteeringBindingDef[] = [
   // levels; ←/→ step them too where they don't walk the subwindows.
   // No default: Tab is the Reader view cycle (`readerView`); bound, it steps the tabs.
   { action: "nextTab", labelKey: "steering.tabKey.label", scopes: ["panes"], defaults: [] },
+  // Scroll the active tab a screen: from the tabs (stepping inside) and Inside.
+  { action: "pageUp", labelKey: "steeringKeys.pageUp", scopes: ["panes"], defaults: ["PageUp"] },
+  { action: "pageDown", labelKey: "steeringKeys.pageDown", scopes: ["panes"], defaults: ["PageDown"] },
   { action: "work", labelKey: "steering.work.label", scopes: TAB_BAR, defaults: ["Enter"] },
   { action: "newProject", labelKey: "steering.newProject.label", scopes: ["projects"], defaults: ["n"] },
   { action: "mail", labelKey: "steering.mail.label", scopes: TAB_BAR, defaults: ["m"] },
@@ -299,6 +304,8 @@ export function steeringSlot(action: SteeringAction | null): number | null {
 /** The `panes` actions that still act Inside a tab. Every other `panes` key is
  *  dead there (swallowed), so an `inside` key may share its letter. */
 const LIVE_INSIDE: ReadonlySet<SteeringAction> = new Set<SteeringAction>([
+  "pageUp",
+  "pageDown",
   "work",
   "exit",
   "agentPrompt",
@@ -362,6 +369,8 @@ export function steeringKeyLabel(key: string): string {
     " ": "Space",
     Escape: "Esc",
     ContextMenu: "Menu",
+    PageUp: "PgUp",
+    PageDown: "PgDn",
   };
   if (map[key]) return map[key];
   return key.length === 1 ? key.toUpperCase() : key;

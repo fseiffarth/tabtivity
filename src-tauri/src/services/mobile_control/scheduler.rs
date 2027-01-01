@@ -86,6 +86,9 @@ const TYPED_PIECE_CHARS: usize = 256;
 /// Between those writes, so the pane reads them as separate key events
 /// (`WRITE_GAP_MS`).
 const TYPED_PIECE_GAP: Duration = Duration::from_millis(24);
+/// Before the Enter, or an agent reads it in one go with the words, as a line
+/// break (`SUBMIT_GAP_MS`).
+const SUBMIT_GAP: Duration = Duration::from_millis(200);
 
 /// What `submission` goes in as, one tmux paste each: a bracketed paste
 /// whole, typed text in pieces of at most [`TYPED_PIECE_CHARS`].
@@ -364,6 +367,15 @@ impl TmuxRunner {
         Self { mux, paste_file: state_dir.join("mobile-control").join("schedule-paste.txt") }
     }
 
+    /// The Enter that submits `submission`; an unbracketed one is Claude's
+    /// ([`submissions`]).
+    fn enter(&self, submission: &Submission) -> Key {
+        if !submission.bracketed && self.mux.kind() == session_mux::MuxKind::WinHost {
+            return Key::Literal(String::from_utf8_lossy(session_mux::keys::ENTER_KEY_CODE).into_owned());
+        }
+        Key::Named("Enter".into())
+    }
+
     /// Wait for the pane to stop painting after a prefix command, capped.
     fn settle(&self, tmux: &str) {
         let deadline = Instant::now() + PREFACE_SETTLE_MAX;
@@ -414,7 +426,8 @@ impl Runner for TmuxRunner {
                     self.mux.paste(tmux, piece, submission.bracketed).map_err(|e| e.to_string())?;
                 }
             }
-            self.mux.send_keys(tmux, &[Key::Named("Enter".into())]).map_err(|e| e.to_string())?;
+            std::thread::sleep(SUBMIT_GAP);
+            self.mux.send_keys(tmux, &[self.enter(submission)]).map_err(|e| e.to_string())?;
             if index + 1 < submissions.len() {
                 self.settle(tmux);
             }
@@ -1405,7 +1418,7 @@ mod tests {
             let (prefix, message): (&[u8], &[u8]) = if cmd == "codex" {
                 (b"\x01\x0b\x1b[200~/model opus\x1b[201~\r", b"\x01\x0b\x1b[200~hello\nworld\x1b[201~\r")
             } else {
-                (b"\x01\x0b/model opus\r", b"\x01\x0bhello\nworld\r")
+                (b"\x01\x0b/model opus\x1b[13u", b"\x01\x0bhello\nworld\x1b[13u")
             };
             assert!(
                 wait_until_async(Duration::from_secs(10), || contains(&read(&log), message).is_some()).await,

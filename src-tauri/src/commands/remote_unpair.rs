@@ -584,7 +584,7 @@ fn keep_out(
 /// deletes ([`keep_out`]): across drives the folder is copied and the
 /// original left in place, and a failure leaves the folder where it was.
 pub fn move_out_blocking(plan: UnpairPlan) -> UnpairOutcome {
-    move_out_with(plan, |from, to| std::fs::rename(from, to))
+    move_out_with(plan, crate::paths::rename_settled)
 }
 
 fn move_out_with(plan: UnpairPlan, rename: impl Fn(&Path, &Path) -> std::io::Result<()>) -> UnpairOutcome {
@@ -639,6 +639,8 @@ pub async fn remote_unpair_mirror(ctx: Ctx, project_id: String, expect: String) 
     }
     let op = crate::services::sync_op::acquire_manual(&project_id).await?;
     let id = project_id.clone();
+    // While the registry still names the local copy that is about to move.
+    let yielded = crate::commands::fs_watch::yield_project_folders(&ctx, &project_id);
     let plan = app_core::rt::try_blocking("project", move || {
         let preview = preview_blocking(&id)?;
         if preview.fingerprint != expect {
@@ -654,6 +656,7 @@ pub async fn remote_unpair_mirror(ctx: Ctx, project_id: String, expect: String) 
     // finds no stale manifest in the cache to save back.
     manifest.lock().await.remove(&project_id);
     let outcome = app_core::rt::blocking("project", move || move_out_blocking(plan)).await?;
+    drop(yielded);
     drop(op);
     git_peer::stop(reg, &project_id).await;
     crate::services::sync_auto::stop(auto, &project_id).await;

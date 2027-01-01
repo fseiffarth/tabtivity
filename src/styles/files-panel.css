@@ -711,6 +711,13 @@
   font-size: var(--text-sm);
   text-transform: lowercase;
 }
+/* The running copy: the bar is the Ollama pull bar's rules (header-menus.css). */
+.send-to-project-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: var(--space-2);
+}
 .send-to-project-done {
   padding: 14px var(--space-1) 6px;
 }

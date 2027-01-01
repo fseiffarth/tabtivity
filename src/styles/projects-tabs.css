@@ -1544,6 +1544,9 @@ button.category-chip.has-count .tag-chip-count {
   display: flex;
   flex-direction: column;
   gap: 3px;
+  /* Its wrapping rows would otherwise be squeezed to the room right of the
+     anchor, before the measured card is clamped into the window. */
+  width: max-content;
   border: 0;
   border-radius: var(--radius);
   padding: 6px 10px;
@@ -1553,25 +1556,15 @@ button.category-chip.has-count .tag-chip-count {
   box-shadow: var(--shadow-2);
 }
 
+/* Shown whole: a long path wraps after a separator (`BreakablePath`), and
+   inside a name only when that name alone is wider than the card. */
 .pill-popup-path {
   font-size: var(--text-sm);
   font-style: italic;
   color: var(--text-secondary);
-  max-width: 300px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  direction: rtl;
-  text-align: left;
-}
-
-/* `direction: rtl` is only there so a long path loses its head, not its tail.
-   Left alone it also throws the path's edge slashes to the far side
-   (`/home/me/proj` reads `home/me/proj/`): a neutral at the end of an RTL line
-   takes the line's direction. A left-to-right mark at each end makes them
-   resolve with the text beside them. Generated, so copying takes none of it. */
-.pill-popup-path::before,
-.pill-popup-path::after {
-  content: "\200E";
+  max-width: 320px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .pill-popup-path-row {
@@ -1720,8 +1713,8 @@ button.category-chip.has-count .tag-chip-count {
   opacity: 0.8;
 }
 
-/* Muted meta rows (activity / restart) — like .pill-popup-path but plain LTR
-   text, so it never gets the path row's RTL ellipsis treatment. */
+/* Muted meta rows (activity / restart) — like .pill-popup-path, but upright
+   and on one line. */
 .tab-popup-meta {
   font-size: var(--text-sm);
   color: var(--text-secondary);

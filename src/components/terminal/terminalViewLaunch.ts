@@ -17,6 +17,7 @@ import { reportSessionHostSpawnError } from "../../lib/terminal/sessionHostNotic
 import { reportContainerSpawnError } from "../../lib/terminal/containerSpawnNotice";
 import { bufferTail, claimInitialInput, initialInputForPty, isClaudeCommand, showsAgentTrustDialog } from "../../lib/terminal/terminalControl";
 import { writePtyInput } from "../../lib/terminal/terminalInput";
+import { agentEnterKey } from "../../../shared/agentComposer";
 import { PTY_ENCODER } from "./terminalViewInput";
 import type { TerminalLife } from "./terminalViewLife";
 
@@ -155,14 +156,15 @@ export function typeInitialInput(life: TerminalLife, { id, cmd, kind, initialInp
     initialEnterTimer.current = setTimeout(() => {
       initialInputPending.current = false;
       const enteredAt = Date.now();
-      writePtyInput(id, new Uint8Array([0x0d])).catch(console.error);
+      const enter = PTY_ENCODER.encode(agentEnterKey(kind === "agent" ? cmd : undefined, IS_HOST_WINDOWS && !sandbox && !onRemoteHost()));
+      writePtyInput(id, enter).catch(console.error);
       // A Claude or OpenCode still starting can drop this Enter (`freshSubmit.ts`).
       // A slash command (`/hooks`) begins no turn for a hook to confirm.
       if (kind === "agent" && dropsFreshEnter(cmd) && !initialInput.trimStart().startsWith("/")) {
         void confirmFreshSubmit(
           id,
           enteredAt,
-          () => writePtyInput(id, new Uint8Array([0x0d])).then(() => true),
+          () => writePtyInput(id, enter).then(() => true),
           () => !life.cancelled(),
         );
       }
