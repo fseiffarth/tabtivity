@@ -359,6 +359,11 @@ fn the_key_is_never_sent_to_a_runtime_on_this_computer() {
                 head.push_str(&line);
             }
             let _ = sock.write_all(b"HTTP/1.0 200 OK\r\n\r\n{}");
+            // End the answer, then let the client close first: under load
+            // Windows can turn an immediate close into a reset.
+            let _ = sock.shutdown(std::net::Shutdown::Write);
+            let _ = sock.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+            let _ = std::io::copy(&mut reader, &mut std::io::sink());
             head
         });
         let here = runtime_for_with(false, Some(&settings_with(json!([{ "id": id, "kind": "openai_compat", "base_url": addr }]))), &machines, id).unwrap();
@@ -367,6 +372,7 @@ fn the_key_is_never_sent_to_a_runtime_on_this_computer() {
             continue;
         };
         let raw = http_local::send_for_test(&mut conn, &addr, "GET", "/v1/models");
+        drop(conn);
         answer = Some((raw, server.join().unwrap()));
         break;
     }

@@ -756,6 +756,11 @@ mod tests {
                     head.push(line.trim_end().to_string());
                 }
                 let _ = sock.write_all(b"HTTP/1.0 200 OK\r\n\r\n{}\n");
+                // End the answer, then let the client close first: under load
+                // Windows can turn an immediate close into a reset.
+                let _ = sock.shutdown(std::net::Shutdown::Write);
+                let _ = sock.set_read_timeout(Some(Duration::from_secs(5)));
+                let _ = std::io::copy(&mut reader, &mut std::io::sink());
                 head
             })
         };
@@ -774,6 +779,7 @@ mod tests {
         let server = serve();
         let mut lines = open_lines_with(&keyed, "POST", "/v1/chat/completions", Some("{}"), Duration::from_secs(5)).unwrap();
         assert_eq!(lines.next_line().unwrap().as_deref(), Some("{}"));
+        drop(lines);
         let head = server.join().unwrap();
         assert!(head.contains(&"Authorization: Bearer 0123abcd".to_string()), "{head:?}");
         assert!(head.contains(&"Content-Length: 2".to_string()), "the body framing is intact: {head:?}");

@@ -282,7 +282,8 @@ async fn sessions_json_follows_the_set_and_the_host_exits_when_idle() {
     let runner = {
         let state = state.clone();
         tokio::spawn(async move {
-            run_host(&state, HostOptions { idle_exit_ms: 500, tick: Duration::from_millis(50) }).await
+            // Idle long enough for a loaded machine to reach `connect` below.
+            run_host(&state, HostOptions { idle_exit_ms: 5_000, tick: Duration::from_millis(50) }).await
         })
     };
     let control = control_dir(&state);
@@ -304,7 +305,7 @@ async fn sessions_json_follows_the_set_and_the_host_exits_when_idle() {
     );
     c.kill("listed").await.unwrap();
     drop(c);
-    let end = tokio::time::timeout(Duration::from_secs(15), runner).await.expect("the idle host exits");
+    let end = tokio::time::timeout(Duration::from_secs(30), runner).await.expect("the idle host exits");
     assert_eq!(end.unwrap().unwrap(), HostEnd::Exited);
     assert!(copies::read_sessions(&sessions).is_empty());
 }

@@ -409,6 +409,13 @@ async fn post(port: u16, method: &str, path: &str, headers: &[(&str, String)], b
     send(port, method, path, headers, body.len(), body).await
 }
 
+/// A request the receiver refuses on its headers, before any body is read. One
+/// is declared but not sent: left unread in the socket, it makes Windows answer
+/// the close with a reset that discards the reply already received.
+async fn refused(port: u16, method: &str, path: &str, headers: &[(&str, String)]) -> Reply {
+    send(port, method, path, headers, 2, b"").await
+}
+
 /// [`post`] declaring a `Content-Length` of `length` and sending `body`.
 async fn send(port: u16, method: &str, path: &str, headers: &[(&str, String)], length: usize, body: &[u8]) -> Reply {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -470,22 +477,20 @@ fn the_receiver_counts_for_the_token_s_scope_and_refuses_everything_else() {
 
         // No token, a wrong one, a browser, another Host, the wrong type, path or method.
         let no_token = vec![("Content-Type", "application/json".to_string())];
-        assert_eq!(post(port, "POST", TRACES_PATH, &no_token, TURN.as_bytes()).await.status, 401);
-        assert_eq!(post(port, "POST", TRACES_PATH, &json_headers("nope"), TURN.as_bytes()).await.status, 401);
+        assert_eq!(refused(port, "POST", TRACES_PATH, &no_token).await.status, 401);
+        assert_eq!(refused(port, "POST", TRACES_PATH, &json_headers("nope")).await.status, 401);
         let mut browser = json_headers(&token);
         browser.push(("Origin", "https://example.test".into()));
-        assert_eq!(post(port, "POST", TRACES_PATH, &browser, TURN.as_bytes()).await.status, 403);
+        assert_eq!(refused(port, "POST", TRACES_PATH, &browser).await.status, 403);
         let mut rebound = json_headers(&token);
         rebound.push(("Host", "evil.test".into()));
-        assert_eq!(post(port, "POST", TRACES_PATH, &rebound, TURN.as_bytes()).await.status, 403);
+        assert_eq!(refused(port, "POST", TRACES_PATH, &rebound).await.status, 403);
         let proto = vec![("Content-Type", "application/x-protobuf".to_string()), ("Authorization", format!("Bearer {token}"))];
-        assert_eq!(post(port, "POST", TRACES_PATH, &proto, b"\x0a\x00").await.status, 415);
-        assert_eq!(post(port, "POST", "/v1/metrics", &json_headers(&token), b"{}").await.status, 404);
+        assert_eq!(refused(port, "POST", TRACES_PATH, &proto).await.status, 415);
+        assert_eq!(refused(port, "POST", "/v1/metrics", &json_headers(&token)).await.status, 404);
         assert_eq!(post(port, "GET", TRACES_PATH, &json_headers(&token), b"").await.status, 405);
         assert_eq!(post(port, "POST", TRACES_PATH, &json_headers(&token), b"[1,2").await.status, 400);
-        // Refused on the declared length, before any body is read. No body is
-        // sent: one left unread in the socket makes Windows answer the close
-        // with a reset that discards the reply already received.
+        // Refused on the declared length, before any body is read.
         assert_eq!(send(port, "POST", TRACES_PATH, &json_headers(&token), MAX_BODY + 1, b"").await.status, 413);
         // A gzip bomb is bounded.
         let mut bomb = json_headers(&token);
@@ -496,7 +501,7 @@ fn the_receiver_counts_for_the_token_s_scope_and_refuses_everything_else() {
 
         // A tab's end ends its tokens.
         server.revoke_tab("tab-1");
-        assert_eq!(post(port, "POST", TRACES_PATH, &json_headers(&token), TURN.as_bytes()).await.status, 401);
+        assert_eq!(refused(port, "POST", TRACES_PATH, &json_headers(&token)).await.status, 401);
         assert_eq!(post(port, "POST", TRACES_PATH, &json_headers(&other), TURN.as_bytes()).await.status, 200);
     });
 

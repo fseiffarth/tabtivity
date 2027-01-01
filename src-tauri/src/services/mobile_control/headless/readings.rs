@@ -272,7 +272,9 @@ pub fn git_dot_for(dir: &Path) -> Option<&'static str> {
 /// How long a headless reading stands before it is taken again: the phone
 /// polls the project list and screen every few seconds, and each git dot is
 /// two git spawns, each turn reading a transcript walk per agent tab.
-pub const READING_TTL: Duration = Duration::from_secs(10);
+/// Long under test: a loaded machine can take 10 s over a few requests, and the
+/// expiry has its own test with a made-up clock.
+pub const READING_TTL: Duration = Duration::from_secs(if cfg!(test) { 600 } else { 10 });
 
 /// The host's cache of the headless readings, per raw project id.
 #[derive(Debug, Default)]
