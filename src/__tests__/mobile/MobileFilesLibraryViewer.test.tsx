@@ -181,6 +181,31 @@ describe("Files library — an iPad's wide screen and keyboard", () => {
     expect(library.classList.contains("files-split")).toBe(false);
   });
 
+  it("gives an open file the whole window and takes it back, the viewer kept and the choice remembered", async () => {
+    wide(true);
+    stubHost("full");
+    const first = render(<FilesLibrary projectId="full" label="Alpha" onClose={() => {}} />);
+    const library = screen.getByRole("dialog", { name: "Files" });
+    fireEvent.click(await within(library).findByRole("button", { name: "Open notes.md" }));
+    const viewer = screen.getByRole("dialog", { name: "notes.md" });
+    fireEvent.click(within(viewer).getByRole("button", { name: "Full screen" }));
+    expect(screen.getByRole("dialog", { name: "notes.md" })).toBe(viewer);
+    expect(viewer.classList.contains("paned")).toBe(false);
+    expect(viewer.getAttribute("aria-modal")).toBe("true");
+    expect(library.classList.contains("files-split")).toBe(false);
+    expect(library.hasAttribute("inert")).toBe(true);
+    first.unmount();
+
+    render(<FilesLibrary projectId="full" label="Alpha" onClose={() => {}} />);
+    const again = screen.getByRole("dialog", { name: "Files" });
+    fireEvent.click(await within(again).findByRole("button", { name: "Open notes.md" }));
+    const reopened = screen.getByRole("dialog", { name: "notes.md" });
+    expect(reopened.classList.contains("paned")).toBe(false);
+    fireEvent.click(within(reopened).getByRole("button", { name: "Side by side" }));
+    expect(reopened.classList.contains("paned")).toBe(true);
+    expect(again.hasAttribute("inert")).toBe(false);
+  });
+
   it("keeps a file over the folder on a narrow or upright screen", async () => {
     wide(false);
     stubHost("narrow");
@@ -188,6 +213,7 @@ describe("Files library — an iPad's wide screen and keyboard", () => {
     const library = screen.getByRole("dialog", { name: "Files" });
     fireEvent.click(await within(library).findByRole("button", { name: "Open notes.md" }));
     expect(screen.getByRole("dialog", { name: "notes.md" }).classList.contains("paned")).toBe(false);
+    expect(screen.queryByRole("button", { name: "Full screen" })).toBeNull();
     expect(library.hasAttribute("inert")).toBe(true);
   });
 

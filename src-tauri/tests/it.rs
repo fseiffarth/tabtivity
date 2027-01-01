@@ -24,6 +24,7 @@ mod mail_pgp_compat;
 mod no_foreign_config_writes;
 mod project_tree_intent;
 mod schema_edge_cases;
+mod vm_discard_tests;
 mod schema_roundtrip;
 mod services_tests;
 

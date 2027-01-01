@@ -16,7 +16,7 @@ import { useAskedMarkup, useChatMarkup, useMarkupFor } from "./useChatMarkup";
 /** The files of the chat itself. */
 export function ChatViewers({
   tab, gallery, setGallery, outboxOpen, setOutboxOpen, inboxOpen, setInboxOpen, outboxScope, tabOutbox,
-  outboxPictures, viewers, filePaned, asked, markup, markupFor,
+  outboxPictures, viewers, filePaned, filePaneable, asked, markup, markupFor,
 }: {
   tab: TabRow;
   gallery: boolean;
@@ -30,6 +30,8 @@ export function ChatViewers({
   outboxPictures: OutboxFile[];
   viewers: ReturnType<typeof useOutboxViewers>;
   filePaned: boolean;
+  /** A file has the pane to stand in, at full screen too. */
+  filePaneable: boolean;
   asked: ReturnType<typeof useAskedMarkup>;
   markup: ReturnType<typeof useChatMarkup>;
   markupFor: ReturnType<typeof useMarkupFor>;
@@ -47,12 +49,12 @@ export function ChatViewers({
         `pane-file`: the stylesheet places them in its column). */}
     {outboxOpen && <div className={markupAway === null ? "markup-host pane-file" : "markup-host away pane-file"}><BackNest off={markupAway !== null}>
       <OutboxViewer key={`${tab.id}/${outboxOpen.name}`} scope={outboxScope} file={outboxOpen} pictures={outboxPictures} onStep={setOutboxOpen} onClose={() => setOutboxOpen(null)} markup={markupFor}
-        newTab={markupNewTab} paned={filePaned} />
+        newTab={markupNewTab} paned={filePaned} paneable={filePaneable} />
     </BackNest></div>}
     {/* What the reader sent is only looked at: no Mark up, no stepping. */}
-    {inboxOpen && (!outboxOpen || markupAway !== null) && <div className="pane-file"><OutboxViewer key={`${tab.id}/inbox/${inboxOpen.name}`} scope={inboxScope} file={inboxOpen} onClose={() => setInboxOpen(null)} paned={filePaned} /></div>}
+    {inboxOpen && (!outboxOpen || markupAway !== null) && <div className="pane-file"><OutboxViewer key={`${tab.id}/inbox/${inboxOpen.name}`} scope={inboxScope} file={inboxOpen} onClose={() => setInboxOpen(null)} paned={filePaned} paneable={filePaneable} /></div>}
     {askedFile && (askedFile.scope ?? askedScope) && <div className={markupAway === null ? "markup-host pane-file" : "markup-host away pane-file"}><BackNest off={markupAway !== null}>
-      <OutboxViewer key={`asked/${askedFile.file.ref ?? askedFile.file.name}`} scope={(askedFile.scope ?? askedScope)!} file={askedFile.file} onClose={() => setAskedFile(null)} startMarking={askedFile.marking} paned={filePaned}
+      <OutboxViewer key={`asked/${askedFile.file.ref ?? askedFile.file.name}`} scope={(askedFile.scope ?? askedScope)!} file={askedFile.file} onClose={() => setAskedFile(null)} startMarking={askedFile.marking} paned={filePaned} paneable={filePaneable}
         onSwitch={openMarkup}
         markup={markupFor && { ...markupFor, place: askedFile.place, folder: askedFile.folder, refresh: refreshAskedFile }} />
     </BackNest></div>}
@@ -60,21 +62,20 @@ export function ChatViewers({
 }
 
 /** The project's files, and the list of its markups. */
-export function ProjectFilesLayer({ tab, project, pane, filesDocked, asked, markup, markupFor }: {
+export function ProjectFilesLayer({ tab, project, pane, asked, markup, markupFor }: {
   tab: TabRow;
   project: string | undefined;
   pane: ReturnType<typeof useProjectPane>;
-  filesDocked: boolean;
   asked: ReturnType<typeof useAskedMarkup>;
   markup: ReturnType<typeof useChatMarkup>;
   markupFor: ReturnType<typeof useMarkupFor>;
 }) {
-  const { filesOpen, filesLabel, filesSides, closeFiles } = pane;
+  const { splitTier, filesOpen, filesLabel, filesSides, closeFiles } = pane;
   const { markupAway } = asked;
   const { markupNewTab, drawerMarkups, markupsSheet, setMarkupsSheet, openMarkup } = markup;
   return <>
     {filesOpen && project && filesLabel !== null && <div className={markupAway === null ? "markup-host" : "markup-host away"}><BackNest off={markupAway !== null}>
-      <ProjectFiles key={project} projectId={project} label={filesLabel} onClose={closeFiles} docked={filesDocked} here={filesSides.here} host={filesSides.host} hostLabel={filesSides.hostLabel}
+      <ProjectFiles key={project} projectId={project} label={filesLabel} onClose={closeFiles} docked={splitTier} here={filesSides.here} host={filesSides.host} hostLabel={filesSides.hostLabel}
         markup={markupFor && { tabId: markupFor.tabId, onSend: markupFor.onSend, agent: markupFor.agent, model: markupFor.model, pickModel: markupFor.pickModel, toChat: markupFor.toChat, dialog: markupFor.dialog }} showTab={markupNewTab?.show}
         markups={drawerMarkups.markups?.length ? { count: drawerMarkups.markups.length, waiting: needsYouCount(drawerMarkups.markups), open: () => { closeFiles(); setMarkupsSheet("all"); } } : undefined} />
     </BackNest></div>}

@@ -9,10 +9,53 @@ related: [projects, remote-projects, agent-clis, server]
 
 | Tier | Tabs run | Files | Chosen |
 |---|---|---|---|
-| This machine | on the host | on the host | default for new projects |
+| This machine | on the host | on the host | default for new and imported projects |
 | Docker container | in one closed container per project | stay on the host, mounted at the same path | at creation, or later from the pill |
 | Virtual machine | in a QEMU guest over SSH | only inside the guest | at creation only |
 | Remote SSH | on another machine | on that machine | see `remote-projects` |
+
+New and imported projects both start on this computer with every agent CLI
+allowed; the dialog never picks a virtual machine or a container for you. Under
+**Where this project runs** it says which stricter options there are for safety-
+or privacy-critical work, shows the pros and cons of the one selected, and
+**Compare all options** shows them all.
+
+**On this computer** (default)
+
+- Pros: every agent CLI can be used, with no Docker or VM to set up; your own
+  tools and environments work; no image or virtual disk needed.
+- Cons: cloud agents send what they read to their provider. On Linux and macOS
+  agents run in a sandbox but your own shell tabs do not; on Windows agents are
+  not sandboxed and have your full rights.
+
+**Local models only** (a switch in the dialog, not for remote or VM projects)
+
+- Pros: no cloud agent can start; a tab starts only on a model that runs on
+  this computer.
+- Cons: needs a local model and enough memory, usually weaker or slower; it does
+  not wall off your files; the local agent can still use the network: fetch pages,
+  push, or be switched to a cloud model. On Linux the project's Agent privacy
+  settings can cut the network, but not for a project in a container.
+
+**Docker container**
+
+- Pros: shells and cloud agents reach only this project folder; files stay in
+  your project folder.
+- Cons: needs Docker, and its image can take several GB of disk; the default
+  image has only Claude Code, Codex and Gemini CLI; host tools and virtual
+  environments may not work inside; cloud agents still send data to their
+  provider; it writes to your real project folder and is not made for hostile
+  code.
+
+**Virtual machine**
+
+- Pros: the strongest isolation, no folder shared with this computer; by default
+  the network reaches only the agent services.
+- Cons: needs QEMU; a disk of up to 32 GB per project, plus the shared base
+  image (about 600 MB to download); its own memory and CPU (4 GB and 2 cores by
+  default) and a slower start; the project's files exist only inside the VM and
+  you copy them out yourself; at most Claude Code, Codex and Gemini CLI come
+  preinstalled; cloud agents still send data to their provider.
 
 ## Run a project in a Docker container
 
@@ -28,7 +71,16 @@ Needs Docker (Docker Desktop on Windows and macOS). Local projects only.
    container": everything (default), or agent tabs only — which leaves shells
    and Run/Debug on the host so a `.venv`, conda or pyenv keeps working.
 4. A `Dockerfile` or devcontainer in the repo is adopted on first enable; a
-   missing image becomes a one-click build tab.
+   missing image becomes a one-click build tab. For a project built from a
+   Dockerfile, the image is built again only when the Dockerfile, an ignore
+   file, or a file or folder it copies by name has changed. If it copies the
+   whole project (`COPY . .`), press **Rebuild image** in **Container
+   settings…** after changes the image needs, such as new dependencies. The new
+   image is used the next time the container starts.
+5. An image built from the project's Dockerfile can take gigabytes, so it is
+   removed when you turn the container off, or archive or delete the project
+   (once no tab runs in it any more). Turning it on again builds it again.
+   Ready-made images, the default one included, stay.
 
 Turning the container on or off respawns the project's tabs; the pill warns
 when a conversation that cannot resume would be lost.
@@ -37,7 +89,10 @@ when a conversation that cannot resume would be lost.
 
 The strongest isolation: a real virtual machine with no shared filesystem.
 Choose **Inside a virtual machine (strongest isolation)** in the New dialog (or
-when cloning a repository). It cannot be switched on later. The dialog offers
+when cloning a repository). It cannot be switched on later. Each VM project has
+its own disk of up to 32 GB, plus the shared base image. If the first boot fails,
+the error is shown and the project that never booted is removed with its disk; if
+it cannot be removed it appears in your projects so you can delete it. The dialog offers
 the missing prerequisites and the base image download (Ubuntu cloud image,
 about 600 MB) as one-click terminal tabs. The pill's VM menu boots and shuts
 down the guest and sets resources and network access. The VM tier is new and

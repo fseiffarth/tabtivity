@@ -41,7 +41,11 @@ pub(crate) fn install_crash_logger() {
     let path2 = path.clone();
     std::panic::set_hook(Box::new(move |info| {
         let bt = std::backtrace::Backtrace::force_capture();
-        let msg = format!("=== PANIC {} ===\n{info}\nbacktrace:\n{bt}\n", storage::iso_now());
+        let msg = format!(
+            "=== PANIC {} commit={BUILD_COMMIT} ===\n{info}\nbacktrace:\n{bt}\n{}=== PANIC END ===\n",
+            storage::iso_now(),
+            raw_frames()
+        );
         append_to_log(&path2, &msg);
         eprintln!("{msg}");
     }));
@@ -66,6 +70,38 @@ pub(crate) fn install_crash_logger() {
     unsafe {
         install_seh_filter(&path)
     };
+}
+
+/// This thread's stack as `module(+offset) [abs]` lines, the form the signal
+/// handler writes: a released build is stripped, so the names above them read
+/// `<unknown>`, and `scripts/crash-symbolize.sh --exe` finds them again from
+/// the offsets. Empty where the platform has no `backtrace(3)`.
+#[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "macos"))]
+fn raw_frames() -> String {
+    use std::fmt::Write;
+    let mut frames = [std::ptr::null_mut::<libc::c_void>(); 96];
+    // SAFETY: the buffer is as long as the call is told.
+    let n = unsafe { libc::backtrace(frames.as_mut_ptr(), frames.len() as libc::c_int) };
+    let mut out = String::from("frames (module+offset; scripts/crash-symbolize.sh resolves them):\n");
+    for &frame in &frames[..n.max(0) as usize] {
+        // SAFETY: `dladdr` only looks the address up; its strings belong to the
+        // loaded module and are copied at once.
+        let found = unsafe {
+            let mut info: libc::Dl_info = std::mem::zeroed();
+            (libc::dladdr(frame, &mut info) != 0 && !info.dli_fname.is_null())
+                .then(|| (std::ffi::CStr::from_ptr(info.dli_fname).to_string_lossy().into_owned(), info.dli_fbase as usize))
+        };
+        let _ = match found {
+            Some((module, base)) => writeln!(out, "{module}(+0x{:x}) [{frame:p}]", (frame as usize).wrapping_sub(base)),
+            None => writeln!(out, "?() [{frame:p}]"),
+        };
+    }
+    out
+}
+
+#[cfg(not(any(all(target_os = "linux", target_env = "gnu"), target_os = "macos")))]
+fn raw_frames() -> String {
+    String::new()
 }
 
 /// Set when `RunEvent::Exit` starts the quit teardown: from then on an

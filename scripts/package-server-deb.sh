@@ -77,6 +77,8 @@ root="$stage/root"
 install -d -m 0755 "$root" "$root/DEBIAN" "$root/usr/lib/$APP_SLUG" "$root/usr/share/$APP_SLUG" "$root/usr/share/doc/$pkg"
 for b in "${bins[@]}"; do
   install -m 0755 "$target/release/$b" "$root/usr/lib/$APP_SLUG/$b"
+  # The unstripped one stays in the target dir.
+  strip "$root/usr/lib/$APP_SLUG/$b"
 done
 cp -r web-dist mobile-dist "$root/usr/share/$APP_SLUG/"
 # Dev-server leftovers never ship.

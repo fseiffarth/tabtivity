@@ -19,6 +19,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::services::process_lease;
 use crate::storage;
 
 /// The install home, relative to the state dir.
@@ -213,8 +214,16 @@ impl InstallGuard {
         work: impl FnOnce() -> Result<T, String> + Send + 'static,
     ) -> Result<T, String> {
         app_core::rt::try_blocking("install", move || {
-            let _held = self;
-            work()
+            let held = self;
+            let done = work();
+            drop(held);
+            // Not from a unit test, which has the developer's own state dir.
+            if done.is_ok() && !cfg!(test) {
+                // What it downloaded is of no use any more. On its own thread:
+                // the user's answer does not wait for the deletion.
+                std::thread::spawn(crate::services::install_cache::clear);
+            }
+            done
         })
         .await
     }
@@ -234,7 +243,26 @@ impl Drop for InstallGuard {
     fn drop(&mut self) {
         let mut running = INSTALLS_RUNNING.lock().unwrap_or_else(|e| e.into_inner());
         running.retain(|k| k != &self.0);
+        if running.is_empty() {
+            process_lease::release(INSTALLS_LEASE);
+        }
     }
+}
+
+/// Held (`process_lease`) while this process runs any install, so the other
+/// process on this state dir leaves the installers' caches alone.
+const INSTALLS_LEASE: &str = "agent-installs";
+
+/// Run `work` while no install runs, here or in another process, and none can
+/// start; `None`, without running it, when one does. Keep `work` short: an
+/// install that starts meanwhile waits for it.
+pub(crate) fn while_no_install_runs<T>(work: impl FnOnce() -> T) -> Option<T> {
+    let running = INSTALLS_RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+    if !running.is_empty() {
+        return None;
+    }
+    let _free = process_lease::free_to_tear_down(INSTALLS_LEASE)?;
+    Some(work())
 }
 
 /// Claim the install lock for `key` (an agent id, `"ollama"`), or refuse
@@ -247,6 +275,9 @@ pub fn begin_install(key: &str, label: &str) -> Result<InstallGuard, String> {
         return Err(format!(
             "{label} is already being installed, updated or removed. Wait for that run to finish."
         ));
+    }
+    if running.is_empty() {
+        process_lease::hold(INSTALLS_LEASE);
     }
     running.push(key.to_string());
     Ok(InstallGuard(key.to_string()))

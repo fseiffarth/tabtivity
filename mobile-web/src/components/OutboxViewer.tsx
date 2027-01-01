@@ -17,6 +17,7 @@ import { keepOpened, useKeepOpened } from "../offline/keep";
 import { buildPreviewDoc } from "../../../src/lib/viewers/format";
 import { isHtmlPage, outsideHosts, pageUrl, type PageMode } from "../htmlPage";
 import { HtmlOpenSheet } from "./HtmlOpenSheet";
+import { FilesFullButton } from "./FilesFull";
 // Startup code: only the three-free halves of the model core. The viewer
 // itself (three) is a lazy chunk, fetched when a model is opened.
 import { modelFormatOf } from "../../../shared/model3d/formats";
@@ -223,7 +224,7 @@ const UNSURE_PICTURES = new Set(["image/heic", "image/heif", "image/avif"]);
  * zooms the whole page and then cannot pan it. A swipe steps only while the
  * picture is at its fitted size; zoomed in, a drag moves the picture.
  */
-export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, newTab, startMarking = false, paned = false, offline, onSwitch, deck }: {
+export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, newTab, startMarking = false, paned = false, paneable = false, offline, onSwitch, deck }: {
   /** Where the bytes come from: the outbox, or the project's own tree (the
    * read-only file browser, `ProjectFiles`) — the same viewer for both. */
   scope: ViewerScope;
@@ -251,6 +252,8 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
    * `onSwitch`): the host remounts the viewer on it. */
   onSwitch?: (open: MarkupOpen) => void;
   paned?: boolean;
+  /** It could stand there (or does): the head carries the full-screen button. */
+  paneable?: boolean;
   /** A kept offline file (`offline/store.ts`): shown from its bytes, with
    * nothing asked of the host. Its marks are kept under the project and
    * folder the online view keys them by, and sent from there. */
@@ -584,6 +587,7 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
     {t(sharing.ready === file.name ? "mobile.outbox.shareReady" : strands ? "mobile.outbox.saveOrShare" : "mobile.outbox.share")}
   </button>;
   const actions = <>
+    {paneable && <FilesFullButton className="outbox-action" />}
     {markableModel && <button className="outbox-action" disabled={modelState !== "ready"} onClick={() => setMarking(true)} aria-label={t("mobile.markup.openFile", { name: sentName(file) })}>{t("mobile.markup.open")}</button>}
     {html && <button className="outbox-action" aria-pressed={htmlSource} onClick={() => setHtmlSource((source) => !source)}>{t(htmlSource ? "mobile.outbox.html.preview" : "mobile.outbox.html.source")}</button>}
     {canOpenPage && <button className="outbox-action" disabled={text === null && !failure} onClick={openInBrowser} aria-label={t("mobile.outbox.html.openFile", { name: sentName(file) })}>{t("mobile.outbox.html.open")}</button>}

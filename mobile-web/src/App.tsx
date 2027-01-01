@@ -347,7 +347,8 @@ export function App() {
    * `projectView`: the list is simply not unmounted by a project being chosen.
    * The project header's sidebar button folds the list away (`splitListHidden`,
    * kept per device): the project then takes the window as on a portrait
-   * tablet, and with no project chosen Home stands alone as usual. */
+   * tablet, and with no project chosen Home stands alone as usual. Under
+   * Lantern the chat's header has the same button, and the chat the window. */
   const { lantern } = usePhoneLantern();
   /** Lantern's section while `tab` is `projects` (`homeParts.ts`); an open
    * project stands in Projects whichever part it was opened from. */
@@ -365,7 +366,7 @@ export function App() {
   const [terminal, setTerminal] = useState<{ project: string; tab: TabRow; pickModel?: boolean; signIn?: boolean; subagent?: SubagentStep; markupBack?: MarkupBack } | null>(null);
   const [todoCard, setTodoCard] = useState<string | undefined>(undefined);
   /** Two panes under Lantern: the open chat is the detail beside Home's list. */
-  const beside = lantern && splitTier && terminal !== null && !(splitListHidden && projectView.kind === "project");
+  const beside = lantern && splitTier && terminal !== null && !splitListHidden;
   /** Once the list has stood beside a chat it stays mounted behind it, so a
    * turn to portrait and back keeps it, its polls and an upload in it. */
   const [listKept, setListKept] = useState(false);
@@ -953,6 +954,7 @@ export function App() {
     // Spoken navigation to a project with no agent tab: its screen, from here.
     openProject={(id) => { setTerminal(null); setTab("projects"); setProjectView({ kind: "project", id }); }}
     switchProject={openWheel}
+    splitList={lantern && splitTier ? { hidden: splitListHidden, toggle: toggleSplitList } : undefined}
     back={() => setTerminal(null)}
   />{projectWheel}</BackNest> : null;
   if (tabby && !terminal) return <><BackNest><TabbyOpen

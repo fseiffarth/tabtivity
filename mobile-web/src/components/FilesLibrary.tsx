@@ -24,6 +24,7 @@ import { usePhonePicks, type PickedFile } from "./phonePicks";
 import { goBack, useBackLayer } from "../backStack";
 import { useTapHolds } from "../newTabDefault";
 import { useModalFocus } from "../modalFocus";
+import { FilesFullButton, useFilesFull } from "./FilesFull";
 import { useMediaQuery } from "../useMediaQuery";
 import { useDocumentScanner } from "../scan/useDocumentScanner";
 import { modelFormatOf } from "../../../shared/model3d/formats";
@@ -441,7 +442,7 @@ const CHECK = <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 13 4.5 4.5
  * and its PDFs become no cards on the project screen. With the desktop not
  * connected to the host it says so.
  */
-export function FilesLibrary({ projectId, label, onClose, markup: markupOffer, showTab: showTabOffer, linked, side = "here", onSide, hostLabel, focusSearch = false, onTab, docked = false }: {
+export function FilesLibrary({ projectId, label, onClose, markup: markupOffer, showTab: showTabOffer, linked, side = "here", onSide, hostLabel, focusSearch = false, onTab, docked: dockable = false }: {
   projectId: string;
   /** The project's name: the root's title. */
   label: string;
@@ -468,7 +469,8 @@ export function FilesLibrary({ projectId, label, onClose, markup: markupOffer, s
   /** The search finds the project's tabs too, and this opens one. */
   onTab?: (tab: TabHit) => void;
   /** A pane beside the chat (a landscape tablet's Chat screen), not a modal
-   * layer over it: the chat behind stays reachable. */
+   * layer over it: the chat behind stays reachable. Not while files take the
+   * whole window (`useFilesFull`). */
   docked?: boolean;
 }) {
   const t = useT();
@@ -487,8 +489,12 @@ export function FilesLibrary({ projectId, label, onClose, markup: markupOffer, s
   const [failure, setFailure] = useState<TranslationKey | null>(null);
   const [fileOpen, setFileOpen] = useState<OutboxFile | null>(null);
   /** On a wide screen an open file stands beside the folder (`files-split`):
-   * the list stays live, and another tap swaps the file shown. */
-  const split = useMediaQuery(SPLIT_QUERY);
+   * the list stays live, and another tap swaps the file shown. At full
+   * screen it covers the folder, as on a phone. */
+  const wide = useMediaQuery(SPLIT_QUERY);
+  const full = useFilesFull();
+  const split = wide && !full;
+  const docked = dockable && !full;
   const paned = split && fileOpen !== null;
   /** A pane beside the chat (no file open beside the folder, which takes the
    * window): its keys are its own only while the focus is in it. */
@@ -1070,7 +1076,7 @@ export function FilesLibrary({ projectId, label, onClose, markup: markupOffer, s
 
   // The folder trail names the file's layer on the phone; its token cannot.
   const place = placeOf(trail);
-  const viewer = fileOpen && <OutboxViewer key={fileOpen.ref} scope={scope} file={fileOpen} pictures={pictures} startMarking={markOnOpen} paned={paned}
+  const viewer = fileOpen && <OutboxViewer key={fileOpen.ref} scope={scope} file={fileOpen} pictures={pictures} startMarking={markOnOpen} paned={paned} paneable={wide}
     onStep={(next) => { setMarkOnOpen(false); setFileOpen(next); }} onClose={() => setFileOpen(null)}
     markup={markup && { ...markup, projectId, place, folder: here.token, refresh }} newTab={showTab && { projectId, place, folder: here.token, refresh, show: showTab, linked }}
     deck={!onHost && !searching && !showRecents && listing?.decks ? { editable: listing.uploads === true } : undefined} />;
@@ -1438,6 +1444,7 @@ export function FilesLibrary({ projectId, label, onClose, markup: markupOffer, s
     || isUntested("mobile.files.remember") || isUntested("mobile.files.keepPlace") || isUntested("mobile.files.pathBar")
     || isUntested("mobile.files.refresh") || isUntested("mobile.files.longPress") || isUntested("mobile.files.searchScope") || isUntested("mobile.files.wide") || isUntested("mobile.files.stream") || isUntested("mobile.files.split") || isUntested("mobile.files.keys") || isUntested("mobile.files.drop") || isUntested("mobile.files.newFolder") || isUntested("mobile.files.zip") || isUntested("mobile.files.select") || isUntested("mobile.files.bigUpload") || isUntested("mobile.files.search") || isUntested("mobile.files.searchButton") || isUntested("mobile.files.upload") || isUntested("mobile.files.docs")
     || (listing?.uploads === true && isUntested("mobile.scan"))
+    || (dockable && isUntested("mobile.files.full"))
     || ((onSide !== undefined || onHost) && isUntested("mobile.files.host"));
 
   return <><section ref={host} className={paned ? "files-library files-split" : "files-library"} role="dialog" aria-modal={!paned && !docked} data-docked={docked && !paned ? "" : undefined} aria-label={t("mobile.files.title")}>
@@ -1453,6 +1460,7 @@ export function FilesLibrary({ projectId, label, onClose, markup: markupOffer, s
         {untested && <small>{t("mobile.outbox.untested")}</small>}
       </h2>
       <span className="files-library-actions">
+        {dockable && !paned && <FilesFullButton className="files-library-more" tagged />}
         <button className="files-library-more" aria-haspopup="dialog" onClick={() => setSheet({ kind: "view" })} aria-label={t("mobile.files.library.view")}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 12h.01M12 12h.01M18.5 12h.01" /></svg>
         </button>

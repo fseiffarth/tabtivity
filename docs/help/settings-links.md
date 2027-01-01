@@ -71,6 +71,7 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | agents | Manage CLIs | tabtivity://settings/agents |
 | agents | Check for new releases daily | tabtivity://settings/agents/agents.dailyReleaseCheck |
 | agents | Name agent tabs after their first prompt | tabtivity://settings/agents/agents.autoTabName |
+| agents | Clear large package caches of agents | tabtivity://settings/agents/agents.cacheTrim |
 | agents | Installed | tabtivity://settings/agents/agents.installedGroup |
 | agents | Check all for updates | tabtivity://settings/agents/agents.checkAllUpdates |
 | agents | Available to install | tabtivity://settings/agents/agents.availableGroup |
@@ -148,6 +149,7 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | voice | Languages to pick from | tabtivity://settings/voice/settings.voice.detectLangs |
 | voice | Read-aloud speed | tabtivity://settings/voice/settings.voice.rate |
 | voice | Natural voice | tabtivity://settings/voice/settings.voice.natural |
+| voice | Natural voice installed for this language | tabtivity://settings/voice/settings.voice.naturalInstalled |
 | voice | Headset mode | tabtivity://settings/voice/settings.voice.headset |
 | voice | Use the GPU | tabtivity://settings/voice/settings.voice.gpu |
 | voice | Speech runs on | tabtivity://settings/voice/settings.voice.device |

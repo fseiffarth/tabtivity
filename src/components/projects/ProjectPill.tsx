@@ -2,6 +2,7 @@ import { useModalFocus } from "../../hooks/useModalFocus";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Toggle } from "../common/Toggle";
+import { RebuildImageButton } from "./RebuildImageButton";
 import { UntestedTag } from "../common/UntestedTag";
 import { ContextMenuPortal } from "../common/ContextMenuPortal";
 import { IdeMenuItems } from "./IdeMenuItems";
@@ -47,6 +48,7 @@ import { isHpcHost, targetOfSpec } from "../../lib/remote/hpc/hpcHost";
 import { isHostPinned } from "../../lib/projectTabHost";
 import { useRemoteMachinesStore, type DroppedGlobalMachine } from "../../stores/remote/remoteMachines";
 import { useRemoteStatusStore } from "../../stores/remote/remoteStatus";
+import { DeleteProjectDialog } from "./DeleteProjectDialog";
 import { KeepLocalCopyDialog, StopLocalCopyDialog } from "./LocalCopyDialogs";
 import { Dropdown } from "../common/Dropdown";
 import { FolderPickerDialog } from "../common/FolderPickerDialog";
@@ -612,6 +614,7 @@ function ContainerSettingsWindow({
             size="sm"
           />
         </label>
+        {spec?.dockerfile && <RebuildImageButton projectId={project.id} />}
         {error && <ErrorNote className="project-dialog-error" error={error} />}
         <div className="project-dialog-actions">
           <button type="button" onClick={onClose} disabled={busy}>{t("common.cancel")}</button>
@@ -1141,7 +1144,6 @@ export function ProjectPill({
   const unpublishProject = useProjectsStore((s) => s.unpublishProject);
   const setProjectVisibility = useProjectsStore((s) => s.setProjectVisibility);
   const switchProjectProvider = useProjectsStore((s) => s.switchProjectProvider);
-  const archiveProject = useProjectsStore((s) => s.archiveProject);
   const forgetProject = useProjectsStore((s) => s.forgetProject);
 
   // Reveal the project on disk. Local projects open their working directory; a
@@ -2534,31 +2536,9 @@ export function ProjectPill({
         <ProjectExportDialog project={project} onClose={() => setShowExport(false)} />
       )}
 
-      {/* Delete → archive (reversible; simple confirm) */}
+      {/* Delete → archive (reversible), or for good behind the typed name */}
       {showArchive && (
-        <AsyncConfirmDialog
-          title={t("pill.deleteProjectTitle", { name: project.name })}
-          confirmLabel={t("pill.deleteToArchive")}
-          busyLabel={t("pill.deleting")}
-          danger
-          onConfirm={() => archiveProject(project.id)}
-          onClose={() => setShowArchive(false)}
-        >
-          {/* Reversible; permanent deletion lives behind a typed confirm in
-              Settings → Archived projects. */}
-          <p className="settings-help">
-            {t("pill.archiveDescPre")} <strong>{project.name}</strong> {t("pill.archiveDescMid")}{" "}
-            <em>{t("pill.archiveSettingsLink")}</em>.
-            {project.remote && (
-              <> {t("pill.archiveRemoteNotTouchedPre")} <strong>{t("pill.notWord")}</strong> {t("pill.archiveRemoteNotTouchedPost")}</>
-            )}
-          </p>
-          {hostPinned && (
-            <p className="settings-help">
-              {t("pill.archiveRemoteOnlyLine")} <UntestedTag id="pill.hostPinnedMenu" />
-            </p>
-          )}
-        </AsyncConfirmDialog>
+        <DeleteProjectDialog project={project} hostPinned={hostPinned} onClose={() => setShowArchive(false)} />
       )}
 
       {/* Remove from Tabtivity: the project leaves the pill list and the state

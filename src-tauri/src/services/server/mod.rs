@@ -309,7 +309,7 @@ pub fn features_of(cmd: &str) -> &'static [Feature] {
     const EITHER: &[Feature] = &[Feature::Calendar, Feature::Todo];
     const CONTAINERS: &[Feature] = &[Feature::Containers];
     match cmd {
-        "set_project_sandbox" | "set_project_sandbox_spec" | "sandbox_preflight" => CONTAINERS,
+        "set_project_sandbox" | "set_project_sandbox_spec" | "sandbox_preflight" | "sandbox_rebuild_image" => CONTAINERS,
         "calendar_load" | "calendar_save" | "calendar_alarms_claim" => EITHER,
         "create_task" | "update_task" | "delete_task" | "todo_columns_set" | "todo_move_tasks" => TODO,
         "create_event" | "update_event" | "delete_event" => CALENDAR,

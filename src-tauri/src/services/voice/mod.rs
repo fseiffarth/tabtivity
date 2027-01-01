@@ -24,6 +24,7 @@ pub mod lang;
 pub mod models;
 pub mod phantom;
 pub mod piper;
+pub mod remove;
 pub mod resample;
 pub mod session;
 pub mod ssip;
@@ -93,6 +94,8 @@ pub enum VoiceError {
     NoWindowsVoice,
     /// The OS voice failed or stopped answering.
     SpeechFailed,
+    /// A model or voice to remove is in use.
+    InUse,
 }
 
 impl VoiceError {
@@ -124,6 +127,7 @@ impl VoiceError {
             Self::NoMacVoice => "no-mac-voice",
             Self::NoWindowsVoice => "no-windows-voice",
             Self::SpeechFailed => "speech-failed",
+            Self::InUse => "in-use",
         }
     }
 }

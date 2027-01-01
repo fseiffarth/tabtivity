@@ -239,6 +239,18 @@ models keep their own. A CLI that picks its own model, or has no startup option
 for it, says so. (The Chat's model list has the same setting under **Default
 for new tabs**.)
 
+**Package caches.** Each project's agents have their own home, so packages that
+npm, uv, pip, Playwright or Go download there are kept once per project. With
+**Clear large package caches of agents** (the settings card at the top of Manage
+CLIs, on by default) Tabtivity measures them while it runs and, at its next
+start, deletes them for a project that holds more than 2 GB of them or was not
+used for 30 days. The tools download them again when needed, so the first use
+afterwards needs the network and takes longer. A project whose session kept
+running since the last start is skipped. Conversations, memory, logins, settings
+and installed tools are never touched. What a CLI's own installer downloaded is
+deleted after every install or update and at every start, whatever the switch
+says.
+
 ## Prerequisite: Node.js for npm-based agents
 
 Claude, Codex, Antigravity, Mistral, Kiro, Cursor, OpenCode (Linux/macOS),

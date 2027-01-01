@@ -640,7 +640,7 @@ pub async fn remote_unpair_mirror(ctx: Ctx, project_id: String, expect: String) 
     let op = crate::services::sync_op::acquire_manual(&project_id).await?;
     let id = project_id.clone();
     // While the registry still names the local copy that is about to move.
-    let yielded = crate::commands::projects::yield_project_folders(&ctx, &project_id);
+    let yielded = crate::commands::fs_watch::yield_project_folders(&ctx, &project_id);
     let plan = app_core::rt::try_blocking("project", move || {
         let preview = preview_blocking(&id)?;
         if preview.fingerprint != expect {

@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 
 import { beamInput, beamScopes, parseBeam } from "../../lib/lantern/beam";
-import { BLOOM_ORDER, bloomActions, bloomMoved, isBloomKey, petalOffset } from "../../lib/lantern/bloom";
+import { BLOOM_ORDER, bloomActions, bloomCentre, bloomMoved, isBloomKey, petalOffset } from "../../lib/lantern/bloom";
 import { newlySurfaced, quayCards, quayCount, quayHide, quayHideKey, quayPrimary, quayUnhidden, quayVisible } from "../../lib/lantern/quay";
 import { rollupLantern } from "../../lib/lantern/rollup";
 import { centreInside, centreOf, flipFrom, layoutRails, RAIL_PORT, RAIL_STEP, RAIL_TOP, railChevron, railPointsAlong, visibleBox } from "../../lib/lantern/threadLayout";
@@ -115,6 +115,15 @@ describe("the bloom", () => {
       { x: 0, y: 50 },
       { x: -50, y: 0 },
     ]);
+  });
+
+  it("moves inward at every window edge and stays on the lamp elsewhere", () => {
+    const reach = { left: 130, right: 112, top: 79, bottom: 112 };
+    const view = { width: 1000, height: 800 };
+    expect(bloomCentre({ x: 500, y: 400 }, reach, view)).toEqual({ x: 500, y: 400 });
+    expect(bloomCentre({ x: 20, y: 50 }, reach, view)).toEqual({ x: 138, y: 87 });
+    expect(bloomCentre({ x: 990, y: 790 }, reach, view)).toEqual({ x: 880, y: 680 });
+    expect(bloomCentre({ x: 50, y: 50 }, reach, { width: 150, height: 100 })).toEqual({ x: 138, y: 87 });
   });
 
   it("reads a press that travels as a drag and the context keys as a bloom", () => {

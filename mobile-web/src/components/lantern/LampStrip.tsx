@@ -43,7 +43,8 @@ export function useStripTabs(enabled: boolean): readonly ActivityTab[] {
  * one per agent that is asking or at work, each under its tab's name, and the
  * chat on screen among them. A tap switches chat; the chat's own lamp opens
  * its bloom, as the header's lamp does when there is nothing to switch to.
- * Upright it is a row under the header; sideways, the left edge
+ * Upright it is a row under the header, which two lamps share between them
+ * (`data-pair`), name and state beside each; sideways, the left edge
  * (`lantern-chat.css`), where each lamp also says its state.
  */
 export function LampStrip({ rows, current, currentLook, onCurrent, onOpen }: {
@@ -62,7 +63,7 @@ export function LampStrip({ rows, current, currentLook, onCurrent, onOpen }: {
   }, [current.id]);
   const here = rows.some((row) => row.id === current.id);
   const shown: readonly (TabRow | ActivityTab)[] = here ? rows : [current, ...rows];
-  return <nav className="ln-strip" aria-label={t("lantern.phone.strip.region")}>
+  return <nav className="ln-strip" data-pair={shown.length === 2 ? "" : undefined} aria-label={t("lantern.phone.strip.region")}>
     <ul ref={list}>
       {shown.map((row) => {
         const mine = row.id === current.id;
@@ -85,6 +86,6 @@ export function LampStrip({ rows, current, currentLook, onCurrent, onOpen }: {
         </button></li>;
       })}
     </ul>
-    {isUntested("lantern.phone.lampStrip") && <span className="untested">{t("mobile.newTab.untested")}</span>}
+    {(isUntested("lantern.phone.lampStrip") || (shown.length === 2 && isUntested("lantern.phone.lampPair"))) && <span className="untested">{t("mobile.newTab.untested")}</span>}
   </nav>;
 }

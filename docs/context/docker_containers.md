@@ -64,13 +64,42 @@ merely unreviewed, the container is the wrong tier and
 `docs/vm_projects_plan.md` is the right one: it shares no filesystem at all.
 
 **It is also asked at creation** (`ProjectDialog`), because that is the one
-moment it is free: flipping it later restarts every tab. The row defaults **on
-for an import** (a folder, a clone, a fork — code the user hasn't read, whose
-build scripts and agent-facing docs are about to run) and **off for a new
-project** (nothing to contain yet, and the image/toolchain cost would be paid
-for a folder holding a README). An explicit choice sticks; the same
-`set_project_sandbox` + preflight the pill's toggle uses runs before the
+moment it is free: flipping it later restarts every tab. New and import both
+start on **this computer** with every agent CLI allowed: a preselected tier cost
+users disk space (containers, VM disks) they had not asked for. The message
+under the choice (`ProjectTierGuide`) names the stricter options and their pros
+and cons, and a remembered VM pick is not restored. An explicit choice sticks;
+the same `set_project_sandbox` + preflight the pill's toggle uses runs before the
 project reaches the store, so activation already warms the right container.
+
+## Images (`services::sandbox::images`)
+
+**Built only when the inputs changed.** A Dockerfile spec's image carries two
+labels, the project id and a hash of the build inputs: the Dockerfile,
+`.dockerignore`/`.containerignore`/`<Dockerfile>.dockerignore`, and what
+`COPY`/`ADD` name: a file by its bytes, a folder or a `*`/`?` pattern by the
+paths, sizes and times below it (4,096 at most). `COPY . .`, variables, URLs
+and `--from=` are not tracked: the project is bind-mounted anyway, and a
+rebuild on every changed file is the disk growth this ended. A `RUN` step
+that used them can be stale: `sandbox_rebuild_image` builds regardless (with
+the engine's layer cache). The folder is attacker-controlled: sources are
+confined like the Dockerfile, bounded in size and number, and one that cannot
+be read goes into the hash as such. An image without the labels is built once.
+
+**What is removed.** Only ids listed in `<state_dir>/sandbox-images.json`
+(each build adds the tag's previous and new id), once they have no tag, by
+`image rm` without force; one in use or with child images stays listed for a
+later build, container create or app start (`sweep_remembered`). A label query is deliberately not used: an
+image a user builds `FROM` ours inherits the labels, and may be untagged.
+A failed build removes nothing. The project's own tag (never the shared default
+or a chosen image) goes once nothing uses it (`is_unused`): the project was
+deleted, archived or taken off the list, its container was turned off, or its
+spec names a ready-made image. It runs on a detached thread, so a stopped engine
+delays nothing. A container still running tabs after it was turned off keeps its
+image until `down_for_project`. Containers are removed with
+`rm -f -v`, which takes anonymous volumes only (named volumes stay, Docker and
+Podman alike). Not reachable: images left untagged by builds before the list
+existed, and the engine's build cache.
 
 **Claude transcripts are the one cross-project mount**, and the rule is *read
 every project, write only our own*. `~/.claude/projects` is keyed by encoded

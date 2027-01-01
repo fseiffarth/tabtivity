@@ -6,9 +6,11 @@ import { storageKey } from "../../lib/brand";
  * kind, in this browser's localStorage: a convenience, never project state.
  * A closed draft comes back, but once a New project is made from it the whole
  * record is cleared, so the next New dialog opens on the defaults. Import keeps
- * its choices (location, where it runs, …) across imports and drops only the
- * typed name and description. Local models only is never remembered: every
- * dialog opens with it off, and an old record's `localModelsOnly` is ignored.
+ * its choices (location, …) across imports and drops the typed name and
+ * description and where it runs, so every import starts on this computer. A VM
+ * pick is never restored, not even from a draft. Local models only is never
+ * remembered: every dialog opens with it off, and an old record's
+ * `localModelsOnly` is ignored.
  */
 export interface ProjectDialogMemory {
   projectsRoot?: string;
@@ -23,7 +25,8 @@ export interface ProjectDialogMemory {
 
 const keyOf = (kind: "new" | "import") => storageKey(`projectDialog.${kind}`);
 
-const TIERS = new Set(["local", "container", "vm"]);
+// Not "vm": the dialog never opens on a virtual machine, each one costs disk.
+const TIERS = new Set(["local", "container"]);
 
 /** The remembered answers, each field checked; anything unreadable is dropped. */
 export function readProjectDialogMemory(kind: "new" | "import"): ProjectDialogMemory {

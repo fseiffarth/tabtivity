@@ -115,6 +115,24 @@ guided SLURM wizard. See `remote-projects`.
 - Drop one pill on another (Alt-drag) to group them into a box. See
   `containers-boxes`.
 
+## Deleting a project
+
+Right-click a project's pill → **Delete project…**. The dialog shows how much
+disk space the project takes on this computer.
+
+- **Delete to archive** moves it to the archive. You can restore it, or delete
+  it later, under Settings → Archived projects. The files are still there, so
+  this frees no disk space.
+- Tick **Delete for good now and free the space** to skip the archive. The
+  dialog lists the folders that go and asks for the project's name. The files,
+  the agents' conversations and the project's history are gone; this cannot be
+  undone.
+
+A VM project's disk is deleted with it: push or copy out what you want to keep
+first. The files on a remote host are never touched; only the local copy goes,
+and the dialog says when that copy holds commits the host does not have. A
+folder that also holds another project can only go to the archive.
+
 ## Tags
 
 A tag is a free label on a project (`work`, `thesis`, `client x`); a project

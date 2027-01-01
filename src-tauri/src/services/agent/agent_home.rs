@@ -44,7 +44,7 @@ pub const PROBE_SCOPE_KEY: &str = "probe.cli";
 /// What a scope's local-model home appends to the scope's key. A key is made
 /// of `[A-Za-z0-9_-]` only (`storage::project_key`), so no scope's own home
 /// can carry it.
-const LOCAL_MODEL_SUFFIX: &str = ".local";
+pub(crate) const LOCAL_MODEL_SUFFIX: &str = ".local";
 /// Written once a home has been seeded, so the one-time imports (an existing
 /// per-scope Codex store, the scope's Claude transcripts) never run twice.
 /// Its mtime is also when the seeding ran: `services::token_stats` counts no
@@ -307,6 +307,7 @@ pub struct PreparedHome {
 pub fn prepare_scope_home(scope_id: &str, roots: &[PathBuf]) -> io::Result<PreparedHome> {
     let state_dir = storage::state_dir();
     let home = scope_home_in(&state_dir, scope_id);
+    crate::services::agent_cache::note_use(&state_dir, &home);
     prepare_home_in(&state_dir, &home, scope_id, roots, Seed::Scope)
 }
 
@@ -317,6 +318,7 @@ pub fn prepare_scope_home(scope_id: &str, roots: &[PathBuf]) -> io::Result<Prepa
 pub fn prepare_local_model_home(scope_id: &str, roots: &[PathBuf]) -> io::Result<PreparedHome> {
     let state_dir = storage::state_dir();
     let home = local_model_home_in(&state_dir, scope_id);
+    crate::services::agent_cache::note_use(&state_dir, &home);
     prepare_home_in(&state_dir, &home, scope_id, roots, Seed::LocalModel)
 }
 
@@ -336,7 +338,14 @@ pub fn prepare_local_model_home(scope_id: &str, roots: &[PathBuf]) -> io::Result
 /// (the spawn path decides whether a chat's folder already existed from it).
 /// Called at every assistant spawn.
 pub fn prepare_assistant_home(local: bool, chat_dir: &Path) -> io::Result<PreparedHome> {
-    prepare_assistant_home_in(&storage::state_dir(), local, chat_dir)
+    let state_dir = storage::state_dir();
+    let home = if local {
+        local_model_home_in(&state_dir, storage::ASSISTANT_SCOPE)
+    } else {
+        scope_home_in(&state_dir, storage::ASSISTANT_SCOPE)
+    };
+    crate::services::agent_cache::note_use(&state_dir, &home);
+    prepare_assistant_home_in(&state_dir, local, chat_dir)
 }
 
 /// [`prepare_assistant_home`] against an explicit state dir.
@@ -365,7 +374,9 @@ fn prepare_assistant_home_in(state_dir: &Path, local: bool, chat_dir: &Path) -> 
 /// it with every other home, so a token rotation a probe run caused is adopted
 /// and the stored login does not go stale.
 pub fn prepare_probe_home(cwd: &Path) -> io::Result<PreparedHome> {
-    prepare_probe_home_in(&storage::state_dir(), cwd)
+    let state_dir = storage::state_dir();
+    crate::services::agent_cache::note_use(&state_dir, &probe_home_in(&state_dir));
+    prepare_probe_home_in(&state_dir, cwd)
 }
 
 /// [`prepare_probe_home`] against an explicit state dir.
@@ -379,6 +390,7 @@ pub(crate) fn prepare_probe_home_in(state_dir: &Path, cwd: &Path) -> io::Result<
 pub fn prepare_host_home() -> io::Result<PreparedHome> {
     let state_dir = storage::state_dir();
     let home = host_home_in(&state_dir);
+    crate::services::agent_cache::note_use(&state_dir, &home);
     prepare_home_in(&state_dir, &home, HOST_SCOPE_KEY, &[], Seed::Nothing)
 }
 

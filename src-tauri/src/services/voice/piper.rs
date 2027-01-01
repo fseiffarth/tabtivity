@@ -177,16 +177,16 @@ pub fn offered() -> bool {
     cfg!(feature = "voice-io") && program().is_some()
 }
 
-fn voice_root() -> PathBuf {
+pub(super) fn voice_root() -> PathBuf {
     crate::storage::state_dir().join("voice")
 }
 
 /// The unpacked program folder (`<root>/piper/`).
-fn program_dir_in(root: &Path) -> PathBuf {
+pub(super) fn program_dir_in(root: &Path) -> PathBuf {
     root.join("piper")
 }
 
-fn voices_dir_in(root: &Path) -> PathBuf {
+pub(super) fn voices_dir_in(root: &Path) -> PathBuf {
     root.join("voices")
 }
 
@@ -207,7 +207,7 @@ fn program_installed_in(root: &Path) -> bool {
 }
 
 /// A voice is installed when both its files have the catalog's exact size.
-fn voice_installed_in(root: &Path, voice: &Voice) -> bool {
+pub(super) fn voice_installed_in(root: &Path, voice: &Voice) -> bool {
     let dir = voices_dir_in(root);
     let sized = |file: String, size: u64| std::fs::metadata(dir.join(file)).is_ok_and(|m| m.is_file() && m.len() == size);
     sized(voice.onnx_file(), voice.onnx_size) && sized(voice.json_file(), voice.json_size)

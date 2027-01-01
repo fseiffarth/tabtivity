@@ -54,6 +54,10 @@ until you stop, and the row over the box says **Heard as** the language
 (click it to pick another). Read-aloud then uses the language the tab last
 locked on. Changes apply from the next dictation.
 
+A speech model takes 60 to 574 MB, a natural voice about 60 MB. **Remove**
+beside an installed one (Settings → Voice) deletes it from this computer; you
+can install it again at any time. Stop dictating first.
+
 After a dictation that ended unfinished, the line over the box offers to
 bring back the words you saw (**Restore words** or **Append words**), or
 **Dismiss**.

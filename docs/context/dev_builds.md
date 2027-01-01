@@ -218,7 +218,10 @@ change was not run live.
   it yielded were plausible and wrong. The crash header now carries
   `commit=<short sha>` (`TABTIVITY_BUILD_COMMIT` from `build.rs`), and
   `scripts/crash-symbolize.sh` resolves against the retained copy when the
-  recorded path is stale.
+  recorded path is stale. Released Linux and macOS binaries are stripped
+  (`scripts/strip-release.sh`, from ci-cd's package jobs only); their unstripped
+  twin is that run's `symbols-<sha>-<os>` artifact, passed with `--exe`. Panic
+  entries carry the same offset lines for that reason.
   It declines in CI and from a linked worktree (freezing an agent's tree over
   the user's binary is exactly the surprise to avoid). Off with `git config
   tabtivity.autoDevBuild false`, or `TABTIVITY_NO_AUTO_DEV_BUILD=1` for one commit.

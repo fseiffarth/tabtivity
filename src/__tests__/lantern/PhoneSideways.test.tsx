@@ -28,10 +28,10 @@ vi.mock("../../../mobile-web/src/screens/LocalUnlock", () => ({
 vi.mock("../../../mobile-web/src/offline/keep", async (original) => ({ ...await original<object>(), pruneOfflineOnline: vi.fn() }));
 // A chat that counts its mounts and holds a draft in its own state.
 vi.mock("../../../mobile-web/src/screens/Terminal", () => ({
-  Terminal: ({ tab, back }: { tab: TabRow; back: () => void }) => {
+  Terminal: ({ tab, back, splitList }: { tab: TabRow; back: () => void; splitList?: { hidden: boolean; toggle: () => void } }) => {
     const [draft, setDraft] = useState("");
     useEffect(() => { chat.mounts += 1; }, []);
-    return <main className="terminal-screen"><h1>chat {tab.id}</h1><textarea aria-label="draft" value={draft} onChange={(event) => setDraft(event.target.value)} /><button onClick={back}>Close chat</button></main>;
+    return <main className="terminal-screen"><h1>chat {tab.id}</h1><textarea aria-label="draft" value={draft} onChange={(event) => setDraft(event.target.value)} /><button onClick={back}>Close chat</button>{splitList && <button onClick={splitList.toggle}>{splitList.hidden ? "Show list" : "Hide list"}</button>}</main>;
   },
 }));
 vi.mock("../../../mobile-web/src/screens/Project", () => ({ Project: ({ id }: { id: string }) => <main className="project-screen">project {id}</main> }));
@@ -188,6 +188,43 @@ describe("two panes on a tablet in landscape", () => {
     expect(chat.mounts).toBe(1);
   });
 
+  it("folds the list away from the chat and brings it back, with the draft and the list kept", async () => {
+    shape = "split";
+    render(<App />);
+    fireEvent.click(await inboxRow("ask"));
+    fireEvent.change(screen.getByRole("textbox", { name: "draft" }), { target: { value: "wide" } });
+    const node = list();
+    fireEvent.click(screen.getByRole("button", { name: "Hide list" }));
+    expect(shell().hidden).toBe(true);
+    expect(shell().classList.contains("ln-beside-chat")).toBe(false);
+    expect(localStorage.getItem(storageKey("mobile.splitListHidden"))).toBe("1");
+    fireEvent.click(screen.getByRole("button", { name: "Show list" }));
+    expect(shell().hidden).toBe(false);
+    expect(shell().className).toBe("tabbed split ln-beside-chat");
+    expect(list()).toBe(node);
+    expect(screen.getByRole("textbox", { name: "draft" })).toHaveProperty("value", "wide");
+    expect(chat.mounts).toBe(1);
+  });
+
+  it("opens a chat with the list folded when this device left it so, and closing it shows the list", async () => {
+    shape = "split";
+    localStorage.setItem(storageKey("mobile.splitListHidden"), "1");
+    render(<App />);
+    fireEvent.click(await inboxRow("ask"));
+    expect(screen.getByRole("button", { name: "Show list" })).toBeTruthy();
+    expect(document.querySelector(".ln-beside-chat")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Close chat" }));
+    await inboxRow("ask");
+    expect(shell().hidden).toBe(false);
+  });
+
+  it("offers no list button upright", async () => {
+    shape = "tablet";
+    render(<App />);
+    fireEvent.click(await inboxRow("ask"));
+    expect(screen.queryByRole("button", { name: /(Hide|Show) list/ })).toBeNull();
+  });
+
   it("leaves Classic's chat full-window", async () => {
     root.removeAttribute("data-ui");
     shape = "split";
@@ -274,6 +311,16 @@ describe("lantern-sideways.css", () => {
     // The third narrows the split tier further, never widens it.
     expect(queries[2].split(" and ").filter((part) => part !== "(max-width:1119px)").join(" and ")).toBe(SPLIT_QUERY);
     expect(queries).toHaveLength(3);
+  });
+
+  // Home's list is its own layer, under the chat beside it and the tab bar:
+  // whatever covers the window from inside it has to be named in both rules.
+  it("lifts everything the list opens over the chat, a lamp's bloom too", () => {
+    const layers = (source: string, rule: RegExp) => rule.exec(source)?.[1].split(",").map((part) => part.trim()).sort();
+    const overChat = layers(css, /\.ln-beside-chat > \.home-screen:has\(([^)]+)\)/);
+    const overBar = layers(readFileSync("mobile-web/src/style.css", "utf8") as string, /\.tabbed\.split:has\(([^)]+)\) > \.mobile-tabbar/);
+    expect(overChat).toEqual([".files-library", ".ln-bloom-backdrop", ".offline-files", ".outbox-viewer", ".scan-layer", ".sheet-backdrop"]);
+    expect(overBar).toEqual(overChat);
   });
 
   it("scopes every rule to Lantern, with no literal colour and no import", () => {

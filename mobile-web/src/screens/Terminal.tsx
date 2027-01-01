@@ -97,7 +97,7 @@ import { MarkupNotices } from "./terminal/MarkupNotices";
 import { useChatFiles } from "./terminal/useChatFiles";
 import { useAskedMarkup, useChatMarkup, useMarkupFor } from "./terminal/useChatMarkup";
 import { FocusMenu } from "./terminal/FocusMenu";
-import { HeaderPills, HeaderTitle, ViewSwitch } from "./terminal/TerminalHeader";
+import { HeaderPills, HeaderTitle, ListToggle, ViewSwitch } from "./terminal/TerminalHeader";
 import { useHeaderLamp } from "./terminal/useHeaderLamp";
 import { useQueueMoves } from "./terminal/useQueueMoves";
 import { useSpeechPrefs } from "./terminal/useSpeechPrefs";
@@ -123,7 +123,7 @@ const TABBY_TIPS: readonly HintKey[] = ["sendHold", "chatMenu", "chatSwipe"];
  * model picker already up — once, as soon as the session has drawn.
  * `subagent`: one was picked off the tab card's subagent list, so the session
  * opens in Focus on that subagent's own conversation. */
-export function Terminal({ tab, project: projectOfTab, back, pickModel = false, subagent, signInTab: openedToSignIn = false, openTab, openProject, switchProject, markupBack }: {
+export function Terminal({ tab, project: projectOfTab, back, pickModel = false, subagent, signInTab: openedToSignIn = false, openTab, openProject, switchProject, splitList, markupBack }: {
   tab: TabRow;
   /** The project the tab belongs to, for the files drawer a swipe from the
    * left of the output opens (`ProjectFiles`). */
@@ -142,6 +142,10 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   /** Opens the project wheel (`ProjectWheel`): the project's name under the
    * tab's is the way to it that shows. */
   switchProject?: () => void;
+  /** Lantern in landscape: Home's list beside this chat, which the header
+   * folds away and brings back. It is the way between tabs there, so the
+   * chat has no rail of them, folded or not. */
+  splitList?: { hidden: boolean; toggle: () => void };
   /** Opened from a markup view's Open tab: that view, marking, is kept here
    * tucked away under the bar over the composer, which brings it back. */
   markupBack?: MarkupBack;
@@ -512,7 +516,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   /** The Diffs view (`ChatChanges`) over the chat or the terminal, picked in
    * the view pill's list like the desktop's Diffs tab; never remembered. */
   const [diffsOpen, setDiffsOpen] = useState(false);
-  const pane = useProjectPane({ tab, project, bare, openTab });
+  const pane = useProjectPane({ tab, project, bare, openTab, listed: !!splitList });
   const {
     filesLabel, desktopImagesOff, tablet, splitTier,
     overviewPane, filesOpen, openFiles, railTabs, tabLabel,
@@ -710,8 +714,10 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const accountLimits = useSessionLimits(tab);
   /** A file opened from the chat (a post, the overview, a transcript link,
    * the markup banner) stands in a landscape agent chat's pane, not over the
-   * chat (`data-overview="file"`); Mark up still takes the whole screen. */
-  const filePaned = splitTier && overviewPane && markupAway === null && (outboxOpen !== null || inboxOpen !== null || askedFile !== null);
+   * chat (`data-overview="file"`); Mark up still takes the whole screen, and
+   * so does the file with files at full screen (`filesFull`). */
+  const filePaneable = splitTier && overviewPane;
+  const filePaned = filePaneable && !pane.filesFull && markupAway === null && (outboxOpen !== null || inboxOpen !== null || askedFile !== null);
   const viewers = useOutboxViewers({
     tab, readableHost, atBottomRef, setOutbox, outboxScope, gallery, setGallery, outboxOpen,
     setOutboxOpen, inboxOpen, setInboxOpen, askedFile, markupAway, setMarkupAway, filesOpen,
@@ -830,7 +836,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   );
   useProjectDetail({ project, ...pane });
   const layout = usePaneLayout({ pane, project, view, filePaned, markupAway, setOutboxOpen, setInboxOpen, setAskedFile });
-  const { filesSwipe, filesShown, filesDocked, overviewOffered, paneAt, paneBack, railFolded, railAt } = layout;
+  const { filesSwipe, filesShown, overviewOffered, paneAt, paneBack, railFolded, railAt } = layout;
   /** Where the output is up for a swipe to read; `readableHost` is mounted
    * with it. */
   const readableShown = view === "focus" && (!altScreen || sessionFocus);
@@ -1029,7 +1035,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     setDiffsOpen(false);
     if (view !== choice) chooseView(choice);
   };
-  return <main className={`terminal-screen ${tab.kind}-tab`} data-view={view} data-rail={railAt} data-overview={paneAt} data-keyboard={viewportFit?.keyboard ? "" : undefined} style={fitStyle(viewportFit)}><header><button className="back" onClick={back} aria-label={t("common.back")} title={t("common.back")}><ChevronLeftIcon size="1em" /></button>{lantern && !stripShown && <LampButton className="ln-chat-lamp" look={headerLook} size={32} glyph={<TabRowGlyph tab={tab} />} label={headerLampLabel} onClick={() => setHeaderBloom(true)} />}
+  return <main className={`terminal-screen ${tab.kind}-tab`} data-view={view} data-rail={railAt} data-overview={paneAt} data-keyboard={viewportFit?.keyboard ? "" : undefined} style={fitStyle(viewportFit)}><header><button className="back" onClick={back} aria-label={t("common.back")} title={t("common.back")}><ChevronLeftIcon size="1em" /></button><ListToggle splitList={splitList} />{lantern && !stripShown && <LampButton className="ln-chat-lamp" look={headerLook} size={32} glyph={<TabRowGlyph tab={tab} />} label={headerLampLabel} onClick={() => setHeaderBloom(true)} />}
       {lantern && (isUntested("lantern.phone.chatHeader") || isUntested("lantern.phone.lampGlyph") || (!tablet && isUntested("lantern.phone.chatSwitch"))) && <span className="untested ln-chat-untested">{t("mobile.newTab.untested")}</span>}
       <HeaderTitle tab={tab} projectOfTab={projectOfTab} bare={bare} openTab={openTab} switchProject={switchProject} connected={connected} agentOccupied={agentOccupied}
         assistant={assistant} modelChip={modelChip} pane={pane} view={view} />
@@ -1270,8 +1276,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       connected={connected} stoppedReason={stoppedReason} state={signIn} actions={signInActions} clearPending={clearPending} deliver={deliver} />}
     {fileMenu.sheet}
     <ChatViewers tab={tab} gallery={gallery} setGallery={setGallery} outboxOpen={outboxOpen} setOutboxOpen={setOutboxOpen} inboxOpen={inboxOpen} setInboxOpen={setInboxOpen}
-      outboxScope={outboxScope} tabOutbox={tabOutbox} outboxPictures={outboxPictures} viewers={viewers} filePaned={filePaned} asked={asked} markup={markup} markupFor={markupFor} />
-    <ProjectFilesLayer tab={tab} project={project} pane={pane} filesDocked={filesDocked} asked={asked} markup={markup} markupFor={markupFor} />
+      outboxScope={outboxScope} tabOutbox={tabOutbox} outboxPictures={outboxPictures} viewers={viewers} filePaned={filePaned} filePaneable={filePaneable} asked={asked} markup={markup} markupFor={markupFor} />
+    <ProjectFilesLayer tab={tab} project={project} pane={pane} asked={asked} markup={markup} markupFor={markupFor} />
 
   </main>;
 }

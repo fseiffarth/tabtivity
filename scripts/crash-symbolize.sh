@@ -12,6 +12,11 @@
 #   scripts/crash-symbolize.sh path/to/crash.log    # a copied log
 #   scripts/crash-symbolize.sh -n 2                 # the second-newest crash
 #   scripts/crash-symbolize.sh --force              # resolve anyway (see below)
+#   scripts/crash-symbolize.sh --exe FILE crash.log # a released build: FILE is the
+#                                 # unstripped binary of the crash's commit, from
+#                                 # that CI run's `symbols-<sha>-linux` artifact
+#
+# Rust panics count too: their entry ends with the same `module(+offset)` lines.
 #
 # The binary must be the SAME BUILD the crash came from, and usually it is not:
 # every commit re-freezes the dev build, so a window that has been open a while
@@ -40,28 +45,33 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 nth=1
 force=0
+given=""
 log="$(app_env STATE_DIR "$APP_SHARE_DIR")/crash.log"
 while [ $# -gt 0 ]; do
   case "$1" in
     -n) nth="$2"; shift 2 ;;
     -f|--force) force=1; shift ;;
-    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
+    --exe) given="$2"; shift 2 ;;
+    -h|--help) sed -n '2,34p' "$0"; exit 0 ;;
     *) log="$1"; shift ;;
   esac
 done
 [ -r "$log" ] || { echo "no readable crash.log at $log" >&2; exit 1; }
 command -v addr2line >/dev/null || { echo "addr2line (binutils) is not installed" >&2; exit 1; }
 
-# The nth-newest block from a `=== CRASH: <SIG> code=` header to `=== CRASH END ===`.
+# The nth-newest block from a `=== CRASH: <SIG> code=` or `=== PANIC` header to
+# its END line. An older panic entry has no frames and no END line.
 block=$(awk -v want="$nth" '
-  /^=== CRASH: [A-Z]+ code=/ { blk = $0 "\n"; inblk = 1; next }
+  /^=== CRASH: [A-Z]+ code=/ || /^=== PANIC [0-9]/ { blk = $0 "\n"; inblk = 1; next }
   inblk { blk = blk $0 "\n" }
-  /^=== CRASH END ===/ { if (inblk) { blocks[++n] = blk }; inblk = 0 }
+  /^=== (CRASH|PANIC) END ===/ { if (inblk) { blocks[++n] = blk }; inblk = 0 }
   END { if (n >= want) printf "%s", blocks[n - want + 1] }
 ' "$log")
 [ -n "$block" ] || { echo "no complete crash entry #$nth in $log (an older, one-line entry has no trace)" >&2; exit 1; }
 
 exe=$(printf '%s' "$block" | sed -n 's/.* exe=\([^ ]*\) .*/\1/p' | head -1)
+# A panic entry names no exe: its first frame is in the app's own binary.
+[ -n "$exe" ] || exe=$(printf '%s\n' "$block" | sed -n 's/^\([^ ].*\)(+0x[0-9a-f]*) \[.*/\1/p' | head -1)
 exe_recorded="$exe"   # the path as recorded; `exe` below doubles as "usable"
 ctx=$(printf '%s' "$block" | sed -n '2p')
 printf '%s\n' "$block" | sed -n '1,2p'
@@ -99,6 +109,12 @@ if [ -n "$retained" ] && { [ -n "$stale" ] || [ ! -r "$exe" ]; }; then
     *+local) echo "      (a dirty-tree freeze of that commit — only right if the crash ran that freeze)" >&2 ;;
   esac
   exe="$retained"
+  stale=""
+fi
+
+if [ -n "$given" ]; then
+  [ -r "$given" ] || { echo "cannot read $given" >&2; exit 1; }
+  exe="$given"
   stale=""
 fi
 

@@ -979,7 +979,7 @@ fn deleting_a_message_takes_its_row_body_and_attachments() {
     store.put_attachment(&gone.id, &meta("3"), &own).unwrap();
     store.put_attachment(&kept.id, &meta("2"), &shared).unwrap();
     store
-        .cache_body(&gone.id, 1, Some("<p>x</p>"), None, "[]", 0, false, None)
+        .cache_body(&gone.id, 1, Some("<p>x</p>"), None, "[]", 0, false)
         .unwrap();
 
     assert_eq!(
@@ -1054,7 +1054,7 @@ fn the_blob_getter_refuses_anything_that_is_not_a_digest() {
 fn a_cached_body_is_only_served_for_the_current_sanitizer_version() {
     let (_d, store) = store();
     store
-        .cache_body("m1", 1, Some("<p>hi</p>"), None, "[]", 0, false, None)
+        .cache_body("m1", 1, Some("<p>hi</p>"), None, "[]", 0, false)
         .unwrap();
     assert!(store.cached_body("m1", 1).unwrap().is_some());
     assert!(
@@ -1080,7 +1080,7 @@ fn forgetting_a_message_removes_only_blobs_nothing_else_names() {
     store.put_attachment("m1", &meta("3"), &own).unwrap();
     store.put_attachment("m2", &meta("2"), &shared).unwrap();
     store
-        .cache_body("m1", 1, Some("<p>x</p>"), None, "[]", 0, false, None)
+        .cache_body("m1", 1, Some("<p>x</p>"), None, "[]", 0, false)
         .unwrap();
 
     store.forget_message_content("m1").unwrap();
@@ -1245,7 +1245,6 @@ fn clearing_the_cache_keeps_the_index() {
             "[]",
             0,
             false,
-            Some(&blob),
         )
         .unwrap();
 
@@ -1962,7 +1961,6 @@ mod encrypted {
                 "[]",
                 0,
                 false,
-                None,
             )
             .unwrap();
         let body = store.cached_body(&h.id, 1).unwrap().unwrap();
@@ -2006,7 +2004,6 @@ mod encrypted {
                     "[]",
                     0,
                     false,
-                    None,
                 )
                 .unwrap();
             let blob = store.put_blob(b"attachment plaintext").unwrap();
@@ -2348,7 +2345,6 @@ mod encrypted {
                     "[]",
                     0,
                     false,
-                    Some(&blob),
                 )
                 .unwrap();
             store

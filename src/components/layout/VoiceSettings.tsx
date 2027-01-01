@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { LANGUAGES, useI18nStore, useT, type Language, type TranslationKey } from "../../lib/i18n";
+import { formatBytes } from "../../lib/formatBytes";
 import { IS_HOST_WINDOWS } from "../../lib/platform";
 import { runInstallInTab } from "../../lib/installCommand";
 import {
@@ -10,6 +11,8 @@ import {
   VOICE_PAUSE_MS,
   detectLangs,
   naturalVoiceFor,
+  removeNaturalVoice,
+  removeVoiceModel,
   retryVoiceGpu,
   voiceDeviceLabel,
   voiceDeviceWhy,
@@ -87,6 +90,17 @@ export function VoiceSettings() {
     }
   };
 
+  // An installed download goes again, and the row offers to install it.
+  const remove = async (what: Promise<void>) => {
+    try {
+      await what;
+      setProblem(null);
+    } catch (error) {
+      setProblem(voiceErrorKey(error));
+    }
+    await refresh();
+  };
+
   const retryGpu = async () => {
     await retryVoiceGpu().catch((error: unknown) => setProblem(voiceErrorKey(error)));
     await refresh();
@@ -114,6 +128,12 @@ export function VoiceSettings() {
                 {t("terminal.reader.voice.install")}
               </button>
             )}
+            {installed(model) && (
+              <button type="button" className="settings-btn" title={t("settings.voice.removeModelHelp")} onClick={() => void remove(removeVoiceModel(model))}>
+                {t("settings.voice.remove", { size: formatBytes(status?.models.find((m) => m.id === model)?.sizeBytes ?? 0) })}
+              </button>
+            )}
+            {installed(model) && <UntestedTag id="settings.voice.remove" />}
           </span>
         }
       />
@@ -177,6 +197,17 @@ export function VoiceSettings() {
           control={
             <button type="button" className="settings-btn" onClick={() => void installNatural()}>
               {t("settings.voice.naturalInstall", { n: Math.ceil(naturalVoice.downloadBytes / 1_000_000) })}
+            </button>
+          }
+        />
+      )}
+      {naturalVoice?.installed && (
+        <SettingRow
+          label={<>{t("settings.voice.naturalInstalled")} <UntestedTag id="settings.voice.remove" /></>}
+          help={t("settings.voice.naturalInstalledHelp")}
+          control={
+            <button type="button" className="settings-btn" onClick={() => void remove(removeNaturalVoice(readLang))}>
+              {t("common.remove")}
             </button>
           }
         />

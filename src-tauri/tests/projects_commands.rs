@@ -1883,6 +1883,51 @@ fn permanent_delete_removes_archived_project() {
     });
 }
 
+/// "Delete for good" on the pill: the folder, the entry and the state about it
+/// go, nothing lands in the archive, and the other project stays.
+#[test]
+fn delete_for_good_removes_the_folder_and_leaves_other_projects() {
+    use app_lib::commands::projects::{delete_project_forever_blocking, project_delete_preview_blocking};
+    with_isolated_home("forever-home", |_| {
+        let target = tempdir_in_test_projects("forever-target");
+        for name in ["gone", "kept"] {
+            fs::create_dir_all(target.path().join(name)).expect("project folder");
+        }
+        let gone = new_local_project("gone-project", &target.path().join("gone"));
+        let kept = new_local_project("kept-project", &target.path().join("kept"));
+        let folder = |entry: &app_lib::schema::projects::ProjectEntry| PathBuf::from(entry.directory().expect("folder"));
+        fs::write(folder(&gone).join("data.bin"), vec![1u8; 200_000]).expect("data");
+
+        let preview = project_delete_preview_blocking(gone.id.clone()).expect("preview");
+        assert_eq!(preview.folders, vec![folder(&gone).to_string_lossy().to_string()]);
+        assert!(!preview.partial && preview.unsynced.total == 0);
+
+        delete_project_forever_blocking(gone.id.clone()).expect("delete for good");
+        assert!(!folder(&gone).exists());
+        assert!(folder(&kept).join("project.json").exists());
+        assert!(list_archived_projects().unwrap().is_empty());
+        let left: Vec<String> = get_projects().expect("projects").into_iter().map(|p| p.id).collect();
+        assert!(left.contains(&kept.id) && !left.contains(&gone.id));
+        assert!(delete_project_forever_blocking(gone.id).is_err());
+    });
+}
+
+/// A folder that also holds another project never goes with this one.
+#[test]
+fn delete_for_good_refuses_a_folder_holding_another_project() {
+    use app_lib::commands::projects::{delete_project_forever_blocking, project_delete_preview_blocking};
+    with_isolated_home("forever-nested-home", |_| {
+        let target = tempdir_in_test_projects("forever-nested");
+        let outer = new_local_project("outer-project", target.path());
+        let outer_dir = PathBuf::from(outer.directory().expect("folder"));
+        fs::create_dir_all(outer_dir.join("inner")).expect("inner folder");
+        new_local_project("inner-project", &outer_dir.join("inner"));
+        assert!(project_delete_preview_blocking(outer.id.clone()).is_err());
+        assert!(delete_project_forever_blocking(outer.id).unwrap_err().contains("inner-project"));
+        assert!(outer_dir.exists());
+    });
+}
+
 /// The popup's delete: only a project past the keep period goes, "keep" starts
 /// the period over, and a restored project is left alone.
 #[test]

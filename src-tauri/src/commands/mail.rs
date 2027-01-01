@@ -2951,11 +2951,6 @@ async fn body_inner(rt: MailState, message_id: String) -> Result<MailBody, Strin
         // open with `crypto: None`, and an "invalid signature" or "encrypted,
         // locked" panel would silently turn into ordinary-looking mail.
         if crypto.is_none() {
-            let raw_blob = if raw.len() > crate::services::mail_store::INLINE_BODY_LIMIT {
-                Some(store.put_blob(&raw)?)
-            } else {
-                None
-            };
             store.cache_body(
                 &id,
                 SANITIZER_VERSION,
@@ -2964,7 +2959,6 @@ async fn body_inner(rt: MailState, message_id: String) -> Result<MailBody, Strin
                 &serde_json::to_string(&links).unwrap_or_else(|_| "[]".into()),
                 remote_refs,
                 truncated,
-                raw_blob.as_deref(),
             )?;
         }
 

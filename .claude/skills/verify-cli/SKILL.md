@@ -17,10 +17,32 @@ Two references, read as each step needs them:
 - `scripts/verify-cli/README.md`: how to run a binary for those checks (generic
   driver, stubs, frame replay, per-CLI deep probes).
 
+## Who runs it
+
+Unless the user says otherwise, spawn **one Sonnet subagent per CLI that has a
+new version** (Agent tool, `model: "sonnet"`), all in one message, also when
+only one CLI moved. The user set this default on 2026-12-28, so it needs no
+further go-ahead: name the CLIs and versions in one line, then spawn. A
+different model, count or "do it yourself" in the request wins.
+
+- **You** do step 1, then spawn. Each prompt is short: read
+  `.claude/skills/verify-cli/BRIEF.md`, the CLI, its old and new version, a
+  port range no sibling has, and anything the user asked for.
+- **Each subagent** does steps 2–7, 9 and 10 for its CLI.
+- **You** then check the reports against `git diff`, do step 8 once for every
+  CLI, run the gates once, and give the user one combined report. A surface a
+  subagent left unverified keeps its old `VERIFIED` version.
+
+With no new version anywhere, spawn nothing and report that.
+
 ## Steps
 
-1. **Detect drift.** Run `cargo run --example agent_versions --manifest-path
-   src-tauri/Cargo.toml`. It prints installed against verified versions. Settle
+1. **Detect drift.** Compare the `VERIFIED` rows with the newest release each
+   CLI's source in `services/agent/agent_latest.rs` (`SOURCES`) names: that
+   needs only `npm view` and `curl`. For installed against verified, run
+   `cargo run --example agent_versions --manifest-path src-tauri/Cargo.toml`
+   (it can fail in the fence on a read-only cargo registry; the agent install
+   dir's version folders show the same). Settle
    the old and new version for each CLI in the round. The old one is the
    `VERIFIED` row in `services/agent/agent_versions.rs`, not whatever is
    installed. Done when you can name both versions.

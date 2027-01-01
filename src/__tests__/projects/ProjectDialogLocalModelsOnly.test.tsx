@@ -62,7 +62,11 @@ async function typeName(value: string) {
 }
 
 const localSwitch = () =>
-  screen.getByText("Local models only").closest("label")!.querySelector("input") as HTMLInputElement;
+  screen
+    .getAllByText("Local models only")
+    .map((el) => el.closest("label.toggle-card"))
+    .find(Boolean)!
+    .querySelector("input") as HTMLInputElement;
 
 describe("New Project: Local models only", () => {
   beforeEach(() => {

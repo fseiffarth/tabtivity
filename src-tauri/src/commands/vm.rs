@@ -70,6 +70,52 @@ pub async fn vm_boot(project_id: String) -> Result<vm::VmRuntime, String> {
     app_core::rt::try_blocking("vm", move || vm::ensure_booted(&project_id, &name)).await
 }
 
+/// Remove a VM project that was just created and never became reachable: its
+/// registry entry, its state and its disk. `false` (nothing touched) unless
+/// this process created it and its guest never answered
+/// (`services::vm::discard_failed`).
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn vm_discard_failed(project_id: String) -> Result<bool, String> {
+    app_core::rt::try_blocking("vm", move || vm_discard_failed_blocking(&project_id)).await
+}
+
+pub fn vm_discard_failed_blocking(project_id: &str) -> Result<bool, String> {
+    crate::commands::projects::validate_project_id(project_id)?;
+    vm::discard_failed(project_id, || remove_failed_vm_project(project_id))
+}
+
+/// The order: the disk, the registry entry, the bookkeeping. The VM never ran
+/// for the user, so its disk holds nothing of theirs, and an entry that outlives
+/// it is a listed project they can delete; the other way round a failure would
+/// strand the disk where nobody sees it. What is left after the entry is small
+/// and unread, so a failure there is only logged.
+fn remove_failed_vm_project(project_id: &str) -> Result<bool, String> {
+    use crate::services::project_registry::{patch_projects_list, read_projects_list};
+    // Archived meanwhile: the disk and the agent home belong to the archive.
+    if crate::paths::archive_root().join(project_id).exists() {
+        return Ok(false);
+    }
+    let not_vm = |p: &crate::schema::projects::ProjectEntry| p.id == project_id && !crate::commands::projects::entry_is_vm(p);
+    if read_projects_list()?.iter().any(not_vm) {
+        return Ok(false);
+    }
+    let dir = vm::vm_dir(project_id);
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).map_err(|e| format!("could not remove '{}': {e}", dir.display()))?;
+    }
+    patch_projects_list(|list| {
+        list.retain(|p| p.id != project_id);
+        Ok(())
+    })?;
+    let homes = crate::services::agent_home::delete_scope_home(project_id).map_err(|e| e.to_string());
+    for left in [homes, crate::commands::projects::forget_project_state(project_id, true)] {
+        if let Err(e) = left {
+            eprintln!("vm: discarded project '{project_id}' left something behind: {e}");
+        }
+    }
+    Ok(true)
+}
+
 /// Shut the project's VM down (disconnecting the pooled session first is the
 /// caller's job — `stores/projects` already disconnects on deactivate).
 #[cfg_attr(feature = "desktop", tauri::command)]

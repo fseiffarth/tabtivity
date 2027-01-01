@@ -5,7 +5,10 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod forever;
+pub use forever::*;
 
+use crate::commands::fs_watch::yield_project_folders;
 use crate::paths;
 use crate::schema::project::{
     ComputeHost, DetectedSpecKind, DetectedSpecSource, OpenVpnSpec, Project, RemoteSpec,
@@ -752,15 +755,6 @@ pub(crate) fn entry_is_vm(entry: &ProjectEntry) -> bool {
     entry.extra.get("vm").is_some_and(|v| !v.is_null())
 }
 
-/// [`fs_watch::yield_below`](crate::commands::fs_watch::yield_below) for the
-/// folders of a project about to be renamed, moved or archived.
-pub(crate) fn yield_project_folders(ctx: &Ctx, project_id: &str) -> Vec<crate::commands::fs_watch::Yielded> {
-    let Ok(entry) = crate::services::remote::project_entry(project_id) else { return Vec::new() };
-    let mirror = entry_is_remote(&entry).then(|| crate::services::remote_sync::mirror_dir(project_id));
-    let folders = entry_directory(&entry).map(PathBuf::from).into_iter().chain(mirror);
-    folders.filter_map(|f| crate::commands::fs_watch::yield_below(ctx, &f)).collect()
-}
-
 /// Move a directory tree from `src` to `dst`, creating `dst`'s parent. Tries a
 /// fast `rename` first and falls back to recursive copy + remove in exactly two
 /// cases: a cross-filesystem move, and a `dst` that already exists. The second is
@@ -1147,6 +1141,7 @@ pub fn archive_project_blocking(project_id: String, archived_at: String) -> Resu
 
     let entry = crate::services::remote::project_entry(&project_id)?;
     let remote = entry_is_remote(&entry);
+    let sandbox = entry.extra.get("sandbox").cloned();
 
     let dest = paths::archive_root().join(&project_id);
     // The manifest is written LAST, so its presence is what "already archived"
@@ -1199,6 +1194,7 @@ pub fn archive_project_blocking(project_id: String, archived_at: String) -> Resu
     })?;
     // The folder moved into the archive; its checkpoints name the old place.
     crate::services::checkpoints::purge_project(&project_id);
+    crate::services::sandbox::forget_project_image(&project_id, sandbox.as_ref());
     Ok(())
 }
 
@@ -1252,12 +1248,14 @@ pub fn forget_project_blocking(project_id: String) -> Result<(), String> {
         Ok(())
     })?;
 
+    // The image built for it is of no use without the project.
+    crate::services::sandbox::forget_project_image(&project_id, entry.extra.get("sandbox"));
     forget_project_state(&project_id, remote)
 }
 
 /// The state-dir half of `forget_project`: every directory Tabtivity keeps *about*
 /// a project, keyed by its id — all under the state dir, never under the tree.
-fn forget_project_state(project_id: &str, remote: bool) -> Result<(), String> {
+pub(crate) fn forget_project_state(project_id: &str, remote: bool) -> Result<(), String> {
     let mut dirs = vec![
         storage::project_session_dir(project_id),
         crate::services::agent_session::project_live_sessions_dir(project_id),
@@ -1446,9 +1444,14 @@ fn archived_mirror_unsynced_blocking(project_id: String) -> Result<UnsyncedRepor
     if !manifest.remote {
         return Ok(none);
     }
-    let mirror = dest.join("mirror");
+    Ok(mirror_unsynced(&dest.join("mirror"), &dest.join("state")))
+}
+
+/// [`archived_mirror_unsynced`] for a mirror and its project's state dir,
+/// wherever they are.
+fn mirror_unsynced(mirror: &Path, state_dir: &Path) -> UnsyncedReport {
     if !mirror.join(".git").exists() {
-        return Ok(none);
+        return UnsyncedReport { total: 0, branches: vec![], verified: true };
     }
 
     // Build the host baseline: refs whose history we know reached (or came from)
@@ -1460,7 +1463,7 @@ fn archived_mirror_unsynced_blocking(project_id: String) -> Result<UnsyncedRepor
         format!("--glob={}", crate::brand::GIT_REF_BACKUP),
     ];
     let mut have_baseline = !git_in(
-        &mirror,
+        mirror,
         &["for-each-ref", crate::brand::GIT_REF_INCOMING, crate::brand::GIT_REF_BACKUP],
     )
     .is_empty();
@@ -1470,7 +1473,7 @@ fn archived_mirror_unsynced_blocking(project_id: String) -> Result<UnsyncedRepor
     let pair = crate::brand::PAIR;
     for name in [crate::brand::Name::GIT_REF_INCOMING, crate::brand::Name::GIT_REF_BACKUP] {
         if let Some(old) = pair.legacy(name) {
-            if !git_in(&mirror, &["for-each-ref", &old]).is_empty() {
+            if !git_in(mirror, &["for-each-ref", &old]).is_empty() {
                 crate::brand::legacy_hit("git-refs");
                 have_baseline = true;
                 negatives.push(format!("--glob={old}"));
@@ -1478,12 +1481,12 @@ fn archived_mirror_unsynced_blocking(project_id: String) -> Result<UnsyncedRepor
         }
     }
     if let Ok(state) = storage::read_json::<crate::services::git_peer::GitPeerState>(
-        &dest.join("state").join("git_peer.json"),
+        &state_dir.join("git_peer.json"),
     ) {
         if let Some(sha) = remote_head_sha(&state) {
             // Only include a sha the mirror actually has, else rev-list errors out.
             if !git_in(
-                &mirror,
+                mirror,
                 &[
                     "rev-parse",
                     "--verify",
@@ -1503,14 +1506,14 @@ fn archived_mirror_unsynced_blocking(project_id: String) -> Result<UnsyncedRepor
     let mut branches = Vec::new();
     let mut total = 0usize;
     let heads = git_in(
-        &mirror,
+        mirror,
         &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
     );
     for branch in heads.lines().map(str::trim).filter(|b| !b.is_empty()) {
         let mut args: Vec<&str> = vec!["rev-list", "--count", branch, "--not"];
         let neg_refs: Vec<&str> = negatives.iter().map(String::as_str).collect();
         args.extend_from_slice(&neg_refs);
-        let count: usize = git_in(&mirror, &args).parse().unwrap_or(0);
+        let count: usize = git_in(mirror, &args).parse().unwrap_or(0);
         if count > 0 {
             total += count;
             branches.push(UnsyncedBranch {
@@ -1520,11 +1523,11 @@ fn archived_mirror_unsynced_blocking(project_id: String) -> Result<UnsyncedRepor
         }
     }
 
-    Ok(UnsyncedReport {
+    UnsyncedReport {
         total,
         branches,
         verified: have_baseline,
-    })
+    }
 }
 
 /// The sha of a persisted `remote_head`, if it names a concrete commit.
@@ -1546,11 +1549,16 @@ pub async fn delete_archived_project(project_id: String) -> Result<(), String> {
 pub fn delete_archived_project_blocking(project_id: String) -> Result<(), String> {
     validate_project_id(&project_id)?;
     let dest = paths::archive_root().join(&project_id);
+    // Read before the folder goes: it says whether an image was built.
+    let manifest = storage::read_json::<ArchiveManifest>(&dest.join("entry.json")).ok();
     if dest.exists() {
         fs::remove_dir_all(&dest).map_err(|e| e.to_string())?;
     }
     crate::services::agent_home::delete_scope_home(&project_id).map_err(|e| e.to_string())?;
     purge_project_time(&project_id)?;
+    if let Some(m) = manifest {
+        crate::services::sandbox::forget_project_image(&project_id, m.entry.extra.get("sandbox"));
+    }
     Ok(())
 }
 
@@ -2276,6 +2284,7 @@ pub fn set_project_git_push_mcp(project_id: String, level: Option<String>, prote
 /// project's own `project.json` (best effort — the list is the source of truth).
 fn write_project_sandbox_spec(project_id: &str, spec: &SandboxSpec) -> Result<(), String> {
     let value = serde_json::to_value(spec).map_err(|e| e.to_string())?;
+    let stored = value.clone();
     patch_project_entry_mirrored(
         project_id,
         |entry| {
@@ -2283,7 +2292,9 @@ fn write_project_sandbox_spec(project_id: &str, spec: &SandboxSpec) -> Result<()
             Ok(())
         },
         |project, ()| project.sandbox = Some(spec.clone()),
-    )
+    )?;
+    crate::services::sandbox::release_project_image(project_id, Some(&stored));
+    Ok(())
 }
 
 /// Toggle-time container preflight: is docker installed, is the daemon up, does
@@ -2301,6 +2312,13 @@ fn write_project_sandbox_spec(project_id: &str, spec: &SandboxSpec) -> Result<()
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn sandbox_preflight(project_id: String) -> Result<crate::services::sandbox::PreflightReport, String> {
     app_core::rt::blocking("project", move || crate::services::sandbox::preflight_report(&project_id)).await
+}
+
+/// Build a project's Dockerfile image now, changed or not (a build takes
+/// minutes, so on the blocking pool).
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn sandbox_rebuild_image(project_id: String) -> Result<(), String> {
+    app_core::rt::try_blocking("project", move || crate::services::sandbox::rebuild_image_blocking(&project_id)).await
 }
 
 /// Set (or clear) the OpenVPN client config on a **remote** project's SSH spec,
@@ -4838,6 +4856,10 @@ fn create_claimed_project(
         list.push(entry.clone());
         Ok(entry)
     })?;
+    if is_vm {
+        // Until its guest answers, a failed VM may be discarded whole.
+        crate::services::vm::mark_created(&id);
+    }
 
     // Lockstep on by default for a git-backed remote project — the same call
     // `extend_project_to_remote` makes, for the same reason: the host root was

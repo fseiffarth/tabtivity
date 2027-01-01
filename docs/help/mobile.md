@@ -406,6 +406,12 @@ prompt queue, the conversation's files and links, and a file opens in a pane
 beside the chat instead of over it. A phone, even on its side, shows none of
 this.
 
+In landscape the project's files stand beside the chat, and an open file beside
+its folder. The **Full screen** button (two arrows, at the top of the files and
+of an open file) gives them the whole screen, and **Side by side** brings the
+chat or the folder back next to them. The choice holds for all files and is kept
+on this device.
+
 ## Steering with a keyboard
 
 With a Bluetooth keyboard on the phone or iPad, the same navigation mode as on

@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 
 import { useLanternCalm } from "../../hooks/useUiStyle";
 import { useT, type TranslationKey } from "../../lib/i18n";
-import { BLOOM_HOLD_MS, bloomActions, bloomMoved, isBloomKey, petalOffset, type BloomActionId } from "../../lib/lantern/bloom";
+import { BLOOM_HOLD_MS, bloomActions, bloomCentre, bloomMoved, isBloomKey, petalOffset, type BloomActionId, type BloomReach } from "../../lib/lantern/bloom";
 import type { LanternLook, LanternState } from "../../lib/lantern/look";
 import { writeAppInput } from "../../lib/terminal/terminalInput";
 import { noteUserInput, useActivityStore } from "../../stores/activity";
@@ -177,6 +177,24 @@ export function useLanternBloom(target: BloomTarget | null): {
   return { handlers, element };
 }
 
+/** How far the drawn petals reach from the centre. Layout sizes, so neither the
+ *  opening animation nor its scale counts; a label's length does (the left
+ *  petal is wider than the bloom's box in most languages). Right and bottom are
+ *  at least the box, which the portal's own clamp keeps inside. */
+function bloomReach(field: HTMLElement): BloomReach {
+  const reach: BloomReach = { left: 0, right: BLOOM_HALF, top: 0, bottom: BLOOM_HALF };
+  for (const petal of field.querySelectorAll<HTMLElement>(".ln-bloom-petal")) {
+    const at = petalOffset(petal.dataset.bloom as BloomActionId, PETAL_RADIUS);
+    const halfW = petal.offsetWidth / 2;
+    const halfH = petal.offsetHeight / 2;
+    reach.left = Math.max(reach.left, halfW - at.x);
+    reach.right = Math.max(reach.right, halfW + at.x);
+    reach.top = Math.max(reach.top, halfH - at.y);
+    reach.bottom = Math.max(reach.bottom, halfH + at.y);
+  }
+  return reach;
+}
+
 /** The open bloom: petals around a 56 px lamp, or the menu rows. */
 function BloomSurface({
   target,
@@ -197,6 +215,14 @@ function BloomSurface({
     working: target.tab.kind === "shell" ? false : working,
     canHandoff: canContinueInAnotherCli(target.scope, target.tab),
   });
+  const field = useRef<HTMLDivElement | null>(null);
+  const [centre, setCentre] = useState({ x: open.x, y: open.y });
+  // Before the first paint: the portal's clamp guards only the right and bottom
+  // edges, and the bloom grows up and left of its lamp too.
+  useLayoutEffect(() => {
+    if (!field.current) return;
+    setCentre(bloomCentre({ x: open.x, y: open.y }, bloomReach(field.current), { width: window.innerWidth, height: window.innerHeight }));
+  }, [open.x, open.y]);
   const run = (id: BloomActionId) => {
     if (id === "continue") return onHandoff();
     onClose();
@@ -221,8 +247,8 @@ function BloomSurface({
   }
 
   return (
-    <ContextMenuPortal x={open.x - BLOOM_HALF} y={open.y - BLOOM_HALF} onClose={onClose} className="ln-bloom">
-      <div className="ln-bloom-field" role="menu" aria-label={target.label}>
+    <ContextMenuPortal x={centre.x - BLOOM_HALF} y={centre.y - BLOOM_HALF} onClose={onClose} className="ln-bloom">
+      <div ref={field} className="ln-bloom-field" role="menu" aria-label={target.label}>
         <span className="ln-bloom-centre">
           <LanternLamp look={target.look} size={56} glyph={<TabLampGlyph kind={target.tab.kind} />} label={target.label} style={{ "--ln-lamp-bg": "var(--ln-surface-3)" } as CSSProperties} />
         </span>

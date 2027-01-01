@@ -1745,7 +1745,7 @@ span.files-close { background:transparent; }
 .files-library-more svg, .option-list .files-more svg { stroke-width:3.2; }
 /* ⋯ and, inside a folder, × (`files-library-close`): out of the library from any folder. */
 .files-library-actions { justify-self:end; display:flex; align-items:center; }
-.files-library-close svg { stroke-width:2.2; }
+.files-library-close svg, .files-library-more.files-full svg { stroke-width:2.2; }
 .files-library-bar { flex:0 0 auto; display:grid; gap:11px; padding:10px 10px 0; }
 .files-library-body { flex:1; display:grid; align-content:start; gap:11px; min-height:0; padding:10px 10px calc(16px + env(safe-area-inset-bottom)); overflow:auto; overscroll-behavior:contain; }
 /* A list row's ⋯, after its ↗ Share. */
@@ -2305,6 +2305,8 @@ span.files-close { background:transparent; }
    pills; Save is a download link drawn like the buttons beside it. */
 .outbox-viewer-head .outbox-action { display:inline-flex; align-items:center; min-height:32px; padding:0 11px; border:1px solid #34384a; border-radius:999px; background:#141a26; color:#d8e2f5; font:500 .78rem/1 Inter,ui-sans-serif,system-ui,sans-serif; text-decoration:none; white-space:nowrap; }
 .outbox-viewer-head .outbox-action:disabled { opacity:.45; }
+.outbox-viewer-head .outbox-action.files-full { justify-content:center; min-width:44px; }
+.outbox-viewer-head .files-full svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
 /* Opens in the browser's tab through a ticket (`openOutside`), so a button —
    drawn as the link it replaced. */
 .outbox-open { border:0; background:transparent; color:#8fb8ff; font:inherit; padding:0; text-decoration:underline; text-align:left; }
@@ -3004,6 +3006,7 @@ ul.option-list:not(.files-list) > li:not(.option-list-group) { overflow:hidden; 
   .terminal-screen > header > .terminal-gallery { order:5; }
   .terminal-screen > header > .terminal-view-switch { order:6; margin-left:0; }
   .terminal-screen > header > .drawer-open { order:7; }
+  .terminal-screen > header > :is(.list-toggle,.list-toggle-untested) { order:0; }
   .header-pill,.terminal-screen > header > .terminal-gallery,.terminal-screen > header > .drawer-open { display:inline-flex; align-items:center; justify-content:center; gap:6px; flex:0 0 auto; height:var(--hit); min-width:var(--hit); padding:0 14px; border:0; border-radius:999px; background:#1a1d2b; color:#e7e9f2; font-size:var(--fs-sub); font-weight:600; box-shadow:var(--soft); }
   .terminal-screen > header > .drawer-open { width:var(--hit); padding:0; }
   .terminal-screen > header > .drawer-open svg { width:20px; height:20px; }
@@ -3041,7 +3044,7 @@ ul.option-list:not(.files-list) > li:not(.option-list-group) { overflow:hidden; 
   .terminal-screen[data-rail="strip"] > .chat-strip { grid-row:2; }
   .terminal-screen[data-rail="strip"] > .terminal-body { grid-row:3; }
   .terminal-screen[data-rail="strip"] > .terminal-controls { grid-row:4; }
-  .chat-strip { display:flex; align-items:center; gap:4px; min-width:0; padding:0 12px 8px 0; }
+  .chat-strip { display:flex; align-items:center; gap:4px; min-width:0; margin:0; padding:0 12px 8px 0; }
   .chat-strip > .untested { flex:0 0 auto; margin:0; }
   .chat-strip-list { display:flex; flex:1 1 auto; gap:8px; min-width:0; padding:0 12px; overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain; scrollbar-width:none; }
   .chat-strip-list::-webkit-scrollbar { display:none; }
@@ -3187,8 +3190,8 @@ ul.option-list:not(.files-list) > li:not(.option-list-group) { overflow:hidden; 
   /* The section bar is a compact tray at the foot of the list. */
   .tabbed.split > .mobile-tabbar { inset:auto auto max(24px,calc(env(safe-area-inset-bottom) + 12px)) 24px; transform:none; width:296px; padding:4px; border-radius:18px; background:#0b0d13; box-shadow:none; }
   /* Under the list's own layers (z-index 7) the tray would paint over them: a
-     sheet, and the files library or viewer Favorites opens. */
-  .tabbed.split:has(.sheet-backdrop,.files-library,.outbox-viewer,.scan-layer) > .mobile-tabbar { visibility:hidden; }
+     sheet, a lamp's bloom, and the files library or viewer Favorites opens. */
+  .tabbed.split:has(.sheet-backdrop,.files-library,.outbox-viewer,.offline-files,.scan-layer,.ln-bloom-backdrop) > .mobile-tabbar { visibility:hidden; }
 }
 
 /* A phone held sideways (844×390 and the like): too short for the tablet

@@ -37,7 +37,8 @@ lamp of its most urgent agent.
 choices around it — **Answer** (above), **Open** (right), **Stop** (below;
 interrupts the running turn like Esc in its terminal) and **Continue in…**
 (left; the Continue in a new session dialog). A choice that cannot act is
-dimmed. With Calm motion, or from a focused lamp with the context-menu key or
+dimmed. Near a window edge the bloom moves inward, so all four stay in view.
+With Calm motion, or from a focused lamp with the context-menu key or
 Shift+F10, the same four rows open as a plain menu. Esc or a click elsewhere
 closes it.
 
@@ -133,7 +134,9 @@ chat still takes the whole screen.
 **A tablet in landscape** shows the sections, the list and the chat side by
 side: tap a row to open its chat beside the list, tap another to swap it, and
 close the chat to be left with the list. The sections change the list while the
-chat stays; with the chat's overview or files open, the list narrows. Turning
+chat stays; with the chat's overview or files open, the list narrows. The
+panel button beside the chat's back arrow hides the sections and the list, so the chat
+takes the whole screen, and brings them back; the tablet remembers it. Turning
 the tablet keeps the chat and what you have typed.
 
 🔍 finds a project from any section. The phone's back returns to the Inbox
@@ -150,7 +153,8 @@ groups its rows under **This chat**, **This tab** and **End**.
 In an agent's chat the header switches between **Chat** and **Terminal**, with
 ⋯ for the view menu's other rows. While another agent is asking or working, a row
 of named lamps stands under the header: a tap switches chat, and the ringed lamp
-is the chat you are in. Held sideways, those lamps move to the left edge with
+is the chat you are in. Two lamps share the row, each with its state beside it.
+Held sideways, those lamps move to the left edge with
 their state, and while the agent asks, the question stands on the right, over
 **Dictate** and **Send**. Turning the phone keeps what you had typed.
 

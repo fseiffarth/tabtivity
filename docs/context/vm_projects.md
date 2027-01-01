@@ -130,6 +130,19 @@ kill an innocent process). Archive moves the VM state dir (overlay included —
 it's the working tree) into the archive; restore moves it back; deleting the
 archive deletes the overlay.
 
+## A creation whose first boot fails is discarded
+
+`vm_discard_failed` removes the entry, the disk and the state of a VM project
+that never worked, so a retry does not pile up overlays. The overlay is the
+only copy of a VM's files, so eligibility is narrow
+(`services::vm::discard_failed`): created by this process, never answered over
+SSH since (in memory, plus the `reached` / `known_hosts` files another process
+on the state dir would leave). After a restart nothing is eligible. The disk
+goes before the entry: a failure leaves a listed project the user can delete,
+never a disk nobody sees. The dialog then closes, since creating again would
+make a second VM. The boot
+log's tail survives as `<state_dir>/vm/last-failed-boot.log`.
+
 ## Base image: fetch and bake are build tabs
 
 Both are one-click shell scripts run in a visible tab (house convention),

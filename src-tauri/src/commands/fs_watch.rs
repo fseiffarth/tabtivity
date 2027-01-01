@@ -310,6 +310,16 @@ pub fn yield_below(ctx: &Ctx, folder: &Path) -> Option<Yielded> {
     (!given.is_empty()).then(|| Yielded { ctx: ctx.0.clone(), given })
 }
 
+/// [`yield_below`] for the folders of a project about to be renamed, moved or
+/// archived.
+pub(crate) fn yield_project_folders(ctx: &Ctx, project_id: &str) -> Vec<Yielded> {
+    use crate::commands::projects::{entry_directory, entry_is_remote};
+    let Ok(entry) = crate::services::remote::project_entry(project_id) else { return Vec::new() };
+    let mirror = entry_is_remote(&entry).then(|| crate::services::remote_sync::mirror_dir(project_id));
+    let folders = entry_directory(&entry).map(PathBuf::from).into_iter().chain(mirror);
+    folders.filter_map(|f| yield_below(ctx, &f)).collect()
+}
+
 impl Drop for Yielded {
     fn drop(&mut self) {
         let (ctx, given) = (self.ctx.clone(), std::mem::take(&mut self.given));
