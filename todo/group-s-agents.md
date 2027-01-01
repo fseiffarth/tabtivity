@@ -4081,6 +4081,19 @@ unchanged; the new agents are additive.
   folder stayed empty in every offline round; fill it once with a real picture
   turn and look.
 
+### Ollama: left open by the 0.40.26 verification round
+
+- [ ] The context question before a local agent tab (`useOllamaContextGate`) knows
+  only a model that is already loaded. 0.40.26's `serving_context_length` tells the
+  next load's window on a server with a set default, whoever started it: carry it in
+  `list_ollama_models_detailed` and ask before the first load too.
+- [ ] 🖐️ A Pi tab on a local model, first one in a project, Ollama 0.40.26 or later:
+  it installs Ollama's plugin, opens and answers; a second tab opens without the wait.
+  - [ ] ✅ Works on Linux (X11)
+  - [ ] ❌ Doesn't work on Linux (X11)
+  - [ ] ✅ Works on Windows
+  - [ ] ❌ Doesn't work on Windows
+
 ### OpenCode: left open by the 2.7.0 verification round
 
 - [x] On Windows the Chat's Enter could miss the prompt (2.6.7 and 2.7.0): `/new`

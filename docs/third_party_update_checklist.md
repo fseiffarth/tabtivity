@@ -5802,8 +5802,24 @@ python3 scripts/verify-cli/antigravity/hooks.py mail <label> <read-only agy> <po
 
 ## 2. Ollama
 
-**Where** `commands/ollama.rs` (everything), `services/mail_ai.rs`,
-`src/lib/ollamaStatus.ts`, `src/lib/agents/localDrivers.ts`, `src/lib/gpu.ts`.
+Verified against **0.40.26** (2027-01-01, Windows, beside 0.40.19, both outside the
+app and CPU-only). The API only gained fields: `/api/show` has `licenses[]` and
+`serving_context_length`, the window the next load gets. It equals what `/api/ps`
+then reports (a Modelfile `num_ctx` and the trained cap included), and is absent
+while the server's default is automatic; `next_load_window` takes it first.
+`ollama launch claude` now also sets `CLAUDE_CODE_MAX_CONTEXT_TOKENS` to the loaded
+window. `ollama launch pi` no longer writes `models.json`: it installs the npm
+package `@ollama/pi` into the home's Pi, so a home's first launch fails without the
+registry (0.40.19 only warned), and later ones do not. Its `POST /api/me` is refused
+by the local-models-only lane, which Pi survives. With a 4,096-token window Pi has
+one token left and prints nothing. Claude, Codex, Droid, Cline and Copilot launch as
+before (argv, environment and files seen by fake agents). Not exercised: GPU
+discovery and `OLLAMA_IGPU_ENABLE`'s effect, the systemd unit, macOS, OpenClaw past
+its risk question, a real agent other than Pi, cloud models and Ollama's web search
+(threat model gap 228).
+
+**Where** `commands/ollama.rs` and `commands/ollama/`, `services/ollama_client.rs`,
+`services/local_drivers.rs`, `services/mail_ai.rs`, `src/lib/ollamaStatus.ts`, `src/lib/agents/localDrivers.ts`, `src/lib/gpu.ts`.
 Headless probe: `cargo run --example ollama_probe --manifest-path src-tauri/Cargo.toml`.
 
 **Assumes**
@@ -5826,7 +5842,8 @@ Headless probe: `cargo run --example ollama_probe --manifest-path src-tauri/Carg
   to hand Claude Code an Anthropic-compatible endpoint; sub-commands used:
   `claude`, `codex`, `droid`, `openclaw`, `pi`, `cline` (OpenCode never goes
   through it). `ollama launch --help` is read to learn whether the subcommand
-  exists. `launch` writes `~/.codex/model.json`, Pi's `models.json` (and
+  exists. `launch` writes `~/.codex/model.json`, Pi's `models.json` (up to
+  0.40.19; in 0.40.26 the `@ollama/pi` package and `settings.json`'s `packages`; it
   migrates a legacy `@mariozechner/pi-coding-agent` install with `npm -g`),
   and Cline's `providers.json` + `globalState.json` — Cline's login file
   (per scope since 2026-10-08, not shared); a local-model home stays
@@ -5853,6 +5870,7 @@ ollama --version; ollama serve --help | grep -i igpu; ollama launch --help
 curl -s localhost:11434/api/show -d '{"model":"<any>"}' | jq '.capabilities, (.model_info|keys)'
 cargo run --example ollama_probe --manifest-path src-tauri/Cargo.toml
 cargo test --manifest-path src-tauri/Cargo.toml ollama
+python scripts/verify-cli/ollama/probe.py <version> <bin> <port> <models-dir>   # both versions, then diff
 ```
 
 Release-note triggers: any `/api/*` shape change, a new capability keyword,

@@ -292,6 +292,8 @@ through their own SSH login.
    OpenClaw, Cline or Copilot (through `ollama launch`) — every one only when the model
    supports tool calling. A ⚠ marks the agents built around hosted frontier
    models, which a local model may answer badly.
+   With Ollama 0.40.26 or later, the first **Pi** tab in a project downloads
+   Ollama's Pi plugin, so it needs an internet connection; later ones do not.
    The group's **Model:** row picks which local model the tabs use (a model
    that cannot call tools gets no agent).
 3. If the model is not on the GPU yet, the group offers **Load onto GPU to

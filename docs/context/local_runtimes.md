@@ -848,6 +848,7 @@ Method: a fake `claude` and a fake `codex` script first on `PATH` that write the
 
 - **Not set:** `ANTHROPIC_MODEL`, the proxy variables, any timeout variable, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`.
 - **Files written under the scratch HOME:** only `~/.ollama/config.json` (`{"integrations":{"claude":{"models":["gemma4:e4b"]}}}`, Ollama's own launcher state). No Claude settings, no `.claude.json`, no `.claude/`.
+- **0.40.26** (2027-01-01, `scripts/verify-cli/ollama/probe.py`) sets the same, plus `CLAUDE_CODE_MAX_CONTEXT_TOKENS` = the window the model is loaded with, as `claude_runtime_env` does on the other runtimes.
 - Against the app's `claude_managed_settings` env block: the app also pins `ANTHROPIC_MODEL`, the proxy variables, `ANTHROPIC_UNIX_SOCKET` and `NO_PROXY`; Ollama additionally sets the attribution, auto-mode, feedback, MCP and token-reminder variables.
 
 ### 4.2 `ollama launch codex --model gemma4:e4b`

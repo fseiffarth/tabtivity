@@ -261,9 +261,10 @@ pub(crate) const LOCAL_DRIVERS: &[LocalDriver] = &[
         id: "pi",
         label: "Pi",
         bin: "pi",
-        // `ollama launch pi` writes Pi's `models.json` provider (with
-        // `reasoning` only for a thinking model) into the tab's local-model
-        // home; no hand-rolled fallback, since none could be verified.
+        // `ollama launch pi` wires Pi in the tab's local-model home: up to
+        // 0.40.19 a provider in `models.json`, in 0.40.26 the npm package
+        // `@ollama/pi` (so a home's first launch needs the registry). No
+        // hand-rolled fallback, since none could be verified.
         launch_sub: Some("pi"),
         fallback: None,
         needs_tools: true,
@@ -783,7 +784,7 @@ pub(crate) fn claude_managed_settings(model: &str, addr: &str) -> String {
 }
 
 /// What `ollama launch claude` sets besides the endpoint, the token and the
-/// models (measured on Ollama 0.40.19, `docs/context/local_runtimes.md` 4.1):
+/// models (measured on Ollama 0.40.19 and 0.40.26, `docs/context/local_runtimes.md` 4.1):
 /// no attribution block, Claude Code's own auto-mode classifier rather than
 /// the server's, no feedback survey or command, no error reports, the host
 /// owns the provider, no token reminder, no claude.ai MCP connectors.
