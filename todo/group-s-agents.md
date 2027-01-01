@@ -4508,6 +4508,11 @@ unchanged; the new agents are additive.
     - [ ] ❌ Doesn't work on Windows
     - [ ] ✅ Works on macOS
     - [ ] ❌ Doesn't work on macOS
+- [x] Codex on Windows was blocked in every new project: the `elevated` sandbox's per-home UAC setup was declined or unseen, and each command failed with error 1223. Such a home now gets `features.prefer_mxc` (`agent_global::default_codex_windows_sandbox`).
+  - [x] 🤖 Automated test — `codex_prefers_mxc_where_the_elevated_sandbox_was_never_set_up`
+  - [ ] 🖐️ Manual test — Windows, a project where Codex never ran: open a Codex tab and ask it to run `git status`. No administrator prompt appears and the command runs
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
 - [ ] Codex 0.180.0: each TUI launch writes a diagnostic log at `$CODEX_HOME/log/tui/<uuid>.N.log` (rotating per launch). In the app that is every agent home; nothing reads it and nothing prunes old launches' files. Check upstream's retention after a few weeks of use, and prune with the agent home's other leftovers if it grows.
 - [ ] Codex 0.179.0: `codex exec --subagents` / `--no-subagents` set the subagent tools for a new local thread (kept on resume and fork; `features.multi_agent_v2` outranks them). Tabby's pin still uses `features.multi_agent=false` (`assistant.rs`, verified unchanged on 0.179.0), so nothing is replaced. A per-tab "subagents on/off" switch in Manage CLIs could pass the flag. Waited: `exec`-only flag (the TUI's launch takes no such flag in `--help`), and Tabtivity injects no tool-set choice outside the assistant scope (AGENTS.md).
 - [ ] Codex 0.179.0: the TUI's `/model` slash-menu row now shows the selected model. The two-step `/model` sheet reader (`readModelPicker`) reads the sheet, not the menu, so it is untouched. The menu row could feed the Chat card's model chip without opening the sheet. Waited: no frame of the menu (no tmux on the Windows round); `screens.sh` on Linux first.

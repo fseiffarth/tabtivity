@@ -986,6 +986,15 @@ each preparation (`default_codex_reviewer`; every home but the probe one):
 since 0.180.0 a missing key means automatic review in a signed-in session that
 can write the project, while the switch reads "off".
 
+On Windows a home whose config says `windows.sandbox = "elevated"` but holds no
+`.codex/.sandbox/setup_marker.json` gets `features.prefer_mxc = true`
+(`default_codex_windows_sandbox`). The elevated setup is per Codex home, so each
+project raised its own UAC prompt; unseen from the phone, every command failed
+with error 1223. MXC needs no setup, and the `elevated` value stays for a
+Windows without it. `windows.sandbox = "mxc"` was not used: it fails outright
+where MXC is missing. Homes already set up, and a `prefer_mxc` the home names,
+stay.
+
 The fence-tool probe caches success, but retries failure on the next request.
 Installing bubblewrap therefore allows the next tab to start without restarting
 Tabtivity. The project menu reports the policy for **new spawns**, not an inspection

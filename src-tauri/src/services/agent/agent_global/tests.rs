@@ -335,6 +335,56 @@ fn codex_asks_the_user_in_a_home_where_nobody_chose_a_reviewer() {
 }
 
 #[test]
+fn codex_prefers_mxc_where_the_elevated_sandbox_was_never_set_up() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let home = tmp.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let file = home.join(".codex/config.toml");
+    let spawn = || {
+        apply_to_home(&state, &home).unwrap();
+        default_codex_windows_sandbox(&home).unwrap();
+        std::fs::read_to_string(&file).unwrap()
+    };
+    // No config, and a config that asks for no elevated sandbox: untouched.
+    default_codex_windows_sandbox(&home).unwrap();
+    assert!(!file.exists());
+    for own in ["model = \"m\"\n", "[windows]\nsandbox = \"unelevated\"\n"] {
+        write(&file, own);
+        assert_eq!(spawn(), own);
+    }
+    // The layer's `elevated` in a new home: MXC first, the setting kept as
+    // the fallback; a second spawn changes nothing.
+    write(&file, "# mine\n[features]\nx = true\n");
+    write(&global_dir_in(&state).join(".codex/config.toml"), "[windows]\nsandbox = \"elevated\"\n");
+    let text = spawn();
+    let doc: toml_edit::DocumentMut = text.parse().unwrap();
+    assert_eq!(doc["features"]["prefer_mxc"].as_bool(), Some(true), "{text}");
+    assert_eq!(doc["features"]["x"].as_bool(), Some(true), "{text}");
+    assert_eq!(doc["windows"]["sandbox"].as_str(), Some("elevated"), "{text}");
+    assert!(text.contains("# mine"), "{text}");
+    assert_eq!(spawn(), text);
+    // The user's own answer stays (the layer merge may reorder the tables).
+    let prefers = |text: &str| {
+        let doc: toml_edit::DocumentMut = text.parse().unwrap();
+        assert_eq!(doc["windows"]["sandbox"].as_str(), Some("elevated"), "{text}");
+        doc.get("features").and_then(|f| f.get("prefer_mxc")).and_then(|v| v.as_bool())
+    };
+    let refused = "[windows]\nsandbox = \"elevated\"\n\n[features]\nprefer_mxc = false\n";
+    write(&file, refused);
+    assert_eq!(prefers(&spawn()), Some(false));
+    // So does a home where the setup went through.
+    let elevated = "[windows]\nsandbox = \"elevated\"\n";
+    write(&file, elevated);
+    write(&home.join(".codex/.sandbox/setup_marker.json"), "{\"version\": 5}");
+    assert_eq!(prefers(&spawn()), None);
+    // A broken config is left as it is.
+    write(&file, "not = [toml");
+    assert!(default_codex_windows_sandbox(&home).is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "not = [toml");
+}
+
+#[test]
 fn the_opencode_warming_switch_edits_one_key_and_reaches_every_home() {
     let tmp = tempfile::tempdir().unwrap();
     let state = tmp.path().join("state");

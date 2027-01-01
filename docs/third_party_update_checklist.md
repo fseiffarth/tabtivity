@@ -1406,6 +1406,14 @@ tab and resume/fork remain tagged for live verification.
   names no reviewer gets `user` (`agent_global.rs`,
   `the_codex_auto_review_switch_edits_one_key_and_reaches_every_home`,
   `codex_asks_the_user_in_a_home_where_nobody_chose_a_reviewer`).
+  **Windows sandbox** (2027-01-01, real binary on Windows 11 build 26300):
+  `features.prefer_mxc = true` selects `mxc` over `windows.sandbox` `elevated`,
+  `unelevated` and unset (`.sandbox/sandbox.<date>.log`, "Windows sandbox
+  selection"); MXC ran in a fresh home with no setup, wrote in the workspace, and
+  was refused a write beside it and the network. The flag is "under development":
+  re-check its name, and that `.sandbox/setup_marker.json` still marks a finished
+  elevated setup (`default_codex_windows_sandbox`). Not exercised: the fallback
+  on a Windows without MXC.
   Also new, unread: a per-launch log under `$CODEX_HOME/log/tui/`. Not exercised:
   a signed-in turn and its auto-review, the retry approval outside the sandbox,
   session switching during a turn, the signed-in model list and usage read, a

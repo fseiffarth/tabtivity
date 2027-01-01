@@ -68,6 +68,13 @@ available. Click it to open Codex's picker.
   systems whose AppArmor blocks nested user namespaces. Codex then asks per
   command or per session; approving runs the command outside Codex's
   sandbox but still inside Tabtivity's sandbox.
+- **Every command fails with "setup helper … 1223"** (Windows): Codex's
+  `elevated` sandbox needs an administrator prompt once per project, on the
+  PC's own screen, and it was declined or not seen. Tabtivity now lets Codex
+  use the Windows sandbox that needs no such prompt (MXC) in a project where
+  that setup never ran; open a new Codex tab. Codex then notes at start that
+  `prefer_mxc` is under development. A Windows without MXC still shows the
+  prompt: accept it there.
 - **Codex tab reopens the wrong conversation**: enable the session hook
   (above).
 - **Not in the `+` menu**: install it, **Re-check**, and for the root console

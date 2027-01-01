@@ -467,6 +467,10 @@ fn prepare_home_with(
         if let Err(e) = crate::services::agent_global::default_codex_reviewer(home) {
             eprintln!("agent_home: name Codex's reviewer in {}: {e}", home.display());
         }
+        #[cfg(windows)]
+        if let Err(e) = crate::services::agent_global::default_codex_windows_sandbox(home) {
+            eprintln!("agent_home: choose Codex's Windows sandbox in {}: {e}", home.display());
+        }
     }
     // Folder trust for the chat, before the hooks are registered: the
     // assistant's CLIs must not stop at a dialog, and a trust that cannot be

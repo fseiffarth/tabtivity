@@ -1144,6 +1144,40 @@ pub fn default_codex_reviewer(home: &Path) -> io::Result<()> {
     file.write(doc.to_string().as_bytes())
 }
 
+/// Let Codex on Windows use its MXC sandbox in a home whose config asks for
+/// the `elevated` one but where that one was never set up. The setup is per
+/// Codex home and needs an administrator (UAC) prompt on the PC's own screen,
+/// so every new project met it again; declined or unseen (a tab driven from
+/// the phone), each command failed with `orchestrator_helper_launch_canceled …
+/// 1223`. `features.prefer_mxc` wins over `windows.sandbox` where Windows has
+/// MXC, which needs no setup (verified 2027-01-01 on 0.180.0). A home that
+/// finished the setup, one that names `prefer_mxc` itself and one with another
+/// sandbox stay. Runs after [`apply_to_home`], which brings the layer's
+/// `elevated`.
+pub fn default_codex_windows_sandbox(home: &Path) -> io::Result<()> {
+    let rel = ".codex/config.toml";
+    let Some(file) = HomeFile::open_existing(home, rel) else { return Ok(()) };
+    let Some(bytes) = file.read() else { return Ok(()) };
+    let text = String::from_utf8(bytes).map_err(io::Error::other)?;
+    let mut doc = text.parse::<toml_edit::DocumentMut>().map_err(|e| io::Error::other(format!("{rel}: {e}")))?;
+    let sandbox = doc.get("windows").and_then(|w| w.get("sandbox")).and_then(|v| v.as_str());
+    if sandbox != Some("elevated")
+        || HomeFile::open_existing(home, ".codex/.sandbox/setup_marker.json").is_some_and(|f| f.exists())
+    {
+        return Ok(());
+    }
+    let features = doc
+        .entry("features")
+        .or_insert_with(toml_edit::table)
+        .as_table_like_mut()
+        .ok_or_else(|| io::Error::other(format!("{rel}: features is not a table")))?;
+    if features.contains_key("prefer_mxc") {
+        return Ok(());
+    }
+    features.insert("prefer_mxc", toml_edit::value(true));
+    file.write(doc.to_string().as_bytes())
+}
+
 /// OpenCode's top-level `warming` (2.3+): after a session's last request it
 /// sends small keep-alive requests at ~90 % of the model's cache TTL for up to
 /// 30 minutes, so the prompt cache is still there when the user comes back;

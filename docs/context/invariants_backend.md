@@ -45,7 +45,9 @@ The server daemon builds the library without Tauri, so every new command:
   config in the Tabtivity-wide layer; it is off unless the user turns it on.
   Codex 0.180 reviews by itself when no reviewer is named, so
   `agent_global::default_codex_reviewer` writes `user` into a home that names
-  none, at the user's decision of 2026-12-24; it never replaces a value.)
+  none, at the user's decision of 2026-12-24; it never replaces a value.
+  `default_codex_windows_sandbox` adds only `features.prefer_mxc`, only where
+  the config's `elevated` sandbox was never set up.)
 - The assistant scope (`assistant`, Tabby) is the one place Tabtivity pins an
   agent CLI's *tool set* (the web tools and the read-only help docs only, argv
   built by `services::assistant`, never taken from the renderer or phone);
