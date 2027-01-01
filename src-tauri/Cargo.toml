@@ -389,9 +389,9 @@ reqwest = { version = "0.13", default-features = false, features = [
 
 # Linux/Unix: workspace backends + crash signal handling
 [target.'cfg(target_os = "linux")'.dependencies]
-# 5.19.1 is a floor: RUSTSEC-2026-0724, one message with an unknown header field
-# cuts the program off from D-Bus.
-zbus = "5.19.1"
+# 5.19.3 is a floor: RUSTSEC-2026-0724, -0740 and -0752, a message can cut the
+# program off from D-Bus or deadlock it.
+zbus = "5.19.3"
 # The Secret Service client `keyring`'s `sync-secret-service` backend already uses
 # (same crate, same version — this adds no new dependency, only direct access).
 # `keyring` itself exposes no way to ask whether the collection is *locked*, and a
