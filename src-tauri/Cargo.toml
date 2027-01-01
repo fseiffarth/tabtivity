@@ -255,7 +255,8 @@ rustls-pki-types = "1"
 # HTML sanitization in the backend, before a single attacker byte reaches the
 # webview (plan B §2.3). html5ever-based, so it parses hostile markup the same way
 # the renderer will rather than pattern-matching it.
-ammonia = "4"
+# 4.2.9 is a floor: RUSTSEC-2026-0756, a nested `style` in a mail panics.
+ammonia = "4.2.9"
 # Zero password buffers on drop; nothing in this crate's API can be logged.
 zeroize = { version = "1", features = ["derive"] }
 # The public-suffix list, compiled in: CalDAV credentials may follow a redirect
@@ -389,9 +390,9 @@ reqwest = { version = "0.13", default-features = false, features = [
 
 # Linux/Unix: workspace backends + crash signal handling
 [target.'cfg(target_os = "linux")'.dependencies]
-# 5.19.1 is a floor: RUSTSEC-2026-0724, one message with an unknown header field
-# cuts the program off from D-Bus.
-zbus = "5.19.1"
+# 5.19.3 is a floor: RUSTSEC-2026-0724, -0740 and -0752, where one message cuts
+# the program off from D-Bus, uses up its memory or deadlocks a service.
+zbus = "5.19.3"
 # The Secret Service client `keyring`'s `sync-secret-service` backend already uses
 # (same crate, same version — this adds no new dependency, only direct access).
 # `keyring` itself exposes no way to ask whether the collection is *locked*, and a

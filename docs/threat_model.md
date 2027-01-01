@@ -1053,6 +1053,11 @@ state-dir permissions).
   a crafted D-Bus message cut the app off from the bus). `cargo audit` now also
   ignores that id, for a `zbus` 4.4.0 lockfile entry of `keyring` 3 that no
   target builds.
+- **2027-01-01:** `zbus` 5.19.3 and `zvariant` 5.15.3 (RUSTSEC-2026-0740, -0741,
+  -0752) and `ammonia` 4.2.9 (RUSTSEC-2026-0756, a nested `style` in a mail
+  panicked) everywhere they are compiled. `cargo audit` ignores the three D-Bus
+  ids too, for the same unbuilt `keyring` 3 entries (`zbus` 4.4.0, `zvariant`
+  4.2.0).
 - Landlock TCP-bind restriction for the agent fence (kernel ≥ 6.7; gap 50, D7) and the
   sandboxed `webkitgtk-6.0` renderer (gap 51, D8) are tracked, not built.
 - Mail search (`mail_engine::imap_quoted`) drops CR/LF but keeps NUL, which
