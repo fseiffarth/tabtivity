@@ -522,6 +522,16 @@ gives its usage.
   Get a binary without installing it: `npm pack @github/copilot-linux-x64@<v>`,
   unpack, `package/copilot`.
 
+- **Ollama** (`ollama/`): `fetch.py <version> <dir>` takes `ollama.exe` and the
+  CPU libraries out of a Windows release zip by range requests (90 MB of 1.8 GB).
+  `probe.py <version> <bin> <port> <models-dir> [api|launch|window|pi]` starts that
+  build's own server on a scratch home and store, never the user's, and records what
+  the app depends on: `api` every endpoint's status, JSON paths, capabilities and
+  error strings; `launch` the argv, environment and files of `ollama launch <agent>`
+  seen by fake agents; `window` the announced against the loaded context window;
+  `pi` a turn of a real Pi, also past the local-models-only lane's route list. Run
+  two versions at once on two ports with one store, then `diff` their files. CPU
+  only: GPU discovery stays unchecked. Use the real `python.exe` on Windows.
 - **Vibe** (`vibe/`): `turn_hooks.py <label> <bin> <port> [apierr]` gives
   a scratch `VIBE_HOME` a provider at `stub_openai.py` and a dumping hook of
   each of Vibe's hook types (seven; 3.1.3 adds `pre_llm` and `post_llm`, registered
