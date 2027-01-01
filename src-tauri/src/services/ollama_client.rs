@@ -1124,11 +1124,16 @@ fn trained_window(show: &serde_json::Value) -> Option<u64> {
 /// The window Ollama gives a model on its next load, from the model's
 /// `/api/show` body and the default of the server answering. Pure + tested.
 ///
-/// A `num_ctx` in the model's own Modelfile wins over the server default, and
-/// Ollama caps either at the trained window. `None` when neither is known: the
-/// API does not report a server's default.
+/// Newer servers say it themselves (`serving_context_length`: in 0.40.26, not
+/// in 0.40.19), whoever started them, and leave it out while their default is
+/// automatic. Otherwise a `num_ctx` in the model's own Modelfile wins over the
+/// server default, and Ollama caps either at the trained window. `None` when
+/// neither is known.
 pub(crate) fn next_load_window(show_body: &str, server_default: Option<u64>) -> Option<u64> {
     let v: serde_json::Value = serde_json::from_str(show_body).ok()?;
+    if let Some(served) = v["serving_context_length"].as_u64().filter(|n| *n > 0) {
+        return Some(served);
+    }
     let modelfile = v["parameters"]
         .as_str()
         .and_then(|params| {
@@ -1145,8 +1150,9 @@ pub(crate) fn next_load_window(show_body: &str, server_default: Option<u64>) -> 
     Some(trained_window(&v).map_or(want, |trained| want.min(trained)))
 }
 
-/// [`next_load_window`] for `model` on the server answering now: the default
-/// is known only for a server this run spawned ([`owned_server_context`]).
+/// [`next_load_window`] for `model` on the server answering now: a default
+/// the server does not report is known only for one this run spawned
+/// ([`owned_server_context`]).
 pub(crate) fn expected_context_length(model: &str) -> Option<u64> {
     next_load_window(&show_model(model)?, owned_server_context().map(u64::from))
 }

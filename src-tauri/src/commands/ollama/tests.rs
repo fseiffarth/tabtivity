@@ -1004,6 +1004,20 @@ fn next_load_window_is_the_server_default_or_modelfile_capped_at_training() {
     let bare = serde_json::json!({ "parameters": "" }).to_string();
     assert_eq!(next_load_window(&bare, Some(32_768)), Some(32_768));
     assert_eq!(next_load_window("garbage", Some(32_768)), None);
+    // Ollama 0.40.26 reports the window itself (a server started with
+    // OLLAMA_CONTEXT_LENGTH=65536, a model trained for 40960). Its word wins,
+    // also where the trained window suggests more (all-minilm runs at 256 of 512).
+    let served = |n: u64| {
+        serde_json::json!({
+            "model_info": { "qwen3.context_length": 40_960 },
+            "parameters": "temperature                    0.6",
+            "serving_context_length": n,
+        })
+        .to_string()
+    };
+    assert_eq!(next_load_window(&served(40_960), None), Some(40_960));
+    assert_eq!(next_load_window(&served(256), Some(32_768)), Some(256));
+    assert_eq!(next_load_window(&served(0), Some(32_768)), Some(32_768));
 }
 
 #[test]
