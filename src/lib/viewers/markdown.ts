@@ -11,15 +11,25 @@
  *
  * SECURITY: the input is an arbitrary file's contents, so every raw run of text
  * is HTML-escaped FIRST; formatting is then layered on by emitting our own tags.
- * Raw HTML in the source is therefore shown as literal text, never injected, and
- * link hrefs are restricted to safe schemes. The highlighter shares the same
- * escape-first invariant. Keep this invariant if extending.
+ * Raw HTML in the source is therefore never injected, and link hrefs are
+ * restricted to safe schemes. It is shown as literal text, except with the
+ * `html` option, where `markdownHtml.ts` writes a small allowlist of tags anew.
+ * The highlighter shares the same escape-first invariant. Keep this invariant
+ * if extending.
  */
 
 import { highlight, type Lang } from "./highlight";
 import { escapeHtml } from "../textSafety";
 import { APP_LINK_SCHEME, parseAppLink } from "../navigation/appLinks";
 import { isSpaceAt, MATH_MAX, replaceDelimited, replaceLinks, type Delimiters } from "./forwardScan";
+import {
+  replaceHtmlTags,
+  restoreEntities,
+  startsHtmlBlock,
+  stripHtmlComments,
+  type HtmlHooks,
+  type ImageSize,
+} from "./markdownHtml";
 
 /** `$$x$$` on one line: no space just inside either `$$`, no line break. */
 const DISPLAY_DOLLARS: Delimiters = {
@@ -211,6 +221,7 @@ export function matchAnchorId(ids: string[], fragment: string): string | null {
  *  and ``[`code` link](y)`` both restored an out-of-range index and printed
  *  "undefined" where the image or code span belonged. */
 type InlineSpans = { codeSpans: string[]; mathSpans: string[]; links: string[] };
+type Inline = (raw: string) => string;
 
 /** Placeholders are delimited by NUL, a byte `renderMarkdown` strips from the
  *  source up front, so a marker can never collide with the document's own prose.
@@ -255,10 +266,49 @@ function stripTags(html: string): string {
   return out;
 }
 
+/** The attributes of an `<a>` for `url` (leading space), "" for a refused one. */
+function linkAttrs(url: string): string {
+  const href = safeHref(url);
+  if (!href) return "";
+  // #49: a link to a local file (relative/absolute path or file: scheme) gets a
+  // `file-link` class so it reads as clickable, matching the editor's dotted
+  // underline. Remote/anchor links keep the plain style.
+  const fileCls = isLocalHref(href) ? ' class="file-link"' : "";
+  // Native file links are handled by MarkdownView, and fragment links should
+  // stay in this preview. Only external links need a new browsing context.
+  const target = fileCls || href.startsWith("#") ? "" : ' target="_blank" rel="noopener noreferrer"';
+  return ` href="${escapeHtml(href)}"${fileCls}${target}`;
+}
+
+/** An image's markup; `altEsc` is already escaped. Local images get a
+ *  placeholder (no `src`, so they don't 404 against the app origin); the
+ *  markdown viewer resolves `data-md-src` against the file's dir and swaps in
+ *  the bytes. Remote images get a chip showing their alt text (or host) that
+ *  the viewer fills only once the user allows it. Data images are emitted
+ *  directly. `size` comes from a raw `<img>`, already checked. */
+function imageHtml(url: string, altEsc: string, size: ImageSize = {}): string {
+  const img = imgSrc(url);
+  if (!img) return `[${altEsc}]`;
+  const dims = (prefix: string) =>
+    (size.width ? ` ${prefix}width="${size.width}"` : "") +
+    (size.height ? ` ${prefix}height="${size.height}"` : "");
+  if (img.kind === "inline") return `<img src="${escapeHtml(img.url)}" alt="${altEsc}"${dims("")} />`;
+  if (img.kind === "remote") {
+    return `<span class="md-img-remote" data-md-remote="${escapeHtml(img.url)}" title="${escapeHtml(img.url)}"${dims("data-md-")}>${altEsc || escapeHtml(remoteHost(img.url))}</span>`;
+  }
+  return `<img class="md-img-local" data-md-src="${escapeHtml(img.url)}" alt="${altEsc}"${dims("")} />`;
+}
+
+const HTML_HOOKS: HtmlHooks = {
+  link: linkAttrs,
+  image: (url, alt, size) => imageHtml(url, escapeHtml(alt), size),
+};
+
 /** Render inline constructs within already-block-split text. Input is raw
  *  (unescaped) markdown for one block; output is safe HTML. `spans` is passed
- *  only by the recursive link-label render, to share this pass's placeholders. */
-function renderInline(raw: string, spans?: InlineSpans): string {
+ *  only by the recursive link-label render, to share this pass's placeholders;
+ *  `html` lets the allowed raw tags and character references through. */
+function renderInline(raw: string, html = false, spans?: InlineSpans): string {
   const { codeSpans, mathSpans, links } = spans ?? {
     codeSpans: [],
     mathSpans: [],
@@ -294,6 +344,12 @@ function renderInline(raw: string, spans?: InlineSpans): string {
   text = replaceDelimited(text, DISPLAY_DOLLARS, (tex) => pushMath(tex, true));
   text = replaceDelimited(text, INLINE_DOLLAR, (tex) => pushMath(tex, false));
 
+  // Raw HTML next, into the links' placeholder stream: each allowed tag is
+  // rewritten, so its attributes are out of reach of the passes below.
+  if (html) {
+    text = replaceHtmlTags(text, HTML_HOOKS, (tag) => mark("L", links.push(tag) - 1));
+  }
+
   // Pull links/images out next so their text/url are not mangled by emphasis.
   // A URL holding a marker (`[a]($x$)`, `![a](`x`)`) is left as literal text: the
   // marker would otherwise be restored as HTML inside the href/src attribute.
@@ -301,44 +357,19 @@ function renderInline(raw: string, spans?: InlineSpans): string {
   // forward pass, not by a pattern that rescans from every `[` (gap 166).
   text = replaceLinks(text, true, (m, alt, url) => {
     if (url.includes(NUL)) return m;
-    const altEsc = attrText(alt, store);
-    const img = imgSrc(url);
-    // Local images get a placeholder (no `src`, so they don't 404 against the app
-    // origin); the markdown viewer resolves `data-md-src` against the file's dir
-    // and swaps in the bytes. Remote images get a chip showing their alt text
-    // (or host) that the viewer fills only once the user allows it. Data images
-    // are emitted directly.
-    const html = !img
-      ? `[${altEsc}]`
-      : img.kind === "inline"
-        ? `<img src="${escapeHtml(img.url)}" alt="${altEsc}" />`
-        : img.kind === "remote"
-          ? `<span class="md-img-remote" data-md-remote="${escapeHtml(img.url)}" title="${escapeHtml(img.url)}">${altEsc || escapeHtml(remoteHost(img.url))}</span>`
-          : `<img class="md-img-local" data-md-src="${escapeHtml(img.url)}" alt="${altEsc}" />`;
-    const idx = links.push(html) - 1;
+    const idx = links.push(imageHtml(url, attrText(alt, store))) - 1;
     return mark("L", idx);
   });
   text = replaceLinks(text, false, (m, label, url) => {
     if (url.includes(NUL)) return m;
-    const href = safeHref(url);
-    const inner = renderInline(label, store);
+    const inner = renderInline(label, html, store);
     if (parseAppLink(url)) {
       const idx = links.push(`<span class="md-link" data-app-link="${escapeHtml(url)}">${inner}</span>`) - 1;
       return mark("L", idx);
     }
-    // #49: a link to a local file (relative/absolute path or file: scheme) gets a
-    // `file-link` class so it reads as clickable, matching the editor's dotted
-    // underline. Remote/anchor links keep the plain style.
-    const fileCls = href && isLocalHref(href) ? ' class="file-link"' : "";
-    // Native file links are handled by MarkdownView, and fragment links should
-    // stay in this preview. Only external links need a new browsing context.
-    const target = href && (fileCls || href.startsWith("#"))
-      ? ""
-      : ' target="_blank" rel="noopener noreferrer"';
-    const html = href
-      ? `<a href="${escapeHtml(href)}"${fileCls}${target}>${inner}</a>`
-      : `[${inner}]`;
-    const idx = links.push(html) - 1;
+    const attrs = linkAttrs(url);
+    const anchor = attrs ? `<a${attrs}>${inner}</a>` : `[${inner}]`;
+    const idx = links.push(anchor) - 1;
     return mark("L", idx);
   });
 
@@ -362,13 +393,14 @@ function renderInline(raw: string, spans?: InlineSpans): string {
     }
     const href = safeHref(url.startsWith("www.") ? `https://${url}` : url);
     if (!href) return m;
-    const html = `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)}</a>`;
-    const idx = links.push(html) - 1;
+    const anchor = `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)}</a>`;
+    const idx = links.push(anchor) - 1;
     return `${pre}${mark("L", idx)}${trail}`;
   });
 
   // Escape everything else, then apply emphasis on the escaped text.
   text = escapeHtml(text);
+  if (html) text = restoreEntities(text);
   text = text.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
   text = text.replace(/__([^_]+)__/g, "<strong>$1</strong>");
   text = text.replace(/(^|[^*])\*([^*\s][^*]*?)\*/g, "$1<em>$2</em>");
@@ -489,12 +521,12 @@ function alignFor(cell: string): Align {
   return "";
 }
 
-function renderTable(header: string, delim: string, rows: string[]): string {
+function renderTable(header: string, delim: string, rows: string[], inline: Inline): string {
   const aligns = splitTableRow(delim).map(alignFor);
   const cell = (raw: string, tag: "th" | "td", i: number) => {
     const a = aligns[i] ?? "";
     const style = a ? ` style="text-align:${a}"` : "";
-    return `<${tag}${style}>${renderInline(raw)}</${tag}>`;
+    return `<${tag}${style}>${inline(raw)}</${tag}>`;
   };
   const head =
     "<thead><tr>" +
@@ -531,12 +563,12 @@ const LIST_ITEM_RE = /^(\s*)([-*+]|\d+[.)])\s+(?!\s)(.*)$/;
  *  writes the `[ ]`/`[x]` back into the source (see `toggleTaskCheckbox`). The
  *  `data-md-task` attribute is the click handler's hook — checkboxes are emitted
  *  in document order, so their DOM order is the toggler's index. */
-function renderList(items: ListItem[]): string {
+function renderList(items: ListItem[], inline: Inline): string {
   const parts: string[] = [];
   const stack: { type: "ul" | "ol"; indent: number }[] = [];
 
   const openItem = (it: ListItem): string => {
-    const inner = renderInline(it.content.join(" "));
+    const inner = inline(it.content.join(" "));
     if (it.task === null) return `<li>${inner}`;
     const checked = it.task ? " checked" : "";
     return (
@@ -583,6 +615,9 @@ type MarkdownOptions = {
   breaks?: boolean;
   /** Keep a leading `+` as text in chat prompts. */
   literalPlus?: boolean;
+  /** Render the raw HTML a README uses and hide comments (`markdownHtml.ts`).
+   *  For a file on disk; chat text keeps it literal. */
+  html?: boolean;
 };
 
 export function renderMarkdown(src: string, options: MarkdownOptions = {}): string {
@@ -606,6 +641,11 @@ export function markdownHeadings(src: string): MarkdownHeading[] {
   const out: MarkdownHeading[] = [];
   renderBlocks(src, {}, (h) => out.push(h));
   return out;
+}
+
+/** A line that ends a raw HTML block: a fence, heading, quote or list item. */
+function startsMarkdownBlock(line: string): boolean {
+  return /^\s*(`{3,}|~{3,}|#{1,6}\s|>\s)/.test(line) || LIST_ITEM_RE.test(line);
 }
 
 /** An ATX heading line's level and title, or null. The title ends before an
@@ -635,20 +675,23 @@ function renderBlocks(
   // How many block quotes `src` sits inside.
   depth = 0,
 ): string {
-  const { breaks, literalPlus } = options;
+  const { breaks, literalPlus, html } = options;
+  const inline: Inline = (raw) => renderInline(raw, html);
   const keepsPlus = (line: string) => literalPlus && /^\s*\+\s/.test(line);
   // Drop NUL up front — it is the inline placeholder delimiter (`mark`), and
   // stripping it here is what makes a marker impossible to forge from document
   // text. A NUL in a file being viewed as markdown has nothing to render anyway.
-  const lines = src.replace(/\u0000/g, "").replace(/\r\n?/g, "\n").split("\n");
+  const rawLines = src.replace(/\u0000/g, "").replace(/\r\n?/g, "\n").split("\n");
+  const lines = html ? stripHtmlComments(rawLines) : rawLines;
   const out: string[] = [];
   let i = 0;
 
   const pushHeading = (level: number, text: string) => {
-    const id = headingId(text);
+    // A tag in the title (`## Usage <a name="x"></a>`) is no part of its slug.
+    const id = headingId(html ? replaceHtmlTags(text, HTML_HOOKS, () => "") : text);
     onHeading?.({ level, text, id });
     const idAttr = id ? ` id="${escapeHtml(id)}"` : "";
-    out.push(`<h${level}${idAttr}>${renderInline(text)}</h${level}>`);
+    out.push(`<h${level}${idAttr}>${inline(text)}</h${level}>`);
   };
 
   // Lines before this index open no multi-line `$$` block: a scan from an
@@ -659,7 +702,7 @@ function renderBlocks(
   const flushParagraph = () => {
     if (paragraph.length) {
       // Each line was trimmed, so the only newlines left are the joins.
-      out.push(`<p>${breaks ? renderInline(paragraph.join("\n")).replace(/\n/g, "<br>") : renderInline(paragraph.join(" "))}</p>`);
+      out.push(`<p>${breaks ? inline(paragraph.join("\n")).replace(/\n/g, "<br>") : inline(paragraph.join(" "))}</p>`);
       paragraph = [];
     }
   };
@@ -718,6 +761,20 @@ function renderBlocks(
       continue;
     }
 
+    // A raw HTML block: its tags and text go out unwrapped, up to a blank line
+    // or a line that starts a Markdown block of its own.
+    if (html && startsHtmlBlock(line)) {
+      flushParagraph();
+      const block = [line];
+      i++;
+      while (i < lines.length && !/^\s*$/.test(lines[i]) && !startsMarkdownBlock(lines[i])) {
+        block.push(lines[i]);
+        i++;
+      }
+      out.push(inline(block.join("\n")));
+      continue;
+    }
+
     // ATX heading.
     const heading = atxHeading(line);
     if (heading) {
@@ -764,7 +821,7 @@ function renderBlocks(
         rows.push(lines[i]);
         i++;
       }
-      out.push(renderTable(header, delim, rows));
+      out.push(renderTable(header, delim, rows, inline));
       continue;
     }
 
@@ -823,7 +880,7 @@ function renderBlocks(
         }
         break;
       }
-      out.push(renderList(items));
+      out.push(renderList(items, inline));
       continue;
     }
 
@@ -849,9 +906,14 @@ const TASK_LINE_RE = /^(\s*[-*+]\s+\[)([ xX])(\]\s+)/;
  *  same fence bookkeeping the renderer uses, so a `- [ ]` shown as code text is
  *  never miscounted. Returns the edited source, or `null` when `index` names no
  *  task (out of range) — the caller then does nothing. */
-export function toggleTaskCheckbox(src: string, index: number): string | null {
+export function toggleTaskCheckbox(
+  src: string,
+  index: number,
+  options: MarkdownOptions = {},
+): string | null {
   const lines = src.split("\n");
-  const i = taskLineNumbers(lines)[index];
+  // A commented-out task has no checkbox in an `html` preview.
+  const i = taskLineNumbers(options.html ? stripHtmlComments(lines) : lines)[index];
   if (i == null) return null;
   const line = lines[i];
   const m = line.match(TASK_LINE_RE)!;

@@ -94,6 +94,9 @@ function MarkdownToolbar({ api }: { api: React.MutableRefObject<EditorApi | null
   );
 }
 
+/** A file on disk renders its raw HTML, as on GitHub. */
+const MD_OPTIONS = { html: true };
+
 /** Markdown documents whose remote images the user chose to load this session.
  *  Module scope so the choice survives the tab remounting; deliberately not
  *  persisted, since "yes, fetch from these hosts" was said about a file's
@@ -166,7 +169,7 @@ export function MarkdownView({
   const lastPreview = useRef("");
   const rendered = useMemo(() => {
     if (!loaded) lastPreview.current = "";
-    else if (visible && mode === "preview") lastPreview.current = renderMarkdown(draft);
+    else if (visible && mode === "preview") lastPreview.current = renderMarkdown(draft, MD_OPTIONS);
     return lastPreview.current;
   }, [loaded, draft, visible, mode]);
   // A mermaid block keeps its source text: the enrich pass renders from it.
@@ -318,6 +321,8 @@ export function MarkdownView({
         const img = document.createElement("img");
         img.src = blobUrl;
         img.alt = span.textContent ?? "";
+        if (span.dataset.mdWidth) img.setAttribute("width", span.dataset.mdWidth);
+        if (span.dataset.mdHeight) img.setAttribute("height", span.dataset.mdHeight);
         span.replaceChildren(img);
         span.classList.add("is-loaded");
       });
@@ -349,7 +354,7 @@ export function MarkdownView({
   // enriched mermaid/KaTeX output and inlined local images); fall back to a fresh
   // render of the current draft when Edit mode has the preview unmounted.
   const handlePrint = useCallback(() => {
-    const inner = previewRef.current?.innerHTML || html || renderMarkdown(draft);
+    const inner = previewRef.current?.innerHTML || html || renderMarkdown(draft, MD_OPTIONS);
     void printHtmlBody(
       `<div class="markdown-body">${inner}</div>`,
       MARKDOWN_PRINT_CSS,
@@ -435,7 +440,7 @@ export function MarkdownView({
         );
         const index = boxes.indexOf(box);
         if (index < 0) return;
-        const nextSrc = toggleTaskCheckbox(draft, index);
+        const nextSrc = toggleTaskCheckbox(draft, index, MD_OPTIONS);
         if (nextSrc != null) setDraft(nextSrc);
         return;
       }

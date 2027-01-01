@@ -7069,6 +7069,9 @@ select.file-viewer-run-args-input {
 }
 
 .markdown-body img {
+  /* Inline as on GitHub (reset.css makes images blocks): a badge row stays a
+     row, and `<p align="center">` centres its logo. */
+  display: inline-block;
   max-width: 100%;
   border-radius: var(--radius-sm);
 }
@@ -7124,6 +7127,9 @@ select.file-viewer-run-args-input {
   border: 1px solid var(--border-color);
   padding: 5px 11px;
 }
+/* A README's layout table holds whole blocks (headings, paragraphs). */
+.markdown-body td > :first-child { margin-top: 0; }
+.markdown-body td > :last-child { margin-bottom: 0; }
 
 .markdown-body thead th {
   background: color-mix(in srgb, var(--accent) 14%, var(--bg-secondary));
