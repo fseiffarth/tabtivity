@@ -80,7 +80,9 @@ describe("Mobile bridge — an agent tab started before Mobile access", () => {
 
   afterEach(() => {
     cleanup();
-    vi.mocked(invoke).mockReset();
+    // Still answers: a busy tab's delayed re-read (agentModels) can fire after
+    // its test, and on a slow machine does.
+    vi.mocked(invoke).mockReset().mockResolvedValue(undefined);
     vi.mocked(listen).mockReset();
     mobileAgentTmuxReady.clear();
     useActivityStore.setState({ busyByTab: {}, attentionByTab: {}, attentionByScope: {} });
