@@ -117,9 +117,11 @@ ALLOW=(
   "test-ubuntu|Record the passed verdict|artifact upload (CI-only skip bookkeeping)"
   "package-linux|Build release bundles|release packaging (npm run tauri:bundle), not a code gate"
   "package-linux|Install the Vulkan SDK|release packaging only: the bundles' GPU backend needs it, the gates build without it"
+  "package-linux|Keep the unstripped binary for crash reports|artifact upload"
   "package-linux|Upload AppImage|artifact upload"
   "package-linux|Upload DEB|artifact upload"
   "package-server|Build server package|release packaging (scripts/package-server-deb.sh), not a code gate"
+  "package-server|Keep the unstripped binaries for crash reports|artifact upload"
   "package-server|Upload server DEB|artifact upload"
 )
 
