@@ -126,7 +126,7 @@ describe("which files open the model viewer", () => {
     vi.stubGlobal("fetch", vi.fn(async () => response()));
     render(<OutboxViewer scope={scope} file={file("part.stl")} onClose={() => {}} />);
     expect(await screen.findByText(/10 × 20 × 30/)).toBeTruthy();
-    expect(screen.getByText(/1,234 triangles/)).toBeTruthy();
+    expect(screen.getByText(new RegExp(`${(1234).toLocaleString()} triangles`))).toBeTruthy();
     const stage = core.stages[0] as { fit: ReturnType<typeof vi.fn>; setMode: ReturnType<typeof vi.fn>; setUpAxis: ReturnType<typeof vi.fn>; setCut: ReturnType<typeof vi.fn>; setMeasuring: ReturnType<typeof vi.fn> };
     fireEvent.click(screen.getByRole("button", { name: "Fit" }));
     expect(stage.fit).toHaveBeenCalled();
@@ -178,7 +178,7 @@ describe("a failure is the no-preview card, never a blank", () => {
   it("too many triangles", async () => {
     core.parse = async () => { throw new ModelError("too_large", { triangles: 2_000_000, limit: 1_500_000 }); };
     await open();
-    expect(await screen.findByText("2,000,000 triangles is more than the viewer draws (1,500,000)")).toBeTruthy();
+    expect(await screen.findByText(`${(2_000_000).toLocaleString()} triangles is more than the viewer draws (${(1_500_000).toLocaleString()})`)).toBeTruthy();
     expect(screen.getAllByRole("link", { name: "Save" }).length).toBeGreaterThan(0);
     expect(document.querySelector("canvas")).toBeNull();
   });

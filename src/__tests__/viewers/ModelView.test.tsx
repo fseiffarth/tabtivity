@@ -129,7 +129,7 @@ describe("ModelView dispatch", () => {
     expect(h.parse.mock.calls[0][1]).toBe(format);
     expect(h.parse.mock.calls[0][2]).toMatchObject({ host: "desktop" });
     expect(stage().show).toHaveBeenCalledTimes(1);
-    expect(screen.getByText("1,234 triangles", { exact: false })).toBeTruthy();
+    expect(screen.getByText(`${(1234).toLocaleString()} triangles`, { exact: false })).toBeTruthy();
   });
 
   it("shows size and triangles, and the units hint only for an STL", async () => {
@@ -228,7 +228,7 @@ describe("ModelView error cards", () => {
     h.parse.mockRejectedValue(code("too_large", { triangles: 6_000_000, limit: 5_000_000 }));
     render(ui());
     await waitFor(() =>
-      expect(screen.getByText("6,000,000 triangles is more than the viewer draws (5,000,000)")).toBeTruthy(),
+      expect(screen.getByText(`${(6_000_000).toLocaleString()} triangles is more than the viewer draws (${(5_000_000).toLocaleString()})`)).toBeTruthy(),
     );
   });
 

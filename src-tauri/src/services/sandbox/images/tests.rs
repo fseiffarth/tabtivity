@@ -3,6 +3,8 @@ use super::*;
 use std::cell::RefCell;
 
 struct Project {
+    /// Holds the folder until the test ends; only a Unix test reads it.
+    #[cfg_attr(not(unix), allow(dead_code))]
     base: tempfile::TempDir,
     dir: PathBuf,
 }
