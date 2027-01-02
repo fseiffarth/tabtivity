@@ -4,7 +4,7 @@
 
 **Tabtivity** — *A tab for each project. A tab for everything in it.*
 
-# You open projects, not applications
+# Mark it up. Talk it through. Your agent does the rest.
 
 [![CI](https://github.com/fseiffarth/tabtivity/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/fseiffarth/tabtivity/actions/workflows/ci-cd.yml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-yellow.svg)](#license)
@@ -22,13 +22,41 @@
 
 ## What is Tabtivity?
 
-Tabtivity is a desktop app that keeps each of your projects in its own space:
-its windows, files, apps, Git state, layout and AI agent tabs. Switch projects
-and all of that switches with it.
+Tabtivity is a desktop app for working with AI agents on your own files. Draw
+on a document the way you would on paper, or chat in plain words. The agent
+makes the change, asks when a mark is unclear, and you approve the result.
+
+Around that, each of your projects has its own space: its windows, files, apps,
+Git state, layout and agent tabs. Switch projects and all of that switches with
+it.
 
 ## Highlights
 
 <table>
+<tr>
+<td width="50%" valign="top">
+
+### Mark it up like paper
+
+Strike out, circle and scribble on a PDF, a picture, a Markdown page or a web
+page, and press **Send to agent**. The agent edits the source, asks about marks it
+cannot read, and ticks off what it has done. Undo takes a whole round back.
+
+[Markup](docs/help/pdf-and-markup.md#marking-up-a-pdf-for-an-agent)
+
+</td>
+<td width="50%" valign="top">
+
+### Chat instead of a terminal
+
+The Chat view shows an agent's work as a conversation: its answers, its
+questions as buttons, and its file changes to comment on line by line. The
+terminal is one click away when you want it.
+
+[Chat view](docs/help/agent-clis.md#talk-to-an-agent-as-a-chat)
+
+</td>
+</tr>
 <tr>
 <td width="50%" valign="top">
 
@@ -47,8 +75,8 @@ in a *box*.
 ### Every agent, side by side
 
 30 built-in agent CLIs (Claude, Codex, Gemini, Copilot, OpenCode, …), your own
-CLIs, and local models through Ollama. Chat with the main ones in one view,
-comment on their diffs line by line, and let them message each other.
+CLIs, and local models through Ollama. Run several at once, see which one needs
+you, and let them message each other.
 
 [Agents and terminals](docs/guide/features.md#agents-and-terminals)
 
@@ -71,7 +99,7 @@ Git work as they do at home.
 ### Your agents on your phone
 
 See who is working or waiting, and answer from another room. On an iPad, mark
-up a PDF with the Apple Pencil and send the marks to the agent. It runs over
+up a PDF with the Apple Pencil. It runs over
 your own Tailscale network, with no vendor server.
 
 [Tabtivity Mobile](docs/guide/features.md#every-agent-from-your-phone-the-third-differentiator)
@@ -117,11 +145,15 @@ tool.
 
 1. **Install it** from the [latest release](#download) or
    [build it yourself](#building-from-source).
-2. **Add a project**: click **+** in the project bar to create one or import
-   a folder you already have.
-3. **Pick your agents** in **Settings → Manage CLIs**; installed ones appear
-   in every tab's **+** menu.
-4. **Go further** when you want: connect a project to an
+2. **Follow How to start**, which opens on the first launch. It installs an
+   agent and signs you in. You need an account with an AI provider, or a local
+   model through Ollama.
+3. **Try the practice page**: the last page of How to start opens a small
+   project with a page full of mistakes. Mark it, press **Send to agent**, and watch
+   the agent fix it.
+4. **Add your own project**: click **+** in the project bar to create one or
+   import a folder you already have.
+5. **Go further** when you want: connect a project to an
    [SSH host or HPC cluster](docs/guide/features.md#remote-machines--hpc-clusters-the-second-differentiator),
    or turn on [Tabtivity Mobile](docs/guide/features.md#every-agent-from-your-phone-the-third-differentiator)
    in **Settings**.
