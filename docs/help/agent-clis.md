@@ -230,6 +230,10 @@ nothing. Inside an agent tab's
 sandbox a CLI cannot update itself, so Cursor's own updater is switched off
 there: update it from Manage CLIs.
 
+After an install or update that worked, Tabtivity removes what the installer
+leaves behind: older Codex releases (the current one, the one before it and any
+still running stay) and the installers' own npm and uv download caches.
+
 **Default model and effort.** Each installed CLI's card in Manage CLIs has a
 **Default model and effort** fold: pick (or type) the model ID or alias and an
 effort level, then **Save defaults**; **Use CLI defaults** resets. It applies to

@@ -283,6 +283,18 @@ pub fn begin_install(key: &str, label: &str) -> Result<InstallGuard, String> {
     Ok(InstallGuard(key.to_string()))
 }
 
+/// Run `work` while the caller's install is the only one, and keep another from
+/// starting meanwhile; skipped (`false`) when one runs. `work` must be quick:
+/// it holds the lock every [`begin_install`] takes.
+pub(crate) fn while_alone(work: impl FnOnce()) -> bool {
+    let running = INSTALLS_RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+    if running.len() > 1 {
+        return false;
+    }
+    work();
+    true
+}
+
 /// See [`SELF_UPDATE_ARGV`]; `None` means the installer run again is the update.
 pub fn self_update_argv(agent_id: &str) -> Option<&'static [&'static str]> {
     SELF_UPDATE_ARGV
@@ -539,6 +551,8 @@ mod tests {
         assert!(err.contains("Lock A is already being installed, updated or removed"), "{err}");
         // Another key is not held up.
         let other = super::begin_install("test-lock-b", "Lock B").unwrap();
+        // Nor does either count as the only one.
+        assert!(!super::while_alone(|| panic!("two installs run")));
         drop(first);
         let again = super::begin_install("test-lock-a", "Lock A").unwrap();
         drop((again, other));

@@ -257,6 +257,27 @@ pub fn start_time(_pid: u32) -> Option<u64> {
     None
 }
 
+/// The program file `pid` runs, as the kernel names it; `None` when it is gone
+/// or not readable (another user's, one that made itself undumpable).
+pub fn image_path(pid: u32) -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_link(format!("/proc/{pid}/exe")).ok()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+        // SAFETY: `buf` is writable for exactly the length passed.
+        let len = unsafe { libc::proc_pidpath(pid as libc::c_int, buf.as_mut_ptr().cast(), buf.len() as u32) };
+        buf.truncate(usize::try_from(len).ok().filter(|len| *len > 0)?);
+        Some(std::ffi::OsString::from_vec(buf).into())
+    }
+    // Windows: what `sysstat` answers there is the image path.
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    crate::sysstat::cmdline(pid).map(std::path::PathBuf::from)
+}
+
 /// What a liveness probe of one pid found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PidState {

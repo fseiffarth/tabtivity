@@ -50,6 +50,8 @@ pub mod agent_cache;
 // install root, sees neither the home nor the state dir (docs/install_fence_plan.md).
 pub mod hook_shell;
 pub mod install_fence;
+// After an install: old Codex releases and the installers' download caches go.
+pub mod install_cleanup;
 pub mod install_user_path;
 pub mod agent_latest;
 pub mod agent_privacy;

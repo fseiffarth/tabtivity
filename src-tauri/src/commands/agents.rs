@@ -754,6 +754,11 @@ fn run_installer(
         ));
     }
 
+    let root = crate::services::agent_install::install_root();
+    if crate::services::install_cleanup::after_install(spec.id, &root, tmp.path()) {
+        emit("Removing old releases and download caches…");
+        drop(tmp);
+    }
     emit("Done.");
     Ok(if combined.is_empty() {
         format!("{} installed.", spec.label)

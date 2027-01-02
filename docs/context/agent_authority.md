@@ -407,6 +407,16 @@ the read-only tree and carries on. Updating such a CLI is a reinstall
 through Manage CLIs or an update outside Tabtivity. Whether each vendor's
 installer honours the prefixes is not verified per installer.
 
+**Cleanup after an install** (`services::install_cleanup`, 2027-01-01). Codex's
+installer never removes a release (13 of them, 7.3 GB) and the npm and uv caches
+of the install root only save a re-download (6.2 GB). A run that worked drops
+both: all Codex releases but the current one, the newest other and any in use;
+the caches only while no other install runs. In use is read from the process
+table, because Windows renames a folder under the program running from it
+(tried 2027-01-01). Skipped for releases on a server, where other users'
+programs are not readable. Installs run in a terminal tab clean up nothing; the
+next one through Manage CLIs does.
+
 **Install fence and probe fence** (`services::install_fence`, 2026-12-03;
 built, never run live; plan and handoff: `docs/install_fence_plan.md`,
 `docs/install_fence_handoff.md`). The install root is the one place a vendor's
