@@ -7177,6 +7177,7 @@ export const dict: Dict = {
   "terminal.reader.syncing": "Copiando la conversación desde el host…",
   "terminal.reader.empty": "Aún no hay turnos — la conversación aparece aquí en cuanto el agente haya respondido.",
   "terminal.reader.earlier": "Mostrar turnos anteriores",
+  "terminal.reader.jumpLatest": "Ir a lo más reciente",
   "terminal.reader.cut": "Cortado aquí — el texto completo está en el terminal y en la sesión.",
   "terminal.reader.subagent": "Subagente",
   "terminal.reader.subagentDone": "hecho",

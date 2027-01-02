@@ -7179,6 +7179,7 @@ export const dict: Dict = {
   "terminal.reader.syncing": "Copie de la conversation depuis l'hôte…",
   "terminal.reader.empty": "Aucun échange pour l'instant — la conversation s'affiche ici dès que l'agent a répondu.",
   "terminal.reader.earlier": "Afficher les échanges précédents",
+  "terminal.reader.jumpLatest": "Aller au plus récent",
   "terminal.reader.cut": "Coupé ici — le texte complet est dans le terminal et la session.",
   "terminal.reader.subagent": "Sous-agent",
   "terminal.reader.subagentDone": "terminé",
