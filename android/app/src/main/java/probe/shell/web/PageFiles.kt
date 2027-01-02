@@ -1,11 +1,13 @@
 package probe.shell.web
 
+import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.MediaStore
 import android.webkit.CookieManager
@@ -22,9 +24,12 @@ import java.net.URL
 import kotlin.concurrent.thread
 
 /** The page's file inputs: the system picker, or the camera app. */
-class FileChooser(private val activity: Activity, private val requestCode: Int) {
+class FileChooser(private val activity: Activity, private val requestCode: Int, private val cameraCode: Int) {
     private var waiting: ValueCallback<Array<Uri>>? = null
     private var photo: File? = null
+
+    /** The picker to open if the camera is refused. */
+    private var instead: Intent? = null
     private val folder = File(activity.cacheDir, "capture")
 
     init {
@@ -40,13 +45,35 @@ class FileChooser(private val activity: Activity, private val requestCode: Int) 
         val image = types.any { it.startsWith("image/") }
         val many = params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
         ProbeLog.log("P2", "file chooser asked for: several $many, camera ${params.isCaptureEnabled}, ${types.size} types")
-        if (params.isCaptureEnabled && image && launch(camera())) return true
+        val other = picker(types, many)
+        if (!params.isCaptureEnabled || !image) {
+            pick(other)
+        } else if (activity.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            shoot(other)
+        } else {
+            instead = other
+            activity.requestPermissions(arrayOf(Manifest.permission.CAMERA), cameraCode)
+        }
+        // The callback is answered here or in finish().
+        return true
+    }
+
+    fun cameraAnswered(granted: Boolean) {
+        val other = instead ?: return
+        instead = null
+        ProbeLog.log("P2", "camera permission ${if (granted) "granted" else "refused, opening the picker"}")
+        if (granted) shoot(other) else pick(other)
+    }
+
+    private fun shoot(other: Intent) {
+        if (!launch(camera())) pick(other)
+    }
+
+    private fun pick(intent: Intent) {
         photo = null
-        if (launch(picker(types, many))) return true
-        // Null, and true below: the callback has been answered here.
+        if (launch(intent)) return
         cancel()
         Toast.makeText(activity, "No app can pick a file", Toast.LENGTH_LONG).show()
-        return true
     }
 
     fun finish(resultCode: Int, data: Intent?) {
@@ -72,6 +99,7 @@ class FileChooser(private val activity: Activity, private val requestCode: Int) 
         waiting?.onReceiveValue(null)
         waiting = null
         photo = null
+        instead = null
     }
 
     private fun launch(intent: Intent) = try {

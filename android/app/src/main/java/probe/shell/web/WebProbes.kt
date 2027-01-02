@@ -14,8 +14,8 @@ fun webProbes(): List<Probe> {
         Probe(
             "P1", "Pairing survives a restart",
             listOf(
-                "Save the desktop's address at the top of this screen.",
-                "On the desktop choose Add device and copy the link to this phone. Tap Paste pairing link, paste it, and finish the pairing.",
+                "On the desktop open Settings, Mobile, and press Add device. A QR appears.",
+                "Tap Scan pairing QR at the top of this screen, point at the QR, and finish the pairing. Without a camera: save the address at the top, tap Open the page, and type the code.",
                 "Wait until you see your projects. Tap Check storage now.",
                 "Open the phone's Settings, Apps, Phone probe, and tap Force stop.",
                 "Open this app, tap Open the page, wait 15 seconds. Unlock it if it asks. Tap the round button, then P1: check storage now.",

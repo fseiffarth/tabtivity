@@ -43,6 +43,7 @@ import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import probe.shell.core.MainActivity
+import probe.shell.core.PairingLink
 import probe.shell.core.ProbeLog
 import probe.shell.core.ProbeSettings
 
@@ -50,6 +51,7 @@ import probe.shell.core.ProbeSettings
 class WebActivity : Activity(), ConfinedClient.Listener {
     companion object {
         private const val TASK = "task"
+        private const val CODE = "code"
         const val OPEN = "open"
         const val PAIR = "pair"
         const val STORAGE = "storage"
@@ -59,6 +61,7 @@ class WebActivity : Activity(), ConfinedClient.Listener {
 
         private const val PICK = 1
         private const val MICROPHONE = 2
+        private const val CAMERA = 3
         private const val MAX_MESSAGE = 64 * 1024
         private const val BRIDGE = "nativeBridge"
 
@@ -67,6 +70,10 @@ class WebActivity : Activity(), ConfinedClient.Listener {
 
         fun open(from: Activity, task: String) =
             from.startActivity(Intent(from, WebActivity::class.java).putExtra(TASK, task))
+
+        /** Opens the page with a scanned code filled in. */
+        fun pair(from: Activity, code: String) =
+            from.startActivity(Intent(from, WebActivity::class.java).putExtra(TASK, PAIR).putExtra(CODE, code))
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -88,6 +95,9 @@ class WebActivity : Activity(), ConfinedClient.Listener {
     private var loaded = false
     private var forgetHistory = false
     private var waitingTask: String? = null
+
+    /** A code the page has not loaded with yet; Try again sends it too. */
+    private var pairingCode: String? = null
     private var microphoneRequest: PermissionRequest? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -95,7 +105,7 @@ class WebActivity : Activity(), ConfinedClient.Listener {
         requestWindowFeature(Window.FEATURE_NO_TITLE)
         WindowCompat.enableEdgeToEdge(window)
         padded = ProbeSettings.prefs.getBoolean("web.padded", false)
-        chooser = FileChooser(this, PICK)
+        chooser = FileChooser(this, PICK, CAMERA)
         windows = NewWindows(this)
         setContentView(buildLayout())
         listenForBack()
@@ -105,6 +115,11 @@ class WebActivity : Activity(), ConfinedClient.Listener {
         if (address == null) {
             showTrouble("There is no desktop address yet. Go back and enter it on the first screen.")
         } else {
+            if (savedInstanceState == null) intent.getStringExtra(CODE)?.let {
+                intent.removeExtra(TASK)
+                intent.removeExtra(CODE)
+                expectPairing(it)
+            }
             buildPage(address)
         }
         // After process death the old Intent comes back with its task.
@@ -181,7 +196,7 @@ class WebActivity : Activity(), ConfinedClient.Listener {
         web = page
         WebSession.view = page
         StorageCheck.loading(probes.cookiePresent())
-        page.loadUrl("$address/")
+        page.loadUrl(startUrl(address))
     }
 
     @SuppressLint("RequiresFeature")
@@ -253,6 +268,10 @@ class WebActivity : Activity(), ConfinedClient.Listener {
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+        if (requestCode == CAMERA) {
+            chooser.cameraAnswered(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+            return
+        }
         if (requestCode != MICROPHONE) return
         val request = microphoneRequest ?: return
         microphoneRequest = null
@@ -278,6 +297,7 @@ class WebActivity : Activity(), ConfinedClient.Listener {
         // It is also called after an error, and for a page being replaced.
         if (failed || loaded || !web?.url?.let(Uri::parse).isOf(origin.orEmpty())) return
         loaded = true
+        pairingCode = null
         trouble.visibility = View.GONE
         if (forgetHistory) {
             forgetHistory = false
@@ -324,7 +344,7 @@ class WebActivity : Activity(), ConfinedClient.Listener {
         } else if (failed) {
             failed = false
             trouble.visibility = View.GONE
-            web?.loadUrl("$address/")
+            web?.loadUrl(startUrl(address))
         } else {
             web?.reload()
         }
@@ -336,9 +356,11 @@ class WebActivity : Activity(), ConfinedClient.Listener {
         val task = intent?.getStringExtra(TASK) ?: return
         // A rebuilt Activity must not run it again.
         intent.removeExtra(TASK)
+        val code = intent.getStringExtra(CODE)
+        intent.removeExtra(CODE)
         when {
             origin == null || task == OPEN -> Unit
-            task == PAIR -> askPairingLink()
+            task == PAIR -> if (code == null) askPairingLink() else openPairing(code)
             task == PARITY -> ParityList.show(this)
             loaded -> perform(task)
             else -> waitingTask = task
@@ -372,24 +394,40 @@ class WebActivity : Activity(), ConfinedClient.Listener {
             .setView(input)
             .setPositiveButton("Open") { _, _ ->
                 val link = input.text.toString().trim()
-                val code = Regex("^[^#]*#pair=([^&#\\s]+)$").find(link)?.groupValues?.get(1)
-                if (code == null || ProbeSettings.originOf(link.substringBefore('#')) != address) {
+                val code = PairingLink.codeOf(link)
+                if (code == null || PairingLink.addressOf(link)?.let(ProbeSettings::originOf) != address) {
                     ProbeLog.log("P1", "a pasted link was refused: no code in it, or another address")
                     Toast.makeText(this, "This is not a pairing link for the saved address", Toast.LENGTH_LONG).show()
-                } else if (web == null) {
-                    Toast.makeText(this, "Open the page first", Toast.LENGTH_LONG).show()
                 } else {
-                    ProbeLog.log("P1", "a pairing link was opened")
-                    forgetHistory = true
-                    failed = false
-                    trouble.visibility = View.GONE
-                    // The page reads the code only as it loads; the query makes
-                    // this a new load rather than a jump inside the page.
-                    web?.loadUrl("$address/?t=${System.currentTimeMillis()}#pair=$code")
+                    openPairing(code)
                 }
             }
             .setNegativeButton("Cancel", null).show()
     }
+
+    private fun openPairing(code: String) {
+        val address = origin ?: return
+        val page = web
+        if (page == null) {
+            Toast.makeText(this, "Open the page first", Toast.LENGTH_LONG).show()
+            return
+        }
+        expectPairing(code)
+        failed = false
+        trouble.visibility = View.GONE
+        page.loadUrl(startUrl(address))
+    }
+
+    private fun expectPairing(code: String) {
+        ProbeLog.log("P1", "a pairing link was opened")
+        pairingCode = code
+        forgetHistory = true
+    }
+
+    /** The page reads a code only as it loads; the query makes this a new
+     *  load rather than a jump inside the page. */
+    private fun startUrl(address: String) =
+        pairingCode?.let { "$address/?t=${System.currentTimeMillis()}#pair=$it" } ?: "$address/"
 
     /* ---------- layout ---------- */
 

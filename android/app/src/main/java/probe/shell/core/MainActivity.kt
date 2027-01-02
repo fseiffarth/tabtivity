@@ -19,6 +19,8 @@ import android.widget.Toast
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.google.zxing.integration.android.IntentIntegrator
+import probe.shell.web.WebActivity
 import java.io.File
 
 /** The list of probes: steps, buttons, a verdict each, and the report. */
@@ -27,6 +29,7 @@ class MainActivity : Activity() {
 
     private val cards = mutableListOf<Card>()
     private var stopListening: (() -> Unit)? = null
+    private lateinit var desktopField: EditText
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -49,10 +52,59 @@ class MainActivity : Activity() {
 
         column.addView(text("Phone probe", 22f, bold = true))
         column.addView(text(deviceSummary().joinToString("\n"), 13f))
-        column.addView(addressField("Desktop address (https://…)", ProbeSettings.origin) { ProbeSettings.origin = it })
+        column.addView(button("Scan pairing QR") { scan() })
+        column.addView(text("On the desktop: Settings, Mobile, Add device. The scan fills in the address and the code.", 13f))
+        desktopField = EditText(this)
+        column.addView(addressField("Desktop address (https://…)", ProbeSettings.origin, desktopField) { ProbeSettings.origin = it })
         column.addView(addressField("Stream test address (optional, P6)", ProbeSettings.streamOrigin) { ProbeSettings.streamOrigin = it })
         column.addView(row(button("Send report") { sendReport() }, button("Clear log") { confirmClear() }))
         allProbes().forEach { column.addView(card(it)) }
+    }
+
+    private fun scan() {
+        @Suppress("DEPRECATION")
+        IntentIntegrator(this)
+            .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+            .setPrompt("Point at the QR on the desktop")
+            .setBeepEnabled(false)
+            .setOrientationLocked(false)
+            .initiateScan()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        val result = IntentIntegrator.parseActivityResult(requestCode, resultCode, data) ?: return
+        val link = result.contents
+        if (link == null) {
+            ProbeLog.log("P1", "QR scan ended without a code")
+            return
+        }
+        val code = PairingLink.codeOf(link)
+        val address = PairingLink.addressOf(link)?.let(ProbeSettings::originOf)
+        if (code == null || address == null) {
+            ProbeLog.log("P1", "a scanned QR was refused: not a pairing link")
+            Toast.makeText(this, "This is not the QR from Add device", Toast.LENGTH_LONG).show()
+            return
+        }
+        val saved = ProbeSettings.origin
+        if (saved == null || saved == address) {
+            pair(address, code)
+        } else {
+            AlertDialog.Builder(this)
+                .setTitle("Use another desktop?")
+                .setMessage("The QR is for $address. The saved address is $saved.")
+                .setPositiveButton("Use the new one") { _, _ -> pair(address, code) }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+    }
+
+    private fun pair(address: String, code: String) {
+        ProbeSettings.origin = address
+        desktopField.setText(address)
+        desktopField.error = null
+        ProbeLog.log("P1", "a pairing QR was scanned")
+        WebActivity.pair(this, code)
     }
 
     override fun onStart() {
@@ -187,8 +239,8 @@ class MainActivity : Activity() {
         startActivity(Intent.createChooser(send, "Send report"))
     }
 
-    private fun addressField(label: String, value: String?, save: (String?) -> Unit): View {
-        val input = EditText(this).apply {
+    private fun addressField(label: String, value: String?, input: EditText = EditText(this), save: (String?) -> Unit): View {
+        input.apply {
             hint = label
             setText(value.orEmpty())
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
