@@ -54,6 +54,8 @@ pub mod install_fence;
 pub mod install_cleanup;
 pub mod install_user_path;
 pub mod agent_latest;
+// The npm download cache the Windows agent homes share.
+pub mod npm_cache;
 pub mod agent_privacy;
 pub mod agent_prompts;
 // The built-in agent-CLI registry (`AGENTS`) and its lookups.

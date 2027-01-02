@@ -2502,6 +2502,7 @@ pub fn home_env_for(
             env.push((var.to_string(), path.to_string_lossy().into_owned()));
         }
     }
+    env.extend(crate::services::npm_cache::env_for(windows, scope_home).filter(|(var, _)| std::env::var_os(var).is_none()));
     env
 }
 

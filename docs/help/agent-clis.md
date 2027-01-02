@@ -789,7 +789,10 @@ Seatbelt on macOS): the project is writable, your own home folder (SSH keys,
 other credentials, other projects) is hidden, and the agent's `$HOME` is a
 home Tabtivity keeps for that project, box or the root console under its state
 directory. Each of those homes holds the agent's own config, transcripts and
-session stores. Deleting a project deletes its agent home.
+session stores. Deleting a project deletes its agent home. On Windows the
+agent homes share one npm download cache, so a package several projects use is
+kept once; on Linux and macOS each home keeps its own, so that one project's
+agent cannot change what another installs.
 
 What you want in every project — your `CLAUDE.md`, `AGENTS.md` or
 `GEMINI.md`, skills, slash commands, hook scripts (an RTK hook, a status

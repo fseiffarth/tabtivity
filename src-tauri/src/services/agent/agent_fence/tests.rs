@@ -1790,9 +1790,12 @@ fn a_live_windows_tab_moves_the_profile_set_and_keeps_user_python() {
     if std::env::var_os("PYTHONUSERBASE").is_none() {
         assert_eq!(get(&win, "PYTHONUSERBASE"), Some(appdata.join("Python")));
     }
+    if std::env::var_os("npm_config_cache").is_none() {
+        assert_eq!(get(&win, "npm_config_cache"), Some(tmp.path().join("agent-cache").join("npm")));
+    }
     // macOS (Seatbelt) and Linux: `HOME` only, as before.
     let unix = home_env_for(false, &scope, &user, Some(&appdata), "codex");
-    for var in ["USERPROFILE", "APPDATA", "LOCALAPPDATA", "CODEX_HOME", "PYTHONUSERBASE"] {
+    for var in ["USERPROFILE", "APPDATA", "LOCALAPPDATA", "CODEX_HOME", "PYTHONUSERBASE", "npm_config_cache"] {
         assert_eq!(get(&unix, var), None, "{var}");
     }
     assert_eq!(get(&unix, "HOME"), Some(scope));

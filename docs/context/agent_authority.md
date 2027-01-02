@@ -532,6 +532,12 @@ CLI (2442d). An agent's own environment there carries
 started): a CLI the agent types in its own shell gets the real CLI and keeps
 its environment, as inside a fence. That is decided from the marker alone,
 because the agent home's `APPDATA` no longer leads to Tabtivity's state dir.
+With `LOCALAPPDATA` moved, every Windows home also filled an npm cache of its
+own (2.8 GB in one, 2027-01-01). `services::npm_cache` points
+`npm_config_cache` at `<state_dir>/agent-cache/npm` for all of them, and at
+startup takes the old caches' downloads away. Windows only: behind a fence, a
+cache every project can write would let one project's agent change what another
+installs (npm trusts the cache's index unless a lockfile names the hash).
 
 **The Host session.** For work that is not a project's — repairing Firefox,
 the printer, the machine — a fence cannot serve (bubblewrap sets

@@ -325,6 +325,10 @@ pub(crate) fn setup(
     // skips the exit teardown). Off-thread: docker may be slow or
     // absent, and neither may block startup.
     std::thread::spawn(services::sandbox::sweep_orphans);
+    // The npm caches the agent homes filled before they shared one.
+    // Off-thread: gigabytes may go.
+    #[cfg(windows)]
+    std::thread::spawn(services::npm_cache::adopt_home_caches);
     // The packages installers downloaded and nothing reads again. Off-thread:
     // gigabytes of small files the first time.
     std::thread::spawn(services::install_cache::clear);
