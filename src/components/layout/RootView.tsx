@@ -231,9 +231,10 @@ export function RootView({
       for (const [gid, strip] of stripRefs.current) {
         if (!strip.isConnected) continue;
         const r = strip.getBoundingClientRect();
-        // The whole bar height counts, so a drop just under the tabs still lands.
+        // The whole bar counts, so a drop just under the tabs, or on a scroll
+        // chevron, still lands.
         const bar = strip.closest(".tab-bar")?.getBoundingClientRect() ?? r;
-        if (x < r.left || x > r.right || y < bar.top || y > bar.bottom) continue;
+        if (x < bar.left || x > bar.right || y < bar.top || y > bar.bottom) continue;
         const tabEls = Array.from(strip.querySelectorAll<HTMLElement>(".tab"));
         let slot = tabEls.length;
         let markerX = tabEls.length ? tabEls[tabEls.length - 1].getBoundingClientRect().right : r.left;
@@ -248,7 +249,7 @@ export function RootView({
         return {
           reorderGroup: gid,
           reorderIndex: slot,
-          markerX,
+          markerX: Math.max(r.left, Math.min(r.right, markerX)),
           overGroup: null,
           edge: null,
         };
@@ -702,6 +703,7 @@ function GroupStrip({
       revision={tabs.map((tab) => tab.key).join(",")}
       activeKey={activeKey ?? undefined}
       stripRef={stripRef}
+      dragging={draggingKey !== null}
     >
       {tabs.map((tab, index) => {
         const isActive = tab.key === activeKey;

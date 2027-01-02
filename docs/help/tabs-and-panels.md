@@ -48,7 +48,8 @@ drag it onto the pane's edge.)
 - When a bar holds more tabs than fit, it scrolls: the edges fade, and each
   arrow shows how many tabs are hidden on its side. An arrow turns amber while
   one of those hidden tabs is waiting for you.
-- Drag a tab left/right in its bar to reorder it.
+- Drag a tab left/right in its bar to reorder it. Hold it over an arrow to
+  scroll the bar that way.
 - Drag a tab onto a pane's top/bottom/left/right edge to split; drop it in the
   middle to move it into that pane.
 - Drag a file from the file tree onto a tab bar or pane edge to open it there.

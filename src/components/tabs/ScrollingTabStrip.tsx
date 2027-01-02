@@ -20,6 +20,7 @@ export function ScrollingTabStrip({
   role,
   activeKey,
   stripRef: externalRef,
+  dragging,
 }: {
   children: React.ReactNode;
   /** Changes whenever the group's tab set (or its drop placeholder) changes, so
@@ -35,6 +36,8 @@ export function ScrollingTabStrip({
   /** The caller's own handle on the `.tab-strip` element (the root console
    *  measures it for its tab drag). */
   stripRef?: (el: HTMLDivElement | null) => void;
+  /** A tab drag the caller tracks itself, outside the drag store. */
+  dragging?: boolean;
 }) {
   const t = useT();
   const stripRef = useRef<HTMLDivElement | null>(null);
@@ -119,6 +122,7 @@ export function ScrollingTabStrip({
           onHoverStart={() => startHoverScroll(-1)}
           onHoverEnd={stopHoverScroll}
           onScroll={() => scrollStrip(-1)}
+          dragging={dragging}
         />
       )}
       <div
@@ -138,6 +142,7 @@ export function ScrollingTabStrip({
           onHoverStart={() => startHoverScroll(1)}
           onHoverEnd={stopHoverScroll}
           onScroll={() => scrollStrip(1)}
+          dragging={dragging}
         />
       )}
     </>

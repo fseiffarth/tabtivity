@@ -373,6 +373,7 @@ export const UNTESTED = {
   "fileTree.downloadExcludedFolder": { area: "files", what: "FileTree · Download folder (stays excluded) — one-off pull of an excluded folder, or one inside an excluded tree, from the Remote or Local tree menu" },
   "fileTree.pasteFromSystem": { area: "files", what: "FileTree · Paste files/folders copied in the OS file manager (system clipboard)" },
   "fileTree.copyToSystem": { area: "files", what: "FileTree · Copy also puts the files on the system clipboard, to paste into another app (Teams, mail, a file manager)" },
+  "tabDrag.chevronScroll": { area: "shell", what: "Tab drag over a strip's scroll arrow (main window, popout, root console) · the bar scrolls that way while the tab rests there, the drop slot follows, releasing on the arrow drops at that slot; the tag shows on the arrow during the drag" },
   "tabDrag.dragOutToApp": { area: "files", what: "FileTree drag · Dragging a file out of the window hands it to the app under the cursor (Teams, browser, mail); ⇧ Shift while leaving keeps it in the app (new window / popout); Wayland included" },
   "gitHistory.1": { area: "files", what: "GitHistory · Worktrees", tested: "2026-09-28" },
   "gitHistory.foldSections": { area: "files", what: "Git view Branches and Worktrees start collapsed and remember their individual state for each repository" },

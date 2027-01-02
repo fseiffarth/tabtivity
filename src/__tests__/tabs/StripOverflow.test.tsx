@@ -79,6 +79,42 @@ describe("readStripOverflow", () => {
 });
 
 describe("StripChevron", () => {
+  it("scrolls while a drag rests on it and replays the move as the strip scrolls", () => {
+    const onHoverStart = vi.fn();
+    const onHoverEnd = vi.fn();
+    const bar = (dragging: boolean) => (
+      <div>
+        <div className="tab-strip" />
+        <StripChevron dir="right" count={1} waiting={false} scrollTitle="Scroll tabs right" dragging={dragging} onScroll={() => {}} onHoverStart={onHoverStart} onHoverEnd={onHoverEnd} />
+      </div>
+    );
+    const { container, rerender } = render(bar(false));
+    const btn = container.querySelector("button")!;
+    btn.getBoundingClientRect = () => ({ left: 200, right: 224, top: 0, bottom: 24 }) as DOMRect;
+    const move = (clientX: number) => fireEvent(window, new MouseEvent("pointermove", { clientX, clientY: 10 }));
+
+    move(210);
+    expect(onHoverStart).not.toHaveBeenCalled();
+
+    rerender(bar(true));
+    move(210);
+    move(212);
+    expect(onHoverStart).toHaveBeenCalledTimes(1);
+
+    const seen: number[] = [];
+    const record = (e: Event) => seen.push((e as MouseEvent).clientX);
+    window.addEventListener("pointermove", record);
+    fireEvent.scroll(container.querySelector(".tab-strip")!);
+    window.removeEventListener("pointermove", record);
+    expect(seen).toEqual([212]);
+
+    move(100);
+    expect(onHoverEnd).toHaveBeenCalledTimes(1);
+    move(210);
+    rerender(bar(false));
+    expect(onHoverEnd).toHaveBeenCalledTimes(2);
+  });
+
   it("shows the count, names it and turns amber for a waiting tab", () => {
     const onScroll = vi.fn();
     const { container } = render(
