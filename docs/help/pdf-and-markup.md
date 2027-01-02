@@ -166,8 +166,10 @@ list, to run the next round on another model.
 **✎ Mark up** is also in the toolbar of a Markdown or HTML file of the
 project. It works on the rendered page: from **Edit** or **Source** it switches
 to the preview, and unsaved edits have to be saved first. The page is shown
-white and at a fixed width while you mark, so your marks stay on the words
-they were drawn on; zoom with the **−**, **+** and **Fit** buttons, Ctrl and the
+white and at a fixed width while you mark, so your marks stay on their words
+at any zoom; an edit of the text can still move the words from under them. A
+thin line across the page shows where one sheet ends and the next begins: a
+stroke stops there, so mark each side on its own. Zoom with the **−**, **+** and **Fit** buttons, Ctrl and the
 mouse wheel, or a pinch. Scripts of an HTML file do not run, and links are not
 followed while marking.
 

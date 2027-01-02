@@ -614,6 +614,7 @@ stores stay at the top. No `index.ts` barrels.
 | `embed/pdf/SheetMarkup.tsx` + `markupSheets.ts` | **Mark up** over a rendered text document, for `MarkdownView` and `HtmlMarkup`: `useSheetMarkup`, `SheetMarkupToggle`, `useMeasuredSheets`, and the page with a layer per sheet (`docs/context/markup_objects.md` "Text documents"). |
 | `embed/pdf/markupSource.ts` + `markupTargets.ts` + `markupWords.ts` | Split from `usePdfMarkup.ts`: what is under the marks by kind (words, Submit's pages and pictures), the agent tabs a Submit can go to, and the strip's lines by kind. |
 | `embed/pdf/measureSheets.ts` | A laid-out document (also in another frame) as `MarkupSheets`: its words' places, one run each, and its pictures' and cells' boxes. |
+| `embed/pdf/markupEdges.ts` | Text marks over a sheet's edge, each part on the sheet it lies on. |
 | `embed/pdf/sheetPicture.ts` | The PNG Submit sends for a marked sheet, drawn from those measurements. |
 | `embed/pdf/pageText.ts` | Positioned text runs per page, shared by SyncTeX, Ctrl+F highlight and link coverage. `pageTextItemBoxes` (rotated space) vs `pageTextItemBoxesUnturned` (page space) — keep the split. |
 | `embed/pdf/pageInk.ts` | "Does the page draw anything here?" from a raster rendered at `AnnotationMode.DISABLE`; the link layer's second stage and the only thing allowed to drop a link. |

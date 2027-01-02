@@ -31,6 +31,10 @@ export const MAX_BOXES = 20_000;
 /** Sheets past this many are not offered. */
 export const MAX_SHEETS = 500;
 
+/** How far below a line a stroke still counts as under it, in the line's
+ *  heights: `anchors.ts`'s reach. */
+const UNDER = 0.35;
+
 /** Elements whose text is never on the page as such. */
 const SKIPPED = new Set(["script", "style", "template", "title", "head", "textarea", "select", "noembed", "noframes", "iframe", "object", "embed"]);
 const BOXED = new Set(["img", "svg", "canvas", "video", "hr", "td", "th", "input", "textarea", "select"]);
@@ -192,10 +196,14 @@ export function measureSheets(root: HTMLElement, height?: number): MarkupSheets 
       const middle = y + h / 2;
       // Off the page: parked there by a stylesheet to hide it.
       if (middle < 0 || middle > total || x + w <= 0 || x >= SHEET_WIDTH) continue;
-      const at = Math.min(count - 1, Math.floor(middle / SHEET_HEIGHT));
+      // A line over a sheet's edge is on both, so a mark on either part finds
+      // its words. So is one that ends just above it: a stroke under it lies
+      // on the next sheet.
+      const first = Math.max(0, Math.floor(y / SHEET_HEIGHT));
+      const last = Math.min(count - 1, Math.ceil((y + h * (1 + UNDER)) / SHEET_HEIGHT) - 1);
       // No `eol`: it makes `findQuote` drop a line's last hyphen as a printed
       // word break, and a hyphen in a document's own text is the word's.
-      sheets[at].runs.push({ str, x: round(x), y: round(y - at * SHEET_HEIGHT), w: round(w), h: round(h) });
+      for (let at = first; at <= last; at++) sheets[at].runs.push({ str, x: round(x), y: round(y - at * SHEET_HEIGHT), w: round(w), h: round(h) });
       runs++;
     }
   };

@@ -8,7 +8,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { measureSheets } from "../../components/embed/pdf/measureSheets";
 import { SHEET_HEIGHT, SHEET_WIDTH } from "../../components/embed/pdf/markupSheets";
 import { findQuote } from "../../../mobile-web/src/markup/findText";
-import { anchorsFor } from "../../../mobile-web/src/markup/anchors";
+import { anchorsFor, textMarks, type TextMarkMode } from "../../../mobile-web/src/markup/anchors";
+import { onSheets } from "../../components/embed/pdf/markupEdges";
 
 /** The stand-in's CSS scale and the page's corner. */
 let scale = 1;
@@ -81,15 +82,53 @@ describe("measureSheets", () => {
     expect(measureSheets(root)).toEqual(plain);
   });
 
-  it("cuts the document into sheets and gives a crossing line to the one that holds its middle", () => {
+  it("cuts the document into sheets and gives a line over the edge to both", () => {
     const { sheets } = measureSheets(page(
-      `<p data-at="0 1085">above</p><p data-at="0 1095">below</p><img data-box="10 1000 100 200">`, 2 * SHEET_HEIGHT + 150));
+      `<p data-at="0 1060">over</p><p data-at="0 1085">above</p><p data-at="200 1095">below</p><p data-at="0 1120">under</p><img data-box="10 1000 100 200">`, 2 * SHEET_HEIGHT + 150));
     expect(sheets.map((sheet) => sheet.size)).toEqual([[800, 1100], [800, 1100], [800, 150]]);
-    expect(sheets[0].runs).toMatchObject([{ str: "above", y: 1085 }]);
-    expect(sheets[1].runs).toMatchObject([{ str: "below", y: -5 }]);
+    expect(sheets[0].runs).toMatchObject([{ str: "over", y: 1060 }, { str: "above", y: 1085 }, { str: "below", y: 1095 }]);
+    expect(sheets[1].runs).toMatchObject([{ str: "above", y: -15 }, { str: "below", y: -5 }, { str: "under", y: 20 }]);
+    expect(sheets[2].runs).toEqual([]);
     // A picture is drawn on both, each its part.
     expect(sheets[0].boxes).toEqual([[10, 1000, 100, 100]]);
     expect(sheets[1].boxes).toEqual([[10, 0, 100, 100]]);
+  });
+
+  describe("a line over a sheet's edge", () => {
+    const SIZE: [number, number] = [SHEET_WIDTH, SHEET_HEIGHT];
+    const WANTED = { strike: "through", underline: "under", highlight: "on" } as const;
+    /** The line's top: barely over the edge, half over it, just above it. */
+    for (const top of [1081, 1090, 1099, 1080]) {
+      for (const mode of ["strike", "underline", "highlight"] as TextMarkMode[]) {
+        for (const from of [1, 2]) {
+          it(`keeps a ${mode} drawn on sheet ${from} on the page and on its words, line at ${top}`, () => {
+            const { sheets } = measureSheets(page(`<p data-at="0 ${top}">target words</p><p data-at="0 ${top + 24}">next line</p>`, 2000));
+            const y = from === 1 ? Math.min(top + 10, SHEET_HEIGHT) : Math.max(0, top + 10 - SHEET_HEIGHT);
+            const made = textMarks(sheets[from - 1].runs, [5, y], [55, y], mode, "red", 2);
+            const placed = onSheets(made, from, SIZE, { above: from === 2 ? 1 : undefined, below: from === 1 ? 2 : undefined });
+            const all = [...placed].flatMap(([n, marks]) => marks.map((mark) => ({ n, mark })));
+            expect(all.length).toBeGreaterThan(0);
+            for (const { n, mark } of all) {
+              const ys = mark.kind === "box" ? [mark.rect[1], mark.rect[1] + mark.rect[3]] : mark.kind === "ink" ? mark.points.map((p) => p[1]) : [];
+              expect(Math.min(...ys)).toBeGreaterThanOrEqual(0);
+              expect(Math.max(...ys)).toBeLessThanOrEqual(SHEET_HEIGHT);
+              expect(anchorsFor({ size: SIZE, marks: [mark] }, sheets[n - 1].runs)).toMatchObject([{ how: WANTED[mode], words: "target" }]);
+            }
+          });
+        }
+      }
+    }
+
+    it("stays on the page where no sheet goes on", () => {
+      const placed = onSheets([
+        { kind: "box", color: "red", rect: [0, -5, 50, 20] },
+        { kind: "ink", color: "red", width: 2, points: [[0, 1104, 0.5], [50, 1104, 0.5]] },
+      ], 1, SIZE, {});
+      expect([...placed]).toEqual([[1, [
+        { kind: "box", color: "red", rect: [0, 0, 50, 15] },
+        { kind: "ink", color: "red", width: 2, points: [[0, 1100, 0.5], [50, 1100, 0.5]] },
+      ]]]);
+    });
   });
 
   it("leaves out what is not seen", () => {

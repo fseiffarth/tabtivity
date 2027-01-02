@@ -158,7 +158,7 @@ describe("the layer's new gestures", () => {
     const width = strokeWidth(SIZE[0], { size: DEFAULT_PEN_PREFS.size, style: "pen" });
     const expected = textMarks(RUNS, [102, 106], [205, 106], "highlight", "yellow", width);
     expect(expected.length).toBeGreaterThan(0);
-    expect(edit.addAll).toHaveBeenCalledWith(1, SIZE, expected);
+    expect(edit.addAll).toHaveBeenCalledWith(SIZE, new Map([[1, expected]]));
     expect(expected[0].kind).toBe("box");
   });
 
@@ -167,7 +167,7 @@ describe("the layer's new gestures", () => {
     const layer = mount(edit);
     down(layer, 102, 106);
     up(layer, 205, 106);
-    expect(edit.addAll).toHaveBeenCalledWith(1, SIZE, []);
+    expect(edit.addAll).toHaveBeenCalledWith(SIZE, new Map([[1, []]]));
   });
 
   it("places a stamp where the click lands, sized to the page", () => {

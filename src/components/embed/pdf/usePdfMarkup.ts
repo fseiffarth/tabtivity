@@ -340,8 +340,9 @@ export type MarkupEdit = {
   note: NoteDraft | null;
   /** Adds a finished mark; `false` when the layer is at the backend's ceiling. */
   add: (n: number, size: [number, number], mark: Mark) => boolean;
-  /** Adds several marks as one undo step (a text-mark drag's lines). */
-  addAll: (n: number, size: [number, number], marks: readonly Mark[]) => boolean;
+  /** Adds several marks, by page, as one undo step (a text-mark drag's
+   *  lines); new pages are `size`. */
+  addAll: (size: [number, number], pages: ReadonlyMap<number, readonly Mark[]>) => boolean;
   scratch: (next: Layer | null) => void;
   commit: (next: Layer) => void;
   /** An erasing gesture of the armed eraser lifted (not a pen's eraser end):
@@ -1046,14 +1047,15 @@ export function usePdfMarkup({
     setHistory((now) => commit(now, addMark(now.present, n, size, mark)));
     return true;
   }, []);
-  const addAll = useCallback((n: number, size: [number, number], marks: readonly Mark[]) => {
+  const addAll = useCallback((size: [number, number], pages: ReadonlyMap<number, readonly Mark[]>) => {
+    const marks = [...pages.values()].flat();
     if (!marks.length) return false;
-    if (!canAddAll(historyRef.current.present, n, marks)) {
+    if (![...pages.keys()].every((n) => canAddAll(historyRef.current.present, n, marks))) {
       setLimitHit(true);
       return false;
     }
     setLimitHit(false);
-    setHistory((now) => commit(now, addMarks(now.present, n, size, marks)));
+    setHistory((now) => commit(now, [...pages].reduce((layer, [n, list]) => addMarks(layer, n, size, list), now.present)));
     return true;
   }, []);
   const commitLayer = useCallback((next: Layer) => {

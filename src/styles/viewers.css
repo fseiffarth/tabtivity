@@ -5290,6 +5290,11 @@ select.file-viewer-run-args-input {
   position: absolute;
   left: 0;
 }
+/* Where one sheet ends and the next begins: a stroke stops there. On white
+   paper in every theme. */
+.file-viewer-sheet-layer + .file-viewer-sheet-layer {
+  box-shadow: 0 -1px 0 rgb(0 0 0 / 0.16);
+}
 
 /* The target tab's model chip (`PdfMarkupModel`): the Reader's model list
    (`terminal-reader-picker`, `subwindows.css`) dropped under the chip, over

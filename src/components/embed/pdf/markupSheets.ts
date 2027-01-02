@@ -20,7 +20,8 @@ export const SHEET_HEIGHT = 1100;
 export interface MarkupSheet {
   /** `[SHEET_WIDTH, height]`. */
   size: [number, number];
-  /** The words on the sheet, in reading order: what a mark is anchored to. */
+  /** The words on the sheet, in reading order: what a mark is anchored to. A
+   *  line over an edge is on both sheets, reaching past each. */
   runs: readonly TextRun[];
   /** Places of pictures, tables' borders and rules, drawn as outlines on the
    *  page picture (`sheetPicture`), which has no pixels of the page itself. */

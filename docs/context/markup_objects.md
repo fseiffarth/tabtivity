@@ -110,6 +110,10 @@ format has no pages, so the viewer makes them:
 - Every sheet counts as full height, the last too: a page's `size` is stored
   with its first mark, and a document that grows would else put later marks
   outside it (`invalid_markup`).
+- The cuts never move to fit the text: marks are stored by sheet and would
+  shift with them. So a line over a cut has its words on both sheets, the Mark
+  text tool puts each part of a mark on its own sheet (`markupEdges.ts`), and
+  the cut is drawn on the page.
 - The words under a mark come from the layout (`measureSheets`), the picture is
   drawn from the same measurements (`sheetPicture`), not a screenshot: no
   webview API gives one of an element. The prompt says so (`TEXT_LINE`).

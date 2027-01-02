@@ -68,6 +68,7 @@ import { StrokeBuilder, type InkSample } from "../../../../mobile-web/src/markup
 import { WetInk } from "../../../../mobile-web/src/markup/wetInk";
 import { selectionColors } from "./PdfMarkupBar";
 import { PEN_STYLE_KEYS, SwatchButtons } from "./PdfMarkupDock";
+import { onSheets, type NextSheets } from "./markupEdges";
 import type { CommentDraft, MarkupEdit, NoteDraft } from "./usePdfMarkup";
 
 /** The longest side the layer canvas is backed at, in device pixels. */
@@ -234,7 +235,7 @@ function handleSquare(ctx: CanvasRenderingContext2D, at: [number, number], dpr: 
   ctx.restore();
 }
 
-export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size; scale: number; edit: MarkupEdit }) {
+export function PdfMarkupLayer({ n, size, scale, edit, next }: { n: number; size: Size; scale: number; edit: MarkupEdit; /** A text document's sheets, which run on into each other. */ next?: NextSheets }) {
   const t = useT();
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -823,7 +824,8 @@ export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size
       if (box.rect[2] >= 2 && box.rect[3] >= 2) edit.add(n, size, box);
     } else if (g.kind === "textmark") {
       setPreview([]);
-      edit.addAll(n, size, textMarksTo(g.start, toPage(event.clientX, event.clientY)));
+      const made = textMarksTo(g.start, toPage(event.clientX, event.clientY));
+      edit.addAll(size, next ? onSheets(made, n, size, next) : new Map([[n, made]]));
     } else if (g.kind === "stamp") {
       setPreview([]);
       edit.add(n, size, stampAt(toPage(event.clientX, event.clientY)));

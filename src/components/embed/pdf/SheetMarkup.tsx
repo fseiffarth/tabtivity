@@ -381,7 +381,7 @@ export function SheetMarkup({ sheet, children }: { sheet: SheetMarkupMode; child
                 <div key={n} className="file-viewer-sheet-layer" style={{ top: i * SHEET_HEIGHT * scale, width: one.size[0] * scale, height: one.size[1] * scale }}>
                   {mounted(n) && (
                     <>
-                      <PdfMarkupLayer n={n} size={one.size} scale={scale} edit={markup.edit} />
+                      <PdfMarkupLayer n={n} size={one.size} scale={scale} edit={markup.edit} next={{ above: n > 1 ? n - 1 : undefined, below: n < count ? n + 1 : undefined }} />
                       {markup.panel && pins.has(n) && (
                         <PdfQuestionPins pins={pins.get(n)!} scale={scale} focus={focus} onPick={(pin) => markup.questions.show(pin.askId, pin.index, "card")} />
                       )}
