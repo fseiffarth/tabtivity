@@ -1,7 +1,7 @@
 import { chatLinksOf } from "../../../mobile-web/src/terminal/chatLinks";
-import { inboxLeaves } from "../../../mobile-web/src/terminal/inboxRefs";
+import { inboxLeaves, withoutInboxReferences } from "../../../mobile-web/src/terminal/inboxRefs";
 import { shellActsOf, type ShellAct } from "../../../mobile-web/src/terminal/shellTrace";
-import { stepText, type TranscriptTurn } from "../../../mobile-web/src/terminal/transcriptTurns";
+import { commandSettingKey, stepText, type TranscriptTurn } from "../../../mobile-web/src/terminal/transcriptTurns";
 import { stepKind, type WorkBlock } from "../../../mobile-web/src/terminal/workSteps";
 import { NAMES } from "../../lib/brand";
 import { isPathWithin, resolvePath } from "../../lib/paths";
@@ -49,7 +49,7 @@ export interface EventSource {
   tabDir: string;
 }
 
-export type EventKind = "created" | "changed" | "read" | "mentioned" | "sent" | "attached" | "link";
+export type EventKind = "prompt" | "created" | "changed" | "read" | "mentioned" | "sent" | "attached" | "link";
 
 export interface ReaderEvent {
   kind: EventKind;
@@ -84,6 +84,12 @@ export function readerEvents({ turns, blocks, links, inbox, projectDir, tabDir }
     };
     if ((turn.kind === "prompt" || turn.kind === "answer") && !turn.questions && !turn.failed) {
       const stamp = turn.stamp;
+      // The user's own turns, as the overview lists them: a command that only
+      // sets the session up is none. First, so its mark leads its files'.
+      if (turn.kind === "prompt" && !(turn.command && commandSettingKey(turn.command))) {
+        const words = withoutInboxReferences(turn.text).trim() || turn.text;
+        add({ kind: "prompt", label: words.replace(/\s+/g, " ").trim(), stamp });
+      }
       const attachments = new Set<string>();
       if (inbox && turn.kind === "prompt") for (const leaf of inboxLeaves(turn.text)) {
         const item = inbox.files.get(leaf);

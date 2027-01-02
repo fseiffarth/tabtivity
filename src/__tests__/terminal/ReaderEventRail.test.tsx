@@ -29,7 +29,9 @@ describe("Chat event markers", () => {
     ]);
     const events = readerEvents(data);
     expect(events.size).toBe(3);
-    expect(events.get(data.turns[0].key)).toMatchObject([{ kind: "mentioned", file: entry }]);
+    expect(events.get(data.turns[0].key)).toMatchObject([
+      { kind: "prompt", label: "main.ts main.ts nope.ts" }, { kind: "mentioned", file: entry },
+    ]);
     expect(events.get(data.blocks[0].key)).toMatchObject([
       { kind: "created", diff: "new.ts" }, { kind: "link", url }, { kind: "changed", diff: "main.ts" },
     ]);
@@ -57,7 +59,17 @@ describe("Chat event markers", () => {
     for (const path of [inbox, outbox]) data.links.set(path, { ...entry, path: "/project/" + path });
     const files = new Map([["a.png", { name: "a.png", kind: "image/png", size: 42, modified: 0 }]]);
     const events = readerEvents({ ...data, inbox: { files, source: { picture: () => null, openable: () => true }, open: vi.fn(), settle: vi.fn() } });
-    expect([...events.values()]).toMatchObject([[{ kind: "attached", label: "a.png" }], [{ kind: "sent" }]]);
+    expect([...events.values()]).toMatchObject([[{ kind: "prompt" }, { kind: "attached", label: "a.png" }], [{ kind: "sent" }]]);
+  });
+
+  it("marks every prompt, also one that names nothing, by its own words, and no command that only sets the session up", () => {
+    const data = source([
+      { kind: "prompt", text: `make it\n\nblue @${NAMES.inboxDir}/a.png` }, { kind: "answer", text: "Done." },
+      { kind: "prompt", text: "/effort high" }, { kind: "prompt", text: "/compact" },
+    ]);
+    expect([...readerEvents(data).values()]).toMatchObject([
+      [{ kind: "prompt", label: "make it blue" }], [{ kind: "prompt", label: "/compact" }],
+    ]);
   });
 
   it("scales to the full transcript, groups nearby hits, jumps to the correct message and uses the existing open actions", () => {
@@ -81,6 +93,7 @@ describe("Chat event markers", () => {
     const buttons = screen.getAllByRole("button");
     expect(buttons).toHaveLength(2);
     expect(buttons[1].style.top).toBe("300px");
+    expect(buttons[0].title).toBe("Prompt · main.ts\nMentioned · main.ts");
     fireEvent.click(buttons[1]);
     expect(onLink).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText(url));

@@ -9,6 +9,7 @@ import { ArrowRightIcon } from "../common/icons/Icon";
 import { readerEvents, type EventKind, type EventSource, type ReaderEvent } from "./readerEvents";
 
 const labels: Record<EventKind, TranslationKey> = {
+  prompt: "terminal.reader.events.prompt",
   created: "terminal.reader.overviewCreated",
   changed: "terminal.reader.overviewChanged",
   read: "terminal.reader.overviewRead",
@@ -27,6 +28,9 @@ interface Marker {
 // Reserve a whole hit area for a single tick. Nearby messages share a
 // button, keeping every event reachable even with hundreds of turns.
 const HIT = 18;
+
+// A prompt can be pages long; a tick's tooltip only has to tell it apart.
+const TITLE_CHARS = 120;
 
 function measureMarkers(list: HTMLElement, events: Map<string, ReaderEvent[]>): Marker[] {
   const height = list.clientHeight;
@@ -81,7 +85,9 @@ export function ReaderEventRail({ listRef, turns, blocks, links, inbox, projectD
   }, [listRef, events]);
   if (!events.size) return null;
 
-  const name = (row: ReaderEvent) => row.url ?? (relativePathWithin(tabDir, row.label) || row.label);
+  const name = (row: ReaderEvent) => row.kind === "prompt" ? row.label
+    : row.url ?? (relativePathWithin(tabDir, row.label) || row.label);
+  const brief = (text: string) => text.length > TITLE_CHARS ? text.slice(0, TITLE_CHARS).trimEnd() + "…" : text;
   const active = picked && markers.find((marker) => marker.anchors.some(({ element }) => element === picked.anchor));
   const close = () => {
     setPicked(null);
@@ -92,7 +98,7 @@ export function ReaderEventRail({ listRef, turns, blocks, links, inbox, projectD
       {markers.map((marker) => {
         const rows = marker.anchors.flatMap(({ events }) => events);
         const kinds = [...new Set(rows.map(({ kind }) => kind))];
-        const title = rows.slice(0, 5).map((row) => t(labels[row.kind]) + " · " + name(row)).join("\n") + (rows.length > 5 ? "\n…" : "");
+        const title = rows.slice(0, 5).map((row) => t(labels[row.kind]) + " · " + brief(name(row))).join("\n") + (rows.length > 5 ? "\n…" : "");
         const first = marker.anchors[0].element;
         return <button type="button" key={first.dataset.eventTurn ?? first.dataset.workBlock} style={{ top: marker.y, height: HIT }}
           title={title} aria-label={title} aria-expanded={active === marker}

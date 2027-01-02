@@ -600,6 +600,12 @@ show the 5-hour, weekly and, for Claude, Fable weekly allowance with the time
 to the reset; click one to switch between percent and bar. Codex tabs show the
 account's 5-hour and weekly limits too.
 
+**Marks beside the scrollbar.** The strip at the Chat's right edge marks where
+things happened in the conversation: a full-width mark for each of your
+prompts, short coloured ones for files created, changed, read, mentioned,
+attached or sent, and for links. Point at a mark to see what it stands for;
+click it to list what is there and jump to the message.
+
 **What's next.** With a local model loaded for the **Suggestions** role (see
 `local-models`), the Chat's box (and the navigation prompt box) offers a dimmed
 one-line next prompt after each turn, labelled with its source ("Suggested by

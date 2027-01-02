@@ -7432,6 +7432,7 @@ export const enSource = {
   "terminal.reader.overviewDiff": "Show the changes in Diffs",
   "terminal.reader.overviewRead": "Read",
   "terminal.reader.events.title": "Chat events",
+  "terminal.reader.events.prompt": "Prompt",
   "terminal.reader.events.attached": "Attachment",
   "terminal.reader.events.sent": "Sent file",
   "terminal.reader.events.link": "Link",

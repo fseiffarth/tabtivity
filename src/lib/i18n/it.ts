@@ -7274,6 +7274,7 @@ export const dict: Dict = {
   "terminal.reader.overviewDiff": "Mostra le modifiche in Diffs",
   "terminal.reader.overviewRead": "Letti",
   "terminal.reader.events.title": "Eventi della chat",
+  "terminal.reader.events.prompt": "Prompt",
   "terminal.reader.events.attached": "Allegato",
   "terminal.reader.events.sent": "File inviato",
   "terminal.reader.events.link": "Link",
