@@ -8,6 +8,7 @@ import { markupEscape, markupKeyDown, MarkupToggle, PdfMarkupBar, PdfMarkupUndoC
 import { PdfMarkupList } from "./pdf/PdfMarkupList";
 import { PdfMarkupDock } from "./pdf/PdfMarkupDock";
 import { PdfMarkupAgentPanel } from "./pdf/PdfMarkupAgentPanel";
+import { PdfMarkupAskFloat } from "./pdf/PdfMarkupAskFloat";
 import { PdfTickBadges } from "./pdf/PdfMarkupTicks";
 import { useMarkupHost } from "./pdf/useMarkupHost";
 import { fileMtime, fileSize, readFileBytes, useFileScope, usePaneVisible, describeFileErrorKey } from "../../lib/files/fileAccess";
@@ -821,6 +822,7 @@ export function ModelView({
           )}
         </div>
         {marking && markup.panel && <PdfMarkupAgentPanel markup={markup} pinned={noPins} onReload={reloadUnderMarks} />}
+        {marking && <PdfMarkupAskFloat markup={markup} pinned={noPins} />}
         {marking && markup.list && <PdfMarkupList markup={markup} />}
         {marking && snap && shown && <PdfMarkupDock markup={markup} page={1} area={areaRef} />}
       </div>

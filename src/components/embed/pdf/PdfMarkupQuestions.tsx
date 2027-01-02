@@ -1,7 +1,8 @@
 /**
  * The agent's markup questions on the desktop (`markup_ask`,
- * `docs/done/markup_questions_mcp_plan.md` P2): the card under the markup strip
- * (`PdfMarkupBar`) and the numbered pins over the pages.
+ * `docs/done/markup_questions_mcp_plan.md` P2): the card, shown over the view
+ * (`PdfMarkupAskFloat`) or in the agent panel, and the numbered pins over the
+ * pages. Under it, a link to the setting for how often the agent asks.
  *
  * The card is the reader's question card (`ReaderQuestions`'
  * `LiveQuestion`: `terminal-reader-question` / `terminal-reader-option`), which
@@ -39,6 +40,7 @@ import {
 } from "../../../lib/viewers/markupQuestions";
 import { bigPointsToCssRect, type TextItemBox } from "../../../lib/viewers/tex/tex";
 import { UntestedTag } from "../../common/UntestedTag";
+import { openAppLink } from "../../layout/openAppLink";
 import { pageTextItemBoxes } from "./pageText";
 import { scrollIntoPdfBox } from "./scrollBox";
 import type { MarkupQuestions, QuestionFocus } from "./usePdfMarkup";
@@ -71,6 +73,16 @@ export function PdfMarkupQuestions({
           </button>
           {failure.prompt && <pre className="terminal-reader-question-context">{failure.prompt}</pre>}
         </div>
+      )}
+      {asks.length > 0 && (
+        <button
+          type="button"
+          className="btn-quiet file-viewer-pdf-markup-ask-setting"
+          title={t("pdfMarkup.questions.howOftenTitle")}
+          onClick={() => void openAppLink({ kind: "settings", page: "pdfMarkup", setting: "markup.ask.label" })}
+        >
+          {t("pdfMarkup.questions.howOften")}
+        </button>
       )}
     </div>
   );

@@ -159,7 +159,8 @@ host for a tab it started with no window (`docs/headless_mcp_plan.md` phase
 - **Every question must be answered** (single-select: exactly one). Partial
   answers go through **Answer in chat instead**.
 - The desktop card shows only while markup mode is on (the target tab is
-  chosen when it comes on). `usePdfMarkup` also lists the project's other
+  chosen when it comes on); it comes up by itself over the view
+  (`PdfMarkupAskFloat`), × or Escape leaves the ask in the agent panel. `usePdfMarkup` also lists the project's other
   agent tabs for the file (on screen only, keyed by their ids): with the mode
   off every one (`askWaiting` — the Mark up button is underlined and opens
   the strip on the asking tab), while marking every one but the chosen
@@ -190,7 +191,7 @@ the app. QA group-h 31bt.
 
 1. Desktop: open a PDF of a local project in the viewer, **Mark up**, draw an
    ambiguous arrow, Submit to a Claude tab. The agent calls `markup_ask`; the
-   card appears under the bar with `?n` pins at the quoted words. Pin → card
+   card appears over the page with `?n` pins at the quoted words. Pin → card
    scrolls to and flashes its question; **Show on page N** → the page
    scrolls to the pin and lights the quote.
 2. Pick an option and **Send answers**: the answer arrives as the next prompt (mid-turn: queued),

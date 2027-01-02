@@ -1,7 +1,8 @@
 /**
  * The desktop markup mode's agent panel (`docs/done/markup_notes_style_plan.md`):
  * everything the agent's round says, behind the send header's **Agent**
- * badge, opened by it only — the round's pill, a dialog the target tab waits
+ * badge, opened by it only (a new question comes up over the view by itself,
+ * `PdfMarkupAskFloat`) — the round's pill, a dialog the target tab waits
  * on, the agent's questions (`PdfMarkupQuestions`), its ✓ groups and Approve
  * all, Make these changes, Undo round, Reload, and the notes about the file
  * and the stored layer. While it is open, the questions' `?` pins and the ✓

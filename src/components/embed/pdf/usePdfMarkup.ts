@@ -271,6 +271,8 @@ export type MarkupQuestions = {
   focus: QuestionFocus | null;
   show: (askId: string, index: number, on: QuestionFocus["on"]) => void;
 };
+/** No question put away yet (`asksAway`). */
+const NO_ASKS_AWAY: { ids: ReadonlySet<string>; failure: MarkupQuestions["failure"] } = { ids: new Set(), failure: null };
 export type QuestionFocus = { askId: string; index: number; on: "card" | "page"; nonce: number };
 
 /** One earlier round of the rounds list (`PastRound`) as the panel shows it. */
@@ -1537,6 +1539,7 @@ export function usePdfMarkup({
       // caught half-way, a held E. The marks, the message and the rounds stay.
       setOptions(false);
       setSide(null);
+      setAsksAway(NO_ASKS_AWAY);
       setSpot(null);
       setSelected(null);
       setCommentDraft(null);
@@ -1548,8 +1551,8 @@ export function usePdfMarkup({
     };
   }, [active, endHold]);
   /** What stands beside the pages, one at a time: the agent panel
-   *  (`PdfMarkupAgentPanel`, opened from the send header's badge only, never
-   *  by itself) or the marks list (`PdfMarkupList`) in its place. */
+   *  (`PdfMarkupAgentPanel`, opened from the send header's badge only; a new
+   *  question comes up by itself as `PdfMarkupAskFloat`) or the marks list (`PdfMarkupList`) in its place. */
   const [side, setSide] = useState<"panel" | "list" | null>(null);
   const panel = side === "panel";
   const list = side === "list";
@@ -1561,6 +1564,19 @@ export function usePdfMarkup({
     setSide((was) => (open ? "list" : was === "list" ? null : was));
     if (!open) setSpot(null);
   }, []);
+  /** The questions the reader has put away (× or Escape on the card over the
+   *  view) or had in the open agent panel: they wait there, and only a new
+   *  ask, or a new failure of an answer, brings the card up again. */
+  const [asksAway, setAsksAway] = useState(NO_ASKS_AWAY);
+  const asksFloat = active && !panel
+    && (asks.some((ask) => !asksAway.ids.has(ask.id)) || (askFailure !== null && askFailure !== asksAway.failure));
+  const putAsksAway = useCallback(
+    () => setAsksAway({ ids: new Set(asks.map((ask) => ask.id)), failure: askFailure }),
+    [asks, askFailure],
+  );
+  useEffect(() => {
+    if (panel) putAsksAway();
+  }, [panel, putAsksAway]);
   /** A colour picked: the armed tool's — or, with marks selected, theirs. */
   const setColor = useCallback(
     (next: MarkColor) => {
@@ -2048,6 +2064,12 @@ export function usePdfMarkup({
     eraserKeyUp,
     panel,
     setPanel,
+    /** The questions show as a card over the view (`PdfMarkupAskFloat`). */
+    asksFloat,
+    putAsksAway,
+    /** The questions are on screen, in the panel or as the card: their pins
+     *  draw on the pages. */
+    asksShown: panel || asksFloat,
     color,
     setColor,
     pen,

@@ -5096,6 +5096,46 @@ select.file-viewer-run-args-input {
   background: none;
   border-bottom: 0;
 }
+/* The agent's questions over the view (`PdfMarkupAskFloat`): a zero-width slot
+   in the viewer's row, and the card hanging off it over the pages. Above the
+   dock (12), which can be dragged out from under it. */
+.file-viewer-pdf-markup-ask-slot {
+  position: relative;
+  flex: 0 0 0;
+  width: 0;
+}
+.project-pill-popup.file-viewer-pdf-markup-ask {
+  position: absolute;
+  z-index: 13;
+  top: 12px;
+  right: 16px;
+  left: auto;
+  transform: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  box-sizing: border-box;
+  width: 320px;
+  min-width: 0;
+  max-width: none;
+  max-height: calc(100% - 24px);
+  padding: 0;
+  color: var(--text-primary);
+  font-size: var(--text-md);
+  white-space: normal;
+  pointer-events: auto;
+}
+.file-viewer-pdf-markup-ask .file-viewer-pdf-markup-questions {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: none;
+  padding: var(--space-3);
+  background: none;
+  border-bottom: 0;
+}
+.file-viewer-pdf-markup-ask-setting {
+  align-self: flex-start;
+}
 /* The agent panel's rounds list: the panel's own rows, under a small title. */
 .file-viewer-pdf-markup-rounds {
   display: flex;

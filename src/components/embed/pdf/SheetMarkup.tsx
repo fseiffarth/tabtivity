@@ -40,6 +40,7 @@ import { markBox } from "../../../../mobile-web/src/markup/layer";
 import { measureSheets } from "./measureSheets";
 import { SHEET_HEIGHT, SHEET_WIDTH, type MarkupSheet, type MarkupSheets } from "./markupSheets";
 import { PdfMarkupAgentPanel } from "./PdfMarkupAgentPanel";
+import { PdfMarkupAskFloat } from "./PdfMarkupAskFloat";
 import { markupEscape, markupKeyDown, MarkupToggle, PdfMarkupBar, PdfMarkupUndoConfirm } from "./PdfMarkupBar";
 import { PdfMarkupDock } from "./PdfMarkupDock";
 import { PdfMarkupLayer } from "./PdfMarkupLayer";
@@ -382,7 +383,7 @@ export function SheetMarkup({ sheet, children }: { sheet: SheetMarkupMode; child
                   {mounted(n) && (
                     <>
                       <PdfMarkupLayer n={n} size={one.size} scale={scale} edit={markup.edit} next={{ above: n > 1 ? n - 1 : undefined, below: n < count ? n + 1 : undefined }} />
-                      {markup.panel && pins.has(n) && (
+                      {markup.asksShown && pins.has(n) && (
                         <PdfQuestionPins pins={pins.get(n)!} scale={scale} focus={focus} onPick={(pin) => markup.questions.show(pin.askId, pin.index, "card")} />
                       )}
                       {markup.panel && badges && badges.length > 0 && (
@@ -396,6 +397,7 @@ export function SheetMarkup({ sheet, children }: { sheet: SheetMarkupMode; child
           </div>
         </div>
         {markup.panel && <PdfMarkupAgentPanel markup={markup} pinned={pinned} onReload={reloadUnderMarks} />}
+        <PdfMarkupAskFloat markup={markup} pinned={pinned} />
         {markup.list && <PdfMarkupList markup={markup} />}
         {pages && <PdfMarkupDock markup={markup} page={view.page} area={scrollRef} />}
       </div>

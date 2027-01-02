@@ -35,8 +35,9 @@ vi.mock("../../../mobile-web/src/markup/store", async (original) => ({
   saveLayer: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({ status: "saved", stamp: 2 })),
 }));
 
-import { PdfMarkupBar, PdfMarkupUndoConfirm } from "../../components/embed/pdf/PdfMarkupBar";
+import { markupEscape, PdfMarkupBar, PdfMarkupUndoConfirm } from "../../components/embed/pdf/PdfMarkupBar";
 import { PdfMarkupAgentPanel } from "../../components/embed/pdf/PdfMarkupAgentPanel";
+import { PdfMarkupAskFloat } from "../../components/embed/pdf/PdfMarkupAskFloat";
 import { PdfMarkupDock } from "../../components/embed/pdf/PdfMarkupDock";
 /** The harness shows the agent panel open throughout. */
 const PINNED: ReadonlySet<string> = new Set(["ask-1:0"]);
@@ -117,6 +118,19 @@ function Harness({ visible = true }: { visible?: boolean }) {
     <>
       <><PdfMarkupBar markup={markup} onDone={() => {}} /><PdfMarkupAgentPanel markup={markup} pinned={PINNED} onReload={() => {}} /><PdfMarkupDock markup={markup} page={1} /><PdfMarkupUndoConfirm markup={markup} onReload={() => {}} /></>
     </>
+  );
+}
+
+/** As the viewers mount it: the card while the agent panel is closed. */
+function ViewHarness({ active = true }: { active?: boolean }) {
+  const markup = usePdfMarkup({ projectId: "p1", scope: "p1", path: PATH, active, visible: true, pageCount: 3, docSize: 9_000, docVersion: 0 });
+  return (
+    <div onKeyDown={(event) => { if (event.key === "Escape") markupEscape(markup, () => {}); }}>
+      <PdfMarkupBar markup={markup} onDone={() => {}} />
+      <output data-testid="pins">{String(markup.asksShown)}</output>
+      {active && markup.panel && <PdfMarkupAgentPanel markup={markup} pinned={PINNED} onReload={() => {}} />}
+      {active && <PdfMarkupAskFloat markup={markup} pinned={PINNED} />}
+    </div>
   );
 }
 
@@ -369,6 +383,71 @@ describe("desktop markup questions card", () => {
     ring();
     expect(await screen.findByText("The agent asks about your marks — answer below")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Make these changes/ })).toBeNull();
+  });
+});
+
+describe("the question card over the view", () => {
+  const PUT_AWAY = "Put away — the questions stay in the Agent panel";
+  const card = () => screen.queryByRole("button", { name: PUT_AWAY });
+  const pins = () => screen.getByTestId("pins").textContent;
+
+  it("comes up by itself on a new ask, and its answer goes out from it", async () => {
+    render(<ViewHarness />);
+    await waitFor(() => expect(calls("markup_mcp_list").length).toBeGreaterThan(0));
+    expect(card()).toBeNull();
+    expect(pins()).toBe("false");
+    open = [ask([single])];
+    ring();
+    expect(await screen.findByText(single.question)).toBeTruthy();
+    expect(card()).toBeTruthy();
+    expect(pins()).toBe("true");
+    await answerWith(/The paragraph/);
+    await waitFor(() => expect(calls("markup_mcp_answer").length).toBe(1));
+    await waitFor(() => expect(card()).toBeNull());
+  });
+
+  it("put away with × or Escape it stays away until a new ask", async () => {
+    open = [ask([single])];
+    render(<ViewHarness />);
+    fireEvent.click(await screen.findByRole("button", { name: PUT_AWAY }));
+    expect(card()).toBeNull();
+    expect(pins()).toBe("false");
+    const before = calls("markup_mcp_list").length;
+    ring();
+    await waitFor(() => expect(calls("markup_mcp_list").length).toBeGreaterThan(before));
+    expect(card()).toBeNull();
+    open = [ask([multi], "ask-2")];
+    ring();
+    expect(await screen.findByText(multi.question)).toBeTruthy();
+    fireEvent.keyDown(card()!, { key: "Escape" });
+    expect(card()).toBeNull();
+    expect(calls("markup_mcp_dismiss")).toEqual([]);
+  });
+
+  it("gives way to the agent panel, and closing that does not bring it back", async () => {
+    open = [ask([single])];
+    const { rerender } = render(<ViewHarness />);
+    await screen.findByText(single.question);
+    fireEvent.click(document.querySelector(".file-viewer-pdf-markup-agent")!);
+    expect(card()).toBeNull();
+    expect(screen.getAllByText(single.question).length).toBe(1);
+    fireEvent.click(screen.getByRole("button", { name: "Close the agent panel" }));
+    expect(card()).toBeNull();
+    expect(screen.queryByText(single.question)).toBeNull();
+    // Entering Mark up again starts clean: the open question shows.
+    rerender(<ViewHarness active={false} />);
+    rerender(<ViewHarness />);
+    expect(await screen.findByText(single.question)).toBeTruthy();
+  });
+
+  it("links to the setting for how often the agent asks", async () => {
+    open = [ask([single])];
+    render(<ViewHarness />);
+    const opened = vi.fn();
+    window.addEventListener("app:open-settings", opened);
+    fireEvent.click(await screen.findByRole("button", { name: /How often to ask/ }));
+    window.removeEventListener("app:open-settings", opened);
+    expect((opened.mock.calls[0][0] as CustomEvent).detail).toMatchObject({ reveal: { path: ["Questions about your marks"] } });
   });
 });
 

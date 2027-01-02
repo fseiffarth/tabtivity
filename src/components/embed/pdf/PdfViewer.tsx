@@ -65,6 +65,7 @@ import { PdfMarkupList } from "./PdfMarkupList";
 import { PdfMarkupDock } from "./PdfMarkupDock";
 import { PdfMarkupPageRail } from "./PdfMarkupPageRail";
 import { PdfMarkupAgentPanel } from "./PdfMarkupAgentPanel";
+import { PdfMarkupAskFloat } from "./PdfMarkupAskFloat";
 import { pinKey, useQuestionPins } from "./PdfMarkupQuestions";
 import { useMarkupHost } from "./useMarkupHost";
 import type { QuestionPin } from "../../../lib/viewers/markupQuestions";
@@ -2578,7 +2579,7 @@ function PdfCanvas({
                     onRedactRemove={(markId) => removeRedactMark(ref.id, markId)}
                     markup={marking ? markup.edit : null}
                     questionPins={
-                      marking && markup.panel && ref.src === SELF && questionPins.has(i + 1)
+                      marking && markup.asksShown && ref.src === SELF && questionPins.has(i + 1)
                         ? { pins: questionPins.get(i + 1)!, focus: markup.questions.focus, onPick: pickQuestionPin }
                         : null
                     }
@@ -2620,6 +2621,7 @@ function PdfCanvas({
         {marking && markup.panel && (
           <PdfMarkupAgentPanel markup={markup} pinned={pinnedQuestions} onReload={reloadUnderMarks} />
         )}
+        {marking && <PdfMarkupAskFloat markup={markup} pinned={pinnedQuestions} />}
         {marking && markup.list && <PdfMarkupList markup={markup} />}
         {marking && doc && (
           <PdfMarkupDock markup={markup} page={visiblePage} area={scrollRef} />

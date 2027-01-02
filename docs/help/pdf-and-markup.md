@@ -209,9 +209,11 @@ marks off: Claude, Codex, OpenCode and Copilot, and a tool-capable Local Model
 tab with its **MCP** chip on. Other agent CLIs can reach the same tools through
 the `tabtivity-mcp` command. Remote, VM and container tabs don't have them.
 
-When an agent asks, the question appears in the **Agent** panel of the bar (it
-opens only when you open it), with a numbered pin on the page; pick an answer
-and **Send answers** (it becomes the agent's next prompt). After making a change it can tick the mark off: a green
+When an agent asks while you mark, the question comes up by itself as a card
+over the page, picture or model, in a PDF or document with a numbered pin on the
+page; pick an answer and **Send answers** (it becomes the agent's next prompt).
+**×** or Escape puts the card away: the question stays in the **Agent** panel of
+the bar. **How often to ask…** under the questions opens the setting for it. After making a change it can tick the mark off: a green
 **✓** appears on the remark — click it to approve and remove those marks, or
 **Approve all**. Nothing is removed without your click, and **Undo** brings
 approved marks back. Details, and how to switch this off, are in `mobile`

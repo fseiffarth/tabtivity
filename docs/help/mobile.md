@@ -457,7 +457,8 @@ figure?"), a local agent tab (a Local Model tab only with the **MCP**
 chip on) can ask you with its `markup_ask` tool instead of in its
 chat. The questions show in the markup view of that tab's PDF:
 
-- On the desktop, as a card under the **Mark up** bar while marking is on.
+- On the desktop, as a card over the page while marking is on; **×** puts it
+  away into the bar's **Agent** panel.
   With marking off, the **Mark up** button is underlined while a tab asks
   about the PDF, and opens the bar on that tab. While you mark for one tab
   and another asks about the same PDF, the bar names it: **Show its

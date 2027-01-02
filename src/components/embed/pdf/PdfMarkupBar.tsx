@@ -348,11 +348,12 @@ export function markupKeyDown(
 }
 
 /** Escape while marking, once `markupStripKey` had its turn (it closes the
- *  open options): the agent panel or the marks list closes first, then the
- *  selected marks let go, then the mode is left. */
+ *  open options): the agent panel, the marks list or the question card closes
+ *  first, then the selected marks let go, then the mode is left. */
 export function markupEscape(m: PdfMarkup, leave: () => void): void {
   if (m.panel) m.setPanel(false);
   else if (m.list) m.setList(false);
+  else if (m.asksFloat) m.putAsksAway();
   else if (m.edit.selection) m.edit.clearSelection();
   else leave();
 }
