@@ -177,7 +177,9 @@ The tools, rounds, questions and ticks are the ones of a PDF. The agent gets
 the exact words under each mark and a simple drawing of every marked part of
 the page (its text and your marks, without pictures), and it edits the file
 itself: there is nothing to rebuild and no marked copy. Its edit appears under
-your marks, and **Undo** puts the file back. Files up to 4 MB can be marked.
+your marks, and in a git project **Undo** puts the file back as it was when you
+sent the round. That includes what you changed in it yourself before the agent
+finished, so leave the file alone until then. Files up to 4 MB can be marked.
 The phone lists these markups and opens the file, but marks are drawn on
 the desktop only.
 

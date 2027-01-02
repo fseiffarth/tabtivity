@@ -40,7 +40,8 @@ it.
 
 Strike out, circle and scribble on a PDF, a picture, a Markdown page or a web
 page, and press **Send to agent**. The agent edits the source, asks about marks it
-cannot read, and ticks off what it has done. Undo takes a whole round back.
+cannot read, and ticks off what it has done. In a git project, Undo takes back a
+whole round on a document.
 
 [Markup](docs/help/pdf-and-markup.md#marking-up-a-pdf-for-an-agent)
 
