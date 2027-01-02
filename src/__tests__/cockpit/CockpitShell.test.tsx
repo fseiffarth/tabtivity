@@ -74,7 +74,7 @@ describe("the merged window", () => {
   });
 
   it("opens on a cockpit view: the strip, only that view mounted, Escape closes and stamps 'away since'", async () => {
-    useSettingsStore.setState({ settings: { mail_client: true } as never });
+    useSettingsStore.setState({ settings: { mail_client: true, ui_style: "lantern" } as never });
     render(<RootOverlayHost />);
     await act(async () => useRootOverlayStore.getState().openView("now"));
     expect(screen.getByRole("dialog").getAttribute("aria-label")).toBe("Cockpit");
@@ -111,9 +111,10 @@ describe("the merged window", () => {
   });
 
   it("arrow keys move the focus along the strip, Enter chooses", async () => {
+    useSettingsStore.setState({ settings: { mail_client: true } as never });
     render(<RootOverlayHost />);
     await act(async () => useRootOverlayStore.getState().openView("now"));
-    const now = screen.getByRole("tab", { name: "Inbox" });
+    const now = screen.getByRole("tab", { name: "Now" });
     const projects = screen.getByRole("tab", { name: "Projects" });
     now.focus();
     fireEvent.keyDown(now, { key: "ArrowRight" });
