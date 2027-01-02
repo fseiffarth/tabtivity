@@ -407,7 +407,7 @@ if [ ${#failed[@]} -gt 0 ]; then
     named="$(grep -v '^__gates_rc=' "$logs/$id.log" | grep -oF -f "$logs/changed.txt" 2>/dev/null | sort -u | head -8 | paste -sd' ' || true)"
     [ -n "$named" ] && result+=("  it names changed files: $named")
   done
-  result+=("The tree holds every session's uncommitted edits: a failure in a file you did not touch is another session's work in progress.")
+  result+=("The tree holds every session's uncommitted edits: a failure in a file you did not touch is another session's work in progress. Report it; do not rerun the gates for it unless the user explicitly says so.")
 else
   rm -rf "$logs"
   [ "$rc" = 0 ] && result+=("All selected gates passed.") || result+=("A gate's tool is missing (MISS above): not verified.")

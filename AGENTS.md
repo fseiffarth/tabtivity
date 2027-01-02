@@ -48,7 +48,9 @@ For an implementation change, before calling it done:
   the shared tree with your edits in it.
 - A failure lists the changed files it names. One you did not touch is
   another session's work in progress: leave it to that session (`tabs_send`
-  it if it lingers) and report it.
+  it if it lingers) and report it, with any gate its lane left `not run`.
+  Never rerun the gates for it, whole or singly, not even once it looks
+  fixed, unless the user explicitly says so.
 - A read-only review needs no gate run unless the user asks; other sessions'
   edits alone are no reason to run one.
 - If a gate's tool is unavailable, say so; never skip silently.
