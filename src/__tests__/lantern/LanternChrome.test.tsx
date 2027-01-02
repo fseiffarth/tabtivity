@@ -56,8 +56,8 @@ afterEach(() => {
 });
 
 describe("Classic renders no Lantern chrome", () => {
-  it("with ui_style classic", () => {
-    setStyle("classic");
+  it.each([null, "classic"] as const)("with ui_style %s", (style) => {
+    setStyle(style);
     useActivityStore.setState({ attentionByTab: { "p1:a": "decision" }, busyByTab: { "p1:b": true } });
     const { container } = render(
       <>

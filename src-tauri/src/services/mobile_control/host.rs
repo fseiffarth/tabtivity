@@ -816,11 +816,11 @@ async fn status(State(state): State<HostState>, headers: HeaderMap) -> impl Into
         .filter(|scheme| scheme.len() <= 32 && scheme.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
         .unwrap_or("light_lavender")
         .to_string();
-    // The desktop's interface, for a phone that follows it: one of two words.
-    // Lantern is the default, so only an explicit "classic" reads as Classic.
+    // The desktop's interface, for a phone that follows it: one of two words,
+    // anything else (unset included) reads as Classic.
     let ui_style = match settings.as_ref().and_then(|settings| settings.get("ui_style")).and_then(|value| value.as_str()) {
-        Some("classic") => "classic",
-        _ => "lantern",
+        Some("lantern") => "lantern",
+        _ => "classic",
     };
     // From the settings read above, not a second read (`linked`).
     let linked_desktops: Vec<_> = match &settings {

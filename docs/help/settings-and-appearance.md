@@ -31,9 +31,9 @@ colour of the interface and the corner style; your changes apply on top of
 every theme until you **Reset all**. **Saved themes** keeps named looks (base
 theme, accent, colours and corners) to **Load** later.
 
-**Settings → Appearance & layout → Interface** switches between **Lantern** (the
-default: lamps for agents, a row of what waits on you and a timeline strip;
-see `lantern`) and **Classic**, the look from before Lantern.
+**Settings → Appearance & layout → Interface** switches between **Classic** (the
+default) and **Lantern**, a second look with lamps for agents, a row of what
+waits on you and a timeline strip; see `lantern`.
 
 ## Language, zoom and clock
 

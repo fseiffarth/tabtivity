@@ -15032,7 +15032,7 @@ export const dict: Dict = {
 
   // lantern.foundation: Lantern's settings, lamp states and the phone's picker (step A; docs/context/lantern_ui.md).
   "settings.uiStyle": "Interfaz",
-  "settings.uiStyle.help": "Lantern, la interfaz predeterminada, rediseña la ventana y añade lámparas para los agentes y el Quay para lo que te espera; Clásica es la interfaz de antes. Noche o Día sigue tu tema.",
+  "settings.uiStyle.help": "Clásica, la interfaz predeterminada, es la de siempre; Lantern rediseña la ventana y añade lámparas para los agentes y el Quay para lo que te espera. Noche o Día sigue tu tema.",
   "settings.uiStyle.classic": "Clásica",
   "settings.uiStyle.lantern": "Lantern",
   "settings.lanternCalm": "Movimiento tranquilo",

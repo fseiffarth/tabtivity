@@ -4,7 +4,7 @@
 `render.mjs` turns them into `screenshots/promo.mp4` and `screenshots/promo.gif`.
 
 The app windows in it are the real app. `snapshot.test.tsx` renders `src/`
-under vitest and jsdom, once per scene state: Lantern (the default interface)
+under vitest and jsdom, once per scene state: the Lantern interface
 in the default theme, with a mocked backend full of demo data (projects
 `thesis`, `web-shop`, `hpc-sim`, `notes`; their chats, Git history, calendar,
 Board). It writes each state's DOM to `snapshots.js` (generated, gitignored).

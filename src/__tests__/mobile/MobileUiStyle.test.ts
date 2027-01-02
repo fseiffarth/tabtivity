@@ -29,23 +29,23 @@ describe("phone interface choice", () => {
   it("follows the desktop until the phone picks its own", () => {
     expect(readPhoneUiStyle()).toBe("desktop");
     applyPhoneUiStyle();
-    expect(root().getAttribute("data-ui")).toBe("lantern");
-    noteDesktopUiStyle("classic");
     expect(root().hasAttribute("data-ui")).toBe(false);
-    setPhoneUiStyle("lantern");
-    expect(root().getAttribute("data-ui")).toBe("lantern");
     noteDesktopUiStyle("lantern");
+    expect(root().getAttribute("data-ui")).toBe("lantern");
     setPhoneUiStyle("classic");
     expect(root().hasAttribute("data-ui")).toBe(false);
-    setPhoneUiStyle("desktop");
+    noteDesktopUiStyle("classic");
+    setPhoneUiStyle("lantern");
     expect(root().getAttribute("data-ui")).toBe("lantern");
+    setPhoneUiStyle("desktop");
+    expect(root().hasAttribute("data-ui")).toBe(false);
   });
 
   it("ignores what an older or confused host reports", () => {
     noteDesktopUiStyle(undefined);
     noteDesktopUiStyle("<b>lantern</b>");
     noteDesktopUiStyle(1);
-    expect(readDesktopUiStyle()).toBe("lantern");
+    expect(readDesktopUiStyle()).toBe("classic");
   });
 
   it("resolves Same as desktop to the desktop's interface", () => {
@@ -55,7 +55,6 @@ describe("phone interface choice", () => {
   });
 
   it("marks calm only under Lantern, and keeps the switch on the phone", () => {
-    setPhoneUiStyle("classic");
     setLanternCalm(true);
     expect(root().hasAttribute("data-calm")).toBe(false);
     expect(phoneLanternCalm()).toBe(true);

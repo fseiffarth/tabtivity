@@ -208,7 +208,7 @@ for (const st of STATES) {
     vi.resetModules();
     const active = st.active ?? "web-shop";
     Object.assign(seen.demo, {
-      get_settings: { color_scheme: "light_lavender", side_panel_open: true, onboarding_seen: true, remote_features_prompted: true, stay_after_quit_prompted: true, hints_enabled: false, time_format_24h: true, ...st.settings },
+      get_settings: { color_scheme: "light_lavender", side_panel_open: true, onboarding_seen: true, remote_features_prompted: true, stay_after_quit_prompted: true, hints_enabled: false, time_format_24h: true, ui_style: "lantern", ...st.settings },
       get_projects: ["thesis", "web-shop", "hpc-sim", "notes"].map((id, i) => project(id, i, active)),
       list_agents: AGENTS,
       agent_tab_transcript: (a?: unknown) => {

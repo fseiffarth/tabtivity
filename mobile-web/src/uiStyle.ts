@@ -20,7 +20,7 @@ export function readPhoneUiStyle(): PhoneUiStyle {
 }
 
 export function readDesktopUiStyle(): DesktopUiStyle {
-  return readChoice("desktopUiStyle", isDesktopUiStyle, "lantern");
+  return readChoice("desktopUiStyle", isDesktopUiStyle, "classic");
 }
 
 /** The phone's Calm motion switch, off unset. */

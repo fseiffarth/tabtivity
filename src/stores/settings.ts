@@ -158,11 +158,10 @@ export interface UiStylePayload {
   calm: boolean;
 }
 
-/** `Settings.ui_style` as one of the two interfaces. Lantern is the default:
- *  only an explicit `"classic"` is Classic; anything else (unset, a typo, a
- *  newer build's value) is Lantern. */
+/** `Settings.ui_style` as one of the two interfaces: anything but `"lantern"`
+ *  (unset, a typo, a newer build's value) is Classic. */
 export function normalizeUiStyle(style: unknown): UiStyle {
-  return style === "classic" ? "classic" : "lantern";
+  return style === "lantern" ? "lantern" : "classic";
 }
 
 /** Apply the interface on THIS window's root: `data-ui="lantern"` and, with
@@ -178,15 +177,14 @@ export function applyUiStyle(style: unknown, calm: boolean | null | undefined) {
   if (lantern && calm === true) root.setAttribute("data-calm", "on");
   else root.removeAttribute("data-calm");
   // Pre-paint cache, applyTheme's bargain: index.html sets both attributes
-  // before first paint. Lantern is the default, so only Classic is cached
-  // ("classic"); no entry pre-paints Lantern.
+  // before first paint, so a Lantern launch does not flash Classic.
   try {
-    if (lantern) localStorage.removeItem(storageDashKey("ui"));
-    else localStorage.setItem(storageDashKey("ui"), "classic");
+    if (lantern) localStorage.setItem(storageDashKey("ui"), "lantern");
+    else localStorage.removeItem(storageDashKey("ui"));
     if (lantern && calm === true) localStorage.setItem(storageDashKey("calm"), "on");
     else localStorage.removeItem(storageDashKey("calm"));
   } catch {
-    // localStorage unavailable — worst case is a one-frame flash of the other look.
+    // localStorage unavailable — worst case is a one-frame Classic flash.
   }
 }
 
