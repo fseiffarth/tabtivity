@@ -10,6 +10,8 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import "./style.css";
 import "./themes.css";
 import "./steering/steering.css";
+// The work blocks' step colours, the desktop's too: outside the colour rewrite.
+import "../../src/styles/step-colors.css";
 // Last: Lantern (`uiStyle.ts`), all of it scoped to [data-ui="lantern"]. The
 // shared tokens and lamp are their own modules, outside the colour rewrite
 // (see lantern.css).

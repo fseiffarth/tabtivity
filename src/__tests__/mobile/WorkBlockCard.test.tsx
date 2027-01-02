@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { TranscriptEntry } from "../../../mobile-web/src/api";
 import { WorkBlockCard, resetLiveFold } from "../../../mobile-web/src/components/WorkBlockCard";
@@ -49,6 +50,33 @@ describe("WorkBlockCard", () => {
     const shell = screen.getByText("Ran").closest("li") as HTMLElement;
     fireEvent.click(within(shell).getByRole("button", { name: "Show detail" }));
     expect(shell.querySelector(".work-block-detail")?.textContent).toBe("$ npx vitest run\nFAIL a.test.ts");
+  });
+
+  it("names each row's kind for its colour, parts a file's name from its folders and marks exits and slow calls", () => {
+    const mixed = workBlocks(transcriptTurns([
+      { kind: "prompt", text: "fix it", at: at(0) },
+      step("read", "C:\\work\\shots\\a.png", 1),
+      step("shell", "Run the tests", 2, { step: { exit: 0, ms: 24_000 } }),
+      step("shell", "src/not-a-path words", 3, { step: { exit: 1, ms: 2000 } }),
+      step("read", "notes.md", 4),
+      step("grep", "src/a", 5),
+    ]))[0];
+    const renderSubject = vi.fn((_step: unknown, _text: string, drawn: ReactNode) => <a href="#x">{drawn}</a>);
+    render(<WorkBlockCard block={mixed} live={false} renderText={words} renderSubject={renderSubject} />);
+    fireEvent.click(screen.getByRole("button", { name: /Worked/u }));
+    const items = [...document.querySelectorAll<HTMLElement>(".work-block-item")];
+    expect(items.map((item) => item.dataset.kind)).toEqual(["read", "shell", "shell", "read", "search"]);
+    expect(items[0].querySelector("a .work-block-path-dir")?.textContent).toBe("C:\\work\\shots\\");
+    expect(items[0].querySelector("a .work-block-path-name")?.textContent).toBe("a.png");
+    expect(items[3].querySelector(".work-block-path-dir")).toBeNull();
+    expect(items[3].querySelector(".work-block-path-name")?.textContent).toBe("notes.md");
+    // Only files are split: a command or a pattern is words.
+    expect(items[2].querySelector(".work-block-path-name")).toBeNull();
+    expect(items[4].querySelector(".work-block-path-name")).toBeNull();
+    expect(items[1].querySelector(".work-block-meta.exit:not(.bad)")?.textContent).toBe("exit 0");
+    expect(items[2].querySelector(".work-block-meta.exit.bad")?.textContent).toBe("exit 1");
+    expect(items[1].querySelector(".work-block-meta.slow")?.textContent).toBe("24s");
+    expect(items[2].querySelector(".work-block-meta.slow")).toBeNull();
   });
 
   it("opens an edited file's Diffs, walks its rows with j/k and hands the keyboard back on Esc", () => {

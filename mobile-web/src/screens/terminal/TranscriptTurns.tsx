@@ -114,9 +114,9 @@ export const TranscriptTurns = memo(function TranscriptTurns({ entries, part, cu
           block={block}
           live={blockLive(block, turns, busy)}
           renderText={(text, cut) => <><AnswerText text={text} links={links} paths={answerFiles?.links} />{cut && <small className="transcript-cut">{cutLabel}</small>}</>}
-          renderSubject={(_step, text) => answerFiles?.links.get(text)
-            ? <button type="button" className="work-block-path" onClick={() => openPath(text)}>{text}</button>
-            : text}
+          renderSubject={(_step, text, words) => answerFiles?.links.get(text)
+            ? <button type="button" className="work-block-path" onClick={() => openPath(text)}>{words}</button>
+            : words}
           untested={isUntested("mobile.transcript.workBlock") ? <em className="work-block-untested">{t("mobile.focus.untested")}</em> : undefined}
           failedUntested={isUntested("terminal.reader.work.onlyFailed") ? <em className="work-block-untested">{t("mobile.focus.untested")}</em> : undefined}
         />

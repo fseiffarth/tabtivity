@@ -54,6 +54,10 @@ header wash. Concretely:
 - **Chips:** type tags, branch and worktree chips, the git action buttons and
   the reader's chips are neutral (`--bg-subtle`, no frame at rest). A kind or
   state colour sits on a 6 px lamp, a dot or the glyph.
+- **Chat step kinds** (user, 2027-01-02): the work blocks' rows are the
+  exception to neutral labels. Icon, verb and subject take their kind's
+  `--step-*` colour (`step-colors.css`, shared with the phone); amber stays
+  asking, red failed, the accent at work.
 - **Counts:** header badges are neutral. Red means fresh mail or an overdue
   to-do, and amber means an agent asking.
 - **Scrollbar and window controls:** the scrollbar thumb is `--text-muted`

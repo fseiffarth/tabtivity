@@ -541,7 +541,11 @@ Chat when OpenCode or Claude Code drives it.
 - For Claude, Codex, Copilot, Gemini, Antigravity, Muse, Cursor, a local-model
   OpenCode tab and a Tabby chat on OpenCode, the turn's tool calls, the words between them and the reasoning
   the CLI writes out sit in one **work block** with time, calls, files
-  edited and failures; each call has a verb, its subject and result. Click
+  edited and failures; each call has a verb, its subject and result. Each kind
+  of call has its own colour (reads plum, commands blue, searches teal, edits
+  orange, fetches green), a file's name stands out from its folders, calls of
+  20 seconds or more show their time in bold, and the agent's own words sit on
+  a tinted band. Click
   (or tap) a row to open its detail: the reasoning that led to it, a
   command's output, a search's hits or the error. Click (or tap) the red
   **N failed** in the header to see only the failed calls with their

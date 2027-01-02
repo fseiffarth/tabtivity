@@ -34,6 +34,9 @@
    its Lantern values are `var(--ln-*)` reads, resolved wherever Lantern's
    tokens land, so it need not come after them. */
 @import "./top-bar.css";
+/* A colour per kind of step in the chats' work blocks, shared with the phone.
+   After subwindows.css, whose row rules it recolours. */
+@import "./step-colors.css";
 /* Lantern (docs/context/lantern_ui.md) stays LAST: its token map must outrank
    every theme block above, and all of it is scoped to [data-ui="lantern"]. */
 @import "./lantern-tokens.css";

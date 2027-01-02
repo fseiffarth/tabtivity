@@ -81,12 +81,12 @@ function AnswerMarkdown({ html }: { html: string }) {
 /** A tool call's subject in a work block: a file link (`linkPathsInHtml`'s
  * `a.file-link`, which the chat's one click handler opens in Data) when the
  * chat resolved its path, else the words. */
-function WorkSubject({ text }: { text: string }) {
+function WorkSubject({ text, words }: { text: string; words: ReactNode }) {
   const links = useContext(PathLinksContext);
-  if (!links.get(text)) return <>{text}</>;
-  return <a className="file-link" {...{ [PATH_LINK_ATTR]: text }} role="link" tabIndex={0}>{text}</a>;
+  if (!links.get(text)) return <>{words}</>;
+  return <a className="file-link" {...{ [PATH_LINK_ATTR]: text }} role="link" tabIndex={0}>{words}</a>;
 }
-export const workSubject = (_step: TurnStep, text: string) => <WorkSubject text={text} />;
+export const workSubject = (_step: TurnStep, text: string, words: ReactNode) => <WorkSubject text={text} words={words} />;
 export const workText = (text: string, cut: boolean) => <><AnswerText text={text} bare />{cut && "…"}</>;
 
 /** One answer as formatted text (`answerHtml`, the phone's: formatting only,

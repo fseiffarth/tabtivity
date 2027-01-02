@@ -1,0 +1,145 @@
+/* step-colors.css — a colour per kind of step in the chats' work blocks
+   (`WorkBlockCard`), imported by both builds: the desktop through
+   styles/index.css, the phone through mobile-web/src/main.tsx (its own module,
+   outside the phone's colour rewrite, like lantern-tokens.css). It only
+   colours; the rows' layout stays in subwindows.css and the phone's style.css,
+   which both come before it.
+
+   One token per kind, for dark paint and for light; every wash is mixed from
+   it. Each ink holds 4.5:1 on its paint's surfaces. Amber is an agent asking,
+   red a failure, the accent a call at work: no other kind takes those. */
+:root {
+  --step-read: #eda3df;
+  --step-shell: #7cc4ff;
+  --step-search: #5fd3dc;
+  --step-edit: #ffa578;
+  --step-web: #b5d86b;
+  --step-todo: #b7c1cd;
+  --step-ask: #ffb43c;
+  --step-ask-fill: #ffb43c;
+  --step-other: #9aa6b4;
+  --step-thinking: #b0a2ff;
+  --step-ok: #3ed6b0;
+  --step-bad: #ff8a8a;
+  --step-ink: #eef2f6;
+  --step-dim: #98a4b2;
+  --step-strong: #c3b8ff;
+  --step-note: rgba(157, 140, 255, 0.14);
+}
+:root:is([data-theme="light"], [data-theme="fancy_light"], [data-theme="light_lavender"]) {
+  --step-read: #8b3a7e;
+  --step-shell: #1b63b5;
+  --step-search: #0b6a73;
+  --step-edit: #a3470f;
+  --step-web: #4a6a14;
+  --step-todo: #454b55;
+  --step-ask: #8f5300;
+  --step-ask-fill: #e89a1c;
+  --step-other: #5f6672;
+  --step-thinking: #5b47e0;
+  --step-ok: #086350;
+  --step-bad: #b32625;
+  --step-ink: #1a1d22;
+  --step-dim: #5f6672;
+  --step-strong: #4331b8;
+  --step-note: rgba(91, 71, 224, 0.1);
+}
+
+.work-block-item[data-kind="read"] { --step: var(--step-read); }
+.work-block-item[data-kind="shell"] { --step: var(--step-shell); }
+.work-block-item[data-kind="search"] { --step: var(--step-search); }
+.work-block-item[data-kind="edit"] { --step: var(--step-edit); }
+.work-block-item[data-kind="web"] { --step: var(--step-web); }
+.work-block-item[data-kind="todo"] { --step: var(--step-todo); }
+.work-block-item[data-kind="ask"] { --step: var(--step-ask); }
+.work-block-item[data-kind="other"] { --step: var(--step-other); }
+.work-block-item[data-kind="thinking"] { --step: var(--step-thinking); }
+
+/* The icon and the verb. A call at work and a failed one keep their state's
+   colour, set beside the rows' layout. */
+.work-block-item[data-kind]:not(.running, .error) .work-block-icon {
+  background: color-mix(in srgb, var(--step) 16%, transparent);
+  color: var(--step);
+}
+.work-block-item[data-kind="ask"]:not(.running, .error) .work-block-icon {
+  background: var(--step-ask-fill);
+  color: #1c1300;
+}
+.work-block-item[data-kind]:not(.running, .error) .work-block-verb { color: var(--step); }
+.work-block-item .work-block-thought-mark { color: var(--step-thinking); }
+
+/* A failed row is a row, its icon a chip: the phone's `.error` notice box
+   (padding, fill) is not for them. */
+.work-block-item.error { margin: 0; padding: 0; border: 0; background: none; }
+.work-block-icon.error {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: color-mix(in srgb, var(--step-bad) 16%, transparent);
+  color: var(--step-bad);
+}
+.work-block-item.error .work-block-verb { color: var(--step-bad); }
+
+/* What it worked on: the kind's colour, deepened towards the ink. A path's
+   folders step back and give way first, so the file's name stays readable. */
+.work-block-item[data-kind] .work-block-subject {
+  color: color-mix(in srgb, var(--step) 72%, var(--step-ink));
+  font-size: var(--text-sm, 0.76rem);
+}
+.work-block-path-words {
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+  vertical-align: bottom;
+}
+.work-block-path-dir {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+  color: var(--step-dim);
+}
+.work-block-path-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--step);
+  font-weight: 600;
+}
+.work-block-subject :is(.file-link, .work-block-path) { max-width: 100%; color: var(--step); }
+.work-block-subject :is(.file-link, .work-block-path):hover .work-block-path-name { text-decoration: underline; }
+
+/* How it ended, and a call that took long. */
+.work-block-meta.exit {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--step-ok) 15%, transparent);
+  color: var(--step-ok);
+  font-weight: 600;
+}
+.work-block .work-block-meta.exit.bad {
+  background: color-mix(in srgb, var(--step-bad) 15%, transparent);
+  color: var(--step-bad);
+}
+.work-block-meta.slow { color: var(--step-ink); font-weight: 700; }
+
+/* The agent's own words between its calls sit on a band of their own. */
+.work-block-items > .work-block-text {
+  margin: 6px 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--step-note);
+}
+.work-block-items > .work-block-text .markdown-body { padding: 0; }
+
+/* Colour inside the agent's words, here and in its answers: bold and inline
+   code. Sentences stay ink; links have their own look. */
+:is(.work-block-text, .terminal-reader-turn.agent, .readable-turn.agent) :is(.markdown-body, .transcript-md) strong {
+  color: var(--step-strong);
+}
+:is(.work-block-text, .terminal-reader-turn.agent, .readable-turn.agent) :is(.markdown-body.terminal-reader-md, .transcript-md) :not(pre, .file-link-host) > code:not(.file-link-host) {
+  background: color-mix(in srgb, var(--step-shell) 12%, transparent);
+  color: var(--step-shell);
+}

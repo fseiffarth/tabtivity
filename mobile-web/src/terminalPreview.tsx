@@ -2,6 +2,7 @@ import ReactDOM from "react-dom/client";
 import { Terminal } from "./screens/Terminal";
 import "./style.css";
 import "./themes.css";
+import "../../src/styles/step-colors.css";
 import { BRAND } from "../../src/lib/brand";
 
 // Escape sequences on purpose: the reading view renders the colours the

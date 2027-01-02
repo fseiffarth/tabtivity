@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useT, type TranslationKey } from "../../../src/lib/i18n";
+import { basename } from "../../../src/lib/paths";
 import { workingElapsed } from "../terminal/subagents";
 import type { StepOutput } from "../api";
 import type { TurnStep } from "../terminal/transcriptTurns";
@@ -58,14 +59,32 @@ function Icon({ kind, running, error }: { kind: StepKind | "thinking"; running?:
   );
 }
 
+/** From here on a call's time stands out. */
+const SLOW_MS = 20_000;
+
+/** A call's subject as drawn: a read or edited file's folders apart from its
+ * name (`step-colors.css` greys them and cuts them first), else its words. */
+function subjectWords(kind: StepKind, text: string): ReactNode {
+  if (kind !== "read" && kind !== "edit") return text;
+  const name = basename(text);
+  const split = name && text.endsWith(name) ? text.length - name.length : 0;
+  return (
+    <span className="work-block-path-words">
+      {split > 0 && <span className="work-block-path-dir">{text.slice(0, split)}</span>}
+      <span className="work-block-path-name">{text.slice(split)}</span>
+    </span>
+  );
+}
+
 export interface WorkBlockCardProps {
   block: WorkBlock;
   /** The turn this block belongs to is still at work. */
   live: boolean;
   /** Draws words the agent wrote between calls (the chat's answer text). */
   renderText: (text: string, cut: boolean) => ReactNode;
-  /** Draws a call's subject: a file link where the chat has one. */
-  renderSubject?: (step: TurnStep, text: string) => ReactNode;
+  /** Draws a call's subject: a file link where the chat has one, around
+   * `words`, the subject as the row draws it. */
+  renderSubject?: (step: TurnStep, text: string, words: ReactNode) => ReactNode;
   /** Opens the turn's Diffs at an edited file (desktop). */
   onDiff?: (path: string) => void;
   /** Rows walk with j/k (↑/↓), Enter opens, Esc calls `onLeave` (desktop). */
@@ -206,13 +225,13 @@ export function WorkBlockCard({ block, live, renderText, renderSubject, onDiff, 
       }
       if (facts?.matches !== undefined) meta.push(<span key="hits" className="work-block-meta">{t("terminal.reader.work.matches", { count: facts.matches })}</span>);
       if (facts?.done !== undefined && facts.total !== undefined) meta.push(<span key="todos" className="work-block-meta">{t("terminal.reader.work.todos", { done: facts.done, total: facts.total })}</span>);
-      if (facts?.exit !== undefined) meta.push(<span key="exit" className={facts.exit === 0 ? "work-block-meta" : "work-block-meta bad"}>{t("terminal.reader.work.exit", { code: facts.exit })}</span>);
+      if (facts?.exit !== undefined) meta.push(<span key="exit" className={facts.exit === 0 ? "work-block-meta exit" : "work-block-meta exit bad"}>{t("terminal.reader.work.exit", { code: facts.exit })}</span>);
       const took = item.stepKind === "shell" || (facts?.ms ?? 0) >= 1000 ? stepDuration(facts?.ms) : "";
-      if (took) meta.push(<span key="ms" className="work-block-meta">{took}</span>);
+      if (took) meta.push(<span key="ms" className={(facts?.ms ?? 0) >= SLOW_MS ? "work-block-meta slow" : "work-block-meta"}>{took}</span>);
     }
     const edited = item.stepKind === "edit" && !step.error && !step.running && subject.text;
     return (
-      <li key={item.key} className={`work-block-item${step.error ? " error" : ""}${step.running ? " running" : ""}`} {...(step.running ? { "data-work-live": "" } : {})}>
+      <li key={item.key} className={`work-block-item${step.error ? " error" : ""}${step.running ? " running" : ""}`} data-kind={item.stepKind} {...(step.running ? { "data-work-live": "" } : {})}>
         <div className={detail ? "work-block-row openable" : "work-block-row"} data-work-row="" tabIndex={keys ? 0 : -1}
           onClick={detail ? (event) => {
             // The whole row opens its detail; its own links and buttons act.
@@ -233,7 +252,7 @@ export function WorkBlockCard({ block, live, renderText, renderSubject, onDiff, 
           )}
           {subject.text && (
             <span className="work-block-subject">
-              {many || !renderSubject ? subject.text : renderSubject(step, subject.text)}
+              {many ? subject.text : renderSubject ? renderSubject(step, subject.text, subjectWords(item.stepKind, subject.text)) : subjectWords(item.stepKind, subject.text)}
               {subject.more > 0 && <span className="work-block-more"> {t("terminal.reader.work.more", { count: subject.more })}</span>}
             </span>
           )}
@@ -255,7 +274,7 @@ export function WorkBlockCard({ block, live, renderText, renderSubject, onDiff, 
           many ? (
             <ol className="work-block-group">
               {item.steps.map((one, index) => (
-                <li key={index}>{renderSubject ? renderSubject(one, one.text === one.tool ? one.tool : one.text) : one.text}
+                <li key={index}>{renderSubject ? renderSubject(one, one.text === one.tool ? one.tool : one.text, one.text) : one.text}
                   {one.facts?.matches !== undefined && <span className="work-block-meta"> · {t("terminal.reader.work.matches", { count: one.facts.matches })}</span>}
                 </li>
               ))}
@@ -345,7 +364,7 @@ export function WorkBlockCard({ block, live, renderText, renderSubject, onDiff, 
             if (item.kind === "text") return <li key={item.key} className="work-block-text">{renderText(item.text, item.cut)}</li>;
             const shown = details.has(item.key);
             return (
-              <li key={item.key} className="work-block-item thinking">
+              <li key={item.key} className="work-block-item thinking" data-kind="thinking">
                 <div className="work-block-row openable" data-work-row="" tabIndex={keys ? 0 : -1}
                   onClick={(event) => {
                     if ((event.target as HTMLElement).closest("button, a")) return;
