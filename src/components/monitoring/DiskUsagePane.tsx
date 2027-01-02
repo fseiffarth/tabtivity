@@ -32,7 +32,7 @@ import { ErrorNote } from "../common/ErrorNote";
 import { UntestedTag } from "../common/UntestedTag";
 import { basename, dirname } from "../../lib/paths";
 import { openErrorText } from "../../lib/openExternal";
-import { ChevronLeftIcon, GridIcon } from "../common/icons/Icon";
+import { ChevronLeftIcon, GridIcon, RefreshIcon } from "../common/icons/Icon";
 import { ProjectSizes } from "./ProjectSizes";
 import { AgentSessionSizes } from "./AgentSessionSizes";
 import { useSettingsStore } from "../../stores/settings";
@@ -58,6 +58,13 @@ interface Props {
 }
 
 type Chart = "rings" | "treemap";
+
+interface CompletedScan {
+  result: DuScan;
+  root: string;
+  hostProjectId: string | null;
+  label: string;
+}
 
 /** Rings drawn outside the centre disc. Past this the slices are hairlines. */
 const RING_DEPTH = 6;
@@ -98,7 +105,8 @@ export function parentDir(path: string): string {
 export function DiskUsagePane({ projectId, projectCwd, tabKey, visible }: Props) {
   const t = useT();
   const [devices, setDevices] = useState<DuDevice[]>([]);
-  const [scan, setScan] = useState<DuScan | null>(null);
+  const [completedScan, setCompletedScan] = useState<CompletedScan | null>(null);
+  const scan = completedScan?.result;
   const [progress, setProgress] = useState<DuProgress | null>(null);
   const [scanningRoot, setScanningRoot] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -114,6 +122,10 @@ export function DiskUsagePane({ projectId, projectCwd, tabKey, visible }: Props)
 
   const project = useProjectsStore((s) => s.projects.find((p) => p.id === projectId));
   const sshState = useRemoteStatusStore((s) => (projectId ? s.byProject[projectId]?.ssh : undefined));
+  const scanHostId = completedScan?.hostProjectId;
+  const scanHostConnected = useRemoteStatusStore((s) =>
+    scanHostId ? s.byProject[scanHostId]?.ssh === "connected" : true,
+  );
   const addTab = useTabsStore((s) => s.addTab);
   const renameTab = useTabsStore((s) => s.renameTab);
 
@@ -146,6 +158,7 @@ export function DiskUsagePane({ projectId, projectCwd, tabKey, visible }: Props)
   const startScan = useCallback(
     /** `hostProjectId`: the remote project whose host runs the scan; `null` scans here. */
     async (root: string, hostProjectId: string | null, label: string) => {
+      if (scanIdRef.current !== null) return;
       // Retitle the tab after what it is measuring, so several open Disk Usage tabs
       // stay tellable apart. Done HERE, at scan start, and not on completion:
       // `renameTab` writes to the *current* scope, and panes stay mounted across
@@ -160,7 +173,8 @@ export function DiskUsagePane({ projectId, projectCwd, tabKey, visible }: Props)
       setScanningRoot(root);
       setProgress(null);
       setError(null);
-      setScan(null);
+      setCompletedScan(null);
+      setHover(null);
       try {
         // On a host tagged HPC the backend refuses this until the user confirms
         // *this* scan: it stats every file under the root, and on a cluster that
@@ -177,7 +191,7 @@ export function DiskUsagePane({ projectId, projectCwd, tabKey, visible }: Props)
         );
         // A scan the user cancelled and replaced must not overwrite the new one.
         if (scanIdRef.current !== scanId) return;
-        setScan(result);
+        setCompletedScan({ result, root, hostProjectId, label });
         setZoomPath(null);
         setExpanded(new Set([result.root.path]));
       } catch (e) {
@@ -209,7 +223,7 @@ export function DiskUsagePane({ projectId, projectCwd, tabKey, visible }: Props)
   }
 
   function backToHome() {
-    setScan(null);
+    setCompletedScan(null);
     setError(null);
     setHover(null);
   }
@@ -310,7 +324,7 @@ export function DiskUsagePane({ projectId, projectCwd, tabKey, visible }: Props)
     );
   }
 
-  if (!scan) {
+  if (!completedScan) {
     return (
       <div className="du-root du-home">
         <h2 className="du-home-title">{t("diskUsage.analyzerTitle")}</h2>
@@ -393,7 +407,9 @@ export function DiskUsagePane({ projectId, projectCwd, tabKey, visible }: Props)
     );
   }
 
-  const total = scan.root.size;
+  const { result, root, hostProjectId, label } = completedScan;
+  const total = result.root.size;
+  const refreshLabel = t(scanHostConnected ? "common.refresh" : "diskUsage.connectToScan");
 
   return (
     <div className="du-root">
@@ -418,12 +434,23 @@ export function DiskUsagePane({ projectId, projectCwd, tabKey, visible }: Props)
         <span className="du-total">{formatBytes(chartRoot?.size ?? total)}</span>
         <span className="du-stats">
           {t("diskUsage.statsCountLine", {
-            dirs: scan.dirs.toLocaleString(),
-            files: scan.files.toLocaleString(),
+            dirs: result.dirs.toLocaleString(),
+            files: result.files.toLocaleString(),
           })}
-          {scan.errors > 0 && t("diskUsage.statsUnreadable", { errors: scan.errors.toLocaleString() })}
-          {scan.cancelled && t("diskUsage.statsCancelledPartial")}
+          {result.errors > 0 && t("diskUsage.statsUnreadable", { errors: result.errors.toLocaleString() })}
+          {result.cancelled && t("diskUsage.statsCancelledPartial")}
         </span>
+        <button
+          type="button"
+          className="du-btn"
+          disabled={!scanHostConnected}
+          onClick={() => void startScan(root, hostProjectId, label)}
+          title={refreshLabel}
+          aria-label={t("common.refresh")}
+        >
+          <RefreshIcon />
+          <UntestedTag id="diskUsage.refresh" />
+        </button>
         <span className="du-chart-toggle">
           <button
             className={chart === "rings" ? "du-btn active" : "du-btn"}

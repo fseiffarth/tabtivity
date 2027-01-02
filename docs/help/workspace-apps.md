@@ -69,6 +69,9 @@ removes its sessions for this project after asking; they can no longer be
 resumed. Sign-in, settings, skills and the agent's memory stay. Close the
 project's tabs of that CLI first: the button waits while one is open.
 
+Click **Refresh** in the results toolbar to scan the same drive or folder
+again. For a remote folder, connect to its host first.
+
 In a scan, right-click a folder or file and choose **Open … here** to start
 your default agent in that folder.
 
