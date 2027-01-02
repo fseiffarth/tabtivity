@@ -24,7 +24,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::{files, inbox, markup_pdf, outbox};
+use super::markup_synctex::source_lines;
+use super::{files, inbox, markup_pdf, markup_text, outbox};
 use crate::services::markup_rounds::{self, NoUndo};
 use crate::services::markups::{is_model_name, ModelView};
 
@@ -429,7 +430,7 @@ pub enum MarkupError {
     Invalid,
     /// A layer (or the composed picture) is not a PNG in this project's inbox.
     LayerMissing,
-    /// The source is neither a PDF nor a picture.
+    /// The source is not a PDF, a picture, a 3D model or a text document.
     Unsupported,
     Files(files::FilesError),
     Outbox(outbox::OutboxError),
@@ -620,7 +621,7 @@ pub enum ResolvedSource {
 }
 
 impl ResolvedSource {
-    fn rel(&self) -> String {
+    pub(super) fn rel(&self) -> String {
         match self {
             ResolvedSource::Files(rel) => rel.clone(),
             ResolvedSource::Outbox(name) => format!("{}/{name}", outbox::OUTBOX_DIR),
@@ -630,20 +631,20 @@ impl ResolvedSource {
     /// Whether the file is a 3D model, by its extension (`.stl .obj .ply
     /// .glb .3mf`, any case): Mark up takes it as a picture of its view.
     pub fn is_model(&self) -> bool {
-        let leaf = match self {
-            ResolvedSource::Files(rel) => rel.rsplit('/').next().unwrap_or_default(),
-            ResolvedSource::Outbox(name) => outbox::sent_name(name),
-        };
-        is_model_name(leaf)
+        is_model_name(self.leaf())
     }
 
-    /// The name the marked copy is called after — the leaf's stem, without
-    /// the send stamps an outbox leaf carries.
-    fn stem(&self) -> String {
-        let leaf = match self {
+    /// The file's name, without the send stamps an outbox leaf carries.
+    pub(super) fn leaf(&self) -> &str {
+        match self {
             ResolvedSource::Files(rel) => rel.rsplit('/').next().unwrap_or_default(),
             ResolvedSource::Outbox(name) => outbox::sent_name(name),
-        };
+        }
+    }
+
+    /// The name the marked copy is called after — the leaf's stem.
+    fn stem(&self) -> String {
+        let leaf = self.leaf();
         match leaf.rsplit_once('.') {
             Some((stem, _)) if !stem.is_empty() => stem.to_string(),
             _ => leaf.to_string(),
@@ -757,10 +758,13 @@ fn layers_present(root: &Path, request: &MarkupRequest) -> Result<(), MarkupErro
 const MODEL_KIND: &str = "model/3d";
 
 /// [`read_source`], except that a 3D model is only looked for — it must be
-/// there as a plain file — and answers no bytes.
+/// there as a plain file — and answers no bytes. A text document is proven
+/// one by `markup_text::kind`.
 fn read_or_probe_source(root: &Path, source: &ResolvedSource) -> Result<(Vec<u8>, &'static str), MarkupError> {
     if !source.is_model() {
-        return read_source(root, source);
+        let (bytes, kind) = read_source(root, source)?;
+        let kind = markup_text::kind(source.leaf(), &bytes, kind)?;
+        return Ok((bytes, kind));
     }
     match source {
         ResolvedSource::Files(rel) if files::exists(root, rel) => Ok((Vec::new(), MODEL_KIND)),
@@ -791,12 +795,14 @@ fn bake_and_prompt(
 ) -> Result<Submitted, MarkupError> {
     let is_pdf = kind == "application/pdf";
     let is_model = kind == MODEL_KIND;
+    // Its own source: pages like a PDF's, but no copy to bake.
+    let is_text = kind == markup_text::TEXT_KIND;
     // A model is marked as the picture of one view of it.
     let is_picture = kind.starts_with("image/") || is_model;
     // A picture is one page with its composed copy; a PDF has no such copy.
-    if !(is_pdf || is_picture)
+    if !(is_pdf || is_picture || is_text)
         || (is_picture && (request.picture.is_none() || request.pages.len() != 1 || request.pages[0].n != 1))
-        || (is_pdf && request.picture.is_some())
+        || ((is_pdf || is_text) && request.picture.is_some())
     {
         return Err(MarkupError::Unsupported);
     }
@@ -822,7 +828,7 @@ fn bake_and_prompt(
     };
     // After the bake: the marked copy and the layers are in the snapshot's
     // "before", so an undo never takes them away.
-    let (mode, undo, no_undo) = undo_snapshot(root, source, request.mode, is_pdf, &bytes, undo);
+    let (mode, undo, no_undo) = undo_snapshot(root, source, request.mode, is_pdf || is_text, &bytes, undo);
     let sources = if is_pdf { source_lines(root, source, &request.pages) } else { BTreeMap::new() };
     // An `apply` round with no instruction of the user's own makes the
     // changes; the user's own text is sent as written in either mode.
@@ -835,7 +841,7 @@ fn bake_and_prompt(
     let instruction = guarded
         .as_deref()
         .or(custom)
-        .or((mode == Mode::Apply).then_some(DEFAULT_APPLY_INSTRUCTION));
+        .or((mode == Mode::Apply).then_some(if is_text { markup_text::DEFAULT_TEXT_APPLY_INSTRUCTION } else { DEFAULT_APPLY_INSTRUCTION }));
     let parts = Prompt {
         markup: request.handle.as_deref(),
         source: &source.rel(),
@@ -851,6 +857,7 @@ fn bake_and_prompt(
         list_round: mode == Mode::List,
         send_back,
         model: is_model.then_some(ModelBrief { view: request.view.as_ref() }),
+        text: is_text,
     };
     let listing = listing(&parts);
     let prompt = prompt(&parts);
@@ -858,32 +865,32 @@ fn bake_and_prompt(
 }
 
 /// The round's effective mode (§2.1 of the direct-apply plan): `apply` only
-/// when asked for, the source is a PDF and the snapshot was taken. A project
-/// file's bytes as read are kept for the undo (a built PDF is usually
-/// git-ignored, so the snapshot's tree does not hold it); an outbox copy is
-/// not the user's file and is left alone.
+/// when asked for, the source is a PDF or a text document (`undoable`) and the
+/// snapshot was taken. The file's bytes as read are kept for the undo (a built
+/// PDF is usually git-ignored, so the snapshot's tree does not hold it) — but
+/// not an outbox PDF's, which no round changes; a text document is the file
+/// the round edits, wherever it lies.
 fn undo_snapshot(
     root: &Path,
     source: &ResolvedSource,
     asked: Mode,
-    is_pdf: bool,
+    undoable: bool,
     bytes: &[u8],
     undo: Result<UndoTarget, NoUndo>,
 ) -> (Mode, Option<String>, Option<NoUndo>) {
     if asked == Mode::List {
         return (Mode::List, None, None);
     }
-    if !is_pdf {
+    if !undoable {
         return (Mode::List, None, Some(NoUndo::NotPdf));
     }
     let target = match undo {
         Ok(target) => target,
         Err(reason) => return (Mode::List, None, Some(reason)),
     };
-    let pdf = match source {
-        ResolvedSource::Files(rel) => Some(markup_rounds::PdfBefore { rel, bytes }),
-        ResolvedSource::Outbox(_) => None,
-    };
+    let rel = source.rel();
+    let edited = matches!(source, ResolvedSource::Files(_)) || markup_text::is_text_name(source.leaf());
+    let pdf = edited.then_some(markup_rounds::PdfBefore { rel: &rel, bytes });
     match markup_rounds::begin(target.state_dir, root, target.owner, pdf) {
         Ok(id) => (Mode::Apply, Some(id), None),
         Err(reason) => (Mode::List, None, Some(reason)),
@@ -1081,9 +1088,9 @@ pub fn submit_local_with_undo(
     }
     speakable(&source)?;
     let (bytes, kind) = read_or_probe_source(root, &source)?;
-    // A PDF bakes its own marked copy; a picture (or a model's view) brings
+    // A PDF bakes its own marked copy, a text document has none; a picture (or a model's view) brings
     // its composed one.
-    let pdf = kind == "application/pdf" && picture_png.is_none();
+    let pdf = matches!(kind, "application/pdf" | markup_text::TEXT_KIND) && picture_png.is_none();
     // Checked before the first write, as `bake_and_prompt` will again.
     let picture = (kind.starts_with("image/") || kind == MODEL_KIND)
         && picture_png.is_some()
@@ -1134,6 +1141,8 @@ pub struct Prompt<'a> {
     pub send_back: bool,
     /// The source is a 3D model: the picture is a rendered view of it.
     pub model: Option<ModelBrief<'a>>,
+    /// The source is a text document (`markup_text`).
+    pub text: bool,
 }
 
 /// What the prompt says of a 3D model's view: the camera it was drawn from,
@@ -1362,7 +1371,7 @@ pub fn listing(parts: &Prompt) -> String {
 /// line instead of reading pictures and the whole PDF first. The marked copy
 /// is named without `@` then, so it is not read unless needed.
 pub fn prompt(parts: &Prompt) -> String {
-    let what = if parts.model.is_some() { "model" } else if parts.picture { "picture" } else { "PDF" };
+    let what = if parts.model.is_some() { "model" } else if parts.picture { "picture" } else if parts.text { "document" } else { "PDF" };
     let mut pages: Vec<&MarkupPage> = parts.pages.iter().collect();
     pages.sort_by_key(|page| page.n);
     let composed = !parts.picture && pages.iter().all(|page| page.composed);
@@ -1377,6 +1386,9 @@ pub fn prompt(parts: &Prompt) -> String {
     }
     if let Some(model) = &parts.model {
         head.push(model_view_line(model.view));
+    }
+    if parts.text {
+        head.push(markup_text::TEXT_LINE.into());
     }
     let mut copy = Vec::new();
     match (parts.marked, parts.failure) {
@@ -1422,9 +1434,11 @@ pub fn prompt(parts: &Prompt) -> String {
         "What each mark is on, in the page's own words, and the source line SyncTeX gives for it:"
     };
     let instruction = parts.instruction.map(str::trim).filter(|text| !text.is_empty());
-    let mut tail = vec![instruction.unwrap_or(DEFAULT_INSTRUCTION).to_string(), ask_line(parts.ask, parts.origin)];
+    let default = if parts.text { markup_text::DEFAULT_TEXT_INSTRUCTION } else { DEFAULT_INSTRUCTION };
+    let named = |line: String| if parts.text { markup_text::worded(&line) } else { line };
+    let mut tail = vec![instruction.unwrap_or(default).to_string(), named(ask_line(parts.ask, parts.origin))];
     if parts.list_round && parts.origin == Origin::Viewer {
-        tail.push(LIST_GO_AHEAD.into());
+        tail.push(named(LIST_GO_AHEAD.into()));
     }
     if let Some(round) = parts.round.filter(|_| !marks.is_empty()) {
         tail.push(tick_line(round, parts.picture));
@@ -1432,7 +1446,8 @@ pub fn prompt(parts: &Prompt) -> String {
     // Asked from the phone, answered there: the send would otherwise follow
     // wherever the user last typed into the tab.
     if parts.send_back {
-        tail.push(format!("Once you have rebuilt the {what}, send it to me with `{SLUG}-send --phone <file>`."));
+        let done = if parts.text { "changed" } else { "rebuilt" };
+        tail.push(format!("Once you have {done} the {what}, send it to me with `{SLUG}-send --phone <file>`."));
     }
     // The page list and the marks share what the fixed lines leave of the
     // budget; the marks are promised up to half of it, so a 300-page round
@@ -1472,89 +1487,6 @@ pub fn prompt(parts: &Prompt) -> String {
     lines.extend(copy);
     lines.extend(tail);
     lines.join("\n")
-}
-
-/// Marks whose source line is looked up, all pages together — more than a
-/// prompt has room to name.
-const MAX_SOURCE_LOOKUPS: usize = 400;
-
-/// The point of a mark SyncTeX is asked about: a stroke's, a box's or a
-/// stamp's middle, a note's first line — beside the line it is about, in a
-/// margin.
-fn probe(mark: &Mark) -> (f64, f64) {
-    match mark {
-        Mark::Ink { points, .. } => {
-            let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
-            for [x, y, _] in points {
-                (x0, y0, x1, y1) = (x0.min(*x), y0.min(*y), x1.max(*x), y1.max(*y));
-            }
-            ((x0 + x1) / 2.0, (y0 + y1) / 2.0)
-        }
-        Mark::Box { rect: [x, y, w, h], .. } => (x + w / 2.0, y + h / 2.0),
-        Mark::Text { at: [x, y], size, .. } => (*x, y + size / 2.0),
-        Mark::Stamp { at: [x, y], .. } => (*x, *y),
-    }
-}
-
-/// Where each mark came from in the sources, by `(page, mark index)`, as the
-/// SyncTeX map beside a project PDF says: `path:line`, project-relative. Empty
-/// for an outbox copy (no map beside it), a PDF with no map or a map from an
-/// older build than the PDF. A source outside the project (a class file in
-/// the TeX tree), one saved since the build (its line numbers have moved, and
-/// a wrong line sends the agent to the wrong place) or one whose name could
-/// speak in the prompt is left out.
-/// Marks are in the page's displayed points from its top left, as reverse
-/// search clicks are (`services::synctex`).
-fn source_lines(root: &Path, source: &ResolvedSource, pages: &[MarkupPage]) -> BTreeMap<(u32, usize), String> {
-    let mut found = BTreeMap::new();
-    let ResolvedSource::Files(rel) = source else {
-        return found;
-    };
-    let pdf = root.join(rel);
-    let status = crate::services::synctex::status(&pdf);
-    if !status.is_current() {
-        return found;
-    }
-    let mut points: BTreeMap<u32, Vec<(f64, f64)>> = BTreeMap::new();
-    let mut asked: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
-    let mut count = 0usize;
-    'pages: for page in pages {
-        for (index, mark) in page.marks.iter().enumerate() {
-            if count == MAX_SOURCE_LOOKUPS {
-                break 'pages;
-            }
-            count += 1;
-            points.entry(page.n).or_default().push(probe(mark));
-            asked.entry(page.n).or_default().push(index);
-        }
-    }
-    for (page, answers) in crate::services::synctex::resolve_pages(&pdf, &points) {
-        for (index, answer) in asked.get(&page).into_iter().flatten().zip(answers) {
-            let Some((input, line)) = answer else { continue };
-            // Spelled as `resolve_pages` spells an input (both under the PDF folder
-            // as given), so a plain comparison finds it.
-            if status.is_edited(&input) {
-                continue;
-            }
-            // SyncTeX spells a source under the PDF's folder as given
-            // (`services::synctex`), and `pdf` is `root.join(rel)`, so a
-            // source in the project strips against `root` as given — minus
-            // Windows' `\\?\` prefix, which SyncTeX never hands back.
-            let input = Path::new(&input);
-            let Ok(inside) = input.strip_prefix(root).or_else(|_| input.strip_prefix(crate::paths::display_path(root))) else { continue };
-            // A map naming a file that is gone comes back un-canonicalised, so
-            // a `..` in it could still climb out of the project.
-            if inside.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
-                continue;
-            }
-            let Some(name) = inside.to_str().map(|name| name.replace('\\', "/")) else { continue };
-            if name.is_empty() || name.chars().any(|c| c.is_control() || c == '`') {
-                continue;
-            }
-            found.insert((page, *index), format!("{name}:{line}"));
-        }
-    }
-    found
 }
 
 /// The longest a prompt may grow, in bytes. The phone's held prompts and the
@@ -1884,7 +1816,7 @@ mod tests {
     #[test]
     fn the_prompt_is_deterministic_and_ordered() {
         let pages = vec![page(7, concat!(".", crate::app_slug!(), "/inbox/b.png")), page(3, concat!(".", crate::app_slug!(), "/inbox/a.png"))];
-        let parts = Prompt { markup: None, source: "docs/paper/draft.pdf", picture: false, marked: Some(concat!(".", crate::app_slug!(), "/inbox/m.pdf")), failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: None, origin: Origin::Chat, list_round: false, send_back: true, model: None };
+        let parts = Prompt { markup: None, source: "docs/paper/draft.pdf", picture: false, marked: Some(concat!(".", crate::app_slug!(), "/inbox/m.pdf")), failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: None, origin: Origin::Chat, list_round: false, send_back: true, model: None, text: false };
         let text = prompt(&parts);
         assert_eq!(text, prompt(&parts));
         assert_eq!(
@@ -1920,7 +1852,7 @@ mod tests {
             Mark::Text { color: Color::Black, at: [10.0, 600.0], size: 12.0, text: "hi".into() },
         ];
         let pages = vec![first];
-        let parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("r1"), origin: Origin::Chat, list_round: false, send_back: false, model: None };
+        let parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("r1"), origin: Origin::Chat, list_round: false, send_back: false, model: None, text: false };
         let text = prompt(&parts);
         // The key explains the styles only; colours carry no meaning.
         assert!(
@@ -2002,7 +1934,7 @@ mod tests {
             Anchor { mark: 6, how: How::On, words: "two words".into(), line: String::new() },
         ];
         let pages = vec![first];
-        let parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("r1"), origin: Origin::Chat, list_round: false, send_back: false, model: None };
+        let parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("r1"), origin: Origin::Chat, list_round: false, send_back: false, model: None, text: false };
         let text = prompt(&parts);
         assert!(
             text.contains(concat!(
@@ -2037,7 +1969,7 @@ mod tests {
         let mut seventh = page(7, concat!(".", crate::app_slug!(), "/inbox/b.png"));
         seventh.marks = vec![note("three")];
         let pages = vec![seventh, third];
-        let mut parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("abc123"), origin: Origin::Chat, list_round: false, send_back: false, model: None };
+        let mut parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("abc123"), origin: Origin::Chat, list_round: false, send_back: false, model: None, text: false };
         let text = prompt(&parts);
         // The unread stroke is listed by its place, pointing at the picture —
         // the views map `m<n>` to index n − 1 of the page's submitted marks.
@@ -2078,7 +2010,7 @@ mod tests {
             stroke(302.0, 300.0),
         ];
         let pages = vec![third];
-        let parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("abc123"), origin: Origin::Chat, list_round: false, send_back: false, model: None };
+        let parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("abc123"), origin: Origin::Chat, list_round: false, send_back: false, model: None, text: false };
         let text = prompt(&parts);
         assert!(
             text.contains(concat!(
@@ -2215,7 +2147,7 @@ mod tests {
     #[test]
     fn the_phone_instruction_replaces_the_default() {
         let pages = vec![page(1, concat!(".", crate::app_slug!(), "/inbox/a.png"))];
-        let mut parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: Some("  Fix only the typos.\nAsk me first.  "), ask: None, round: None, origin: Origin::Chat, list_round: false, send_back: false, model: None };
+        let mut parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: Some("  Fix only the typos.\nAsk me first.  "), ask: None, round: None, origin: Origin::Chat, list_round: false, send_back: false, model: None, text: false };
         let text = prompt(&parts);
         assert!(text.ends_with(&format!("Page 1: @.{}/inbox/a.png\nFix only the typos.\nAsk me first.\n{}", crate::app_slug!(), ASK_LINES[2])), "{text}");
         assert!(!text.contains(DEFAULT_INSTRUCTION));
@@ -2227,7 +2159,7 @@ mod tests {
     fn the_ask_dial_picks_its_line_after_the_instruction() {
         let pages = vec![page(1, concat!(".", crate::app_slug!(), "/inbox/a.png"))];
         for (stop, line) in ASK_LINES.iter().enumerate() {
-            let parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, round: None, ask: Some(stop as u8), origin: Origin::Chat, list_round: false, send_back: true, model: None };
+            let parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, round: None, ask: Some(stop as u8), origin: Origin::Chat, list_round: false, send_back: true, model: None, text: false };
             let text = prompt(&parts);
             assert!(text.contains(&format!("{DEFAULT_INSTRUCTION}\n{line}\n")), "{text}");
             assert_eq!(ASK_LINES.iter().filter(|other| text.contains(*other)).count(), 1, "one asking line per prompt");
@@ -2243,7 +2175,7 @@ mod tests {
     #[test]
     fn a_list_round_from_a_viewer_waits_for_the_button_not_a_reply() {
         let pages = vec![page(1, concat!(".", crate::app_slug!(), "/inbox/a.png"))];
-        let mut parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, round: None, ask: None, origin: Origin::Viewer, list_round: true, send_back: false, model: None };
+        let mut parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, round: None, ask: None, origin: Origin::Viewer, list_round: true, send_back: false, model: None, text: false };
         let viewer = prompt(&parts);
         assert!(viewer.ends_with(&format!("{}\n{LIST_GO_AHEAD}", ask_line(None, Origin::Viewer))), "{viewer}");
         // In the chat the reader sees a go-ahead asked there; an apply round asks for none.
@@ -2258,7 +2190,7 @@ mod tests {
     fn a_round_from_outside_the_chat_asks_only_through_markup_ask() {
         let pages = vec![page(1, concat!(".", crate::app_slug!(), "/inbox/a.png"))];
         for (stop, chat_line) in ASK_LINES.iter().enumerate() {
-            let mut parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, round: None, ask: Some(stop as u8), origin: Origin::Viewer, list_round: false, send_back: false, model: None };
+            let mut parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, round: None, ask: Some(stop as u8), origin: Origin::Viewer, list_round: false, send_back: false, model: None, text: false };
             let viewer = prompt(&parts);
             parts.origin = Origin::Chat;
             let chat = prompt(&parts);

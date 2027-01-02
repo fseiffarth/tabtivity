@@ -24,6 +24,12 @@ export const DEFAULT_MARKUP_INSTRUCTION = "Read every mark (strike-throughs, ins
  * same test checks it). */
 export const DEFAULT_MARKUP_APPLY_INSTRUCTION = "Make the changes these marks ask for (strike-throughs, insertions, circled parts, margin notes): edit the sources the PDF is built from — not the PDF itself and not the marked copy — and rebuild it. Afterwards list what you changed, and any mark you could not read.";
 
+/** The desktop's defaults for a text document (Markdown, HTML), which is its
+ * own source: `DEFAULT_TEXT_INSTRUCTION` and `DEFAULT_TEXT_APPLY_INSTRUCTION`
+ * in `markup_text.rs` (a test there checks this file). */
+export const DEFAULT_TEXT_MARKUP_INSTRUCTION = "Read every mark (strike-throughs, insertions, circled parts, margin notes) and list the changes they ask for, and any mark you could not read. Do not change any file yet — not this document, not any other file — until I tell you which changes to make.";
+export const DEFAULT_TEXT_MARKUP_APPLY_INSTRUCTION = "Make the changes these marks ask for (strike-throughs, insertions, circled parts, margin notes) in the document itself: it is its own source, there is nothing to rebuild. Afterwards list what you changed, and any mark you could not read.";
+
 /** The desktop refuses a longer one (`MAX_INSTRUCTION`). */
 export const MAX_MARKUP_INSTRUCTION = 2_000;
 
@@ -68,6 +74,11 @@ export function defaultMarkupInstruction(direct: boolean): string {
   return direct ? DEFAULT_MARKUP_APPLY_INSTRUCTION : DEFAULT_MARKUP_INSTRUCTION;
 }
 
+/** `defaultMarkupInstruction` for a text document. */
+export function defaultTextMarkupInstruction(direct: boolean): string {
+  return direct ? DEFAULT_TEXT_MARKUP_APPLY_INSTRUCTION : DEFAULT_TEXT_MARKUP_INSTRUCTION;
+}
+
 /** The line a typed message starts with, in the reader's own voice like the
  * constants around it: the message is about the marks of this round. */
 export const MARKUP_MESSAGE_LEAD = "About these marks, from me:";
@@ -89,8 +100,8 @@ export const MAX_MARKUP_MESSAGE = Math.floor(
  * own, or `null` for the default of `direct`'s mode): `MAX_MARKUP_MESSAGE`, or
  * less when a long custom instruction leaves less of the desktop's bound. The
  * instruction is never the part that is cut. */
-export function markupMessageRoom(instruction: string | null, direct: boolean): number {
-  const text = instruction?.trim() || defaultMarkupInstruction(direct);
+export function markupMessageRoom(instruction: string | null, direct: boolean, defaults = defaultMarkupInstruction): number {
+  const text = instruction?.trim() || defaults(direct);
   const left = MAX_MARKUP_INSTRUCTION - [...MARKUP_MESSAGE_LEAD].length - MESSAGE_BREAKS - [...text].length;
   return Math.max(0, Math.min(MAX_MARKUP_MESSAGE, left));
 }
@@ -106,7 +117,7 @@ export function cleanMarkupMessage(text: string, room = MAX_MARKUP_MESSAGE): str
 
 /** The instruction a Submit sends once the reader typed a message with the
  * marks: the lead-in and the message, then the instruction that would have
- * applied — `instruction`, or `defaultMarkupInstruction(direct)` — each on its
+ * applied — `instruction`, or `defaults(direct)` (the file's kind's) — each on its
  * own line. A blank message gives `instruction` back as it was (`null` stays
  * `null`, so the desktop words its own), so a round without a message is
  * unchanged. The whole stays within `MAX_MARKUP_INSTRUCTION`: the message is
@@ -116,11 +127,11 @@ export function cleanMarkupMessage(text: string, room = MAX_MARKUP_MESSAGE): str
  * one path — an `apply` round that falls back to `list` (no undo snapshot)
  * puts the desktop's `LIST_FALLBACK_GUARD` after any instruction it is given,
  * whereas with none it words the plain list default (`markup.rs`). */
-export function withMarkupMessage(instruction: string | null, direct: boolean, message: string): string | null {
+export function withMarkupMessage(instruction: string | null, direct: boolean, message: string, defaults = defaultMarkupInstruction): string | null {
   const own = instruction?.trim() || null;
-  const said = cleanMarkupMessage(message, markupMessageRoom(own, direct));
+  const said = cleanMarkupMessage(message, markupMessageRoom(own, direct, defaults));
   if (!said) return instruction;
-  return `${MARKUP_MESSAGE_LEAD}\n${said}\n${own ?? defaultMarkupInstruction(direct)}`;
+  return `${MARKUP_MESSAGE_LEAD}\n${said}\n${own ?? defaults(direct)}`;
 }
 
 /** What goes into the agent's chat once **Undo** put its edits back — a note,

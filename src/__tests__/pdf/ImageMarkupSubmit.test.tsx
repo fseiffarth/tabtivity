@@ -110,7 +110,7 @@ describe("desktop picture Mark up", () => {
     expect(mocks.composedPng).toHaveBeenCalledWith(IMAGE, LAYER.pages[1]);
     expect(mocks.queuePromptForTab).toHaveBeenCalledWith("p1", "s1", "Look at the marked picture.");
     // A picture gets no undo, and the strip says why.
-    expect(await screen.findByText(/only a PDF gets an undo/)).toBeTruthy();
+    expect(await screen.findByText(/a picture gets no undo/)).toBeTruthy();
   });
 
   it("offers no Clear page and finds no words for the text marks", async () => {

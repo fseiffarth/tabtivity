@@ -172,7 +172,7 @@ describe("desktop markup Submit", () => {
     render(<Harness />);
     await waitFor(() => expect(submitButton().disabled).toBe(false));
     fireEvent.click(submitButton());
-    expect(await screen.findByText(new RegExp(`Nothing was sent: PDFs in \\.git, \\.${BRAND.slug} or \\.env folders can't be marked up`))).toBeTruthy();
+    expect(await screen.findByText(new RegExp(`Nothing was sent: files in \\.git, \\.${BRAND.slug} or \\.env folders can't be marked up`))).toBeTruthy();
     expect(drawn).toEqual([1, 2]);
     expect(mocks.invoke.mock.calls.some(([command]) => command === "pdf_markup_submit")).toBe(false);
     expect(mocks.queuePromptForTab).not.toHaveBeenCalled();
@@ -432,7 +432,7 @@ describe("desktop markup Submit", () => {
     render(<Harness />);
     await waitFor(() => expect(submitButton().disabled).toBe(false));
     fireEvent.click(submitButton());
-    expect(await screen.findByText(new RegExp(`Nothing was sent: PDFs in \\.git, \\.${BRAND.slug} or \\.env folders can't be marked up`))).toBeTruthy();
+    expect(await screen.findByText(new RegExp(`Nothing was sent: files in \\.git, \\.${BRAND.slug} or \\.env folders can't be marked up`))).toBeTruthy();
     expect(mocks.queuePromptForTab).not.toHaveBeenCalled();
   });
 

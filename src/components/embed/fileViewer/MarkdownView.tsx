@@ -23,6 +23,7 @@ import { useFileScope, usePaneVisible, readFileBytes } from "../../../lib/files/
 import { useT } from "../../../lib/i18n";
 import { LinkIcon } from "../../common/icons/Icon";
 import { ErrorNote } from "../../common/ErrorNote";
+import { SheetMarkup, SheetMarkupToggle, useMeasuredSheets, useSheetMarkup } from "../pdf/SheetMarkup";
 import { MdGraphView } from "./lazyViewers";
 import { useViewerState } from "./viewerState";
 import { openLinkedFile, openMarkdownTarget, viewerForPath } from "./openLinked";
@@ -118,10 +119,12 @@ export function MarkdownView({
   groupId?: string | null;
 }) {
   const t = useT();
+  // Mark up's door for a new version on disk (`sheet`, below).
+  const diskDoor = useRef<((reload: () => void) => void) | null>(null);
   const {
     error, draft, setDraft, loaded, isDirty, saving, saveError, save,
-    undo, redo, canUndo, canRedo, externalChange, reloadFromDisk, keepMine,
-  } = useEditableFile(path);
+    undo, redo, canUndo, canRedo, externalChange, reloadFromDisk, keepMine, disk,
+  } = useEditableFile(path, true, diskDoor);
   const scope = useFileScope();
   const visible = usePaneVisible();
   // The relationship-graph mode is opt-in (`md_graph` experimental flag): the
@@ -137,6 +140,27 @@ export function MarkdownView({
   useEffect(() => {
     if (!graphEnabled && mode === "graph") setMode("preview");
   }, [graphEnabled, mode]);
+  // ── Mark up (`SheetMarkup`): over the rendered preview, whatever mode it is
+  // entered from. The preview's element is measured once it stands there.
+  const [sheetRoot, setSheetRoot] = useState<HTMLElement | null>(null);
+  const sheets = useMeasuredSheets(sheetRoot);
+  const sheet = useSheetMarkup({
+    path,
+    size: disk.bytes,
+    dirty: isDirty || saving,
+    docVersion: disk.loads,
+    sheets,
+    reload: reloadFromDisk,
+  });
+  const { marking } = sheet;
+  diskDoor.current = sheet.diskChanged;
+  useEffect(() => {
+    if (marking) setMode("preview");
+  }, [marking]);
+  const pickMode = (next: typeof mode) => {
+    if (marking) sheet.leave();
+    setMode(next);
+  };
   const [compareOpen, setCompareOpen] = useState(false);
   const font = useEditorFontSize(tabKey, "markdown");
   const wheelRef = useZoomModifierWheel((e) => onCtrlWheelFont(e, font.inc, font.dec));
@@ -179,7 +203,7 @@ export function MarkdownView({
   );
   // Register the preview scroller only while in preview mode, so it never fights
   // CodeEditor for the same group id (edit mode links via the textarea instead).
-  const reportPreviewSync = useScrollSync(mode === "preview" ? groupId : null, bodyScrollRef);
+  const reportPreviewSync = useScrollSync(mode === "preview" && !marking ? groupId : null, bodyScrollRef);
   const graphOrigin = tabKey ? findTabByKey(useTabsStore.getState(), tabKey)?.mdGraphOriginKey : undefined;
   const canReturnToGraph = graphEnabled && graphOrigin && findTabByKey(useTabsStore.getState(), graphOrigin);
 
@@ -193,6 +217,10 @@ export function MarkdownView({
   // instead of at the first markdown preview. Placeholders render as plain
   // source until the chunk lands (milliseconds), then enrich in place.
   const previewRef = useRef<HTMLDivElement | null>(null);
+  const setPreview = useCallback((el: HTMLDivElement | null) => {
+    previewRef.current = el;
+    setSheetRoot(el && marking ? el : null);
+  }, [marking]);
   useEffect(() => {
     if (!visible || mode !== "preview") return;
     if (!previewRef.current) return;
@@ -206,7 +234,8 @@ export function MarkdownView({
     return () => {
       cancelled = true;
     };
-  }, [html, mode, visible]);
+    // `marking`: the preview is another element then, filled anew.
+  }, [html, mode, visible, marking]);
 
   // #49/#50: local-file links in the rendered preview open in-app. Unlike the
   // source editor, Preview has no caret interaction to preserve, so a normal
@@ -256,7 +285,8 @@ export function MarkdownView({
         if (!cancelled && url) img.src = url;
       });
     };
-    const observer = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(
+    // Marking needs the whole page's layout: every picture, not those in view.
+    const observer = marking || typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(
       (entries) => {
         for (const entry of entries) if (entry.isIntersecting) {
           load(entry.target as HTMLImageElement);
@@ -269,7 +299,7 @@ export function MarkdownView({
       else load(img);
     }
     return () => { cancelled = true; observer?.disconnect(); };
-  }, [html, mode, visible, path, images]);
+  }, [html, mode, visible, path, images, marking]);
 
   // Remote (http/https) images render as placeholders and fetch nothing until
   // the user presses Load in the banner: a document must not be able to make
@@ -328,7 +358,7 @@ export function MarkdownView({
       });
     }
     return () => { cancelled = true; };
-  }, [html, mode, visible, remoteAllowed, remoteImages, t]);
+  }, [html, mode, visible, remoteAllowed, remoteImages, t, marking]);
 
   // Cross-file `#fragment` navigation (stores/viewers/mdAnchor): when a followed link
   // into this document carried a fragment, scroll the rendered preview to that
@@ -498,7 +528,7 @@ export function MarkdownView({
           <button
             className={`file-viewer-mode${mode === "edit" ? " active" : ""}`}
             aria-pressed={mode === "edit"}
-            onClick={() => setMode("edit")}
+            onClick={() => pickMode("edit")}
           >
             {t("fileViewer.modeEdit")}
           </button>
@@ -506,14 +536,15 @@ export function MarkdownView({
             <button
               className={`file-viewer-mode${mode === "graph" ? " active" : ""}`}
               aria-pressed={mode === "graph"}
-              onClick={() => setMode("graph")}
+              onClick={() => pickMode("graph")}
             >
               {t("fileViewer.modeGraph")}
             </button>
           )}
         </div>
         {mode === "edit" && <MarkdownToolbar api={editorApi} />}
-        <FontSizeControls fontSize={font.fontSize} inc={font.inc} dec={font.dec} reset={font.reset} />
+        {/* Marking keeps one fixed layout: its page zooms instead. */}
+        {!marking && <FontSizeControls fontSize={font.fontSize} inc={font.inc} dec={font.dec} reset={font.reset} />}
         {mode === "edit" && <EditorAiControls ai={ai} path={path} />}
         {mode === "edit" && fmt.enabled && (
           <FormatButton available={fmt.available} busy={fmt.busy} run={() => void fmt.run()} />
@@ -526,6 +557,15 @@ export function MarkdownView({
         )}
         <SaveButton isDirty={isDirty} saving={saving} save={() => void save()} />
         <PrintButton onPrint={handlePrint} disabled={!loaded} />
+        <SheetMarkupToggle
+          sheet={sheet}
+          disabled={!loaded}
+          pill={<UntestedTag id="desktop.markup.markdown" />}
+          position={() => {
+            const box = mode === "preview" ? bodyScrollRef.current : null;
+            return box && box.scrollHeight > box.clientHeight ? box.scrollTop / (box.scrollHeight - box.clientHeight) : 0;
+          }}
+        />
       </ViewerHeader>
       <FloatingBanners>
         {externalChange && <ExternalChangeBanner key="external" onReload={reloadFromDisk} onKeep={keepMine} />}
@@ -555,7 +595,11 @@ export function MarkdownView({
           </button>
         </div>
       )}
-      <div
+      {marking && mode === "preview" ? (
+        <SheetMarkup sheet={sheet}>
+          {loaded && <div ref={setPreview} className="markdown-body" dangerouslySetInnerHTML={{ __html: html }} />}
+        </SheetMarkup>
+      ) : <div
         className={`file-viewer-body${mode === "edit" ? " file-viewer-code-body" : ""}`}
         ref={setBodyRef}
         onScroll={reportPreviewSync}
@@ -619,7 +663,7 @@ export function MarkdownView({
           <div className="file-viewer-loading">{t("common.loading")}</div>
         ) : (
           <div
-            ref={previewRef}
+            ref={setPreview}
             className="markdown-body"
             // Leave the preview at its CSS default until the user sets a size,
             // then drive the base font-size so headings (em-based) scale with it.
@@ -631,8 +675,8 @@ export function MarkdownView({
             dangerouslySetInnerHTML={{ __html: html }}
           />
         )}
-      </div>
-      {mode === "preview" && (
+      </div>}
+      {mode === "preview" && !marking && (
         <LinkOpenHint at={linkTip} label={linkTip?.destination}>
           {linkTip?.named && <UntestedTag id="fileViewer.pathLinks" />}
         </LinkOpenHint>

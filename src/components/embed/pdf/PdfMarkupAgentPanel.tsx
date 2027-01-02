@@ -17,6 +17,7 @@ import { ROUND_KEYS, ROUND_MARK } from "./PdfMarkupBar";
 import { NO_UNDO_KEYS } from "../../../../mobile-web/src/markup/submitState";
 import { PdfMarkupQuestions } from "./PdfMarkupQuestions";
 import { PdfTicksStatus } from "./PdfMarkupTicks";
+import { markupWord } from "./markupWords";
 import type { PdfMarkup } from "./usePdfMarkup";
 
 /** The panel's width, CSS px — the dock keeps clear of it. */
@@ -34,12 +35,12 @@ export function PdfMarkupAgentPanel({
   onReload: () => void;
 }) {
   const t = useT();
-  const said = (pdf: TranslationKey, image: TranslationKey) => (picture ? image : pdf);
-  const { round, roundUndo, picture } = markup;
+  const said = (key: TranslationKey) => markupWord(markup.kind, key);
+  const { round, roundUndo } = markup;
   const busy = markup.sending;
   const roundWords = round
     ? round.phase === "finished"
-      ? t(markup.stale ? said("mobile.markup.round.finishedChanged", "pdfMarkup.picture.finishedChanged") : "mobile.markup.round.finished")
+      ? t(markup.stale ? said("mobile.markup.round.finishedChanged") : "mobile.markup.round.finished")
       : round.phase === "question" && markup.questions.asks.length > 0
         ? t("pdfMarkup.round.asks")
         : round.phase === "working" && markup.targetModel
@@ -100,7 +101,7 @@ export function PdfMarkupAgentPanel({
             <PdfTicksStatus count={markup.ticks.groups.length} disabled={busy} onApproveAll={markup.ticks.approveAll} />
           </div>
         )}
-        {markup.stale && !(round?.phase === "finished") && <p>{t(said("pdfMarkup.stale", "pdfMarkup.picture.stale"))}</p>}
+        {markup.stale && !(round?.phase === "finished") && <p>{t(said("pdfMarkup.stale"))}</p>}
         {markup.outdated && (
           <div className="file-viewer-pdf-markup-panel-row">
             <p>
@@ -120,7 +121,7 @@ export function PdfMarkupAgentPanel({
         )}
         {markup.autoReloaded && !markup.stale && (
           <p className="file-viewer-pdf-markup-auto-reloaded">
-            {t(said("pdfMarkup.autoReloaded", "pdfMarkup.picture.autoReloaded"))} <UntestedTag id="desktop.markup.autoReload" />
+            {t(said("pdfMarkup.autoReloaded"))} <UntestedTag id="desktop.markup.autoReload" />
           </p>
         )}
         {(markup.canApply || roundUndo.offered || markup.stale) && (
@@ -158,7 +159,7 @@ export function PdfMarkupAgentPanel({
                 onClick={onReload}
                 disabled={busy}
               >
-                {t(said("mobile.markup.reload", "pdfMarkup.picture.reload"))}
+                {t(said("mobile.markup.reload"))}
               </button>
             )}
           </div>
@@ -199,10 +200,10 @@ export function PdfMarkupAgentPanel({
             ))}
           </section>
         )}
-        {markup.storage === "unsaved" && <p>{t(said("pdfMarkup.unsaved", "pdfMarkup.picture.unsaved"))}</p>}
+        {markup.storage === "unsaved" && <p>{t(said("pdfMarkup.unsaved"))}</p>}
         {markup.changed && <p>{t("mobile.markup.changed")}</p>}
         {markup.leftOut > 0 && (
-          <p>{t(markup.leftOut === 1 ? "mobile.markup.leftOutOne" : "mobile.markup.leftOut", { count: markup.leftOut })}</p>
+          <p>{t(said(markup.leftOut === 1 ? "mobile.markup.leftOutOne" : "mobile.markup.leftOut"), { count: markup.leftOut })}</p>
         )}
       </div>
     </aside>

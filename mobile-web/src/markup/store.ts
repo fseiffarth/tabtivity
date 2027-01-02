@@ -518,7 +518,7 @@ function readPending(value: unknown): UnsavedDraft | null {
   };
   if (typeof v.message === "string") draft.message = v.message;
   if (v.fingerprint && typeof v.fingerprint.size === "number" && typeof v.fingerprint.modified === "number") draft.fingerprint = v.fingerprint;
-  if (v.kind === "pdf" || v.kind === "image" || v.kind === "model") draft.kind = v.kind;
+  if (v.kind === "pdf" || v.kind === "image" || v.kind === "model" || v.kind === "text") draft.kind = v.kind;
   const view = parseModelView(v.view);
   if (view) draft.view = view;
   return draft;

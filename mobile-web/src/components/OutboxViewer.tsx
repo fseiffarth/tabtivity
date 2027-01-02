@@ -263,7 +263,8 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
   deck?: DeckTarget;
 }) {
   const t = useT();
-  const [marking, setMarking] = useState(startMarking);
+  // A text document is marked on the desktop only: its markup opens the file.
+  const [marking, setMarking] = useState(startMarking && !file.kind.startsWith("text/"));
   /** A deck the editor handed back: it could not be shown as one, so it is the text. */
   const [deckFallback, setDeckFallback] = useState(false);
   const showText = useCallback(() => setDeckFallback(true), []);

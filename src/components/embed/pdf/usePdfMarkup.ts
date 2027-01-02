@@ -36,7 +36,8 @@
  * The image viewer marks a picture with the same hook (`picture`): one page,
  * in the picture's pixels, sent as the marks alone plus the picture with them
  * drawn on (`composedPng`) — the phone's picture Submit. A picture has no
- * words, so the text marks find none.
+ * words, so the text marks find none. A rendered text document (Markdown,
+ * HTML) hands its measured sheets (`markupSheets.ts`) in place of pages.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
@@ -47,8 +48,8 @@ import { holdPhonePrompt } from "../../../lib/agents/phoneHolds";
 import { readTabDialogLine } from "../../../lib/agents/tabDialog";
 import { agentTabLabel, useAgentTabModelTag } from "../../../stores/agents/agentModels";
 import {
-  blobBase64,
-  DEFAULT_PDF_MARKUP_APPLY,
+  defaultApply,
+  defaultsOf,
   markupErrorCode,
   markupReasonKey,
   markupForSubagent,
@@ -61,7 +62,6 @@ import {
   runPdfMarkupUndo,
   settlePdfMarkupUndo,
   submitPdfMarkup,
-  type PdfMarkupPage,
   type PdfMarkupUndoChanges,
 } from "../../../lib/viewers/pdfMarkup";
 import { synctexStatus } from "../../../lib/viewers/tex/tex";
@@ -82,8 +82,7 @@ import { useSettingsStore } from "../../../stores/settings";
 import { agentTabStateOf, lastTabReadAt, useActivityStore } from "../../../stores/activity";
 import { useMarkupHostTab } from "./markupHostTab";
 import { queuePromptForTab } from "../../../stores/agents/agentPrompts";
-import { useTabsStore, type TabEntry } from "../../../stores/tabs";
-import { isPromptTargetTab } from "../../agents/promptTarget";
+import { useTabsStore } from "../../../stores/tabs";
 import {
   addMark,
   addMarks,
@@ -131,8 +130,11 @@ import {
 } from "../../../../mobile-web/src/markup/layer";
 import type { TextRun } from "../../../../mobile-web/src/markup/findText";
 import type { PDFDocumentProxy } from "pdfjs-dist";
-import { markupPagePicture } from "./markupPage";
-import { pageTextItemBoxes } from "./pageText";
+import { markupBody, useMarkupText } from "./markupSource";
+import type { MarkupSheets } from "./markupSheets";
+import { markupWord } from "./markupWords";
+import { agentTargets, defaultTarget, type MarkupTarget } from "./markupTargets";
+export { agentTargets, defaultTarget, type MarkupTarget };
 import { stepNoteSize } from "./markupEdit";
 import { tickBadgesByPage, tickCaption, type TickCaption } from "./PdfMarkupTicks";
 import {
@@ -171,7 +173,6 @@ import { sameModelView, type ModelViewState } from "../../../../shared/model3d/v
 import { finishMarkup, MARKUPS_CHANGED, markupsTransport, setMarkupRoundState } from "../../../lib/viewers/markups";
 import { useMarkupsStore, useProjectMarkups } from "../../../stores/viewers/markups";
 import { markupMessageRoom, withMarkupMessage } from "../../../../mobile-web/src/markupInstruction";
-import { composedPng, layerPng } from "../../../../mobile-web/src/markup/rasterize";
 import {
   canApply,
   canUndo,
@@ -196,8 +197,6 @@ import {
 /** When a tab's dialog is read a second time after its wait began. */
 const DIALOG_REREAD_MS = 1_000;
 
-/** A picture's words: none, so the text marks say so. */
-const NO_RUNS: readonly TextRun[] = [];
 /** No ticks: one shared array, so a markup without ticks re-renders nothing. */
 const NO_TICKS: readonly MarkupTickRecord[] = [];
 
@@ -235,9 +234,6 @@ export type MarkSpot = { page: number; mark: Mark; sent: boolean };
 /** A comment being typed for the one selected ink, box or stamp mark. */
 export type CommentDraft = { n: number; index: number; text: string };
 
-/** An agent tab of the project a Submit can go to. */
-export type MarkupTarget = { scheduleTargetId: string; label: string; ptyId: string };
-
 /** A refusal in the reader's words: its code's line by `keyOf`. */
 function reasonText(t: ReturnType<typeof useT>, error: unknown, keyOf: (code: string) => TranslationKey = markupReasonKey): string {
   const code = markupErrorCode(error);
@@ -252,37 +248,6 @@ async function deliver(projectId: string, target: MarkupTarget, prompt: string):
   const { id } = await queuePromptForTab(projectId, target.scheduleTargetId, prompt);
   holdPhonePrompt(id);
   return queued;
-}
-
-/** The project's agent tabs that can take a scheduled prompt, in tab order. */
-export function agentTargets(projectId: string, tabs: readonly TabEntry[] | undefined): MarkupTarget[] {
-  return (tabs ?? []).flatMap((tab) =>
-    isPromptTargetTab(tab)
-      ? [{ scheduleTargetId: tab.scheduleTargetId!, label: tab.label, ptyId: `${projectId}:${tab.key}` }]
-      : [],
-  );
-}
-
-/** The tab a Submit goes to when the reader has not picked one: the agent tab
- *  the viewer is embedded in (`host`, the Reader's Data view), else the one
- *  last deliberately opened (`lastTabReadAt`), else the first. */
-export function defaultTarget(
-  targets: readonly MarkupTarget[],
-  readAt: (ptyId: string) => number | undefined = lastTabReadAt,
-  host: string | null = null,
-): MarkupTarget | null {
-  const hosting = host ? targets.find((target) => target.ptyId === host) : undefined;
-  if (hosting) return hosting;
-  let best: MarkupTarget | null = null;
-  let bestAt = -1;
-  for (const target of targets) {
-    const at = readAt(target.ptyId) ?? 0;
-    if (best === null || at > bestAt) {
-      best = target;
-      bestAt = at;
-    }
-  }
-  return best;
 }
 
 /** The agent's open markup questions on this file's markup, from every agent
@@ -438,6 +403,7 @@ export function usePdfMarkup({
   picture = null,
   isPicture = false,
   isModel = false,
+  sheets,
   modelView = null,
 }: {
   /** The project the viewer is scoped to, when markup is offered at all. */
@@ -468,6 +434,9 @@ export function usePdfMarkup({
   /** The viewer marks a frozen view of a 3D model (`docs/model_markup_plan.md`):
    *  a picture as far as marks and Submit go, whose object is kind `model`. */
   isModel?: boolean;
+  /** The viewer marks a rendered text document: its sheets, `null` until they
+   *  are measured. Left out for the other kinds. */
+  sheets?: MarkupSheets | null;
   /** The camera the picture shown was rendered from. It rides the first save
    *  (and a Submit's) while the object holds no marks; once it does, the
    *  object's own view is locked (`lockedView`) and this one is never sent. */
@@ -477,8 +446,8 @@ export function usePdfMarkup({
   const instructionSetting = useSettingsStore((s) => s.settings?.pdf_markup_instruction);
   const directSetting = useSettingsStore((s) => s.settings?.pdf_markup_direct);
   const messageRoom = useMemo(
-    () => markupMessageRoom(pdfMarkupInstruction(instructionSetting), directSetting ?? true),
-    [instructionSetting, directSetting],
+    () => markupMessageRoom(pdfMarkupInstruction(instructionSetting), directSetting ?? true, defaultsOf(sheets !== undefined ? "text" : "pdf")),
+    [instructionSetting, directSetting, sheets],
   );
   /** The file whose markup object this view shows: the project and the
    *  file's absolute path (the backend proves it as a Submit's). */
@@ -611,8 +580,9 @@ export function usePdfMarkup({
   fingerprintRef.current = fingerprint;
   const docSizeRef = useRef(docSize);
   docSizeRef.current = docSize;
-  const kindRef = useRef<MarkupKind>(isModel ? "model" : isPicture ? "image" : "pdf");
-  kindRef.current = isModel ? "model" : isPicture ? "image" : "pdf";
+  const kind: MarkupKind = sheets !== undefined ? "text" : isModel ? "model" : isPicture ? "image" : "pdf";
+  const kindRef = useRef(kind);
+  kindRef.current = kind;
   /** The view of a model markup the object keeps for its marks: set once the
    *  object holds a mark (unsent or sent) or a round is out, then it is the
    *  view entering Mark up restores. Null while the view may still change. */
@@ -753,14 +723,14 @@ export function usePdfMarkup({
         syncRef.current = null;
         showLayer(EMPTY_LAYER, "");
         setStorage("unsaved");
-        setFailure(tRef.current("pdfMarkup.loadFailed"));
+        setFailure(tRef.current(markupWord(kind, "pdfMarkup.loadFailed")));
         setLoadedKey(key);
         return;
       }
       if (!live) return;
       // §7: a layer this window kept before markup objects is adopted once.
-      // A model markup is new with objects: it has no legacy layer.
-      const legacyKind = kindRef.current === "model" ? null : kindRef.current;
+      // Models and text documents are new with objects: no legacy layer.
+      const legacyKind = kindRef.current === "pdf" || kindRef.current === "image" ? kindRef.current : null;
       const adopted = legacyKind
         ? await adoptLegacyLayer(layerKey(projectId, { files: path }), sync, { kind: legacyKind })
         : { result: "none" as const, layer: null };
@@ -777,7 +747,7 @@ export function usePdfMarkup({
     return () => {
       live = false;
     };
-  }, [key, projectId, path, visible, loadedKey, showLayer, restoreRounds]);
+  }, [key, projectId, path, visible, loadedKey, showLayer, restoreRounds, kind]);
 
   // Marks drawn against another version of the file say so until a Reload.
   useEffect(() => {
@@ -1093,28 +1063,7 @@ export function usePdfMarkup({
 
   // ── Text runs, read per page as the text-mark tool or a tick's caption
   // needs them; a new load of the file reads them again.
-  const [runs, setRuns] = useState<{ doc: PDFDocumentProxy | null; pages: Record<number, TextRun[] | null> }>({ doc: null, pages: {} });
-  const runsAsked = useRef<{ doc: PDFDocumentProxy | null; pages: Set<number> }>({ doc: null, pages: new Set() });
-  const wantText = useCallback(
-    (n: number) => {
-      if (!doc || n < 1 || n > doc.numPages) return;
-      if (runsAsked.current.doc !== doc) runsAsked.current = { doc, pages: new Set() };
-      if (runsAsked.current.pages.has(n)) return;
-      runsAsked.current.pages.add(n);
-      void pageTextItemBoxes(doc, n)
-        .then((read): TextRun[] | null => read, () => null)
-        .then((read) => {
-          // A read from a document since replaced is dropped.
-          if (runsAsked.current.doc !== doc) return;
-          setRuns((was) => ({ doc, pages: { ...(was.doc === doc ? was.pages : {}), [n]: read } }));
-        });
-    },
-    [doc],
-  );
-  const runsOf = useCallback(
-    (n: number) => (picture ? NO_RUNS : runs.doc === doc ? runs.pages[n] : undefined),
-    [runs, doc, picture],
-  );
+  const { runsOf, wantText } = useMarkupText({ doc, picture, sheets: sheets ?? null });
 
   // ── The select tool's marks: they stand only on the layer they were picked
   // on — an undo, an erase or a Submit renumbers the marks and drops them.
@@ -1646,7 +1595,7 @@ export function usePdfMarkup({
    *  `asked` (the Rebuild button) builds outside the project's fence. */
   const checkTex = useCallback(
     async (rebuild: "auto" | "always" | "asked"): Promise<boolean> => {
-      if (picture || isPicture) return false;
+      if (kind !== "pdf") return false;
       const ask = ++texCheck.current;
       const status = await synctexStatus(path, scope);
       if (ask !== texCheck.current) return false;
@@ -1660,7 +1609,7 @@ export function usePdfMarkup({
       }
       return true;
     },
-    [picture, isPicture, path, scope, docVersion],
+    [kind, path, scope, docVersion],
   );
   const outdated = texNewer && texNewer.path === path ? texNewer.files : null;
   const outdatedWaits = outdated !== null && texWaits;
@@ -1702,58 +1651,16 @@ export function usePdfMarkup({
      *  object with the round — built once the words under the marks are read. */
     let after: Layer = present;
     const roundId = mintRound();
-    /** Per page, the words under each mark at Submit — the round log keeps
-     *  them for a ✓ group's before/after caption. */
-    const words: Record<number, (string | null)[]> = {};
+    let words: Record<number, (string | null)[]> = {};
     try {
-      const body: PdfMarkupPage[] = [];
-      let picturePng: string | undefined;
-      if (picture) {
-        // The phone's picture Submit: the marks alone, and the picture with
-        // them drawn on as the marked copy.
-        const page = present.pages[pages[0]];
-        body.push({ n: 1, size: page.size, marks: page.marks, layerPng: await blobBase64(await layerPng(page)) });
-        picturePng = await blobBase64(await composedPng(picture, page));
-      } else {
-        // A page's encoding runs while the next page is drawn: two pages at
-        // most are in flight, the request keeps page order, and a failure is
-        // the earliest page's.
-        const encoded: Promise<PdfMarkupPage>[] = [];
-        let failed: { error: unknown } | null = null;
-        try {
-          for (const [i, n] of pages.entries()) {
-            if (i >= 2) await encoded[i - 2];
-            const page = present.pages[n];
-            const drawn = await markupPagePicture(doc, n, page);
-            if (drawn.words) words[n] = drawn.words;
-            const work = blobBase64(drawn.png).then((layerPng): PdfMarkupPage => ({
-              n,
-              size: page.size,
-              marks: page.marks,
-              layerPng,
-              ...(drawn.composed ? { composed: true } : {}),
-              ...(drawn.anchors.length ? { anchors: drawn.anchors } : {}),
-            }));
-            // Settled below with the rest; not an unhandled rejection meanwhile.
-            work.catch(() => {});
-            encoded.push(work);
-          }
-        } catch (error) {
-          failed = { error };
-        }
-        const settled = await Promise.allSettled(encoded);
-        for (const result of settled) {
-          if (result.status === "rejected") throw result.reason;
-        }
-        if (failed) throw failed.error;
-        for (const result of settled) if (result.status === "fulfilled") body.push(result.value);
-      }
+      const drawn = await markupBody({ doc, picture, sheets: sheets ?? null }, present, pages);
+      words = drawn.words;
       const settings = useSettingsStore.getState().settings;
       const direct = settings?.pdf_markup_direct ?? true;
       // The message typed beside the main button rides the instruction; a
       // blank one sends exactly what is sent without it.
       sentMessage = messageRef.current;
-      const instruction = withMarkupMessage(pdfMarkupInstruction(settings?.pdf_markup_instruction), direct, sentMessage);
+      const instruction = withMarkupMessage(pdfMarkupInstruction(settings?.pdf_markup_instruction), direct, sentMessage, defaultsOf(kind));
       // The marks move to the sent side and the message goes with its round,
       // in the same write as the round (`docs/markup_objects_plan.md` §2.3).
       after = markSentSnapshot(present, present, pages, roundId, words);
@@ -1765,7 +1672,7 @@ export function usePdfMarkup({
       // object holds marks it is the object's, and the backend refuses a change.
       const view = modelViewRef.current;
       if (kindRef.current === "model" && view && !lockedViewRef.current && !sameModelView(view, known?.view)) change.view = view;
-      const answer = await submitPdfMarkup(projectId, path, body, instruction, pdfMarkupAsk(settings?.pdf_markup_ask), direct ? "apply" : "list", roundId, picturePng, {
+      const answer = await submitPdfMarkup(projectId, path, drawn.body, instruction, pdfMarkupAsk(settings?.pdf_markup_ask), direct ? "apply" : "list", roundId, drawn.picturePng, {
         target: target.scheduleTargetId,
         ...(sync ? { markup: { base: known ? known.rev : null, change } } : {}),
       });
@@ -1824,7 +1731,7 @@ export function usePdfMarkup({
     restoredFinish.current = null;
     beginRound(target, startRound(queued, Date.now(), false, stacked.undo, roundId));
     setSending(false);
-  }, [projectId, target, sending, note, pdfStale, outdated, checkTex, history.present, pageCount, path, doc, picture, t, beginRound]);
+  }, [projectId, target, sending, note, pdfStale, outdated, checkTex, history.present, pageCount, path, doc, picture, sheets, kind, t, beginRound]);
 
   // An `apply` round's snapshot is settled each time the round finishes — a
   // later turn (an answered question) moves it on, and the last one wins. A
@@ -1994,7 +1901,7 @@ export function usePdfMarkup({
   const apply = useCallback(async () => {
     if (!projectId || !roundTarget || sending) return;
     setFailure(null);
-    const text = pdfMarkupPrompt(useSettingsStore.getState().settings?.pdf_markup_apply) ?? DEFAULT_PDF_MARKUP_APPLY;
+    const text = pdfMarkupPrompt(useSettingsStore.getState().settings?.pdf_markup_apply) ?? defaultApply(kind);
     let queued: boolean;
     try {
       queued = await deliver(projectId, roundTarget, text);
@@ -2006,7 +1913,7 @@ export function usePdfMarkup({
     setNoUndo(null);
     // The same round's follow-up, never a new row of the list.
     beginRound(roundTarget, startRound(queued, Date.now(), true, undefined, roundRef.current?.logId));
-  }, [projectId, roundTarget, sending, t, beginRound]);
+  }, [projectId, roundTarget, sending, kind, t, beginRound]);
 
   /** About to load the file's new pages under the layer: the sent marks stay
    *  on show so the reader can check the agent's changes against them and
@@ -2120,6 +2027,8 @@ export function usePdfMarkup({
     key,
     picture: isPicture,
     model: isModel,
+    /** What the marks are on: the words the strip and the panel use. */
+    kind,
     /** A model markup's view while its marks lock it; null while it may change. */
     lockedView,
     /** The markup object has been read (or is known to be absent) for this file. */

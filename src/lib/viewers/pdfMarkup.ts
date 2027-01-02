@@ -12,18 +12,25 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { TranslationKey } from "../i18n";
 import type { Mark } from "../../../mobile-web/src/markup/layer";
-import type { MarkupChange, MarkupId } from "../../../mobile-web/src/markup/object";
+import type { MarkupChange, MarkupId, MarkupKind } from "../../../mobile-web/src/markup/object";
 import type { Anchor } from "../../../mobile-web/src/markup/anchors";
 import { BOX_SCOPE_PREFIX, ROOT_SCOPE } from "../terminal/ptyId";
 
 /** The largest PDF the backend reads for a bake (`outbox::MAX_OUTBOX_FILE`,
  * what `files::read` serves). */
 export const MAX_MARKUP_PDF = 24 * 1024 * 1024;
+/** The largest Markdown or HTML file the backend takes for a Submit
+ * (`markup_text::MAX_TEXT_SOURCE`). */
+export const MAX_MARKUP_TEXT = 4 * 1024 * 1024;
 
 /** Why the Mark up button is not offered, or offered but held back. */
 export type MarkupGate =
   | { show: false }
   | { show: true; blocked: null | "arranged" };
+
+/** Whether the backend takes `path` as a text document (`markup_text.rs`
+ *  `TEXT_EXTENSIONS`): a viewer can be told to show any file as Markdown. */
+export const isMarkupText = (path: string) => /[^/\\]\.(md|markdown|mdown|mkd|mdx|html|htm)$/i.test(path);
 
 /**
  * Whether this viewer offers Mark up. Hidden — not merely disabled — where v1
@@ -44,11 +51,16 @@ export function markupGate(input: {
    *  has no arrangement: left out, it is). */
   pristine?: boolean;
   dirty?: boolean;
+  /** The bound on `size`: `MAX_MARKUP_PDF` unless the kind has its own. */
+  maxSize?: number;
+  /** A text document's path, where the file must be one by its name too. */
+  textPath?: string;
 }): MarkupGate {
   const { scope } = input;
   if (!scope || scope === ROOT_SCOPE || scope.startsWith(BOX_SCOPE_PREFIX)) return { show: false };
   if (input.source !== "none" || input.detached) return { show: false };
-  if (input.size === null || input.size > MAX_MARKUP_PDF) return { show: false };
+  if (input.size === null || input.size > (input.maxSize ?? MAX_MARKUP_PDF)) return { show: false };
+  if (input.textPath !== undefined && !isMarkupText(input.textPath)) return { show: false };
   if (input.pristine === false || input.dirty) return { show: true, blocked: "arranged" };
   return { show: true, blocked: null };
 }
@@ -193,7 +205,7 @@ export { DEFAULT_MARKUP_INSTRUCTION as DEFAULT_PDF_MARKUP_INSTRUCTION, MAX_MARKU
 /** The same for an `apply` round (`markup::DEFAULT_APPLY_INSTRUCTION`), and
  *  the note an Undo puts into the agent's chat — worded once for both hosts. */
 export { DEFAULT_MARKUP_APPLY_INSTRUCTION as DEFAULT_PDF_MARKUP_APPLY_INSTRUCTION, markupUndoNote } from "../../../mobile-web/src/markupInstruction";
-import { DEFAULT_MARKUP_APPLY_INSTRUCTION, DEFAULT_MARKUP_INSTRUCTION } from "../../../mobile-web/src/markupInstruction";
+import { DEFAULT_MARKUP_APPLY_INSTRUCTION, DEFAULT_MARKUP_INSTRUCTION, defaultMarkupInstruction, defaultTextMarkupInstruction } from "../../../mobile-web/src/markupInstruction";
 
 /** The desktop's instruction as a Submit sends it: `null` while it is blank
  *  or either mode's default — the backend then words the round's own. */
@@ -215,6 +227,21 @@ export function pdfMarkupAsk(value: number | undefined | null): number | null {
 /** What **Make these changes** sends on the desktop: no `tabtivity-send` line —
  * the viewer reloads the rebuilt file from disk. */
 export const DEFAULT_PDF_MARKUP_APPLY = "Make the changes you listed from my marks now: edit the sources the PDF is built from and rebuild it.";
+
+/** The same for a text document (Markdown, HTML): the file is its own source. */
+export const DEFAULT_TEXT_MARKUP_APPLY = "Make the changes you listed from my marks now, in the document itself.";
+
+/** **Make these changes** for a markup of `kind`, while the setting is not
+ * customised. */
+export function defaultApply(kind: MarkupKind): string {
+  return kind === "text" ? DEFAULT_TEXT_MARKUP_APPLY : DEFAULT_PDF_MARKUP_APPLY;
+}
+
+/** The instruction a typed message is put before while none is customised
+ * (`withMarkupMessage`): the kind's own, by mode. */
+export function defaultsOf(kind: MarkupKind): (direct: boolean) => string {
+  return kind === "text" ? defaultTextMarkupInstruction : defaultMarkupInstruction;
+}
 
 /** A prompt setting as it is used: trimmed, `null` when blank. */
 export function pdfMarkupPrompt(value: string | undefined | null): string | null {

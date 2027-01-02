@@ -195,7 +195,7 @@ export function decodeObject<F>(wire: MarkupObject<F>): DecodedMarkup<F> {
     : [];
   return {
     id: wire.id,
-    kind: wire.kind === "image" || wire.kind === "model" ? wire.kind : "pdf",
+    kind: wire.kind === "image" || wire.kind === "model" || wire.kind === "text" ? wire.kind : "pdf",
     file: wire.file,
     rev: typeof wire.rev === "number" ? wire.rev : 0,
     fingerprint: wire.fingerprint ?? null,

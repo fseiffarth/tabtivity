@@ -98,7 +98,7 @@ pub fn markup_md() -> String {
     format!(
         r#"---
 name: {cmd}
-description: Handle a markup round the user sent from {app}: their marks on a PDF, picture or 3D model view (a handle like `mk-1a2b3c4d`, marks referenced as `p<page> m<mark>`). Use when a prompt carries a markup round, when the user mentions their marks, ticks or markup questions, or asks what is still open on a marked file.
+description: Handle a markup round the user sent from {app}: their marks on a PDF, picture, 3D model view, Markdown or HTML document (a handle like `mk-1a2b3c4d`, marks referenced as `p<page> m<mark>`). Use when a prompt carries a markup round, when the user mentions their marks, ticks or markup questions, or asks what is still open on a marked file.
 ---
 
 # Handle a markup round

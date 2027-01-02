@@ -72,6 +72,7 @@ import { useTabAiPrefs, EditorAiControls } from "./editorPrefs";
 import { onCtrlWheelFont, useZoomModifierWheel, useEditorFontSize, FontSizeControls } from "./fontZoom";
 import { useEditorJump, useBlame, BlameButton, useBreakpoints, RunDebugButtons, SlurmBar } from "./codeTools";
 import { ZOOM_STEP, clampScale } from "./ImageView";
+import { HtmlMarkup, type HtmlMarkupSlots } from "./HtmlMarkup";
 
 /** How long Source-mode typing in a YAML/JSON file must pause before the draft
  *  is parsed again to ask whether it nests anything to card (a whole-file parse). */
@@ -97,7 +98,9 @@ function RenderedPreview({
   return (
     <iframe
       // sandbox="" is intentional and load-bearing: the most restrictive
-      // sandbox, so no script in the file can run.
+      // sandbox, so no script in the file can run. Mark up, which has to read
+      // the layout, shows its own frame instead (`HtmlMarkup`); never loosen
+      // this one.
       sandbox=""
       srcDoc={doc}
       title={t("fileViewer.previewOf", { file: fileName })}
@@ -234,11 +237,13 @@ export function TextView({
   groupId?: string | null;
 }) {
   const t = useT();
+  // Mark up's door for "the file changed on disk" (`HtmlMarkup` fills it).
+  const diskDoor = useRef<((reload: () => void) => void) | null>(null);
   const { chooseOption, confirmAction, showMessage, dialogs } = useDialogs();
   const {
     error, draft, setDraft, loaded, isDirty, saving, saveError, save,
-    undo, redo, canUndo, canRedo, externalChange, reloadFromDisk, keepMine,
-  } = useEditableFile(path);
+    undo, redo, canUndo, canRedo, externalChange, reloadFromDisk, keepMine, disk,
+  } = useEditableFile(path, true, diskDoor);
   const ai = useTabAiPrefs(tabKey, type);
   const ac = ai.ac;
   const sc = ai.sc;
@@ -629,13 +634,16 @@ export function TextView({
     fontSize: font.isCustom ? font.fontSize : undefined,
   };
 
-  return (
+  const view = (markup: HtmlMarkupSlots | null) => (
     <div className="file-viewer">
       <ViewerHeader onOpenExternally={onOpenExternally}>
         {(previewKind || structured) && (
           <ModeToggle
             value={mode}
-            onChange={setMode}
+            onChange={(next) => {
+              if (next !== "preview") markup?.leave();
+              setMode(next);
+            }}
             options={[
               {
                 value: "preview",
@@ -730,6 +738,7 @@ export function TextView({
           <UndoRedoButtons undo={undo} redo={redo} canUndo={canUndo} canRedo={canRedo} />
         )}
         <SaveButton isDirty={isDirty} saving={saving} save={() => void save()} />
+        {markup?.toggle}
         <PrintButton onPrint={handlePrint} disabled={!loaded} />
       </ViewerHeader>
       <FloatingBanners>
@@ -738,7 +747,7 @@ export function TextView({
         {fmt.status && <div key="format" className="file-viewer-status-line">{fmt.status}</div>}
         {(showEditor || structured) && issue && <ValidationBanner key="syntax" issue={issue} onJump={jumpToLine} />}
       </FloatingBanners>
-      <div
+      {markup?.page ?? <div
         className={`file-viewer-body${showEditor ? " file-viewer-code-body" : ""}`}
         ref={bodyRef}
         onScroll={onBodyScroll}
@@ -817,12 +826,31 @@ export function TextView({
             caretApiRef={caretApiRef}
           />
         )}
-      </div>
+      </div>}
       {dialogs}
       {remarkLine != null && projectId && remarkRel != null && (
         <AddRemarkDialog projectId={projectId} projectDir={projectDir} file={remarkRel}
           line={remarkLine} onClose={() => setRemarkLine(null)} />
       )}
     </div>
+  );
+
+  // Mark up covers a rendered page: an HTML file's, from Preview or Edit.
+  return previewKind === "html" ? (
+    <HtmlMarkup
+      path={path}
+      fileName={fileName}
+      content={draft}
+      loaded={loaded}
+      dirty={isDirty || saving}
+      disk={disk}
+      reload={reloadFromDisk}
+      diskDoor={diskDoor}
+      onMarking={() => setMode("preview")}
+    >
+      {view}
+    </HtmlMarkup>
+  ) : (
+    view(null)
   );
 }

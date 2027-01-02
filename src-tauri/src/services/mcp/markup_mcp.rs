@@ -73,7 +73,7 @@ pub const TOOLS: &[&str] = &[TOOL_LIST, TOOL_READ, TOOL_ASK, TOOL_WITHDRAW, TOOL
 /// The server's `instructions`: only the rules that go wrong when the agent
 /// never opens the markup skill (`agent::lane_skills`), which holds the round
 /// routine and the budgets.
-pub const INSTRUCTIONS: &str = concat!("The user's markups in ", crate::app_name!(), ": each marked PDF, picture or 3D model view of this project has one markup (a handle like `mk-1a2b3c4d`) holding the user's marks, the rounds sent to agent tabs, questions and ticks: markup_list, markup_read, markup_ask, markup_withdraw, markup_done. Act only on marks of a sent round, never on marks the user has drawn but not sent unless the user asks. markup_ask returns at once and the answer arrives as your next prompt, so end your turn after asking. After making the change a mark asks for, tick it with markup_done; you never change or remove marks yourself. The ", crate::app_slug!(), "-markup skill has the round routine and the budgets.");
+pub const INSTRUCTIONS: &str = concat!("The user's markups in ", crate::app_name!(), ": each marked PDF, picture, 3D model view or Markdown or HTML document of this project has one markup (a handle like `mk-1a2b3c4d`) holding the user's marks, the rounds sent to agent tabs, questions and ticks: markup_list, markup_read, markup_ask, markup_withdraw, markup_done. Act only on marks of a sent round, never on marks the user has drawn but not sent unless the user asks. markup_ask returns at once and the answer arrives as your next prompt, so end your turn after asking. After making the change a mark asks for, tick it with markup_done; you never change or remove marks yourself. The ", crate::app_slug!(), "-markup skill has the round routine and the budgets.");
 
 /// Bounds, in characters after cleaning (`file` in bytes).
 pub const MAX_QUESTIONS: usize = 4;
@@ -1097,12 +1097,15 @@ fn draft_line(n: u32, size: [f64; 2], mark: &Value, picture: bool) -> String {
 fn read_text(object: &MarkupObject, round: Option<&str>, target: &str) -> String {
     let model = object.kind == markups::Kind::Model;
     let picture = model || object.kind == markups::Kind::Image;
-    let what = if model { "3D model view, a picture" } else if picture { "picture" } else { "PDF" };
+    let what = if model { "3D model view, a picture" } else if picture { "picture" } else if object.kind == markups::Kind::Text { "document" } else { "PDF" };
     let mut head = vec![format!("Markup `{}` of `{}` ({what}).", object.id, object.file.rel())];
     // A model's marks are on a rendered view of it: say from where. The same
     // line opens each round's listing, so it is not repeated under a round.
     let view_line = model.then(|| markup::model_view_line(object.view.as_ref()));
     head.extend(view_line.clone());
+    if object.kind == markups::Kind::Text {
+        head.push(crate::services::mobile_control::markup_text::TEXT_SOURCE_LINE.into());
+    }
     let mut body: Vec<String> = Vec::new();
     for r in object.rounds.iter().filter(|r| round.is_none_or(|want| r.id == want)) {
         let to = match r.target.as_deref() { Some(t) if t == target => "sent to this tab", Some(_) => "sent to another tab", None => "sent" };

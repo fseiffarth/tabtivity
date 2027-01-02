@@ -39,6 +39,7 @@ use serde_json::Value;
 
 use crate::services::markup_rounds::Owner;
 use crate::services::mobile_control::markup::{self, Mark, ResolvedSource};
+use crate::services::mobile_control::markup_text::is_text_name;
 use crate::services::mobile_control::{files, outbox};
 
 /// Open objects one project may hold.
@@ -111,6 +112,8 @@ impl FileRef {
             Kind::Pdf
         } else if is_model_name(&name) {
             Kind::Model
+        } else if is_text_name(&name) {
+            Kind::Text
         } else {
             Kind::Image
         }
@@ -160,6 +163,9 @@ pub enum Kind {
     /// A frozen view of a 3D model (`docs/model_markup_plan.md`): a picture
     /// of the model, with the camera it was drawn on in `view`.
     Model,
+    /// A rendered Markdown or HTML file, its pages the sheets the viewer cut
+    /// the page into (`mobile_control::markup_text`).
+    Text,
 }
 
 /// The largest coordinate a view may hold (`shared/model3d/view.ts`).

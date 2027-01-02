@@ -22,6 +22,7 @@ import { UntestedTag } from "../../common/UntestedTag";
 import { CloseIcon, PencilIcon } from "../../common/icons/Icon";
 import { useStepWords } from "./markupEdit";
 import { PdfMarkupModel } from "./PdfMarkupModel";
+import { markupWord } from "./markupWords";
 import type { MarkSelection, MarkupTool, PdfMarkup } from "./usePdfMarkup";
 
 /** The text marks' modes as the word "ab" struck, underlined or highlighted. */
@@ -304,10 +305,10 @@ export function MarkupToggle({
   const waits = !marking && markup.waiting;
   const title: TranslationKey =
     blocked === "arranged"
-      ? "pdfMarkup.toggleArranged"
+      ? markupWord(markup.kind, "pdfMarkup.toggleArranged")
       : waits
         ? "markupObjects.toggleWaiting"
-        : (pictureTitle ?? (markup.picture ? "pdfMarkup.picture.toggleTitle" : "pdfMarkup.toggleTitle"));
+        : (pictureTitle ?? markupWord(markup.kind, "pdfMarkup.toggleTitle"));
   return (
     <>
     <button
@@ -435,7 +436,7 @@ export function PdfMarkupBar({
     <div className="file-viewer-pdf-redact-bar file-viewer-pdf-markup-bar" role="group" aria-label={t("pdfMarkup.toggle")}>
       {busy && <span className="file-viewer-pdf-redact-count">{t("mobile.markup.sendingMarks")}</span>}
       {/* Where the marks go, while none are drawn. */}
-      {!busy && !markup.hasUnsent && <span className="file-viewer-pdf-redact-hint">{t("pdfMarkup.destination")}</span>}
+      {!busy && !markup.hasUnsent && <span className="file-viewer-pdf-redact-hint">{t(markupWord(markup.kind, "pdfMarkup.destination"))}</span>}
       {/* What Undo would take back, in words. */}
       {!busy && undoWords && markup.canUndo && (
         <span className="file-viewer-pdf-redact-count">
@@ -564,7 +565,7 @@ export function PdfMarkupBar({
           aria-description={markup.message.trim() ? t("markupMessage.added") : undefined}
           title={
             markup.stale
-              ? t(markup.picture ? "pdfMarkup.picture.stale" : "pdfMarkup.stale")
+              ? t(markupWord(markup.kind, "pdfMarkup.stale"))
               : markup.outdated
                 ? t(markup.outdatedWaits ? "pdfMarkup.outdatedWaits" : "pdfMarkup.outdated", { files: markup.outdated.map((file) => basename(file)).join(", ") })
                 : target
@@ -604,13 +605,14 @@ export function PdfMarkupUndoConfirm({ markup, onReload }: { markup: PdfMarkup; 
   const t = useT();
   const { roundUndo } = markup;
   if (!roundUndo.preview) return null;
+  const said: typeof t = (key, vars) => t(markupWord(markup.kind, key), vars);
   return (
     <ConfirmDialog
       title={t("mobile.markup.undo.confirmTitle")}
       // An undo that carries earlier rounds says so.
       body={roundUndo.previewAlso.length > 0
-        ? `${undoSummary(roundUndo.preview, t)} ${t("markupRounds.undoAlso", { rounds: roundUndo.previewAlso.join(", ") })}`
-        : undoSummary(roundUndo.preview, t)}
+        ? `${undoSummary(roundUndo.preview, said)} ${t("markupRounds.undoAlso", { rounds: roundUndo.previewAlso.join(", ") })}`
+        : undoSummary(roundUndo.preview, said)}
       confirmLabel={t("mobile.markup.undo.confirm")}
       danger
       onCancel={roundUndo.cancel}

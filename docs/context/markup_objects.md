@@ -97,6 +97,30 @@ project's views re-read. No content rides the event; views re-read.
 - File rows: the files listing and both outbox listings mark a file with an
   object `markup: "open"`, or `"needs"` while a question or ticked marks wait.
 
+## Text documents (kind `text`)
+
+A Markdown or HTML file, marked on its rendered page (desktop only). The
+format has no pages, so the viewer makes them:
+
+- While marking, the page is laid out 800 CSS px wide and cut into sheets of
+  1100 (`embed/pdf/markupSheets.ts`); a sheet is the object's page. Zoom is a
+  CSS transform of that layout, never a reflow, so a mark keeps its words on
+  every screen. An edit of the file can still move words away from old marks,
+  as a rebuilt PDF's do.
+- Every sheet counts as full height, the last too: a page's `size` is stored
+  with its first mark, and a document that grows would else put later marks
+  outside it (`invalid_markup`).
+- The words under a mark come from the layout (`measureSheets`), the picture is
+  drawn from the same measurements (`sheetPicture`), not a screenshot: no
+  webview API gives one of an element. The prompt says so (`TEXT_LINE`).
+- `SheetMarkup.tsx` is the whole host (contract in its header); `MarkdownView`
+  and `HtmlMarkup` only give it their document and its measurements.
+- `mobile_control/markup_text.rs` decides what is one: the name's extension
+  *and* NUL-free UTF-8 of at most 4 MiB. It bakes no marked copy and takes no
+  `picturePng`; the default instructions have their own wording, since the file
+  is its own source. An `apply` round's snapshot keeps the file's bytes even
+  where git ignores it, an outbox copy's too.
+
 ## Known limits
 
 - Rounds do not go `out → done` on session death; a view sets `done` when it

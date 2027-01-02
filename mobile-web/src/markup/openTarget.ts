@@ -21,9 +21,10 @@ function imageKind(name: string): string {
 }
 
 /** A copy's type by its leaf and the markup's kind: a picture's own, a PDF's,
- * and for a 3D model none (the viewer picks it by the name's extension). */
+ * for a 3D model none (the viewer picks it by the name's extension), and for
+ * a text document the plain text the outbox lists one as. */
 function copyKind(kind: MarkupKind | undefined, name: string): string {
-  return kind === "image" ? imageKind(name) : kind === "model" ? "application/octet-stream" : "application/pdf";
+  return kind === "image" ? imageKind(name) : kind === "model" ? "application/octet-stream" : kind === "text" ? "text/plain" : "application/pdf";
 }
 
 /** The viewer target of a markup of project `projectId`: its project file

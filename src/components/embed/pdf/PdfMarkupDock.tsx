@@ -40,6 +40,7 @@ import {
   type ProofPick,
 } from "../../../../mobile-web/src/markup/pen";
 import type { MarkColor, PenStyle } from "../../../../mobile-web/src/markup/layer";
+import { markupWord } from "./markupWords";
 import type { PdfMarkup } from "./usePdfMarkup";
 
 export type DockEdge = "bottom" | "top" | "left" | "right";
@@ -427,7 +428,7 @@ export function PdfMarkupToolOptions({ markup, slot, noText = false }: { markup:
             <input type="checkbox" checked={pen.straight} onChange={(event) => markup.setStraight(event.target.checked)} />
             {t("mobile.markup.straight")}
           </label>
-          <p className="file-viewer-pdf-markup-pop-hint">{t("mobile.markup.highlightHint")}</p>
+          <p className="file-viewer-pdf-markup-pop-hint">{t(markupWord(markup.kind, "mobile.markup.highlightHint"))}</p>
         </>
       )}
       {slot === "eraser" && (

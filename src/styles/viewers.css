@@ -5265,6 +5265,51 @@ select.file-viewer-run-args-input {
   min-width: 0;
 }
 
+/* A text document marked up (`SheetMarkup`): the page at its fixed width as
+   white paper, scaled by a transform, with a markup layer over each sheet. */
+.file-viewer-sheet-markup {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.file-viewer-sheet-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.file-viewer-sheet-body > .file-viewer-pdf-scroll {
+  /* Room under the last line for the dock. */
+  padding-bottom: 88px;
+  background: var(--bg-panel);
+}
+.file-viewer-sheet-stack {
+  position: relative;
+  margin: 0 auto;
+}
+.file-viewer-sheet-page {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #fff;
+  color: var(--text-primary);
+  box-shadow: 0 0 0 1px var(--border-color);
+}
+.file-viewer-sheet-doc {
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+.file-viewer-sheet-page .file-viewer-sheet-doc,
+.file-viewer-sheet-page .file-viewer-sheet-doc * {
+  -webkit-user-select: none;
+  user-select: none;
+}
+.file-viewer-sheet-layer {
+  position: absolute;
+  left: 0;
+}
+
 /* The target tab's model chip (`PdfMarkupModel`): the Reader's model list
    (`terminal-reader-picker`, `subwindows.css`) dropped under the chip, over
    the pages, instead of rising over a composer. */

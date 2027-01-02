@@ -510,3 +510,16 @@ fn ensure_makes_an_empty_object_once() {
     assert_eq!(save(s, "p", &paper(), None, pages(vec![(1, page(vec![ink(1.0)]))])).unwrap().id, id);
     assert_eq!(serde_json::to_value(&object.file).unwrap(), json!({"files": "docs/paper.pdf"}));
 }
+
+#[test]
+fn a_text_document_keeps_its_kind_through_the_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = dir.path();
+    let file = FileRef::Files("docs/notes.md".into());
+    assert_eq!((file.kind(), FileRef::Files("web/index.HTML".into()).kind()), (Kind::Text, Kind::Text));
+    assert_eq!(FileRef::Files("a.txt".into()).kind(), Kind::Image, "as before");
+    let saved = save(s, "p", &file, None, pages(vec![(2, page(vec![ink(1.0)]))])).unwrap();
+    let object = get(s, "p", &saved.id).unwrap().unwrap();
+    assert_eq!((object.kind, serde_json::to_value(object.kind).unwrap()), (Kind::Text, json!("text")));
+    assert_eq!(summary(&object, None, 0).kind, Kind::Text);
+}

@@ -1,7 +1,7 @@
 ---
 id: pdf-and-markup
 title: PDF viewer, redaction and marking up PDFs for an agent
-keywords: [pdf, viewer, zoom, find, contents, chapters, arrange pages, rotate, turn page, insert pdf, merge, reorder, redact, black out, print, fullscreen, present, mark up, markup, pen, highlighter, submit, round, apply marks directly, undo, subagent, markup_ask, markup_done, tick, approve]
+keywords: [pdf, viewer, zoom, find, contents, chapters, arrange pages, rotate, turn page, insert pdf, merge, reorder, redact, black out, print, fullscreen, present, mark up, markup, pen, highlighter, round, apply marks directly, undo, subagent, markup_ask, markup_done, tick, approve, markdown, html, web page]
 related: [files-and-viewers, latex-and-presenter, mobile, workspace-apps]
 ---
 
@@ -160,6 +160,24 @@ so you can see which one the row means. **×** on a row removes that mark.
 Marks that belong together form one **remark**; the agent ticks them off as a
 group (see below). The model chip beside the agent opens that tab's own model
 list, to run the next round on another model.
+
+### Markdown and HTML files
+
+**✎ Mark up** is also in the toolbar of a Markdown or HTML file of the
+project. It works on the rendered page: from **Edit** or **Source** it switches
+to the preview, and unsaved edits have to be saved first. The page is shown
+white and at a fixed width while you mark, so your marks stay on the words
+they were drawn on; zoom with the **−**, **+** and **Fit** buttons, Ctrl and the
+mouse wheel, or a pinch. Scripts of an HTML file do not run, and links are not
+followed while marking.
+
+The tools, rounds, questions and ticks are the ones of a PDF. The agent gets
+the exact words under each mark and a simple drawing of every marked part of
+the page (its text and your marks, without pictures), and it edits the file
+itself: there is nothing to rebuild and no marked copy. Its edit appears under
+your marks, and **Undo** puts the file back. Files up to 4 MB can be marked.
+The phone lists these markups and opens the file, but marks are drawn on
+the desktop only.
 
 ## Apply directly, or list first
 

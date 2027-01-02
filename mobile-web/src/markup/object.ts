@@ -45,9 +45,10 @@ import { MAX_PAST_ROUNDS, type PastRound, type RoundUndo } from "./submitState";
 /** The handle a markup is named by: `mk-` + 8 lowercase hex. Not a path. */
 export type MarkupId = string;
 
-/** What a markup marks: a PDF, a picture, or a frozen view of a 3D model
- *  (`docs/model_markup_plan.md`: a picture of the model, plus its `view`). */
-export type MarkupKind = "pdf" | "image" | "model";
+/** What a markup marks: a PDF, a picture, a frozen view of a 3D model
+ *  (`docs/model_markup_plan.md`: a picture of the model, plus its `view`), or
+ *  a rendered text document (Markdown, HTML), marked on the desktop only. */
+export type MarkupKind = "pdf" | "image" | "model" | "text";
 /** `mk-` and eight lowercase hex digits. */
 export const MARKUP_ID = /^mk-[0-9a-f]{8}$/;
 

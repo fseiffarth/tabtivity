@@ -653,6 +653,7 @@ mod tests {
             list_round: false,
             send_back: true,
             model: None,
+            text: false,
         });
         assert!(text.len() <= MAX_PROMPT_BYTES, "{} bytes", text.len());
         assert!(text.contains(concat!("Page 1: @.", crate::app_slug!(), "/inbox/")));

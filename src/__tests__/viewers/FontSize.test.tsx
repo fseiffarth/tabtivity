@@ -50,6 +50,7 @@ vi.mock("../../stores/tabs", async (importActual) => {
   const actual = await importActual<Record<string, unknown>>();
   const state = () => ({
     tabs: tabsRef.current,
+    tabsByScope: {},
     setActive: vi.fn(),
     setViewerState: (key: string, patch: Record<string, unknown>) => {
       mockSetViewerState(key, patch);

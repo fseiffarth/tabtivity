@@ -29,6 +29,8 @@ pub mod inbox;
 pub mod local_models;
 pub mod markup;
 pub mod markup_pdf;
+mod markup_synctex;
+pub mod markup_text;
 pub mod named_files;
 pub mod outbox;
 pub mod phone_origin;

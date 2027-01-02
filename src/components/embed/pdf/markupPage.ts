@@ -7,14 +7,17 @@
  * a word counts only where the drawn page shows it (`visibleText.ts`) — and
  * one whose text cannot be read goes without words. The words under each
  * mark (`words`) are kept in the round log for a ✓ group's before/after
- * caption.
+ * caption. A sheet of a rendered text document (`markupSheetPicture`) goes
+ * the same way, its picture drawn from the measured words (`sheetPicture.ts`).
  */
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { anchorsFor, wordsIn, type Anchor } from "../../../../mobile-web/src/markup/anchors";
 import { markBox, type PageLayer } from "../../../../mobile-web/src/markup/layer";
 import { LAYER_WIDTH, layerPng, pagePng } from "../../../../mobile-web/src/markup/rasterize";
 import { visibleRuns, type PagePixels } from "../../../../mobile-web/src/markup/visibleText";
+import type { MarkupSheet } from "./markupSheets";
 import { pageTextItemBoxes } from "./pageText";
+import { sheetPicture } from "./sheetPicture";
 
 /** `words`: by mark, the page's words under it (`null` where none); absent
  *  when the page's text could not be read. */
@@ -78,4 +81,21 @@ export async function markupPagePicture(doc: PDFDocumentProxy | null, n: number,
     }
   }
   return { png: png ?? (await layerPng(layer)), composed: png !== null, anchors, ...(words ? { words } : {}) };
+}
+
+/** A marked sheet of a rendered text document. Its words are the page's own
+ *  text, so they stand even where the picture could not be drawn. */
+export async function markupSheetPicture(sheet: MarkupSheet, layer: PageLayer): Promise<MarkupPagePicture> {
+  let png: Blob | null = null;
+  try {
+    png = await sheetPicture(sheet, layer);
+  } catch {
+    png = null;
+  }
+  return {
+    png: png ?? (await layerPng(layer)),
+    composed: png !== null,
+    anchors: anchorsFor(layer, sheet.runs),
+    words: layer.marks.map((mark) => wordsIn(sheet.runs, markBox(mark)) || null),
+  };
 }

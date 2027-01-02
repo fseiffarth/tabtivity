@@ -563,7 +563,7 @@ stores stay at the top. No `index.ts` barrels.
 | `embed/fileViewer/openLinked.ts` | `openLinkedFile`, `openMarkdownTarget`, `viewerForPath`: open a linked file in the routed subwindow. |
 | `embed/fileViewer/sourceJump.ts` | `jumpToSource` / `listenSourceJump`: PDF/TeX → source jumps, routed to the workspace or a standalone tab, cross-window via an event; `listenTexPdfChannels` is the one per-window registration of the TeX ⇄ PDF channels (AppShell + DetachedApp); a remote project's tab open on the other side (mirror ⇄ host) is switched to the jump's side first, not duplicated. |
 | `embed/fileViewer/ViewerHeader.tsx` | `ViewerHeader` + its auto-sync / resolve-conflict buttons; re-exports `localMirrorRootFor`, `autoSyncRel` (defined in `lib/remote/fileSide.ts`, with `otherSidePath`). |
-| `embed/fileViewer/editableFile.tsx` | `useEditableFile` / `useReadonlyFile` (load, save, disk reload, external-change banner), `EditorApi`, the edit-history reducer. |
+| `embed/fileViewer/editableFile.tsx` | `useEditableFile` / `useReadonlyFile` (load, save, disk reload — through a viewer's `diskDoor` while it marks —, external-change banner), `EditorApi`, the edit-history reducer. |
 | `embed/fileViewer/indent.ts` | Code-editor key helpers: `applyIndent`, `applyLineComment`, `applyAutoIndent`, `detectIndentUnit`, indent guides. |
 | `embed/fileViewer/decorations.ts` | Pure range decorators: links, snippets, search, occurrences, bracket match, change marks, grammar ranges, `applyReplacements`. |
 | `embed/fileViewer/caretMirror.ts` | Native-textarea caret geometry: device-pixel snapping, the caret and range mirror offsets (wrapping at `textareaWrapWidth`). |
@@ -573,9 +573,10 @@ stores stay at the top. No `index.ts` barrels.
 | `embed/fileViewer/fontZoom.tsx` | Editor font size (Ctrl+wheel, controls) and the shared zoom-modifier wheel hook (one module-scope key listener). |
 | `embed/fileViewer/codeTools.tsx` | Editor jump, blame, breakpoints, Run/Debug buttons, the Slurm `#SBATCH` bar. |
 | `embed/fileViewer/TextView.tsx` | Code/YAML/JSON/table/SVG text viewer (tree/grid/card halves, rendered/SVG previews). |
+| `embed/fileViewer/HtmlMarkup.tsx` | **Mark up** on an `.html` file, around `TextView` (`SheetMarkup` is its UI): the marking frame, sized to its document and measured after load. |
 | `embed/fileViewer/pythonLinks.ts` | `usePythonLinks`: the Python editor's Ctrl+click go-to-definition; resolves outgoing (imported) names in the background and underlines only those that land, external libraries via the project interpreter's `site-packages` (`pythonRun.pythonLibRootsFor`; in-tree venvs only, since reads are confined). |
 | `embed/fileViewer/textPathLinks.ts` | `useTextPathLinks`: file paths a document's own text names, looked up through `resolve_text_paths` against the file's folder then its project (`./`/`../` from the file's folder), kept only when `isLinkable`; the Markdown preview links them (`linkPathsInHtml`), the text editor and Markdown Edit mode Ctrl+click them. None for SFTP-read files. Tests: `TextPathLinks.test.tsx`. |
-| `embed/fileViewer/MarkdownView.tsx` | Markdown viewer/editor: follows local links, the paths its text names (`textPathLinks`) and `#fragment`s (`stores/viewers/mdAnchor`), remote-image consent, link graph. |
+| `embed/fileViewer/MarkdownView.tsx` | Markdown viewer/editor: follows local links, the paths its text names (`textPathLinks`) and `#fragment`s (`stores/viewers/mdAnchor`), remote-image consent, link graph, **Mark up** on the preview (`SheetMarkup`). |
 | `embed/fileViewer/texPdfHost.ts` | `TexPdfHostContext`: a one-pane host (the Data tab) that takes `TexView`'s `openPdf`/error-row jump and the PDF's reverse search (`usePdfReverseSearch`) instead of tabs; absent = tab routing. |
 | `embed/fileViewer/TexView.tsx` | TeX editor: compile, SyncTeX, diagnostics, hover preview. A host file (host-pinned project, or a remote project's Remote side) builds on the host through `compile_tex_host` (no tab), reported like a local build; `openPdf` aligns an open PDF tab's side first (`sourceJump`'s `alignFileTabSide`). |
 | `embed/fileViewer/texParts.tsx` | TeX helpers shared by TexView and the workspace: compile options, Beamer bar, create-ref banner, copy-diagnostic button. |
@@ -608,6 +609,10 @@ stores stay at the top. No `index.ts` barrels.
 | `embed/pdf/outline.ts` | Outline model (pure): embedded bookmarks → file pages, font-size heading fallback. `resolveDest`/`destTop` are the one destination resolver, shared with the link layer. |
 | `embed/pdf/pageFingerprint.ts` | Cheap per-page fingerprint from the operator list so a recompile repaints only changed sheets. |
 | `embed/pdf/links.ts` | The PDF's own hyperlinks: GoTo (via `outline.ts`) and URI (confirmed) only; Launch/GoToR/named actions/widgets not rendered. Uses `url`, never `unsafeUrl`; `routeUri` re-checks scheme. |
+| `embed/pdf/SheetMarkup.tsx` + `markupSheets.ts` | **Mark up** over a rendered text document, for `MarkdownView` and `HtmlMarkup`: `useSheetMarkup`, `SheetMarkupToggle`, `useMeasuredSheets`, and the page with a layer per sheet (`docs/context/markup_objects.md` "Text documents"). |
+| `embed/pdf/markupSource.ts` + `markupTargets.ts` + `markupWords.ts` | Split from `usePdfMarkup.ts`: what is under the marks by kind (words, Submit's pages and pictures), the agent tabs a Submit can go to, and the strip's lines by kind. |
+| `embed/pdf/measureSheets.ts` | A laid-out document (also in another frame) as `MarkupSheets`: its words' places, one run each, and its pictures' and cells' boxes. |
+| `embed/pdf/sheetPicture.ts` | The PNG Submit sends for a marked sheet, drawn from those measurements. |
 | `embed/pdf/pageText.ts` | Positioned text runs per page, shared by SyncTeX, Ctrl+F highlight and link coverage. `pageTextItemBoxes` (rotated space) vs `pageTextItemBoxesUnturned` (page space) — keep the split. |
 | `embed/pdf/pageInk.ts` | "Does the page draw anything here?" from a raster rendered at `AnnotationMode.DISABLE`; the link layer's second stage and the only thing allowed to drop a link. |
 | `embed/pdf/notes.ts` | The PDF's own `/Text` and `/Highlight` annotations as remarks; `links.ts`'s sibling, same `SyncRect` space. |

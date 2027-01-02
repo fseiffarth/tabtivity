@@ -1,7 +1,7 @@
 import { DraftSaver } from "../draftSaver";
 import { registerUnsavedWork } from "../../../lib/window/unsavedWork";
 import { usePaneSleepHold } from "../../../lib/sleepWhenHidden";
-import { useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type RefObject } from "react";
 import { PaneUnsavedContext } from "../../../lib/tabs/tabCloseGuard";
 import { useSettingsStore } from "../../../stores/settings";
 import { useDiskReloadPoll } from "../../../lib/useDiskReloadPoll";
@@ -145,7 +145,14 @@ function useEditHistory(initial: string) {
  *    silently re-reads into a clean buffer, or surfaces a non-destructive banner
  *    when the buffer is dirty (Reload / Keep mine) — never clobbering edits.
  */
-export function useEditableFile(path: string, enabled = true) {
+export function useEditableFile(
+  path: string,
+  enabled = true,
+  /** Who decides what a clean buffer does with a new version on disk: it gets
+   *  the re-seed to run. Mark up holds it back under its marks
+   *  (`useMarkupHost.diskChanged`); without one the text loads at once. */
+  diskDoor?: RefObject<((reload: () => void) => void) | null>,
+) {
   const scope = useFileScope();
   const t = useT();
   // The tab's close guard, when this viewer is a tab's (null elsewhere).
@@ -196,6 +203,14 @@ export function useEditableFile(path: string, enabled = true) {
   // setDraft seeds history when typing; reset is used for (re)loads from disk.
   const setDraft = setDraftValue;
 
+  // The file as last read or written: its bytes, and a count of those reads and
+  // writes (-1 before the first) — what Mark up stamps its marks with.
+  const [disk, setDisk] = useState<{ loads: number; bytes: number | null }>({ loads: -1, bytes: null });
+  const noteDisk = useCallback((text: string) => {
+    const bytes = new Blob([applyLineEnding(text, fileEol.current)]).size;
+    setDisk((was) => ({ loads: was.loads + 1, bytes }));
+  }, []);
+
   const seedFromDisk = useCallback(
     (text: string) => {
       // Record the file's own ending, then hold the buffer in LF (see `fileEol`).
@@ -208,8 +223,9 @@ export function useEditableFile(path: string, enabled = true) {
       setBaseline(lf);
       setContent(lf);
       setExternalChange(false);
+      noteDisk(lf);
     },
-    [reset],
+    [reset, noteDisk],
   );
 
   // Initial load + mtime baseline.
@@ -221,6 +237,7 @@ export function useEditableFile(path: string, enabled = true) {
     setContent(null);
     setErrorKey(null);
     setBaseline(null);
+    setDisk({ loads: -1, bytes: null });
     setExternalChange(false);
     lastMtime.current = null;
     if (!enabled) return;
@@ -267,6 +284,7 @@ export function useEditableFile(path: string, enabled = true) {
       if (!active) return;
       setBaseline(text);
       setExternalChange(false);
+      noteDisk(text);
       void fileMtime(path, scope).then((m) => {
         if (active) lastMtime.current = m;
       }).catch(() => {});
@@ -291,7 +309,7 @@ export function useEditableFile(path: string, enabled = true) {
       unguard?.();
       saver.dispose();
     };
-  }, [saver, path, scope, registerPaneUnsaved]);
+  }, [saver, path, scope, registerPaneUnsaved, noteDisk]);
   useEffect(() => {
     saver.update(draft, baseline, loaded && enabled, autosave);
   }, [saver, draft, baseline, loaded, enabled, autosave]);
@@ -332,10 +350,12 @@ export function useEditableFile(path: string, enabled = true) {
       .then((text) => {
         if (loadedIdentity.current !== readIdentity || isDirtyRef.current) return;
         if (applyLineEnding(text, "\n") === baselineRef.current) return;
-        seedFromDisk(text);
+        const reseed = () => seedFromDisk(text);
+        if (diskDoor?.current) diskDoor.current(reseed);
+        else reseed();
       })
       .catch(() => {});
-  }, [path, scope, identity, seedFromDisk]);
+  }, [path, scope, identity, seedFromDisk, diskDoor]);
   useDiskReloadPoll(path, scope, onDiskChange, { enabled: loaded, baseline: lastMtime, seed: false });
 
   // Banner actions (#43): take the disk version, or keep mine (dismiss banner +
@@ -353,6 +373,8 @@ export function useEditableFile(path: string, enabled = true) {
     externalChange, reloadFromDisk, keepMine,
     /** The text last read from or written to disk — what a build sees. */
     baseline,
+    /** Counts the reads and writes of the file, with its size in bytes. */
+    disk,
   };
 }
 
