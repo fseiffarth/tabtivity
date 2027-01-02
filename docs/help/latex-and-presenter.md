@@ -142,8 +142,8 @@ Switch on **Deck presenter** in **Settings → System → Experimental**. Then:
   keep clips small. A video that cannot play never stops the talk: the room
   sees the poster still (or the file's name), a clip that ends by itself moves
   on after 3 seconds, and the slide list marks it.
-- In the slide list, the pages of one Beamer frame are drawn together with a
-  colored edge and a step badge (`2/4`). On such a page, **Animate** says
+- In the slide list, the pages of one Beamer frame are drawn together in one
+  frame colour with a step badge (`2/4`). On such a page, **Animate** says
   which step it is and offers **Use for all steps of this frame**: the
   transition you chose goes onto every page of the frame except the last,
   whose transition is how the frame is left. One Ctrl+Z undoes it.

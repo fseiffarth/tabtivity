@@ -325,7 +325,7 @@
   font-size: var(--text-md);
   color: var(--text-primary);
   background: var(--control-bg);
-  border-bottom: 1px solid var(--accent);
+  border-bottom: 1px solid var(--border-subtle);
   cursor: var(--cur-pointer, pointer);
   flex: 0 0 auto;
 }
@@ -721,17 +721,15 @@
   background: currentColor;
 }
 
-/* A span continuing off the row edge gets a flat, notched end. */
+/* A span continuing off the row edge gets a flat end. */
 .cal-month-bar-clip-start {
   border-top-left-radius: 0;
   border-bottom-left-radius: 0;
-  border-left: 2px dotted var(--accent-contrast);
 }
 
 .cal-month-bar-clip-end {
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;
-  border-right: 2px dotted var(--accent-contrast);
 }
 
 .cal-month-bar-dot {
@@ -920,16 +918,15 @@
   background: var(--danger);
 }
 
-/* One timed event. `color` is set inline to the event's tint; the fill and the
-   left rule both derive from it. */
+/* One timed event. `color` is set inline to the event's tint; the fill derives
+   from it. */
 .cal-block {
   position: absolute;
   overflow: hidden;
-  padding: 2px 5px;
+  padding: 2px 7px;
   font-size: var(--text-sm);
   line-height: 1.25;
   border-radius: var(--radius);
-  border-left: 3px solid currentColor;
   background: color-mix(in srgb, currentColor 72%, transparent);
   color: var(--accent);
   cursor: var(--cur-grab, grab);
@@ -1004,7 +1001,6 @@
 .cal-block-ghost {
   background: color-mix(in srgb, var(--accent) 40%, transparent);
   border: 1px dashed var(--accent);
-  border-left-width: 3px;
   color: var(--accent);
   pointer-events: none;
   z-index: 5;

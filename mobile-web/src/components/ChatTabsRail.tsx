@@ -19,7 +19,7 @@ import { firstGrapheme } from "./TabCard";
  * the iPad only swaps what is drawn in here.
  *
  * The order is the desktop's (`detail.tabs`). The state marks, the asking pill,
- * the colour stripe and the PLAN/GOAL ring are the project screen's own
+ * the colour tint and the PLAN/GOAL ring are the project screen's own
  * (`TabCard`): a finished or interrupted tab drops its mark once this phone
  * has opened it, as its card does. A tap on another tab opens it (`onOpen`);
  * the current one is marked and does nothing; an unavailable one is dimmed
@@ -142,7 +142,7 @@ export const ChatTabsRail = memo(function ChatTabsRail({ variant, tabs, currentI
   </nav>;
 });
 
-/** A coloured tab's stripe, the project screen's `--tab-color`. */
+/** A coloured tab's tint, the project screen's `--tab-color`. */
 function colorStyle(tab: TabRow): CSSProperties | undefined {
   const color = tabColorCss(tab.color);
   return color ? { ["--tab-color" as string]: color } as CSSProperties : undefined;

@@ -787,17 +787,11 @@
   background-color: color-mix(in srgb, var(--accent) 18%, var(--bg-side-panel));
 }
 
-/* The tab of the view on show: VS Code's active indicator — a static accent bar
-   on the rail's outer window edge (an inset shadow, not animated) and a fuller
-   fill. */
+/* The tab of the view on show: a fuller fill. */
 .side-panel-reveal-handle.active {
   opacity: 1;
   color: var(--text-primary);
   background-color: color-mix(in srgb, var(--accent) 30%, var(--bg-panel));
-  box-shadow: inset -2px 0 0 var(--accent);
-}
-.side-panel-reveal-rail.left .side-panel-reveal-handle.active {
-  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 /* Mirror the reveal rail and tour marker to the left edge when the panel docks
@@ -964,14 +958,14 @@
 }
 
 /* The task line: what the user has to do, set apart from the narration above
-   it by the accent rule rather than by another box. */
+   it on a soft accent fill. */
 .tour-task {
+  --tone: var(--accent);
   display: flex;
   align-items: baseline;
   gap: 7px;
   margin-top: 10px;
-  padding-left: 9px;
-  border-left: 2px solid var(--accent);
+  padding: 7px 10px;
 }
 
 .tour-task-label {
@@ -990,12 +984,12 @@
 
 /* The reward that replaces the task line the moment it's done. */
 .tour-reward {
+  --tone: var(--success);
   display: flex;
   align-items: center;
   gap: 9px;
   margin-top: 10px;
-  padding-left: 9px;
-  border-left: 2px solid var(--success);
+  padding: 7px 10px;
   animation: tour-reward-in 0.24s ease-out;
 }
 
@@ -1151,21 +1145,8 @@
    style with one hover in every theme. */
 
 /* No generic bottom stripe on fancy-theme pills — the old --warning (yellow)
-   rail is gone; a non-active pill is bare (same color as the bar). Only the
-   category-tinted stripe (a deliberate grouping signal) remains, and the
-   active pill's accent frame (base rule) marks the current one. */
-
-[data-theme="fancy_dark"] .project-pill.has-category:not(.active):not(.timer-paused),
-[data-theme="fancy_light"] .project-pill.has-category:not(.active):not(.timer-paused) {
-  box-shadow: inset 0 -3px 0 var(--cat-color);
-}
-
-[data-theme="fancy_dark"] .project-pill.has-category:not(.active):not(.timer-paused):hover,
-[data-theme="fancy_light"] .project-pill.has-category:not(.active):not(.timer-paused):hover {
-  box-shadow:
-    inset 0 -3px 0 var(--cat-color),
-    0 0 10px -4px color-mix(in srgb, var(--accent) 55%, transparent);
-}
+   rail is gone; a non-active pill is bare (same color as the bar), and the
+   current one is marked by its surface (top-bar.css). */
 
 /* Tabs: fancy themes use borderless tabs with a bottom accent rail, keeping the
    indicator beside the pane rather than above the label. The active tab also

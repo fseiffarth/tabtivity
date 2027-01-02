@@ -34,15 +34,11 @@
   /* Its height is set with its width cap in apps.css. */
   /* Fully transparent, no shadow — the pill melts into the header bar behind
      it, so a pill and the bar are the SAME color and only the pill text (and,
-     for the current project, its top accent line) tells them apart. The 3px
-     TOP border is TRANSPARENT here and merely recolored to accent on .active —
-     reserving the space up front so activation changes only the color, never
-     the pill's size. Square corners (no radius) so the active pill's side
-     shadow runs straight down each edge with nothing curving below. */
+     for the current project, its surface) tells them apart. The pill's shape
+     and its current surface are top-bar.css's. */
   box-sizing: border-box;
   border-radius: 0;
   border: none;
-  border-top: 3px solid transparent;
   font-size: var(--text-md);
   font-weight: 500;
   color: var(--text-secondary);
@@ -174,23 +170,12 @@
 }
 
 .project-pill.active {
-  /* No size change — same box as every other pill (the 3px top border is
-     already reserved, transparent, on the base rule). Activation recolors that
-     top border to accent/bluish (same color as the add-project button): a
-     straight, un-rounded line across the top of the current project's pill.
-     One signal per state: the line and the wash, nothing else lifts it. */
+  /* No size change — same box as every other pill. */
   color: var(--text-primary);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
   font-weight: 600;
-  border-top-color: var(--accent);
 }
 
-/* Category-tinted top bar: the project's primary category color replaces the
-   default status stripe so projects sharing a category read as a group. The
-   active pill keeps the accent stripe (its current-scope signal wins). */
-.project-pill.has-category:not(.active):not(.timer-paused) {
-  box-shadow: inset 0 -4px 0 var(--cat-color);
-}
 /* Small per-category swatches inside the pill (one dot per category). */
 .pill-category-dots {
   display: inline-flex;
@@ -432,8 +417,7 @@ button.category-chip.has-count .tag-chip-count {
 /* The ONE boxes control (components/projects/BoxScopeChip.tsx), pinned beside
    the root pill and outside the scrolling strip. Deliberately the .root-pill
    box copied rather than a treatment of its own — same 40px height, same
-   reserved-transparent 3px top border, same accent line when its scope is the
-   current one — so the row's leading segment reads as one piece: the mark, then
+   tint when its scope is the current one — so the row's leading segment reads as one piece: the mark, then
    which box you are looking at, then the projects. */
 .box-chip {
   box-sizing: border-box;
@@ -448,7 +432,6 @@ button.category-chip.has-count .tag-chip-count {
      this is the logo's distance from the window's left edge too. */
   padding: 0 10px;
   border: none;
-  border-top: 3px solid transparent;
   background: transparent;
   color: var(--text-secondary);
   transition: color var(--transition), border-color var(--transition);
@@ -558,7 +541,7 @@ button.category-chip.has-count .tag-chip-count {
 /* The box's own scope IS the current one — the pill row's active treatment. */
 .box-chip.active {
   color: var(--text-primary);
-  border-top-color: var(--accent);
+  background-color: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
 /* A project pill is being dragged over the chip: dropping adds it to this box. */
@@ -575,7 +558,7 @@ button.category-chip.has-count .tag-chip-count {
    `.box-chip` box as the chip, so the leading segment (chip · boxes ·
    hairline · projects) reads as one run; the pill only drops the caret it has
    no menu for. Each pill carries its box's colour in `--box-color` (set
-   inline from `lib/theme/boxColor`) — the mark, the active line and the drop
+   inline from `lib/theme/boxColor`) — the mark, the active tint and the drop
    tint all take it, and the members' swatches on the project pills match. */
 .box-pill-row {
   display: flex;
@@ -584,9 +567,8 @@ button.category-chip.has-count .tag-chip-count {
 }
 
 .box-scope-pill {
-  /* The project pill's trail (8px); the lead is 15px so the colour edge
-     (::before, top-bar.css) has its own lane before the glyph. */
-  padding: 0 var(--space-2) 0 15px;
+  /* The project pill's trail (8px) and a 10px lead before the glyph. */
+  padding: 0 var(--space-2) 0 10px;
 }
 
 /* The cap sits on the name, not the button: the glyph and the count always
@@ -639,10 +621,10 @@ button.category-chip.has-count .tag-chip-count {
   color: var(--text-primary);
 }
 
-/* The box's scope IS the current one: the accent line is the box's colour,
-   so the lit pill and its members' swatches say the same thing. */
+/* The box's scope IS the current one: the tint is the box's colour, so the lit
+   pill and its members' swatches say the same thing. */
 .box-scope-pill.active {
-  border-top-color: var(--box-color, var(--accent));
+  background-color: color-mix(in srgb, var(--box-color, var(--accent)) 18%, transparent);
 }
 
 /* A project pill is being dragged over this box: dropping adds it. */
@@ -679,12 +661,11 @@ button.category-chip.has-count .tag-chip-count {
 }
 
 /* A slice tints the whole strip in its box's colour (`--slice-color`, set inline
-   by ProjectSwitcher): the lit pill, its members and the line under them read
-   as one place. Static background and inset line only, nothing animated. */
+   by ProjectSwitcher): the lit pill and its members read as one place. A static
+   background only, nothing animated. */
 .project-pills-region.is-sliced {
   border-radius: var(--radius-sm);
-  background-color: color-mix(in srgb, var(--slice-color, var(--accent)) 9%, transparent);
-  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--slice-color, var(--accent)) 55%, transparent);
+  background-color: color-mix(in srgb, var(--slice-color, var(--accent)) 12%, transparent);
 }
 
 /* "‹ All projects", ahead of the box pills while a box is sliced: a box pill
@@ -1162,10 +1143,10 @@ button.category-chip.has-count .tag-chip-count {
 }
 
 .box-editor .box-editor-trust-note {
+  --tone: var(--accent);
   font-size: var(--text-md);
   opacity: 0.85;
-  border-left: 2px solid var(--accent);
-  padding: var(--space-1) var(--space-2);
+  padding: 6px var(--space-2);
 }
 
 /* One row's kind badges (closed, container, VM, remote) and the swatches of the
@@ -1262,13 +1243,12 @@ button.category-chip.has-count .tag-chip-count {
 }
 
 /* Multi-root file view (box scope): one collapsible section per root, each set
-   off from the next with a header band, a left accent rail, and an indented
-   body so the boundaries between project roots read clearly. */
+   off from the next with a tinted header band, a frame in the same colour, and
+   an indented body so the boundaries between project roots read clearly. */
 .file-root {
   --file-root-accent: var(--text-secondary);
   margin-bottom: 8px;
-  border: 1px solid var(--border-color);
-  border-left: 3px solid var(--file-root-accent);
+  border: 1px solid color-mix(in srgb, var(--file-root-accent) 30%, var(--border-color));
   background: var(--bg-panel);
   /* The shared panel radius. No overflow clip: the header band sticks to the
      scroller, and a clipping ancestor would stop it, so the band rounds its
@@ -1281,7 +1261,7 @@ button.category-chip.has-count .tag-chip-count {
 }
 
 /* The box's own folder leads the list and is accent-tinted; a member project's
-   rail wears the member's colour (set inline as --file-root-accent, the same
+   band and frame wear the member's colour (set inline as --file-root-accent, the same
    colour as its tab chip and "+" fly-out dot). */
 .file-root--box {
   --file-root-accent: var(--accent);
@@ -1493,15 +1473,14 @@ button.category-chip.has-count .tag-chip-count {
 }
 
 /* Indent the file list under its header so nested entries don't line up with
-   the section rails. */
+   the section frames. */
 .file-root-body {
   padding-left: var(--space-1);
 }
 
 /* Box rows in the search popover: distinct from project rows. */
 .project-search-row.is-box {
-  border-left: 2px solid var(--accent);
-  background: color-mix(in srgb, var(--accent) 8%, var(--control-bg));
+  background: color-mix(in srgb, var(--accent) 10%, var(--control-bg));
 }
 
 /* The box's own colour mark (`BoxSwatch`) before its name, and the swatches a
@@ -1522,11 +1501,6 @@ button.category-chip.has-count .tag-chip-count {
   align-items: center;
   gap: 3px;
   margin-left: auto;
-}
-
-/* "All projects": the way out of a slice, plain (no box rail). */
-.project-search-row.is-all {
-  border-left: 2px solid var(--text-muted);
 }
 
 /* "Boxes" over the box rows of an empty-field list. */
@@ -2185,13 +2159,12 @@ button.category-chip.has-count .tag-chip-count {
   flex-shrink: 0;
   /* Tabs melt into the tab-bar behind them — transparent, no side/top border,
      no card shadow — exactly as project pills melt into the header bar. Only
-     the tab text, and (for the current tab) its straight bottom accent line
-     tell a tab from the bar. The 3px BOTTOM border is
-     reserved transparent here and recoloured on .active. Only the TOP corners
-     take the theme radius: that matches the rounded status ring (`::after`
-     below, same `--radius-sm`) and the rest of the rounded theme, while the
-     square bottom corners keep the line a straight rule corner-to-corner (a
-     bottom radius would curl it up at both ends). */
+     the tab text, and (for the current tab) its surface tell a tab from the
+     bar. The 3px BOTTOM border is a transparent slot here; .active fills it in
+     its own surface colour, so the tab opens into the pane. Only the TOP
+     corners take the theme radius: that matches the rounded status ring
+     (`::after` below, same `--radius-sm`), and the square bottom ones meet the
+     pane flush. */
   box-sizing: border-box;
   border: none;
   border-bottom: 3px solid transparent;
@@ -2225,43 +2198,47 @@ button.category-chip.has-count .tag-chip-count {
   background-repeat: no-repeat;
 }
 
-/* #264 — a tab the user has COLOURED shows its rule whether or not it is the
-   current tab. The stripe slot is transparent on an inactive tab by design (the
-   melt), but a colour assigned to group tabs has to be readable across the whole
-   bar, so a coloured tab spends that slot: dimmed, so the active tab's own
-   full-strength line still reads as foremost among several coloured siblings.
+/* #264 — a tab the user has COLOURED is filled with a soft tint of that colour,
+   current or not, so a group reads across the whole bar; the current one takes
+   the stronger tint (below). Never a line on one edge (user, 2027-01-02).
    `--tab-accent` is the user's hue here (TabBar substitutes it for the kind
    colour), so this rule needs no second source. */
 .tab.has-tab-color:not(.active) {
-  border-bottom-color: color-mix(in srgb, var(--tab-accent) 52%, transparent);
+  background-color: color-mix(in srgb, var(--tab-accent) 14%, transparent);
 }
 
 .tab.has-tab-color:not(.active):hover {
-  border-bottom-color: color-mix(in srgb, var(--tab-accent) 78%, transparent);
+  background-color: color-mix(in srgb, var(--tab-accent) 24%, transparent);
 }
 
 .tab.active {
   /* The current tab is a piece of the pane below it (user, 2026-12-20): the
      pane's own `--bg-main`, its 3px bottom slot in the same colour so it covers
-     the bar's bottom line and opens into the pane, hairline sides, and a 2px
-     line across the top in its accent (its kind colour via --tab-accent,
-     falling back to the theme accent). Every other tab stays flat on the bar,
-     so the current one reads at a glance among many. Flat inset lines, no blur,
-     nothing animates. */
+     the bar's bottom line and opens into the pane, and one even neutral hairline
+     round its top and sides. Every other tab stays flat on the bar, so the
+     surface and the bold label mark the current one; no accent line on any edge
+     (user, 2027-01-02). A colour the tab has to say (the user's own, an agent
+     asking) tints the whole surface through `--tab-current-bg`. Flat inset
+     lines, no blur, nothing animates. */
   color: var(--text-primary);
   font-weight: 600;
-  background-color: var(--bg-main);
-  border-bottom-color: var(--bg-main);
+  background-color: var(--tab-current-bg, var(--bg-main));
+  border-bottom-color: var(--tab-current-bg, var(--bg-main));
   box-shadow:
-    inset 0 2px 0 var(--tab-current-line, var(--tab-accent, var(--subwindow-tab-active))),
-    inset 1px 0 0 var(--subwindow-header-border),
-    inset -1px 0 0 var(--subwindow-header-border);
+    inset 0 1px 0 var(--tab-current-edge, var(--subwindow-header-border)),
+    inset 1px 0 0 var(--tab-current-edge, var(--subwindow-header-border)),
+    inset -1px 0 0 var(--tab-current-edge, var(--subwindow-header-border));
+}
+.tab.active.has-tab-color {
+  --tab-current-bg: color-mix(in oklab, var(--tab-accent) 20%, var(--bg-main));
+  --tab-current-edge: color-mix(in oklab, var(--tab-accent) 55%, var(--subwindow-header-border));
 }
 
-/* An agent asking in the current tab: its top line turns amber (the ring is left
-   off a tab that is already marked as current). */
+/* An agent asking in the current tab: the surface and its outline turn amber
+   (the ring is left off a tab that is already marked as current). */
 .tab.active.needs-decision {
-  --tab-current-line: var(--status-decision);
+  --tab-current-bg: color-mix(in oklab, var(--status-decision) 16%, var(--bg-main));
+  --tab-current-edge: color-mix(in oklab, var(--status-decision) 75%, var(--subwindow-header-border));
 }
 
 .tab-label {
@@ -2269,7 +2246,7 @@ button.category-chip.has-count .tag-chip-count {
   min-width: 0;
   /* Tab text is never accent-coloured — it takes the theme foreground (white in
      dark themes, near-black in light, dark-lavender in the lavender theme). The
-     tab-group identity is carried by the top stripe, not the label. Inactive
+     tab-group identity is carried by the tab's tint, not the label. Inactive
      tabs dim slightly so the active tab still reads as foremost. */
   color: var(--text-primary);
   /* A steady width (user, 2026-12-20): long auto-titles no longer make some
@@ -2313,7 +2290,7 @@ button.category-chip.has-count .tag-chip-count {
 /* Member chip (TabMemberChip): which member of a box the tab works in. A round
    dot in the member's colour (a rounded square for the whole box: members are
    dots, boxes are squares, never swapped) and a short name. Quiet by design:
-   the kind stripe keeps its meaning, the chip only carries ownership. No
+   the tab's tint keeps its meaning, the chip only carries ownership. No
    shadow, no animation. */
 .tab-member-chip {
   display: inline-flex;
@@ -2443,7 +2420,7 @@ button.category-chip.has-count .tag-chip-count {
    `::after` overlay so it never changes the tab's width and the text stays crisp:
    - needs-decision (amber): agent gone quiet with a choice/permission prompt
      on screen — kept on the viewed tab too, since an agent blocked on you stays
-     blocked while you look at it (there it is the current tab's top line, below).
+     blocked while you look at it (there it tints the current tab, below).
    - finished       (green): agent rang the bell having simply finished.
    - interrupted (`--status-interrupted`): the user cut the agent's turn off;
      held until its next turn starts, left off the viewed tab.
@@ -2480,7 +2457,7 @@ button.category-chip.has-count .tag-chip-count {
 }
 
 /* The current tab is already marked by its surface; an agent asking there turns
-   its top line amber (`.tab.active` below) instead of boxing it in a ring. */
+   that surface amber (`.tab.active` above) instead of boxing it in a ring. */
 .tab.active.needs-decision::after {
   content: none;
 }
@@ -2602,7 +2579,7 @@ button.category-chip.has-count .tag-chip-count {
    A hollow ring against a solid dot is the tab ring's dotted-vs-solid border
    ("unfinished" vs "stopped") in the one shape a 6px mark has room for.
    The strip is the pill's only status signal — the pill body no longer tints, so
-   it can't fight the active gradient or the category top stripe.
+   it can't fight the current pill's surface.
 
    Each dot is also the BUTTON that opens its own tab (the class names still say
    "bar", which they were): a 6px dot reads fine but is a poor target, so a
@@ -3254,12 +3231,12 @@ button.tab-todo-link {
 
 /* ── Drop target feedback (dragging a tab over another bar) ───────────────
    While a tab (or file) is dragged over a tab bar, that bar becomes the active
-   drop target: it gets a subtle accent wash + top accent line so it's obvious
+   drop target: it gets a subtle accent wash + an even accent outline so it's obvious
    WHICH bar will receive the drop, and a placeholder slot is rendered at the
    insertion point previewing WHERE the tab will land (with its label). */
 .tab-bar.drop-target {
   background-color: color-mix(in srgb, var(--accent) 12%, var(--bg-panel));
-  box-shadow: inset 0 2px 0 var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .tab-drop-placeholder {
@@ -3462,7 +3439,6 @@ button.tab-todo-link {
      from the floating recipe in apps.css, whose ring rule outranks this
      border. */
   border: 0;
-  border-top: 2px solid transparent;
   border-radius: var(--radius);
   box-shadow: var(--shadow-2);
 }
@@ -4967,7 +4943,7 @@ html:not(.show-untested-tags) .untested-tag {
 .agent-prompt-timeline-indicator { position: absolute; top: 0; bottom: 0; z-index: 5; border-left: 2px dashed var(--accent); pointer-events: none; }
 .agent-prompt-timeline-badge { position: absolute; top: 4px; left: 4px; z-index: 6; padding: 1px 6px; border-radius: var(--radius-full); background: var(--accent); color: var(--bg-panel); font-size: var(--text-sm); font-weight: 600; white-space: nowrap; pointer-events: none; }
 .agent-prompt-timeline-badge.is-blocked { background: var(--danger); text-decoration: line-through; }
-.agent-prompt-timeline-ghost { position: fixed; top: 0; left: 0; z-index: 40; display: flex; flex-direction: column; gap: 4px; padding: 7px var(--space-2) 7px 10px; border: 1px solid var(--accent); border-left: 3px solid var(--accent); border-radius: var(--radius); background: var(--control-bg); color: var(--text-primary); opacity: .92; pointer-events: none; }
+.agent-prompt-timeline-ghost { position: fixed; top: 0; left: 0; z-index: 40; display: flex; flex-direction: column; gap: 4px; padding: 7px var(--space-2) 7px 10px; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--control-bg); color: var(--text-primary); opacity: .92; pointer-events: none; }
 .agent-prompt-timeline-ghost::after { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; box-shadow: var(--shadow-2); pointer-events: none; }
 .agent-prompt-timeline-ghost > .agent-prompt-timeline-badge { position: static; align-self: flex-start; }
 /* The selection: a rubber band over the lanes, and a ring on each selected card. */
@@ -5044,13 +5020,14 @@ html:not(.show-untested-tags) .untested-tag {
 .agent-prompt-card-time { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .agent-prompt-card:not(.is-sent) .agent-prompt-card-time { color: var(--text-primary); font-weight: 600; }
 .agent-prompt-card-top .agent-prompt-chip { flex: none; }
-/* The duration bar: on the top edge, at the corner the card is anchored at —
+/* The duration bar: a mark of its own just above the card, never painted on the
+   card's edge, starting at the corner the card is anchored at —
    the right one for a card in the past (it ends there), the left one for a
    card in the future (it starts there). On the axis it is as wide as the turn
    took, so it never crosses the now line. */
-.agent-prompt-card-bar { position: absolute; top: -1px; height: 4px; max-width: calc(100% + 2px); background: var(--prompt-strand, var(--accent)); pointer-events: none; }
-.agent-prompt-card-bar.is-left { left: -1px; border-radius: var(--radius) 0 var(--radius-sm) 0; }
-.agent-prompt-card-bar.is-right { right: -1px; border-radius: 0 var(--radius) 0 var(--radius-sm); }
+.agent-prompt-card-bar { position: absolute; top: -8px; height: 3px; max-width: calc(100% + 2px); border-radius: var(--radius-full); background: var(--prompt-strand, var(--accent)); pointer-events: none; }
+.agent-prompt-card-bar.is-left { left: -1px; }
+.agent-prompt-card-bar.is-right { right: -1px; }
 /* The agent row: the tab's colour, its name or picker, and the model it wears. */
 .agent-prompt-agent-dot { flex: none; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--prompt-strand, var(--accent)); }
 .agent-prompt-agent-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

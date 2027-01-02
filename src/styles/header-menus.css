@@ -1009,16 +1009,6 @@
   background: none;
   border-color: transparent;
 }
-/* The shared underline is pinned 3px to the *item's* bottom edge — under the
-   label of a padded 34px row. This button's box was stripped to the bare text
-   above, so that same 3px lands inside the glyphs. Push it just below them
-   (the row's own padding is the room), and drop the 9px inset: here the label
-   IS the button, so the underline matches the text, not a padded box. */
-.local-model-check-row > .tab-new-menu-item::after {
-  bottom: -4px;
-  left: 0;
-  right: 0;
-}
 /* The installed Ollama version, beside "Check for updates" rather than inside
    it, and directly after it rather than pushed to the row's right edge — the
    version is what the row *reports*, so it belongs next to the label it answers
@@ -1077,24 +1067,16 @@
   gap: 6px;
   margin: 2px 8px 6px;
   padding: 7px 9px;
-  border: 1px solid var(--control-border);
-  /* Coloured left gutter — the app's existing "this is a notice" idiom
-     (`.ollama-install-cmd`), and what carries the phase at a glance. */
-  border-left: 3px solid var(--accent);
-  border-radius: var(--radius);
-  background: var(--control-bg);
+  /* The app's notice, in the phase's colour. */
+  --tone: var(--accent);
 }
 .local-model-autostart-note.saver {
-  border-color: color-mix(in srgb, var(--warning) 55%, var(--control-border));
-  border-left-color: var(--warning);
-  background: color-mix(in srgb, var(--warning) 10%, transparent);
+  --tone: var(--warning);
 }
 /* A failed load looked exactly like a load in flight — the one phase where the
    user has to act reading as the one where they need do nothing. */
 .local-model-autostart-note.failed {
-  border-color: color-mix(in srgb, var(--danger) 55%, var(--control-border));
-  border-left-color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  --tone: var(--danger);
 }
 /* Dismiss: an icon in the note's corner, not a third chip of equal weight in
    the action row (where, while loading, it was also the row's only member). */
@@ -1407,11 +1389,11 @@
   padding: var(--space-1) var(--space-2);
   background: var(--bg-main);
   border: 1px solid var(--control-border);
-  border-left: 2px solid var(--accent-secondary);
+  border-radius: var(--radius-sm);
   font-family: var(--font-mono, monospace);
   font-size: var(--text-sm);
-  /* Terminal command: monospace on the deeper window background with a coloured
-     gutter so it reads as a shell entry, not a button or a heading. */
+  /* Terminal command: monospace on the deeper window background in
+     its own frame, so it reads as a shell entry, not a button or a heading. */
   color: var(--text-secondary);
   /* Wrap rather than scroll: a nested horizontal scrollbar per command is worse
      to read (and to copy from) than a two-line command. `anywhere` breaks the
@@ -1470,7 +1452,7 @@
   /* Live installer output: same terminal treatment as the command snippet. */
   background: var(--bg-main);
   border: 1px solid var(--control-border);
-  border-left: 2px solid var(--accent-secondary);
+  border-radius: var(--radius-sm);
   font-family: var(--font-mono, monospace);
   font-size: var(--text-sm);
   color: var(--text-secondary);
@@ -1564,17 +1546,14 @@
 }
 
 .app-update-status {
+  --tone: var(--text-muted);
   font-size: var(--text-md);
   color: var(--text-secondary);
   padding: 6px var(--space-2);
-  border: 1px solid var(--border-subtle);
-  border-left: 2px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--bg-main);
   margin-top: 6px;
 }
 .app-update-status.done {
-  border-left-color: var(--success);
+  --tone: var(--success);
   color: var(--text-primary);
 }
 

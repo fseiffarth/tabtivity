@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { CheckIcon, ChevronDownIcon, CloseIcon, ClockIcon, CloudIcon, DotIcon, RefreshIcon } from "../common/icons/Icon";
 
 import { AGENT_SORTS } from "../../../shared/agentSort";
@@ -147,8 +147,8 @@ function Row({ row, selected, now, onOpen }: { row: RosterRow; selected: boolean
       role="option"
       aria-selected={selected}
       data-pty={row.ptyId}
-      className={`cockpit-roster-row state-${row.state}${selected ? " selected" : ""}`}
-      style={tabColorCss(row.tab.color) ? { borderLeftColor: tabColorCss(row.tab.color) } : undefined}
+      className={`cockpit-roster-row state-${row.state}${selected ? " selected" : ""}${tabColorCss(row.tab.color) ? " has-tab-color" : ""}`}
+      style={tabColorCss(row.tab.color) ? ({ "--row-color": tabColorCss(row.tab.color) } as CSSProperties) : undefined}
       onClick={() => {
         useCockpitStore.getState().select(row.ptyId);
         onOpen?.(row.ptyId);

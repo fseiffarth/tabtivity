@@ -1503,12 +1503,12 @@ const SYSMON_CSS = `
 }
 /* The HPC-host notice, above the vitals: an explanation, not a warning — the
    pane is working exactly as it should, it is simply collecting less. Toned like
-   the app's other informational strips (accent-tinted left edge, muted text). */
+   the app's other informational strips (a quiet frame, muted text). */
 .sysmon-careful-note {
   margin: 10px 12px 0;
   padding: 8px 10px;
-  border-left: 3px solid var(--accent);
-  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
   background: var(--bg-subtle);
   color: var(--text-secondary, inherit);
   font-size: 11px;
@@ -1777,18 +1777,14 @@ const SYSMON_CSS = `
   user-select: none;
 }
 /* The active sort column reads as a distinct vertical band, not just a tinted
-   header: a strong accent header and an accent-tinted column body, both bracketed
-   by 2px accent edge-lines drawn with an inset box-shadow (so the band gains no
-   width and the columns stay aligned). */
+   header: a strong accent header over an accent-tinted column body. */
 .sysmon-table th.sorted {
   background: color-mix(in srgb, var(--accent) 30%, var(--bg-header-solid));
   color: var(--text-primary);
   font-weight: 700;
-  box-shadow: inset 2px 0 0 var(--accent), inset -2px 0 0 var(--accent);
 }
 .sysmon-table td.sorted {
-  background: color-mix(in srgb, var(--accent) 9%, var(--bg-panel));
-  box-shadow: inset 2px 0 0 var(--accent), inset -2px 0 0 var(--accent);
+  background: color-mix(in srgb, var(--accent) 13%, var(--bg-panel));
 }
 .sysmon-table th.num,
 .sysmon-table td.num {

@@ -315,14 +315,9 @@ const TabItem = memo(function TabItem({
   const memberInfo = tabMemberInfo(tab, useScopeMemberTable(scope));
   const schedule = useTabSchedule(scope, tab.scheduleTargetId, isAgent);
   // Expose the kind colour to CSS on every tab (not just the active one)
-  // so the top stripe reads as the tab-group colour consistently — plain
-  // themes draw the rail above, fancy themes move it below. Inactive tabs
-  // keep a transparent stripe slot; hover/active tint it with this colour.
-  // A user-set colour (#264) REPLACES the kind colour in the same slot, so
-  // every treatment already keyed off `--tab-accent` (the active tab's
-  // bottom rule, and a fancy theme's rail below it) follows it without a
-  // second code path. `has-tab-color` is what makes it visible on an
-  // INACTIVE tab too: colouring tabs is for telling them apart at a
+  // which a group's chip and keyboard steering read. A user-set colour (#264)
+  // REPLACES it in the same slot, and `has-tab-color` is what tints the whole
+  // tab with it, current or not: colouring tabs is for telling them apart at a
   // glance, and a mark only the current tab carries would say nothing.
   const userColor = tabColorCss(tab.color);
   const style = { "--tab-accent": userColor ?? TAB_ACCENT[tab.kind] } as React.CSSProperties;

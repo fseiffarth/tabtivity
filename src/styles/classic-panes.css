@@ -29,7 +29,6 @@
 }
 
 :root:not([data-ui="lantern"]) .app-shell .tab-bar .tab {
-  border-top: 2px solid transparent;
   border-bottom-width: 1px;
   border-radius: 0;
 }
@@ -39,15 +38,16 @@
 }
 
 :root:not([data-ui="lantern"], [data-steer]) .app-shell .tab-bar .tab.active {
-  background-color: var(--bg-main);
+  background-color: var(--tab-current-bg, var(--bg-main));
   background-image: none;
   border-bottom-color: transparent;
-  border-top-color: var(--border-color);
   box-shadow: inset 1px 0 var(--border-subtle), inset -1px 0 var(--border-subtle);
 }
 
 :root:not([data-ui="lantern"], [data-steer]) .app-shell .subwindow.focused .tab.active {
-  border-top-color: var(--tab-accent, var(--subwindow-tab-active));
+  /* Classic hides the focus frame, so the focused pane's tab carries the accent
+     as a tint of its whole surface. */
+  background-color: var(--tab-current-bg, color-mix(in srgb, var(--accent) 14%, var(--bg-main)));
 }
 
 :root:not([data-ui="lantern"]) .app-shell :is(.terminal-reader, .reader-side-chat) {

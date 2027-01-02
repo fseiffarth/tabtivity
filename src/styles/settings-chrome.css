@@ -1089,9 +1089,10 @@ label.settings-toggle-card-row {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  margin: 10px 0 0 5px;
-  padding-left: var(--space-3);
-  border-left: 2px solid color-mix(in srgb, var(--accent-secondary) 45%, transparent);
+  margin: 10px 0 0;
+  padding: var(--space-3);
+  border-radius: var(--radius);
+  background: var(--bg-subtle);
 }
 
 /* A row of buttons under a section (Add folder, Take the tour, …). */
@@ -1173,20 +1174,20 @@ label.settings-toggle-card-row {
 /* A compact, actionable summary of the checks Tabtivity itself can make. It does
    not pretend to verify tailnet account policy or the physical phone. */
 .mobile-security-health {
+  --tone: var(--text-muted);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 9px 10px;
-  border: 1px solid var(--control-border);
-  border-left-width: 3px;
-  border-radius: var(--radius);
-  background: color-mix(in srgb, var(--bg-panel) 85%, transparent);
 }
 
-.mobile-security-health.good { border-left-color: var(--success); }
-.mobile-security-health.danger { border-left-color: var(--danger); }
-.mobile-security-health.off { border-left-color: var(--text-muted); }
+.mobile-security-health.good {
+  --tone: var(--success);
+}
+.mobile-security-health.danger {
+  --tone: var(--danger);
+}
 
 .mobile-security-health strong { color: var(--text-primary); font-size: var(--text-md); }
 .mobile-security-health p { margin: 2px 0 0; color: var(--text-secondary); font-size: var(--text-sm); }
@@ -2022,9 +2023,8 @@ label.settings-toggle-card-row {
   border-color: var(--accent);
 }
 
-/* Dialog action buttons share the unified accent-underline hover, so their
-   border stays neutral on hover — an accent border here would double the
-   underline's bottom edge (see the unified menu-button block below). */
+/* Dialog action buttons hover by fill alone (see the unified menu-button block
+   below), so their border stays neutral. */
 .project-dialog-actions button:hover {
   background: var(--control-hover-bg);
 }
@@ -2453,14 +2453,11 @@ label.settings-toggle-card-row {
 }
 
 .local-loss-entry {
+  --tone: var(--warning);
   display: flex;
   flex-direction: column;
   gap: 6px;
   padding: 10px var(--space-3);
-  background: var(--bg-input);
-  border: 1px solid var(--border-subtle);
-  border-left: 3px solid var(--warning);
-  border-radius: var(--radius);
 }
 
 .local-loss-entry-head {
@@ -2760,7 +2757,7 @@ label.settings-toggle-card-row {
    it — it explains the reading, it is not one of the warnings. */
 .remote-usage-careful {
   padding: 6px var(--space-2);
-  border-left: 3px solid var(--accent);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   background: var(--bg-subtle);
   font-size: var(--text-sm);
@@ -3229,14 +3226,15 @@ label.settings-toggle-card-row {
   transform: translate(14px, -50%);
 }
 
-/* Expanded OpenVPN controls, nested under the section heading with an accent
-   spine so the config picker / connect button read as belonging to it. */
+/* Expanded OpenVPN controls, nested under the section heading on a soft panel
+   so the config picker / connect button read as belonging to it. */
 .vpn-details {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 2px 0 2px var(--space-3);
-  border-left: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  padding: var(--space-3);
+  border-radius: var(--radius);
+  background: var(--bg-subtle);
 }
 
 .ssh-connect-fields {
@@ -3524,18 +3522,14 @@ label.settings-toggle-card-row {
   width: 100%;
 }
 
-/* ── Unified menu-button interaction (accent underline + press) ────────────
+/* ── Unified menu-button interaction (press) ───────────────────────────────
    Every menu-row button — the context menu, the +tab menu, the custom
-   dropdown menu, and the project-switcher add menu — shares ONE hover/press
-   feel so they never drift: a theme-accent underline that wipes in from the
-   leading edge on hover, and a quick scale-down on click. The per-menu rules
-   above still own each menu's layout, colours and background-hover; this only
-   layers the shared accent underline and the press animation on top. The
-   hover accent was moved OUT of the box border (now kept neutral, so the
-   underline reads cleanly instead of doubling the bottom edge) — the accent
-   border survives only as the +tab menu's keyboard `enter-target` and the
-   dropdown's `.selected`, which are distinct "this is picked" signals, not
-   plain hover. */
+   dropdown menu, and the project-switcher add menu — shares ONE press feel so
+   they never drift: a quick scale-down on click. The per-menu rules above own
+   each menu's layout, colours and the hover fill, which is the whole hover
+   (an accent underline wiped in under the label until 2027-01-02). The accent
+   border is the +tab menu's keyboard `enter-target` and the dropdown's
+   `.selected`: "this is picked", not plain hover. */
 .context-menu button,
 .tab-new-menu-item,
 .dropdown .dropdown-menu button,
@@ -3546,50 +3540,19 @@ label.settings-toggle-card-row {
     color var(--transition), transform var(--transition);
 }
 
-/* The underline: a pseudo-element pinned to the bottom edge, scaled to 0 on
-   the x-axis and grown to full width on hover. transform-origin left makes it
-   wipe in from the leading edge. Inset to match each row's horizontal padding
-   so it sits under the label, not the full box. */
-.context-menu button::after,
-.tab-new-menu-item::after,
-.dropdown .dropdown-menu button::after,
-.project-switcher-add-menu button::after,
-.project-dialog-actions button::after {
-  content: "";
-  position: absolute;
-  left: 9px;
-  right: 9px;
-  bottom: 3px;
-  height: 2px;
-  border-radius: var(--radius-full);
-  background: var(--accent);
-  transform: scaleX(0);
-  transform-origin: left center;
-  transition: transform var(--transition);
-  pointer-events: none;
+/* Danger rows warm in their own hue, tracking their red text. */
+.context-menu button.danger:hover:not(:disabled),
+.context-menu-danger-zone button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
 }
 
-.context-menu button:hover:not(:disabled)::after,
-.tab-new-menu-item:hover:not(:disabled)::after,
-.tab-new-menu-item.enter-target::after,
-.dropdown .dropdown-menu button:hover:not(:disabled)::after,
-.project-switcher-add-menu button:hover::after,
-.project-dialog-actions button:hover:not(:disabled)::after {
-  transform: scaleX(1);
+/* Dialog action rows: the filled CTA (last-child) and danger buttons keep their
+   fill on hover, a step toward the text colour. */
+.project-dialog-actions button:last-child:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 86%, var(--text-primary));
 }
-
-/* Danger actions underline in the danger hue, tracking their red text. */
-.context-menu button.danger::after,
-.context-menu-danger-zone button::after {
-  background: var(--danger);
-}
-
-/* Dialog action rows: the filled CTA (last-child) and danger buttons sit on an
-   accent/danger fill, where an accent underline would be invisible — so their
-   underline is drawn in the button's own text colour (--bg-main) instead. */
-.project-dialog-actions button:last-child::after,
-.project-dialog-actions button.danger::after {
-  background: var(--bg-main);
+.project-dialog-actions button.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 86%, var(--text-primary));
 }
 
 /* Click feedback: a quick press-in, shared by the menu rows AND the CTA

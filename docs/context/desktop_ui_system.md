@@ -42,6 +42,13 @@ header wash. Concretely:
 - **Header:** `--top-frame-wash` is transparent in every theme. The seam is
   the accent at 35–40% (fancy pair) or `--border-subtle` (light_lavender,
   soft_dark), and `--bg-subheader` carries no accent mix.
+- **No edge stripes** (user, 2027-01-02, desktop and phone): never a coloured
+  line on one side of an element, as a border, an inset shadow or a strip
+  pseudo-element. A notice joins the tone recipe (`apps.css`) and sets
+  only `--tone`: an opaque light fill and an even hairline; the picked tab, row or view is a fill; an identity
+  colour (tab, box, column, category) tints the whole surface; nested content
+  sits on `--bg-subtle`. Lines that are the thing itself stay: a drop position,
+  "now" on a time axis, a spinner. `theme/NoEdgeStripes.test.ts` holds it.
 - **Lines:** `--border-subtle` draws dividers, `--border-color` draws fields
   and frames. Neither is accent-tinted.
 - **Chips:** type tags, branch and worktree chips, the git action buttons and

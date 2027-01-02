@@ -154,10 +154,8 @@ export function TabCard({ tab, draft, statusShown, drag, canReorder, schedulesOf
     className={`tab-card${color ? " has-tab-color" : ""}${agentModeClass(tab)}${drag.rowClass(tab.id)}${swiped ? " swiped-out" : ""}`}
     data-swipe-close={tab.id}
     ref={drag.rowRef(tab.id)}
-    // The desktop marks a coloured tab with its bottom rule; a phone card has
-    // no such edge to spend, so the colour becomes the card's left stripe —
-    // the same "which of these five is which" job, in the shape this surface
-    // has. The id→hex mapping is the desktop's (see `tabColors.ts`), so the
+    // The colour tints the whole card, as it does the desktop's tab: "which of
+    // these five is which" at a glance. The id→hex mapping is the desktop's (see `tabColors.ts`), so the
     // two surfaces show one colour rather than two readings of a name.
     style={color ? { ["--tab-color" as string]: color } as CSSProperties : undefined}
   >

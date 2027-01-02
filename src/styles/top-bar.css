@@ -212,10 +212,10 @@
 }
 
 /* ── Box pills ──────────────────────────────────────────────────────── */
-/* The colour-edge tab (design 2026-12-20): a filled chip with the box's
-   colour as a 3px edge on its left, a stack glyph and the member count, so a
-   box reads neither as a project nor as the grey "+N" fold chip, and its
-   colour never as a status dot. On the project pills' line (the row used to
+/* A chip filled with a soft tint of the box's colour, a stack glyph in that
+   colour and the member count, so a box reads neither as a project nor as the
+   grey "+N" fold chip, and its colour never as a status dot. (The colour was a
+   3px edge on the left until 2027-01-02.) On the project pills' line (the row used to
    stretch them to the bar's full height). */
 :root .app-shell .app-header .project-switcher .box-pill-row {
   align-items: center;
@@ -226,30 +226,18 @@
   border: 1px solid transparent;
   border-radius: var(--tb-radius);
 }
-:root .app-shell .app-header .project-switcher .box-scope-pill::before {
-  content: "";
-  position: absolute;
-  left: 5px;
-  top: 6px;
-  bottom: 6px;
-  width: 3px;
-  border-radius: 2px;
-  background: var(--box-color, var(--accent));
-  pointer-events: none;
-}
 :root .app-shell .app-header .project-switcher .box-scope-pill:not(.is-selected):not(.drag-over) {
-  background: var(--tb-chip-bg);
+  background: color-mix(in srgb, var(--box-color, var(--accent)) 10%, var(--tb-chip-bg));
 }
 :root .app-shell .app-header .project-switcher .box-scope-pill:not(.is-selected):not(.drag-over):hover {
-  background: color-mix(in srgb, var(--text-primary) 6%, var(--tb-chip-bg));
+  background: color-mix(in srgb, var(--box-color, var(--accent)) 16%, var(--tb-chip-bg));
   color: var(--text-primary);
 }
 /* The tab-state marks run under the name, as on a project pill: from the pill's
-   edge they sat on the colour edge and the glyph. 15px padding + 14px glyph +
-   6px gap. This pill is 4px shorter than a project's, so the marks are a size
+   edge they sat on the glyph. 10px padding + 14px glyph + 6px gap. This pill is 4px shorter than a project's, so the marks are a size
    down and sit lower, clear of the name. */
 :root .app-shell .app-header .project-switcher .box-scope-pill .pill-status-bars {
-  left: 35px;
+  left: 30px;
   right: 3px;
   bottom: 1px;
   gap: 2px;

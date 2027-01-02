@@ -84,10 +84,9 @@ const GUTTER_BORDER = "2px solid var(--border-color)";
  *  must be opaque. */
 const HEADER_BG = "var(--bg-header-solid, var(--bg-panel))";
 /** The active sort column reads as a distinct vertical band, not just a tinted
- *  header — a strong accent header, an accent-tinted column body (kept light
- *  enough that the zebra stripe still shows through it, so the two tints stack),
- *  and 2px accent edge-lines drawn with an inset box-shadow so the band gains no
- *  width and header/body stay column-aligned. Matches the system monitor's table
+ *  header — a strong accent header and an accent-tinted column body (kept light
+ *  enough that the zebra stripe still shows through it, so the two tints stack).
+ *  Matches the system monitor's table
  *  (`.sysmon-table th.sorted` / `td.sorted`).
  *
  *  The grid's colours are document colour, not chrome: a theme that declares
@@ -96,11 +95,8 @@ const HEADER_BG = "var(--bg-header-solid, var(--bg-panel))";
  *  keeps its accent. */
 const TABLE_ACCENT = "var(--doc-blue, var(--accent))";
 const SORTED_HEADER_BG = `color-mix(in srgb, ${TABLE_ACCENT} 30%, var(--bg-header-solid))`;
-const SORTED_CELL_BG = `color-mix(in srgb, ${TABLE_ACCENT} 8%, var(--bg-panel))`;
-const SORTED_CELL_BG_STRIPE = `color-mix(in srgb, ${TABLE_ACCENT} 15%, var(--bg-panel))`;
-/** The accent edge-lines bracketing the sorted column, as an inset shadow so they
- *  cost no layout width (a real border would desync the measured column widths). */
-const SORTED_EDGE = `inset 2px 0 0 ${TABLE_ACCENT}, inset -2px 0 0 ${TABLE_ACCENT}`;
+const SORTED_CELL_BG = `color-mix(in srgb, ${TABLE_ACCENT} 12%, var(--bg-panel))`;
+const SORTED_CELL_BG_STRIPE = `color-mix(in srgb, ${TABLE_ACCENT} 18%, var(--bg-panel))`;
 const HEADER_TEXT = "var(--doc-blue, var(--text-secondary))";
 const HEADER_TEXT_SORTED = "var(--doc-blue, var(--text-primary))";
 const SORT_ARROW = "var(--doc-yellow, var(--accent))";
@@ -1137,7 +1133,6 @@ export function TableView({
                         top: 0,
                         zIndex: 1,
                         background: colPicked ? SEL_HEADER_BG : active ? SORTED_HEADER_BG : HEADER_BG,
-                        boxShadow: active ? SORTED_EDGE : undefined,
                         borderBottom: "1px solid var(--border-color)",
                         borderRight: "1px solid var(--border-color)",
                         padding: 0,
@@ -1319,8 +1314,7 @@ export function TableView({
                       gridSel.focus.col === c;
                     const value = row.cells[c] ?? "";
                     // The sorted column carries its own accent tint (stacked over
-                    // the zebra stripe) and the accent edge-lines, so it reads as
-                    // one continuous band down the table, not just a tinted header.
+                    // the zebra stripe), so it reads as one continuous band down the table, not just a tinted header.
                     const sortedCol = sort?.col === c;
                     const cellBg = picked
                       ? SEL_CELL_BG
@@ -1341,7 +1335,6 @@ export function TableView({
                         title={isEditing ? undefined : value}
                         style={{
                           background: cellBg,
-                          boxShadow: sortedCol ? SORTED_EDGE : undefined,
                           borderBottom: "1px solid var(--border-color)",
                           borderRight: "1px solid var(--border-color)",
                           padding: isEditing ? 0 : "4px 10px",

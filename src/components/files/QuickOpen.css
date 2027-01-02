@@ -118,11 +118,6 @@
   background: var(--accent, #79b8ff);
 }
 
-/* Accent underline under the search field to tie it to the header. */
-.qo-context-panel .qo-input {
-  border-bottom: 2px solid var(--accent, #79b8ff);
-}
-
 /* Match highlights in the same --accent blue as the autocomplete text. */
 .qo-context-panel .qo-hl {
   color: var(--accent, #4493f8);

@@ -171,11 +171,11 @@ h1.title{margin:0 0 8px;font-size:20px}
 .markdown-body code{font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--code);padding:1px 4px;border-radius:4px}
 .markdown-body pre{background:var(--code);padding:8px 10px;border-radius:6px;overflow-x:auto}
 .markdown-body pre code{padding:0;background:none;white-space:pre}
-.markdown-body blockquote{margin:.4em 0;padding-left:10px;border-left:3px solid var(--rim);color:var(--muted)}
+.markdown-body blockquote{margin:.4em 0;padding:6px 10px;border-radius:6px;background:var(--code);color:var(--muted)}
 .markdown-body table{border-collapse:collapse;margin:.5em 0}
 .markdown-body :is(th,td){border:1px solid var(--rim);padding:3px 8px;overflow-wrap:break-word}
 .markdown-body .md-link{color:var(--accent);text-decoration:underline}
-.markdown-body .md-alert{border-left:3px solid var(--accent);padding-left:10px}
+.markdown-body .md-alert{border:1px solid var(--rim);border-radius:6px;padding:6px 10px;background:var(--code)}
 @media print{body{background:#fff}.turn{break-inside:avoid;box-shadow:none}}
 `;
 

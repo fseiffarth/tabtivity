@@ -361,9 +361,8 @@
   left: -11px;
   top: -9px;
   bottom: -9px;
-  width: 2px;
-  border-radius: 1px;
-  background: var(--accent-secondary);
+  width: 1px;
+  background: var(--border-color);
   pointer-events: none;
 }
 
@@ -529,11 +528,11 @@
   pointer-events: none;
 }
 
-/* A Beamer frame's overlay pages (`model.overlaySteps`): one bracket down the
-   left of the run, pulled together so the run reads as one slide in steps,
-   with "k/n" in the corner. A flat accent edge, not a shadow or an animation. */
-.deck-rail-item.in-frame {
-  border-left: 3px solid var(--accent-secondary);
+/* A Beamer frame's overlay pages (`model.overlaySteps`): one frame colour for
+   the run, pulled together so the run reads as one slide in steps, with "k/n"
+   in the corner. The open slide keeps its own accent frame. */
+.deck-rail-item.in-frame:not(.active) {
+  border-color: color-mix(in srgb, var(--accent-secondary) 65%, var(--border-color));
 }
 
 .deck-rail-item.frame-step {
@@ -1484,11 +1483,11 @@ button.deck-slide-counter:hover:not(:disabled) { background: var(--bg-hover); }
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  border-left: 3px solid var(--danger);
+  background: color-mix(in srgb, var(--danger) 14%, var(--control-bg));
 }
 
 .deck-font-banner {
-  border-left: 3px solid var(--warning);
+  background: color-mix(in srgb, var(--warning) 12%, var(--control-bg));
 }
 
 /* A "!" on the Export button when the deck contains characters the built-in PDF
@@ -2551,14 +2550,11 @@ button.deck-slide-counter:hover:not(:disabled) { background: var(--bg-hover); }
 }
 
 .host-key-row {
+  --tone: var(--warning);
   display: flex;
   align-items: baseline;
   gap: 10px;
   padding: var(--space-2) 10px;
-  background: var(--bg-input);
-  border: 1px solid var(--border-subtle);
-  border-left: 3px solid var(--warning);
-  border-radius: var(--radius);
 }
 
 .host-key-type {

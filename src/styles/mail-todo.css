@@ -2015,9 +2015,10 @@ button.machines-table-name:hover {
   align-items: center;
   gap: 6px;
   padding: 7px 9px;
-  border-top: 3px solid var(--border-subtle);
   border-bottom: 1px solid var(--border-subtle);
   border-radius: var(--radius) var(--radius) 0 0;
+  /* The column's own colour (`--column-color`, set inline), as a tint. */
+  background: color-mix(in srgb, var(--column-color, transparent) 13%, transparent);
   flex: 0 0 auto;
 }
 .todo-column-name,
@@ -2033,7 +2034,8 @@ button.machines-table-name:hover {
   white-space: nowrap;
 }
 .todo-column-name-input {
-  border-bottom: 1px solid var(--accent);
+  border-radius: 2px;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
 }
 .todo-column-count {
   font-size: var(--text-sm);
@@ -2091,7 +2093,7 @@ button.machines-table-name:hover {
 .todo-column-collapsed {
   flex: 0 0 34px;
   align-self: stretch;
-  border-top: 3px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--column-color, var(--bg-panel)) 13%, var(--bg-panel));
 }
 .todo-column-strip {
   all: unset;
@@ -2206,7 +2208,8 @@ button.machines-table-name:hover {
   color: var(--text-muted);
 }
 .todo-card-overdue {
-  border-left: 3px solid var(--danger);
+  /* The due chip says it in red; the card only takes the outline. */
+  border-color: color-mix(in oklab, var(--danger) 50%, var(--border-subtle));
 }
 
 .todo-card-head {
@@ -2234,7 +2237,8 @@ button.machines-table-name:hover {
   font-size: var(--text-md);
   background: transparent;
   border: none;
-  border-bottom: 1px solid var(--accent);
+  border-radius: 2px;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
   color: var(--text-primary);
   outline: none;
 }
@@ -2470,12 +2474,13 @@ handle — it swallows the pointer before the card ever sees it. */
   padding: 2px 0;
   background: transparent;
   border: none;
-  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 2px;
+  box-shadow: 0 0 0 2px var(--border-subtle);
   color: var(--text-primary);
   outline: none;
 }
 .todo-card-step-input:focus {
-  border-bottom-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
 .todo-card-foot {
@@ -3299,17 +3304,15 @@ handle — it swallows the pointer before the card ever sees it. */
 .mail-row.selected {
   background: color-mix(in srgb, var(--accent) 20%, transparent);
 }
-/* Ticked for a bulk action — a weaker wash than the open message's, plus an
-   accent edge, because the two states are independent: the row being read is
-   usually also ticked, and one of the two marks has to survive the overlap. The
-   edge is inset rather than a border, which would move the row's text by a
-   pixel as it is picked. */
+/* Ticked for a bulk action — a weaker wash than the open message's. The two
+   states are independent and stack: ticked, open, open and ticked are three
+   steps of one fill, so a run of ticked rows reads as one block, not as a pile
+   of boxes. */
 .mail-row.checked {
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-  box-shadow: inset 3px 0 0 var(--accent);
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
 }
 .mail-row.selected.checked {
-  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  background: color-mix(in srgb, var(--accent) 29%, transparent);
 }
 /* "N messages selected" — only ever on screen while more than one row is
    ticked, so it costs the list nothing in the ordinary case. */
@@ -3587,10 +3590,8 @@ handle — it swallows the pointer before the card ever sees it. */
 }
 
 .mail-warning-strip {
+  --tone: var(--warning);
   padding: 5px var(--space-2);
-  border-radius: var(--radius);
-  border-left: 3px solid var(--warning);
-  background: color-mix(in srgb, var(--warning) 12%, transparent);
   font-size: var(--text-md);
   line-height: 1.5;
 }
@@ -3599,26 +3600,21 @@ handle — it swallows the pointer before the card ever sees it. */
    be believed at all — an unchecked header must never borrow the appearance of
    a verified one. */
 .mail-auth {
+  --tone: var(--text-muted);
   display: flex;
   flex-direction: column;
   gap: 5px;
   margin-top: 4px;
   padding: 6px var(--space-2);
-  border-radius: var(--radius);
-  border-left: 3px solid var(--border-subtle);
-  background: color-mix(in srgb, var(--text-primary) 4%, transparent);
 }
 .mail-auth-good {
-  border-left-color: var(--success);
-  background: color-mix(in srgb, var(--success) 10%, transparent);
+  --tone: var(--success);
 }
 .mail-auth-warn {
-  border-left-color: var(--warning);
-  background: color-mix(in srgb, var(--warning) 10%, transparent);
+  --tone: var(--warning);
 }
 .mail-auth-bad {
-  border-left-color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  --tone: var(--danger);
 }
 .mail-auth-head {
   display: flex;
@@ -3670,13 +3666,11 @@ handle — it swallows the pointer before the card ever sees it. */
   color: var(--text-muted);
 }
 .mail-remote-banner {
+  --tone: var(--accent);
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 6px var(--space-2);
-  border-radius: var(--radius);
-  border-left: 3px solid var(--accent);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
   font-size: var(--text-md);
 }
 .mail-remote-banner span {
@@ -3707,13 +3701,11 @@ handle — it swallows the pointer before the card ever sees it. */
 .mail-ai-summary,
 .mail-ai-task-review,
 .mail-ai-report {
+  --tone: var(--accent-secondary, var(--accent));
   display: flex;
   flex-direction: column;
   gap: 4px;
   padding: var(--space-2) 10px;
-  border-radius: var(--radius);
-  border-left: 3px solid var(--accent-secondary, var(--accent));
-  background: color-mix(in srgb, var(--accent-secondary, var(--accent)) 8%, transparent);
 }
 .mail-ai-summary-head,
 .mail-ai-report-head {
@@ -3768,14 +3760,12 @@ handle — it swallows the pointer before the card ever sees it. */
   width: auto;
 }
 .mail-ai-provenance {
+  --tone: var(--accent-secondary, var(--accent));
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 4px;
   padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius);
-  border-left: 3px solid var(--accent-secondary, var(--accent));
-  background: color-mix(in srgb, var(--accent-secondary, var(--accent)) 8%, transparent);
   font-size: var(--text-md);
   line-height: 1.5;
 }
@@ -3952,7 +3942,8 @@ handle — it swallows the pointer before the card ever sees it. */
   user-select: text;
 }
 .mail-link-row.warn {
-  border-left: 3px solid var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 50%, transparent);
+  background: color-mix(in srgb, var(--warning) 8%, var(--bg-input));
 }
 .mail-link-host {
   font-family: var(--font-mono, ui-monospace, Menlo, Consolas, monospace);
@@ -4095,11 +4086,9 @@ handle — it swallows the pointer before the card ever sees it. */
   opacity: 0.85;
 }
 .caldav-warning-strip {
+  --tone: var(--warning);
   padding: 5px var(--space-2);
   margin-bottom: 10px;
-  border-radius: var(--radius);
-  border-left: 3px solid var(--warning);
-  background: color-mix(in srgb, var(--warning) 12%, transparent);
   font-size: var(--text-md);
   line-height: 1.5;
 }
@@ -4218,11 +4207,9 @@ handle — it swallows the pointer before the card ever sees it. */
   line-height: 1.5;
 }
 .caldav-conflict-error {
+  --tone: var(--danger);
   margin-bottom: 10px;
   padding: 6px var(--space-2);
-  border-radius: var(--radius);
-  border-left: 3px solid var(--danger);
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
   font-size: var(--text-sm);
   line-height: 1.5;
 }
@@ -4270,8 +4257,7 @@ handle — it swallows the pointer before the card ever sees it. */
   line-height: 1.5;
 }
 .ics-review-notice-bad {
-  border-left: 3px solid var(--warning);
-  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  --tone: var(--warning);
 }
 .ics-review-list {
   list-style: none;
@@ -4635,10 +4621,8 @@ handle — it swallows the pointer before the card ever sees it. */
 /* "N messages were filed for you" — informational, so it borrows the accent
    rather than the warning tone. Nothing went wrong; something happened. */
 .mail-filter-strip {
+  --tone: var(--accent);
   padding: 5px var(--space-2);
-  border-radius: var(--radius);
-  border-left: 3px solid var(--accent);
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
   font-size: var(--text-md);
 }
 /* The composer's two checkboxes, grouped so they read as one decision about
@@ -4653,14 +4637,12 @@ handle — it swallows the pointer before the card ever sees it. */
   border-radius: var(--radius);
 }
 .mail-confirm-strip {
+  --tone: var(--danger);
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
   padding: var(--space-2);
-  border-radius: var(--radius);
-  border-left: 3px solid var(--danger);
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
   font-size: var(--text-md);
 }
 .mail-confirm-strip span {

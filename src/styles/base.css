@@ -578,5 +578,7 @@ body {
 .float-banners .float-banners-item:empty { display: none; }
 .float-banners .float-banners-item > * {
   margin: 0;
-  border-bottom: 0;
+  /* The item is the frame: a notice inside brings its fill, not a second one. */
+  border: 0;
+  border-radius: 0;
 }

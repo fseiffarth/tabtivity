@@ -460,7 +460,6 @@
    the row's text and exec out. */
 .set-default-app-row.selected {
   background: var(--accent-soft);
-  box-shadow: inset 2px 0 0 var(--accent);
 }
 .set-default-app-icon {
   flex-shrink: 0;

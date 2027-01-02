@@ -83,10 +83,11 @@ nav button,.keys button { flex:1; }
 .card.activity-card > .card-trailing { grid-row:1; grid-column:2; }
 .tab-card { position:relative; display:grid; border:1px solid #383c4d; border-radius:11px; background:rgba(28,31,43,.92); }
 .tab-card .card { border:0; background:transparent; }
-/* #264 — a tab the user has coloured spends its left edge on the colour
-   (`--tab-color`, resolved to hex as on the desktop): the Activity list's
-   rows here; the project screen's cards draw it on their outline below. */
-.card.has-tab-color { border-left:3px solid var(--tab-color); }
+/* #264 — a tab the user has coloured wears the colour as a soft tint and an
+   even outline (`--tab-color`, resolved to hex as on the desktop), never as a
+   stripe on one edge: the Activity list's rows here, the project screen's
+   cards below. */
+.card.has-tab-color { border-color:color-mix(in srgb,var(--tab-color) 40%,transparent); background:color-mix(in srgb,var(--tab-color) 14%,#1c1f2b); }
 /* The colour picker's chips (`ColorSheet`). A dot plus its name, not a bare
    swatch: nine unlabelled circles is a guessing game on a phone, and the name
    is also what a screen reader reads out. Two per row at 360px. */
@@ -232,22 +233,18 @@ button.agent-subagent-count:active { background:color-mix(in srgb, currentColor 
 .tab-files-sheet .sent-index-groups { max-height:none; padding-top:0; }
 .card.in-plan { border-color:#7b6ee0; }
 .card.in-goal { border-color:#4fb3c0; }
-.card.in-plan.has-tab-color,.card.in-goal.has-tab-color { border-left-color:var(--tab-color); }
 /* The project screen's tab cards: the group surface in a rounded frame whose
-   edge plan/goal/focus retint. A tab colour is a 5px left stripe (an inset
-   shadow, so it follows the rounded corner) plus a wash of the colour over
-   the card, so it reads at a glance and not as a hairline. The drop line
-   comes after, so a dragged card shows it instead of the stripe. */
-.project-screen .tab-card { border-color:var(--edge); border-radius:var(--r-md); background:var(--surface-group); box-shadow:var(--stripe,none); }
+   edge plan/goal/focus retint. A tab colour is a tint of the whole card, and
+   its frame too while plan/goal does not claim that. */
+.project-screen .tab-card { border-color:var(--edge); border-radius:var(--r-md); background:var(--surface-group); box-shadow:none; }
+.project-screen .tab-card.has-tab-color { border-color:color-mix(in srgb,var(--tab-color) 40%,transparent); background:color-mix(in srgb,var(--tab-color) 14%,var(--surface-group)); }
 .project-screen .tab-card:focus-within { border-color:#8578ed; }
 .project-screen .tab-card.in-plan { border-color:#7b6ee0; }
 .project-screen .tab-card.in-goal { border-color:#4fb3c0; }
-.project-screen .tab-card.has-tab-color { --stripe:inset 5px 0 0 var(--tab-color); border-left-color:var(--tab-color); background:color-mix(in srgb,var(--tab-color) 12%,var(--surface-group)); }
 .project-screen .tab-card.drop-before { box-shadow:inset 0 3px 0 0 #7c6cff; }
 .project-screen .tab-card.drop-after { box-shadow:inset 0 -3px 0 0 #7c6cff; }
 /* The desktop tab's age bar (`TabCardAgeBar`, src/lib/agents/tabAge.ts): a
-   2px hairline inset along the card's bottom edge, clear of a coloured card's
-   stripe — a faint track and a fill whose length is how recently the tab was
+   2px hairline inset along the card's bottom edge — a faint track and a fill whose length is how recently the tab was
    used on the desktop. The desktop strip's bar in this surface's tones: one
    neutral colour, length the only reading, static. */
 .tab-card-age { position:absolute; left:var(--sp-3); right:var(--sp-3); bottom:3px; height:2px; border-radius:1px; pointer-events:none; background:linear-gradient(to right, color-mix(in srgb,var(--ink-muted) 60%,transparent) 0 calc(var(--tab-age,1) * 100%), color-mix(in srgb,var(--ink-muted) 16%,transparent) 0); }
@@ -552,9 +549,9 @@ button.mobile-alert-row { cursor:pointer; }
 .home-screen .cards > button.card { border-color:var(--rim); background:rgba(28,31,43,.92); }
 .home-screen .mobile-alert-done { --rim:#776db4; border-color:var(--rim); background:#24203b; }
 .home-screen .home-needs-continue { --rim:#ff8a93; border-color:var(--rim); background:#46202a; }
+.home-screen .cards > button.card.has-tab-color { --rim:color-mix(in srgb,var(--tab-color) 40%,transparent); background:color-mix(in srgb,var(--tab-color) 14%,#1c1f2b); }
 .home-screen .cards > button.card.in-plan { --rim:#7b6ee0; }
 .home-screen .cards > button.card.in-goal { --rim:#4fb3c0; }
-.home-screen .cards > button.card.has-tab-color { border-left:3px solid var(--tab-color); }
 /* Adding a column is a rare, structural act: the foot row of the board, in a
    group of its own, in the accent like Home's "more" rows. */
 .todo-add-column { color:#bcb0ff; font-size:var(--fs-sub); font-weight:600; }
@@ -808,13 +805,13 @@ button.mobile-alert-row { cursor:pointer; }
 .mobile-calendar-dayview > .mobile-calendar-empty { padding-block:var(--sp-4); }
 /* Mail, To-do and Calendar are rounded to the home screen's scale as well, on
    the same two rules: a bordered element takes `--r` and its rim colour
-   `--rim` (`--rim-l`/`--rim-lw` for a heavier left edge); a borderless one
+   `--rim`; a borderless one
    only `--r`. The defaults sit in `:where()` so any rule can retint or resize
    a piece. One group each below: shared, Mail, To-do, Calendar. */
 /* Rounding · shared (the event/card editor, the round + button, inputs) */
 :where(:is(.todo-screen,.mobile-calendar-screen) .todo-editor,:is(.todo-screen,.mobile-calendar-screen) .todo-editor :is(button:not(.sheet-close),select,textarea,fieldset,input:not([type="checkbox"],[type="range"],[type="color"])),:is(.todo-screen,.mobile-calendar-screen) .todo-fab) { --r:var(--r-md); --rim:#383c4d; }
 :is(.todo-screen,.mobile-calendar-screen) .todo-editor,:is(.todo-screen,.mobile-calendar-screen) .todo-editor :is(button:not(.sheet-close),select,textarea,fieldset,input:not([type="checkbox"],[type="range"],[type="color"])),:is(.todo-screen,.mobile-calendar-screen) .todo-fab {
-  border-radius:var(--r); box-shadow:none; border-color:var(--rim); border-left-color:var(--rim-l, var(--rim)); border-left-width:var(--rim-lw, 1px);
+  border-radius:var(--r); box-shadow:none; border-color:var(--rim);
 }
 :where(:is(.todo-screen,.mobile-calendar-screen) :is(.notice:not(.todo-mobile-note),.error)) { --r:var(--r-md); }
 :is(.todo-screen,.mobile-calendar-screen) :is(.notice:not(.todo-mobile-note),.error) {
@@ -835,7 +832,7 @@ button.mobile-alert-row { cursor:pointer; }
 /* Rounding · Mail */
 :where(.mail-mobile-screen :is(.mail-mobile-reply textarea,.mail-mobile-reply button)) { --r:var(--r-md); --rim:#383c4d; }
 .mail-mobile-screen :is(.mail-mobile-reply textarea,.mail-mobile-reply button) {
-  border-radius:var(--r); box-shadow:none; border-color:var(--rim); border-left-color:var(--rim-l, var(--rim)); border-left-width:var(--rim-lw, 1px);
+  border-radius:var(--r); box-shadow:none; border-color:var(--rim);
 }
 :where(.mail-mobile-screen :is(.mail-mobile-message-meta,.mail-mobile-message pre,.mail-mobile-reply)) { --r:var(--r-lg); }
 :where(.mail-mobile-screen :is(.mail-mobile-warning,.mail-mobile-sent,.mail-mobile-reply-confirm)) { --r:var(--r-md); }
@@ -1120,18 +1117,18 @@ body.terminal-open { min-height:0; overflow:hidden; overscroll-behavior:none; }
    answer too, but the one waiting on a yes: full width, headed "Plan" and
    outlined in plan mode's violet, so it stands apart from the answers
    around it. */
-.readable-lines.transcript .readable-turn.agent.answer.plan { width:100%; max-width:100%; padding:8px 12px; border:1px solid #7a6ad8; border-radius:10px 10px 10px 0; background:#1f1b36; box-shadow:inset 3px 0 0 #8c7df4; }
+.readable-lines.transcript .readable-turn.agent.answer.plan { width:100%; max-width:100%; padding:8px 12px; border:1px solid #7a6ad8; border-radius:10px 10px 10px 0; background:#1f1b36; }
 /* The model a turn's final answer ran on, where it differs from the turn before. */
 .transcript-model { display:block; width:fit-content; margin-top:4px; color:#8d93a8; font:400 .68rem/1.2 Inter,ui-sans-serif,system-ui,sans-serif; }
 .transcript-plan-head { display:block; margin-bottom:6px; color:#b6aaf7; font:600 .72rem/1.3 Inter,ui-sans-serif,system-ui,sans-serif; letter-spacing:.06em; text-transform:uppercase; }
 .transcript-plan-head em { font-style:normal; opacity:.75; text-transform:none; letter-spacing:0; }
 /* A local model's reasoning (`thinking`): one muted italic line in its place
-   in the turn, the reasoning folded under it behind a hairline, as the
+   in the turn, the reasoning folded under it on a soft panel, as the
    desktop Chat's `.terminal-reader-thinking`. */
 .transcript-thinking { justify-self:start; max-width:100%; color:#9aa0b4; font:400 .82rem/1.45 Inter,ui-sans-serif,system-ui,sans-serif; }
 .transcript-thinking > summary { padding:4px 0; font-style:italic; cursor:pointer; }
 .transcript-thinking > summary em { font-style:normal; opacity:.75; }
-.transcript-thinking > p { margin:4px 0 0; padding-left:10px; border-left:2px solid #3a3f52; white-space:pre-wrap; overflow-wrap:anywhere; }
+.transcript-thinking > p { margin:4px 0 0; padding:8px 10px; border-radius:8px; background:rgba(255,255,255,.04); white-space:pre-wrap; overflow-wrap:anywhere; }
 /* A local-model turn's work (`WorkBlockCard`): one card between prompt and
    final answer, as on the desktop Chat — a summary header and, open, its
    calls, reasoning and words; 44px rows for the thumb. */
@@ -1177,8 +1174,8 @@ body.terminal-open { min-height:0; overflow:hidden; overscroll-behavior:none; }
 .work-block-caret { flex:none; width:20px; min-height:28px; padding:0; border:0; background:none; color:#6f7590; font:inherit; font-size:.7rem; }
 .work-block-detail { margin:0 6px 6px 32px; padding:6px 8px; max-height:14em; overflow:auto; border:1px solid #23283a; border-radius:6px; background:#0d1019; color:#c3c8da; font:400 .72rem/1.5 ui-monospace,"JetBrains Mono",monospace; white-space:pre-wrap; overflow-wrap:anywhere; }
 .work-block-command { color:#e3e6f2; }
-.work-block-group { margin:0 6px 6px 32px; padding-left:10px; border-left:2px solid #3a3f52; list-style:none; font:400 .74rem/1.7 ui-monospace,"JetBrains Mono",monospace; overflow-wrap:anywhere; }
-.work-block-thinking { margin:0 6px 6px 32px; color:#8a90a6; padding-left:10px; border-left:2px solid #3a3f52; font-style:italic; white-space:pre-wrap; overflow-wrap:anywhere; }
+.work-block-group { margin:0 6px 6px 32px; padding:6px 10px; border-radius:6px; background:rgba(255,255,255,.04); list-style:none; font:400 .74rem/1.7 ui-monospace,"JetBrains Mono",monospace; overflow-wrap:anywhere; }
+.work-block-thinking { margin:0 6px 6px 32px; color:#8a90a6; padding:6px 10px; border-radius:6px; background:rgba(255,255,255,.04); font-style:italic; white-space:pre-wrap; overflow-wrap:anywhere; }
 .work-block-text { padding:2px 6px 2px 32px; color:#e3e6f2; }
 .work-block-dropped { padding:4px 6px 4px 32px; color:#7d8399; font-size:.74rem; }
 .transcript-text { margin:0; min-width:0; white-space:pre-wrap; overflow-wrap:break-word; }
@@ -1221,7 +1218,7 @@ body.terminal-open { min-height:0; overflow:hidden; overscroll-behavior:none; }
 .code-copy small { font-size:.62rem; opacity:.8; }
 .shell-copy-block .code-copy { right:13px; }
 .chat-shell-index-list .shell-copy-block .code-copy { top:5px; right:3px; }
-.transcript-md blockquote { margin:0 0 .6em; padding:2px 0 2px 10px; border-left:3px solid #4a4f68; color:#b9bdcc; }
+.transcript-md blockquote { margin:0 0 .6em; padding:6px 10px; border-radius:8px; background:rgba(255,255,255,.05); color:#b9bdcc; }
 .transcript-md hr { margin:.8em 0; border:0; border-top:1px solid #34384a; }
 /* A link that goes nowhere (no web address, no file found for it) is drawn as
    the plain text it is: only the two rules below make something look tappable. */
@@ -1230,9 +1227,9 @@ body.terminal-open { min-height:0; overflow:hidden; overscroll-behavior:none; }
 .transcript-md .md-table { display:block; max-width:100%; margin:0 0 .6em; overflow-x:auto; border-collapse:collapse; font-size:.82rem; -webkit-overflow-scrolling:touch; }
 .transcript-md .md-table th,.transcript-md .md-table td { padding:4px 8px; border:1px solid #34384a; text-align:left; vertical-align:top; }
 .transcript-md .md-table th { background:#252a3c; font-weight:650; }
-.transcript-md .md-alert { margin:0 0 .6em; padding:6px 10px; border-left:3px solid #8fb8ff; border-radius:6px; background:#161a26; }
+.transcript-md .md-alert { margin:0 0 .6em; padding:6px 10px; border:1px solid rgba(143,184,255,.4); border-radius:8px; background:rgba(143,184,255,.08); }
 .transcript-md .md-alert-title { margin:0 0 .2em; color:#8fb8ff; font-size:.78rem; font-weight:650; text-transform:uppercase; letter-spacing:.04em; }
-.transcript-md .md-alert-warning,.transcript-md .md-alert-caution { border-left-color:#e7b45a; }
+.transcript-md .md-alert-warning,.transcript-md .md-alert-caution { border-color:rgba(231,180,90,.4); background:rgba(231,180,90,.08); }
 .transcript-md .md-alert-warning .md-alert-title,.transcript-md .md-alert-caution .md-alert-title { color:#e7b45a; }
 .transcript-md .tok-comment { color:#7d8497; font-style:italic; }
 .transcript-md .tok-string { color:#9fd86a; }
@@ -1419,7 +1416,7 @@ body.terminal-open { min-height:0; overflow:hidden; overscroll-behavior:none; }
 .transcript-shell-toggle:not(.transcript-shell-terminal) + .transcript-shell-terminal { margin-left:0; }
 .transcript-shell-command { margin:0 10px 6px 33px; padding:6px 8px; max-height:40vh; overflow:auto; border-radius:8px; background:#14161e; color:#c8cde0; font:400 .72rem/1.45 ui-monospace,SFMono-Regular,Menlo,monospace; white-space:pre-wrap; overflow-wrap:anywhere; }
 @media (prefers-reduced-motion: reduce) { .transcript-working-dots i { animation:none; opacity:.7; } }
-.readable-notice { margin-bottom:10px; padding:8px 10px; border-left:3px solid #747b90; border-radius:8px; background:#14161e; color:#9298aa; font:400 .78rem/1.45 Inter,ui-sans-serif,system-ui,sans-serif; }
+.readable-notice { margin-bottom:10px; padding:8px 10px; border:1px solid #2e3346; border-radius:8px; background:#14161e; color:#9298aa; font:400 .78rem/1.45 Inter,ui-sans-serif,system-ui,sans-serif; }
 .readable-earlier { display:block; width:100%; margin-bottom:10px; padding:9px 10px; border:1px solid #34384a; border-radius:9px; background:#151823; color:#9da3b6; font:500 .78rem/1.4 Inter,ui-sans-serif,system-ui,sans-serif; text-align:center; }
 .readable-earlier:active { background:#1c2030; color:#c8cdda; }
 .readable-empty { min-height:100%; display:grid; place-content:center; justify-items:center; gap:6px; color:#9498aa; text-align:center; }
@@ -2193,7 +2190,7 @@ span.files-close { background:transparent; }
    folder (`files-split`), the folder on the left two fifths. */
 .files-library.files-split { right:60%; border-right:1px solid #2a2e3c; animation:none; }
 .outbox-viewer.paned { left:40%; }
-.files-split .files-shown > button, .files-split .files-shown .files-tile-open { background:#24283a; box-shadow:inset 3px 0 0 #8fb8ff; }
+.files-split .files-shown > button, .files-split .files-shown .files-tile-open { background:#2a3350; }
 /* Files dragged over a folder that takes uploads. */
 .files-library-body.files-dropping { outline:2px dashed #8fb8ff; outline-offset:-6px; border-radius:var(--r-md); }
 .files-drop-note { margin:var(--sp-2) var(--sp-3); color:#8fb8ff; font-weight:600; text-align:center; }
@@ -2618,7 +2615,7 @@ span.files-close { background:transparent; }
 :is(.terminal-screen,.sheet-backdrop,.brand-screen) :is(button:not([class]),button.primary,button.danger,button.mode,button.new-tab-file,select,textarea,input:not([type="checkbox"],[type="radio"],[type="range"],[type="color"],[type="file"])),
 .prompt-composer,.focus-menu,.transcript-screen,.chat-change,.transcript-agent,.hint-message,.usage-meter,.cli-overview-card,.usage-raw,.mobile-schedule-list article,.new-tab-agents .agent-create,.sign-in-open a,.sign-in-code,.sign-in-agent,
 .transcript-working-stop,.subagent-index-toggle,.subagent-index-list button,.chat-link-index-list button,.git-rows > li,.subagent-bar button,.diverged-actions button,.mobile-schedule-weekdays label,.terminal-gallery,.local-unlock-use-pin {
-  border-radius:var(--r); box-shadow:none; border-color:var(--rim); border-left-color:var(--rim-l, var(--rim)); border-left-width:var(--rim-lw, 1px);
+  border-radius:var(--r); box-shadow:none; border-color:var(--rim);
 }
 /* Focus retints the rim; the field draws no outline of its own. */
 :is(.terminal-screen,.sheet-backdrop,.brand-screen) :is(select,textarea,input):focus { --rim:#7c6cff; outline:0; }
@@ -2962,13 +2959,13 @@ ul.option-list:not(.files-list) > li:not(.option-list-group) { overflow:hidden; 
   .project-agents > .project-group-body { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; align-items:start; }
   .project-agents .tab-card.swiped-out { margin-bottom:-14px; }
 
-  /* A card: no border, a soft shadow. The PLAN/GOAL ring and a tab's colour
-     stay as inset rings, since they say something; a drop line replaces them
-     while a card is dragged. */
-  .project-screen .tab-card { --ring:0 0 0 0 transparent; --stripe:0 0 0 0 transparent; border:0; border-radius:var(--r-card); background:#1a1d2b; box-shadow:var(--soft),var(--ring),var(--stripe); }
+  /* A card: no border, a soft shadow. The PLAN/GOAL ring stays as an inset
+     ring, since it says something, and a tab's colour as the card's tint; a
+     drop line replaces the ring while a card is dragged. */
+  .project-screen .tab-card { --ring:0 0 0 0 transparent; border:0; border-radius:var(--r-card); background:#1a1d2b; box-shadow:var(--soft),var(--ring); }
   .project-screen .tab-card.in-plan { --ring:inset 0 0 0 1.5px #7b6ee0; }
   .project-screen .tab-card.in-goal { --ring:inset 0 0 0 1.5px #4fb3c0; }
-  .project-screen .tab-card.has-tab-color { --stripe:inset 5px 0 0 var(--tab-color); }
+  .project-screen .tab-card.has-tab-color { background:color-mix(in srgb,var(--tab-color) 14%,#1a1d2b); }
   .project-screen .tab-card.drop-before { box-shadow:inset 3px 0 0 0 #7c6cff; }
   .project-screen .tab-card.drop-after { box-shadow:inset -3px 0 0 0 #7c6cff; }
   .project-screen .tab-card-grip { border-radius:0 0 var(--r-card) 0; }
@@ -3047,11 +3044,12 @@ ul.option-list:not(.files-list) > li:not(.option-list-group) { overflow:hidden; 
   .chat-strip > .untested { flex:0 0 auto; margin:0; }
   .chat-strip-list { display:flex; flex:1 1 auto; gap:8px; min-width:0; padding:0 12px; overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain; scrollbar-width:none; }
   .chat-strip-list::-webkit-scrollbar { display:none; }
-  .chat-strip-chip { --ring:0 0 0 0 transparent; --stripe:0 0 0 0 transparent; display:inline-flex; align-items:center; gap:6px; flex:0 0 auto; height:var(--hit); padding:0 14px 0 10px; border:0; border-radius:999px; background:#1a1d2b; color:#e7e9f2; font-size:var(--fs-sub); font-weight:600; box-shadow:var(--ring),var(--stripe); }
+  .chat-strip-chip { --ring:0 0 0 0 transparent; display:inline-flex; align-items:center; gap:6px; flex:0 0 auto; height:var(--hit); padding:0 14px 0 10px; border:0; border-radius:999px; background:#1a1d2b; color:#e7e9f2; font-size:var(--fs-sub); font-weight:600; box-shadow:var(--ring); }
   .chat-strip-chip.is-current { background:#2e2b48; color:#e9e4ff; }
   .chat-strip-chip.in-plan { --ring:inset 0 0 0 1.5px #7b6ee0; }
   .chat-strip-chip.in-goal { --ring:inset 0 0 0 1.5px #4fb3c0; }
-  .chat-strip-chip.has-tab-color { --stripe:inset 0 -3px 0 var(--tab-color); }
+  .chat-strip-chip.has-tab-color { background:color-mix(in srgb,var(--tab-color) 20%,#1a1d2b); }
+  .chat-strip-chip.has-tab-color.is-current { background:color-mix(in srgb,var(--tab-color) 36%,#1a1d2b); }
   .chat-strip-label { max-width:22ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .chat-strip-chip > .agent-status { flex:0 0 auto; padding:2px 5px; font-size:.72rem; line-height:1; }
   .chat-strip-chip > .tab-card-status { justify-content:center; width:22px; height:22px; padding:0; }
@@ -3159,11 +3157,12 @@ ul.option-list:not(.files-list) > li:not(.option-list-group) { overflow:hidden; 
   .chat-rail-fold svg { width:20px; height:20px; }
   .chat-rail-fold[aria-pressed="true"] { background:#2b2650; color:#e9e4ff; }
   .chat-rail-list { display:grid; flex:1 1 auto; align-content:start; gap:2px; min-height:0; margin:0; padding:0 8px 8px; overflow-y:auto; overscroll-behavior:contain; list-style:none; }
-  .chat-rail-row { --ring:0 0 0 0 transparent; --stripe:0 0 0 0 transparent; display:flex; align-items:flex-start; gap:10px; width:100%; min-height:var(--hit); padding:10px 10px 10px 12px; border:0; border-radius:16px; background:transparent; color:#e7e9f2; text-align:left; box-shadow:var(--ring),var(--stripe); }
+  .chat-rail-row { --ring:0 0 0 0 transparent; display:flex; align-items:flex-start; gap:10px; width:100%; min-height:var(--hit); padding:10px 10px 10px 12px; border:0; border-radius:16px; background:transparent; color:#e7e9f2; text-align:left; box-shadow:var(--ring); }
   .chat-rail-row.is-current { background:#2e2b48; }
   .chat-rail-row.in-plan { --ring:inset 0 0 0 1.5px #7b6ee0; }
   .chat-rail-row.in-goal { --ring:inset 0 0 0 1.5px #4fb3c0; }
-  .chat-rail-row.has-tab-color { --stripe:inset 4px 0 0 var(--tab-color); }
+  .chat-rail-row.has-tab-color { background:color-mix(in srgb,var(--tab-color) 16%,transparent); }
+  .chat-rail-row.has-tab-color.is-current { background:color-mix(in srgb,var(--tab-color) 30%,transparent); }
   .chat-rail-mark { display:grid; place-items:center; flex:0 0 auto; width:22px; height:22px; margin-top:1px; color:var(--ink-muted); }
   .chat-rail-mark > .agent-status { justify-content:center; width:22px; height:22px; padding:0; font-size:.72rem; line-height:1; }
   .chat-rail-text { display:grid; flex:1 1 auto; gap:3px; min-width:0; }

@@ -65,7 +65,7 @@
 }
 
 .network-view-tabs button.active {
-  box-shadow: inset 0 -2px 0 var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
 
 .network-interface-select {

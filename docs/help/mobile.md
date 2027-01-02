@@ -312,7 +312,7 @@ over four sections, Inbox, Projects, Tools and You (see `lantern`).
   typeset like on the desktop. A tab card's ⋯ also has **Files** (every file the
   conversation named or changed), and the chat's index lists the
   session's shell commands, running and done, with paths cut to their last part
-  and secrets hidden. A card's colour shows as a stripe on its edge.
+  and secrets hidden. A card's colour tints the whole card.
 - The chat menu's **Hands-free** sends your dictation when you pause and opens
   the mic again once the answer is over. With the mic open, say "Tabby
   navigate" (your assistant's name), then a project, a tab or "the done tab":

@@ -297,6 +297,9 @@
 :root[data-ui="lantern"] .project-screen .tab-card {
   background: var(--ln-surface-2);
 }
+:root[data-ui="lantern"] .project-screen .tab-card.has-tab-color {
+  background: color-mix(in srgb, var(--tab-color) 14%, var(--ln-surface-2));
+}
 /* The sections' ground, so opening a project does not change the page. */
 :root[data-ui="lantern"] .project-screen {
   background: var(--ln-ground);

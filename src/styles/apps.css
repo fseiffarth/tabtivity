@@ -813,11 +813,54 @@
      as its edge, and it is the elevation shadow that actually separates a modal
      from the app behind it. The accent ring — matching the header's tint, so
      every dialog reads as the same themed chrome, with no per-dialog exceptions
-     — is the only edge left that carries meaning. Fill and ring are the floating recipe's (below); the top border holds room above the content. */
+     — is the only edge left that carries meaning. Fill and ring are the floating recipe's (below). */
   border: 0;
-  border-top: 3px solid transparent;
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-3);
+}
+
+/* ── The tone recipe ──────────────────────────────────────────────────────
+   Every notice in the flow (a warning, a result, an explanation) is one paint:
+   a light OPAQUE fill of its tone over the elevated surface and an even
+   hairline a step stronger. Opaque, so the hue stays clean on a tinted page
+   (a see-through purple on cream turned grey), and never a stripe on one edge.
+   A member sets `--tone` and nothing else here; its variants only change the
+   tone. Words in the tone use the ink mix, which stays readable on the fill. */
+.skills-strip,
+.agents-notice,
+.app-update-status,
+.mobile-security-health,
+.local-loss-entry,
+.mail-warning-strip,
+.mail-auth,
+.mail-remote-banner,
+.mail-ai-summary,
+.mail-ai-task-review,
+.mail-ai-report,
+.mail-ai-provenance,
+.caldav-warning-strip,
+.caldav-conflict-error,
+.ics-review-notice-bad,
+.mail-filter-strip,
+.mail-confirm-strip,
+.host-key-row,
+.tour-task,
+.tour-reward,
+.bib-cards-note,
+.file-viewer-tex-error-card,
+.file-viewer-tex-warn-card,
+.markdown-body .md-alert,
+.box-editor .box-editor-trust-note,
+.local-model-autostart-note {
+  border: 1px solid color-mix(in oklab, var(--tone) 32%, var(--border-subtle));
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--tone) var(--tone-amount, 8%), var(--tone-base, var(--bg-elevated)));
+}
+/* A dark elevated surface is a blue-grey that cancels a warm tone, so the dark
+   themes tint the darker panel, and harder. */
+:is([data-theme="dark"], [data-theme="fancy_dark"], [data-theme="soft_dark"]) {
+  --tone-amount: 15%;
+  --tone-base: var(--bg-panel);
 }
 
 /* ── The floating recipe ─────────────────────────────────────────────────
@@ -1539,42 +1582,41 @@
 }
 
 .skills-strip {
+  --tone: var(--text-muted);
   margin: 0 14px 8px;
   padding: var(--space-2) 10px;
-  border-left: 3px solid var(--border-color);
-  background: var(--bg-elevated);
   font-size: var(--text-md);
   word-break: break-word;
 }
 .skills-strip.error {
-  border-left-color: var(--danger);
-  color: var(--danger);
+  --tone: var(--danger);
+  color: color-mix(in oklab, var(--danger) 75%, var(--text-primary));
 }
 .skills-strip.notice {
+  --tone: var(--warning);
   margin: 0 0 10px;
-  border-left-color: var(--warning);
   color: var(--text-primary);
 }
 .skills-strip.info {
+  --tone: var(--accent);
   margin: 0 0 10px;
-  border-left-color: var(--accent);
   color: var(--text-secondary);
 }
 
-/* Browse / Installed. An underline switch, not buttons. */
+/* Browse / Installed. Quiet pills; the one on show is tinted. */
 .skills-tabs {
   display: flex;
-  gap: 18px;
-  padding: 0 14px;
+  gap: var(--space-1);
+  padding: 0 14px 6px;
   border-bottom: 1px solid var(--border-subtle);
 }
 .skills-tab {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 0 var(--space-2);
+  padding: 5px 10px;
   border: none;
-  border-bottom: 2px solid transparent;
+  border-radius: var(--radius-sm);
   background: none;
   color: var(--text-muted);
   font: inherit;
@@ -1582,11 +1624,12 @@
   cursor: var(--cur-pointer, pointer);
 }
 .skills-tab:hover {
+  background: var(--bg-hover);
   color: var(--text-primary);
 }
 .skills-tab.on {
-  color: var(--accent);
-  border-bottom-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: color-mix(in oklab, var(--accent) 75%, var(--text-primary));
 }
 .skills-tab-count {
   font-size: var(--text-sm);
@@ -2795,14 +2838,11 @@
 /* A warning or an instruction that needs the reader: an accent rail, not a
    chip. The Node notice, a drifted CLI version and Codex's session hook. */
 .agents-notice {
+  --tone: var(--warning);
   display: flex;
   flex-direction: column;
   gap: 6px;
   padding: 10px var(--space-3);
-  border: 1px solid var(--border-subtle);
-  border-left: 3px solid var(--warning);
-  border-radius: var(--radius);
-  background: color-mix(in srgb, var(--warning) 7%, transparent);
 }
 .agents-notice-head {
   display: flex;
@@ -2910,7 +2950,6 @@
   flex-direction: column;
   gap: 12px;
   padding: var(--space-1) 0 2px var(--space-3);
-  border-left: 2px solid var(--border-subtle);
 }
 .agents-fold-body .settings-help,
 .agents-block .settings-help {

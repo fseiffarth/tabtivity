@@ -522,16 +522,15 @@
 .blob-file-dir { border-color: color-mix(in srgb, var(--accent-secondary) 55%, var(--border-subtle)); }
 .blob-file-dir .blob-node-label { font-weight: 500; }
 /* A project node tinted by its primary category color (grouping in the cloud).
-   The leading dot + a left accent stripe take the category hue. */
+   The leading dot, the frame and a soft fill take the category hue. */
 .blob-node-categorized {
   border-color: color-mix(in srgb, var(--cat-color) 60%, var(--border-subtle));
-  box-shadow: inset 3px 0 0 var(--cat-color);
+  background: color-mix(in srgb, var(--cat-color) 12%, var(--bg-panel));
 }
 .blob-node-categorized .blob-node-icon { color: var(--cat-color); }
 .blob-node-categorized:hover {
   border-color: var(--cat-color);
-  box-shadow: inset 3px 0 0 var(--cat-color),
-    0 0 0 2px color-mix(in srgb, var(--cat-color) 35%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--cat-color) 35%, transparent);
 }
 /* Category chips inside the hover info card. */
 .blob-hover-categories {
@@ -1477,7 +1476,7 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
   padding: var(--space-1) 10px;
   font-size: var(--text-md);
   background: var(--control-hover-bg);
-  border-bottom: 1px solid var(--accent);
+  border-bottom: 1px solid var(--border-subtle);
   color: var(--text-primary);
   white-space: nowrap;
   max-width: 100%;
@@ -1705,10 +1704,10 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
   position: absolute;
   inset: 0;
 }
-/* Split, the focused subwindow's bar carries the accent underline — the
-   console has no FocusFrameOverlay of its own. Flat inset line, no blur. */
+/* Split, the focused subwindow's bar carries an accent tint — the console has
+   no FocusFrameOverlay of its own. */
 .root-overlay-group.focused > .tab-bar {
-  box-shadow: inset 0 -2px 0 var(--accent);
+  background-color: color-mix(in srgb, var(--accent) 14%, var(--subwindow-header-bg));
 }
 /* During a tab drag the panes stop taking the pointer, as CenterPanel's do. */
 .root-overlay-region.dragging .pane-layer,
@@ -1992,7 +1991,7 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
   opacity: 0.72;
 }
 .root-review-group.open .root-review-card {
-  border-left: 3px solid var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
 }
 .root-review-strip {
   display: flex;
@@ -2526,13 +2525,15 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
   gap: 12px;
   padding: 6px var(--space-3);
   cursor: var(--cur-pointer, pointer);
-  border-left: 2px solid transparent;
 }
 .reader-chats-row[aria-selected="true"] {
   background: var(--bg-hover);
 }
 .reader-chats-row.current {
-  border-left-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.reader-chats-row.current[aria-selected="true"] {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
 }
 .reader-chats-row-body {
   flex: 1;
@@ -2754,19 +2755,12 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
 .reader-overview-group > h4 > button:hover > .app-icon { color: var(--text-primary); }
 .reader-overview-group > h4 > button > i { width: 7px; height: 7px; border-radius: 50%; background: var(--chat-file); }
 .reader-overview-group > h4 > button > small { font-weight: 500; font-variant-numeric: tabular-nums; color: var(--text-muted); }
-.reader-overview-group > .reader-overview-row {
-  border-left: 2px solid var(--chat-file);
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-}
-.reader-overview-group > .reader-overview-row.more { border-left-color: transparent; }
 /* An edited file: the name opens the file, its lines open Diffs at it. */
 .reader-overview-group > .reader-overview-split {
   display: flex;
   align-items: stretch;
-  border-left: 2px solid var(--chat-file);
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
 }
-.reader-overview-split > .reader-overview-row { flex: 1 1 auto; min-width: 0; border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
+.reader-overview-split > .reader-overview-row { flex: 1 1 auto; min-width: 0; }
 .reader-overview-split > .reader-overview-lines {
   flex: none;
   padding: 0 var(--space-2);
@@ -3205,7 +3199,7 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
   overflow-wrap: anywhere;
 }
 /* A local model's reasoning (`thinking` turn): no bubble, a folded muted
-   line on the agent's side; opened, the text under a thin rule. */
+   line on the agent's side; opened, the text on a soft panel. */
 .terminal-reader-thinking {
   align-self: flex-start;
   max-width: 100%;
@@ -3219,8 +3213,9 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
 }
 .terminal-reader-thinking > p {
   margin: 4px 0 0;
-  padding-left: var(--space-3);
-  border-left: 2px solid var(--border-subtle);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
   line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -3402,8 +3397,9 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
 .work-block-whole-toggle:disabled { color: var(--text-muted); cursor: var(--cur-default, default); text-decoration: none; }
 .work-block-group {
   margin: 0 6px 6px 34px;
-  padding: 0 0 0 var(--space-3);
-  border-left: 2px solid var(--border-subtle);
+  padding: 6px var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
   list-style: none;
   font-family: var(--font-mono);
   font-size: var(--text-xs, 11px);
@@ -3412,8 +3408,9 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
 }
 .work-block-thinking {
   margin: 2px 6px 6px 34px;
-  padding-left: var(--space-3);
-  border-left: 2px solid var(--border-subtle);
+  padding: 6px var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
   font-style: italic;
   line-height: 1.45;
   white-space: pre-wrap;
@@ -3471,11 +3468,9 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
   background: color-mix(in srgb, var(--text-primary) 4%, transparent);
 }
 .terminal-reader-turn .markdown-body.terminal-reader-md blockquote {
-  padding: 2px 0 2px var(--space-4);
-  border: none;
-  border-left: 3px solid var(--border-color);
-  border-radius: 0;
-  background: none;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
   color: var(--text-secondary);
 }
 .terminal-reader-md > :first-child { margin-top: 0; }
@@ -4578,7 +4573,7 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
 .terminal-changes-split-row .del .diff-word { background: var(--diff-del-mark); }
 .terminal-changes-split-note { padding: var(--space-1) var(--space-3); color: var(--text-muted); background: var(--bg-subtle); }
 /* The native diff viewer's layout: change anchors, folds, file index. */
-.diff-anchor[data-current="true"], .terminal-changes-split-row[data-current="true"] { box-shadow: inset 3px 0 0 var(--accent); }
+.diff-anchor[data-current="true"], .terminal-changes-split-row[data-current="true"] { box-shadow: inset 0 0 0 1px var(--accent); }
 .diff-fold {
   display: block; width: 100%; padding: 2px var(--space-3); border: 0;
   border-top: 1px solid var(--border-subtle); border-bottom: 1px solid var(--border-subtle);
@@ -4821,7 +4816,6 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
 /* Arrived while the panel was shown, not unfolded yet. */
 .terminal-changes-card.fresh {
   border-color: color-mix(in srgb, var(--accent) 55%, var(--border-subtle));
-  box-shadow: inset 3px 0 0 var(--accent);
 }
 .terminal-changes-new {
   flex: none;
@@ -4890,8 +4884,7 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  box-shadow: inset 3px 0 0 var(--accent);
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
 }
 .terminal-changes-notebox, .terminal-changes-savednote {
   position: sticky;

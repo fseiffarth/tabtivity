@@ -1934,8 +1934,8 @@
    shared-viewer rule exists to stop. (The class is named for the delete confirm
    that came first; the chrome is the family's.)
 
-   Its surface is the app's canonical dialog surface, not a second one: accent
-   top rail, no boxed border, the shared radius and elevation — the same rule
+   Its surface is the app's canonical dialog surface, not a second one: its
+   accent ring, the shared radius and elevation — the same rule
    `.project-dialog`/`.settings-dialog` follow in apps.css. It stays a separate
    selector only because these prompts are short, fixed-size and never scroll,
    so they want none of that rule's overflow/frame machinery. */
@@ -1948,7 +1948,6 @@
   gap: 12px;
   padding: 18px;
   border: 0;
-  border-top: 3px solid transparent;
   border-radius: var(--radius-lg);
   /* Portaled into <body>, which sets no text color (defaults to black); set it
      here so bare descendants (h2 title, the diff <pre>, tables) stay readable in

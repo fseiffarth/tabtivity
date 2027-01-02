@@ -1975,12 +1975,13 @@ select.file-viewer-run-args-input {
   margin-top: 4px;
 }
 
-/* Each deeper level is inset a touch and rail-marked, so the drill reads as a
+/* Each deeper level is inset a touch on a soft panel, so the drill reads as a
    descent even though every level is a full-width grid. */
 .yaml-level + .yaml-level {
   margin-left: 12px;
-  padding-left: 10px;
-  border-left: 2px solid var(--yaml-guide-0, var(--accent));
+  padding: 10px;
+  border-radius: var(--radius);
+  background: var(--bg-subtle);
 }
 
 .yaml-level-grid {
@@ -2112,9 +2113,9 @@ select.file-viewer-run-args-input {
 /* What the cards do NOT show, stated rather than left as a silent difference
    between this view and Source. */
 .bib-cards-note {
+  --tone: var(--warning);
   margin-bottom: 8px;
-  padding: 4px 8px;
-  border-left: 2px solid var(--warning);
+  padding: 6px 10px;
   color: var(--text-muted);
   font-size: 11px;
 }
@@ -2131,16 +2132,15 @@ select.file-viewer-run-args-input {
 
 .bib-card {
   border: 1px solid var(--border-color);
-  border-left: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
   border-radius: var(--radius);
   background: var(--bg-panel);
   overflow: hidden;
 }
 
 /* A duplicate citation key is silently wrong (the bibliography keeps one entry
-   and drops the other), so the card wears the warning colour on its edge. */
+   and drops the other), so the card wears the warning colour on its frame. */
 .bib-card-dup {
-  border-left-color: var(--warning);
+  border-color: var(--warning);
 }
 
 .bib-card-head {
@@ -2577,13 +2577,11 @@ select.file-viewer-run-args-input {
 
 /* The line the caret sits on — a colour cue at the left edge where the numbers
    are, so an ordinary click and a SyncTeX reverse-search jump (Ctrl+Click a PDF
-   → its source) are both easy to spot. An inset left bar rather than a solid
-   fill, so it composes with the search-match backgrounds instead of fighting
-   them. Placed after the breakpoint rules to win over `.is-breakable`'s reset. */
+   → its source) are both easy to spot. A translucent tint, so it composes with
+   the search-match backgrounds instead of fighting them. Placed after the breakpoint rules to win over `.is-breakable`'s reset. */
 .file-viewer-gutter-line.caret {
   color: var(--text-primary);
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  box-shadow: inset 2px 0 0 var(--accent);
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
   border-radius: 2px;
 }
 
@@ -2596,8 +2594,7 @@ select.file-viewer-run-args-input {
   left: 0;
   right: 0;
   pointer-events: none;
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
-  box-shadow: inset 3px 0 0 var(--accent);
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
   will-change: transform;
   animation: file-viewer-pdf-sync-fade 3.2s ease-in forwards;
 }
@@ -2623,8 +2620,7 @@ select.file-viewer-run-args-input {
    the caret/search row, so the structural error does not disappear on focus. */
 .file-viewer-gutter-line.has-unclosed-bracket {
   color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 14%, transparent);
-  box-shadow: inset 2px 0 0 var(--danger);
+  background: color-mix(in srgb, var(--danger) 22%, transparent);
   border-radius: 2px;
   font-weight: 600;
 }
@@ -2972,7 +2968,6 @@ select.file-viewer-run-args-input {
   background: var(--bg-main);
   color: var(--text-primary);
   border: 1px solid var(--border-color);
-  border-left: 3px solid var(--border-color);
   font-size: 11px;
   line-height: 1.45;
   box-shadow: var(--shadow-2);
@@ -2981,9 +2976,9 @@ select.file-viewer-run-args-input {
   transform: none;
   margin-top: 2px;
 }
-.file-viewer-grammar-tip.cat-spelling { border-left-color: var(--danger); }
-.file-viewer-grammar-tip.cat-grammar { border-left-color: var(--accent); }
-.file-viewer-grammar-tip.cat-style { border-left-color: var(--success); }
+.file-viewer-grammar-tip.cat-spelling { border-color: color-mix(in srgb, var(--danger) 55%, var(--border-color)); }
+.file-viewer-grammar-tip.cat-grammar { border-color: color-mix(in srgb, var(--accent) 55%, var(--border-color)); }
+.file-viewer-grammar-tip.cat-style { border-color: color-mix(in srgb, var(--success) 55%, var(--border-color)); }
 .file-viewer-grammar-tip-cat {
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -3069,13 +3064,12 @@ select.file-viewer-run-args-input {
   background: var(--bg-main);
   color: var(--text-primary);
   border: 1px solid var(--border-color);
-  border-left: 3px solid var(--accent);
   font-size: 11px;
   line-height: 1.45;
   box-shadow: var(--shadow-2);
 }
 .file-viewer-tex-preview.is-error {
-  border-left-color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--border-color));
 }
 .file-viewer-tex-preview-busy {
   display: inline-flex;
@@ -3198,7 +3192,6 @@ select.file-viewer-run-args-input {
   background: var(--bg-main);
   color: var(--text-primary);
   border: 1px solid var(--border-color);
-  border-left: 3px solid var(--accent);
   font-size: 11px;
   line-height: 1.45;
   box-shadow: var(--shadow-2);
@@ -3372,8 +3365,7 @@ select.file-viewer-run-args-input {
 /* Changed lines in the middle result: tinted the same blue as the mid ruler
    marks, but brighter and low-opacity so the syntax colors still read through. */
 .file-viewer-compare-hl-line.changed {
-  background: rgba(88, 166, 255, 0.16);
-  box-shadow: inset 2px 0 0 rgba(88, 166, 255, 0.7);
+  background: rgba(88, 166, 255, 0.22);
 }
 .file-viewer-compare-result {
   position: absolute;
@@ -3736,7 +3728,6 @@ select.file-viewer-run-args-input {
   padding: 5px 8px;
   border-radius: var(--radius);
   border: 1px solid color-mix(in srgb, var(--danger) 55%, var(--border-color));
-  border-left: 3px solid var(--danger);
   background: var(--bg-main);
   color: var(--text-primary);
   box-shadow: var(--shadow-2);
@@ -4869,10 +4860,6 @@ select.file-viewer-run-args-input {
 .context-menu.file-viewer-pdf-markup-dock button.file-viewer-pdf-markup-dock-btn:disabled {
   opacity: 0.4;
 }
-.context-menu.file-viewer-pdf-markup-dock button.file-viewer-pdf-markup-dock-btn::after,
-.context-menu.file-viewer-pdf-markup-dock button.file-viewer-pdf-markup-grip::after {
-  display: none;
-}
 .context-menu.file-viewer-pdf-markup-dock button.file-viewer-pdf-markup-dock-btn:hover:not(:disabled) {
   background: var(--bg-hover);
   color: var(--text-primary);
@@ -4940,9 +4927,6 @@ select.file-viewer-run-args-input {
   width: auto;
   min-height: 0;
 }
-.context-menu.file-viewer-pdf-markup-pop button::after {
-  display: none;
-}
 .file-viewer-pdf-markup-pop-head {
   font-weight: 600;
   font-size: var(--text-sm);
@@ -5009,9 +4993,6 @@ select.file-viewer-run-args-input {
   align-items: center;
   width: auto;
   min-height: 0;
-}
-.context-menu.file-viewer-pdf-markup-selbar button::after {
-  display: none;
 }
 /* The read-only page rail while marking. */
 .file-viewer-pdf-markup-pages {
@@ -5627,7 +5608,8 @@ select.file-viewer-run-args-input {
 /* The toolbar button while a deletion is pending, so the armed state is visible
    with the panel closed. */
 .file-viewer-zoom-btn.is-armed {
-  box-shadow: inset 0 -2px 0 var(--warning);
+  border-color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 18%, transparent);
 }
 
 /* ── Remarks (#pdf-notes) ─────────────────────────────────────────────────
@@ -5747,16 +5729,17 @@ select.file-viewer-run-args-input {
   font-size: 11px;
 }
 /* The words a highlight covers, quoted in its card. Document text rather than app
-   chrome — it is the paper's own sentence — so it is set apart with a rule and left
-   in the reading colour rather than dressed as a field. */
+   chrome — it is the paper's own sentence — so it is set apart on a soft panel and
+   left in the reading colour rather than dressed as a field. */
 .file-viewer-pdf-note-quote {
   color: var(--text-muted);
   font-size: 11px;
   font-style: italic;
   max-height: 4.5em;
   overflow: auto;
-  padding-left: 6px;
-  border-left: 2px solid var(--border-color);
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
   overflow-wrap: anywhere;
 }
 
@@ -6543,7 +6526,7 @@ select.file-viewer-run-args-input {
   line-height: 1.4;
   color: var(--warning);
   background: color-mix(in srgb, var(--warning) 12%, transparent);
-  border-bottom: 1px solid var(--warning);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .file-viewer-tex-shell-warning code {
@@ -6571,15 +6554,12 @@ select.file-viewer-run-args-input {
    light-red tint is theme-aware (mixed from --danger), so it stays legible in
    both light and dark themes rather than washing out. */
 .file-viewer-tex-error-card {
+  --tone: var(--danger);
   flex-shrink: 0;
   margin: 8px 10px;
   padding: 10px 12px;
   max-height: 40%;
   overflow: auto;
-  background: color-mix(in srgb, var(--danger) 10%, var(--bg-panel));
-  border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
-  border-left: 3px solid var(--danger);
-  border-radius: var(--radius);
 }
 
 /* Card header: warning glyph + "Compilation failed", with the error count as a
@@ -6723,15 +6703,12 @@ select.file-viewer-run-args-input {
    differs is that the whole card FOLDS — a warning is not a failure and this
    one appears on a successful build, so it opens as one line. */
 .file-viewer-tex-warn-card {
+  --tone: var(--warning);
   flex-shrink: 0;
   margin: 8px 10px;
   padding: 6px 12px;
   max-height: 40%;
   overflow: auto;
-  background: color-mix(in srgb, var(--warning) 8%, var(--bg-panel));
-  border: 1px solid color-mix(in srgb, var(--warning) 40%, transparent);
-  border-left: 3px solid var(--warning);
-  border-radius: var(--radius);
 }
 
 .file-viewer-tex-warn-headrow {
@@ -6969,21 +6946,19 @@ select.file-viewer-run-args-input {
 
 /* h1/h2 lean on the theme's two signature hues (same pairing the settings
    dialog uses for its title vs. section headings) instead of plain
-   --text-primary, so a document's structure reads at a glance; the
-   underlines fade out via the accent color itself rather than a flat
-   --border-color rule, echoing the accent-tinted borders used across the
-   rest of the glass chrome. h3+ stay text-colored (too many accent tiers
+   --text-primary, so a document's structure reads at a glance, over a neutral
+   hairline. h3+ stay text-colored (too many accent tiers
    reads as noise) but pick up a small accent marker instead. */
 .markdown-body h1 {
   font-size: 1.8em;
   color: var(--accent);
-  border-bottom: 2px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  border-bottom: 1px solid var(--border-subtle);
   padding-bottom: 0.3em;
 }
 .markdown-body h2 {
   font-size: 1.45em;
   color: var(--accent-secondary, var(--accent));
-  border-bottom: 1px solid color-mix(in srgb, var(--accent-secondary, var(--accent)) 35%, transparent);
+  border-bottom: 1px solid var(--border-subtle);
   padding-bottom: 0.25em;
 }
 .markdown-body h3 { font-size: 1.2em; }
@@ -7026,10 +7001,6 @@ select.file-viewer-run-args-input {
   padding: 11px 13px;
   overflow-x: auto;
   margin: 0.8em 0;
-  /* A faint top accent rail — enough to tie code blocks into the same
-     accent language as the headings/tables without competing with the
-     syntax-highlighted content inside. */
-  box-shadow: inset 0 2px 0 color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
 /* Language label on fenced code blocks (set from the info string). */
@@ -7065,11 +7036,10 @@ select.file-viewer-run-args-input {
 
 .markdown-body blockquote {
   margin: 0.8em 0;
-  padding: 0.35em 0.95em;
-  border-left: 3px solid var(--accent, var(--border-color));
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-  background: color-mix(in srgb, var(--accent) 6%, transparent);
-  color: var(--text-muted);
+  padding: 0.6em 0.95em;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
 }
 
 .markdown-body blockquote > :first-child { margin-top: 0; }
@@ -7181,7 +7151,7 @@ select.file-viewer-run-args-input {
   color: var(--text-primary);
   font-weight: 650;
   text-align: left;
-  border-bottom: 2px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  border-bottom: 1px solid var(--border-color);
 }
 
 .markdown-body tbody tr:nth-child(even) {
@@ -7193,33 +7163,26 @@ select.file-viewer-run-args-input {
 }
 
 /* GitHub alert callouts (> [!NOTE] / [!TIP] / [!IMPORTANT] / [!WARNING] / [!CAUTION]).
-   Theme-safe: a coloured left rail + tinted title, neutral background, so no
-   color-mix is needed (avoids the WebKitGTK color-mix caveat). */
+   The tone recipe (apps.css) under a title in the tone's ink. */
 .markdown-body .md-alert {
+  --tone: var(--text-muted);
   margin: 0.9em 0;
-  padding: 0.5em 0.95em;
-  border-left: 4px solid var(--border-color);
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-  background: var(--bg-input);
+  padding: 0.6em 0.95em;
 }
 .markdown-body .md-alert > :first-child { margin-top: 0; }
 .markdown-body .md-alert > :last-child { margin-bottom: 0; }
 .markdown-body .md-alert-title {
+  color: color-mix(in oklab, var(--tone) 60%, var(--text-primary));
   font-weight: 650;
   margin: 0 0 0.25em;
   font-size: 0.92em;
 }
 
-.markdown-body .md-alert-note     { border-left-color: var(--accent); }
-.markdown-body .md-alert-note .md-alert-title { color: var(--accent); }
-.markdown-body .md-alert-tip      { border-left-color: var(--success); }
-.markdown-body .md-alert-tip .md-alert-title { color: var(--success); }
-.markdown-body .md-alert-important { border-left-color: var(--accent-secondary); }
-.markdown-body .md-alert-important .md-alert-title { color: var(--accent-secondary); }
-.markdown-body .md-alert-warning  { border-left-color: var(--warning); }
-.markdown-body .md-alert-warning .md-alert-title { color: var(--warning); }
-.markdown-body .md-alert-caution  { border-left-color: var(--danger); }
-.markdown-body .md-alert-caution .md-alert-title { color: var(--danger); }
+.markdown-body .md-alert-note     { --tone: var(--accent); }
+.markdown-body .md-alert-tip      { --tone: var(--success); }
+.markdown-body .md-alert-important { --tone: var(--accent-secondary, var(--accent)); }
+.markdown-body .md-alert-warning  { --tone: var(--warning); }
+.markdown-body .md-alert-caution  { --tone: var(--danger); }
 
 /* ── The fullscreen PDF present window (`pdf/present.ts`) ──────────────────
    Its own OS window, so this is the WHOLE page: a black ground with one sheet
@@ -7667,14 +7630,8 @@ select.file-viewer-run-args-input {
    emphasis and identity, cyan for list markers. */
 
 /* Rendered markdown (also the notebook's markdown cells). */
-:is([data-theme="dark"], [data-theme="light"]) .markdown-body h1 {
-  color: var(--doc-blue);
-  border-bottom-color: color-mix(in srgb, var(--doc-blue) 40%, transparent);
-}
-:is([data-theme="dark"], [data-theme="light"]) .markdown-body h2 {
-  color: var(--doc-purple);
-  border-bottom-color: color-mix(in srgb, var(--doc-purple) 35%, transparent);
-}
+:is([data-theme="dark"], [data-theme="light"]) .markdown-body h1 { color: var(--doc-blue); }
+:is([data-theme="dark"], [data-theme="light"]) .markdown-body h2 { color: var(--doc-purple); }
 :is([data-theme="dark"], [data-theme="light"]) .markdown-body h3 { color: var(--doc-green); }
 :is([data-theme="dark"], [data-theme="light"]) .markdown-body h3::before { background: var(--doc-green); }
 :is([data-theme="dark"], [data-theme="light"]) .markdown-body h4 { color: var(--doc-yellow); }
@@ -7688,15 +7645,8 @@ select.file-viewer-run-args-input {
   color: var(--doc-green);
   background: color-mix(in srgb, var(--doc-green) 10%, var(--bg-input));
 }
-/* Fenced blocks keep their .tok-* colours; only the frame takes a hue. */
+/* Fenced blocks keep their .tok-* colours. */
 :is([data-theme="dark"], [data-theme="light"]) .markdown-body pre code { color: var(--text-primary); background: none; }
-:is([data-theme="dark"], [data-theme="light"]) .markdown-body pre {
-  box-shadow: inset 0 2px 0 color-mix(in srgb, var(--doc-blue) 45%, transparent);
-}
-:is([data-theme="dark"], [data-theme="light"]) .markdown-body blockquote {
-  border-left-color: var(--doc-purple);
-  background: color-mix(in srgb, var(--doc-purple) 7%, transparent);
-}
 :is([data-theme="dark"], [data-theme="light"]) .markdown-body li::marker { color: var(--doc-cyan); }
 :is([data-theme="dark"], [data-theme="light"]) .markdown-body li.task-item > input[type="checkbox"] {
   accent-color: var(--doc-green);
@@ -7717,15 +7667,12 @@ select.file-viewer-run-args-input {
 :is([data-theme="dark"], [data-theme="light"]) .markdown-body thead th {
   color: var(--doc-blue);
   background: color-mix(in srgb, var(--doc-blue) 12%, var(--bg-secondary));
-  border-bottom-color: color-mix(in srgb, var(--doc-blue) 40%, transparent);
 }
 :is([data-theme="dark"], [data-theme="light"]) .markdown-body tbody tr:hover {
   background: color-mix(in srgb, var(--doc-blue) 8%, transparent);
 }
-:is([data-theme="dark"], [data-theme="light"]) .markdown-body .md-alert-note { border-left-color: var(--doc-blue); }
-:is([data-theme="dark"], [data-theme="light"]) .markdown-body .md-alert-note .md-alert-title { color: var(--doc-blue); }
-:is([data-theme="dark"], [data-theme="light"]) .markdown-body .md-alert-important { border-left-color: var(--doc-purple); }
-:is([data-theme="dark"], [data-theme="light"]) .markdown-body .md-alert-important .md-alert-title { color: var(--doc-purple); }
+:is([data-theme="dark"], [data-theme="light"]) .markdown-body .md-alert-note { --tone: var(--doc-blue); }
+:is([data-theme="dark"], [data-theme="light"]) .markdown-body .md-alert-important { --tone: var(--doc-purple); }
 
 /* File links in the source editor's link layer. */
 :is([data-theme="dark"], [data-theme="light"]) .file-viewer-link-layer .file-link {
@@ -7756,10 +7703,6 @@ select.file-viewer-run-args-input {
 /* BibTeX cards: the entry type a flag (purple), the citation key the
    identity (yellow), field names keys (blue). A duplicate's warning rail
    still wins — .bib-card-dup is restated so this block cannot outrank it. */
-:is([data-theme="dark"], [data-theme="light"]) .bib-card {
-  border-left-color: color-mix(in srgb, var(--doc-blue) 60%, transparent);
-}
-:is([data-theme="dark"], [data-theme="light"]) .bib-card.bib-card-dup { border-left-color: var(--warning); }
 :is([data-theme="dark"], [data-theme="light"]) .bib-card-type,
 :is([data-theme="dark"], [data-theme="light"]) .bib-card-type-static { color: var(--doc-purple); }
 :is([data-theme="dark"], [data-theme="light"]) .bib-card-key { color: var(--doc-yellow); }

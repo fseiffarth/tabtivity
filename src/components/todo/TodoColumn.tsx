@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 import type { CalendarTask, TaskColumn } from "../../types";
 import { useT } from "../../lib/i18n";
@@ -133,6 +133,8 @@ export function TodoColumn({
     ? t("todoBoard.wipLimit", { count: cardCount, limit: column.limit })
     : t("todoBoard.cardCount", { count: cardCount });
 
+  const colorStyle = column.color ? ({ "--column-color": column.color } as CSSProperties) : undefined;
+
   if (collapsed) {
     return (
       <section
@@ -140,7 +142,7 @@ export function TodoColumn({
           "todo-column todo-column-collapsed" + (dropTarget ? " todo-column-drop" : "")
         }
         data-column-id={column.id}
-        style={{ borderTopColor: column.color || undefined }}
+        style={colorStyle}
       >
         <button
           type="button"
@@ -170,7 +172,7 @@ export function TodoColumn({
       className={"todo-column" + (dropTarget ? " todo-column-drop" : "")}
       data-column-id={column.id}
     >
-      <header className="todo-column-head" style={{ borderTopColor: column.color || undefined }}>
+      <header className="todo-column-head" style={colorStyle}>
         <button
           type="button"
           className="todo-column-btn todo-column-collapse"
