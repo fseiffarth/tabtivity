@@ -13,7 +13,7 @@ import type { DockAgent } from "../../lib/agents/subagentDock";
 const agent = (key: string, over: Partial<DockAgent> = {}): DockAgent => ({ key, token: key, task: `task ${key}`, role: "codex", atWork: true, helper: true, ...over });
 
 function dock(agents: DockAgent[]) {
-  return render(<ReaderSubagentDock agents={agents} earlier={0} active listOpen onListOpen={() => {}} listId="list" onPick={() => {}} onEarlier={() => {}} />);
+  return render(<ReaderSubagentDock agents={agents} active listOpen onListOpen={() => {}} listId="list" onPick={() => {}} />);
 }
 
 describe("the Subagents list", () => {

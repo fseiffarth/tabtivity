@@ -280,14 +280,32 @@ describe("the agent pane's Reader", () => {
     expect(host.querySelector(".terminal-reader-pinned-prompt-text")?.textContent).toBe("plan the release");
   });
 
-  it("counts the subagents of earlier turns only when those turns hold one", async () => {
+  it("lists the finished subagents of turns not read in under the done pill", async () => {
+    const agentsBefore = ["Map it", "Test it"].map((text, index) => ({ kind: "agent", text, subagent: `00000000000000f${index}`, finished: true }));
     invoke.mockImplementation((command: string) =>
-      Promise.resolve(command === "agent_tab_transcript" ? { ...transcript, agentsEarlier: 2 } : []));
+      Promise.resolve(command === "agent_tab_transcript" ? { ...transcript, truncated: true, agentsBefore } : []));
     reader(host);
-    // Folded into the dock's done pill, which reads them in from its list.
     const done = await screen.findByRole("button", { name: /2 done/ });
     fireEvent.click(done);
-    expect(within(document.getElementById(done.getAttribute("aria-controls")!)!).getByRole("button", { name: "Find subagents in earlier turns" })).toBeTruthy();
+    const list = within(document.getElementById(done.getAttribute("aria-controls")!)!);
+    expect(list.getByRole("button", { name: /Map it/ })).toBeTruthy();
+    expect(list.getByRole("button", { name: /Test it/ })).toBeTruthy();
+  });
+
+  it("keeps a pill for a subagent still at work that only turns not read in sent off", async () => {
+    invoke.mockImplementation((command: string) =>
+      Promise.resolve(command === "agent_tab_transcript"
+        ? { ...transcript, truncated: true, agentsBefore: [{ kind: "agent", text: "Long review", role: "Explore", subagent: "00000000000000e5", running: true, background: true }] }
+        : []));
+    reader(host);
+    const dock = await waitFor(() => {
+      const found = host.querySelector<HTMLElement>(".terminal-reader-agent-dock-slot");
+      expect(found?.textContent).toContain("Long review");
+      return found!;
+    });
+    expect(within(dock).queryByRole("button", { name: /done/ })).toBeNull();
+    // The dock only: the chat has no turn of it.
+    expect([...host.querySelectorAll(".terminal-reader-turn")].some((turn) => turn.textContent?.includes("Long review"))).toBe(false);
   });
 
   it("sends a prompt through the prompt box's path and shows it as sending", async () => {

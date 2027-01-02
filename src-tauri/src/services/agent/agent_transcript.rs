@@ -661,8 +661,8 @@ fn read_transcript_in(
     let waiting_tools = shell_calls.tools.clone();
     let shells_run = std::mem::take(&mut shell_calls.ran);
     let shells = running_shells(path, &current, shell_calls);
-    // Every subagent the session spawned, as tokens, for `agents_earlier`.
-    let mut spawned_tokens: Vec<String> = Vec::new();
+    // The subagents that the turns left out spawned.
+    let mut agents_before: Vec<TranscriptEntry> = Vec::new();
     match spawns {
         Spawns::None => {}
         Spawns::Claude(folder) => {
@@ -679,10 +679,8 @@ fn read_transcript_in(
                         entries[index].cwd = spawn.worktree.clone();
                     }
                 }
-                // A subagent's own spawns answer to a call in its file, never
-                // this one's: no read of the session lists them.
-                if !sidechain {
-                    spawned_tokens = spawned.values().filter(|spawn| !spawn.nested).map(|spawn| subagent_token(&spawn.id)).collect();
+                if truncated && !sidechain {
+                    agents_before = claude_spawned_before(path, &mut file, meta.len(), &lines, folder, &spawned);
                 }
             }
         }
@@ -693,26 +691,25 @@ fn read_transcript_in(
                 .find(|children| !children.is_empty())
                 .unwrap_or_default();
             let placed: Vec<TranscriptEntry> = children.iter().filter_map(codex_agent_entry).collect();
-            spawned_tokens = placed.iter().filter_map(|entry| entry.subagent.clone()).collect();
-            insert_by_time(&mut entries, placed, truncated);
+            agents_before = insert_by_time(&mut entries, placed, truncated);
         }
     }
-    let running_agents = running_agents(&entries);
-    let running_cwds = running_cwds(&entries);
+    let running_agents = running_agents(&agents_before) + running_agents(&entries);
+    let running_cwds = [running_cwds(&agents_before), running_cwds(&entries)].concat();
     let cwd = newest_cwd(&text, kind, sidechain);
     let mut cut_prompt = None;
     // Tool calls and reasoning ride along: `limit` counts the conversation.
     let drop = steps::conversation_cut(&entries, limit);
     if drop > 0 {
         cut_prompt = prompt_cut_off(&entries, drop);
-        entries.drain(..drop);
+        cut_front(&mut entries, drop, &mut agents_before);
         truncated = true;
     }
     if steps {
         steps::bound_steps(&mut entries);
         steps::relativize(&mut entries, cwd.as_deref());
     }
-    let agents_earlier = if truncated { agents_unlisted(&entries, &spawned_tokens) } else { 0 };
+    bound_agents_before(&mut agents_before);
     Some(AgentTranscript {
         available: true,
         reason: None,
@@ -720,7 +717,7 @@ fn read_transcript_in(
         unchanged: false,
         entries,
         truncated,
-        agents_earlier,
+        agents_before,
         cut_prompt,
         running_agents,
         usage,

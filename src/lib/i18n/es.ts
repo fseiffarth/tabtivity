@@ -1478,7 +1478,6 @@ export const dict: Dict = {
   "mobile.sentIndex.changedHint": "Archivos del proyecto que escribió o editó",
   "mobile.sentIndex.namedHint": "Archivos del proyecto a los que remiten sus respuestas",
   "mobile.sentIndex.moreInDiffs": "Los archivos borrados, otros worktrees, los cambios antiguos y los archivos que otra cosa cambió durante un comando están en Diffs.",
-  "mobile.subagent.earlier": "Buscar subagentes en mensajes anteriores",
   "mobile.outbox.count": "{count} archivos en la bandeja de salida del proyecto",
   "mobile.outbox.tabCount": "{count} archivos enviados desde esta pestaña",
   "mobile.outbox.tabCountOne": "1 archivo enviado desde esta pestaña",

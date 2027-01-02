@@ -22,15 +22,13 @@ import { ChevronLeftIcon } from "../common/icons/Icon";
  * from one clock, ticking only while the pane is shown and a pill shows one.
  * Draws nothing when it has nothing to say.
  */
-export function ReaderSubagentDock({ working, agents, phases = false, earlier, active, listOpen, onListOpen, listId, onPick, onEarlier, main }: {
+export function ReaderSubagentDock({ working, agents, phases = false, active, listOpen, onListOpen, listId, onPick, main }: {
   /** The working row, drawn first (its classes set by the caller). */
   working?: ReactNode;
   /** The level's subagents; null: no pills at all (an earlier chat browsed). */
   agents: readonly DockAgent[] | null;
   /** Label a workflow run's phases. */
   phases?: boolean;
-  /** Subagents only earlier turns hold: counted as done, read in from the list. */
-  earlier: number;
   /** The pane is shown with the Chat on it: the clock may tick, keys are heard. */
   active: boolean;
   listOpen: boolean;
@@ -38,13 +36,12 @@ export function ReaderSubagentDock({ working, agents, phases = false, earlier, a
   listId: string;
   /** A pill or a list row was picked. */
   onPick: (agent: DockAgent, fromList: boolean) => void;
-  onEarlier: () => void;
   /** With a subagent open: the Main pill — its short name, its full "Back to …". */
   main?: { label: string; title: string; onUp: () => void };
 }) {
   const t = useT();
   const navRef = useRef<HTMLElement>(null);
-  const model = agents ? dockModel(agents, { phases, earlier }) : null;
+  const model = agents ? dockModel(agents, { phases }) : null;
   const nav = !!model && (!!main || model.pills.length > 0 || model.done > 0);
   // Not while hidden: the top bar's list (over Diffs or Data) shares its id.
   const listShown = nav && active && listOpen && (model.done > 0 || model.more > 0);
@@ -218,11 +215,6 @@ export function ReaderSubagentDock({ working, agents, phases = false, earlier, a
                       </section>
                     );
                   })}
-                  {earlier > 0 && (
-                    <button type="button" className="terminal-reader-subagent-earlier" onClick={onEarlier}>
-                      {t("mobile.subagent.earlier")}
-                    </button>
-                  )}
                 </div>
               )}
             </div>

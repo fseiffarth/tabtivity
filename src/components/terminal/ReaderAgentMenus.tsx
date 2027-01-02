@@ -9,13 +9,11 @@ import type { UntestedId } from "../../lib/untested";
 import type { SubagentPick } from "./ReaderTurn";
 
 /** The top bar's Subagents and Workspaces lists, over Diffs or Data. */
-export function ReaderAgentMenus({ navigationSlot, available, sessionAgents, agentsEarlier, live, subagentLabel, subagentListOpen, setSubagentListOpen, subagentListId, workflowListOpen, setWorkflowListOpen, workflowListId, openAgent, showEarlier, onShowChat }: {
+export function ReaderAgentMenus({ navigationSlot, available, sessionAgents, live, subagentLabel, subagentListOpen, setSubagentListOpen, subagentListId, workflowListOpen, setWorkflowListOpen, workflowListId, openAgent, onShowChat }: {
   navigationSlot: HTMLElement;
   /** The session's transcript has been read. */
   available: boolean;
   sessionAgents: readonly TranscriptEntry[];
-  /** The subagents only earlier turns hold. */
-  agentsEarlier: number;
   live: ReaderLive;
   subagentLabel: string;
   subagentListOpen: boolean;
@@ -25,20 +23,16 @@ export function ReaderAgentMenus({ navigationSlot, available, sessionAgents, age
   setWorkflowListOpen: Dispatch<SetStateAction<boolean>>;
   workflowListId: string;
   openAgent: (turn: SubagentPick, fromList?: boolean) => void;
-  showEarlier: () => void;
   onShowChat?: () => void;
 }) {
   const t = useT();
-  const moreEarlier = agentsEarlier > 0;
   /** A list of the session's `agent` entries under a toggle, the ones at work
    * grouped above the finished ones: in the top bar over Diffs or Data,
    * Subagents and Workspaces (Claude `Workflow` runs, the orchestrations) side
    * by side (over Chat the dock stands for them). A pick opens it in the chat
    * and brings the chat back. */
-  const agentMenu = ({ list, earlier, label, region, untestedId, open, setOpen, listId }: {
+  const agentMenu = ({ list, label, region, untestedId, open, setOpen, listId }: {
     list: readonly TranscriptEntry[];
-    /** Agents only earlier turns hold: counted, and read in by the last row. */
-    earlier: number;
     label: string;
     region: string;
     untestedId: UntestedId;
@@ -96,11 +90,6 @@ export function ReaderAgentMenus({ navigationSlot, available, sessionAgents, age
               </section>
             );
           })}
-          {earlier > 0 && (
-            <button type="button" className="terminal-reader-subagent-earlier" onClick={showEarlier}>
-              {t("mobile.subagent.earlier")}
-            </button>
-          )}
         </div>
       )}
     </nav>
@@ -108,13 +97,13 @@ export function ReaderAgentMenus({ navigationSlot, available, sessionAgents, age
   /** In the top bar the orchestrations have their own Workspaces list. */
   const plainAgents = navigationSlot ? sessionAgents.filter((entry) => !entry.workflow) : sessionAgents;
   const workflowRuns = navigationSlot ? sessionAgents.filter((entry) => entry.workflow) : [];
-  const subagentsMenu = available && (plainAgents.length > 0 || moreEarlier) ? agentMenu({
-    list: plainAgents, earlier: agentsEarlier,
-    label: t("mobile.subagent.index", { count: plainAgents.length + agentsEarlier }), region: t("mobile.subagent.indexRegion"),
+  const subagentsMenu = available && plainAgents.length > 0 ? agentMenu({
+    list: plainAgents,
+    label: t("mobile.subagent.index", { count: plainAgents.length }), region: t("mobile.subagent.indexRegion"),
     untestedId: "terminal.reader.subagents", open: subagentListOpen, setOpen: setSubagentListOpen, listId: subagentListId,
   }) : null;
   const workspacesMenu = available && workflowRuns.length > 0 ? agentMenu({
-    list: workflowRuns, earlier: 0,
+    list: workflowRuns,
     label: t("terminal.reader.workspaces", { count: workflowRuns.length }), region: t("terminal.reader.workspacesRegion"),
     untestedId: "terminal.reader.topbar", open: workflowListOpen, setOpen: setWorkflowListOpen, listId: workflowListId,
   }) : null;

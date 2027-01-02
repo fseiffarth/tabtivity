@@ -396,27 +396,30 @@ describe(`${BRAND.display} Mobile Reader opens the subagents an agent spawned`, 
     expect(running.compareDocumentPosition(finished) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("can fetch older turns from the list when the visible tail has no subagents", async () => {
+  it("lists the subagents only turns not read in sent off, and opens one", async () => {
+    const earlier = { kind: "agent", text: "Long review", role: "general-purpose", subagent: "00000000000000e5", running: true, background: true };
     const fetch = vi.fn((url: string) => {
       if (url.endsWith("/outbox")) return Promise.resolve(jsonResponse(200, { files: [] }));
+      if (url.includes("subagent=00000000000000e5")) {
+        return Promise.resolve(jsonResponse(200, { transcript: { available: true, version: "e:1", truncated: false, entries: [{ kind: "answer", text: "Reviewing on." }] } }));
+      }
       if (url.includes("/transcript")) {
-        const expanded = new URL(url, "http://phone").searchParams.get("limit") === "240";
-        return Promise.resolve(jsonResponse(200, { transcript: {
-          available: true, version: expanded ? "older:2" : "older:1", truncated: !expanded, agentsEarlier: expanded ? 0 : MAIN.entries.filter((entry) => entry.kind === "agent").length,
-          entries: expanded ? MAIN.entries : MAIN.entries.filter((entry) => entry.kind !== "agent"),
-        } }));
+        return Promise.resolve(jsonResponse(200, { transcript: { ...MAIN, truncated: true, agentsBefore: [{ ...earlier, text: "Old scout", subagent: "00000000000000e6", running: undefined, finished: true }, earlier] } }));
       }
       return Promise.resolve(jsonResponse(404, { error: "not_found" }));
     });
     vi.stubGlobal("fetch", fetch);
     render(<Terminal tab={TAB} back={() => {}} />);
     await settle();
+    // No turn of the chat: only the list has it, counted beside the rest.
+    expect(within(screen.getByTestId("session-transcript")).queryByText("Long review")).toBeNull();
     const index = screen.getByRole("navigation", { name: "Subagents in this conversation" });
-    fireEvent.click(within(index).getByRole("button", { name: /^Subagents \(3\)/ }));
-    fireEvent.click(within(index).getByRole("button", { name: "Find subagents in earlier turns" }));
+    fireEvent.click(within(index).getByRole("button", { name: /^Subagents \(5\)/ }));
+    within(within(index).getByRole("region", { name: "Finished (4)" })).getByRole("button", { name: "general-purpose · Old scout" });
+    const running = within(index).getByRole("region", { name: "Running (1)" });
+    fireEvent.click(within(running).getByRole("button", { name: "general-purpose · Long review" }));
     await settle();
-    within(index).getByRole("button", { name: "Explore · Map the backend" });
-    expect(fetch.mock.calls.some(([url]) => String(url).includes("limit=240"))).toBe(true);
+    within(screen.getByTestId("subagent-transcript")).getByText("Reviewing on.");
   });
 
   it("shows earlier turns of a session whose file has not moved", async () => {

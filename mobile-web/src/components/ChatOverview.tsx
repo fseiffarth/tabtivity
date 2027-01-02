@@ -39,19 +39,16 @@ const NO_SHELLS: readonly RunningShell[] = [];
  * overview; the library and the viewer stand under it (the stylesheet places
  * them in the pane's column), mounted where they always are.
  */
-export function ChatOverview({ mode, onBack, tabId, project, agents, earlierAgents, agentsEarlier, busy, onOpenAgent, onEarlier, queued, queueOpen, onQueue, files, filesMore, onOpenFile, onRemoveFile, sent, sentScope, onOpenSent, onSentDetails, onGallery, links, onOpenLink, shells = NO_SHELLS, onLibrary }: {
+export function ChatOverview({ mode, onBack, tabId, project, agents, busy, onOpenAgent, queued, queueOpen, onQueue, files, filesMore, onOpenFile, onRemoveFile, sent, sentScope, onOpenSent, onSentDetails, onGallery, links, onOpenLink, shells = NO_SHELLS, onLibrary }: {
   mode: OverviewMode;
   onBack: () => void;
   tabId: string;
   project?: string;
-  /** The session's subagents, oldest first, and how many earlier turns hold. */
+  /** The session's subagents, oldest first. */
   agents: readonly TranscriptEntry[];
-  earlierAgents: number;
   /** Earlier turns may hold more subagents than are read: Find them. */
-  agentsEarlier: boolean;
   busy: boolean;
   onOpenAgent: (entry: TranscriptEntry) => void;
-  onEarlier: () => void;
   /** Prompts queued behind the turn; the row opens the queue's sheet. */
   queued: number;
   queueOpen: boolean;
@@ -92,16 +89,14 @@ export function ChatOverview({ mode, onBack, tabId, project, agents, earlierAgen
     </aside>;
   }
 
-  const agentsShown = agents.length > 0 || agentsEarlier;
   const libraryButton = onLibrary && <button type="button" className="chat-overview-action" onClick={onLibrary}>{t("mobile.chatOverview.projectFiles")}</button>;
   const section = (key: string, title: string, body: ReactNode, action?: ReactNode) => <section key={key} className="chat-overview-section" aria-label={title}>
     <div className="chat-overview-section-head"><h3>{title}</h3>{action}</div>
     {body}
   </section>;
   const sections = [
-    agentsShown && section("agents", t("mobile.subagent.index", { count: agents.length + earlierAgents }), <div className="subagent-index-list">
+    agents.length > 0 && section("agents", t("mobile.subagent.index", { count: agents.length }), <div className="subagent-index-list">
       <SubagentIndexGroups agents={agents} busy={busy} onOpen={onOpenAgent} finishedCap={FINISHED_SHOWN} />
-      {agentsEarlier && <button type="button" className="subagent-index-earlier" onClick={onEarlier}>{t("mobile.subagent.earlier")}</button>}
     </div>),
     queued > 0 && section("queue", t("mobile.queue.title"), <ul className="chat-link-index-list">
       <li><button type="button" onClick={onQueue} aria-haspopup="dialog" aria-expanded={queueOpen} aria-label={t("mobile.queue.count", { count: queued })}>

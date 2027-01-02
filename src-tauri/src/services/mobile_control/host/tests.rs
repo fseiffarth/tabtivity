@@ -1027,6 +1027,22 @@ async fn a_phone_transcript_masks_the_running_shells_command_lines() {
     }
 }
 
+/// A subagent of a turn left out crosses as the listed ones do:
+/// without the folder it works in.
+#[tokio::test]
+async fn a_phone_transcript_keeps_an_earlier_subagents_folder_back() {
+    use crate::services::agent_transcript::{AgentTranscript, TranscriptEntry};
+    let host = Fixture::with_project();
+    let (cookie, device) = host.pair_device(&signing_key(53)).await;
+    let (_, tab_id) = project_and_tab(&host, &cookie).await;
+    let root = host.root.to_string_lossy().into_owned();
+    let agent = |text: &str| TranscriptEntry { kind: "agent".into(), text: text.into(), running: true, cwd: Some(root.clone()), ..Default::default() };
+    let transcript = AgentTranscript { entries: vec![agent("now")], agents_before: vec![agent("before")], ..Default::default() };
+    let wire = phone_transcript(&host.state, &Phone(device), &tab_id, transcript).await;
+    assert_eq!(wire["agentsBefore"][0]["text"], "before", "{wire}");
+    assert!(wire["entries"][0].get("cwd").is_none() && wire["agentsBefore"][0].get("cwd").is_none(), "{wire}");
+}
+
 /// A local-model turn's tool calls (`step` entries) cross masked like the
 /// shells: the subject by its tool (a path relative or cut to its leaf, an
 /// address to its host), and a shell's command line and every detail line by
@@ -1243,7 +1259,7 @@ async fn the_window_route_drops_a_waiting_question_unless_the_turn_says_decision
                 version: Some("v1".into()),
                 ..Default::default()
             };
-            admin::write_frame(&mut stream, &DesktopResponse::AgentTranscript { transcript }).await.expect("answer");
+            admin::write_frame(&mut stream, &DesktopResponse::AgentTranscript { transcript: Box::new(transcript) }).await.expect("answer");
         }
     });
     let live = host.state.config.state_dir.join("live_sessions");

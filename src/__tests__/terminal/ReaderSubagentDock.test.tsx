@@ -11,7 +11,7 @@ function Dock({ agents, active = true, onPick = () => {}, main }: {
   main?: { label: string; title: string; onUp: () => void };
 }) {
   const [open, setOpen] = useState(false);
-  return <ReaderSubagentDock agents={agents} earlier={0} active={active} listOpen={open} onListOpen={setOpen} listId="dock-list" onPick={onPick} onEarlier={() => {}} main={main} />;
+  return <ReaderSubagentDock agents={agents} active={active} listOpen={open} onListOpen={setOpen} listId="dock-list" onPick={onPick} main={main} />;
 }
 
 afterEach(() => vi.useRealTimers());

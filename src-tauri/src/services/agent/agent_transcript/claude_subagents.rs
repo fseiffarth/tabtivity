@@ -104,8 +104,6 @@ pub(super) fn workflow_transcript(run: &Path, version: Option<&str>, limit: usiz
 pub(super) struct ClaudeSpawn {
     pub(super) id: String,
     pub(super) worktree: Option<String>,
-    /// Spawned by another subagent (`parentAgentId`), not the session.
-    pub(super) nested: bool,
 }
 
 /// The subagents in a Claude session's `folder`, by the tool call that
@@ -130,8 +128,7 @@ pub(super) fn claude_spawned(folder: &Path) -> std::collections::HashMap<String,
         };
         let text = |key: &str| meta.get(key).and_then(Value::as_str).filter(|value| !value.is_empty()).map(str::to_string);
         if let Some(call) = text("toolUseId") {
-            let nested = text("parentAgentId").is_some() || meta.get("spawnDepth").and_then(Value::as_u64).is_some_and(|depth| depth > 1);
-            spawned.insert(call, ClaudeSpawn { id: id.to_string(), worktree: text("worktreePath"), nested });
+            spawned.insert(call, ClaudeSpawn { id: id.to_string(), worktree: text("worktreePath") });
         }
     }
     spawned

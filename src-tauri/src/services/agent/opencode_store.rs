@@ -51,7 +51,7 @@ use serde_json::Value;
 use crate::services::agent_chats::FolderChat;
 use crate::services::agent_changes::{opencode_v2_tool_changes, AgentChanges};
 use crate::services::agent_transcript::{
-    agent_entry, agents_unlisted, insert_by_time, prompt_cut_off, running_agents, subagent_token, transcript_entry, AgentTranscript, StepFacts, TranscriptEntry, MAX_SUBAGENT_DEPTH,
+    agent_entry, bound_agents_before, cut_front, insert_by_time, prompt_cut_off, running_agents, subagent_token, transcript_entry, AgentTranscript, StepFacts, TranscriptEntry, MAX_SUBAGENT_DEPTH,
 };
 use crate::services::prompt_blame::epoch_ms_to_iso;
 
@@ -223,17 +223,16 @@ pub fn session_transcript_with(
     }
     let (mut entries, mut truncated) = read_entries(&conn, &session, directory, thinking)?;
     let children = children(&conn, &session);
-    let spawned: Vec<String> = children.iter().filter_map(|entry| entry.subagent.clone()).collect();
-    insert_by_time(&mut entries, children, truncated);
-    let running_agents = running_agents(&entries);
+    let mut agents_before = insert_by_time(&mut entries, children, truncated);
+    let running_agents = running_agents(&agents_before) + running_agents(&entries);
     let mut cut_prompt = None;
     if entries.len() > limit {
         let drop = entries.len() - limit;
         cut_prompt = prompt_cut_off(&entries, drop);
-        entries.drain(..drop);
+        cut_front(&mut entries, drop, &mut agents_before);
         truncated = true;
     }
-    let agents_earlier = if truncated { agents_unlisted(&entries, &spawned) } else { 0 };
+    bound_agents_before(&mut agents_before);
     Some(AgentTranscript {
         available: true,
         reason: None,
@@ -241,7 +240,7 @@ pub fn session_transcript_with(
         unchanged: false,
         entries,
         truncated,
-        agents_earlier,
+        agents_before,
         cut_prompt,
         running_agents,
         usage: None,

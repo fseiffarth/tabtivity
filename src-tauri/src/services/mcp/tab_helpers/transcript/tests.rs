@@ -101,18 +101,24 @@ fn a_changed_helper_state_is_never_answered_unchanged() {
 }
 
 #[test]
-fn an_older_helper_of_a_cut_reading_is_counted_not_listed() {
+fn an_older_helper_of_a_cut_reading_is_listed_apart() {
     let _s = serial();
     let st = tempfile::tempdir().unwrap();
     let t0 = now();
-    ask(st.path(), "p", "tab-a", PARENT_UID, "codex", t0);
-    let known = known(st.path(), Some("p"), PARENT_UID, Source::Window);
-    let mut cut = parent_read(&[("answer", t0 as i64 + 1_000)]);
-    cut.truncated = true;
-    let read = known.apply(cut);
-    assert_eq!(read.entries.iter().filter(|e| e.kind == "agent").count(), 0);
-    assert_eq!(read.agents_earlier, 1);
-    assert_eq!(read.running_agents, 1, "it is still at work");
+    let id = ask(st.path(), "p", "tab-a", PARENT_UID, "codex", t0);
+    let read = || {
+        let mut cut = parent_read(&[("answer", t0 as i64 + 1_000)]);
+        cut.truncated = true;
+        known(st.path(), Some("p"), PARENT_UID, Source::Window).apply(cut)
+    };
+    let live = read();
+    assert_eq!(live.entries.iter().filter(|e| e.kind == "agent").count(), 0);
+    assert_eq!(live.agents_before.iter().map(|e| (e.running, e.finished)).collect::<Vec<_>>(), vec![(true, false)]);
+    assert_eq!(live.running_agents, 1, "it is still at work");
+    tab_helpers::end(st.path(), &id, now()).unwrap();
+    let over = read();
+    assert_eq!(over.agents_before.iter().map(|e| (e.running, e.finished)).collect::<Vec<_>>(), vec![(false, true)]);
+    assert_eq!(over.running_agents, 0);
     tab_helpers::forget_state(st.path());
 }
 

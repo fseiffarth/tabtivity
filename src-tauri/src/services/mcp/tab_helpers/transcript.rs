@@ -141,8 +141,8 @@ impl Known {
     }
 
     /// `read` (the tab's own conversation) with its helpers: one `agent` entry
-    /// each in time order (one older than a cut-off reading counts in
-    /// `agents_earlier` instead), the running ones in `running_agents`, the
+    /// each in time order (one older than a cut-off reading goes to
+    /// `agents_before`), the running ones in `running_agents`, the
     /// helpers' digest in `version`, and no filesystem watch while one runs (the
     /// Reader's own clock rereads it, since a helper's state is no file).
     pub fn apply(&self, mut read: AgentTranscript) -> AgentTranscript {
@@ -162,7 +162,7 @@ impl Known {
         for (h, live) in items {
             let when = i64::try_from(h.requested_at).unwrap_or(0);
             if live_cut(read.truncated, first, when) {
-                read.agents_earlier += 1;
+                read.agents_before.push(Self::entry(h, *live, self.waiting.contains(&h.id)));
                 continue;
             }
             let at = read.entries.iter().position(|e| at_ms(e).is_some_and(|t| t > when)).unwrap_or(read.entries.len());
@@ -176,7 +176,7 @@ impl Known {
     }
 }
 
-/// An older-than-the-first-entry helper of a cut-off reading is counted, not listed.
+/// Whether a helper is older than the first entry of a cut-off reading.
 fn live_cut(truncated: bool, first: Option<i64>, when: i64) -> bool {
     truncated && first.is_some_and(|first| when < first)
 }

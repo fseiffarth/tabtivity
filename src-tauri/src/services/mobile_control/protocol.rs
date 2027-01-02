@@ -2650,7 +2650,7 @@ pub enum DesktopResponse {
         report: MobileAgentStatus,
     },
     AgentTranscript {
-        transcript: crate::services::agent_transcript::AgentTranscript,
+        transcript: Box<crate::services::agent_transcript::AgentTranscript>,
     },
     /// Answers [`DesktopRequest::AgentNextPrompt`]: the suggestion's text (a
     /// `complete`'s is what to append to the draft), its

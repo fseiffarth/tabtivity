@@ -157,7 +157,7 @@ pub(super) async fn agent_transcript(
     match response {
         Ok(DesktopResponse::AgentTranscript { transcript }) => (
             StatusCode::OK,
-            Json(json!({ "transcript": phone_transcript(&state, &phone, &tab_id, transcript).await })),
+            Json(json!({ "transcript": phone_transcript(&state, &phone, &tab_id, *transcript).await })),
         ),
         Ok(DesktopResponse::Error { code, .. }) => api_error(
             if code == "tab_not_found" {
@@ -742,7 +742,7 @@ pub(super) async fn phone_transcript(
     tab_id: &str,
     mut transcript: crate::services::agent_transcript::AgentTranscript,
 ) -> serde_json::Value {
-    let mut entry_cwds: Vec<String> = transcript.entries.iter_mut().map(|entry| entry.cwd.take().unwrap_or_default()).collect();
+    let mut entry_cwds: Vec<String> = transcript.entries.iter_mut().chain(&mut transcript.agents_before).map(|entry| entry.cwd.take().unwrap_or_default()).collect();
     let has_blocking = transcript.entries.iter().any(|entry| entry.blocking);
     let has_steps = transcript.entries.iter().any(|entry| entry.kind == "step");
     let wants_tab = has_blocking || has_steps || !transcript.shells.is_empty() || !transcript.shells_run.is_empty() || !transcript.waiting_tools.is_empty() || entry_cwds.iter().any(|cwd| !cwd.is_empty());
@@ -763,7 +763,8 @@ pub(super) async fn phone_transcript(
             None => None,
         };
         if !matches!(record, Some((crate::services::agent_turn::TurnState::Decision, _))) {
-            // `entry_cwds` is positional with the entries: drop in step.
+            // `entry_cwds` is positional with the entries (`agents_before`
+            // after them): drop in step.
             let mut keep = transcript.entries.iter().map(|entry| !entry.blocking).collect::<Vec<_>>().into_iter();
             entry_cwds.retain(|_| keep.next().unwrap_or(true));
             transcript.entries.retain(|entry| !entry.blocking);
@@ -805,9 +806,12 @@ pub(super) async fn phone_transcript(
         }
     }
     let mut value = json!(transcript);
-    if let Some(entries) = value.get_mut("entries").and_then(serde_json::Value::as_array_mut) {
-        for (entry, worktree) in entries.iter_mut().zip(named) {
-            if let Some(worktree) = worktree {
+    let mut named = named.into_iter();
+    for list in ["entries", "agentsBefore"] {
+        let entries = value.get_mut(list).and_then(serde_json::Value::as_array_mut);
+        // The entries first: `zip` would take one worktree too many.
+        for entry in entries.into_iter().flatten() {
+            if let Some(worktree) = named.next().flatten() {
                 entry["worktree"] = json!(worktree);
             }
         }

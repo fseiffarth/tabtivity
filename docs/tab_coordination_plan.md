@@ -356,7 +356,7 @@ with `cli: "codex"` and a Codex model whose name ends in `-sol`.
   turn ends only for a background one, `finished` once ended, and a new
   `helper: true` field on `TranscriptEntry` (agent_transcript.rs:130) that
   `SubagentRef` carries. Entries go in by `at`; one older than the first
-  entry returned is not listed but counted in `agents_earlier`; live ones
+  entry returned goes to `agents_before` instead; live ones
   also in `running_agents`, which `running_subagents` otherwise reports for
   Claude only. The read's `version` gets a digest of the helper states
   appended (a changed digest forces a full read) and `watched` stays false

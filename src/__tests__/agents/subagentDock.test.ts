@@ -15,12 +15,6 @@ describe("the subagent dock's pills", () => {
     expect(model.more).toBe(0);
   });
 
-  it("counts the subagents only earlier turns hold as done", () => {
-    expect(dockModel([], { earlier: 4 }).done).toBe(4);
-    expect(dockModel([agent(1, { atWork: false })], { earlier: 2 }).done).toBe(3);
-    expect(dockModel([agent(1)]).done).toBe(0);
-  });
-
   it("keeps the open one's pill once it has finished", () => {
     const model = dockModel([agent(1, { atWork: false, selected: true }), agent(2, { atWork: false })]);
     expect(tasks(model)).toEqual(["Task 1"]);

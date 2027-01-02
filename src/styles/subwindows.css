@@ -4141,14 +4141,6 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
   margin-left: 6px;
   vertical-align: middle;
 }
-.terminal-reader-subagent-list button.terminal-reader-subagent-earlier {
-  align-items: center;
-  margin-top: 2px;
-  color: var(--text-secondary);
-  border-top: 1px solid var(--border-subtle);
-  border-radius: 0;
-}
-
 /* The dock (`ReaderSubagentDock`): pinned between the chat's scroll and the
    facts row, on the chat's ground. The working chip, then a pill per subagent
    at work, then the done pill at the right end; one line however narrow the

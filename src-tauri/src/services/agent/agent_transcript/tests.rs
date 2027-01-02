@@ -1187,7 +1187,7 @@ fn the_folders_follow_the_session_and_a_subagents_own_worktree() {
 }
 
 #[test]
-fn only_turns_left_out_that_spawned_a_subagent_promise_earlier_ones() {
+fn a_subagent_of_the_turns_left_out_is_listed_apart() {
     let dir = tempfile::tempdir().unwrap();
     let main = dir.path().join("s.jsonl");
     std::fs::write(
@@ -1203,14 +1203,12 @@ fn only_turns_left_out_that_spawned_a_subagent_promise_earlier_ones() {
     let folder = dir.path().join("s").join("subagents");
     let spawns = Spawns::Claude(&folder);
 
-    // Truncated, but no subagent was ever spawned: nothing earlier to find.
+    // Truncated, its subagent not written down yet.
     let none = read_transcript_in(&main, TranscriptKind::Claude, &spawns, false, None, 2, false).unwrap();
-    assert!(none.truncated && none.agents_earlier == 0);
-    assert!(serde_json::to_value(&none).unwrap().get("agentsEarlier").is_none());
+    assert!(none.truncated && none.agents_before.iter().all(|e| e.subagent.is_none()));
 
     // One the session's subagent spawned answers to a call in that
-    // subagent's file: never listed here, so never counted (it read
-    // "Subagents (0+)" in a session that spawned none itself).
+    // subagent's file: never listed here.
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(
         folder.join("agent-c3d4.meta.json"),
@@ -1218,17 +1216,18 @@ fn only_turns_left_out_that_spawned_a_subagent_promise_earlier_ones() {
     )
     .unwrap();
     let nested = read_transcript_in(&main, TranscriptKind::Claude, &spawns, false, None, 2, false).unwrap();
-    assert!(nested.truncated && nested.agents_earlier == 0);
+    assert!(nested.truncated && nested.agents_before.len() == 1 && nested.agents_before[0].subagent.is_none());
 
     std::fs::write(folder.join("agent-a1b2.meta.json"), r#"{"agentType":"Explore","toolUseId":"toolu_A"}"#).unwrap();
     let cut = read_transcript_in(&main, TranscriptKind::Claude, &spawns, false, None, 2, false).unwrap();
-    assert!(cut.truncated && cut.agents_earlier == 1);
-    assert_eq!(serde_json::to_value(&cut).unwrap()["agentsEarlier"].as_u64(), Some(1));
-    // The subagent is among the turns read: listed, not counted twice.
+    assert!(cut.truncated && cut.entries.iter().all(|e| e.kind != "agent"));
+    assert_eq!(cut.agents_before.iter().map(|e| (e.text.as_str(), e.subagent.clone())).collect::<Vec<_>>(), vec![("Map the backend", Some(subagent_token("a1b2")))]);
+    assert_eq!(serde_json::to_value(&cut).unwrap()["agentsBefore"][0]["text"], "Map the backend");
+    // The subagent is among the turns read: listed there, not twice.
     let listed = read_transcript_in(&main, TranscriptKind::Claude, &spawns, false, None, 3, false).unwrap();
-    assert!(listed.truncated && listed.agents_earlier == 0);
+    assert!(listed.truncated && listed.agents_before.is_empty());
     let whole = read_transcript_in(&main, TranscriptKind::Claude, &spawns, false, None, DEFAULT_LIMIT, false).unwrap();
-    assert!(!whole.truncated && whole.agents_earlier == 0);
+    assert!(!whole.truncated && whole.agents_before.is_empty());
 }
 
 #[test]
@@ -1337,12 +1336,55 @@ fn subagents_at_work_are_counted_past_the_limit_and_a_dead_turns_spawn_is_not() 
     let cut = read(&[prompt("go"), spawn("toolu_B", true), launched("toolu_B"), prompt("next"), answer.clone()], 1);
     assert!(cut.entries.iter().all(|e| e.kind != "agent"));
     assert_eq!(cut.running_agents, 1);
+    // And is listed apart from the turns, as the one at work it is.
+    assert_eq!(cut.agents_before.iter().map(|e| (e.text.as_str(), e.running, e.background)).collect::<Vec<_>>(), vec![("scout toolu_B", true, true)]);
     // A foreground spawn whose CLI died before its result is not at work
     // once a new prompt has started a turn — nor said to have finished.
     let dead = read(&[prompt("go"), spawn("toolu_F", false), prompt("again"), answer.clone()], DEFAULT_LIMIT);
     assert_eq!(dead.running_agents, 0);
     assert!(!dead.entries[1].running && !dead.entries[1].finished);
     assert!(serde_json::to_value(&dead).unwrap().get("runningAgents").is_none());
+}
+
+/// A session long enough that a read takes only its tail: a subagent sent off
+/// before it is listed all the same, at work until its notification comes.
+#[test]
+fn a_background_subagent_sent_off_before_the_tail_is_still_listed() {
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("s.jsonl");
+    let folder = dir.path().join("s").join("subagents");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut log = String::new();
+    for id in ["A", "B", "C"] {
+        log.push_str(&format!("{{\"type\":\"assistant\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"toolu_{id}\",\"name\":\"Agent\",\"input\":{{\"description\":\"scout {id}\"}}}}]}}}}\n"));
+        log.push_str(&format!("{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_{id}\",\"content\":\"launched\"}}]}},\"toolUseResult\":{{\"isAsync\":true,\"status\":\"async_launched\",\"agentId\":\"a{id}\"}}}}\n"));
+        std::fs::write(folder.join(format!("agent-a{id}.meta.json")), format!("{{\"toolUseId\":\"toolu_{id}\"}}")).unwrap();
+        std::fs::write(folder.join(format!("agent-a{id}.jsonl")), "{}\n").unwrap();
+    }
+    // C died with its CLI long ago: nothing ever said so.
+    let quiet = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 60 * 60);
+    std::fs::File::options().write(true).open(folder.join("agent-aC.jsonl")).unwrap().set_modified(quiet).unwrap();
+    let note = |id: &str| format!("{{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"content\":\"<task-notification>\\n<task-id>a{id}</task-id>\\n<tool-use-id>toolu_{id}</tool-use-id>\\n<status>completed</status>\\n</task-notification>\"}}\n");
+    log.push_str(&note("A"));
+    let filler = format!("{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_X\",\"content\":\"{}\"}}]}}}}\n", "x".repeat(1024 * 1024));
+    log.push_str(&filler.repeat(tail_bytes(1) as usize / filler.len() + 2));
+    log.push_str("{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}}\n");
+    std::fs::write(&main, &log).unwrap();
+    let read = || claude_transcript_at(&main, None, None, 1, false).unwrap();
+
+    let busy = read();
+    assert!(busy.truncated && busy.entries.iter().all(|e| e.kind != "agent"));
+    let listed = |read: &AgentTranscript| read.agents_before.iter().map(|e| (e.text.clone(), e.running, e.finished)).collect::<Vec<_>>();
+    let row = |id: &str, running: bool, finished: bool| (format!("scout {id}"), running, finished);
+    assert_eq!(listed(&busy), vec![row("A", false, true), row("B", true, false), row("C", false, false)]);
+    assert_eq!(busy.agents_before[1].subagent, Some(subagent_token("aB")));
+    assert_eq!(busy.running_agents, 1);
+    // Only what was written since is read on, and it ends B.
+    std::fs::File::options().append(true).open(&main).unwrap().write_all(note("B").as_bytes()).unwrap();
+    let over = read();
+    assert_eq!(listed(&over)[1], row("B", false, true));
+    assert_eq!(over.running_agents, 0);
 }
 
 #[test]
@@ -1834,7 +1876,7 @@ fn a_placed_entry_older_than_the_tail_is_left_out() {
     let agent = |s: &str| TranscriptEntry { kind: "agent".into(), text: s.into(), at: Some(s.into()), ..Default::default() };
     let mut entries = vec![at("2026-09-24T10:00:00Z"), at("2026-09-24T12:00:00Z")];
     let placed = vec![agent("2026-09-24T09:00:00Z"), agent("2026-09-24T11:00:00Z"), agent("2026-09-24T13:00:00Z")];
-    insert_by_time(&mut entries, placed.clone(), true);
+    assert_eq!(insert_by_time(&mut entries, placed.clone(), true).len(), 1);
     assert_eq!(
         entries.iter().map(|e| (e.kind.as_str(), e.text.as_str())).collect::<Vec<_>>(),
         vec![
@@ -1845,8 +1887,11 @@ fn a_placed_entry_older_than_the_tail_is_left_out() {
         ]
     );
     let mut whole = vec![at("2026-09-24T10:00:00Z")];
-    insert_by_time(&mut whole, placed, false);
+    assert!(insert_by_time(&mut whole, placed.clone(), false).is_empty());
     assert_eq!(whole[0].text, "2026-09-24T09:00:00Z");
+    // The one left out is handed back, for the list of subagents.
+    let earlier = insert_by_time(&mut vec![at("2026-09-24T10:00:00Z")], placed, true);
+    assert_eq!(earlier.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(), vec!["2026-09-24T09:00:00Z"]);
 }
 
 #[test]

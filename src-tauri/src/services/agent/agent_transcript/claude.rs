@@ -314,6 +314,16 @@ pub(super) fn claude_workflow_launch(value: &Value) -> Option<(String, WorkflowR
     Some((call.to_string(), WorkflowRun { run, name: text("workflowName"), summary: text("summary") }))
 }
 
+/// A `Workflow` call's entry once its run is known: the run's handle, and the
+/// title and name its launch result gave.
+pub(super) fn name_workflow(entry: &mut TranscriptEntry, run: &WorkflowRun) {
+    entry.subagent = Some(subagent_token(&run.run));
+    let titled = agent_entry(run.summary.as_deref().unwrap_or(&entry.text), run.name.as_deref().or(entry.role.as_deref()), None);
+    if let Some(titled) = titled {
+        (entry.text, entry.cut, entry.role) = (titled.text, titled.cut, titled.role);
+    }
+}
+
 /// A launched `Workflow` run, as its launch result names it.
 pub(super) struct WorkflowRun {
     pub(super) run: String,

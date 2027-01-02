@@ -35,6 +35,13 @@ export interface SubagentStep extends SubagentRef {
   scrollTop: number;
 }
 
+/** A session's `entries` with the subagents only turns not read in sent off
+ * (`agentsBefore`) before them: what every list of its subagents goes by,
+ * never what the chat draws as turns. */
+export function withAgentsBefore(entries: readonly TranscriptEntry[], agentsBefore: readonly TranscriptEntry[] | undefined): readonly TranscriptEntry[] {
+  return agentsBefore?.length ? [...agentsBefore, ...entries] : entries;
+}
+
 /** The subagents in `entries` that can be opened, in order. An entry without
  * a handle is one its CLI has not yet said where it lives; it cannot be
  * stepped to. */

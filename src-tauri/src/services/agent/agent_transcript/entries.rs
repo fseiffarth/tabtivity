@@ -31,27 +31,42 @@ pub(crate) fn prompt_cut_off(entries: &[TranscriptEntry], drop: usize) -> Option
     entries[..drop].iter().rev().find(|entry| entry.kind == "prompt").map(|entry| Box::new(entry.clone()))
 }
 
-/// How many of the session's `spawned` subagents (tokens) are missing from
-/// `entries` — ones only the turns a truncated answer leaves out list.
-pub(crate) fn agents_unlisted(entries: &[TranscriptEntry], spawned: &[String]) -> u32 {
-    let listed: std::collections::HashSet<&str> = entries.iter().filter_map(|entry| entry.subagent.as_deref()).collect();
-    let unlisted = spawned.iter().collect::<std::collections::HashSet<_>>().into_iter().filter(|token| !listed.contains(token.as_str())).count();
-    u32::try_from(unlisted).unwrap_or(u32::MAX)
+/// The most finished subagents [`AgentTranscript::agents_before`] carries; the
+/// ones at work come whatever their number.
+const MAX_AGENTS_BEFORE: usize = 500;
+
+/// Cut the first `drop` entries off, the subagents among them going to the
+/// end of `before` ([`AgentTranscript::agents_before`]).
+pub(crate) fn cut_front(entries: &mut Vec<TranscriptEntry>, drop: usize, before: &mut Vec<TranscriptEntry>) {
+    before.extend(entries.drain(..drop).filter(|entry| entry.kind == "agent"));
+}
+
+/// Keep the newest [`MAX_AGENTS_BEFORE`] of `before`, and every one at work.
+pub(crate) fn bound_agents_before(before: &mut Vec<TranscriptEntry>) {
+    let mut over = before.len().saturating_sub(MAX_AGENTS_BEFORE);
+    before.retain(|entry| {
+        let drop = over > 0 && !entry.running;
+        over -= usize::from(drop);
+        !drop
+    });
 }
 
 /// Place `placed` among `entries` by time: each after the last entry that is
 /// not later than it. One that predates what a tail read (`truncated`) kept is
-/// dropped rather than shown at the top of turns it came long before.
-pub(crate) fn insert_by_time(entries: &mut Vec<TranscriptEntry>, placed: Vec<TranscriptEntry>, truncated: bool) {
+/// handed back ([`AgentTranscript::agents_before`]) rather than shown at the
+/// top of turns it came long before.
+pub(crate) fn insert_by_time(entries: &mut Vec<TranscriptEntry>, placed: Vec<TranscriptEntry>, truncated: bool) -> Vec<TranscriptEntry> {
     fn epoch_ms(entry: &TranscriptEntry) -> Option<i64> {
         chrono::DateTime::parse_from_rfc3339(entry.at.as_deref()?).ok().map(|at| at.timestamp_millis())
     }
     let first = entries.iter().find_map(epoch_ms);
+    let mut agents_before = Vec::new();
     for entry in placed {
         let Some(at) = epoch_ms(&entry) else {
             continue;
         };
         if truncated && first.is_none_or(|first| at < first) {
+            agents_before.push(entry);
             continue;
         }
         let index = entries
@@ -60,6 +75,7 @@ pub(crate) fn insert_by_time(entries: &mut Vec<TranscriptEntry>, placed: Vec<Tra
             .map_or(0, |index| index + 1);
         entries.insert(index, entry);
     }
+    agents_before
 }
 
 /// A subagent's entry: its task as one bounded line, its kind beside it.

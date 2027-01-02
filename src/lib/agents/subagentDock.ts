@@ -46,8 +46,7 @@ export interface DockModel {
   more: number;
   /** More than `DOCK_COMPACT_AFTER` pills: each shows its kind only. */
   compact: boolean;
-  /** The done pill's count: the finished ones, and those only earlier turns
-   *  hold. Zero: no done pill. */
+  /** The done pill's count: the finished ones. Zero: no done pill. */
   done: number;
   /** The list's groups, in the level's own order. */
   running: DockAgent[];
@@ -67,10 +66,8 @@ export function dockTimed(agent: Pick<DockAgent, "at" | "atWork">): boolean {
   return agent.atWork && !!agent.at && Number.isFinite(Date.parse(agent.at));
 }
 
-/** The dock's pills for `agents`. `phases` labels a workflow run's phases;
- *  `earlier` counts the subagents only earlier turns hold, into the done
- *  pill. */
-export function dockModel(agents: readonly DockAgent[], { phases = false, earlier = 0 }: { phases?: boolean; earlier?: number } = {}): DockModel {
+/** The dock's pills for `agents`. `phases` labels a workflow run's phases. */
+export function dockModel(agents: readonly DockAgent[], { phases = false }: { phases?: boolean } = {}): DockModel {
   const running = agents.filter((agent) => agent.atWork);
   const finished = agents.filter((agent) => !agent.atWork);
   const shown = agents.filter((agent) => agent.atWork || agent.selected);
@@ -89,7 +86,7 @@ export function dockModel(agents: readonly DockAgent[], { phases = false, earlie
     pills,
     more: shown.length - drawn.length,
     compact: shown.length > DOCK_COMPACT_AFTER,
-    done: finished.length + Math.max(0, earlier),
+    done: finished.length,
     running,
     finished,
     timed: drawn.some((agent) => dockTimed(agent)),

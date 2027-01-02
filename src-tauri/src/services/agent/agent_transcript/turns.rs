@@ -294,12 +294,7 @@ pub(super) fn parse_entries(
     for (index, call) in &calls {
         // A workflow's handle is its run's, known from the launch result.
         if let Some(run) = workflows.contains(call).then(|| runs.get(call)).flatten() {
-            let entry = &mut entries[*index];
-            entry.subagent = Some(subagent_token(&run.run));
-            let titled = agent_entry(run.summary.as_deref().unwrap_or(&entry.text), run.name.as_deref().or(entry.role.as_deref()), None);
-            if let Some(titled) = titled {
-                (entry.text, entry.cut, entry.role) = (titled.text, titled.cut, titled.role);
-            }
+            name_workflow(&mut entries[*index], run);
         }
         let background = agents.at_work.get(call).copied();
         let finished = background.map_or_else(|| returned.contains(call), |at_work| !at_work);

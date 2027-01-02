@@ -2,6 +2,7 @@
 //! launches, messages, task notifications and hand-backs.
 
 use super::*;
+use app_core::sync::LockExt;
 
 /// Claude's background subagents (`Agent` calls whose result is only the
 /// launch, `async_launched`), replayed in record order: launched, each is at
@@ -60,6 +61,144 @@ impl BackgroundAgents {
             }
         }
     }
+}
+
+/// How long ago a subagent sent off before the tail may last have written to
+/// its own file and still be said to be at work. One that died with its CLI never
+/// gets a notification, and would run on in the list for good.
+const EARLIER_QUIET_MAX: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+/// What a record the replay reads has in it; every other line of a long
+/// session's file is passed over unparsed.
+const SPAWN_MARKS: [&str; 9] = [
+    "\"name\":\"Agent\"",
+    "\"name\":\"Task\"",
+    "\"name\":\"Workflow\"",
+    "\"name\":\"SendMessage\"",
+    // The result of a spawn: of a background one its launch, else the report.
+    "\"agentId\"",
+    "\"isAsync\":true",
+    "\"local_workflow\"",
+    "<task-notification>",
+    "[Subagent hand-back]",
+];
+
+/// A Claude session's spawns and its [`BackgroundAgents`], read from the
+/// file's first byte to `read_to`.
+#[derive(Default)]
+struct SpawnLog {
+    read_to: u64,
+    agents: BackgroundAgents,
+    /// Each spawn call's entry, in order.
+    spawns: Vec<(String, TranscriptEntry)>,
+    /// The foreground spawns that reported back, by call.
+    returned: std::collections::HashSet<String>,
+    runs: std::collections::HashMap<String, WorkflowRun>,
+}
+
+/// Each long session's log, so a read takes in only what was written since.
+static SPAWN_LOGS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<PathBuf, SpawnLog>>> =
+    std::sync::LazyLock::new(Default::default);
+
+impl SpawnLog {
+    /// Take in the whole lines of `file` from `read_to` up to `len`.
+    fn read_on(&mut self, file: &mut std::fs::File, len: u64) -> Option<()> {
+        use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+        file.seek(SeekFrom::Start(self.read_to)).ok()?;
+        let mut reader = BufReader::with_capacity(256 * 1024, file.take(len.saturating_sub(self.read_to)));
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            let read = reader.read_until(b'\n', &mut line).ok()?;
+            // A record still being written is read once it is whole.
+            if read == 0 || line.last() != Some(&b'\n') {
+                return Some(());
+            }
+            self.read_to += read as u64;
+            if !agent_session::is_replay_record(&line) {
+                self.read_line(&String::from_utf8_lossy(&line));
+            }
+        }
+    }
+
+    fn read_line(&mut self, line: &str) {
+        if !SPAWN_MARKS.iter().any(|mark| line.contains(mark)) {
+            return;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(line.trim()) else {
+            return;
+        };
+        self.agents.read(&value, line);
+        self.runs.extend(claude_workflow_launch(&value));
+        self.returned.extend(claude_tool_results(&value));
+        let text = |key: &str| value.get(key).and_then(Value::as_str).filter(|text| !text.is_empty()).map(str::to_string);
+        for record in claude_records(&value, false) {
+            let (call, entry) = match record {
+                Record::Spawn { call, task, kind } => (call, agent_entry(&task, kind.as_deref(), text("timestamp"))),
+                Record::Workflow { call, title } => {
+                    (call, agent_entry(&title, Some("workflow"), text("timestamp")).map(|entry| TranscriptEntry { workflow: true, ..entry }))
+                }
+                _ => continue,
+            };
+            if let Some(entry) = entry {
+                let cwd = if entry.workflow { None } else { text("cwd") };
+                self.spawns.push((call, TranscriptEntry { cwd, ..entry }));
+            }
+        }
+    }
+}
+
+/// The subagents that the Claude session at `path` sent off before `tail`, the
+/// lines a read of it kept: their entries, in order. `folder` is the session's
+/// `subagents/`, `spawned` what it says of them; one it has no conversation of
+/// is left out. At work is a background one that nothing has ended, its own
+/// file written to within [`EARLIER_QUIET_MAX`].
+pub(super) fn claude_spawned_before(
+    path: &Path,
+    file: &mut std::fs::File,
+    len: u64,
+    tail: &[&str],
+    folder: &Path,
+    spawned: &std::collections::HashMap<String, ClaudeSpawn>,
+) -> Vec<TranscriptEntry> {
+    // Out of the map while it is read: a first read takes in the whole file.
+    let known = SPAWN_LOGS.lock_ok().remove(path);
+    let mut log = known.filter(|log| log.read_to <= len).unwrap_or_default();
+    if log.read_on(file, len).is_none() {
+        return Vec::new();
+    }
+    let in_tail = |call: &str| {
+        let id = format!("\"id\":\"{call}\"");
+        tail.iter().any(|line| line.contains(&id))
+    };
+    let mut before = Vec::new();
+    for (call, entry) in &log.spawns {
+        let mut entry = entry.clone();
+        if let Some(run) = log.runs.get(call).filter(|_| entry.workflow) {
+            name_workflow(&mut entry, run);
+        } else if let Some(spawn) = spawned.get(call) {
+            entry.subagent = Some(subagent_token(&spawn.id));
+            entry.cwd = spawn.worktree.clone().or(entry.cwd);
+        }
+        let Some(token) = entry.subagent.as_deref().filter(|_| !in_tail(call)) else {
+            continue;
+        };
+        let at_work = log.agents.at_work.get(call).copied();
+        if at_work == Some(true) {
+            let written = claude_conversation_file(folder, token).and_then(|file| std::fs::metadata(file).ok()?.modified().ok());
+            // A stamp ahead of the clock is a fresh one.
+            entry.running = written.is_some_and(|at| at.elapsed().map_or(true, |quiet| quiet < EARLIER_QUIET_MAX));
+        }
+        entry.background = at_work.is_some();
+        entry.finished = at_work.map_or_else(|| log.returned.contains(call), |at_work| !at_work);
+        before.push(entry);
+    }
+    let mut logs = SPAWN_LOGS.lock_ok();
+    if logs.len() >= BACKGROUND_SEEN_MAX {
+        logs.clear();
+    }
+    logs.insert(path.to_path_buf(), log);
+    before
 }
 
 /// The subagent hand-backs in a raw Claude record — `<agent-message

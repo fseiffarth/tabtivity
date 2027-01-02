@@ -396,8 +396,8 @@ describe(`${BRAND.display} Mobile session overview beside the iPad chat`, () => 
 describe("the session overview's own lists", () => {
   afterEach(cleanup);
   const base = {
-    mode: "overview" as const, onBack: () => {}, tabId: "tab", project: "p", agents: [], earlierAgents: 0, agentsEarlier: false, busy: false,
-    onOpenAgent: () => {}, onEarlier: () => {}, queued: 0, queueOpen: false, onQueue: () => {}, files: [], filesMore: false,
+    mode: "overview" as const, onBack: () => {}, tabId: "tab", project: "p", agents: [], busy: false,
+    onOpenAgent: () => {}, queued: 0, queueOpen: false, onQueue: () => {}, files: [], filesMore: false,
     onOpenFile: () => {}, onRemoveFile: async () => {}, sent: [], sentScope: { tab: "tab" }, onOpenSent: () => {}, onSentDetails: () => {},
     onGallery: () => {}, links: [], onOpenLink: () => {},
   };

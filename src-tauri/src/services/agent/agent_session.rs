@@ -1043,7 +1043,7 @@ fn with_transcript_tail<T>(
 const REPLAY_RECORD: &[u8] = br#"{"type":"api-request"#;
 
 /// Whether a transcript line is a request-replay record ([`REPLAY_RECORD`]).
-fn is_replay_record(line: &[u8]) -> bool {
+pub(crate) fn is_replay_record(line: &[u8]) -> bool {
     line.starts_with(REPLAY_RECORD)
 }
 

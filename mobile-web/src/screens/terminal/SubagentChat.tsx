@@ -14,14 +14,14 @@ import { TRANSCRIPT_STEP } from "./terminalShared";
 import { TranscriptTurns } from "./TranscriptTurns";
 
 export function SubagentChat({
-  openStep, subagentPath, sessionEntries, sessionBusy, subTranscript, subagentEntries, subagentUp,
+  openStep, subagentPath, agentEntries, sessionBusy, subTranscript, subagentEntries, subagentUp,
   subagentSibling, setSubLimit, openSubagentTurn, stopButton, planUntested, subagentUntested,
   shellsUntested, setView,
 }: {
   openStep: SubagentStep;
   /** The subagents walked into, outermost first; `openStep` is the last. */
   subagentPath: readonly SubagentStep[];
-  sessionEntries: TranscriptEntry[];
+  agentEntries: readonly TranscriptEntry[];
   sessionBusy: boolean;
   subTranscript: SubagentReader["subTranscript"];
   subagentEntries: TranscriptEntry[];
@@ -43,7 +43,7 @@ export function SubagentChat({
   /** The open subagent at work: it has not reported back, and the session is
    * at work or it runs in the background. Its row names the subagent's own
    * model, not the session's. */
-  const subagentWorking = openSubagentRunning(subagentPath, sessionEntries, sessionBusy);
+  const subagentWorking = openSubagentRunning(subagentPath, agentEntries, sessionBusy);
   const subagentModel = workingModelName(subTranscript?.model);
   /** What the subagent's working row says beside the dots, as the session's
    * does: how long since it was spawned (its entry's stamp, else its own

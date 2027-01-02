@@ -57,7 +57,7 @@ import { finishStop, queueFamily, queuedHintShown, sendQueuedNow, stopBoxWords, 
 import { useReaderAsyncAsk } from "./useReaderAsyncAsk";
 import { useSettingsStore } from "../../stores/settings";
 import { insertIntoReader } from "../../lib/terminal/terminalDrop";
-import { inWorkflow, openSubagent, siblingPosition, stepSibling, subagentAtWork, type SubagentStep } from "../../../mobile-web/src/terminal/subagents";
+import { inWorkflow, openSubagent, siblingPosition, stepSibling, subagentAtWork, withAgentsBefore, type SubagentStep } from "../../../mobile-web/src/terminal/subagents";
 import { commandRuns, pinnedPromptText, transcriptTurns, type TranscriptTurn } from "../../../mobile-web/src/terminal/transcriptTurns";
 import { blockIndex, blockLive, editedFiles, toolActions, workBlocks } from "../../../mobile-web/src/terminal/workSteps";
 import { WorkBlockCard } from "../../../mobile-web/src/components/WorkBlockCard";
@@ -519,8 +519,12 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   const cutPrompt = levelTruncated ? shownTranscript?.cutPrompt : undefined;
   const cutPromptMoment = chatMoment(cutPrompt?.at);
   const cutPromptTime = cutPromptMoment ? chatTime(cutPromptMoment, use24h) : undefined;
-  const levelEntriesRef = useRef(levelEntries);
-  levelEntriesRef.current = levelEntries;
+  /** The entries the subagent lists go by: each is among them however
+   * many turns ago it was sent off. */
+  const agentsBefore = transcript?.available && !sinceClear ? transcript.agentsBefore : undefined;
+  const agentEntries = useMemo(() => withAgentsBefore(entries, agentsBefore), [entries, agentsBefore]);
+  const levelEntriesRef = useRef<typeof agentEntries>(levelEntries);
+  levelEntriesRef.current = openStep ? levelEntries : agentEntries;
   // The chat follows the terminal: a subagent viewed in Claude's own agent
   // list (Terminal mode) is the one the chat opens when it is shown, so what
   // is read and typed here is that subagent's, as it is there. Read once per
@@ -540,18 +544,18 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     setFollowing(null);
     // A Workflow run is no subagent the agent list views; a description
     // shared by two leaves the chat where it was.
-    const found = entries.filter((entry) => entry.kind === "agent" && entry.subagent && !entry.workflow && !entry.helper
+    const found = agentEntries.filter((entry) => entry.kind === "agent" && entry.subagent && !entry.workflow && !entry.helper
       && isViewedSubagent(following, { task: entry.text, role: entry.role }));
     const token = found.length === 1 ? found[0].subagent : undefined;
     if (!token) return;
     const entry = found[0];
     setSubagentPath((path) => (path.length === 1 && path[0].token === token ? path
-      : openSubagent([], { token, task: entry.text, role: entry.role }, entries, -1)));
+      : openSubagent([], { token, task: entry.text, role: entry.role }, agentEntries, -1)));
     setSubagentListOpen(false);
     setSubLimit(READER_STEP);
     keepFromBottom.current = null;
     stuck.current = true;
-  }, [following, transcript, entries, browsed]);
+  }, [following, transcript, agentEntries, browsed]);
   useTerminalFollowsChat({ ptyId, shown, visible, claudeTab, openStep, subagentPath, browsed: !!browsed });
   const turns = useMemo(() => transcriptTurns(levelEntries), [levelEntries]);
   // The tab's own conversation only: a subagent's and an earlier chat are not
@@ -618,7 +622,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     ptyId, tabKey, visible, entries, live, answered, held, picking, answer, workingLine,
     transcriptRead: readSinceShown && transcript !== null,
   });
-  const sessionAgents = useMemo(() => entries.filter((entry) => entry.kind === "agent"), [entries]);
+  const sessionAgents = useMemo(() => agentEntries.filter((entry) => entry.kind === "agent"), [agentEntries]);
   const { queueCli, queuedPrompts, sendQueued, dropPending, pullQueued, history } = useReaderQueue({
     ptyId, live, tabFamily, sendTarget, pending, entries, openStep, browsed: !!browsed, paneDriver, stoppableRef, takeBackRef,
   });
@@ -753,18 +757,15 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
    *  screen and the tab's own hooks both idle, no prompt waiting — so the
    *  chat's end says so, as the tab strip's ✓ does (`turnFinishedRule`). */
   const tabBusy = useActivityStore((s) => !!s.busyByTab[ptyId]);
-  const sessionAgentsWorking = !browsed && entries.some((entry) => entry.kind === "agent" && subagentAtWork(entry, !!live.working));
+  const sessionAgentsWorking = !browsed && agentEntries.some((entry) => entry.kind === "agent" && subagentAtWork(entry, !!live.working));
   const finishedRule = sessionTurn && !tabBusy && !sessionAgentsWorking && pending.length === 0 && !unsavedReply
     ? turnFinishedRule(turns)
     : null;
-  /** The session's subagents only earlier turns hold, counted with the
-   * listed ones; none for a long session that never spawned one. */
-  const agentsEarlier = transcript?.available && transcript.truncated && !sinceClear ? transcript.agentsEarlier ?? 0 : 0;
   const { backLabel, subagentWorking, subagentModel, subagentFacts, subagentBarFacts, upName, sessionBusy, dockAgents, dockPhases } = useReaderSubagentFacts({
-    entries, levelEntries, subagentPath, openStep, transcript, subTranscript, browsed: !!browsed, live, visible,
+    entries: agentEntries, levelEntries, subagentPath, openStep, transcript, subTranscript, browsed: !!browsed, live, visible,
   });
   const { subagentsAtWork, stopOpenSubagent, stopAllSubagents, sessionStop, subagentStopping, subagentStopNote } = useReaderSubagentStop({
-    entries, openStep, browsed: !!browsed, sessionBusy, tabFamily, paneDriver, pressEscape,
+    entries: agentEntries, openStep, browsed: !!browsed, sessionBusy, tabFamily, paneDriver, pressEscape,
   });
   /** A pill or list row picked in the dock: a sibling of the open subagent is
    * stepped to (the way up still lands where the parent was scrolled), any
@@ -1074,13 +1075,11 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
             />}
             agents={dockAgents}
             phases={dockPhases}
-            earlier={openStep ? 0 : agentsEarlier}
             active={visible && shown}
             listOpen={subagentListOpen}
             onListOpen={setSubagentListOpen}
             listId={subagentListId}
             onPick={pickDocked}
-            onEarlier={showEarlier}
             main={openStep ? { label: upName, title: backLabel, onUp: subagentUp } : undefined}
           /></div>}
           </div>
@@ -1237,7 +1236,6 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       navigationSlot={navigationSlot}
       available={!!transcript?.available}
       sessionAgents={sessionAgents}
-      agentsEarlier={agentsEarlier}
       live={live}
       subagentLabel={subagentLabel}
       subagentListOpen={subagentListOpen}
@@ -1247,7 +1245,6 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       setWorkflowListOpen={setWorkflowListOpen}
       workflowListId={workflowListId}
       openAgent={openAgent}
-      showEarlier={showEarlier}
       onShowChat={onShowChat}
     />, navigationSlot)}
     {checkpoints.dialog}

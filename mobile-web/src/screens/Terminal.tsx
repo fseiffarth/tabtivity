@@ -657,8 +657,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     tab, t, bare, commandSentAt, transcriptVersion, setTranscriptReload,
   });
   const {
-    cliReady, sessionWaiting, sinceClear, storedEntries, sessionEntries, sessionAgents,
-    earlierAgents, agentsEarlier, queuedShown, chatPosts, inboxFiles, chatFiles, namedFiles, changedMore,
+    cliReady, sessionWaiting, sinceClear, storedEntries, sessionEntries, agentEntries, sessionAgents,
+    queuedShown, chatPosts, inboxFiles, chatFiles, namedFiles, changedMore,
   } = useSessionEntries({
     tab, project, cloudTab, liveScreen, uploads, outbox, transcript, readEntries: messageEdit.entries, pending, clearedAt, undoing, setUndoing,
     sessionFocus,
@@ -692,7 +692,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   } = useSubagentReader({
     tab, readableHost, view, setAtBottom, atBottomRef, pending, setSubagentNote, setSubagentPath,
     closeChatIndex, openStep, subRead, setSubRead, setSubLimit, subLimit,
-    restoreScroll, sessionEntries, screenRows,
+    restoreScroll, sessionEntries, agentEntries, screenRows,
   });
   const subagentEntries = useMemo(() => withPending(
     subTranscript?.entries ?? [],
@@ -1067,11 +1067,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       tabId={tab.id}
       project={project}
       agents={sessionAgents}
-      earlierAgents={earlierAgents}
-      agentsEarlier={agentsEarlier}
       busy={sessionBusy}
       onOpenAgent={openListedSubagent}
-      onEarlier={() => setTranscriptLimit((limit) => limit + TRANSCRIPT_STEP)}
       queued={queueCli !== null ? queuedCount : 0}
       queueOpen={queueSheet}
       onQueue={() => setQueueSheet(true)}
@@ -1114,17 +1111,16 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
           }}>
           {/* The session's subagents, files and links, one open list at a time;
               none while the pane beside a landscape chat shows the same. */}
-          {sessionFocus && !openStep && !(overviewOffered && paneAt !== undefined) && (sessionAgents.length > 0 || agentsEarlier || chatFiles.length > 0 || chatLinks.length > 0 || chatShells.length > 0) && <div ref={chatIndex} className="chat-index">
-            {(sessionAgents.length > 0 || agentsEarlier) &&
+          {sessionFocus && !openStep && !(overviewOffered && paneAt !== undefined) && (sessionAgents.length > 0 || chatFiles.length > 0 || chatLinks.length > 0 || chatShells.length > 0) && <div ref={chatIndex} className="chat-index">
+            {sessionAgents.length > 0 &&
             <nav className={`subagent-index${subagentListOpen ? " open" : ""}`} aria-label={t("mobile.subagent.indexRegion")}>
               <button type="button" className="subagent-index-toggle" aria-expanded={subagentListOpen} aria-controls="mobile-subagent-list" onClick={() => toggleChatIndex("subagents")}>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v7a4 4 0 0 0 4 4h7m-3-3 3 3-3 3" /></svg>
-                <span>{t("mobile.subagent.index", { count: sessionAgents.length + earlierAgents })}{subagentUntested && <em> · {subagentUntested}</em>}</span>
+                <span>{t("mobile.subagent.index", { count: sessionAgents.length })}{subagentUntested && <em> · {subagentUntested}</em>}</span>
                 <svg className={subagentListOpen ? "expanded" : ""} viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
               </button>
               {subagentListOpen && <div id="mobile-subagent-list" className="subagent-index-list">
                 <SubagentIndexGroups agents={sessionAgents} busy={sessionBusy} onOpen={openListedSubagent} />
-                {agentsEarlier && <button type="button" className="subagent-index-earlier" onClick={() => setTranscriptLimit((limit) => limit + TRANSCRIPT_STEP)}>{t("mobile.subagent.earlier")}</button>}
               </div>}
             </nav>}
             {chatFiles.length > 0 && <SentFilesIndex tabId={tab.id} project={project} files={chatFiles} more={changedMore} open={openChatIndex === "files"} onToggle={() => toggleChatIndex("files")} onOpen={openChatFile} onRemove={removeChatFile} />}
@@ -1132,7 +1128,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
             {chatShells.length > 0 && <ChatShellsIndex shells={chatShells} open={openChatIndex === "shells"} onToggle={() => toggleChatIndex("shells")} />}
           </div>}
           {sessionFocus && openStep
-            ? <SubagentChat openStep={openStep} subagentPath={subagentPath} sessionEntries={sessionEntries} sessionBusy={sessionBusy} subTranscript={subTranscript} subagentEntries={subagentEntries}
+            ? <SubagentChat openStep={openStep} subagentPath={subagentPath} agentEntries={agentEntries} sessionBusy={sessionBusy} subTranscript={subTranscript} subagentEntries={subagentEntries}
                 subagentUp={subagentUp} subagentSibling={subagentSibling} setSubLimit={setSubLimit} openSubagentTurn={openSubagentTurn} stopButton={stopButton}
                 planUntested={planUntested} subagentUntested={subagentUntested} shellsUntested={shellsUntested} setView={setView} />
             : sessionFocus

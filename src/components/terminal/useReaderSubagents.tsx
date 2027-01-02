@@ -24,7 +24,8 @@ const ENCODER = new TextEncoder();
 /** What the chat says about its subagents: the open one's working row and bar,
  * the way back up, and the dock's pills. */
 export function useReaderSubagentFacts({ entries, levelEntries, subagentPath, openStep, transcript, subTranscript, browsed, live, visible }: {
-  /** The session's entries. */
+  /** The session's entries, the subagents of turns not read in before
+   * them (`withAgentsBefore`). */
   entries: readonly TranscriptEntry[];
   /** The entries of the conversation on screen. */
   levelEntries: readonly TranscriptEntry[];

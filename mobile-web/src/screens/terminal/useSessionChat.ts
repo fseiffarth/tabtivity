@@ -19,7 +19,7 @@ import { type ReadableLine } from "../../terminal/readableScreen";
 import { inputFrameStart } from "../../terminal/statusLine";
 import { useChatUncommitted } from "../../terminal/chatUncommitted";
 import { transcriptTurns, type TranscriptTurn } from "../../terminal/transcriptTurns";
-import { openSubagent, stepSibling, type SubagentStep } from "../../terminal/subagents";
+import { openSubagent, stepSibling, withAgentsBefore, type SubagentStep } from "../../terminal/subagents";
 import { isViewedSubagent, viewedSubagent } from "../../terminal/subagentInput";
 import { agentFamily } from "../../terminal/composer";
 import { withPending, type PendingPrompt } from "../../terminal/pendingPrompts";
@@ -56,7 +56,7 @@ const STALE_HOLD_MS = 12_000;
 /** Whether two reads of the stored session carry the same turns, so an
  * unchanged answer does not repaint the view. */
 function sameTranscript(a: SessionTranscript, b: SessionTranscript): boolean {
-  return a.available === b.available && a.truncated === b.truncated && a.agentsEarlier === b.agentsEarlier && a.version === b.version
+  return a.available === b.available && a.truncated === b.truncated && a.version === b.version
     && a.entries.length === b.entries.length
     && a.entries.every((entry, index) => entry.kind === b.entries[index].kind && entry.text === b.entries[index].text && entry.cut === b.entries[index].cut
       // A subagent's handle can arrive after its entry did.
@@ -253,11 +253,11 @@ export function useSessionEntries({
   }, [undoing, transcript]);
   const storedEntries = sinceClear ?? readEntries;
   const sessionEntries = useMemo(() => withPending(storedEntries, pending), [storedEntries, pending]);
-  const sessionAgents = useMemo(() => sessionEntries.filter((entry) => entry.kind === "agent"), [sessionEntries]);
-  /** The session's subagents only earlier turns not read in hold, counted
-   * with the listed ones; none for a long session that never spawned one. */
-  const earlierAgents = transcript?.truncated && !sinceClear ? transcript.agentsEarlier ?? 0 : 0;
-  const agentsEarlier = earlierAgents > 0;
+  /** The entries the subagent lists go by: each is among them however
+   * many turns ago it was sent off. */
+  const agentsBefore = sinceClear ? undefined : transcript?.agentsBefore;
+  const agentEntries = useMemo(() => withAgentsBefore(sessionEntries, agentsBefore), [sessionEntries, agentsBefore]);
+  const sessionAgents = useMemo(() => agentEntries.filter((entry) => entry.kind === "agent"), [agentEntries]);
   /** A prompt the desktop still holds sits below the agent at work. */
   const queuedShown = sessionEntries.some((entry) => entry.queued);
   /** The files the agent sent while this conversation ran, as its messages. */
@@ -286,7 +286,7 @@ export function useSessionEntries({
     () => sentFiles(postedFiles, promptLeaves, inboxFiles, changed.files, namedFiles),
     [postedFiles, promptLeaves, inboxFiles, changed.files, namedFiles],
   );
-  return { cliReady, sessionWaiting, sinceClear, storedEntries, sessionEntries, sessionAgents, earlierAgents, agentsEarlier, queuedShown, chatPosts, inboxFiles, chatFiles, namedFiles, changedMore: changed.more };
+  return { cliReady, sessionWaiting, sinceClear, storedEntries, sessionEntries, agentEntries, sessionAgents, queuedShown, chatPosts, inboxFiles, chatFiles, namedFiles, changedMore: changed.more };
 }
 
 /** The subagent conversation open in the Reader: its read, and the walk into,
@@ -294,7 +294,7 @@ export function useSessionEntries({
 export function useSubagentReader({
   tab, readableHost, view, setAtBottom, atBottomRef, pending, setSubagentNote, setSubagentPath,
   closeChatIndex, openStep, subRead, setSubRead, setSubLimit, subLimit,
-  restoreScroll, sessionEntries, screenRows,
+  restoreScroll, sessionEntries, agentEntries, screenRows,
 }: {
   tab: TabRow;
   readableHost: RefObject<HTMLElement>;
@@ -312,6 +312,7 @@ export function useSubagentReader({
   subLimit: number;
   restoreScroll: MutableRefObject<number | null>;
   sessionEntries: TranscriptEntry[];
+  agentEntries: readonly TranscriptEntry[];
   /** The pane's screen as drawn (`bufferRows`). */
   screenRows: MutableRefObject<() => string[]>;
 }) {
@@ -352,8 +353,8 @@ export function useSubagentReader({
   /** The conversation on screen — the session's, or the open subagent's —
    * which is where a card tapped in it was opened from. */
   const levelEntries = openStep ? (subTranscript?.entries ?? []) : sessionEntries;
-  const levelEntriesRef = useRef(levelEntries);
-  levelEntriesRef.current = levelEntries;
+  const levelEntriesRef = useRef<readonly TranscriptEntry[]>(levelEntries);
+  levelEntriesRef.current = openStep ? levelEntries : agentEntries;
   const openSubagentTurn = useCallback((turn: Pick<TranscriptTurn, "subagent" | "text" | "role" | "workflow" | "helper">, fromList = false) => {
     const token = turn.subagent;
     if (!token) return;
@@ -390,18 +391,18 @@ export function useSubagentReader({
     setFollowing(null);
     // A Workflow run is no subagent the agent list views; a description
     // shared by two leaves Focus where it was.
-    const found = sessionEntries.filter((entry) => entry.kind === "agent" && entry.subagent && !entry.workflow && !entry.helper
+    const found = agentEntries.filter((entry) => entry.kind === "agent" && entry.subagent && !entry.workflow && !entry.helper
       && isViewedSubagent(following, { task: entry.text, role: entry.role }));
     const token = found.length === 1 ? found[0].subagent : undefined;
     if (!token) return;
     const entry = found[0];
     setSubagentPath((path) => (path.length === 1 && path[0].token === token ? path
-      : openSubagent([], { token, task: entry.text, role: entry.role }, sessionEntries, -1)));
+      : openSubagent([], { token, task: entry.text, role: entry.role }, agentEntries, -1)));
     closeChatIndex();
     atBottomRef.current = true;
     setAtBottom(true);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [following, sessionEntries]);
+  }, [following, agentEntries]);
   const openListedSubagent = (entry: TranscriptEntry) => {
     if (!entry.subagent) return;
     openSubagentTurn(entry, true);

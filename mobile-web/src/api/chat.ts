@@ -200,9 +200,9 @@ export interface SessionTranscript {
   entries: TranscriptEntry[];
   /** Earlier turns exist that this answer does not carry. */
   truncated: boolean;
-  /** How many subagents only those earlier turns hold — the Subagents
-   * index counts them with the ones it lists. */
-  agentsEarlier?: number;
+  /** The `agent` entries of the subagents those earlier turns sent off,
+   * oldest first (`withAgentsBefore`). */
+  agentsBefore?: TranscriptEntry[];
   /** The prompt the oldest entry answers, when the entry limit left it out:
    * the Reader pins it over a turn that opens on its answers. */
   cutPrompt?: TranscriptEntry;

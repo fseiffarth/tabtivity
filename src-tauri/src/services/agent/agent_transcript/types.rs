@@ -249,11 +249,11 @@ pub struct AgentTranscript {
     /// read, or beyond the entry limit. A larger `limit` reaches the latter.
     #[serde(default)]
     pub truncated: bool,
-    /// How many of the session's subagents only the turns `truncated` leaves
-    /// out spawned — the Subagents index counts them with the ones it lists.
-    /// A long session that never spawned one is `truncated` with zero.
-    #[serde(default, rename = "agentsEarlier", skip_serializing_if = "is_zero")]
-    pub agents_earlier: u32,
+    /// The `agent` entries of the subagents that the turns `truncated` leaves
+    /// out sent off, oldest first ([`MAX_AGENTS_BEFORE`]): every list of the
+    /// session's subagents shows them, at work or done.
+    #[serde(default, rename = "agentsBefore", skip_serializing_if = "Vec::is_empty")]
+    pub agents_before: Vec<TranscriptEntry>,
     /// The prompt the oldest entry answers, when the entry limit left it out:
     /// a turn longer than the limit opens on its answers, and the Reader pins
     /// the prompt they belong to above them.

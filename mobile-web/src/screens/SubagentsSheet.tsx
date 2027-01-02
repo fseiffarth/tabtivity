@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { CloseIcon } from "../glyphs";
 import { getTranscript, type TabRow, type TranscriptEntry } from "../api";
-import { openSubagent, splitByWork, subagentsIn, type SubagentStep } from "../terminal/subagents";
+import { openSubagent, splitByWork, subagentsIn, withAgentsBefore, type SubagentStep } from "../terminal/subagents";
 import { WorktreeChip, worktreeTitle } from "../components/AgentModeMarks";
 import { useT } from "../../../src/lib/i18n";
 import { isUntested } from "../../../src/lib/untested";
@@ -25,7 +25,7 @@ export function SubagentsSheet({ tab, onClose, onOpen }: {
 }) {
   useBackLayer(onClose);
   const t = useT();
-  const [entries, setEntries] = useState<TranscriptEntry[] | null>(null);
+  const [entries, setEntries] = useState<readonly TranscriptEntry[] | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let version: string | undefined;
@@ -36,7 +36,7 @@ export function SubagentsSheet({ tab, onClose, onOpen }: {
         if (signal.aborted || next.unchanged) return;
         version = next.version;
         setFailed(!next.available);
-        setEntries(next.available ? next.entries : []);
+        setEntries(next.available ? withAgentsBefore(next.entries, next.agentsBefore) : []);
       },
       () => {
         if (signal.aborted) return;
