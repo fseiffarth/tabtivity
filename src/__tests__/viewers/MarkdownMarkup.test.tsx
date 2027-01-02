@@ -169,6 +169,40 @@ describe("Mark up on a Markdown file", () => {
     expect(layers()).toHaveLength(2);
   });
 
+  /** Marking with reloading off, a new version on disk, then back to Edit
+   *  with the read of it still under way. */
+  async function leaveWithNewVersion() {
+    useSettingsStore.setState({ settings: { pdf_markup_auto_reload: false, autosave: false } as never });
+    await open();
+    await enter();
+    text = "# Title\n\nthe agent's text\n";
+    act(() => h.disk[h.disk.length - 1]());
+    await screen.findByTitle(/changed on disk/);
+    let answer!: (ok: boolean) => void;
+    const plain = h.invoke.getMockImplementation()!;
+    h.invoke.mockImplementation((cmd: string, args?: Record<string, unknown>) =>
+      cmd === "read_file_text"
+        ? new Promise((done, fail) => { answer = (ok) => (ok ? done(text) : fail("gone")); })
+        : plain(cmd, args));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    return answer;
+  }
+
+  it("keeps what is typed while a held-back version is read on leaving", async () => {
+    const answer = await leaveWithNewVersion();
+    const box = await waitFor(() => document.querySelector("textarea")!);
+    fireEvent.change(box, { target: { value: "typed since" } });
+    await act(async () => answer(true));
+    expect(document.querySelector("textarea")!.value).toBe("typed since");
+    expect(document.querySelector(".file-viewer-reload-banner")).toBeTruthy();
+  });
+
+  it("says the file changed when a held-back version cannot be read", async () => {
+    const answer = await leaveWithNewVersion();
+    await act(async () => answer(false));
+    expect(document.querySelector(".file-viewer-reload-banner")).toBeTruthy();
+  });
+
   it("is held back by unsaved edits", async () => {
     useSettingsStore.setState({ settings: { autosave: false } as never });
     await open();

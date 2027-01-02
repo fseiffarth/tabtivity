@@ -242,7 +242,7 @@ export function TextView({
   const { chooseOption, confirmAction, showMessage, dialogs } = useDialogs();
   const {
     error, draft, setDraft, loaded, isDirty, saving, saveError, save,
-    undo, redo, canUndo, canRedo, externalChange, reloadFromDisk, keepMine, disk,
+    undo, redo, canUndo, canRedo, externalChange, reloadFromDisk, takeFromDisk, keepMine, disk,
   } = useEditableFile(path, true, diskDoor);
   const ai = useTabAiPrefs(tabKey, type);
   const ac = ai.ac;
@@ -844,7 +844,7 @@ export function TextView({
       loaded={loaded}
       dirty={isDirty || saving}
       disk={disk}
-      reload={reloadFromDisk}
+      reload={takeFromDisk}
       diskDoor={diskDoor}
       onMarking={() => setMode("preview")}
     >

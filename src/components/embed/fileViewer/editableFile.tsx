@@ -365,12 +365,27 @@ export function useEditableFile(
       .then((text) => { if (loadedIdentity.current === identity) seedFromDisk(text); })
       .catch((e) => { if (loadedIdentity.current === identity) setSaveError(String(e)); });
   }, [path, scope, seedFromDisk, identity]);
+  /** A new version held back for the marks, taken when they let go: never over
+   *  text typed since, and a read that fails leaves the banner standing. */
+  const takeFromDisk = useCallback(() => {
+    readFileText(path, scope)
+      .then((text) => {
+        if (loadedIdentity.current !== identity) return;
+        if (isDirtyRef.current) setExternalChange(true);
+        else seedFromDisk(text);
+      })
+      .catch((e) => {
+        if (loadedIdentity.current !== identity) return;
+        setSaveError(String(e));
+        setExternalChange(true);
+      });
+  }, [path, scope, seedFromDisk, identity]);
   const keepMine = useCallback(() => setExternalChange(false), []);
 
   return {
     content, error, draft, setDraft, loaded, isDirty, saving, saveError, save, saveClean,
     undo, redo, canUndo, canRedo,
-    externalChange, reloadFromDisk, keepMine,
+    externalChange, reloadFromDisk, takeFromDisk, keepMine,
     /** The text last read from or written to disk — what a build sees. */
     baseline,
     /** Counts the reads and writes of the file, with its size in bytes. */

@@ -123,7 +123,7 @@ export function MarkdownView({
   const diskDoor = useRef<((reload: () => void) => void) | null>(null);
   const {
     error, draft, setDraft, loaded, isDirty, saving, saveError, save,
-    undo, redo, canUndo, canRedo, externalChange, reloadFromDisk, keepMine, disk,
+    undo, redo, canUndo, canRedo, externalChange, reloadFromDisk, takeFromDisk, keepMine, disk,
   } = useEditableFile(path, true, diskDoor);
   const scope = useFileScope();
   const visible = usePaneVisible();
@@ -150,7 +150,7 @@ export function MarkdownView({
     dirty: isDirty || saving,
     docVersion: disk.loads,
     sheets,
-    reload: reloadFromDisk,
+    reload: takeFromDisk,
   });
   const { marking } = sheet;
   diskDoor.current = sheet.diskChanged;
