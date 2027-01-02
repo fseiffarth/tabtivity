@@ -680,6 +680,7 @@ export const COMMAND_CLASS_ROWS: readonly (readonly [string, CommandClass])[] = 
   ["check_project_site", "core"],
   ["clear_archive", "core"],
   ["create_project", "core"],
+  ["create_sample_project", "core"],
   ["delete_archived_project", "core"],
   ["delete_project_forever", "core"],
   ["project_delete_preview", "core"],

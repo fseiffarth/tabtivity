@@ -124,6 +124,7 @@ export const UNTESTED = {
   "desktop.helpAgent": { area: "shell", what: "Header ? button · opens the default agent as a Help tab in the root console (reused while live); no agent → cloud/local install dialog" },
   "desktop.intro.tools": { area: "shell", what: "How to start · Your tools page: VPN control, Global remote machines and contextual hints as switches that show the live setting and save at once; once the page was shown, the separate \"Using VPN or remote machines?\" ask no longer follows a first-run wizard" },
   "desktop.intro.goals": { area: "shell", what: "How to start · Goals page: multi-select goal cards, live 'Next up' preview, answers remembered and shape the route" },
+  "desktop.intro.sample": { area: "shell", what: "How to start · What next: Open the practice page makes the first-steps project once (a second click opens the same one), opens a tab of the default agent and start-here.md in Mark up; a Submit changes the page and Undo puts it back" },
   "desktop.intro.forYou": { area: "shell", what: "How to start · For you page: lessons matched to the chosen goals, Walk me through it starts each" },
   "settings.vmPrerequisites": { area: "settings", what: "VM page · install missing QEMU prerequisites in a root terminal tab" },
   "settings.showUntestedTags": { area: "settings", what: "General page · show or hide every untested tag" },

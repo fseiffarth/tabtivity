@@ -339,6 +339,7 @@ pub fn run() {
             commands::projects::set_remote_mirror_dir,
             commands::projects::move_remote_mirror,
             commands::projects::create_project,
+            commands::sample_project::create_sample_project,
             commands::projects::preview_project_scaffold,
             commands::projects::project_agents_empty,
             commands::projects::project_scaffold_missing,

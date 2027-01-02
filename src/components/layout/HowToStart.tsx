@@ -38,6 +38,7 @@ import { ProjectsPage } from "./intro/ProjectsPage";
 import { AgentsPage } from "./intro/AgentsPage";
 import { LocalModelsPage } from "./intro/LocalModelsPage";
 import { AskAppPage } from "./intro/AskAppPage";
+import { SampleProjectCard } from "./intro/SampleProjectCard";
 import { ChevronLeftIcon, ChevronRightIcon } from "../common/icons/Icon";
 
 /** Stable empty list for a wizard without an import question. */
@@ -336,6 +337,7 @@ function DonePage({ goals, onClose, onChangeGoals }: {
   return (
     <>
       <p className="settings-help">{t("intro.done.lead")}</p>
+      <SampleProjectCard onClose={onClose} />
       {lesson && <p className="settings-help">{t("intro.done.startWith")}</p>}
       <div className="settings-link-row">
         {lesson && (

@@ -84,6 +84,7 @@ pub mod remote;
 pub mod remote_runtime;
 pub mod remote_unpair;
 pub mod root_mcp;
+pub mod sample_project;
 pub mod search;
 pub mod settings;
 pub mod share;

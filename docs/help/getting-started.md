@@ -54,6 +54,21 @@ is the shortest path from a fresh install to a working agent tab.
 5. **Find your files.** Reveal the file panel at the right edge; double-click
    a file to open it in Tabtivity's built-in viewer.
 
+## Try it on a practice page
+
+The last page of **How to start** (What next) has **Open the practice page**. It
+makes a small project, `first-steps`, opens a tab of your default agent in it,
+and opens `start-here.md` in Mark up: an invitation with mistakes in it. Strike
+out or circle what should change, press **Send to agent**, and the agent edits the
+page. **Undo** in the Agent panel takes the round back.
+
+The project also holds `poster.html`, a small web page, and `letter.pdf`, which
+is built from `letter.tex`. Changing the letter needs LaTeX on your computer;
+the other two need nothing but an agent. If you have not chosen an agent yet,
+open one from the tab bar's `+` first. The button opens the same project again
+later; delete it like any other project when you are done. See
+`pdf-and-markup`.
+
 ## Learning more inside Tabtivity
 
 - **How to start** — the first-run introduction; reopen it from the Settings

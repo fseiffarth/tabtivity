@@ -3723,7 +3723,7 @@ fn init_repo_without_scaffold(dir: &Path, git_type: &str) {
 /// the user's configured git identity, falling back to a Tabtivity identity only when
 /// git can't resolve one (fresh machine, no global `user.name`/`user.email`) so the
 /// commit never silently fails for lack of a committer and leaves HEAD unborn.
-fn git_scaffold_commit(dir: &Path) {
+pub(crate) fn git_scaffold_commit(dir: &Path) {
     // Hardened, hooks off: "extend to remote" seeds this commit in an existing
     // local repo, whose `.git/config` and hooks a fenced agent may have written.
     use crate::commands::git::hookless_git_command_in;

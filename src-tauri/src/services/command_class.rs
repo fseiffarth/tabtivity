@@ -931,6 +931,7 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("check_project_site", Core),
     ("clear_archive", Core),
     ("create_project", Core),
+    ("create_sample_project", Core),
     ("delete_archived_project", Core),
     ("delete_project_forever", Core),
     ("project_delete_preview", Core),
