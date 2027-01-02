@@ -33,7 +33,7 @@ beforeEach(() => {
     projects: [{ id: "p1", name: "Project One", directory: "/p", local_file: "/p/project.json" }] as never,
   });
   useTabsStore.setState({
-    tabsByScope: { p1: [tab("a", "Split deck commits"), tab("b", "Tabdeck algorithm"), tab("c", "shell")] },
+    tabsByScope: { p1: [tab("a", "Split deck commits"), tab("b", "Tabdeck algorithm"), { ...tab("c", "shell"), cmd: "bash", kind: "shell" }] },
   });
   useActivityStore.setState({
     statusTabsByScope: {
@@ -62,6 +62,20 @@ describe("status bar project chip", () => {
     expect(screen.getByText("↑18")).toBeTruthy();
     expect(document.querySelector(".statusbar-context-count.is-working")?.textContent).toMatch(/^1 /);
     expect(document.querySelector(".statusbar-context-count.is-waiting")?.textContent).toMatch(/^1 /);
+  });
+
+  it("counts an agent whose turn is over but whose command still runs", () => {
+    useActivityStore.setState({
+      statusTabsByScope: {
+        p1: [
+          { key: "a", state: "working" },
+          { key: "b", state: "working", shell: true },
+          { key: "c", state: "working", shell: true },
+        ],
+      },
+    });
+    render(<StatusBarContext />);
+    expect(document.querySelector(".statusbar-context-count.is-working")?.textContent).toMatch(/^2 /);
   });
 
   it("opens the Git view from the branch", async () => {

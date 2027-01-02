@@ -68,8 +68,8 @@ function useCurrentBranch(projectId: string | null, dir: string, local: boolean)
 }
 
 /** The active project's agent tabs that are waiting on you or working, in
- *  tab-bar order, with the label the tab strip shows. Shell tabs (a command
- *  running) are left out: the chip counts agents. */
+ *  tab-bar order, with the label the tab strip shows. Shell tabs are left out:
+ *  the chip counts agents. */
 function useAgentRows(activeId: string | null) {
   const statusTabs = useActivityStore((s) => (activeId ? s.statusTabsByScope[activeId] : undefined));
   const tabs = useTabsStore((s) => (activeId ? s.tabsByScope[activeId] : undefined));
@@ -77,9 +77,12 @@ function useAgentRows(activeId: string | null) {
     const waiting: AgentRow[] = [];
     const working: AgentRow[] = [];
     for (const st of statusTabs ?? []) {
-      if (st.shell) continue;
       if (st.state !== "working" && st.state !== "needs-decision") continue;
       const tab = tabs?.find((t) => t.key === st.key);
+      // `st.shell` alone does not mean a shell tab: it also marks an agent whose
+      // turn is over while a command it started keeps running. That one is still
+      // at work, and its tab's lamp says so.
+      if (st.shell && tab?.kind !== "agent" && tab?.kind !== "local_agent") continue;
       const row = { key: st.key, label: tab ? tabDisplayLabel(tab) : st.key };
       (st.state === "working" ? working : waiting).push(row);
     }
