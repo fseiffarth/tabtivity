@@ -2839,6 +2839,7 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
 .reader-overview-open:hover { color: var(--text-primary); background: var(--bg-hover); }
 /* The list and the prompt pinned over its top. */
 .terminal-reader-stream {
+  --reader-agent-dock-height: 48px;
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
@@ -2848,6 +2849,28 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
 /* A separate strip outside the native scrollbar, including when that
    scrollbar runs past the session overview. */
 .terminal-reader-stream:has(.reader-event-rail) { margin-right: 16px; }
+.terminal-reader-jump-latest {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 5px var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-full);
+  background: var(--reader-page);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  cursor: var(--cur-pointer, pointer);
+}
+.terminal-reader-stream:has(.terminal-reader-agent-dock-slot) .terminal-reader-jump-latest {
+  bottom: calc(var(--reader-agent-dock-height) + 4px);
+}
+.terminal-reader-jump-latest:hover { background: var(--bg-hover); }
 .terminal-reader.has-overview:has(.reader-event-rail) .reader-overview {
   right: 30px;
   width: calc(var(--reader-overview) - 30px);
@@ -4165,7 +4188,7 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
   flex: none;
   display: flex;
   flex-direction: column;
-  min-height: 48px;
+  min-height: var(--reader-agent-dock-height);
   margin: 0 calc(-1 * (var(--reader-margin, 0px) + 18px + min(var(--reader-margin, 0px), 18px))) -24px;
   pointer-events: none;
 }

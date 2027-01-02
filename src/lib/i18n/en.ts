@@ -7352,6 +7352,7 @@ export const enSource = {
   "terminal.reader.syncing": "Copying the conversation from the host…",
   "terminal.reader.empty": "No turns yet — the conversation shows here once the agent has answered.",
   "terminal.reader.earlier": "Show earlier turns",
+  "terminal.reader.jumpLatest": "Jump to latest",
   "terminal.reader.cut": "Cut here — the full text is in the terminal and the session.",
   "terminal.reader.subagent": "Subagent",
   "terminal.reader.subagentDone": "done",

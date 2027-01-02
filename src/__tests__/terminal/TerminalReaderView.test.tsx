@@ -262,6 +262,27 @@ describe("the agent pane's Reader", () => {
     expect(host.textContent).not.toContain("[Request interrupted");
   });
 
+  it("offers a jump to the latest messages while reading older ones", async () => {
+    reader(host);
+    await screen.findByText("fix the parser");
+    const list = host.querySelector<HTMLElement>(".terminal-reader-list")!;
+    Object.defineProperties(list, { clientHeight: { value: 400 }, scrollHeight: { value: 1000 } });
+    const jump = () => screen.queryByRole("button", { name: /^Jump to latest/ });
+
+    list.scrollTop = 600;
+    fireEvent.scroll(list);
+    expect(jump()).toBeNull();
+
+    list.scrollTop = 100;
+    fireEvent.scroll(list);
+    const button = screen.getByRole("button", { name: /^Jump to latest/ });
+    button.focus();
+    fireEvent.click(button);
+    expect(list.scrollTop).toBe(1000);
+    expect(jump()).toBeNull();
+    expect(document.activeElement).toBe(list);
+  });
+
   it("pins the prompt a long turn left behind Show earlier turns", async () => {
     invoke.mockImplementation((command: string) =>
       Promise.resolve(command === "agent_tab_transcript"

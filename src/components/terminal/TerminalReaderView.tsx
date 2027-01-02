@@ -18,7 +18,7 @@ import { isPermissionDialog, permissionSubject } from "../../../mobile-web/src/t
 import { CliHandoffDialog } from "../agents/CliHandoffDialog";
 import { canContinueInAnotherCli } from "../agents/CliHandoffMenuItem";
 import type { CliHandoffFrom } from "../../lib/agents/cliHandoff";
-import { ChevronLeftIcon } from "../common/icons/Icon";
+import { ArrowDownIcon, ChevronLeftIcon } from "../common/icons/Icon";
 import { useUse24h } from "../../lib/timeFormat";
 import { agentTabLabel } from "../../stores/agents/agentModels";
 import { useAgentClearUndoStore } from "../../stores/agents/agentClearUndo";
@@ -192,6 +192,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   const [readTick, setReadTick] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
   const stuck = useRef(true);
+  const [awayFromLatest, setAwayFromLatest] = useState(false);
   const keepFromBottom = useRef<number | null>(null);
   const version = useRef<string | undefined>();
   /** The subagents walked into from the session, outermost first; empty
@@ -684,12 +685,36 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     setPinnedTime(owner?.dataset.promptTime ?? owner?.querySelector(":scope > .terminal-reader-time")?.textContent ?? "");
   }, []);
 
-  const onScroll = () => {
+  const checkLatest = useCallback(() => {
     const list = listRef.current;
-    if (!list) return;
-    stuck.current = list.scrollHeight - list.scrollTop - list.clientHeight < 24;
+    if (!list?.clientHeight) return;
+    const away = list.scrollHeight - list.scrollTop - list.clientHeight >= 24;
+    setAwayFromLatest(away);
+    return away;
+  }, []);
+  const onScroll = () => {
+    const away = checkLatest();
+    if (away !== undefined) stuck.current = !away;
     checkPinnedPrompt();
   };
+  const jumpToLatest = () => {
+    const list = listRef.current;
+    if (!list) return;
+    keepFromBottom.current = null;
+    list.scrollTop = list.scrollHeight;
+    stuck.current = true;
+    setAwayFromLatest(false);
+    checkPinnedPrompt();
+    list.focus({ preventScroll: true });
+  };
+  const streamVisible = visible && ((shown && !panelShown) || sideSent);
+  useEffect(() => {
+    const list = listRef.current;
+    if (!streamVisible || !list) return;
+    const observer = new ResizeObserver(checkLatest);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [streamVisible, checkLatest]);
   useLayoutEffect(() => {
     const list = listRef.current;
     if (!list) return;
@@ -706,7 +731,8 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       list.scrollTop = list.scrollHeight;
     }
     checkPinnedPrompt();
-  }, [turns, pending, live, strayShown, unrecorded, shownTranscript, visible, checkPinnedPrompt]);
+    checkLatest();
+  }, [turns, pending, live, strayShown, unrecorded, shownTranscript, visible, streamVisible, checkLatest, checkPinnedPrompt]);
 
   const showEarlier = () => {
     const list = listRef.current;
@@ -899,6 +925,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
         <div
           ref={listRef}
           className="terminal-reader-list"
+          tabIndex={-1}
           onScroll={() => { onScroll(); setPathHover(null); }}
           onClick={onPathClick}
           onPointerDown={onPathPointerDown}
@@ -1087,11 +1114,18 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
         </ReaderAnswerFilesContext.Provider>
         </ReaderInboxContext.Provider>
         </PathLinksContext.Provider>
-        {visible && ((shown && !panelShown) || sideSent) && <ReaderEventRail
+        {streamVisible && <ReaderEventRail
           listRef={listRef} turns={turns} blocks={blocks} links={pathLinks} inbox={readerInbox}
           projectDir={pathContext.projectDir} tabDir={tabDir} use24h={use24h}
           onFile={openInboxEntry} onDiff={diffsOffered ? showChangesOf : undefined} onLink={onOpenUrl}
         />}
+        {streamVisible && awayFromLatest && (
+          <button type="button" className="terminal-reader-jump-latest" onClick={jumpToLatest}>
+            <ArrowDownIcon size={14} aria-hidden="true" />
+            {t("terminal.reader.jumpLatest")}
+            <UntestedTag id="terminal.reader.jumpLatest" />
+          </button>
+        )}
         <PathLinkHint hover={visible ? pathHover : null} />
         {artifact && <ReaderArtifactDialog target={artifact.target} request={artifact.request} onClose={() => setArtifact(null)} />}
         {!openStep && pinnedPrompt && (

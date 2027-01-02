@@ -491,6 +491,9 @@ read as an option. The vendor's cloud needs a plan that includes it.
 
 ## Talk to an agent as a chat
 
+When you scroll up in desktop Chat, click **Jump to latest** near the bottom
+of the conversation to return to the newest messages and follow new replies.
+
 Claude, Codex, OpenCode, Antigravity, Copilot, Meta Muse Code and Cursor tabs can be
 used as a chat instead of the terminal — the same chat view the phone's Focus uses. The prompt row above
 the terminal ends in a view strip: one **Chat ⇄ Terminal** switch (the view you are on is the brighter word;
