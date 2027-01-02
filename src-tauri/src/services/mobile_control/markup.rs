@@ -115,7 +115,7 @@ pub struct UndoTarget<'a> {
 pub const ASK_LINES: [&str; 5] = [
     "Ask me about every mark before you count it as a change — with the `markup_ask` tool if you have it (give the page and the words the mark is on, up to four marks per ask), rather than in prose.",
     "If a mark leaves you any choice or you are not sure what it asks, ask me with the `markup_ask` tool if you have it — give the page and the words the mark is on — rather than in prose.",
-    "Ask me only about a mark you cannot read or that leaves a real choice where a wrong guess would change what the text says — with the `markup_ask` tool if you have it, giving the page and the words the mark is on. For every other mark, take the obvious reading and say which one you took.",
+    "Ask me only about a mark you cannot read or that leaves a real choice where a wrong guess would change the result — with the `markup_ask` tool if you have it, giving the page and the words the mark is on. For every other mark, take the obvious reading and say which one you took.",
     "Ask me only about a mark you cannot act on at all without my answer — with the `markup_ask` tool if you have it, giving the page and the words the mark is on. Decide everything else yourself and say what you decided.",
     "Do not ask me anything about the marks. Decide every unclear mark yourself and list what you decided and why.",
 ];
@@ -127,7 +127,7 @@ pub const ASK_LINES: [&str; 5] = [
 pub const VIEWER_ASK_LINES: [&str; 4] = [
     "Ask me about every mark before you count it as a change, with the `markup_ask` tool (give the page and the words the mark is on, up to four marks per ask).",
     "If a mark leaves you any choice or you are not sure what it asks, ask me with the `markup_ask` tool, giving the page and the words the mark is on.",
-    "Ask me only about a mark you cannot read or that leaves a real choice where a wrong guess would change what the text says — with the `markup_ask` tool, giving the page and the words the mark is on. For every other mark, take the obvious reading and say which one you took.",
+    "Ask me only about a mark you cannot read or that leaves a real choice where a wrong guess would change the result — with the `markup_ask` tool, giving the page and the words the mark is on. For every other mark, take the obvious reading and say which one you took.",
     "Ask me only about a mark you cannot act on at all without my answer — with the `markup_ask` tool, giving the page and the words the mark is on. Decide everything else yourself and say what you decided.",
 ];
 /// What follows a `VIEWER_ASK_LINES` line: where the reader is, and what to do
@@ -142,8 +142,10 @@ pub const VIEWER_ASK_ONLY: &str = "I am looking at the PDF, not at this chat, so
 /// button, which the badge counts. Without it agents closed with "tell me to
 /// go ahead" in their reply, which the reader at the PDF never sees.
 pub const LIST_GO_AHEAD: &str = "Once you have listed the changes, end your turn: I give the go-ahead with the Make these changes button beside the PDF, so do not ask me for it in your reply.";
-/// The dial's stop while the reader has not moved it.
-pub const DEFAULT_ASK: u8 = 2;
+/// The dial's stop while the reader has not moved it: ask whenever a mark
+/// leaves a choice. It was 2 (when unsure) until 2027-01-02, when the user found
+/// that agents hardly asked any more.
+pub const DEFAULT_ASK: u8 = 1;
 /// The longest round id a view may mint for a Submit (`valid_round`).
 pub const MAX_ROUND_CHARS: usize = 16;
 
@@ -1828,7 +1830,7 @@ mod tests {
              Page 3: @.", crate::app_slug!(), "/inbox/a.png\n\
              Page 7: @.", crate::app_slug!(), "/inbox/b.png\n\
              Read every mark (strike-throughs, insertions, circled parts, margin notes) and list the changes they ask for, and any mark you could not read. Do not change any file yet — not this one, not the sources it is built from, not any other file — until I tell you which changes to make.\n\
-             Ask me only about a mark you cannot read or that leaves a real choice where a wrong guess would change what the text says — with the `markup_ask` tool if you have it, giving the page and the words the mark is on. For every other mark, take the obvious reading and say which one you took.\n\
+             If a mark leaves you any choice or you are not sure what it asks, ask me with the `markup_ask` tool if you have it — give the page and the words the mark is on — rather than in prose.\n\
              Once you have rebuilt the PDF, send it to me with `", crate::app_slug!(), "-send --phone <file>`.")
         );
     }
@@ -2149,7 +2151,7 @@ mod tests {
         let pages = vec![page(1, concat!(".", crate::app_slug!(), "/inbox/a.png"))];
         let mut parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: Some("  Fix only the typos.\nAsk me first.  "), ask: None, round: None, origin: Origin::Chat, list_round: false, send_back: false, model: None, text: false };
         let text = prompt(&parts);
-        assert!(text.ends_with(&format!("Page 1: @.{}/inbox/a.png\nFix only the typos.\nAsk me first.\n{}", crate::app_slug!(), ASK_LINES[2])), "{text}");
+        assert!(text.ends_with(&format!("Page 1: @.{}/inbox/a.png\nFix only the typos.\nAsk me first.\n{}", crate::app_slug!(), ASK_LINES[usize::from(DEFAULT_ASK)])), "{text}");
         assert!(!text.contains(DEFAULT_INSTRUCTION));
         parts.instruction = Some(" \n ");
         assert!(prompt(&parts).ends_with(&format!("{DEFAULT_INSTRUCTION}\n{}", ASK_LINES[usize::from(DEFAULT_ASK)])));

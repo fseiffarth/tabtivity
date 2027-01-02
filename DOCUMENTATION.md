@@ -566,8 +566,9 @@ every round is list-first. A custom Mark up prompt is sent as written in either
 mode; the field starts from the default of the current mode.
 
 How often the agent stops to ask about a mark is a five-stop slider beside the
-prompt — **Ask always**, **Ask often**, **Ask when unsure** (default: only
-unreadable marks and real choices), **Ask rarely**, **Never ask** — the
+prompt — **Ask always**, **Ask often** (default: whenever a mark leaves a
+choice), **Ask when unsure** (only unreadable marks and real choices), **Ask
+rarely**, **Never ask** — the
 phone's in Home → ⚙ This device → **Mark up prompt**, the desktop's in Settings →
 PDF markup. When a mark leaves the agent a choice it may ask about, a local
 Claude, Codex or MCP-enabled Vibe tab can ask with its `markup_ask` tool (`docs/context/markup_mcp.md`;

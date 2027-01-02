@@ -194,7 +194,8 @@ Settings → Agents → **PDF markup**:
 - With it off, the agent first lists what your marks ask for; **Make these
   changes** tells it to go ahead.
 - **Questions about your marks**: how often the agent stops to ask — from
-  **Ask always** to **Never ask**.
+  **Ask always** to **Never ask** (default: **Ask often**, whenever a mark leaves
+  a choice).
 - **Hand each Submit to a new subagent**: each round goes to a new background
   subagent, so rounds run side by side (for CLIs that have subagents, such as
   Claude Code).

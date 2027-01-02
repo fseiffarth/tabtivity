@@ -153,7 +153,7 @@ export function markupUndoNote(files: readonly string[], more: number): string {
  * desktop words each stop and puts it after the instruction; the phone only
  * picks one. Equal to `DEFAULT_ASK` there (a test checks this file). */
 export const MARKUP_ASK_STOPS = 5;
-export const DEFAULT_MARKUP_ASK = 2;
+export const DEFAULT_MARKUP_ASK = 1;
 
 function isAskStop(value: unknown): value is string {
   return typeof value === "string" && /^[0-4]$/.test(value);

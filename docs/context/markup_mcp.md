@@ -26,7 +26,7 @@ else the project's only open markup; else `markup_not_found` listing up to
 ten handles with their files.
 
 How often the agent may ask is the reader's dial, not the instruction:
-`markup::ASK_LINES` (five stops, default `DEFAULT_ASK`), put after the
+`markup::ASK_LINES` (five stops, default `DEFAULT_ASK` = Ask often), put after the
 instruction in the Submit prompt. A round started outside a chat
 (`markup::Origin::Viewer`) gets `VIEWER_ASK_LINES` + `VIEWER_ASK_ONLY`: ask
 only with `markup_ask`, never in the reply or the CLI's own picker. The
