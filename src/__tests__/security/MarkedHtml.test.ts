@@ -76,3 +76,14 @@ it("turns view heights into pixels, which cannot grow with the frame", () => {
   expect(fixedHeights(".a{height:100vh;margin:-10vh;width:50vw;top:calc(100dvh - 2.5vh);font-size:1vmin}.h-10vh{}", VIEW))
     .toBe(".a{height:1100px;margin:-110px;width:50vw;top:calc(1100px - 27.5px);font-size:8px}.h-10vh{}");
 });
+
+it("reads a long run of digits in no time", () => {
+  const started = performance.now();
+  const css = `.a{width:${"1".repeat(400_000)}}`;
+  expect(fixedHeights(css, VIEW)).toBe(css);
+  expect(performance.now() - started).toBeLessThan(1000);
+});
+
+it("drops templates, which a parser could show without readable words", () => {
+  expect(buildMarkedDoc('<div><template shadowrootmode="open"><p>shown</p></template>kept</div>', VIEW)).not.toMatch(/template|shown/);
+});

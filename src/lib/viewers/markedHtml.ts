@@ -21,16 +21,18 @@ import { buildPreviewDoc } from "./format";
  *  `allow-scripts` beside this one a file's script could run as the app. */
 export const MARKED_SANDBOX = "allow-same-origin";
 
-/** Dropped with all they hold. */
-const DROPPED = "script, base, link, iframe, frame, frameset, object, embed, portal, meta[http-equiv]";
+/** Dropped with all they hold. A `template` shows nothing, unless the frame's
+ *  parser makes it a shadow root, whose words could not be read. */
+const DROPPED = "script, template, base, link, iframe, frame, frameset, object, embed, portal, meta[http-equiv]";
 /** Dropped from every element: navigation, focus, and late loading. `name`
  *  goes because `<img name="body">` makes `document.body` that image, for the
  *  app's reading of the frame too. */
 const DROPPED_ATTRIBUTES = new Set(["name", "target", "ping", "download", "autofocus", "loading", "action", "formaction", "srcdoc"]);
 
 /** Height units of a stylesheet. The frame is made as tall as its document,
- *  and a `100vh` block would grow with it, without end. */
-const HEIGHT_UNIT = /(^|[\s:(,+*/]-?)(\d*\.?\d+)[sld]?(vh|vb|vmin|vmax)\b/gi;
+ *  and a `100vh` block would grow with it, without end. The digits are
+ *  bounded: an open run of them costs its square. */
+const HEIGHT_UNIT = /(^|[\s:(,+*/]-?)(\d{1,20}(?:\.\d{1,20})?|\.\d{1,20})[sld]?(vh|vb|vmin|vmax)\b/gi;
 
 /** `css` with those units as pixels of a `view`, `[width, height]`. */
 export function fixedHeights(css: string, view: readonly [number, number]): string {
