@@ -614,7 +614,9 @@ than a warm turn. To start over instead, type `/clear` (Claude) or `/new`
 (Codex). The chip goes away once you send the next message. A resumed Claude
 conversation shows Claude's own estimate in dollars instead.
 
-**Diffs** lists the files the conversation changed, newest first. For Claude
+**Diffs** shows what the conversation changed, newest first, with the changed
+files in a column on the right as in Data (**Created**, **Changed**): pick one
+to see only its changes, **All files** for every one. For Claude
 that includes files a shell command changed (a `sed` or a script, not only its
 edit tool); those cards say so, because Claude records them by comparing the
 folder before and after the command, so an edit another program made in the

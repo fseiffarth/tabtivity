@@ -180,12 +180,13 @@ describe("steering inside the Reader's Diffs view", () => {
     const selected = () => [...files()].findIndex((option) => option.getAttribute("aria-selected") === "true");
     expect(selected()).toBe(0);
     press("down", { shiftKey: true });
+    // The drawn order: Created (b.md) before Changed (a.rs, edited twice).
     expect(selected()).toBe(1);
-    expect(host.querySelectorAll(".terminal-changes-card").length).toBe(2);
+    expect(host.querySelectorAll(".terminal-changes-card").length).toBe(1);
     expect(cursorAt(host)).toBe(0);
     press("down", { shiftKey: true });
     expect(selected()).toBe(2);
-    expect(host.querySelectorAll(".terminal-changes-card").length).toBe(1);
+    expect(host.querySelectorAll(".terminal-changes-card").length).toBe(2);
     press("down", { shiftKey: true });
     expect(selected()).toBe(0);
     expect(host.querySelectorAll(".terminal-changes-card").length).toBe(3);

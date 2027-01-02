@@ -4354,6 +4354,7 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
   z-index: 0;
   flex: 1 1 auto;
   min-height: 0;
+  background: var(--reader-page);
 }
 .terminal-reader.panel-open > :is(.terminal-reader-subagent-bar, .terminal-reader-subagent-index, .terminal-reader-stream-anchor) {
   display: none;
@@ -4477,19 +4478,17 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
 }
 .reader-side-chat-body .terminal-reader-turns { padding: var(--space-3); }
 .reader-side-chat-body .terminal-reader-turn.user { max-width: 94%; }
-.terminal-changes-body { display: flex; flex: 1; min-height: 0; }
+/* Diffs and Data: what was picked, its file list on the right like the
+   Chat's overview, so switching views keeps the list on one side. */
+.terminal-changes-body { display: flex; flex-direction: row-reverse; flex: 1; min-height: 0; }
 .terminal-changes-body > .terminal-changes-files {
   width: clamp(160px, 22%, 260px);
   max-height: none;
   border-bottom: none;
-  border-right: 1px solid var(--border-subtle);
+  border-left: 1px solid var(--border-subtle);
   background: var(--bg-subtle);
 }
 .terminal-changes-body > .terminal-changes-list { min-width: 0; }
-/* The Data tab: the picked file's viewer, its list on the right like the
-   Chat's overview (the Diffs tab keeps its list on the left). */
-.terminal-files > .terminal-changes-body { flex-direction: row-reverse; }
-.terminal-files > .terminal-changes-body > .terminal-changes-files { border-right: none; border-left: 1px solid var(--border-subtle); }
 .terminal-files-viewer { position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .terminal-files-viewer > .file-viewer { flex: 1 1 auto; min-height: 0; }
 /* ‹ › on the viewer's edges step through the file list; n / N under them.
@@ -4540,6 +4539,7 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
 .terminal-files-viewless > p { margin: 0; }
 .terminal-files-viewless-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); }
 .terminal-changes-view { margin-left: auto; }
+.terminal-changes-view ~ :is(.terminal-changes-view, .terminal-changes-close) { margin-left: 0; }
 /* Diff colours, shared by the diff viewer and the agent Reader's Diffs. They
    follow each theme's --success / --danger; the word marks are the stronger tint
    of the same hue. */
@@ -4604,9 +4604,7 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
 .diff-nav svg { width: 12px; height: 12px; }
 @media (max-width: 600px) {
   .terminal-changes-body { flex-direction: column; }
-  .terminal-changes-body > .terminal-changes-files { width: auto; max-height: 25%; border-right: none; border-bottom: 1px solid var(--border-subtle); }
-  .terminal-files > .terminal-changes-body { flex-direction: column; }
-  .terminal-files > .terminal-changes-body > .terminal-changes-files { border-left: none; }
+  .terminal-changes-body > .terminal-changes-files { width: auto; max-height: 25%; border-left: none; border-bottom: 1px solid var(--border-subtle); }
 }
 .terminal-changes-head {
   flex: none;
@@ -4759,8 +4757,7 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
   flex: none;
   display: inline-flex;
   gap: 6px;
-  font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
 }
 .terminal-changes-counts .add { color: var(--success); }
 .terminal-changes-counts .del { color: var(--danger); }
@@ -4769,24 +4766,30 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px;
+  gap: var(--space-3);
+  padding: var(--space-3);
   overflow-y: auto;
 }
+/* One change, in the frame of the Chat's work cards (`.work-block`); its
+   kind in the colour its file's group has in the list. */
 .terminal-changes-card {
+  --chat-file: var(--chat-file-changed);
   flex: none;
   display: flex;
   flex-direction: column;
   min-width: 0;
-  background: var(--reader-page);
+  background: color-mix(in srgb, var(--bg-elevated) 45%, var(--bg-main));
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius);
+  border-radius: 10px;
 }
+.terminal-changes-card.add { --chat-file: var(--chat-file-created); }
+.terminal-changes-card.delete { --chat-file: var(--danger); }
 .terminal-changes-card-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-1);
+  gap: var(--space-2);
+  padding: 5px var(--space-2) 5px 6px;
+  border-radius: 9px;
 }
 .terminal-changes-fold {
   flex: 1 1 auto;
@@ -4804,14 +4807,21 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
   cursor: var(--cur-pointer, pointer);
 }
 .terminal-changes-fold:hover { background: var(--bg-hover); }
+.terminal-changes-fold > .app-icon { flex: none; color: var(--text-muted); }
 .terminal-changes-kind {
   flex: none;
-  padding: 0 6px;
-  font-size: var(--text-sm);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-weight: 600;
-  color: var(--text-secondary);
-  background: var(--bg-subtle);
-  border-radius: var(--radius-full);
+  color: var(--chat-file);
+}
+.terminal-changes-kind::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--chat-file);
 }
 /* Arrived while the panel was shown, not unfolded yet. */
 .terminal-changes-card.fresh {
@@ -4826,13 +4836,15 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
   background: var(--accent);
   border-radius: var(--radius-full);
 }
-.terminal-changes-card.add .terminal-changes-kind { color: var(--success); }
-.terminal-changes-card.delete .terminal-changes-kind { color: var(--danger); }
 .terminal-changes-time { flex: none; color: var(--text-muted); font-size: var(--text-sm); }
 .terminal-changes-open {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 22px;
   height: 22px;
+  padding: 0;
   font: inherit;
   color: var(--text-secondary);
   background: none;
@@ -4850,6 +4862,8 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
   overflow-x: auto;
   padding: 2px 0 var(--space-1);
   border-top: 1px solid var(--border-subtle);
+  border-radius: 0 0 9px 9px;
+  background: var(--bg-main);
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
   font-size: var(--text-md);
   line-height: 1.5;

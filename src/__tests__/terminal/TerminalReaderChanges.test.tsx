@@ -119,6 +119,20 @@ describe("the Reader's Changes panel", () => {
     expect(panel.querySelectorAll(".terminal-changes-card").length).toBe(3);
   });
 
+  it("groups the files as Chat and Data do, a group folding from its heading", async () => {
+    reader(host, true);
+    const files = await screen.findByRole("listbox", { name: "Changed files" });
+    const rows = (group: string) => within(within(files).getByRole("group", { name: group })).queryAllByRole("option").map((row) => row.getAttribute("title"));
+    expect(rows("Created")).toEqual(["/p/docs/b.md"]);
+    expect(rows("Changed")).toEqual(["/p/src/a.rs"]);
+    expect(within(files).getByTitle("/p/src/a.rs").textContent).toBe("a.rs2+3 −2");
+    fireEvent.click(within(files).getByRole("button", { name: /^Created/ }));
+    expect(rows("Created")).toEqual([]);
+    expect(rows("Changed")).toEqual(["/p/src/a.rs"]);
+    // A folded group only hides its rows, never its changes.
+    expect(host.querySelectorAll(".terminal-changes-card").length).toBe(3);
+  });
+
   it("marks a change that arrives while it is shown as new, folded, until it is unfolded", async () => {
     let current = changes;
     invoke.mockImplementation((command: string) => {

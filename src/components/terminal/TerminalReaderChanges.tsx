@@ -16,7 +16,9 @@ import { SIGN_IN_CARD_CLASS } from "./TerminalSignInCard";
 import { openFileEntry } from "../../lib/files/openFileEntry";
 import { openTabInScope } from "../../lib/tabs/tabScopeContext";
 import { UntestedTag } from "../common/UntestedTag";
-import { ArrowUpRightIcon, CloseIcon } from "../common/icons/Icon";
+import { ArrowUpRightIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, DiffIcon } from "../common/icons/Icon";
+import { FileIcon } from "../common/icons/FileIcon";
+import { useFoldedFileGroups } from "./ReaderFileGroups";
 import { Dropdown } from "../common/Dropdown";
 import { useCheckpointScope } from "./CheckpointDiffScope";
 import { chatMoment, chatTime } from "../../../mobile-web/src/terminal/chatTimes";
@@ -99,6 +101,27 @@ function Counts({ added, removed }: { added: number; removed: number }) {
       <span className="del">−{removed}</span>
     </span>
   );
+}
+
+/** A file's extension as `FileIcon` takes it. */
+function extOf(name: string): string | null {
+  return /\.[^./\\]+$/u.exec(name)?.[0].toLowerCase() ?? null;
+}
+
+/** The list's groups, named and coloured as the Chat overview's and the Data
+ * tab's (`ReaderFileGroups`). */
+const CHANGE_GROUPS = [
+  ["created", "terminal.reader.overviewCreated"],
+  ["changed", "terminal.reader.overviewChanged"],
+] as const;
+
+/** A changed file of the list, with its totals. */
+interface ChangedFile {
+  path: string;
+  added: number;
+  removed: number;
+  count: number;
+  created: boolean;
 }
 
 /** Each change's card key, in the store's order: when and which file, with a
@@ -248,9 +271,10 @@ export const ChangeCard = memo(function ChangeCard({ change, cardKey, fresh, cur
             setOpen(!open);
           }}
         >
-          <span className={open ? "terminal-reader-subagent-caret open" : "terminal-reader-subagent-caret"} aria-hidden="true">▾</span>
+          {open ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
           {fresh && <span className="terminal-changes-new">{t("terminal.changes.new")}</span>}
           <span className="terminal-changes-kind">{t(KIND_KEY[change.kind])}</span>
+          <FileIcon ext={extOf(name)} name={name} size={15} />
           <span className="terminal-changes-path" title={change.path}>
             {folder && <small>{folder}</small>}
             <strong>{name}</strong>
@@ -269,7 +293,7 @@ export const ChangeCard = memo(function ChangeCard({ change, cardKey, fresh, cur
             aria-label={t("terminal.changes.openDiff")}
             onClick={() => onOpenDiff(change.path)}
           >
-            ±
+            <DiffIcon />
           </button>
         )}
         {openable && onOpenFile && (
@@ -321,6 +345,7 @@ interface ChangesSteerState {
   cards: { change: FileChange; key: string }[];
   /** Every card of the read, oldest first (the file filter not applied). */
   keyed: { change: FileChange; key: string }[];
+  /** The file list's drawn rows (a folded group's left out). */
   files: { path: string }[];
   filter: string | null;
   cursor: string | null;
@@ -505,18 +530,33 @@ export function TerminalReaderChanges({ scope, ptyId, tab, cwd, visible, subagen
 
   const changes = read?.key === readKey ? read.changes : null;
   const list = useMemo(() => (changes?.available ? changes.changes : []), [changes]);
-  /** Every file changed, with its totals, in the order first changed. */
+  /** Every file changed, with its totals, the last changed first. */
   const files = useMemo(() => {
-    const byPath = new Map<string, { path: string; added: number; removed: number; count: number }>();
+    const byPath = new Map<string, ChangedFile>();
     for (const change of list) {
-      const file = byPath.get(change.path) ?? { path: change.path, added: 0, removed: 0, count: 0 };
+      const file = byPath.get(change.path) ?? { path: change.path, added: 0, removed: 0, count: 0, created: false };
       file.added += change.added;
       file.removed += change.removed;
       file.count += 1;
+      if (change.kind === "add") file.created = true;
+      // Taken out first, so the map ends in the order last changed.
+      byPath.delete(change.path);
       byPath.set(change.path, file);
     }
-    return [...byPath.values()];
+    return [...byPath.values()].reverse();
   }, [list]);
+  const fileGroups = useMemo(() => ({
+    created: files.filter((file) => file.created),
+    changed: files.filter((file) => !file.created),
+  }), [files]);
+  const [folded, fold] = useFoldedFileGroups();
+  /** The drawn rows in their order: what steering's Shift+up/down step. */
+  const drawnFiles = CHANGE_GROUPS.flatMap(([use]) => (folded.has(use) ? [] : fileGroups[use]));
+  /** Names more than one file has: their rows say the folder too. */
+  const sharedNames = useMemo(() => {
+    const names = files.map((file) => basename(file.path));
+    return new Set(names.filter((name, index) => names.indexOf(name) !== index));
+  }, [files]);
   const filter = picked && files.some((file) => file.path === picked) ? picked : null;
   // The chat's ask is taken once, when a file of the list answers to it.
   const pickTaken = useRef<number | null>(null);
@@ -689,7 +729,7 @@ export function TerminalReaderChanges({ scope, ptyId, tab, cwd, visible, subagen
   const cursorKey = inside ? effCursor : null;
   const rootRef = useRef<HTMLElement>(null);
   const live = useRef<ChangesSteerState | null>(null);
-  live.current = { cards, keyed, files, filter, cursor: effCursor, fresh: freshCards, openFile, openDiff, beginNote, root: rootRef.current };
+  live.current = { cards, keyed, files: drawnFiles, filter, cursor: effCursor, fresh: freshCards, openFile, openDiff, beginNote, root: rootRef.current };
   useEffect(() => {
     if (!steerId || !visible) return;
     return registerReaderInside(steerId, {
@@ -746,28 +786,50 @@ export function TerminalReaderChanges({ scope, ptyId, tab, cwd, visible, subagen
       <div className="terminal-changes-body">
       {checkpoints.bodyEl ?? <>
       {files.length > 0 && (
-        <div className="terminal-changes-files" role="listbox" aria-label={t("terminal.changes.files")}>
-          <button type="button" role="option" aria-selected={!filter} className={!filter ? "active" : undefined} onClick={() => setPicked(null)}>
-            <span className="terminal-changes-path"><strong>{t("terminal.changes.allFiles")}</strong></span>
-          </button>
-          {files.map((file) => {
-            const shown = shownPath(base, file.path);
-            return (
-              <button
-                type="button"
-                role="option"
-                key={file.path}
-                aria-selected={filter === file.path}
-                className={filter === file.path ? "active" : undefined}
-                title={file.path}
-                onClick={() => pickFile(filter === file.path ? null : file.path)}
-              >
-                <span className="terminal-changes-path"><strong>{shown}</strong></span>
-                {file.count > 1 && <small><CloseIcon />{file.count}</small>}
-                <Counts added={file.added} removed={file.removed} />
-              </button>
-            );
-          })}
+        <div className="terminal-changes-files">
+          <div className="terminal-files-heading">{t("mobile.sentIndex.toggle", { count: files.length })}</div>
+          <div className="reader-file-groups" role="listbox" aria-label={t("terminal.changes.files")}>
+            <button type="button" role="option" aria-selected={!filter} className={!filter ? "reader-overview-row active" : "reader-overview-row"} onClick={() => setPicked(null)}>
+              <DiffIcon size={15} />
+              <span className="reader-overview-text">{t("terminal.changes.allFiles")}</span>
+            </button>
+            {CHANGE_GROUPS.map(([use, title]) => {
+              const group = fileGroups[use];
+              if (!group.length) return null;
+              const open = !folded.has(use);
+              return (
+                <div key={use} className={`reader-overview-group ${use}`} role="group" aria-label={t(title)}>
+                  <h4>
+                    <button type="button" aria-expanded={open} title={t(open ? "terminal.reader.overviewFold" : "terminal.reader.overviewUnfold")} onClick={() => fold(use)}>
+                      {open ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
+                      <i aria-hidden="true" />{t(title)}<small>{group.length}</small>
+                    </button>
+                  </h4>
+                  {open && group.map((file) => {
+                    const name = basename(file.path);
+                    const active = filter === file.path;
+                    const folder = sharedNames.has(name) ? shownPath(base, file.path).slice(0, -name.length - 1) : "";
+                    return (
+                      <button
+                        type="button"
+                        role="option"
+                        key={file.path}
+                        aria-selected={active}
+                        className={active ? "reader-overview-row active" : "reader-overview-row"}
+                        title={file.path}
+                        onClick={() => pickFile(active ? null : file.path)}
+                      >
+                        <FileIcon ext={extOf(name)} name={name} size={15} />
+                        <span className="reader-overview-text">{name}{folder && <small> {folder}</small>}</span>
+                        {file.count > 1 && <small><CloseIcon size={10} />{file.count}</small>}
+                        <small className="reader-overview-lines"><span className="added">+{file.added}</span> <span className="removed">−{file.removed}</span></small>
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
       <div className="terminal-changes-list">
