@@ -10,6 +10,12 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) })
 const openMarkup = vi.fn();
 vi.mock("../../lib/viewers/markups", () => ({ openMarkup: (...a: unknown[]) => openMarkup(...a) }));
 
+const hydrate = vi.fn(async (_scope: string, _cwd: string) => false);
+vi.mock("../../stores/tabs", async (original) => ({
+  ...(await original<typeof import("../../stores/tabs")>()),
+  hydrateScopeFromDisk: (scope: string, cwd: string) => hydrate(scope, cwd),
+}));
+
 import { SampleProjectCard } from "../../components/layout/intro/SampleProjectCard";
 import { useProjectsStore } from "../../stores/projects";
 import { useSettingsStore } from "../../stores/settings";
@@ -58,6 +64,22 @@ describe("the intro's practice page", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(addProject).not.toHaveBeenCalled();
     expect(setActive).toHaveBeenCalledWith("s1");
+    expect(addTabToScope).not.toHaveBeenCalled();
+  });
+
+  it("waits for the sample's saved tabs, and adds none beside a saved agent tab", async () => {
+    let restore!: () => void;
+    hydrate.mockImplementationOnce(() => new Promise<boolean>((done) => {
+      restore = () => {
+        useTabsStore.setState({ tabsByScope: { s1: [{ key: "a", kind: "agent", cmd: "claude", label: "Claude" }] } } as never);
+        done(true);
+      };
+    }));
+    const onClose = setup({ known: true, agent: "claude" });
+    await waitFor(() => expect(hydrate).toHaveBeenCalledWith("s1", "/p/first-steps"));
+    expect(addTabToScope).not.toHaveBeenCalled();
+    restore();
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(addTabToScope).not.toHaveBeenCalled();
   });
 

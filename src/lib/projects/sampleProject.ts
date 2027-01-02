@@ -10,7 +10,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useProjectsStore } from "../../stores/projects";
 import { useSettingsStore } from "../../stores/settings";
-import { useTabsStore } from "../../stores/tabs";
+import { hydrateScopeFromDisk, useTabsStore } from "../../stores/tabs";
 import { resolveProjectDirectory, type ProjectEntry } from "../../types";
 import { agentBinForId } from "../agents/agentClis";
 import { newAgentTabForDraft } from "../agents/prompt/newTab";
@@ -29,6 +29,9 @@ export async function openSampleProject(t: (key: TranslationKey) => string): Pro
   if (projects.projects.some((entry) => entry.id === project.id)) await projects.setActive(project.id);
   else await projects.addProject(project);
 
+  // Its saved tabs first: a tab added before they are back would stand for the
+  // whole scope, and they would never come.
+  await hydrateScopeFromDisk(project.id, resolveProjectDirectory(project));
   const settings = useSettingsStore.getState().settings;
   const agent = settings?.default_agent_cmd?.trim();
   const tabs = useTabsStore.getState();
